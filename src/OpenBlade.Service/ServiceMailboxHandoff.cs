@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using OpenBlade.NativeCustody;
 using OpenBlade.Protocol;
 
@@ -152,7 +153,17 @@ internal sealed class ServiceMailboxHandoff : IDisposable
 // where DI resolution of the handoff used to acquire it.
 internal sealed class ServiceMailboxCustodyStartup : IHostedService
 {
-    public ServiceMailboxCustodyStartup(ServiceMailboxHandoff handoff) => handoff.Open();
+    public ServiceMailboxCustodyStartup(ServiceMailboxHandoff handoff, ILogger<ServiceMailboxCustodyStartup> logger)
+    {
+        // Contention that outlasts the retry fails startup for SCM to restart;
+        // log why, so a custody held for a long time leaves a durable reason.
+        try { handoff.Open(); }
+        catch (NativeCustodyContentionException error)
+        {
+            logger.LogCritical(error, "{NativeCustodyContention}", error.Message);
+            throw;
+        }
+    }
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

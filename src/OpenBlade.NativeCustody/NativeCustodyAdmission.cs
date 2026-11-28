@@ -14,7 +14,8 @@ internal sealed class NativeCustodyFenceException(Exception cause) : Exception(c
 // nothing about custody itself, so it is never a fence: startup fails and the
 // caller may be restarted.
 internal sealed class NativeCustodyContentionException(Exception last)
-    : Exception("Native custody stayed held by another process; startup did not take control and can be retried.", last);
+    : Exception("Native custody stayed held by another process; startup did not take control and can be retried. Detail: "
+        + NativeCustodyAdmission.Detail(last), last);
 
 internal static class NativeCustodyAdmission
 {
@@ -58,6 +59,17 @@ internal static class NativeCustodyAdmission
         return false;
     }
 
+    // The failure's message plus the first Win32 error code in its chain.
+    internal static string Detail(Exception error)
+    {
+        for (Exception? current = error; current is not null; current = current.InnerException)
+        {
+            if (current is Win32Exception win32)
+            { return error.Message + " (Win32 error " + win32.NativeErrorCode.ToString(CultureInfo.InvariantCulture) + ")"; }
+        }
+        return error.Message;
+    }
+
     // Retries only contention, logging each wait. Each attempt is a complete
     // fresh admission, the same one a restarted process runs, so it re-reads
     // custody state and still fences on real evidence. The trust is the one
@@ -75,7 +87,7 @@ internal static class NativeCustodyAdmission
                 {
                     case Failure.Contention when attempt < ContentionWaits.Count:
                         Trace.TraceWarning("Native custody is held by another process; admission retries in {0} ms: {1}",
-                            ContentionWaits[attempt].TotalMilliseconds.ToString(CultureInfo.InvariantCulture), error.Message);
+                            ContentionWaits[attempt].TotalMilliseconds.ToString(CultureInfo.InvariantCulture), Detail(error));
                         break;
                     case Failure.Contention: throw new NativeCustodyContentionException(error);
                     case Failure.Fence: throw new NativeCustodyFenceException(error);

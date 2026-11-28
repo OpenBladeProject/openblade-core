@@ -12,7 +12,7 @@ internal sealed class ServiceCustodyFencedException(Exception cause) : Exception
     private static string Describe(Exception cause) => (cause is NativePackageTrustRefusedException
         ? "OpenBlade Service stopped without taking control: this PC keeps native or handoff history from a developer (LocalDev) build, and this build cannot verify it. The service stays stopped until a LocalDev build resolves that history."
         : "OpenBlade Service stopped without taking control: its native handoff records could not be confirmed safe.")
-        + " Detail: " + cause.Message;
+        + " Detail: " + NativeCustodyAdmission.Detail(cause);
 }
 
 internal static class ServiceHostRun

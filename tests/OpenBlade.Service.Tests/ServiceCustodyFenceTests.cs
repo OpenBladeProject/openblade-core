@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Service.Tests;
@@ -59,12 +60,13 @@ public sealed class ServiceCustodyFenceTests
     {
         var events = new List<string>();
         var waits = new List<TimeSpan>();
+        var logs = new RecordingLoggerProvider();
         int attempts = 0;
         using IHost host = Build(events, () =>
         {
             attempts++;
-            throw new IOException("The native epoch path could not be retained.", new Win32Exception(32));
-        }, waits.Add);
+            throw new IOException("The native epoch path could not be retained: C:\\custody\\exclusion.lock", new Win32Exception(32));
+        }, waits.Add, logs);
 
         var error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report")));
 
@@ -72,13 +74,20 @@ public sealed class ServiceCustodyFenceTests
         Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
         Assert.Equal(waits.Count + 1, attempts);
         Assert.Equal(["start"], events);
+        // The custody startup leaves one durable critical reason naming the
+        // held path and its Win32 error.
+        var critical = Assert.Single(logs.Entries, entry => entry.Level == LogLevel.Critical);
+        Assert.Equal(error.Message, critical.Message);
+        Assert.Contains("exclusion.lock (Win32 error 32)", critical.Message, StringComparison.Ordinal);
     }
 
     private static IHost Build(List<string> events, Exception admission) => Build(events, () => throw admission);
 
-    private static IHost Build(List<string> events, Func<ManagedMailboxStartup.Admission> admit, Action<TimeSpan>? contentionWait = null)
+    private static IHost Build(List<string> events, Func<ManagedMailboxStartup.Admission> admit, Action<TimeSpan>? contentionWait = null,
+        RecordingLoggerProvider? logs = null)
     {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        if (logs is not null) { builder.Logging.AddProvider(logs); }
         builder.Services.AddSingleton(events);
         builder.Services.AddSingleton<IHostLifetime, RecordingLifetime>();
         builder.Services.AddSingleton(new ServiceMailboxHandoff(admit, contentionWait));
@@ -97,6 +106,21 @@ public sealed class ServiceCustodyFenceTests
             events.Add(application.ApplicationStopping.IsCancellationRequested && application.ApplicationStopped.IsCancellationRequested
                 ? "stop" : "stop-before-stopped");
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingLoggerProvider : ILoggerProvider
+    {
+        internal List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public ILogger CreateLogger(string categoryName) => new Logger(Entries);
+        public void Dispose() { }
+
+        private sealed class Logger(List<(LogLevel Level, string Message)> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            { lock (entries) { entries.Add((logLevel, formatter(state, exception))); } }
         }
     }
 

@@ -102,7 +102,16 @@ public sealed partial class ManagedMailboxCorrectionTests
     private static Dictionary<string, byte[]> Snapshot(string root, bool unlockedOnly = false) => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
         .Where(path => !unlockedOnly || !path.EndsWith(".lock", StringComparison.Ordinal))
         .ToDictionary(p => Path.GetRelativePath(root, p), File.ReadAllBytes, StringComparer.Ordinal);
-    private static void Preserved(string root, Dictionary<string, byte[]> before)
+    // The snapshot's exact file set and bytes: nothing changed, appeared or
+    // disappeared. Take the snapshot with the same lock filter.
+    private static void Preserved(string root, Dictionary<string, byte[]> before, bool unlockedOnly = false)
+    {
+        var after = Snapshot(root, unlockedOnly);
+        Assert.Equal(before.Keys.Order(StringComparer.Ordinal), after.Keys.Order(StringComparer.Ordinal));
+        PreservedExisting(root, before);
+    }
+    // Only the snapshot's files keep their bytes; a step may add others.
+    private static void PreservedExisting(string root, Dictionary<string, byte[]> before)
     { foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(root, path))); } }
 
     [Theory]
@@ -157,8 +166,8 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.False(File.Exists(Path.Combine(epochs.Root, tx.Record.Epoch, "submission.bin")));
         Assert.All(oldNative.Keys.Where(p => Path.GetFileName(p) == "origin.bin"), path => Assert.False(File.Exists(Path.Combine(epochs.Root, Path.GetDirectoryName(path)!, "Retired.bin"))));
         tx.Dispose();
-        Preserved(epochs.Root, oldNative);
-        Preserved(files.Root, oldTransfer.Where(p => p.Key != "current.bin" && p.Key != "transfer-current.bin").ToDictionary());
+        PreservedExisting(epochs.Root, oldNative);
+        PreservedExisting(files.Root, oldTransfer.Where(p => p.Key != "current.bin" && p.Key != "transfer-current.bin").ToDictionary());
     }
 
     [Theory]
@@ -740,7 +749,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.Throws<IOException>(() => files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")));
             Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default, incoming: packages.Native, storage: storage));
             Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default, storage: storage));
-            Assert.Equal(record.Encode(), files.ReadCurrent()); Preserved(files.Root, before); Preserved(legacy.Root, legacyBefore);
+            Assert.Equal(record.Encode(), files.ReadCurrent()); Preserved(files.Root, before, unlockedOnly: true); Preserved(legacy.Root, legacyBefore, unlockedOnly: true);
         }
     }
 
@@ -849,7 +858,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         if (current == "exact") { Resolve(); Assert.True(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, "history"))); }
         else { Assert.NotNull(Record.Exception(Resolve)); Assert.False(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, "history"))); }
         Assert.Equal(1, currentReads);
-        custody.Dispose(); Preserved(files.Root, before);
+        custody.Dispose(); PreservedExisting(files.Root, before);
     }
 
     [Fact]

@@ -124,10 +124,11 @@ fence, and SCM restarts the Service. A release build
 installed on a PC with retained LocalDev native or transfer history therefore
 stays stopped until a LocalDev build resolves that history.
 
-A custody lock held by another process, such as a stopping Service that still
-owns its handoff exclusion, is not a fence. Startup retries it for about six
-seconds, logging each wait, and then fails, so Setup's restart actions start
-the Service again.
+A sharing or lock violation that reaches admission, such as a stopping Service
+that still owns its handoff exclusion, is not a fence. Startup retries it for
+about six seconds, logging each wait, then logs one critical entry with the
+held path and Win32 error and fails, so Setup's restart actions start the
+Service again.
 
 During a managed upgrade the LocalDev Service authenticates the broker's original signed package,
 verifies its actual resolved Service dependency closure and loaded module IDs,

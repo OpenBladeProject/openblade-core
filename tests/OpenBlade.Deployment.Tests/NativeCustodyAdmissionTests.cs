@@ -48,7 +48,10 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
         Assert.Equal(waits.Count + 1, attempts);
         Assert.Equal(Failure.Contention, ReleaseClassify(error.InnerException!));
-        Preserved(files.Root, before); Preserved(epochs.Root, nativeBefore);
+        // The reason names the held path and its Win32 error.
+        Assert.Contains(name == "exclusion" ? "exclusion.lock" : "writer.lock", error.Message, StringComparison.Ordinal);
+        Assert.EndsWith("(Win32 error 32)", error.Message, StringComparison.Ordinal);
+        Preserved(files.Root, before, unlockedOnly: true); Preserved(epochs.Root, nativeBefore, unlockedOnly: true);
     }
 
     [Theory]
@@ -82,7 +85,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.Equal("OpenBlade.ManagedMailboxTransfer.v2 carries a malformed base64 field.", fence.Message);
             Assert.IsType<FormatException>(fence.InnerException.InnerException);
         }
-        Preserved(files.Root, before);
+        Preserved(files.Root, before, unlockedOnly: true);
     }
 
     [Fact]

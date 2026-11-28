@@ -159,12 +159,13 @@ Assert-True (@((Read-ProjectXml 'src\OpenBlade.NativeCustody\OpenBlade.NativeCus
             '//ProjectReference')).Count -eq 0) `
     'Production native custody must not reference the LocalDev trust domain or broker.'
 # A private fixture roots custody in the current user's temp directory instead
-# of the protected product paths, so only tests may create one.
+# of the protected product paths, so only tests may create one, not product
+# or development-deployment code.
 $fixtureDefinition = Join-Path $repository 'src\OpenBlade.NativeCustody\WindowsNativeEpochFiles.cs'
 Assert-True ([regex]::Matches([IO.File]::ReadAllText($fixtureDefinition),
         'static WindowsNativeEpochFiles CreatePrivateFixture\(\)').Count -eq 1) `
     'The private native fixture factory must stay defined once in WindowsNativeEpochFiles.'
-$fixtureCallers = @(Get-ChildItem -LiteralPath (Join-Path $repository 'src') -Filter '*.cs' -File -Recurse |
+$fixtureCallers = @(Get-ChildItem -LiteralPath @((Join-Path $repository 'src'), (Join-Path $repository 'build\development-deployment')) -Filter '*.cs' -File -Recurse |
     Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
     ForEach-Object {
         $count = [regex]::Matches([IO.File]::ReadAllText($_.FullName), '\bCreatePrivateFixture\b').Count

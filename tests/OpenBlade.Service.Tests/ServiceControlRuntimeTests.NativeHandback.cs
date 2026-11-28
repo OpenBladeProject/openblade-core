@@ -1098,7 +1098,7 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Throws<InvalidOperationException>(() => handoff.NativeHandbacks);
         Assert.Throws<IOException>(() => handoff.Lifetime.Reserve());
 
-        _ = new ServiceMailboxCustodyStartup(handoff);
+        _ = new ServiceMailboxCustodyStartup(handoff, Microsoft.Extensions.Logging.Abstractions.NullLogger<ServiceMailboxCustodyStartup>.Instance);
 
         Assert.Equal(1, opens);
         Assert.Same(binding, handoff.NativeHandbacks);
@@ -1132,7 +1132,7 @@ public sealed partial class ServiceControlRuntimeTests
         int opens = 0;
         var refused = new ServiceMailboxHandoff(() => { opens++; throw new IOException("custody refused"); });
         // A custody fence surfaces as the host-level fence, carrying the refusal.
-        var fenced = Assert.Throws<ServiceCustodyFencedException>(() => new ServiceMailboxCustodyStartup(refused));
+        var fenced = Assert.Throws<ServiceCustodyFencedException>(() => new ServiceMailboxCustodyStartup(refused, Microsoft.Extensions.Logging.Abstractions.NullLogger<ServiceMailboxCustodyStartup>.Instance));
         Assert.IsType<IOException>(fenced.InnerException);
         Assert.Throws<IOException>(() => refused.Lifetime.Reserve());
         Assert.Throws<InvalidOperationException>(() => refused.NativeHandbacks);

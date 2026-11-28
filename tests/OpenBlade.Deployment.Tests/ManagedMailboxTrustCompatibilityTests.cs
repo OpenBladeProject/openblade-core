@@ -57,7 +57,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.Equal(nativeBefore.Keys.Order(), Snapshot(epochs.Root).Keys.Order());
         }
         else { Admit(); Assert.True(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, "terminal"))); }
-        native.Dispose(); Preserved(files.Root, managedBefore); Preserved(epochs.Root, nativeBefore);
+        native.Dispose(); PreservedExisting(files.Root, managedBefore); PreservedExisting(epochs.Root, nativeBefore);
     }
 
     internal static void ResolvePrivateHistory(WindowsNativeEpochFiles files, WindowsNativeEpochFiles epochs,
@@ -97,7 +97,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         int explicitReads = 0;
         ResolvePrivateHistory(files, epochs, () => { explicitReads++; return NativeLocalDevEnrollment.FromProtectedProjection(original.Managed.VerificationProjection); });
         Assert.Equal(1, explicitReads); Assert.True(File.Exists(ManagedMailboxHistory.TransferPath(files, selected)));
-        Assert.True(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, "terminal"))); Preserved(files.Root, before);
+        Assert.True(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, "terminal"))); PreservedExisting(files.Root, before);
     }
 
     [Theory]
@@ -136,7 +136,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         ResolvePrivateHistory(files, epochs, () => NativeLocalDevEnrollment.FromProtectedProjection(original.Managed.VerificationProjection));
         ReadPrivatePredecessor(files, epochs);
         Assert.False(File.Exists(Path.Combine(files.Root, "handoff-" + selected.Value.Request + "-history.bin")));
-        Assert.True(File.Exists(ManagedMailboxHistory.TransferPath(files, selected))); Preserved(files.Root, before);
+        Assert.True(File.Exists(ManagedMailboxHistory.TransferPath(files, selected))); PreservedExisting(files.Root, before);
     }
 
     [Theory]
@@ -167,7 +167,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         if (fault is "matching" or "legacy-only") { ResolvePrivateHistory(files, epochs); }
         else { Assert.Throws<IOException>(() => ResolvePrivateHistory(files, epochs)); }
         if (fault != "legacy-only") { Assert.Equal(before.Keys.Order(), Snapshot(files.Root).Keys.Order()); }
-        Preserved(files.Root, before);
+        PreservedExisting(files.Root, before);
     }
 
     [Theory]

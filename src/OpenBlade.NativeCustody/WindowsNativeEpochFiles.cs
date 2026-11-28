@@ -701,7 +701,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         {
             if (handle.IsInvalid)
             {
-                throw new IOException("The native epoch path could not be retained.",
+                throw new IOException("The native epoch path could not be retained: " + path,
                     new Win32Exception(Marshal.GetLastPInvokeError()));
             }
             const FileAttributes types = FileAttributes.Directory | FileAttributes.ReparsePoint;

@@ -84,7 +84,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         await Assert.ThrowsAsync<NativePackageTrustRefusedException>(
             () => WindowsNativeInstalledSelection.OpenForSetupAsync(RefusingNativePackageAuthenticator.Instance, files, CancellationToken.None));
         Assert.Equal(current, files.ReadCurrent());
-        Preserved(files.Root, before);
+        Preserved(files.Root, before, unlockedOnly: true);
         // The same retained selection still opens under its own trust domain.
         using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Equal(NativeEpochRecord.Parse(current), selection.Record);
@@ -106,7 +106,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             native => { using var selected = WindowsManagedMailboxRun.OpenSelectedBuild(files, native); return null; },
             _ => { unenrolled = true; return null; }).Dispose());
         Assert.False(unenrolled);
-        Preserved(files.Root, before);
+        Preserved(files.Root, before, unlockedOnly: true);
     }
 
     // The run's build selection authenticates only through the custody's trust
@@ -121,7 +121,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         var before = Snapshot(files.Root, unlockedOnly: true);
         using (var native = ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()))
         { Assert.Throws<NativePackageTrustRefusedException>(() => WindowsManagedMailboxRun.OpenSelectedBuild(files, native)); }
-        Preserved(files.Root, before);
+        Preserved(files.Root, before, unlockedOnly: true);
         // The same selection authenticates under the enrollment that signed it.
         var trust = new LocalDevNativePackageTrust(() => NativeLocalDevEnrollment.FromProtectedProjection(packages.Native.VerificationProjection));
         using (var native = ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()))
@@ -152,7 +152,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Throws<NativePackageTrustRefusedException>(
             () => ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()));
         Assert.Equal(before.Keys.Order(), Snapshot(epochs.Root, unlockedOnly: true).Keys.Order());
-        Preserved(epochs.Root, before);
+        Preserved(epochs.Root, before, unlockedOnly: true);
         // The same retained generation is admitted under its own trust domain.
         using var trusted = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView());
     }
