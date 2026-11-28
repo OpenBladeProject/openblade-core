@@ -303,7 +303,7 @@ internal static class SnapTapDriverLoop
             if (functionContextFailure is not null && terminalFailure is null
                 && CanPauseForFunctionRowContext(processor.Faulted, closed, publisher.Failed,
                     functionProcessor?.Faulted == true, functionProcessor?.OutputUncertain == true,
-                    output.ReleaseUncertain, releaseAttempted, keysReleased, functionContext!.StopCompleted))
+                    output.ReleaseUncertain, output.DeliveredCount, functionContext!.StopCompleted))
             {
                 publisher.Publish(SnapTapRuntimeState.Paused, FunctionRowContextFailure(functionContextFailure, false));
                 return FunctionRowContextPauseExitCode;
@@ -440,16 +440,18 @@ internal static class SnapTapDriverLoop
             Context = condition,
         };
 
-    // A failed media action, reset, status observer or Fn source ends the worker but
-    // says nothing about keyboard output. The worker may pause for a rearm only when
-    // that output stayed certain: nothing faulted or was left uncertain, the
-    // subscription closed, every delivered key it tried to release was released, and
-    // the context's final stop, including its native-brightness reset, completed.
+    // A failed media action, its reset or the Fn source ends the worker but says
+    // nothing about keyboard output. The worker may pause for a rearm only when that
+    // output stayed certain: nothing faulted or was left uncertain, the subscription
+    // closed, no key this worker delivered is still down in Windows (a key-up consumed
+    // before the close would otherwise strand it), and the context's final stop,
+    // including its native-brightness reset, completed. A faulted status observer makes
+    // that stop fail, so it is diagnosed but never paused.
     internal static bool CanPauseForFunctionRowContext(bool processorFaulted, bool sessionClosed,
         bool statusFailed, bool functionFaulted, bool functionOutputUncertain, bool releaseUncertain,
-        bool releaseAttempted, bool keysReleased, bool contextStopCompleted) =>
+        int deliveredKeysHeld, bool contextStopCompleted) =>
         !processorFaulted && sessionClosed && !statusFailed && !functionFaulted && !functionOutputUncertain
-        && !releaseUncertain && (!releaseAttempted || keysReleased) && contextStopCompleted;
+        && !releaseUncertain && deliveredKeysHeld == 0 && contextStopCompleted;
 
     internal static bool CanPauseForForegroundLoss(SnapTapDriverInputProcessor processor) =>
         !processor.Faulted && processor.Winner == 0 && processor.ArePhysicallyReleased;

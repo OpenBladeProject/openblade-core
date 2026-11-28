@@ -319,7 +319,8 @@ internal static class SnapTapDriverSupervisor
                     {
                         return PublishTerminal(endpoint.Profile, SnapTapRuntimeState.Failed,
                             SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Supervisor,
-                                "ReconcileHooks", stage, cleanupReason!, true, observedWorkerFailure), 1);
+                                "ReconcileHooks", stage, cleanupReason!, true,
+                                observedWorkerFailure ?? (contextPause ? finalStatus!.Failure : null)), 1);
                     }
                     clean = worker.ExitCode is 0 or 3 || cleanPause;
                     if (clean)
@@ -376,7 +377,7 @@ internal static class SnapTapDriverSupervisor
                     }
                     else if (contextPause)
                     {
-                        // A media action, reset, observer or Fn source failed while keyboard
+                        // A media action, its reset or the Fn source failed while keyboard
                         // output stayed certain, and reconciliation has cleared and read back
                         // the hooks. Resume under the killed-stall checks and shared budget.
                         DiagnosticFailure contextFailure = finalStatus!.Failure!;
@@ -419,7 +420,8 @@ internal static class SnapTapDriverSupervisor
                     if (!clean)
                     {
                         DiagnosticFailure cleanupFailure = RecoveryRequiredFailure(stage, observedWorkerFailure,
-                            worker.ExitCode, MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt));
+                            worker.ExitCode, contextPause ? finalStatus!.Failure
+                                : MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt));
                         return PublishTerminal(endpoint.Profile, SnapTapRuntimeState.RecoveryRequired,
                             cleanupFailure, exitCode);
                     }

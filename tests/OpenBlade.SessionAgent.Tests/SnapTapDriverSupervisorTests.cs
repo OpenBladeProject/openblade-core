@@ -226,6 +226,11 @@ public sealed class SnapTapDriverSupervisorTests
         // A clean pause and a context pause never share an exit.
         Assert.False(SnapTapDriverSupervisor.IsCleanPause(9, status, 123, start));
         Assert.False(SnapTapDriverSupervisor.IsCleanPause(SnapTapDriverLoop.CleanPauseExitCode, status, 123, start));
+        // A context pause after a heartbeat timeout is neither stall kind: it latches.
+        DiagnosticFailure stall = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
+        Assert.False(SnapTapDriverSupervisor.IsCleanStall(stall, 9, status, 123, start));
+        Assert.False(SnapTapDriverSupervisor.IsKilledStall(stall, false, 9, null));
+        Assert.False(SnapTapDriverSupervisor.IsKilledStall(stall, true, 9, null));
     }
 
     [Fact]
@@ -233,14 +238,14 @@ public sealed class SnapTapDriverSupervisorTests
     {
         bool Eligible(bool processorFaulted = false, bool sessionClosed = true, bool statusFailed = false,
             bool functionFaulted = false, bool functionOutputUncertain = false, bool releaseUncertain = false,
-            bool releaseAttempted = false, bool keysReleased = false, bool contextStopCompleted = true) =>
+            int deliveredKeysHeld = 0, bool contextStopCompleted = true) =>
             SnapTapDriverLoop.CanPauseForFunctionRowContext(processorFaulted, sessionClosed, statusFailed,
-                functionFaulted, functionOutputUncertain, releaseUncertain, releaseAttempted, keysReleased,
+                functionFaulted, functionOutputUncertain, releaseUncertain, deliveredKeysHeld,
                 contextStopCompleted);
 
         Assert.True(Eligible());
-        Assert.True(Eligible(releaseAttempted: true, keysReleased: true));
-        Assert.False(Eligible(releaseAttempted: true, keysReleased: false));
+        // A forwarded F-key still down, released or not attempted, could lose its key-up to the close.
+        Assert.False(Eligible(deliveredKeysHeld: 1));
         Assert.False(Eligible(processorFaulted: true));
         Assert.False(Eligible(sessionClosed: false));
         Assert.False(Eligible(statusFailed: true));
