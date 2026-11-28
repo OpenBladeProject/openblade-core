@@ -122,6 +122,18 @@ foreach ($suite in @(
 Assert-Equal $true $custody.RunInstaller `
     'Native custody changes affect Setup and require complete installer validation.'
 
+$handoffBoundary = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
+    'src/OpenBlade.Service/ServiceMailboxHandoff.cs')
+Assert-Contains $handoffBoundary.ContractTests 'tests/Build.Tests/LocalDevDeploymentReleaseBoundary.Tests.ps1' `
+    'The Service mailbox admission alone must select the LocalDev release-boundary contract.'
+# The contract also reads these project files; project metadata runs every contract.
+foreach ($boundaryProject in @(
+        'src/OpenBlade.Service/OpenBlade.Service.csproj',
+        'src/OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj')) {
+    Assert-Equal 'full' (Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($boundaryProject)).Mode `
+        "$boundaryProject must run every contract, including the release boundary."
+}
+
 $linkedSetup = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
     'src/OpenBlade.Setup/StartupShortcutWriter.cs')
 Assert-Contains $linkedSetup.QualityProjects `

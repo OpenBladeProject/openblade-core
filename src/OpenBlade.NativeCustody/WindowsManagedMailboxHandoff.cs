@@ -173,12 +173,8 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
                 _ = incoming.AuthenticateLoadedService(directory);
                 incoming.Preserve(files);
             }
-            string selection = Path.Combine(files.Root, "build-current.bin");
-            try { _ = File.GetAttributes(selection); }
-            catch (FileNotFoundException) { exclusion.Dispose(); files.Dispose(); return null; }
-            using var selected = files.OpenFile(selection);
-            var f = NativeCanonical.ParseLines(WindowsNativeEpochFiles.ReadBounded(selected), "OpenBlade.ManagedMailboxBuildSelection.v1", 2);
-            authenticated = native.PackageTrust.OpenCachedManaged(files, f[0]);
+            authenticated = OpenSelectedBuild(files, native);
+            if (authenticated is null) { exclusion.Dispose(); files.Dispose(); return null; }
             var identity = authenticated.AuthenticateLoadedService(directory);
             using var process = Process.GetCurrentProcess();
             var record = new ManagedMailboxRun(Guid.NewGuid().ToString("N"), process.Id.ToString(CultureInfo.InvariantCulture) + ":" + process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(CultureInfo.InvariantCulture), identity.Executable, identity.Closure, identity.Module);
@@ -187,6 +183,18 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
             return BeginRun(files, exclusion, record, binding, authenticated, authenticated.VerificationProjection);
         }
         catch { authenticated?.Dispose(); exclusion?.Dispose(); files.Dispose(); throw; }
+    }
+
+    // The preserved build selection names the cached upgrade a run enrolls
+    // with. Only the custody's trust domain can authenticate that package.
+    internal static IAuthenticatedManagedPackage? OpenSelectedBuild(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native)
+    {
+        string selection = Path.Combine(files.Root, "build-current.bin");
+        try { _ = File.GetAttributes(selection); }
+        catch (FileNotFoundException) { return null; }
+        using var selected = files.OpenFile(selection);
+        var f = NativeCanonical.ParseLines(WindowsNativeEpochFiles.ReadBounded(selected), "OpenBlade.ManagedMailboxBuildSelection.v1", 2);
+        return native.PackageTrust.OpenCachedManaged(files, f[0]);
     }
 
     private static FileStream AcquireRunExclusion(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody? native = null)

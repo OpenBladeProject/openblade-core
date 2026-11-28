@@ -20,8 +20,12 @@ public sealed partial class ManagedMailboxCorrectionTests
                 () => trust.OpenRetainedNativeAsync(package, [], [], [], CancellationToken.None));
             Assert.False(package.CanRead);
             Assert.Equal(RefusingNativePackageAuthenticator.Message, error.Message);
-            // Every optional-enrollment and unavailable-storage filter matches
-            // IOException, InvalidDataException or InvalidOperationException.
+            // The optional-enrollment, unavailable-storage and owner-custody
+            // filters match IOException, InvalidDataException,
+            // UnauthorizedAccessException, InvalidOperationException,
+            // KeyNotFoundException, CryptographicException, JsonException,
+            // FormatException, OverflowException, Win32Exception or the trust's
+            // own authentication failure. A direct Exception subclass is none.
             Assert.Equal(typeof(Exception), typeof(NativePackageTrustRefusedException).BaseType);
             Assert.False(trust.IsAuthenticationFailure(error));
             Assert.False(trust.IsAuthenticationFailure(new IOException("unavailable")));
@@ -35,7 +39,7 @@ public sealed partial class ManagedMailboxCorrectionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RefusingTrustFencesMailboxRecoveryAndStartupWithoutPublishing(bool terminal)
+    public async Task RefusingTrustFencesMailboxRecoveryAndStartupWithoutFurtherPublication(bool terminal)
     {
         using var files = Handoff(); using var epochs = Bootstrap(); using var original = await Packages();
         using var transfer = SignedTransfer(files, original, Run(), '6');
@@ -45,6 +49,9 @@ public sealed partial class ManagedMailboxCorrectionTests
         // managed upgrade, which only a trust domain can do.
         File.Delete(ManagedMailboxHistory.RunPath(files, Run().Run));
         File.Delete(ManagedMailboxHistory.TransferPath(files, selected));
+        // Selected, above, already published the transfer projections, as every
+        // recovery does before authentication. The snapshot follows them, so
+        // this proves the refusal publishes nothing further.
         var before = Snapshot(files.Root); var nativeBefore = Snapshot(epochs.Root);
         using (var native = ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()))
         using (var exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")))
@@ -81,5 +88,72 @@ public sealed partial class ManagedMailboxCorrectionTests
         // The same retained selection still opens under its own trust domain.
         using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Equal(NativeEpochRecord.Parse(current), selection.Record);
+    }
+
+    // Optional enrollment tolerates unavailable storage, never a refusal: an
+    // enrollment that reaches the authenticator fences startup and never falls
+    // back to the unenrolled exclusion.
+    [Fact]
+    public async Task RefusedEnrollmentIsNeverOptionalAndNeverFallsBackToUnenrolled()
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var packages = await Packages();
+        packages.Managed.Preserve(files);
+        var before = Snapshot(files.Root, unlockedOnly: true);
+        bool unenrolled = false;
+        Assert.Throws<NativePackageTrustRefusedException>(() => ManagedMailboxStartup.Open(
+            () => ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()),
+            _ => null,
+            native => { using var selected = WindowsManagedMailboxRun.OpenSelectedBuild(files, native); return null; },
+            _ => { unenrolled = true; return null; }).Dispose());
+        Assert.False(unenrolled);
+        Preserved(files.Root, before);
+    }
+
+    // The run's build selection authenticates only through the custody's trust
+    // domain: absent, it reaches no authenticator; present, it refuses.
+    [Fact]
+    public async Task RefusingTrustFencesTheRunBuildSelection()
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var packages = await Packages();
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()))
+        { Assert.Null(WindowsManagedMailboxRun.OpenSelectedBuild(files, native)); }
+        packages.Managed.Preserve(files);
+        var before = Snapshot(files.Root, unlockedOnly: true);
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()))
+        { Assert.Throws<NativePackageTrustRefusedException>(() => WindowsManagedMailboxRun.OpenSelectedBuild(files, native)); }
+        Preserved(files.Root, before);
+        // The same selection authenticates under the enrollment that signed it.
+        var trust = new LocalDevNativePackageTrust(() => NativeLocalDevEnrollment.FromProtectedProjection(packages.Native.VerificationProjection));
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()))
+        using (var selected = WindowsManagedMailboxRun.OpenSelectedBuild(files, native))
+        { Assert.Equal(packages.Managed.PackageDigest, selected!.PackageDigest); }
+    }
+
+    // A retired generation is retained history: native custody authenticates
+    // its package, so a build without trust refuses it and changes nothing.
+    [Fact]
+    public async Task RefusingTrustFencesARetiredGenerationInNativeCustody()
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var packages = await Packages();
+        using var transfer = SignedTransfer(files, packages, Run(), '6');
+        using (var tx = WindowsNativeEpochTransaction.Begin(epochs.RetainFixtureView(), packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: Storage(files)))
+        {
+            tx.MarkStartupSubmitted();
+            NativeRecoveryTests.AddAttempt(epochs, tx.Record, 17, 1, false);
+            string launch = Path.Combine(epochs.Root, tx.Record.Epoch, "attempts", "launch-17-1.bin");
+            epochs.Publish(Path.Combine(epochs.Root, tx.Record.Epoch, "attempts", "drain-17-1.bin"),
+                NativeCanonical.Lines("OpenBlade.NativeTransportDrain.v1", tx.Record.Epoch, NativeCanonical.Digest(File.ReadAllBytes(launch)), "17", "1"));
+            tx.CommitAfterBoundReadiness(new string('e', 64));
+        }
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default))
+        { selection.RetireRecoverableSelection(17, 1); }
+        Assert.Equal(NativeEpochPhase.Retired, NativeEpochRecord.Parse(epochs.ReadCurrent()!).Phase);
+        var before = Snapshot(epochs.Root, unlockedOnly: true);
+        Assert.Throws<NativePackageTrustRefusedException>(
+            () => ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()));
+        Assert.Equal(before.Keys.Order(), Snapshot(epochs.Root, unlockedOnly: true).Keys.Order());
+        Preserved(epochs.Root, before);
+        // The same retained generation is admitted under its own trust domain.
+        using var trusted = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView());
     }
 }
