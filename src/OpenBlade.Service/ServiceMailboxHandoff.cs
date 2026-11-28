@@ -1,4 +1,4 @@
-using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 using OpenBlade.Protocol;
 
 namespace OpenBlade.Service;
@@ -41,7 +41,7 @@ internal sealed class ServiceMailboxHandoff : IDisposable
     }
 
     private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
-        ManagedMailboxStartup.Open(ManagedMailboxNativeCustody.Acquire,
+        ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.Acquire(OpenBlade.Deployment.LocalDevNativePackageTrust.Default),
             WindowsManagedMailboxRun.AcquireLegacyExclusion,
             native =>
             {

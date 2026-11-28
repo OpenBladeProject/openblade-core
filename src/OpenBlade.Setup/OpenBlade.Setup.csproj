@@ -48,6 +48,7 @@
     </ItemGroup>
   </Target>
   <ItemGroup>
+    <ProjectReference Include="../OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj" />
     <ProjectReference Include="../OpenBlade.Deployment/OpenBlade.Deployment.csproj" />
   </ItemGroup>
   <PropertyGroup Condition="'$(OpenBladePackageProofFixture)' == 'true'">

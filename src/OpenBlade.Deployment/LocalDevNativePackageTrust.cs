@@ -1,0 +1,42 @@
+using System.Runtime.Versioning;
+using OpenBlade.NativeCustody;
+
+namespace OpenBlade.Deployment;
+
+// The LocalDev trust domain for native custody. Packages and retained history
+// authenticate against the protected LocalDev enrollment and its signing key.
+[SupportedOSPlatform("windows")]
+internal sealed class LocalDevNativePackageTrust : INativePackageAuthenticator
+{
+    private readonly Func<NativeLocalDevEnrollment>? acquireEnrollment;
+
+    internal static LocalDevNativePackageTrust Default { get; } = new();
+
+    // A null acquisition uses the protected default enrollment.
+    internal LocalDevNativePackageTrust(Func<NativeLocalDevEnrollment>? acquireEnrollment = null)
+    { this.acquireEnrollment = acquireEnrollment; }
+
+    public async Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest,
+        byte[] signature, byte[] projection, CancellationToken token)
+    {
+        NativeLocalDevEnrollment enrollment;
+        try { enrollment = NativeLocalDevEnrollment.FromProtectedProjection(projection); }
+        catch { package.Dispose(); throw; }
+        return await WindowsNativePackage.OpenLocalDevAsync(package, NoLease.Instance, manifest, signature, enrollment, token)
+            .ConfigureAwait(false);
+    }
+
+    public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>
+        WindowsManagedMailboxPackage.OpenCached(files, digest, acquireEnrollment);
+
+    public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
+        WindowsManagedMailboxPackage.OpenCachedHistorical(files, digest, projection);
+
+    public bool IsAuthenticationFailure(Exception error) => error is OpenBladeReleaseVerificationException;
+
+    private sealed class NoLease : IDisposable
+    {
+        internal static NoLease Instance { get; } = new();
+        public void Dispose() { }
+    }
+}

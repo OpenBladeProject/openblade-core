@@ -1,3 +1,5 @@
+using OpenBlade.NativeCustody;
+
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
@@ -20,7 +22,7 @@ public sealed partial class SetupCommandRunnerTests
         var storage = new ManagedMailboxStorage(() => false, () => throw new Exception("no legacy root"), () => handoff.RetainFixtureView());
         Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: storage));
         epochs.PublishedForTests = null;
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
         using (var exclusion = handoff.AcquireServiceCustody(Path.Combine(handoff.Root, "exclusion.lock")))
         { ManagedMailboxRecovery.Resolve(handoff, native); }
         using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
@@ -32,7 +34,7 @@ public sealed partial class SetupCommandRunnerTests
         async Task ProgramComposition()
         {
             // Same package-aware selection call and ordering as Setup Program.
-            using var selected = preflight ? await WindowsNativeInstalledSelection.OpenForSetupAsync(epochs.RetainFixtureView(), default, incoming: incoming, storage: storage) : null;
+            using var selected = preflight ? await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default, incoming: incoming, storage: storage) : null;
             await new SetupCommandRunner(platform).RunAsync(["install"], default);
         }
         var failure = await Assert.ThrowsAsync<NativeRecoveryException>(ProgramComposition);
@@ -55,7 +57,7 @@ public sealed partial class SetupCommandRunnerTests
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await WindowsNativeEpochTests.Package(files);
         using (var tx = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())) { }
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { selection!.RetireRecoverableSelection(); }
         var baseline = Directory.GetFiles(files.Root, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
         var inventory = Directory.GetFileSystemEntries(files.Root, "*", SearchOption.AllDirectories).Order().ToArray();
@@ -138,7 +140,7 @@ public sealed partial class SetupCommandRunnerTests
             {
                 if (operation != "tray-stop" || scheduled) { return; }
                 scheduled = true;
-                startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()), _ => null, _ => null,
+                startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()), _ => null, _ => null,
                     fresh => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(handoff.RetainFixtureView(), fresh, _ => { }));
                 if (!retainStartup) { startup.Dispose(); startup = null; }
             }
@@ -316,7 +318,7 @@ public sealed partial class SetupCommandRunnerTests
             NativeRecoveryTests.AddAttempt(files, epoch.Record, 17, 1, true);
             epoch.CommitAfterBoundReadiness(new string('e', 64));
         }
-        var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         var operations = new List<string>();
         var scm = new InertNativeScm { Exists = !absent };
         var paths = SetupPaths.Create(@"C:\Offline\Programs", @"C:\Offline\Data", @"C:\Offline\User", @"C:\Offline\Menu\Startup");
@@ -394,7 +396,7 @@ public sealed partial class SetupCommandRunnerTests
             tx.MarkStartupSubmitted(); NativeRecoveryTests.AddAttempt(files, tx.Record, 17, 1, outcome != "missing-drain");
             tx.CommitAfterBoundReadiness(new string('e', 64)); original = tx.Record;
         }
-        using var prior = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var prior = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         if (outcome == "ambiguous-publication")
         { files.PublishedForTests = path => { if (Path.GetFileName(path) == "Retired.bin") { throw new IOException("retirement publication uncertain"); } }; }
         var payload = new NativePayload();

@@ -1,4 +1,4 @@
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Storage injection stays internal to the owning adapter. Production consumers
 // use the exact protected roots and their existing security policies.

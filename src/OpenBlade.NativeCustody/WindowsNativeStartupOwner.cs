@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // v1 is read-only compatibility: its last field is a literal printable ASCII
 // path. v2 writes canonical base64 of the exact UTF-16LE code units; never

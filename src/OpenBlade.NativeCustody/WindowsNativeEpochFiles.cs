@@ -7,7 +7,7 @@ using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 internal enum ManagedBootstrapBoundary { IntentPublished, DirectoryCreated, ExclusionCreated, RootPublished, Completed }
 
@@ -411,7 +411,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         using (var created = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { created.Flush(true); }
         // Validate the original lock and complete bootstrap under both boundaries.
         // AcquireRetiredOwner accepts known-empty history without fabricating a record.
-        using var original = WindowsNativeTrustLifecycle.AcquireRetiredOwner(this);
+        using var original = NativeOwnerCustody.AcquireRetiredOwner(this);
         using var check = OpenFile(Path.Combine(Root, "root.bin"));
         RequireExact(check, NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
         if (!Directory.EnumerateFileSystemEntries(Root).Select(Path.GetFileName).Order(StringComparer.Ordinal)

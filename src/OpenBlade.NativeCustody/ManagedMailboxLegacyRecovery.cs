@@ -1,6 +1,6 @@
 using System.Runtime.Versioning;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Legacy records remain in their original namespace and are never converted to
 // a new request or mapped to a new epoch. This separate terminal envelope binds
@@ -41,7 +41,7 @@ internal static class ManagedMailboxLegacyRecovery
             NativeCanonical.Digest(requestBytes), NativeCanonical.Digest(receipt), NativeCanonical.Digest(mapping), ExitBeforeBindingSource, ExitBeforeBindingTree);
         if (authenticate is null)
         {
-            using var package = WindowsManagedMailboxPackage.OpenCachedHistorical(files, binding.Package, original.Projection);
+            using var package = native.PackageTrust.OpenCachedManagedHistorical(files, binding.Package, original.Projection);
             if (package.Installation != binding.Installation || package.EnrollmentDigest != binding.Enrollment)
             { throw new IOException("Legacy signed managed predecessor differs."); }
         }

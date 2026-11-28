@@ -2,7 +2,7 @@ using System.Security.Principal;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenBlade.Contracts;
-using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 using OpenBlade.Protocol;
 
 namespace OpenBlade.Service.Tests;

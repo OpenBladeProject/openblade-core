@@ -1,6 +1,6 @@
 using System.Runtime.Versioning;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Independently authenticates every retained native generation. Holding original
 // attempt custody and the SAME owner writer fences late startup/firmware owners.
@@ -21,25 +21,30 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     private readonly string ownerCommitment;
     private readonly byte[] namespaceProof;
     private sealed record Generation(NativeEpochRecord Record, byte[] Proof, byte[] Reservation, bool Preparation, bool RequiresMailboxHandoff, byte[] Projection, string Source, byte[]? PreparationBinding);
-    private ManagedMailboxNativeCustody()
+    // Authenticates every retained native package and managed upgrade this
+    // custody admits. Recovery, history and installed-selection checks use it.
+    internal INativePackageAuthenticator PackageTrust { get; }
+    private ManagedMailboxNativeCustody(INativePackageAuthenticator trust)
     {
+        PackageTrust = trust;
         ownerCommitment = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerAbsent.v2", "verified-native-namespace-absent"));
         namespaceProof = NativeCanonical.Lines("OpenBlade.ManagedNativeNamespace.v2", "native-namespace-absent", ownerCommitment);
     }
-    internal static ManagedMailboxNativeCustody Acquire()
+    internal static ManagedMailboxNativeCustody Acquire(INativePackageAuthenticator trust)
     {
         WindowsNativeEpochFiles.RequireLegacyStoreAbsent();
-        if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return new(); }
-        return new(WindowsNativeEpochFiles.OpenProduct());
+        if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return new(trust); }
+        return new(WindowsNativeEpochFiles.OpenProduct(), trust);
     }
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
-    internal static ManagedMailboxNativeCustody AcquireForTests(WindowsNativeEpochFiles files) => new(files);
+    internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => new(files, trust);
 #endif
     // Caller already retains the SAME native writer; this view never releases it.
-    internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files) => new(files, acquireWriter: false);
-    private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, bool acquireWriter = true)
+    internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) => new(files, trust, acquireWriter: false);
+    private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, bool acquireWriter = true)
     {
         this.files = files;
+        PackageTrust = trust;
         try
         {
             if (acquireWriter) { writer = files.AcquireWriter(); }
@@ -93,7 +98,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
                     }
                     WindowsNativeEpochFiles.RequireAbsent(Path.Combine(directory, "submission.bin"));
                 }
-                var package = WindowsNativeInstalledSelection.AuthenticateManagedHistoryAsync(files.RetainView(), record, preparation, CancellationToken.None, preparation ? preparationOrigin : null).GetAwaiter().GetResult();
+                var package = WindowsNativeInstalledSelection.AuthenticateManagedHistoryAsync(PackageTrust, files.RetainView(), record, preparation, CancellationToken.None, preparation ? preparationOrigin : null).GetAwaiter().GetResult();
                 held.Add(package);
                 var attempts = files.RetainDirectory(Path.Combine(directory, "attempts")); held.Add(attempts);
                 var custody = files.AcquireServiceCustody(Path.Combine(directory, "attempts", "custody.lock")); held.Add(custody);
@@ -122,7 +127,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
                 throw new IOException("Unknown or unmatched native namespace evidence was preserved.");
             }
             // All original custody precedes the one global owner writer.
-            var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files); held.Add(owner);
+            var owner = NativeOwnerCustody.AcquireRetiredOwner(files); held.Add(owner);
             ownerCommitment = owner.Commitment;
             // A crashed generation hands back only what this fresh read derives.
             if (owner.Thermal.Handback is { IsEmpty: false } handback) { Handbacks = new Dictionary<string, string>(StringComparer.Ordinal) { [handback.Epoch] = handback.Commitment }; }

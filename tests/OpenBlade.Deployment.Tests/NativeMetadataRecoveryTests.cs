@@ -2,6 +2,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -69,7 +70,7 @@ public sealed class NativeMetadataRecoveryTests
         var before = Snapshot(Path.Combine(directory, "attempts"));
         // An incoming v2 package grants no privilege to this OLD selection.
         using var incoming = await WindowsNativeEpochTests.Package(files, nonce: 'c', schema: 2);
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         if (!allowed)
         { Assert.Equal(NativeRecoveryReason.MissingAttemptDrain, Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection()).Reason); }
         else
@@ -106,7 +107,7 @@ public sealed class NativeMetadataRecoveryTests
         byte[] contents = File.ReadAllBytes(path);
         var history = Snapshot(Path.GetDirectoryName(path)!);
         Assert.Throws<UnauthorizedAccessException>(() => files.AcquireServiceCustody(path));
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         using (var publicReader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         { Assert.Equal(NativeRecoveryReason.ActiveOrUnknownCustody, Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection()).Reason); }
         if (refuses)
@@ -149,7 +150,7 @@ public sealed class NativeMetadataRecoveryTests
             Assert.Throws<IOException>(() => files.AcquireOwnerWriter());
             throw new IOException("injected publication interruption");
         };
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { Assert.Equal(NativeRecoveryReason.RetirementPublicationFailed, Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection()).Reason); }
         Assert.True(triggered);
         files.PublishedForTests = null;
@@ -157,14 +158,14 @@ public sealed class NativeMetadataRecoveryTests
         using (var writer = files.AcquireOwnerWriter())
         {
             if (boundary == "frontier")
-            { Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, (await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))).Reason); }
+            { Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, (await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))).Reason); }
             if (boundary == "Retired.bin")
             {
-                using var pending = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+                using var pending = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
                 Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => pending!.RetireRecoverableSelection()).Reason);
             }
         }
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { selection!.RetireRecoverableSelection(); Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase); }
         AssertSnapshot(history, Path.Combine(directory, "attempts"));
         using var released = files.AcquireOwnerWriter();
@@ -209,7 +210,7 @@ public sealed class NativeMetadataRecoveryTests
         { File.WriteAllText(Path.Combine(directory, "attempts", fault == "orphan-drain" ? "drain-18-2.bin" : "drain-17-1.bin"), "torn"); }
         var before = Snapshot(directory);
         using var busy = fault == "occupied-lock" ? files.AcquireOwnerWriter() : null;
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection());
         AssertSnapshot(before, directory);
         Assert.False(File.Exists(Path.Combine(directory, "Retired.bin")));
@@ -229,7 +230,7 @@ public sealed class NativeMetadataRecoveryTests
         }
         using var cancel = new CancellationTokenSource();
         files.PublishedForTests = path => { if (path.Contains("retirement-proofs")) { cancel.Cancel(); throw new OperationCanceledException(cancel.Token); } };
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.Run(() => selection!.RetireRecoverableSelection())); }
         files.PublishedForTests = null;
         using var custody = files.AcquireServiceCustody(Path.Combine(directory, "attempts", "custody.lock"));
@@ -259,10 +260,10 @@ public sealed class NativeMetadataRecoveryTests
         byte[] descriptor = new FileInfo(path).GetAccessControl().GetSecurityDescriptorBinaryForm();
         var history = Snapshot(Path.Combine(directory, "attempts"));
         files.PublishedForTests = name => { if (Path.GetFileName(name).StartsWith("selection-") && name.EndsWith("-3.bin")) { throw new IOException("frontier renamed"); } };
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection()); }
         files.PublishedForTests = null;
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { Assert.Equal(NativeEpochPhase.Retired, selection!.Record.Phase); }
         Assert.Equal(descriptor, new FileInfo(path).GetAccessControl().GetSecurityDescriptorBinaryForm());
         AssertSnapshot(history, Path.Combine(directory, "attempts"));
@@ -295,7 +296,7 @@ public sealed class NativeMetadataRecoveryTests
             previous = NativeCanonical.Digest(bytes);
         }
         var original = Snapshot(Path.Combine(files.Root, "owner"));
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         if (allowed) { selection!.RetireRecoverableSelection(); Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase); }
         else { Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection()).Reason); }
         AssertSnapshot(original, Path.Combine(files.Root, "owner"));

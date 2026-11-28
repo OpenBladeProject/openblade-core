@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 internal enum NativeDriverModeState { AcquireIntent, Owned, ReleaseIntent, Clear }
 
@@ -92,7 +92,7 @@ internal sealed class WindowsNativeDriverModeHistory
     // Caller holds the owner writer, so no native Service is replacing the
     // record. A record that does not parse, or names an owner this history
     // never made Active, is Unknown, as the native reader refuses it.
-    internal static WindowsNativeDriverModeHistory Read(WindowsNativeEpochFiles files, IReadOnlyList<WindowsNativeTrustLifecycle.OwnerReference> owners)
+    internal static WindowsNativeDriverModeHistory Read(WindowsNativeEpochFiles files, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners)
     {
         string owner = Path.Combine(files.Root, "owner");
         // A stage, or a directory of that name, may hold a replace that never

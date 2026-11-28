@@ -1,6 +1,6 @@
 using System.Runtime.Versioning;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 [SupportedOSPlatform("windows")]
 internal static class ManagedMailboxStartup
@@ -30,8 +30,8 @@ internal static class ManagedMailboxStartup
             legacy = acquireLegacy(native);
             try { run = enroll(native); }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
-                or System.Security.Cryptography.CryptographicException or OpenBladeReleaseVerificationException
-                or System.Text.Json.JsonException or FormatException)
+                or System.Security.Cryptography.CryptographicException
+                or System.Text.Json.JsonException or FormatException || native.PackageTrust.IsAuthenticationFailure(error))
             { System.Diagnostics.Trace.TraceWarning("Optional managed mailbox enrollment unavailable: {0}", error.Message); }
             if (run is null) { ordinary = unenrolled(native); }
             native.RequireSafe();

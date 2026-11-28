@@ -2,6 +2,7 @@
 // Only namespace/class name changed; selected tests call private-root owner admission.
 using System.Collections.Immutable;
 using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -13,7 +14,7 @@ internal static class PinnedPredecessorThermalTrustLifecycle
     // replacements; enrollment is itself held by an authenticated managed run.
     public static IDisposable AcquireManagedEnrollmentChangeCustody()
     {
-        var native = ManagedMailboxNativeCustody.Acquire();
+        var native = ManagedMailboxNativeCustody.Acquire(LocalDevNativePackageTrust.Default);
         IDisposable? legacy = null, managed = null;
         try
         {
@@ -43,7 +44,7 @@ internal static class PinnedPredecessorThermalTrustLifecycle
         // Program Files is a trusted creation anchor. This mutex serializes only
         // positively unenrolled creation; it does not claim the running default
         // managed Service's transport or replace any retained signed trust.
-        var native = ManagedMailboxNativeCustody.Acquire();
+        var native = ManagedMailboxNativeCustody.Acquire(LocalDevNativePackageTrust.Default);
         WindowsNativeEpochFiles? files = null;
         try
         {
@@ -93,7 +94,7 @@ internal static class PinnedPredecessorThermalTrustLifecycle
             retained.RequireSafe();
             return;
         }
-        using var native = ManagedMailboxNativeCustody.Acquire();
+        using var native = ManagedMailboxNativeCustody.Acquire(LocalDevNativePackageTrust.Default);
         native.RequireSafe();
     }
 

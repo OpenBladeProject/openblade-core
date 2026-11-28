@@ -1,3 +1,5 @@
+using OpenBlade.NativeCustody;
+
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
@@ -16,7 +18,7 @@ public sealed partial class SetupCommandRunnerTests
         var run = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
         using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(files, original, run, '6');
         File.Delete(ManagedMailboxHistory.RunPath(files, run.Run));
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
         using (var exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")))
         {
             PinnedPredecessorMailboxRecovery.Resolve(files, native, _ =>

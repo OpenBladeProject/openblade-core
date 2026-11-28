@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -91,7 +92,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         var v = vector.RootElement;
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         string[] f = NativeCanonical.ParseLines(Bytes(v.GetProperty("owner").GetString()!), "OpenBlade.NativeOwner.v1", 9);
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(f[3], f[4], f[5], f[6], f[7], NativeCanonical.Digest(Bytes(v.GetProperty("owner").GetString()!)));
+        var original = new NativeOwnerCustody.OwnerReference(f[3], f[4], f[5], f[6], f[7], NativeCanonical.Digest(Bytes(v.GetProperty("owner").GetString()!)));
         byte[] segment = Bytes(v.GetProperty("segment").GetString()!);
         Thermal(files, segment);
         var legacy = WindowsNativeThermalHistory.Read(files, [original]);
@@ -223,7 +224,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         var v = vector.RootElement;
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         string[] f = NativeCanonical.ParseLines(Bytes(v.GetProperty("owner").GetString()!), "OpenBlade.NativeOwner.v1", 9);
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(f[3], f[4], f[5], f[6], f[7], NativeCanonical.Digest(Bytes(v.GetProperty("owner").GetString()!)));
+        var original = new NativeOwnerCustody.OwnerReference(f[3], f[4], f[5], f[6], f[7], NativeCanonical.Digest(Bytes(v.GetProperty("owner").GetString()!)));
         var record = new NativeEpochRecord(NativeEpochPhase.Retired, f[4], new string('0', 64), 1, f[3], new string('a', 64), new string('b', 32), f[5], new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         var launches = new Dictionary<string, byte[]> { ["17-1.bin"] = [] };
         var old = NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", nonce: '3', schema: 2, mutation: true)], "service", new string('a', 40));
@@ -256,7 +257,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         var v = vector.RootElement;
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         string[] f = NativeCanonical.ParseLines(Bytes(v.GetProperty("owner").GetString()!), "OpenBlade.NativeOwner.v1", 9);
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(f[3], f[4], f[5], f[6], f[7], NativeCanonical.Digest(Bytes(v.GetProperty("owner").GetString()!)));
+        var original = new NativeOwnerCustody.OwnerReference(f[3], f[4], f[5], f[6], f[7], NativeCanonical.Digest(Bytes(v.GetProperty("owner").GetString()!)));
         var record = new NativeEpochRecord(NativeEpochPhase.Retired, f[4], new string('0', 64), 1, f[3], new string('a', 64), new string('b', 32), f[5], new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         var launches = new Dictionary<string, byte[]> { ["17-1.bin"] = [] };
         var old = NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", nonce: '3', schema: 2, mutation: true)], "service", new string('a', 40));
@@ -311,7 +312,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         if (fault == "missing-segment") { Roll(epochs, rows, []); File.Delete(Path.Combine(epochs.Root, "owner", "thermal-history", WindowsNativeThermalHistory.Name("segment", 1))); }
         if (fault == "unknown") { epochs.Publish(Path.Combine(epochs.Root, "owner", "unknown.bin"), "unknown"u8.ToArray()); }
         byte[] before = File.ReadAllBytes(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal"));
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default);
         Assert.ThrowsAny<IOException>(() => selection.RetireRecoverableSelection(17, 1));
         Assert.Equal(before, File.ReadAllBytes(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal")));
         Assert.False(File.Exists(Path.Combine(epochs.Root, record.Epoch, "Retired.bin")));
@@ -330,12 +331,12 @@ public sealed class NativeThermalHistoryTests : IDisposable
         string nonce = new('4', 64); _ = Owner(epochs, first, nonce);
         byte[] segment = [.. Rows(nonce, 0, 999), .. Rows(nonce, 999, 1, confirmed: true)]; Assert.InRange(segment.Length, 1, WindowsNativeThermalHistory.SegmentBytes);
         Thermal(epochs, segment);
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); first = selection.Record; }
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); first = selection.Record; }
         Assert.ThrowsAny<IOException>(() => PinnedPredecessorThermalTrustLifecycle.RequireOwnerRetired(epochs));
         var firstManaged = ManagedMailboxRecovery.Selected(managed)!;
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView())) { ManagedMailboxRecovery.Resolve(managed, native, _ => { }); }
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView())) { ManagedMailboxRecovery.Resolve(managed, native, _ => { }); }
         string[] originalProof;
-        using (var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(epochs))
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(epochs))
         { originalProof = ManagedMailboxNativeCustody.ParseRetirement(WindowsNativeAttemptHistory.RequireDrained(epochs, first, Path.Combine(epochs.Root, first.Epoch), packages.Native.Service, owner)); }
         Assert.Equal(8, originalProof.Length);
         byte[] oldTerminal = File.ReadAllBytes(ManagedMailboxRecovery.PathFor(managed, firstManaged, "native-proof"));
@@ -349,13 +350,13 @@ public sealed class NativeThermalHistoryTests : IDisposable
         byte[] tail = Rows(new string('5', 64), 2000, 1000);
         Assert.InRange(tail.Length, 1, WindowsNativeThermalHistory.SegmentBytes); Assert.True(segment.Length + tail.Length > WindowsNativeThermalHistory.SegmentBytes);
         Roll(epochs, segment, tail);
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); }
-        using (var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(epochs))
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); }
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(epochs))
         {
             var fresh = ManagedMailboxNativeCustody.ParseRetirement(WindowsNativeAttemptHistory.RequireDrained(epochs, first, Path.Combine(epochs.Root, first.Epoch), packages.Native.Service, owner));
             Assert.Equal(originalProof[7], fresh[7]); Assert.NotEqual(originalProof[6], fresh[6]);
         }
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
         { native.RequirePreservedResolution(firstManaged, first, oldTerminal, "consumed-and-retired"); ManagedMailboxRecovery.Resolve(managed, native, _ => { }); }
         Assert.Equal(oldTerminal, File.ReadAllBytes(ManagedMailboxRecovery.PathFor(managed, firstManaged, "native-proof")));
         // Same authenticated package, fresh compatible reader, new rollback epoch.
@@ -375,14 +376,14 @@ public sealed class NativeThermalHistoryTests : IDisposable
         using (var tx = WindowsNativeEpochTransaction.Begin(epochs.RetainFixtureView(), packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: storage))
         { record = tx.Record; tx.MarkStartupSubmitted(); Drain(epochs, record); tx.CommitAfterBoundReadiness(new string('e', 64)); }
         string nonce = new('4', 64); _ = Owner(epochs, record, nonce);
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); record = selection.Record; }
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); record = selection.Record; }
         byte[] predecessor;
         using (var oldOwner = PinnedPredecessorThermalTrustLifecycle.AcquireRetiredOwner(epochs))
         { predecessor = PinnedPredecessorThermalAttemptHistory.RequireDrained(epochs, record, Path.Combine(epochs.Root, record.Epoch), packages.Native.Service, oldOwner.Commitment); }
         Assert.Equal(7, ManagedMailboxNativeCustody.ParseRetirement(predecessor).Length);
         var selected = ManagedMailboxRecovery.Selected(managed)!;
         byte[] legacyResolution;
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
         {
             var outer = NativeCanonical.ParseLines(native.Resolve(selected, record).Proof, "OpenBlade.ManagedNativeResolution.v2", 7);
             var generation = NativeCanonical.ParseLines(Convert.FromBase64String(outer[5]), "OpenBlade.ManagedNativeGenerationProof.v2", 5);
@@ -397,12 +398,12 @@ public sealed class NativeThermalHistoryTests : IDisposable
             PinnedPredecessorMailboxRecovery.Resolve(managed, native, _ => { });
         }
         byte[] terminal = File.ReadAllBytes(ManagedMailboxRecovery.PathFor(managed, selected, "terminal"));
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
         { ManagedMailboxRecovery.Resolve(managed, native, _ => { }); }
         Assert.Equal(legacyResolution, File.ReadAllBytes(ManagedMailboxRecovery.PathFor(managed, selected, "native-proof")));
         Assert.Equal(terminal, File.ReadAllBytes(ManagedMailboxRecovery.PathFor(managed, selected, "terminal")));
         Thermal(epochs, Rows(nonce, 1, 1, confirmed: true));
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
         { Assert.ThrowsAny<IOException>(() => ManagedMailboxRecovery.Resolve(managed, native, _ => { })); }
         Assert.Equal(legacyResolution, File.ReadAllBytes(ManagedMailboxRecovery.PathFor(managed, selected, "native-proof")));
         Assert.Equal(terminal, File.ReadAllBytes(ManagedMailboxRecovery.PathFor(managed, selected, "terminal")));
@@ -417,7 +418,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         Assert.Equal(vector.GetProperty("canonical").GetString(), Encoding.UTF8.GetString(WindowsNativeFanHistory.Canonical(vector.GetProperty("fan"))));
         Assert.Equal(vector.GetProperty("intent").GetString(), NativeCanonical.Digest(WindowsNativeFanHistory.Canonical(vector.GetProperty("fan"))));
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
+        var original = new NativeOwnerCustody.OwnerReference(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
         Thermal(files, Bytes(vector.GetProperty("owned").GetString()!));
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original]));
         Thermal(files, Bytes(vector.GetProperty("released").GetString()!));
@@ -461,17 +462,17 @@ public sealed class NativeThermalHistoryTests : IDisposable
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         byte[] active = Owner(files, record, new string('7', 64));
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+        var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
         Thermal(files, raw);
         if (valid)
         {
             _ = WindowsNativeThermalHistory.Read(files, [original]);
-            using var retired = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files);
+            using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
         }
         else
         {
             Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original]));
-            Assert.Throws<NativeRecoveryException>(() => WindowsNativeTrustLifecycle.AcquireRetiredOwner(files));
+            Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(files));
         }
         Assert.Equal(raw, File.ReadAllBytes(Path.Combine(files.Root, "owner", "thermal-mutation.journal")));
     }
@@ -483,7 +484,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         Assert.Equal(v.GetProperty("canonical").GetString(), Encoding.UTF8.GetString(WindowsNativeFanHistory.Canonical(v.GetProperty("fan"))));
         Assert.Equal(v.GetProperty("intent").GetString(), NativeCanonical.Digest(WindowsNativeFanHistory.Canonical(v.GetProperty("fan"))));
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
+        var original = new NativeOwnerCustody.OwnerReference(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
         foreach (string key in new[] { "released", "observedAutomatic", "retiredThenObservedAutomatic" })
         {
             string raw = v.GetProperty(key).GetString()!;
@@ -520,10 +521,10 @@ public sealed class NativeThermalHistoryTests : IDisposable
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         byte[] active = Owner(files, record, new string('7', 64));
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+        var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
         Thermal(files, Bytes(v.GetProperty("released").GetString()!));
         _ = WindowsNativeThermalHistory.Read(files, [original]);
-        using var retired = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files);
+        using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
     }
 
     // A return to Automatic that writes the saved destination directly: Silent, Battery
@@ -547,10 +548,10 @@ public sealed class NativeThermalHistoryTests : IDisposable
             using var files = ManagedMailboxCorrectionTests.Bootstrap();
             var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
             byte[] active = Owner(files, record, new string('7', 64));
-            var original = new WindowsNativeTrustLifecycle.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+            var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
             Thermal(files, Bytes(c.GetProperty("released").GetString()!));
             _ = WindowsNativeThermalHistory.Read(files, [original]);
-            using var retired = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files);
+            using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
         }
         foreach (var rejected in v.GetProperty("rejected").EnumerateArray())
         {
@@ -570,18 +571,18 @@ public sealed class NativeThermalHistoryTests : IDisposable
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         byte[] active = Owner(files, record, nonce);
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", nonce, NativeCanonical.Digest(active));
+        var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", nonce, NativeCanonical.Digest(active));
         // The stuck journal: the owner row at 30 remains a firmware handback obligation.
         Thermal(files, Bytes(v.GetProperty("owned").GetString()!));
         var owned = WindowsNativeThermalHistory.Read(files, [original], original).Handback!;
         Assert.Equal(("fan", 30, "Fixed"), (owned.OwnedFan!.Family, owned.OwnedFan.Progress, owned.OwnedFan.FanMode));
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original]));
-        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => WindowsNativeTrustLifecycle.AcquireRetiredOwner(files)).Reason);
+        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(files)).Reason);
         // Either no-setter close leaves nothing to hand back and no retirement fence.
         Thermal(files, Bytes(v.GetProperty("closed").GetString()!));
         Assert.True(WindowsNativeThermalHistory.Read(files, [original], original).Handback!.IsEmpty);
         var history = WindowsNativeThermalHistory.Read(files, [original]);
-        using var retired = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files);
+        using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
         Assert.Equal(history.Commitment, retired.Thermal.Commitment);
     }
 
@@ -603,19 +604,19 @@ public sealed class NativeThermalHistoryTests : IDisposable
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         byte[] active = Owner(files, record, new string('7', 64));
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+        var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
         Thermal(files, raw);
         if (valid)
         {
             var history = WindowsNativeThermalHistory.Read(files, [original]);
-            using var retired = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files);
+            using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
             Assert.Equal(history.Commitment, retired.Thermal.Commitment);
         }
         else
         {
             Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original]));
             Assert.Equal(raw, File.ReadAllBytes(Path.Combine(files.Root, "owner", "thermal-mutation.journal")));
-            Assert.Throws<NativeRecoveryException>(() => WindowsNativeTrustLifecycle.AcquireRetiredOwner(files));
+            Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(files));
         }
         Assert.Equal(raw, File.ReadAllBytes(Path.Combine(files.Root, "owner", "thermal-mutation.journal")));
     }
@@ -629,7 +630,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         Assert.Equal(vector.GetProperty("canonical").GetString(), Encoding.UTF8.GetString(WindowsNativeBatteryHistory.Canonical(vector.GetProperty("battery"))));
         Assert.Equal(vector.GetProperty("intent").GetString(), NativeCanonical.Digest(WindowsNativeBatteryHistory.Canonical(vector.GetProperty("battery"))));
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
+        var original = new NativeOwnerCustody.OwnerReference(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
         var record = new NativeEpochRecord(NativeEpochPhase.Retired, original.Epoch, new string('0', 64), 1, original.Installation, new string('a', 64), new string('b', 32), original.Service, new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         var old = NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", nonce: '3', schema: 2, fan: true)], "service", new string('a', 40));
         var producer = NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", nonce: '3', schema: 2, battery: true)], "service", new string('a', 40));
@@ -673,7 +674,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         byte[] active = Owner(files, record, new string('7', 64));
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+        var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
         var producer = NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", nonce: '3', schema: 2, battery: true)], "service", new string('a', 40));
         var launches = new Dictionary<string, byte[]> { { "17-1.bin", [] } };
         if (rolled) { Roll(files, Bytes(item.GetProperty("archivedJournal").GetString()!), []); } else { Thermal(files, raw); }
@@ -682,13 +683,13 @@ public sealed class NativeThermalHistoryTests : IDisposable
         {
             var history = WindowsNativeThermalHistory.Read(files, [original]);
             Assert.NotEmpty(history.Generation(record, producer, [original], launches));
-            using var retired = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files);
+            using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
             Assert.Equal(history.Commitment, retired.Thermal.Commitment);
         }
         else
         {
             Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original]));
-            Assert.Throws<NativeRecoveryException>(() => WindowsNativeTrustLifecycle.AcquireRetiredOwner(files));
+            Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(files));
         }
         foreach (var pair in before) { Assert.Equal(pair.Value, File.ReadAllBytes(pair.Key)); }
     }
@@ -701,7 +702,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         Assert.Equal(vector.GetProperty("canonical").GetString(), Encoding.UTF8.GetString(WindowsNativeTemporaryChargeHistory.Canonical(vector.GetProperty("tfc"))));
         Assert.Equal(vector.GetProperty("intent").GetString(), NativeCanonical.Digest(WindowsNativeTemporaryChargeHistory.Canonical(vector.GetProperty("tfc"))));
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
-        var original = new WindowsNativeTrustLifecycle.OwnerReference(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
+        var original = new NativeOwnerCustody.OwnerReference(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
         var epoch = new NativeEpochRecord(NativeEpochPhase.Retired, original.Epoch, new string('0', 64), 1, original.Installation, new string('a', 64), new string('b', 32), original.Service, new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
         var old = NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", nonce: '3', schema: 2, battery: true)], "service", new string('a', 40));
         var producer = NativeArtifact.Inspect([.. WindowsNativeEpochTests.Image("service", nonce: '3', schema: 2, temporary: true)], "service", new string('a', 40));

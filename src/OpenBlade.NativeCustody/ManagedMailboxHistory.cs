@@ -1,4 +1,4 @@
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // dfdda134's complete managed reader enumerates transfer-*.bin and handoff-*.bin,
 // not this flat namespace. Bootstrap's closed namespace applies only before its
@@ -92,7 +92,7 @@ internal static class ManagedMailboxHistory
             || NativeCanonical.Digest(projection) != value.Enrollment
             || !history.AsSpan().SequenceEqual(ManagedMailboxRecovery.RunHistory(run, binding, projection)))
         { throw new IOException("Historical run/build namespace binding differs."); }
-        if (NativeLocalDevEnrollment.ParseProjection(projection).Installation.ToString("N") != value.Installation)
+        if (NativeVerificationProjection.Parse(projection).Installation.ToString("N") != value.Installation)
         { throw new IOException("Historical projection installation differs from its build binding."); }
         return projection;
     }

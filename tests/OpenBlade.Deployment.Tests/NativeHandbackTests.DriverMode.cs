@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -63,7 +64,7 @@ public sealed partial class NativeHandbackTests
         string[] owner = OwnerSnapshot(crash);
         string[] attempts = Snapshot(crash.Attempts);
         string[] records = Snapshot(crash.Generation);
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default))
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default))
         {
             var refusal = Assert.Throws<NativeRecoveryException>(() => selection.RetireRecoverableSelection(17, 1, crash.Writer));
             Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refusal.Reason);
@@ -86,14 +87,14 @@ public sealed partial class NativeHandbackTests
     public async Task SettledDriverModeRetiresWithTheHistorysExactHandback(string kind, string finding)
     {
         using var plain = await Crashed(2);
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(plain.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1, plain.Writer); }
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, plain.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1, plain.Writer); }
         var expected = WindowsNativeHandback.Parse(File.ReadAllBytes(plain.RecordPath)).Handback;
 
         using var crash = await Crashed(2);
         PlaceDriverMode(crash, kind);
         string record = OwnerPath(crash, WindowsNativeDriverModeHistory.RecordName);
         byte[] bytes = File.ReadAllBytes(record);
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default))
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default))
         {
             selection.RetireRecoverableSelection(17, 1, crash.Writer);
             Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
@@ -105,14 +106,14 @@ public sealed partial class NativeHandbackTests
         string[] fields = ManagedMailboxNativeCustody.ParseRetirement(File.ReadAllBytes(Assert.Single(Directory.GetFiles(crash.Proofs))));
         Assert.Equal(handback.Commitment, fields[8]);
         string withRecord;
-        using (var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(crash.Epochs))
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs))
         {
             Assert.Equal(Enum.Parse<NativeDriverModeFinding>(finding), owner.DriverMode.Finding);
             withRecord = owner.Commitment;
         }
         Assert.Equal(withRecord, fields[6]);
         File.Delete(record);
-        using (var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(crash.Epochs))
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs))
         {
             Assert.Equal(NativeDriverModeFinding.Absent, owner.DriverMode.Finding);
             Assert.Equal(NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerDriverMode.v1", owner.Commitment, NativeCanonical.Digest(bytes))), withRecord);
@@ -139,12 +140,12 @@ public sealed partial class NativeHandbackTests
         string[] owner = OwnerSnapshot(crash);
         string[] root = Snapshot(crash.Epochs.Root);
         var refusal = await Assert.ThrowsAsync<NativeRecoveryException>(() =>
-            WindowsNativeInstalledSelection.OpenForSetupAsync(crash.Epochs.RetainFixtureView(), default, incoming: crash.Packages.Native));
+            WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default, incoming: crash.Packages.Native));
         Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refusal.Reason);
         Assert.Contains(named, refusal.Message, StringComparison.Ordinal);
         Assert.Equal(owner, OwnerSnapshot(crash));
         Assert.Equal(root, Snapshot(crash.Epochs.Root));
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(crash.Epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);
         Assert.NotNull(selection);
     }
 
@@ -160,8 +161,8 @@ public sealed partial class NativeHandbackTests
     {
         using var crash = await Crashed(5);
         if (kind == "owned") { PlaceDriverMode(crash, kind); }
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); }
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(crash.Epochs.RetainFixtureView())) { ManagedMailboxRecovery.Resolve(crash.Managed, native, _ => { }); }
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); }
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView())) { ManagedMailboxRecovery.Resolve(crash.Managed, native, _ => { }); }
         if (kind != "owned") { PlaceDriverMode(crash, kind); }
         var run = new ManagedMailboxRun(new string('9', 32), "18:101", new string('2', 64), new string('3', 64), new string('4', 32));
         using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(crash.Managed, crash.Packages, run, 'a');
@@ -200,7 +201,7 @@ public sealed partial class NativeHandbackTests
         PlaceDriverMode(crash, "clear");
         var gate = await Record.ExceptionAsync(async () =>
         {
-            using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(crash.Epochs.RetainFixtureView(), default, incoming: crash.Packages.Native);
+            using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default, incoming: crash.Packages.Native);
         });
         bool presenceOnly = gate is NativeRecoveryException { Reason: NativeRecoveryReason.FirmwareOwnerUnresolved };
         Assert.False(packaging is null && presenceOnly, "Packaging admits keyboard Driver-mode ownership while the install gate still refuses a settled record by its presence.");

@@ -1,3 +1,4 @@
+using OpenBlade.NativeCustody;
 using OpenBlade.Setup;
 
 namespace OpenBlade.Setup.Tests;
@@ -1110,7 +1111,7 @@ public sealed partial class SetupCommandRunnerTests
             Transaction = new RecordingPayloadTransaction(true),
             FailurePoint = "tray-stop",
         };
-        await Assert.ThrowsAsync<OpenBlade.Deployment.NativeRecoveryException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
+        await Assert.ThrowsAsync<OpenBlade.NativeCustody.NativeRecoveryException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
         Assert.DoesNotContain("service-restore", platform.Operations);
         Assert.DoesNotContain("tray-startup-restore:Shortcut", platform.Operations);
         Assert.DoesNotContain("service-install", platform.Operations);

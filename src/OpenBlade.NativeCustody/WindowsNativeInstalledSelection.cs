@@ -1,4 +1,4 @@
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Cleanup keeps immutable package guards separate from replaceable selection.
 // This is not firmware ownership or a drain certificate by itself.
@@ -8,24 +8,26 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     private readonly WindowsNativeEpochFiles files;
     private readonly List<IDisposable> held = [];
     private byte[] selected;
-    private WindowsNativePackage? package;
+    private IAuthenticatedNativePackage? package;
     internal NativeEpochRecord Record { get; private set; }
     internal NativeArtifact ServiceArtifact => package?.Service ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal byte[] ManagedVerificationProjection => package?.VerificationProjection ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
-    internal string SourceRevision => package?.Release.Manifest.SourceRevision ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
+    internal string SourceRevision => package?.SourceRevision ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal string ServicePath => Path.Combine(files.Root, Record.Epoch, "app", "OpenBlade.Service.exe");
     internal string AgentPath => Path.Combine(files.Root, Record.Epoch, "app", "OpenBlade.SessionAgent.exe");
     internal string ServiceSha256 => package?.Service.Sha256 ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
+    // Original generations authenticate in the domain that authenticated this selection.
+    private INativePackageAuthenticator Trust => package?.Authenticator ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     private WindowsNativeInstalledSelection(WindowsNativeEpochFiles files, byte[] selected)
     { this.files = files; this.selected = selected; Record = NativeEpochRecord.Parse(selected); }
-    internal static async Task<WindowsNativeInstalledSelection?> OpenProductAsync(CancellationToken token, WindowsNativePackage? incoming = null)
+    internal static async Task<WindowsNativeInstalledSelection?> OpenProductAsync(INativePackageAuthenticator trust, CancellationToken token, IAuthenticatedNativePackage? incoming = null)
     {
         if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return null; }
         var files = WindowsNativeEpochFiles.OpenProduct();
-        try { return await OpenForSetupAsync(files, token, incoming: incoming); }
+        try { return await OpenForSetupAsync(trust, files, token, incoming: incoming); }
         catch { files.Dispose(); throw; }
     }
-    internal static async Task<WindowsNativeInstalledSelection?> OpenForSetupAsync(WindowsNativeEpochFiles files, CancellationToken token, WindowsNativePackage? incoming = null, ManagedMailboxStorage? storage = null)
+    internal static async Task<WindowsNativeInstalledSelection?> OpenForSetupAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, CancellationToken token, IAuthenticatedNativePackage? incoming = null, ManagedMailboxStorage? storage = null)
     {
         var writer = files.AcquireWriter();
         try
@@ -48,27 +50,27 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
                 AuthenticateMailboxHistory();
                 writer.Dispose(); files.Dispose(); return null;
             }
-            var value = await OpenWithWriterAsync(files, inspection.Selection!, writer, token,
+            var value = await OpenWithWriterAsync(trust, files, inspection.Selection!, writer, token,
                 inspection.State == NativeInstallationState.InterruptedPublication);
             return value;
         }
         catch { writer.Dispose(); throw; }
         void AuthenticateMailboxHistory()
         {
-            using var native = ManagedMailboxNativeCustody.AcquireUnderWriter(files.RetainView());
+            using var native = ManagedMailboxNativeCustody.AcquireUnderWriter(files.RetainView(), trust);
             var resolvedStorage = ManagedMailboxStorage.Resolve(native, storage);
             WindowsManagedMailboxRun.AuthenticateLegacyTerminal(native, resolvedStorage);
             using var managed = resolvedStorage.OpenManaged();
             ManagedMailboxRecovery.AuthenticateRetainedTerminals(managed, native);
         }
     }
-    internal static async Task<WindowsNativeInstalledSelection> OpenAsync(WindowsNativeEpochFiles files, CancellationToken token)
+    internal static async Task<WindowsNativeInstalledSelection> OpenAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, CancellationToken token)
     {
         var writer = files.AcquireWriter();
-        try { return await OpenWithWriterAsync(files, files.ReadCurrent() ?? throw new IOException("Native selection is unavailable."), writer, token, false); }
+        try { return await OpenWithWriterAsync(trust, files, files.ReadCurrent() ?? throw new IOException("Native selection is unavailable."), writer, token, false); }
         catch { writer.Dispose(); throw; }
     }
-    private static async Task<WindowsNativeInstalledSelection> OpenWithWriterAsync(WindowsNativeEpochFiles files, byte[] selected,
+    private static async Task<WindowsNativeInstalledSelection> OpenWithWriterAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, byte[] selected,
         IDisposable writer, CancellationToken token, bool interrupted, bool historical = false, bool preparation = false, byte[]? preparationOrigin = null)
     {
         var value = new WindowsNativeInstalledSelection(files, selected);
@@ -95,8 +97,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             if (NativeCanonical.Digest(record) != value.Record.Package || fields[11] != NativeCanonical.Digest(projection))
             { throw new InvalidDataException("Native cleanup package commitment differs."); }
             var original = files.OpenFile(Path.Combine(directory, "package.exe"));
-            value.package = await WindowsNativePackage.OpenLocalDevAsync(original, new NoLease(), Read("release.json", 4096), Read("release.sig", 64),
-                NativeLocalDevEnrollment.FromProtectedProjection(projection), token);
+            value.package = await trust.OpenRetainedNativeAsync(original, Read("release.json", 4096), Read("release.sig", 64), projection, token);
             byte[] roles = Read("roles.bin", 4096);
             var origin = NativeEpochRecord.Parse(Read("origin.bin"));
             if (origin.Phase != NativeEpochPhase.Provisional || origin with { Phase = value.Record.Phase, Readiness = value.Record.Readiness } != value.Record
@@ -129,9 +130,9 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     }
     // Caller retains the epoch writer, original attempt custody and owner lock.
     // Historical authentication grants no selection or startup authority.
-    internal static Task<WindowsNativeInstalledSelection> AuthenticateManagedHistoryAsync(
+    internal static Task<WindowsNativeInstalledSelection> AuthenticateManagedHistoryAsync(INativePackageAuthenticator trust,
         WindowsNativeEpochFiles files, NativeEpochRecord record, bool preparation, CancellationToken token, byte[]? preparationOrigin = null) =>
-        OpenWithWriterAsync(files, record.Encode(), new NoLease(), token, false, historical: true, preparation: preparation, preparationOrigin: preparationOrigin);
+        OpenWithWriterAsync(trust, files, record.Encode(), new NoLease(), token, false, historical: true, preparation: preparation, preparationOrigin: preparationOrigin);
 
     internal void RequireCurrent()
     {
@@ -153,7 +154,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // Legacy recovery requires the independently retained live original and
         // actual exit at the caller. An absent process never enters this route.
         using var originals = AcquireThermalPredecessors();
-        using var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files);
+        using var owner = NativeOwnerCustody.AcquireRetiredOwner(files);
         originals.RequireDrained(files, owner, Record.Epoch);
         if (owner.Thermal.Epochs.Contains(Record.Epoch, StringComparer.Ordinal)) { throw new IOException("Legacy producer cannot attest thermal settlement."); }
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () => { PublishRetirement(directory, owner); return true; });
@@ -186,7 +187,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // submitted, so only its exit can hand an unretired owner to managed.
         // Its keyboard 00/04 writes are journaled by the Driver-mode record,
         // which has no handback item: an intent refuses even this exit.
-        using var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation ? Record.Epoch : null);
+        using var owner = NativeOwnerCustody.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation ? Record.Epoch : null);
         originals.RequireDrained(files, owner, Record.Epoch);
         byte[] proof = Recover(NativeRecoveryReason.UnknownAttemptHistory,
             () => WindowsNativeAttemptHistory.RequireDrained(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));
@@ -217,7 +218,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         var attempts = Recover(NativeRecoveryReason.UnknownAttemptHistory,
             () => files.RetainDirectory(Path.Combine(directory, "attempts")));
         FileStream? custody = null;
-        WindowsNativeTrustLifecycle.OwnerLease? owner = null;
+        NativeOwnerCustody.OwnerLease? owner = null;
         ThermalPredecessors? originals = null;
         try
         {
@@ -228,7 +229,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
                 return true;
             });
             originals = AcquireThermalPredecessors();
-            owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files);
+            owner = NativeOwnerCustody.AcquireRetiredOwner(files);
             originals.RequireDrained(files, owner, Record.Epoch);
             byte[] proof = Recover(NativeRecoveryReason.UnknownAttemptHistory,
                 () => WindowsNativeAttemptHistory.RequireDrained(files, proofRecord, directory, package!.Service, owner));
@@ -259,7 +260,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
                 if (retired is null) { continue; }
                 var record = NativeEpochRecord.Parse(retired);
                 if (record.Phase != NativeEpochPhase.Retired || record.Epoch != epoch) { throw new IOException("Original thermal generation is unretired or differs."); }
-                var original = AuthenticateManagedHistoryAsync(files.RetainView(), record, false, CancellationToken.None).GetAwaiter().GetResult();
+                var original = AuthenticateManagedHistoryAsync(Trust, files.RetainView(), record, false, CancellationToken.None).GetAwaiter().GetResult();
                 result.Held.Add(original);
                 if (!original.ServiceArtifact.HasStartupCustody) { continue; }
                 result.Held.Add(files.RetainDirectory(Path.Combine(directory, "attempts")));
@@ -276,7 +277,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     {
         internal List<IDisposable> Held { get; } = [];
         internal Dictionary<string, WindowsNativeInstalledSelection> Generations { get; } = new(StringComparer.Ordinal);
-        internal void RequireDrained(WindowsNativeEpochFiles files, WindowsNativeTrustLifecycle.OwnerLease owner, string current)
+        internal void RequireDrained(WindowsNativeEpochFiles files, NativeOwnerCustody.OwnerLease owner, string current)
         {
             foreach (string epoch in owner.Thermal.Epochs.Where(e => e != current))
             {
@@ -348,7 +349,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { throw new NativeRecoveryException(NativeRecoveryReason.ActiveOrUnknownCustody, "Native service custody is active or unavailable; recovery did not infer process exit or drain.", error); }
     }
-    private void PublishRetirement(string directory, WindowsNativeTrustLifecycle.OwnerLease owner)
+    private void PublishRetirement(string directory, NativeOwnerCustody.OwnerLease owner)
     {
         // Caller holds this independent lease through final publication/readback.
         ArgumentNullException.ThrowIfNull(owner);

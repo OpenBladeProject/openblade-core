@@ -1,5 +1,5 @@
 #if OPENBLADE_CANDIDATE_RECEIPT_FIXTURE
-using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 using OpenBlade.DeploymentBroker;
 
 namespace OpenBlade.Setup.Tests;

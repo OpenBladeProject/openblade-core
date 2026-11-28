@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Same portable grammar as thermal_history.rs. Called only with owner writer
 // and original generation custody held. Checkpoints never replace raw evidence.
@@ -27,7 +27,7 @@ internal sealed class WindowsNativeThermalHistory
     private static IOException Denied() => new("Thermal history is incomplete, unsettled, unsupported or differs from its original producer.");
     // exited is the terminal owner whose process exit was proven under custody.
     // Only its own unsettled tail and never-renamed staging are handed back.
-    internal static WindowsNativeThermalHistory Read(WindowsNativeEpochFiles files, IReadOnlyList<WindowsNativeTrustLifecycle.OwnerReference> owners, WindowsNativeTrustLifecycle.OwnerReference? exited = null)
+    internal static WindowsNativeThermalHistory Read(WindowsNativeEpochFiles files, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners, NativeOwnerCustody.OwnerReference? exited = null)
     {
         var result = new WindowsNativeThermalHistory();
         string owner = Path.Combine(files.Root, "owner");
@@ -102,7 +102,7 @@ internal sealed class WindowsNativeThermalHistory
     private Row? ownedFan;
     private Row? liveTemporary;
     internal WindowsNativeHandback? Handback { get; private set; }
-    private WindowsNativeHandback Classify(WindowsNativeTrustLifecycle.OwnerReference exited, string? staged)
+    private WindowsNativeHandback Classify(NativeOwnerCustody.OwnerReference exited, string? staged)
     {
         // Chronology admits at most one unsettled row, always the last one.
         Row? open = frontier is { Progress: not (5 or 6 or 30 or 50 or 51 or 62 or 63 or 72 or 73) } last ? last : null;
@@ -139,7 +139,7 @@ internal sealed class WindowsNativeThermalHistory
     private readonly HashSet<string> hyperBoostGenerations = new(StringComparer.Ordinal);
     private sealed record Row(string Request, string Owner, string Sid, uint Pid, uint Session, int Destination, string Intent, byte Progress, string? Fan, string? Battery, string? Temporary);
     // Each segment ends positively settled; chronology cannot be split by rolling.
-    private ulong Rows(byte[] bytes, IReadOnlyList<WindowsNativeTrustLifecycle.OwnerReference> owners, bool requireSettled)
+    private ulong Rows(byte[] bytes, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners, bool requireSettled)
     {
         if (bytes.Length > SegmentBytes || bytes.Length != 0 && bytes[^1] != 10) { throw Denied(); }
         Row? last = frontier;
@@ -227,7 +227,7 @@ internal sealed class WindowsNativeThermalHistory
         return count;
     }
     internal static string Empty(string installation, string epoch, string service) => NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalGeneration.v1", installation, epoch, service));
-    internal string Generation(NativeEpochRecord record, NativeArtifact service, IReadOnlyList<WindowsNativeTrustLifecycle.OwnerReference> owners, IReadOnlyDictionary<string, byte[]> launches)
+    internal string Generation(NativeEpochRecord record, NativeArtifact service, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners, IReadOnlyDictionary<string, byte[]> launches)
     {
         if (temporaryGenerations.Contains(record.Epoch) && !service.TemporaryChargeMutation) { throw Denied(); }
         if (batteryGenerations.Contains(record.Epoch) && !service.BatteryMutation) { throw Denied(); }

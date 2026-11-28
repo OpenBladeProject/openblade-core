@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;
 using OpenBlade.Contracts;
-using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Setup;
 
@@ -70,7 +70,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private readonly IPawnIoPrerequisite pawnIoPrerequisite;
     private readonly string setupExecutablePath;
     private readonly string currentUserSid;
-    private WindowsNativePackage? selectedNativePackage;
+    private IAuthenticatedNativePackage? selectedNativePackage;
     private Guid nativeRequest;
     private SetupNativePackageTransaction? selectedNativeTransaction;
     private WindowsNativeInstalledSelection? priorNativeSelection;
@@ -112,13 +112,13 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
 
     // Internal typed selection only: no arbitrary executable path or public
     // option/CLI switch. Default product construction stays managed.
-    internal WindowsSetupPlatform(WindowsSetupPlatformOptions? options, WindowsNativePackage package, Guid request) : this(options)
+    internal WindowsSetupPlatform(WindowsSetupPlatformOptions? options, IAuthenticatedNativePackage package, Guid request) : this(options)
     {
         if (request == Guid.Empty) { throw new ArgumentException("A selected native transaction requires its authenticated request."); }
         selectedNativePackage = package;
         nativeRequest = request;
         if (package.Service.RequiresMailboxHandoff)
-        { incomingMailbox = new(package.Release.Manifest.InstallationId.ToString("N"), NativeCanonical.Digest(package.Record)); }
+        { incomingMailbox = new(package.Installation, NativeCanonical.Digest(package.Record)); }
     }
 
 
@@ -286,7 +286,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         { throw new IOException("Native mailbox observation requires a running handoff-capable managed upgrade first."); }
         var files = WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
         WindowsSetupRetainedNativeLaunch? original = null;
-        WindowsManagedMailboxPackage? authenticated = null;
+        IAuthenticatedManagedPackage? authenticated = null;
         try
         {
             byte[] runBytes = files.ReadCurrent() ?? throw new IOException("Managed handoff upgrade prerequisite is missing.");
@@ -296,7 +296,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             var incoming = incomingMailbox ?? throw new IOException("Incoming mailbox package identity is unavailable.");
             if (binding.RunDigest != NativeCanonical.Digest(runBytes) || binding.Installation != incoming.Installation)
             { throw new IOException("Managed predecessor installation/run differs from the authenticated incoming package."); }
-            authenticated = WindowsManagedMailboxPackage.OpenCached(files, binding.Package);
+            // The incoming package's trust domain authenticates its managed predecessor.
+            authenticated = (selectedNativePackage ?? throw new IOException("Incoming native package is unavailable.")).Authenticator
+                .OpenCachedManaged(files, binding.Package);
             if (authenticated.Installation != binding.Installation || authenticated.EnrollmentDigest != binding.Enrollment)
             { throw new IOException("Managed predecessor trust enrollment changed."); }
             var identity = authenticated.AuthenticateInstalled(paths.InstallDirectory);

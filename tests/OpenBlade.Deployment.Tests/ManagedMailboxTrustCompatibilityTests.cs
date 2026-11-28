@@ -1,4 +1,5 @@
 using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -37,7 +38,7 @@ public sealed partial class ManagedMailboxCorrectionTests
                 "OpenBlade.ManagedMailboxTransferHistory.v1", NativeCanonical.Digest(selected.Encode()), Convert.ToBase64String(history)));
         }
         var managedBefore = Snapshot(files.Root); var nativeBefore = Snapshot(epochs.Root);
-        using var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView());
+        using var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView());
         void Admit()
         {
             if (stage == "terminal-admission") { ManagedMailboxRecovery.AuthenticateRetainedTerminals(files, native); }
@@ -62,13 +63,13 @@ public sealed partial class ManagedMailboxCorrectionTests
     internal static void ResolvePrivateHistory(WindowsNativeEpochFiles files, WindowsNativeEpochFiles epochs,
         Func<NativeLocalDevEnrollment>? enrollment = null)
     {
-        using var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView());
+        using var native = ManagedMailboxNativeCustody.AcquireForTests(new LocalDevNativePackageTrust(enrollment), epochs.RetainFixtureView());
         using var exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock"));
-        ManagedMailboxRecovery.Resolve(files, native, acquireEnrollment: enrollment);
+        ManagedMailboxRecovery.Resolve(files, native);
     }
     internal static void ReadPrivatePredecessor(WindowsNativeEpochFiles files, WindowsNativeEpochFiles epochs)
     {
-        using var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView());
+        using var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView());
         using var exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock"));
         // The actual pinned full reader sees a complete unreserved terminal and
         // never acquires current enrollment. It executes ordinary private logic only.
@@ -112,7 +113,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Equal(selected.Encode(), PinnedPredecessorMailboxRecovery.Selected(files)!.Encode());
         // Construct a healthy old-format terminal using the old algorithm's
         // explicit private authentication hook, then admit it with the new reader.
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
         using (var exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")))
         {
             PinnedPredecessorMailboxRecovery.Resolve(files, native, s =>

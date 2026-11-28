@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -40,7 +41,7 @@ public sealed partial class NativeHandbackTests : IDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
-    private static readonly WindowsNativeTrustLifecycle.OwnerReference Original = new(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
+    private static readonly NativeOwnerCustody.OwnerReference Original = new(new string('1', 32), new string('2', 32), new string('3', 64) + "-service", "17:1", new string('7', 64), new string('8', 64));
     private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);
     private static JsonElement Vector(string name) => JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, name))).RootElement;
     private static string[] Lines(string journal) => journal.Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -270,7 +271,7 @@ public sealed partial class NativeHandbackTests : IDisposable
         if (v.TryGetProperty("journal", out JsonElement journal))
         {
             string[] owner = [.. v.GetProperty("ownerReference").EnumerateArray().Select(e => e.GetString()!)];
-            var reference = new WindowsNativeTrustLifecycle.OwnerReference(owner[0], owner[1], owner[2], owner[3], owner[4], owner[5]);
+            var reference = new NativeOwnerCustody.OwnerReference(owner[0], owner[1], owner[2], owner[3], owner[4], owner[5]);
             Assert.Equal(Original, reference);
             using var files = ManagedMailboxCorrectionTests.Bootstrap();
             Thermal(files, Bytes(string.Join('\n', journal.EnumerateArray().Select(e => e.GetString())) + "\n"));
@@ -699,13 +700,13 @@ public sealed partial class NativeHandbackTests : IDisposable
     {
         using var crash = await Crashed(2, terminal);
         byte[] journal = File.ReadAllBytes(Path.Combine(crash.Epochs.Root, "owner", "thermal-mutation.journal"));
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default))
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default))
         {
             selection.RetireRecoverableSelection(17, 1, crash.Writer);
             Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
         }
         NativeEpochRecord retired;
-        using (var reopened = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default)) { retired = reopened.Record; }
+        using (var reopened = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default)) { retired = reopened.Record; }
         var transfer = ManagedMailboxRecovery.Selected(crash.Managed)!;
         Assert.Equal(journal, File.ReadAllBytes(Path.Combine(crash.Epochs.Root, "owner", "thermal-mutation.journal")));
         Assert.Equal(ExitMarker(crash, 17, 1), File.ReadAllBytes(Path.Combine(crash.Attempts, "exited-17-1.bin")));
@@ -720,20 +721,20 @@ public sealed partial class NativeHandbackTests : IDisposable
         string[] fields = ManagedMailboxNativeCustody.ParseRetirement(File.ReadAllBytes(proof));
         Assert.Equal((9, handback.Commitment, "metadata-attempts-classified"), (fields.Length, fields[8], fields[4]));
         // Later readers accept the retired exit; a rerun re-verifies the same proof.
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(); }
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(); }
         Assert.Equal(record, File.ReadAllBytes(crash.RecordPath));
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(crash.Epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView()))
         {
             // The Service binds the record to this fresh derivation.
             Assert.Equal(handback.Commitment, Assert.Single(native.Handbacks, pair => pair.Key == crash.Record.Epoch).Value);
             ManagedMailboxRecovery.Resolve(crash.Managed, native, _ => { });
         }
         byte[] terminalProof = File.ReadAllBytes(ManagedMailboxRecovery.PathFor(crash.Managed, transfer, "native-proof"));
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(crash.Epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView()))
         { native.RequirePreservedResolution(transfer, retired, terminalProof, "consumed-and-retired"); }
         // Production startup admission hands the Service this binding and a view
         // of the namespace that holds the record, after native custody ends.
-        using (var startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(crash.Epochs.RetainFixtureView()),
+        using (var startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView()),
             _ => null, _ => null, _ => null))
         {
             Assert.Equal(handback.Commitment, Assert.Single(startup.NativeHandbacks.Commitments, pair => pair.Key == crash.Record.Epoch).Value);
@@ -782,7 +783,7 @@ public sealed partial class NativeHandbackTests : IDisposable
         }
         string[] attempts = Snapshot(crash.Attempts);
         string[] records = Snapshot(crash.Generation);
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);
         Assert.Equal(Enum.Parse<NativeRecoveryReason>(refusal), Assert.Throws<NativeRecoveryException>(() => selection.RetireRecoverableSelection(17, 1, writer)).Reason);
         Assert.NotEqual(NativeEpochPhase.Retired, selection.Record.Phase);
         Assert.Equal(attempts, Snapshot(crash.Attempts));
@@ -795,10 +796,10 @@ public sealed partial class NativeHandbackTests : IDisposable
     {
         using var crash = await Crashed(2);
         // Readers and custody of another generation cannot establish this exit.
-        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => WindowsNativeTrustLifecycle.AcquireRetiredOwner(crash.Epochs)).Reason);
+        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs)).Reason);
         Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(
-            () => WindowsNativeTrustLifecycle.AcquireRetiredOwner(crash.Epochs, exitedUnderCustody: new string('9', 32))).Reason);
-        using (var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(crash.Epochs, exitedUnderCustody: crash.Record.Epoch))
+            () => NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs, exitedUnderCustody: new string('9', 32))).Reason);
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs, exitedUnderCustody: crash.Record.Epoch))
         {
             Assert.Equal(ExitMarker(crash, 17, 1), owner.PendingExit!.Bytes);
             Assert.Equal(crash.Record.Epoch, owner.Thermal.Handback!.Epoch);
@@ -811,7 +812,7 @@ public sealed partial class NativeHandbackTests : IDisposable
     {
         using var crash = await Crashed(2);
         TransportDrain(crash, 18, 2);
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);
         selection.RetireRecoverableSelection(18, 2, crash.Writer);
         Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
         Assert.True(File.Exists(crash.RecordPath));
@@ -829,8 +830,8 @@ public sealed partial class NativeHandbackTests : IDisposable
         using var crash = await Crashed(3);
         WindowsNativeHandback expected;
         NativeEpochRecord current;
-        using (var opened = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default)) { current = opened.Record; }
-        using (var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(crash.Epochs, exitedUnderCustody: crash.Record.Epoch))
+        using (var opened = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default)) { current = opened.Record; }
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(crash.Epochs, exitedUnderCustody: crash.Record.Epoch))
         {
             expected = owner.Thermal.Handback!;
             crash.Writer.Persist(crash.Epochs, expected);
@@ -843,7 +844,7 @@ public sealed partial class NativeHandbackTests : IDisposable
             if (completed == "marker") { owner.PublishExit(crash.Epochs); }
         }
         byte[] record = File.ReadAllBytes(crash.RecordPath);
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);
         selection.RetireRecoverableSelection(17, 1, crash.Writer);
         Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
         Assert.Equal(record, File.ReadAllBytes(crash.RecordPath));
@@ -858,7 +859,7 @@ public sealed partial class NativeHandbackTests : IDisposable
         var pending = new NativeHandbackItem("aaaaaaaa-bbbb-cccc-dddd-000000000001", "performance", 3, "S-1-5-21-111-222-333-1002", "Balanced", null, null);
         crash.Writer.Persist(crash.Epochs, new WindowsNativeHandback(crash.Record.Epoch, pending, null, null, null, null));
         byte[] before = File.ReadAllBytes(crash.RecordPath);
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);
         selection.RetireRecoverableSelection(17, 1, crash.Writer);
         Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
         Assert.Equal(before, File.ReadAllBytes(crash.RecordPath));
@@ -869,7 +870,7 @@ public sealed partial class NativeHandbackTests : IDisposable
     {
         using var crash = await Crashed(2);
         crash.Epochs.Publish(crash.ResolutionPath, "planted"u8.ToArray());
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);
         Assert.Equal(NativeRecoveryReason.RetirementPublicationFailed, Assert.Throws<NativeRecoveryException>(() => selection.RetireRecoverableSelection(17, 1, crash.Writer)).Reason);
         Assert.False(File.Exists(crash.RecordPath));
         Assert.False(File.Exists(Path.Combine(crash.Attempts, "exited-17-1.bin")));
@@ -879,7 +880,7 @@ public sealed partial class NativeHandbackTests : IDisposable
     public async Task SettledCrashRetiresWithUnchangedV3AndNoRecord()
     {
         using var crash = await Crashed(5);
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);
         selection.RetireRecoverableSelection(17, 1);
         string proof = Assert.Single(Directory.GetFiles(crash.Proofs));
         Assert.StartsWith("OpenBlade.NativeRetirementProof.v3\n", File.ReadAllText(proof), StringComparison.Ordinal);
@@ -895,21 +896,21 @@ public sealed partial class NativeHandbackTests : IDisposable
     public async Task RecordForAGenerationItsHistoryDoesNotHandBackFencesCustody(string name)
     {
         using var crash = await Crashed(5);
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); }
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(crash.Epochs.RetainFixtureView()))
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); }
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView()))
         {
             Assert.Empty(native.Handbacks);
             Assert.Same(NativeHandbackBinding.None, native.HandbackBinding);
         }
         crash.Epochs.Publish(Path.Combine(crash.Generation, name), "planted"u8.ToArray());
-        Assert.Throws<IOException>(() => ManagedMailboxNativeCustody.AcquireForTests(crash.Epochs.RetainFixtureView()));
+        Assert.Throws<IOException>(() => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView()));
     }
 
     [Fact]
     public async Task HeldCustodyPublishesNoExitAndRetiresNothing()
     {
         using var crash = await Crashed(2);
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(crash.Epochs.RetainFixtureView(), default);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);
         using (new FileStream(Path.Combine(crash.Attempts, "custody.lock"), FileMode.Open, FileAccess.Read, FileShare.Read))
         { Assert.Equal(NativeRecoveryReason.ActiveOrUnknownCustody, Assert.Throws<NativeRecoveryException>(() => selection.RetireRecoverableSelection(17, 1, crash.Writer)).Reason); }
         Assert.False(File.Exists(Path.Combine(crash.Attempts, "exited-17-1.bin")));
@@ -942,11 +943,11 @@ public sealed partial class NativeHandbackTests : IDisposable
             sequence++; previous = NativeCanonical.Digest(bytes);
         }
         Thermal(epochs, Performance(firstNonce, 5));
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); first = selection.Record; }
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(17, 1); first = selection.Record; }
         byte[] firstProof;
-        using (var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(epochs))
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(epochs))
         { firstProof = WindowsNativeAttemptHistory.RequireDrained(epochs, first, Path.Combine(epochs.Root, first.Epoch), packages.Native.Service, owner); }
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView())) { ManagedMailboxRecovery.Resolve(managed, native, _ => { }); }
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView())) { ManagedMailboxRecovery.Resolve(managed, native, _ => { }); }
 
         using var secondTransfer = ManagedMailboxCorrectionTests.SignedTransfer(managed, packages, run with { Run = new string('9', 32), Process = "18:101" }, 'a');
         NativeEpochRecord second;
@@ -960,9 +961,9 @@ public sealed partial class NativeHandbackTests : IDisposable
             sequence++; previous = NativeCanonical.Digest(bytes);
         }
         Thermal(epochs, [.. Performance(firstNonce, 5), .. Performance(secondNonce, 2, "aaaaaaaa-bbbb-cccc-dddd-000000000002")]);
-        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(epochs.RetainFixtureView(), default))
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default))
         { selection.RetireRecoverableSelection(18, 2, new WindowsNativeHandbackWriter(null)); }
-        using (var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(epochs))
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(epochs))
         {
             Assert.Equal(second.Epoch, owner.Thermal.Handback!.Epoch);
             byte[] fresh = WindowsNativeAttemptHistory.RequireDrained(epochs, first, Path.Combine(epochs.Root, first.Epoch), packages.Native.Service, owner);

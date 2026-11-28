@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 // Canonical counterpart of portable battery_history.rs. No OS suppliers.
 internal static class WindowsNativeBatteryHistory
 {

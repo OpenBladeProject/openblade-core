@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Canonical counterpart of temporary_charge_history.rs. No Windows suppliers.
 internal static class WindowsNativeTemporaryChargeHistory
