@@ -71,7 +71,7 @@ internal sealed class ServiceMailboxHandoff : IDisposable
     // and legacy history, which refuses and fences startup when it needs trust.
     private static INativePackageAuthenticator ProductTrust => RefusingNativePackageAuthenticator.Instance;
     private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
-        OpenProductAdmission(RefusingNativePackageAuthenticator.Instance, _ => null);
+        OpenProductAdmission(ProductTrust, _ => null);
 #endif
 
     private static ManagedMailboxStartup.Admission OpenProductAdmission(INativePackageAuthenticator trust,

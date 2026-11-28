@@ -262,7 +262,8 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         if (retained.Disposition != disposition || retained.Epoch != (epoch?.Epoch ?? "not-reserved"))
         { throw new IOException("Preserved native resolution differs from its exact transfer."); }
         if (epoch is null) { return; }
-        var generation = generations[epoch.Epoch];
+        if (!generations.TryGetValue(epoch.Epoch, out var generation))
+        { throw new InvalidDataException("Preserved native resolution names epoch " + epoch.Epoch + ", which fresh custody does not hold."); }
         var fresh = ParseRetirement(generation.Proof);
         // Owner history can advance; today's owner is independently fenced.
         if (retained.Record != generation.Record || retained.Reservation != NativeCanonical.Digest(generation.Reservation)

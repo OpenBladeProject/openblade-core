@@ -319,6 +319,10 @@
       "patterns": ["build/Build-ThermalExternalDriftValidation.ps1", "build/Publish.ps1", "build/StoreSubmissionValidation.ps1", "build/installer/*", "build/development-deployment/*", "build/tools/OpenBlade.LocalDevDeployment.Tool/*", "src/OpenBlade.Deployment/*", "src/OpenBlade.DeploymentBroker/*", "src/OpenBlade.DeploymentClient/*", "src/OpenBlade.DevelopmentDeployment.Setup/*", "src/OpenBlade.Setup/LocalDevEnrollmentUser.cs", "src/OpenBlade.Setup/OpenBlade.Setup.csproj", "src/OpenBlade.Setup/Program.cs", "src/OpenBlade.Service/ServiceMailboxHandoff.cs", "src/*.cs"]
     },
     {
+      "test": "tests/Build.Tests/NativeCustodyRecordParsing.Tests.ps1",
+      "patterns": ["src/OpenBlade.NativeCustody/*", "tests/Build.Tests/NativeCustodyRecordParsing.Tests.ps1"]
+    },
+    {
       "test": "tests/Build.Tests/WindowsAppRuntimeNotificationResource.Tests.ps1",
       "patterns": ["build/WindowsAppRuntimeNotificationResource.ps1"]
     }

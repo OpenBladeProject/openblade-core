@@ -117,12 +117,12 @@ cleanly instead of crash-looping: it reports `SERVICE_STOPPED` with exit code
 entry, it logs one critical entry with the reason and the refusal's detail.
 Apart from lock contention, below, exactly these admission failures fence the
 same way: an `IOException` (including `NativeRecoveryException`), an
-`InvalidDataException` (including a malformed base64 record field), an
-`UnauthorizedAccessException`, and, in a LocalDev build, its own signature or
-manifest verification failure. Any other exception fails startup without a
-fence, and SCM restarts the Service. A release build
-installed on a PC with retained LocalDev native or transfer history therefore
-stays stopped until a LocalDev build resolves that history.
+`InvalidDataException` (including a malformed base64 record field and, in a
+LocalDev build, a malformed enrollment), an `UnauthorizedAccessException`, and,
+in a LocalDev build, its own signature or manifest verification failure. Any
+other exception fails startup without a fence, and SCM restarts the Service. A
+release build installed on a PC with retained LocalDev native or transfer
+history therefore stays stopped until a LocalDev build resolves that history.
 
 A sharing or lock violation that reaches admission, such as a stopping Service
 that still owns its handoff exclusion, is not a fence. Startup retries it for

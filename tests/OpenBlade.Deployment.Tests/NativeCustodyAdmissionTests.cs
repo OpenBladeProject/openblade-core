@@ -129,6 +129,56 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Equal(1, attempts);
     }
 
+    // An old terminal must re-read the current LocalDev enrollment; a malformed
+    // one is invalid custody data, so admission fences on the first attempt.
+    [Theory]
+    [InlineData("truncated", typeof(System.Text.Json.JsonException))]
+    [InlineData("array", typeof(InvalidOperationException))]
+    [InlineData("string-schema", typeof(InvalidOperationException))]
+    [InlineData("overflowing-schema", typeof(FormatException))]
+    public async Task MalformedLocalDevEnrollmentFencesUnderLocalDevTrust(string fault, Type parseFailure)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var original = await Packages('d');
+        using var transfer = SignedTransfer(files, original, Run(), '6');
+        var selected = ManagedMailboxRecovery.Selected(files)!;
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
+        using (var exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")))
+        { ManagedMailboxRecovery.Resolve(files, native); }
+        // Old-format terminal without its run or transfer projection.
+        File.Delete(ManagedMailboxHistory.RunPath(files, Run().Run));
+        File.Delete(ManagedMailboxRecovery.PathFor(files, selected, "history"));
+        const string fields = "\"installationId\":\"x\",\"enrolledAccountSid\":\"x\",\"deploymentPolicyId\":\"x\",\"brokerVersion\":\"x\","
+            + "\"developmentSigningKeyId\":\"x\",\"developmentSigningSubjectPublicKeyInfoBase64\":\"x\",\"enrolledAt\":\"x\"";
+        string enrollment = fault switch
+        {
+            "truncated" => "{\"schemaVersion\":1,",
+            "array" => "[]",
+            "string-schema" => "{\"schemaVersion\":\"1\"," + fields + "}",
+            _ => "{\"schemaVersion\":1e99," + fields + "}",
+        };
+        using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string path = Path.Combine(source.Root, "enrollment.json");
+        File.WriteAllBytes(path, System.Text.Encoding.UTF8.GetBytes(enrollment));
+        int reads = 0;
+        var trust = new LocalDevNativePackageTrust(() =>
+        {
+            reads++;
+            using var held = source.OpenFile(path);
+            return NativeLocalDevEnrollment.FromHeld(held);
+        });
+        var before = Snapshot(files.Root, unlockedOnly: true);
+        var fence = Assert.Throws<NativeCustodyFenceException>(() => NativeCustodyAdmission.Admit(
+            () => ManagedMailboxStartup.Open(
+                () => ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()),
+                _ => null, _ => null, native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(files.RetainFixtureView(), native)),
+            trust, _ => Assert.Fail("no wait")));
+        Assert.Equal(1, reads);
+        var refusal = Assert.IsType<InvalidDataException>(fence.InnerException);
+        Assert.Equal("Native LocalDev enrollment is malformed.", refusal.Message);
+        Assert.IsAssignableFrom(parseFailure, refusal.InnerException);
+        Preserved(files.Root, before, unlockedOnly: true);
+    }
+
     [Fact]
     public void UnclassifiedAdmissionFailureIsRethrownUnchangedWithoutRetry()
     {

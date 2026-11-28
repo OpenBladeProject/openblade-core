@@ -33,8 +33,9 @@ internal static class NativeCustodyAdmission
     // Exactly these fence: the refusing authenticator's refusal, the trust
     // domain's own authentication failure, IOException (NativeRecoveryException
     // among them), InvalidDataException (including a malformed record field,
-    // see NativeCanonical.Base64) and UnauthorizedAccessException. Anything
-    // else is unclassified and fails startup without a fence.
+    // see NativeCanonical.Base64, or LocalDev enrollment) and
+    // UnauthorizedAccessException. Anything else is unclassified and fails
+    // startup without a fence.
     [SupportedOSPlatform("windows")]
     internal static Failure Classify(Exception error, INativePackageAuthenticator trust)
     {

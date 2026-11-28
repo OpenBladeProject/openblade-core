@@ -42,9 +42,16 @@ internal sealed class NativeLocalDevEnrollment : IDisposable
         original.Position = 0;
         return FromCanonical(WindowsNativeEpochFiles.ReadBounded(original, 2048), null, null);
     }
+    // Strict: a malformed enrollment refuses as invalid data, like any other
+    // custody record, so admission fences instead of failing unclassified.
     private static NativeLocalDevEnrollment FromCanonical(byte[] bytes, WindowsNativeEpochFiles? storage, FileStream? held)
     {
-
+        try { return FromCanonicalCore(bytes, storage, held); }
+        catch (Exception error) when (error is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        { throw new InvalidDataException("Native LocalDev enrollment is malformed.", error); }
+    }
+    private static NativeLocalDevEnrollment FromCanonicalCore(byte[] bytes, WindowsNativeEpochFiles? storage, FileStream? held)
+    {
         using var document = System.Text.Json.JsonDocument.Parse(bytes);
         string[] required = ["schemaVersion", "installationId", "enrolledAccountSid", "deploymentPolicyId", "brokerVersion",
                 "developmentSigningKeyId", "developmentSigningSubjectPublicKeyInfoBase64", "enrolledAt"];
