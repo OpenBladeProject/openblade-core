@@ -40,5 +40,13 @@ internal static class NativeCanonical
         return values[1..^1];
     }
 
+    // A malformed base64 field is invalid record data, like any other field
+    // that differs, so admission fences it instead of failing unclassified.
+    internal static byte[] Base64(string field, string record)
+    {
+        try { return Convert.FromBase64String(field); }
+        catch (FormatException error) { throw new InvalidDataException(record + " carries a malformed base64 field.", error); }
+    }
+
     internal static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 }

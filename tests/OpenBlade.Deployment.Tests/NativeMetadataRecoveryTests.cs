@@ -214,7 +214,7 @@ public sealed class NativeMetadataRecoveryTests
         var refusal = Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection());
         // Only an owner writer held by another process is contention for admission.
         Assert.Equal(fault == "occupied-lock" ? NativeCustodyAdmission.Failure.Contention : NativeCustodyAdmission.Failure.Fence,
-            NativeCustodyAdmission.Classify(refusal));
+            NativeCustodyAdmission.Classify(refusal, LocalDevNativePackageTrust.Default));
         AssertSnapshot(before, directory);
         Assert.False(File.Exists(Path.Combine(directory, "Retired.bin")));
         if (fault == "missing-lock") { Assert.False(File.Exists(ownerLock)); }

@@ -52,7 +52,7 @@ internal static class ManagedMailboxLegacyRecovery
         byte[] proof = ManagedMailboxRecovery.ReadOptional(files, proofPath) ?? fresh.Proof;
         var fields = NativeCanonical.ParseLines(proof, "OpenBlade.ManagedNativeResolution.v2", 7);
         if (fields[0] != NativeCanonical.Digest(transfer.Encode()) || fields[1] != fresh.Disposition || fields[2] != original.Epoch.Epoch
-            || fields[3] != NativeCanonical.Digest(Convert.FromBase64String(fields[5])) || !NativeCanonical.IsHex(fields[4], 64))
+            || fields[3] != NativeCanonical.Digest(NativeCanonical.Base64(fields[5], "OpenBlade.ManagedNativeResolution.v2")) || !NativeCanonical.IsHex(fields[4], 64))
         { throw new IOException("Legacy terminal proof is unmatched."); }
         native.RequirePreservedResolution(transfer, original.Epoch, proof, fresh.Disposition);
         byte[] terminal = NativeCanonical.Lines("OpenBlade.ManagedMailboxLegacyTerminal.v2", NativeCanonical.Digest(runBytes), NativeCanonical.Digest(requestBytes),

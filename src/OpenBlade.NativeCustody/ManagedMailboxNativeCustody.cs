@@ -77,7 +77,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
                 if (preparationBytes is not null)
                 {
                     var f = NativeCanonical.ParseLines(preparationBytes, "OpenBlade.ManagedNativePreparation.v2", 3);
-                    preparationOrigin = Convert.FromBase64String(f[0]); preparationBinding = Convert.FromBase64String(f[1]);
+                    preparationOrigin = NativeCanonical.Base64(f[0], "OpenBlade.ManagedNativePreparation.v2"); preparationBinding = NativeCanonical.Base64(f[1], "OpenBlade.ManagedNativePreparation.v2");
                     _ = NativeEpochRecord.Parse(preparationOrigin);
                     if (origin is not null && !origin.AsSpan().SequenceEqual(preparationOrigin)) { throw new IOException("Native preparation origin differs."); }
                     held.Add(files.OpenFile(Path.Combine(directory, "preparation.bin")));
@@ -204,7 +204,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         ParseResolution(ManagedMailboxSelection transfer, NativeEpochRecord? epoch, byte[] proof)
     {
         var f = NativeCanonical.ParseLines(proof, "OpenBlade.ManagedNativeResolution.v2", 7);
-        byte[] evidence = Convert.FromBase64String(f[5]);
+        byte[] evidence = NativeCanonical.Base64(f[5], "OpenBlade.ManagedNativeResolution.v2");
         if (f[0] != NativeCanonical.Digest(transfer.Encode()) || f[1] is not ("canceled-before-native-use" or "consumed-and-retired")
             || f[3] != NativeCanonical.Digest(evidence) || !NativeCanonical.IsHex(f[4], 64)
             || f[2] != "not-reserved" && !NativeCanonical.IsHex(f[2], 32)
@@ -219,9 +219,9 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         else
         {
             var g = NativeCanonical.ParseLines(evidence, "OpenBlade.ManagedNativeGenerationProof.v2", 5);
-            record = NativeEpochRecord.Parse(Convert.FromBase64String(g[0]));
-            retired = ParseRetirement(Convert.FromBase64String(g[1]));
-            reservation = g[2]; spaceBytes = Convert.FromBase64String(g[3]);
+            record = NativeEpochRecord.Parse(NativeCanonical.Base64(g[0], "OpenBlade.ManagedNativeGenerationProof.v2"));
+            retired = ParseRetirement(NativeCanonical.Base64(g[1], "OpenBlade.ManagedNativeGenerationProof.v2"));
+            reservation = g[2]; spaceBytes = NativeCanonical.Base64(g[3], "OpenBlade.ManagedNativeGenerationProof.v2");
             if (record.Epoch != f[2] || record.Request != transfer.Value.Request || record.Installation != transfer.Value.Installation
                 || record.Package != transfer.Value.Package || !NativeCanonical.IsHex(reservation, 64)
                 || record.Phase != (f[1] == "canceled-before-native-use" ? NativeEpochPhase.Provisional : NativeEpochPhase.Retired)

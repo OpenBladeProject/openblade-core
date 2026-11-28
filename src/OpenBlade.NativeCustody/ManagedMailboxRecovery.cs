@@ -14,7 +14,7 @@ internal sealed record ManagedMailboxSelection(long Ordinal, string PreviousTerm
         if (!long.TryParse(f[0], NumberStyles.None, CultureInfo.InvariantCulture, out long ordinal) || ordinal < 1
             || ordinal.ToString(CultureInfo.InvariantCulture) != f[0] || !NativeCanonical.IsHex(f[1], 64))
         { throw new InvalidDataException("Transfer selection differs."); }
-        var value = new ManagedMailboxSelection(ordinal, f[1], Convert.FromBase64String(f[2]), Convert.FromBase64String(f[3]));
+        var value = new ManagedMailboxSelection(ordinal, f[1], NativeCanonical.Base64(f[2], "OpenBlade.ManagedMailboxTransfer.v2"), NativeCanonical.Base64(f[3], "OpenBlade.ManagedMailboxTransfer.v2"));
         _ = ManagedMailboxRun.Parse(value.Run);
         if (value.Value.RunDigest != NativeCanonical.Digest(value.Run) || !value.Encode().AsSpan().SequenceEqual(bytes))
         { throw new InvalidDataException("Transfer selection original differs."); }

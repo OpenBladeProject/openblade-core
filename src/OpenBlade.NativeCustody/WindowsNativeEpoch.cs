@@ -110,7 +110,7 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
                 string[] prior = NativeCanonical.ParseLines(priorBytes, legacy ? "OpenBlade.NativePackage.v1" : "OpenBlade.NativePackage.v2", legacy ? 12 : 13);
                 foreach (string encoded in prior[8..10])
                 {
-                    byte[] priorArtifact = Convert.FromBase64String(encoded);
+                    byte[] priorArtifact = NativeCanonical.Base64(encoded, "OpenBlade.NativePackage");
                     string[] artifact = NativeArtifact.RecordFields(priorArtifact);
                     foreach (var candidate in new[] { package.Service, package.Agent })
                     {

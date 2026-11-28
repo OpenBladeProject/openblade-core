@@ -10,7 +10,7 @@ internal static class NativeVerificationProjection
         string[] f = NativeCanonical.ParseLines(bytes, "OpenBlade.NativeVerification.v1", 7);
         if (f[0] != "LocalDev" || !Guid.TryParseExact(f[1], "D", out var installation) || installation == Guid.Empty
             || f[2].Length == 0 || !NativeCanonical.IsHex(f[3], 64) || !NativeCanonical.IsHex(f[5], 64)
-            || NativeCanonical.Digest(Convert.FromBase64String(f[4])) != f[3])
+            || NativeCanonical.Digest(NativeCanonical.Base64(f[4], "OpenBlade.NativeVerification.v1")) != f[3])
         { throw new InvalidDataException("Native public verification projection differs."); }
         return (installation, f[3], f[4]);
     }

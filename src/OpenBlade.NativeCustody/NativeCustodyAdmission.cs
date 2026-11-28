@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.Versioning;
 
 namespace OpenBlade.NativeCustody;
 
@@ -28,13 +29,17 @@ internal static class NativeCustodyAdmission
     internal static IReadOnlyList<TimeSpan> ContentionWaits { get; } =
         [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)];
 
-    internal static Failure Classify(Exception error)
+    // Exactly these fence: the refusing authenticator's refusal, the trust
+    // domain's own authentication failure, IOException (NativeRecoveryException
+    // among them), InvalidDataException (including a malformed record field,
+    // see NativeCanonical.Base64) and UnauthorizedAccessException. Anything
+    // else is unclassified and fails startup without a fence.
+    [SupportedOSPlatform("windows")]
+    internal static Failure Classify(Exception error, INativePackageAuthenticator trust)
     {
         if (IsContention(error)) { return Failure.Contention; }
-        // NativeRecoveryException is an IOException. Every structural refusal
-        // in custody is one of these types; anything else stays unclassified.
         return error is NativePackageTrustRefusedException or IOException or InvalidDataException or UnauthorizedAccessException
-            ? Failure.Fence : Failure.Unclassified;
+            || trust.IsAuthenticationFailure(error) ? Failure.Fence : Failure.Unclassified;
     }
 
     // Sharing (32) and lock (33) violations at any depth, including the raw
@@ -55,8 +60,10 @@ internal static class NativeCustodyAdmission
 
     // Retries only contention, logging each wait. Each attempt is a complete
     // fresh admission, the same one a restarted process runs, so it re-reads
-    // custody state and still fences on real evidence.
-    internal static T Admit<T>(Func<T> admit, Action<TimeSpan>? wait = null)
+    // custody state and still fences on real evidence. The trust is the one
+    // the admission authenticates with.
+    [SupportedOSPlatform("windows")]
+    internal static T Admit<T>(Func<T> admit, INativePackageAuthenticator trust, Action<TimeSpan>? wait = null)
     {
         wait ??= Thread.Sleep;
         for (int attempt = 0; ; attempt++)
@@ -64,7 +71,7 @@ internal static class NativeCustodyAdmission
             try { return admit(); }
             catch (Exception error)
             {
-                switch (Classify(error))
+                switch (Classify(error, trust))
                 {
                     case Failure.Contention when attempt < ContentionWaits.Count:
                         Trace.TraceWarning("Native custody is held by another process; admission retries in {0} ms: {1}",
