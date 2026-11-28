@@ -94,9 +94,45 @@ running. It never stops that Service automatically.
 ## Managed upgrade prerequisite
 
 An old, uninstrumented Service cannot be certified retrospectively. Before native
-read cutover, a later authorized rollout must install and run this handoff-capable
-managed build from an enrolled, signed standard LocalDev package. During that
-managed upgrade the Service authenticates the broker's original signed package,
+read cutover, a later authorized rollout must install and run a handoff-capable
+managed build from an enrolled, signed standard LocalDev package.
+
+No installable package contains such a build yet. Only a Service compiled with
+`OpenBladeLocalDevDeployment=true` carries the LocalDev trust domain and broker
+(`OPENBLADE_LOCAL_DEV_DEPLOYMENT` in `ServiceMailboxHandoff.cs`). `build/Publish.ps1`
+passes that property only to Setup and the installer UI, and only on the
+LocalDev channel. Its payload guard refuses `OpenBlade.Deployment.dll` and the broker in every
+channel. The standard LocalDev package therefore installs a Service without
+trust or handoff capability. A real LocalDev Service build needs Publish.ps1 to
+pass the property to the Service and to the Guardian and Capture that carry its
+references, and a reviewed LocalDev-channel exception to that guard, while
+release channels keep refusing both assemblies.
+
+Every other Service build uses `RefusingNativePackageAuthenticator`. It never
+enrolls a managed run, so a preserved build selection alone does not stop it,
+but it still resolves every retained native epoch, managed transfer and legacy
+history. History that needs authentication refuses, and the Service stops
+cleanly instead of crash-looping: it reports `SERVICE_STOPPED` with exit code
+0, which Setup's restart actions ignore. Besides the host's own startup-fault
+entry, it logs one critical entry with the reason and the refusal's detail.
+Apart from lock contention, below, exactly these admission failures fence the
+same way: an `IOException` (including `NativeRecoveryException`), an
+`InvalidDataException` (including a malformed base64 record field and, in a
+LocalDev build, a malformed enrollment), an `UnauthorizedAccessException`, and,
+in a LocalDev build, its own signature or manifest verification failure. Any
+other exception fails startup without a fence, and SCM restarts the Service. A
+release build installed on a PC with retained LocalDev native or transfer
+history therefore stays stopped until a LocalDev build resolves that history.
+
+A sharing or lock violation that reaches admission, such as a stopping Service
+that still owns its handoff exclusion, is not a fence. Startup retries it for
+about six seconds, logging each wait, then logs one critical entry with the
+held path and Win32 error and fails, so Setup's restart actions start the
+Service again. Optional mailbox storage and the legacy exclusion currently
+treat contention as absent storage instead, tracked in
+[#1021](https://github.com/OpenBladeProject/openblade-core/issues/1021).
+
+During a managed upgrade the LocalDev Service authenticates the broker's original signed package,
 verifies its actual resolved Service dependency closure and loaded module IDs,
 and preserves the original package/signature/enrollment binding in protected
 `%ProgramData%\OpenBlade\ManagedHandoff` storage under the installer-protected

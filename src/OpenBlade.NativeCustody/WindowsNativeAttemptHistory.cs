@@ -1,4 +1,4 @@
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Caller holds both the epoch writer and the service's SAME custody lock. This
 // certifies metadata retirement only. Firmware ownership is a separate fence.
@@ -9,7 +9,7 @@ internal static class WindowsNativeAttemptHistory
     internal const int MaximumEntries = 1 + 2 * MaximumAttempts;
 
     internal static byte[] RequireDrained(WindowsNativeEpochFiles files, NativeEpochRecord record, string directory,
-        NativeArtifact service, WindowsNativeTrustLifecycle.OwnerLease owner, uint? expectedPid = null, long? expectedCreated = null, byte[]? preparationOrigin = null)
+        NativeArtifact service, NativeOwnerCustody.OwnerLease owner, uint? expectedPid = null, long? expectedCreated = null, byte[]? preparationOrigin = null)
     {
         if (!service.HasStartupCustody)
         { throw new NativeRecoveryException(NativeRecoveryReason.LegacyLaunchEvidenceUnavailable, "This native artifact predates durable launch custody; stopped-state drain is unproven."); }

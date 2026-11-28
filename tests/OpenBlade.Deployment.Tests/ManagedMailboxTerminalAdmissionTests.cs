@@ -1,4 +1,5 @@
 using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -23,7 +24,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             ["transfer-current.bin"] = selected.Encode()
         };
         Assert.Equal(expected.Keys.Order(), Snapshot(files.Root).Keys.Order());
-        Preserved(files.Root, expected);
+        PreservedExisting(files.Root, expected);
     }
 
     [Theory]
@@ -136,7 +137,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             Path.GetRelativePath(files.Root, ManagedMailboxRecovery.PathFor(files, selected, "request")),
             Path.GetRelativePath(files.Root, ManagedMailboxRecovery.PathFor(files, selected, "run")), "transfer-current.bin"
         }).Order(), completed.Keys.Order());
-        Preserved(files.Root, before);
+        PreservedExisting(files.Root, before);
         Assert.Equal(nativeBefore.Keys.Order(), Snapshot(epochs.Root).Keys.Order()); Preserved(epochs.Root, nativeBefore);
     }
 }

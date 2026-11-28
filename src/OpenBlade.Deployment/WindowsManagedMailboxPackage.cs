@@ -5,13 +5,14 @@ using System.Reflection.PortableExecutable;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment;
 
 // The original signed managed upgrade, retained before broker staging cleanup.
 // Hashes reported by a running Service are never their own trust anchor.
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsManagedMailboxPackage : IDisposable
+internal sealed class WindowsManagedMailboxPackage : IAuthenticatedManagedPackage
 {
     private readonly FileStream package;
     private readonly IDisposable leases;
@@ -20,11 +21,10 @@ internal sealed class WindowsManagedMailboxPackage : IDisposable
     private readonly ImmutableArray<WindowsNativeInventoryBurnExtractor.ManagedDeclaration> declarations;
     private readonly List<IDisposable> installed = [];
     internal OpenBladeVerifiedRelease Release { get; }
-    internal string PackageDigest => Release.Manifest.InstallerSha256;
-    internal string Installation => enrollment.InstallationId.ToString("N");
-    internal string EnrollmentDigest => NativeCanonical.Digest(enrollment.Projection);
-    internal byte[] VerificationProjection => (byte[])enrollment.Projection.Clone();
-    internal sealed record BuildIdentity(string Executable, string Closure, string Module);
+    public string PackageDigest => Release.Manifest.InstallerSha256;
+    public string Installation => enrollment.InstallationId.ToString("N");
+    public string EnrollmentDigest => NativeCanonical.Digest(enrollment.Projection);
+    public byte[] VerificationProjection => (byte[])enrollment.Projection.Clone();
 
     private WindowsManagedMailboxPackage(FileStream package, IDisposable leases, NativeLocalDevEnrollment enrollment,
         byte[] manifest, byte[] signature, OpenBladeVerifiedRelease release,
@@ -49,14 +49,14 @@ internal sealed class WindowsManagedMailboxPackage : IDisposable
         catch { package.Dispose(); leases.Dispose(); enrollment.Dispose(); throw; }
     }
 
-    internal BuildIdentity AuthenticateInstalled(string directory) =>
+    public ManagedServiceBuildIdentity AuthenticateInstalled(string directory) =>
         AuthenticateCore(WindowsNativeEpochFiles.OpenProtected(directory)).Identity;
 
     // Also proves that the running Service loaded exactly that closure. It compares
     // each loaded assembly's file origin, which only the framework-dependent Service
     // image has; the annotation keeps the single-file Setup from reaching it.
     [RequiresAssemblyFiles("Compares the running Service's loaded assemblies with their installed files.")]
-    internal BuildIdentity AuthenticateLoadedService(string directory)
+    public ManagedServiceBuildIdentity AuthenticateLoadedService(string directory)
     {
         var files = WindowsNativeEpochFiles.OpenProtected(directory);
         var (identity, closure, module) = AuthenticateCore(files);
@@ -81,10 +81,10 @@ internal sealed class WindowsManagedMailboxPackage : IDisposable
     }
 
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
-    internal BuildIdentity AuthenticateFixture(WindowsNativeEpochFiles files) => AuthenticateCore(files).Identity;
+    internal ManagedServiceBuildIdentity AuthenticateFixture(WindowsNativeEpochFiles files) => AuthenticateCore(files).Identity;
 #endif
 
-    private (BuildIdentity Identity, IReadOnlyCollection<string> Closure, Guid Module) AuthenticateCore(WindowsNativeEpochFiles files)
+    private (ManagedServiceBuildIdentity Identity, IReadOnlyCollection<string> Closure, Guid Module) AuthenticateCore(WindowsNativeEpochFiles files)
     {
         string directory = files.Root;
         installed.Add(files);
@@ -153,13 +153,13 @@ internal sealed class WindowsManagedMailboxPackage : IDisposable
             actual.Keys, module);
     }
 
-    internal void ReleaseInstalledPins()
+    public void ReleaseInstalledPins()
     {
         for (int i = installed.Count - 1; i >= 0; i--) { installed[i].Dispose(); }
         installed.Clear();
     }
 
-    internal void Preserve(WindowsNativeEpochFiles files)
+    public void Preserve(WindowsNativeEpochFiles files)
     {
         string directory = Path.Combine(files.Root, "build-" + PackageDigest);
         if (!WindowsNativeEpochFiles.IsPresentDirectory(directory))

@@ -1893,15 +1893,15 @@ const REAL_AGENT_IMPORTS: [&str; 15] = [
     "KERNEL32.dll",
 ];
 
-/// The managed package source, whose `IsSystemImport` must admit exactly the
+/// The managed artifact source, whose `IsSystemImport` must admit exactly the
 /// names of [`SYSTEM_IMPORTS`] and then only the API-set rule; the Rust
 /// workflow also runs on its changes.
-const MANAGED_PACKAGE: &str =
-    include_str!("../../../../src/OpenBlade.Deployment/WindowsNativePackage.cs");
+const MANAGED_ARTIFACT: &str =
+    include_str!("../../../../src/OpenBlade.NativeCustody/NativeArtifact.cs");
 
 #[test]
 fn the_import_allowlist_matches_the_managed_allowlist() {
-    let (_, rule) = MANAGED_PACKAGE
+    let (_, rule) = MANAGED_ARTIFACT
         .split_once("bool IsSystemImport(string name) =>")
         .expect("the managed allowlist");
     let (rule, _) = rule.split_once(';').expect("one expression");
@@ -2028,7 +2028,7 @@ fn the_identity_bounds_match_the_managed_and_build_script_bounds() {
         format!("internal const int MaximumIdentityBytes = {MAX_IDENTITY_BYTES};"),
         format!("internal const int MaximumRecordBase64 = {MAX_ARTIFACT_RECORD_BASE64};"),
     ] {
-        assert_eq!(MANAGED_PACKAGE.matches(&constant).count(), 1, "{constant}");
+        assert_eq!(MANAGED_ARTIFACT.matches(&constant).count(), 1, "{constant}");
     }
     // build.rs mounts the same module once and names the bound only in its
     // assert, path-qualified. This is a text check: it catches a second module,

@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Runtime.Versioning;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 internal sealed record ManagedMailboxSelection(long Ordinal, string PreviousTerminal, byte[] Run, byte[] Request)
 {
@@ -14,7 +14,7 @@ internal sealed record ManagedMailboxSelection(long Ordinal, string PreviousTerm
         if (!long.TryParse(f[0], NumberStyles.None, CultureInfo.InvariantCulture, out long ordinal) || ordinal < 1
             || ordinal.ToString(CultureInfo.InvariantCulture) != f[0] || !NativeCanonical.IsHex(f[1], 64))
         { throw new InvalidDataException("Transfer selection differs."); }
-        var value = new ManagedMailboxSelection(ordinal, f[1], Convert.FromBase64String(f[2]), Convert.FromBase64String(f[3]));
+        var value = new ManagedMailboxSelection(ordinal, f[1], NativeCanonical.Base64(f[2], "OpenBlade.ManagedMailboxTransfer.v2"), NativeCanonical.Base64(f[3], "OpenBlade.ManagedMailboxTransfer.v2"));
         _ = ManagedMailboxRun.Parse(value.Run);
         if (value.Value.RunDigest != NativeCanonical.Digest(value.Run) || !value.Encode().AsSpan().SequenceEqual(bytes))
         { throw new InvalidDataException("Transfer selection original differs."); }
@@ -168,7 +168,7 @@ internal static partial class ManagedMailboxRecovery
     internal static void ValidateTerminal(WindowsNativeEpochFiles files, ManagedMailboxSelection selected) =>
         new RetainedRecords(files, selected).RequireCompleted();
     internal static void Resolve(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native,
-        Action<ManagedMailboxSelection>? authenticate = null, Func<NativeLocalDevEnrollment>? acquireEnrollment = null)
+        Action<ManagedMailboxSelection>? authenticate = null)
     {
         var selected = Selected(files);
         if (selected is null) { native.RequireSafe(); return; }
@@ -178,7 +178,7 @@ internal static partial class ManagedMailboxRecovery
             .Where(p => Path.GetFileName(p) != "transfer-current.bin").Order(StringComparer.Ordinal))
         {
             var transfer = ManagedMailboxSelection.Parse(Read(files, path));
-            ResolveOne(files, native, transfer, authenticate, terminalOnly: transfer.Ordinal < selected.Ordinal, acquireEnrollment);
+            ResolveOne(files, native, transfer, authenticate, terminalOnly: transfer.Ordinal < selected.Ordinal);
         }
         native.RequireSafe();
     }
@@ -202,7 +202,7 @@ internal static partial class ManagedMailboxRecovery
         native.RequireSafe();
     }
     private static void ResolveOne(WindowsNativeEpochFiles files, ManagedMailboxNativeCustody native,
-        ManagedMailboxSelection selected, Action<ManagedMailboxSelection>? authenticate, bool terminalOnly, Func<NativeLocalDevEnrollment>? acquireEnrollment = null)
+        ManagedMailboxSelection selected, Action<ManagedMailboxSelection>? authenticate, bool terminalOnly)
     {
         var records = new RetainedRecords(files, selected);
         records.RequireOriginal();
@@ -236,7 +236,7 @@ internal static partial class ManagedMailboxRecovery
         // Current enrollment is usable only when its exact projection matches
         // the original binding; positive historical bytes survive rotation.
         Action? publishHistory = null;
-        if (authenticate is null) { publishHistory = Authenticate(files, selected, records, epoch is null ? null : native.RequireProjection(epoch), acquireEnrollment); }
+        if (authenticate is null) { publishHistory = Authenticate(native.PackageTrust, files, selected, records, epoch is null ? null : native.RequireProjection(epoch)); }
         else { authenticate(selected); }
         var resolution = native.Resolve(selected, epoch);
         byte[] proof = records.Proof ?? resolution.Proof;
@@ -271,7 +271,7 @@ internal static partial class ManagedMailboxRecovery
     internal static void PreserveRunHistory(WindowsNativeEpochFiles files, byte[] run, byte[] binding, byte[] projection) =>
         ExactOrPublish(files, ManagedMailboxHistory.RunPath(files, ManagedMailboxRun.Parse(run).Run), RunHistory(run, binding, projection));
 
-    private static Action Authenticate(WindowsNativeEpochFiles files, ManagedMailboxSelection selected, RetainedRecords records, byte[]? projection, Func<NativeLocalDevEnrollment>? acquireEnrollment)
+    private static Action Authenticate(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, ManagedMailboxSelection selected, RetainedRecords records, byte[]? projection)
     {
         byte[] bindingBytes = records.BindingBytes;
         var binding = records.Binding;
@@ -286,8 +286,8 @@ internal static partial class ManagedMailboxRecovery
         }
         // Legacy data can upgrade only from positively recovered exact original
         // projection bytes, never from a merely compatible current enrollment.
-        using var package = projection is null ? WindowsManagedMailboxPackage.OpenCached(files, binding.Package, acquireEnrollment)
-            : WindowsManagedMailboxPackage.OpenCachedHistorical(files, binding.Package, projection);
+        using var package = projection is null ? trust.OpenCachedManaged(files, binding.Package)
+            : trust.OpenCachedManagedHistorical(files, binding.Package, projection);
         if (package.Installation != binding.Installation || package.EnrollmentDigest != binding.Enrollment)
         { throw new IOException("Managed original enrolled package differs."); }
         byte[] originalHistory = RunHistory(selected.Run, bindingBytes, package.VerificationProjection);

@@ -1,5 +1,5 @@
 using System.Security.Cryptography;
-using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Setup;
 
@@ -10,7 +10,7 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
 {
     private readonly ISetupPayloadTransaction payload;
     private readonly WindowsNativeEpochFiles files;
-    private readonly WindowsNativePackage package;
+    private readonly IAuthenticatedNativePackage package;
     private readonly Guid request;
     private WindowsNativeEpochTransaction? epoch;
     private SetupCandidateLaunch? launch;
@@ -24,7 +24,7 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
     private readonly ManagedMailboxStorage? mailboxStorage;
 
     internal SetupNativePackageTransaction(ISetupPayloadTransaction payload, WindowsNativeEpochFiles files,
-        WindowsNativePackage package, Guid request, Action<NativeEpochBoundary>? preparationBoundary = null, SetupNativeReadinessAdapters? readiness = null,
+        IAuthenticatedNativePackage package, Guid request, Action<NativeEpochBoundary>? preparationBoundary = null, SetupNativeReadinessAdapters? readiness = null,
         WindowsManagedMailboxTransfer? managedTransfer = null, ManagedMailboxStorage? mailboxStorage = null)
     {
         this.payload = payload;

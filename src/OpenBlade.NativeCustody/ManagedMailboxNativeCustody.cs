@@ -1,6 +1,6 @@
 using System.Runtime.Versioning;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Independently authenticates every retained native generation. Holding original
 // attempt custody and the SAME owner writer fences late startup/firmware owners.
@@ -21,25 +21,30 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     private readonly string ownerCommitment;
     private readonly byte[] namespaceProof;
     private sealed record Generation(NativeEpochRecord Record, byte[] Proof, byte[] Reservation, bool Preparation, bool RequiresMailboxHandoff, byte[] Projection, string Source, byte[]? PreparationBinding);
-    private ManagedMailboxNativeCustody()
+    // Authenticates every retained native package and managed upgrade this
+    // custody admits. Recovery, history and installed-selection checks use it.
+    internal INativePackageAuthenticator PackageTrust { get; }
+    private ManagedMailboxNativeCustody(INativePackageAuthenticator trust)
     {
+        PackageTrust = trust;
         ownerCommitment = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerAbsent.v2", "verified-native-namespace-absent"));
         namespaceProof = NativeCanonical.Lines("OpenBlade.ManagedNativeNamespace.v2", "native-namespace-absent", ownerCommitment);
     }
-    internal static ManagedMailboxNativeCustody Acquire()
+    internal static ManagedMailboxNativeCustody Acquire(INativePackageAuthenticator trust)
     {
         WindowsNativeEpochFiles.RequireLegacyStoreAbsent();
-        if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return new(); }
-        return new(WindowsNativeEpochFiles.OpenProduct());
+        if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return new(trust); }
+        return new(WindowsNativeEpochFiles.OpenProduct(), trust);
     }
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
-    internal static ManagedMailboxNativeCustody AcquireForTests(WindowsNativeEpochFiles files) => new(files);
+    internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => new(files, trust);
 #endif
     // Caller already retains the SAME native writer; this view never releases it.
-    internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files) => new(files, acquireWriter: false);
-    private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, bool acquireWriter = true)
+    internal static ManagedMailboxNativeCustody AcquireUnderWriter(WindowsNativeEpochFiles files, INativePackageAuthenticator trust) => new(files, trust, acquireWriter: false);
+    private ManagedMailboxNativeCustody(WindowsNativeEpochFiles files, INativePackageAuthenticator trust, bool acquireWriter = true)
     {
         this.files = files;
+        PackageTrust = trust;
         try
         {
             if (acquireWriter) { writer = files.AcquireWriter(); }
@@ -72,7 +77,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
                 if (preparationBytes is not null)
                 {
                     var f = NativeCanonical.ParseLines(preparationBytes, "OpenBlade.ManagedNativePreparation.v2", 3);
-                    preparationOrigin = Convert.FromBase64String(f[0]); preparationBinding = Convert.FromBase64String(f[1]);
+                    preparationOrigin = NativeCanonical.Base64(f[0], "OpenBlade.ManagedNativePreparation.v2"); preparationBinding = NativeCanonical.Base64(f[1], "OpenBlade.ManagedNativePreparation.v2");
                     _ = NativeEpochRecord.Parse(preparationOrigin);
                     if (origin is not null && !origin.AsSpan().SequenceEqual(preparationOrigin)) { throw new IOException("Native preparation origin differs."); }
                     held.Add(files.OpenFile(Path.Combine(directory, "preparation.bin")));
@@ -93,7 +98,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
                     }
                     WindowsNativeEpochFiles.RequireAbsent(Path.Combine(directory, "submission.bin"));
                 }
-                var package = WindowsNativeInstalledSelection.AuthenticateManagedHistoryAsync(files.RetainView(), record, preparation, CancellationToken.None, preparation ? preparationOrigin : null).GetAwaiter().GetResult();
+                var package = WindowsNativeInstalledSelection.AuthenticateManagedHistoryAsync(PackageTrust, files.RetainView(), record, preparation, CancellationToken.None, preparation ? preparationOrigin : null).GetAwaiter().GetResult();
                 held.Add(package);
                 var attempts = files.RetainDirectory(Path.Combine(directory, "attempts")); held.Add(attempts);
                 var custody = files.AcquireServiceCustody(Path.Combine(directory, "attempts", "custody.lock")); held.Add(custody);
@@ -122,7 +127,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
                 throw new IOException("Unknown or unmatched native namespace evidence was preserved.");
             }
             // All original custody precedes the one global owner writer.
-            var owner = WindowsNativeTrustLifecycle.AcquireRetiredOwner(files); held.Add(owner);
+            var owner = NativeOwnerCustody.AcquireRetiredOwner(files); held.Add(owner);
             ownerCommitment = owner.Commitment;
             // A crashed generation hands back only what this fresh read derives.
             if (owner.Thermal.Handback is { IsEmpty: false } handback) { Handbacks = new Dictionary<string, string>(StringComparer.Ordinal) { [handback.Epoch] = handback.Commitment }; }
@@ -199,7 +204,7 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         ParseResolution(ManagedMailboxSelection transfer, NativeEpochRecord? epoch, byte[] proof)
     {
         var f = NativeCanonical.ParseLines(proof, "OpenBlade.ManagedNativeResolution.v2", 7);
-        byte[] evidence = Convert.FromBase64String(f[5]);
+        byte[] evidence = NativeCanonical.Base64(f[5], "OpenBlade.ManagedNativeResolution.v2");
         if (f[0] != NativeCanonical.Digest(transfer.Encode()) || f[1] is not ("canceled-before-native-use" or "consumed-and-retired")
             || f[3] != NativeCanonical.Digest(evidence) || !NativeCanonical.IsHex(f[4], 64)
             || f[2] != "not-reserved" && !NativeCanonical.IsHex(f[2], 32)
@@ -214,9 +219,9 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         else
         {
             var g = NativeCanonical.ParseLines(evidence, "OpenBlade.ManagedNativeGenerationProof.v2", 5);
-            record = NativeEpochRecord.Parse(Convert.FromBase64String(g[0]));
-            retired = ParseRetirement(Convert.FromBase64String(g[1]));
-            reservation = g[2]; spaceBytes = Convert.FromBase64String(g[3]);
+            record = NativeEpochRecord.Parse(NativeCanonical.Base64(g[0], "OpenBlade.ManagedNativeGenerationProof.v2"));
+            retired = ParseRetirement(NativeCanonical.Base64(g[1], "OpenBlade.ManagedNativeGenerationProof.v2"));
+            reservation = g[2]; spaceBytes = NativeCanonical.Base64(g[3], "OpenBlade.ManagedNativeGenerationProof.v2");
             if (record.Epoch != f[2] || record.Request != transfer.Value.Request || record.Installation != transfer.Value.Installation
                 || record.Package != transfer.Value.Package || !NativeCanonical.IsHex(reservation, 64)
                 || record.Phase != (f[1] == "canceled-before-native-use" ? NativeEpochPhase.Provisional : NativeEpochPhase.Retired)
@@ -257,7 +262,8 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         if (retained.Disposition != disposition || retained.Epoch != (epoch?.Epoch ?? "not-reserved"))
         { throw new IOException("Preserved native resolution differs from its exact transfer."); }
         if (epoch is null) { return; }
-        var generation = generations[epoch.Epoch];
+        if (!generations.TryGetValue(epoch.Epoch, out var generation))
+        { throw new InvalidDataException("Preserved native resolution names epoch " + epoch.Epoch + ", which fresh custody does not hold."); }
         var fresh = ParseRetirement(generation.Proof);
         // Owner history can advance; today's owner is independently fenced.
         if (retained.Record != generation.Record || retained.Reservation != NativeCanonical.Digest(generation.Reservation)

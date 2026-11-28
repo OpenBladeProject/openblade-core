@@ -1,4 +1,5 @@
 using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -12,7 +13,7 @@ public sealed class NativeRecoveryTests
         Directory.CreateDirectory(Path.Combine(files.Root, "owner"));
         if (!File.Exists(Path.Combine(files.Root, "owner", "writer.lock"))) { File.WriteAllBytes(Path.Combine(files.Root, "owner", "writer.lock"), []); }
         files.Publish(Path.Combine(files.Root, "root.bin"), NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
-        Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None));
+        Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None));
         using var package = await WindowsNativeEpochTests.Package(files);
         using var tx = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
         Assert.Equal(1, tx.Record.Ordinal);
@@ -25,7 +26,7 @@ public sealed class NativeRecoveryTests
         Directory.CreateDirectory(Path.Combine(files.Root, "owner"));
         if (!File.Exists(Path.Combine(files.Root, "owner", "writer.lock"))) { File.WriteAllBytes(Path.Combine(files.Root, "owner", "writer.lock"), []); }
         files.Publish(Path.Combine(files.Root, "root.bin"), NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
-        Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None));
+        Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None));
         byte[] reservation = "preserved"u8.ToArray();
         File.WriteAllBytes(Path.Combine(files.Root, "intervening.reserved"), reservation);
         using var package = await WindowsNativeEpochTests.Package(files);
@@ -48,7 +49,7 @@ public sealed class NativeRecoveryTests
         byte[] bytes = "preserve-exactly"u8.ToArray();
         string path = Path.Combine(files.Root, name == "unknown-owner" ? "owner/unknown.bin" : name);
         File.WriteAllBytes(path, bytes);
-        await Assert.ThrowsAnyAsync<IOException>(() => WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None));
+        await Assert.ThrowsAnyAsync<IOException>(() => WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None));
         Assert.Equal(bytes, File.ReadAllBytes(path));
         Assert.Null(files.ReadCurrent());
     }
@@ -72,7 +73,7 @@ public sealed class NativeRecoveryTests
         }
         Directory.CreateDirectory(Path.Combine(files.Root, "owner"));
         if (!File.Exists(Path.Combine(files.Root, "owner", "writer.lock"))) { File.WriteAllBytes(Path.Combine(files.Root, "owner", "writer.lock"), []); }
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         {
             selection!.RetireRecoverableSelection();
             Assert.Equal(NativeEpochPhase.Retired, selection.Record.Phase);
@@ -93,7 +94,7 @@ public sealed class NativeRecoveryTests
         Assert.Null(files.ReadCurrent());
         Directory.CreateDirectory(Path.Combine(files.Root, "owner"));
         if (!File.Exists(Path.Combine(files.Root, "owner", "writer.lock"))) { File.WriteAllBytes(Path.Combine(files.Root, "owner", "writer.lock"), []); }
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Equal(NativeEpochPhase.Unresolved, selection!.Record.Phase);
         selection.RetireRecoverableSelection();
         Assert.Equal(NativeEpochPhase.Retired, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
@@ -116,7 +117,7 @@ public sealed class NativeRecoveryTests
             Assert.Throws<IOException>(() => tx.CommitAfterBoundReadiness(new string('e', 64), b =>
             { if ((int)b == boundary) { throw new IOException("commit publication crash"); } }));
         }
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         byte[] original = File.ReadAllBytes(Path.Combine(files.Root, epoch, "Committed.bin"));
         Assert.Equal(NativeRecoveryReason.UnknownAttemptHistory,
             Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection()).Reason);
@@ -161,7 +162,7 @@ public sealed class NativeRecoveryTests
         if (fault == "unknown") { File.WriteAllBytes(Path.Combine(attempts, "unknown.bin"), []); }
         if (fault == "firmware-owner") { File.WriteAllBytes(Path.Combine(files.Root, "owner", "unknown.bin"), "active-or-unknown"u8.ToArray()); }
         byte[] selected = files.ReadCurrent()!;
-        using var selection = await WindowsNativeInstalledSelection.OpenAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         using var custody = fault == "active-custody" ? files.AcquireServiceCustody(Path.Combine(attempts, "custody.lock")) : null;
         Assert.ThrowsAny<IOException>(() => selection.RetireRecoverableSelection(fault == "wrong-process" ? 99u : null, fault == "wrong-process" ? 9L : null));
         Assert.Equal(selected, files.ReadCurrent());
@@ -193,7 +194,7 @@ public sealed class NativeRecoveryTests
                 || Path.GetFileName(path) == boundary))
             { crashed = true; throw new IOException("injected publication crash"); }
         };
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         {
             Assert.Equal(NativeRecoveryReason.RetirementPublicationFailed,
                 Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection()).Reason);
@@ -213,7 +214,7 @@ public sealed class NativeRecoveryTests
             WindowsNativeEpochTransaction.RecoverUnresolvedPublication(files, NativeCanonical.Digest(files.ReadCurrent()!));
             Assert.Equal(NativeEpochPhase.Unresolved, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
         }
-        using var recovered = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var recovered = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         recovered!.RetireRecoverableSelection();
         Assert.Equal(NativeEpochPhase.Retired, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
         foreach (var (path, bytes) in first) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
@@ -247,7 +248,7 @@ public sealed class NativeRecoveryTests
         var evidence = Directory.GetFiles(directory, "*", SearchOption.AllDirectories).ToDictionary(p => p, File.ReadAllBytes);
         byte[] current = files.ReadCurrent()!;
         string[] frontier = Directory.GetFiles(files.Root, "selection-*.bin");
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         var refusal = Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection());
         Assert.Equal((NativeRecoveryReason)reason, refusal.Reason);
         Assert.NotNull(refusal.InnerException);
@@ -270,7 +271,7 @@ public sealed class NativeRecoveryTests
         // Use private data writes for the large history; retirement reads and
         // authenticates every record through the actual production boundary.
         for (uint i = 1; i <= WindowsNativeAttemptHistory.MaximumAttempts; i++) { WriteAttemptData(files, record, i, true); }
-        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         string extra = Path.Combine(files.Root, record.Epoch, "attempts", "launch-4097-4097.bin");
         if (oversized)
         {
@@ -298,7 +299,7 @@ public sealed class NativeRecoveryTests
         using (var tx = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()))
         { tx.MarkStartupSubmitted(); AddAttempt(files, tx.Record, 17, 1, true); tx.CommitAfterBoundReadiness(new string('e', 64)); record = tx.Record; }
         files.PublishedForTests = path => { if (Path.GetFileName(Path.GetDirectoryName(path)) == "retirement-proofs") { throw new IOException("proof crash"); } };
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection()); }
         files.PublishedForTests = null;
         string directory = Path.Combine(files.Root, record.Epoch);
@@ -308,7 +309,7 @@ public sealed class NativeRecoveryTests
         if (fault == "changed") { File.WriteAllBytes(Path.Combine(directory, "attempts", "drain-17-1.bin"), "changed"u8.ToArray()); }
         if (fault == "malformed") { files.Publish(Path.Combine(directory, "attempts", "unknown.bin"), "malformed"u8.ToArray()); }
         byte[] selected = files.ReadCurrent()!;
-        using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Throws<NativeRecoveryException>(() => recovery!.RetireRecoverableSelection());
         Assert.Equal(selected, files.ReadCurrent());
         Assert.Equal(preserved, File.ReadAllBytes(proof));
@@ -328,7 +329,7 @@ public sealed class NativeRecoveryTests
         files.CreateDirectoryOnce(snapshots);
         string partial = Path.Combine(snapshots, "receipt-" + new string('a', 32) + ".tmp");
         File.WriteAllBytes(partial, "partial"u8.ToArray());
-        using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         files.PublishedForTests = path => { if (cancel) { throw new OperationCanceledException("injected cancellation"); } };
         if (cancel)
         {

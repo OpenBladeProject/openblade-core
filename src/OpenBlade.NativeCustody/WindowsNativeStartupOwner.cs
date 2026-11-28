@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // v1 is read-only compatibility: its last field is a literal printable ASCII
 // path. v2 writes canonical base64 of the exact UTF-16LE code units; never
@@ -29,9 +29,7 @@ internal sealed record NativeStartupOwner(string Epoch, string Request, uint Pro
         string path = f[5];
         if (!legacy)
         {
-            byte[] encoded;
-            try { encoded = Convert.FromBase64String(path); }
-            catch (FormatException e) { throw new InvalidDataException("Native startup owner path encoding is invalid.", e); }
+            byte[] encoded = NativeCanonical.Base64(path, "OpenBlade.NativeStartupOwner.v2");
             if (encoded.Length is 0 or > MaximumPathUnits * 2 || encoded.Length % 2 != 0 || Convert.ToBase64String(encoded) != path)
             { throw new InvalidDataException("Native startup owner path encoding is noncanonical."); }
             char[] units = new char[encoded.Length / 2];

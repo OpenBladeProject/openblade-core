@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 internal enum NativeEpochPhase { Provisional, Committed, Unresolved, Retired }
 internal enum NativeEpochBoundary { Reserved, PackageWritten, OriginWritten, PhaseWritten, FrontierWritten, SelectionPublished, EvidenceRetaining, EvidenceRetained, AdmissionRequested, HandoffAcquired }
@@ -60,7 +60,7 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
         selected = current.Encode();
     }
 
-    internal static WindowsNativeEpochTransaction Begin(WindowsNativeEpochFiles files, WindowsNativePackage package,
+    internal static WindowsNativeEpochTransaction Begin(WindowsNativeEpochFiles files, IAuthenticatedNativePackage package,
         Guid request, string? explicitlyRecoverCurrent = null,
         Action<NativeEpochBoundary>? testCrashBoundary = null, WindowsManagedMailboxTransfer? managedTransfer = null,
         ManagedMailboxStorage? storage = null)
@@ -78,7 +78,7 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             // startup/maintenance lock order. Never reacquire our own writer.
             if (!package.Service.RequiresMailboxHandoff && previous is null && WindowsNativeRecoveryState.Inspect(files).State != NativeInstallationState.VerifiedBootstrap)
             { throw new NativeRecoveryException(NativeRecoveryReason.UnknownBootstrapHistory, "Native bootstrap admission changed; preserved mappings/reservations/ownership were not reset."); }
-            using var prefix = package.Service.RequiresMailboxHandoff ? ManagedMailboxNativeCustody.AcquireUnderWriter(files.RetainView()) : null;
+            using var prefix = package.Service.RequiresMailboxHandoff ? ManagedMailboxNativeCustody.AcquireUnderWriter(files.RetainView(), package.Authenticator) : null;
             // After the owner admission above has named any Driver-mode doubt.
             WindowsNativeDriverModeHistory.RequireAbsentForIncoming(files);
             using var legacyAdmission = prefix is null ? null : WindowsManagedMailboxRun.AcquireLegacyExclusion(prefix, storage);
@@ -95,7 +95,7 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             { throw new InvalidDataException("Unresolved native publication requires explicit recovery; no fallback or replay."); }
             if (explicitlyRecoverCurrent is not null && (previous is null || NativeCanonical.Digest(previous) != explicitlyRecoverCurrent))
             { throw new InvalidDataException("Recovery selection changed."); }
-            if (predecessor is not null && predecessor.Installation != package.Release.Manifest.InstallationId.ToString("N"))
+            if (predecessor is not null && predecessor.Installation != package.Installation)
             { throw new InvalidDataException("Native epoch installation substitution."); }
             // Refuse conflicting mappings across every retained epoch, including
             // abandoned preparations. An artifact ID never acquires a new digest.
@@ -110,7 +110,7 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
                 string[] prior = NativeCanonical.ParseLines(priorBytes, legacy ? "OpenBlade.NativePackage.v1" : "OpenBlade.NativePackage.v2", legacy ? 12 : 13);
                 foreach (string encoded in prior[8..10])
                 {
-                    byte[] priorArtifact = Convert.FromBase64String(encoded);
+                    byte[] priorArtifact = NativeCanonical.Base64(encoded, "OpenBlade.NativePackage");
                     string[] artifact = NativeArtifact.RecordFields(priorArtifact);
                     foreach (var candidate in new[] { package.Service, package.Agent })
                     {
@@ -143,7 +143,7 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             files.Publish(Path.Combine(directory, "startup-owner.bin"), startupOwner);
             var value = new NativeEpochRecord(NativeEpochPhase.Provisional, epoch,
                 previous is null ? new string('0', 64) : NativeCanonical.Digest(previous),
-                checked((predecessor?.Ordinal ?? 0) + 1), package.Release.Manifest.InstallationId.ToString("N"),
+                checked((predecessor?.Ordinal ?? 0) + 1), package.Installation,
                 NativeCanonical.Digest(package.Record), request.ToString("N"), package.Service.Id, package.Agent.Id,
                 new string('0', 64), NativeCanonical.Digest(startupOwner));
             byte[] selection = value.Encode();

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Production native custody: epochs, managed-mailbox custody, recovery,
+       handback and history. Package trust is injected through
+       INativePackageAuthenticator; this assembly carries no LocalDev trust
+       domain, broker, enrollment or Burn extraction code. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(OpenBladeNativePackageTests)' == 'true'">
+    <DefineConstants>$(DefineConstants);OPENBLADE_NATIVE_PACKAGE_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenBlade.Deployment" />
+    <InternalsVisibleTo Include="OpenBlade.DeploymentBroker" />
+    <InternalsVisibleTo Include="OpenBlade.Setup" />
+    <InternalsVisibleTo Include="OpenBlade.Service" />
+    <InternalsVisibleTo Include="OpenBlade.Service.Tests" />
+    <InternalsVisibleTo Include="OpenBlade.Setup.Tests" />
+    <InternalsVisibleTo Include="OpenBlade.Deployment.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,4 +1,5 @@
 using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -30,7 +31,7 @@ public sealed partial class ManagedMailboxCorrectionTests
                     tx.Record.Epoch, NativeCanonical.Digest(File.ReadAllBytes(Path.Combine(attempts, "launch-17-1.bin"))), "17", "1"));
                 tx.CommitAfterBoundReadiness(new string('e', 64));
             }
-            using var selection = await WindowsNativeInstalledSelection.OpenAsync(epochs.RetainFixtureView(), default);
+            using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default);
             selection!.RetireRecoverableSelection(17, 1);
         }
         else

@@ -50,10 +50,19 @@
   <ItemGroup>
     <ProjectReference Include="..\OpenBlade.Contracts\OpenBlade.Contracts.csproj" />
     <ProjectReference Include="..\OpenBlade.Platform\OpenBlade.Platform.csproj" />
-    <ProjectReference Include="..\OpenBlade.Deployment\OpenBlade.Deployment.csproj" />
-    <ProjectReference Include="..\OpenBlade.DeploymentBroker\OpenBlade.DeploymentBroker.csproj" />
+    <ProjectReference Include="..\OpenBlade.NativeCustody\OpenBlade.NativeCustody.csproj" />
     <ProjectReference Include="..\OpenBlade.Protocol\OpenBlade.Protocol.csproj" />
     <ProjectReference Include="..\OpenBlade.FanStop.Core\OpenBlade.FanStop.Core.csproj" />
+  </ItemGroup>
+  <!-- Only a LocalDev build carries the LocalDev native trust domain and the
+       broker that admits an enrolled image's managed handoff upgrade. Other
+       builds use the refusing authenticator and carry neither assembly. -->
+  <PropertyGroup Condition="'$(OpenBladeLocalDevDeployment)' == 'true'">
+    <DefineConstants>$(DefineConstants);OPENBLADE_LOCAL_DEV_DEPLOYMENT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OpenBladeLocalDevDeployment)' == 'true'">
+    <ProjectReference Include="..\OpenBlade.Deployment\OpenBlade.Deployment.csproj" />
+    <ProjectReference Include="..\OpenBlade.DeploymentBroker\OpenBlade.DeploymentBroker.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />

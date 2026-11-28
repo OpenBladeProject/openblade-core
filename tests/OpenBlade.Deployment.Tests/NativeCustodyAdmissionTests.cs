@@ -1,0 +1,218 @@
+using System.ComponentModel;
+using OpenBlade.NativeCustody;
+using Failure = OpenBlade.NativeCustody.NativeCustodyAdmission.Failure;
+
+namespace OpenBlade.Deployment.Tests;
+
+// Another process holding a custody lock is contention: admission retries it,
+// a fresh attempt admits once the lock is released, and a lock held through
+// the bound fails without a fence. Structural refusals fence on first sight.
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+public sealed partial class ManagedMailboxCorrectionTests
+{
+    [Theory]
+    [InlineData("exclusion")]
+    [InlineData("native-writer")]
+    public void HeldCustodyLockIsRetriedAndAFreshAttemptAdmitsOnceReleased(string name)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap();
+        IDisposable held = Hold(files, epochs, name);
+        var waits = new List<TimeSpan>();
+        int attempts = 0;
+        using (var startup = ReleaseAdmit(() => { attempts++; return ReleaseAdmission(files, epochs); },
+            wait => { waits.Add(wait); if (waits.Count == 2) { held.Dispose(); } }))
+        {
+            Assert.Equal(3, attempts);
+            Assert.Equal(NativeCustodyAdmission.ContentionWaits.Take(2), waits);
+            // The admitted startup now owns the exclusion it waited for.
+            if (name == "exclusion") { Assert.Equal(Failure.Contention, ReleaseClassify(Assert.ThrowsAny<IOException>(() => Hold(files, epochs, name)))); }
+        }
+        Hold(files, epochs, name).Dispose();
+    }
+
+    [Theory]
+    [InlineData("exclusion")]
+    [InlineData("native-writer")]
+    public void CustodyLockHeldThroughTheBoundFailsWithoutAFence(string name)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap();
+        var before = Snapshot(files.Root, unlockedOnly: true); var nativeBefore = Snapshot(epochs.Root, unlockedOnly: true);
+        var waits = new List<TimeSpan>();
+        int attempts = 0;
+        NativeCustodyContentionException error;
+        using (Hold(files, epochs, name))
+        {
+            error = Assert.Throws<NativeCustodyContentionException>(
+                () => ReleaseAdmit(() => { attempts++; return ReleaseAdmission(files, epochs); }, waits.Add));
+        }
+        Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
+        Assert.Equal(waits.Count + 1, attempts);
+        Assert.Equal(Failure.Contention, ReleaseClassify(error.InnerException!));
+        // The reason names the held path and its Win32 error.
+        Assert.Contains(name == "exclusion" ? "exclusion.lock" : "writer.lock", error.Message, StringComparison.Ordinal);
+        Assert.EndsWith("(Win32 error 32)", error.Message, StringComparison.Ordinal);
+        Preserved(files.Root, before, unlockedOnly: true); Preserved(epochs.Root, nativeBefore, unlockedOnly: true);
+    }
+
+    [Theory]
+    [InlineData("unknown-reservation")]
+    [InlineData("root-marker")]
+    [InlineData("malformed-base64")]
+    public void StructuralCustodyFailureFencesOnTheFirstAttempt(string fault)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap();
+        switch (fault)
+        {
+            case "unknown-reservation": File.WriteAllBytes(Path.Combine(epochs.Root, new string('f', 32) + ".reserved"), []); break;
+            case "root-marker": File.WriteAllBytes(Path.Combine(epochs.Root, "root.bin"), "tampered"u8.ToArray()); break;
+            // A retained transfer whose run and request fields are not base64.
+            default:
+                files.Publish(Path.Combine(files.Root, "transfer-00000000000000000001.bin"),
+                    NativeCanonical.Lines("OpenBlade.ManagedMailboxTransfer.v2", "1", new string('0', 64), "!not-base64!", "!not-base64!"));
+                break;
+        }
+        var before = Snapshot(files.Root, unlockedOnly: true);
+        var waits = new List<TimeSpan>();
+        int attempts = 0;
+        var fence = Assert.Throws<NativeCustodyFenceException>(
+            () => ReleaseAdmit(() => { attempts++; return ReleaseAdmission(files, epochs); }, waits.Add));
+        Assert.Equal(1, attempts);
+        Assert.Empty(waits);
+        Assert.IsAssignableFrom(fault == "unknown-reservation" ? typeof(IOException) : typeof(InvalidDataException), fence.InnerException);
+        Assert.Equal(fence.InnerException!.Message, fence.Message);
+        if (fault == "malformed-base64")
+        {
+            Assert.Equal("OpenBlade.ManagedMailboxTransfer.v2 carries a malformed base64 field.", fence.Message);
+            Assert.IsType<FormatException>(fence.InnerException.InnerException);
+        }
+        Preserved(files.Root, before, unlockedOnly: true);
+    }
+
+    [Fact]
+    public void ClassificationRetriesOnlySharingAndLockViolations()
+    {
+        static IOException Open(int code) => new("The native epoch path could not be retained.", new Win32Exception(code));
+        Assert.Equal(Failure.Contention, ReleaseClassify(Open(32)));
+        Assert.Equal(Failure.Contention, ReleaseClassify(Open(33)));
+        Assert.Equal(Failure.Contention, ReleaseClassify(new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "owner", Open(32))));
+        Assert.Equal(Failure.Contention, ReleaseClassify(new IOException("sharing", unchecked((int)0x80070020))));
+        Assert.Equal(Failure.Contention, ReleaseClassify(new IOException("lock", unchecked((int)0x80070021))));
+        // Access denied cannot be told apart from a DACL refusal, so it fences.
+        Assert.Equal(Failure.Fence, ReleaseClassify(Open(5)));
+        Assert.Equal(Failure.Fence, ReleaseClassify(Open(2)));
+        Assert.Equal(Failure.Fence, ReleaseClassify(new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "owner", Open(5))));
+        Assert.Equal(Failure.Fence, ReleaseClassify(new NativeRecoveryException(NativeRecoveryReason.ActiveOrUnknownCustody, "unresolved")));
+        Assert.Equal(Failure.Fence, ReleaseClassify(new NativePackageTrustRefusedException(RefusingNativePackageAuthenticator.Message)));
+        Assert.Equal(Failure.Fence, ReleaseClassify(new InvalidDataException("differs")));
+        Assert.Equal(Failure.Fence, ReleaseClassify(new UnauthorizedAccessException("outside")));
+        // Record parsing converts its FormatException; a raw one is not a custody refusal.
+        Assert.Equal(Failure.Fence, ReleaseClassify(Assert.Throws<InvalidDataException>(() => NativeCanonical.Base64("!", "record"))));
+        Assert.Equal(Failure.Unclassified, ReleaseClassify(new FormatException("unexpected")));
+        Assert.Equal(Failure.Unclassified, ReleaseClassify(new InvalidOperationException("unexpected")));
+        Assert.Equal(Failure.Unclassified, ReleaseClassify(new System.Text.Json.JsonException("unexpected")));
+        // A sharing violation wrapped by an unrelated type is still contention.
+        Assert.Equal(Failure.Contention, ReleaseClassify(new InvalidOperationException("wrapped", Open(32))));
+    }
+
+    // The trust domain's own authentication failure fences under that domain
+    // only; the release authenticator authenticates nothing and knows none.
+    [Fact]
+    public void TrustDomainAuthenticationFailureFencesUnderItsOwnTrust()
+    {
+        var failure = new OpenBladeReleaseVerificationException(OpenBladeReleaseVerificationFailure.PolicyInvalid, "signature differs");
+        Assert.Equal(Failure.Fence, NativeCustodyAdmission.Classify(failure, LocalDevNativePackageTrust.Default));
+        Assert.Equal(Failure.Unclassified, ReleaseClassify(failure));
+        int attempts = 0;
+        var fence = Assert.Throws<NativeCustodyFenceException>(() => NativeCustodyAdmission.Admit<object>(
+            () => { attempts++; throw failure; }, LocalDevNativePackageTrust.Default, _ => Assert.Fail("no wait")));
+        Assert.Same(failure, fence.InnerException);
+        Assert.Equal(1, attempts);
+    }
+
+    // A held path below a wrapping custody refusal stays in the reason.
+    [Fact]
+    public void ContentionDetailKeepsTheWrappedHeldPath()
+    {
+        var held = new IOException("The native epoch path could not be retained: C:\\custody\\owner\\writer.lock", new Win32Exception(32));
+        var wrapped = new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "Native firmware owner is unresolved.", held);
+        Assert.Equal(Failure.Contention, ReleaseClassify(wrapped));
+        Assert.EndsWith(" Caused by: The native epoch path could not be retained: C:\\custody\\owner\\writer.lock (Win32 error 32)",
+            new NativeCustodyContentionException(wrapped).Message, StringComparison.Ordinal);
+    }
+
+    // An old terminal must re-read the current LocalDev enrollment; a malformed
+    // one is invalid custody data, so admission fences on the first attempt.
+    [Theory]
+    [InlineData("truncated", typeof(System.Text.Json.JsonException))]
+    [InlineData("array", typeof(InvalidOperationException))]
+    [InlineData("string-schema", typeof(InvalidOperationException))]
+    [InlineData("overflowing-schema", typeof(FormatException))]
+    public async Task MalformedLocalDevEnrollmentFencesUnderLocalDevTrust(string fault, Type parseFailure)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var original = await Packages('d');
+        using var transfer = SignedTransfer(files, original, Run(), '6');
+        var selected = ManagedMailboxRecovery.Selected(files)!;
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
+        using (var exclusion = files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")))
+        { ManagedMailboxRecovery.Resolve(files, native); }
+        // Old-format terminal without its run or transfer projection.
+        File.Delete(ManagedMailboxHistory.RunPath(files, Run().Run));
+        File.Delete(ManagedMailboxRecovery.PathFor(files, selected, "history"));
+        const string fields = "\"installationId\":\"x\",\"enrolledAccountSid\":\"x\",\"deploymentPolicyId\":\"x\",\"brokerVersion\":\"x\","
+            + "\"developmentSigningKeyId\":\"x\",\"developmentSigningSubjectPublicKeyInfoBase64\":\"x\",\"enrolledAt\":\"x\"";
+        string enrollment = fault switch
+        {
+            "truncated" => "{\"schemaVersion\":1,",
+            "array" => "[]",
+            "string-schema" => "{\"schemaVersion\":\"1\"," + fields + "}",
+            _ => "{\"schemaVersion\":1e99," + fields + "}",
+        };
+        using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string path = Path.Combine(source.Root, "enrollment.json");
+        File.WriteAllBytes(path, System.Text.Encoding.UTF8.GetBytes(enrollment));
+        int reads = 0;
+        var trust = new LocalDevNativePackageTrust(() =>
+        {
+            reads++;
+            using var held = source.OpenFile(path);
+            return NativeLocalDevEnrollment.FromHeld(held);
+        });
+        var before = Snapshot(files.Root, unlockedOnly: true);
+        var fence = Assert.Throws<NativeCustodyFenceException>(() => NativeCustodyAdmission.Admit(
+            () => ManagedMailboxStartup.Open(
+                () => ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()),
+                _ => null, _ => null, native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(files.RetainFixtureView(), native)),
+            trust, _ => Assert.Fail("no wait")));
+        Assert.Equal(1, reads);
+        var refusal = Assert.IsType<InvalidDataException>(fence.InnerException);
+        Assert.Equal("Native LocalDev enrollment is malformed.", refusal.Message);
+        Assert.IsAssignableFrom(parseFailure, refusal.InnerException);
+        Preserved(files.Root, before, unlockedOnly: true);
+    }
+
+    [Fact]
+    public void UnclassifiedAdmissionFailureIsRethrownUnchangedWithoutRetry()
+    {
+        var failure = new InvalidOperationException("unexpected");
+        int attempts = 0;
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(
+            () => ReleaseAdmit<object>(() => { attempts++; throw failure; }, _ => Assert.Fail("no wait"))));
+        Assert.Equal(1, attempts);
+    }
+
+    // The release Service admission over private storage: no enrollment, so
+    // the unenrolled exclusion resolves the handoff root.
+    private static ManagedMailboxStartup.Admission ReleaseAdmission(WindowsNativeEpochFiles files, WindowsNativeEpochFiles epochs) =>
+        ManagedMailboxStartup.Open(
+            () => ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()),
+            _ => null, _ => null, native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(files.RetainFixtureView(), native));
+
+    private static T ReleaseAdmit<T>(Func<T> admit, Action<TimeSpan> wait) =>
+        NativeCustodyAdmission.Admit(admit, RefusingNativePackageAuthenticator.Instance, wait);
+
+    private static Failure ReleaseClassify(Exception error) => NativeCustodyAdmission.Classify(error, RefusingNativePackageAuthenticator.Instance);
+
+    private static FileStream Hold(WindowsNativeEpochFiles files, WindowsNativeEpochFiles epochs, string name) => name == "exclusion"
+        ? files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock"))
+        : epochs.AcquireWriter();
+}

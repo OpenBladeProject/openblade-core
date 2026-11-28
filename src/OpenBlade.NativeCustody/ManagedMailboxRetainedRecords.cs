@@ -1,4 +1,4 @@
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 internal static partial class ManagedMailboxRecovery
 {
@@ -93,7 +93,7 @@ internal static partial class ManagedMailboxRecovery
     private static NativeEpochRecord ParseEpochIntent(ManagedMailboxSelection selected, byte[] intent)
     {
         var fields = NativeCanonical.ParseLines(intent, "OpenBlade.ManagedMailboxEpochIntent.v2", 3);
-        var epoch = NativeEpochRecord.Parse(Convert.FromBase64String(fields[1]));
+        var epoch = NativeEpochRecord.Parse(NativeCanonical.Base64(fields[1], "OpenBlade.ManagedMailboxEpochIntent.v2"));
         if (!intent.AsSpan().SequenceEqual(NativeCanonical.Lines("OpenBlade.ManagedMailboxEpochIntent.v2",
             NativeCanonical.Digest(selected.Encode()), Convert.ToBase64String(epoch.Encode())))
             || epoch.Request != selected.Value.Request || epoch.Installation != selected.Value.Installation || epoch.Package != selected.Value.Package)

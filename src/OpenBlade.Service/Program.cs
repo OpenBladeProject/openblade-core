@@ -75,8 +75,10 @@ Trace.Listeners.Add(diagnosticTraceListener);
 try
 {
     startupTiming.HostRunStartQpc = Stopwatch.GetTimestamp();
-    host.Run();
-    startupTiming.HostTerminal = "host-exited";
+    bool started = ServiceHostRun.Run(host, fence =>
+        host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBlade.NativeCustody")
+            .LogCritical("{NativeCustodyFence}", fence.Message));
+    startupTiming.HostTerminal = started ? "host-exited" : "custody-fenced";
 }
 catch (NativeComponentException exception)
 {

@@ -1,7 +1,7 @@
 #if OPENBLADE_CANDIDATE_RECEIPT_FIXTURE
 using System.Security.Cryptography;
 using OpenBlade.DeploymentBroker;
-using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Setup.Tests;
 

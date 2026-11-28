@@ -1,3 +1,5 @@
+using OpenBlade.NativeCustody;
+
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
@@ -20,7 +22,7 @@ public sealed partial class SetupCommandRunnerTests
         var storage = new ManagedMailboxStorage(() => false, () => throw new Exception("no legacy root"), () => handoff.RetainFixtureView());
         Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: storage));
         epochs.PublishedForTests = null;
-        using (var native = ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()))
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()))
         using (var exclusion = handoff.AcquireServiceCustody(Path.Combine(handoff.Root, "exclusion.lock")))
         { ManagedMailboxRecovery.Resolve(handoff, native); }
         using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
@@ -32,7 +34,7 @@ public sealed partial class SetupCommandRunnerTests
         async Task ProgramComposition()
         {
             // Same package-aware selection call and ordering as Setup Program.
-            using var selected = preflight ? await WindowsNativeInstalledSelection.OpenForSetupAsync(epochs.RetainFixtureView(), default, incoming: incoming, storage: storage) : null;
+            using var selected = preflight ? await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default, incoming: incoming, storage: storage) : null;
             await new SetupCommandRunner(platform).RunAsync(["install"], default);
         }
         var failure = await Assert.ThrowsAsync<NativeRecoveryException>(ProgramComposition);
@@ -55,7 +57,7 @@ public sealed partial class SetupCommandRunnerTests
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await WindowsNativeEpochTests.Package(files);
         using (var tx = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())) { }
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { selection!.RetireRecoverableSelection(); }
         var baseline = Directory.GetFiles(files.Root, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
         var inventory = Directory.GetFileSystemEntries(files.Root, "*", SearchOption.AllDirectories).Order().ToArray();
@@ -138,7 +140,7 @@ public sealed partial class SetupCommandRunnerTests
             {
                 if (operation != "tray-stop" || scheduled) { return; }
                 scheduled = true;
-                startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(epochs.RetainFixtureView()), _ => null, _ => null,
+                startup = ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()), _ => null, _ => null,
                     fresh => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(handoff.RetainFixtureView(), fresh, _ => { }));
                 if (!retainStartup) { startup.Dispose(); startup = null; }
             }
@@ -316,7 +318,7 @@ public sealed partial class SetupCommandRunnerTests
             NativeRecoveryTests.AddAttempt(files, epoch.Record, 17, 1, true);
             epoch.CommitAfterBoundReadiness(new string('e', 64));
         }
-        var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         var operations = new List<string>();
         var scm = new InertNativeScm { Exists = !absent };
         var paths = SetupPaths.Create(@"C:\Offline\Programs", @"C:\Offline\Data", @"C:\Offline\User", @"C:\Offline\Menu\Startup");
@@ -327,8 +329,11 @@ public sealed partial class SetupCommandRunnerTests
         else { await platform.PrepareServiceForInstallAsync(CancellationToken.None); }
         Assert.Equal(NativeEpochPhase.Retired, selection!.Record.Phase);
         Assert.Throws<IOException>(() => files.AcquireWriter());
+        // Service quiescence looks up the Service process by name before its
+        // stop; retirement precedes the Session Agent's own process lookup.
+        Assert.Equal(new[] { "OpenBlade.Service" }, operations);
         await platform.StopSessionAgentAsync(CancellationToken.None);
-        Assert.Equal(new[] { "OpenBlade.SessionAgent" }, operations);
+        Assert.Equal(new[] { "OpenBlade.Service", "OpenBlade.SessionAgent" }, operations);
         using var incoming = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
         Assert.NotEqual(prior, incoming.Record.Epoch);
         Assert.Equal(2, incoming.Record.Ordinal);
@@ -394,7 +399,7 @@ public sealed partial class SetupCommandRunnerTests
             tx.MarkStartupSubmitted(); NativeRecoveryTests.AddAttempt(files, tx.Record, 17, 1, outcome != "missing-drain");
             tx.CommitAfterBoundReadiness(new string('e', 64)); original = tx.Record;
         }
-        using var prior = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var prior = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         if (outcome == "ambiguous-publication")
         { files.PublishedForTests = path => { if (Path.GetFileName(path) == "Retired.bin") { throw new IOException("retirement publication uncertain"); } }; }
         var payload = new NativePayload();
@@ -477,6 +482,50 @@ public sealed partial class SetupCommandRunnerTests
         Assert.DoesNotContain(scm.Commands, args => args[0] == "start");
     }
 
+    // SetupCommandRunner stages the payload, which consumes the selected native
+    // package, before PrepareServiceForInstallAsync captures the running managed
+    // predecessor. The capture must still authenticate that predecessor with the
+    // incoming package's own trust domain instead of finding no package.
+    [Fact]
+    public async Task ManagedHandoffAfterStagingAuthenticatesThePredecessorWithTheIncomingTrust()
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        tree.CreateCompletePayload();
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var handoff = ManagedMailboxCorrectionTests.Handoff();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        packages.Managed.Preserve(handoff);
+        var run = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+        var binding = new ManagedMailboxBuildBinding(NativeCanonical.Digest(run.Encode()), packages.Managed.Installation,
+            packages.Managed.PackageDigest, packages.Managed.EnrollmentDigest);
+        using var owner = WindowsManagedMailboxRun.StartForTests(handoff.RetainFixtureView(), run, binding: binding,
+            projection: packages.Managed.VerificationProjection);
+        int enrollments = 0;
+        var trust = new LocalDevNativePackageTrust(() =>
+        { enrollments++; return NativeLocalDevEnrollment.FromProtectedProjection(packages.Native.VerificationProjection); });
+        using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string path = Path.Combine(source.Root, "package.exe");
+        using (var output = File.Create(path)) { packages.Native.CopyPackageTo(output); }
+        using var incoming = await trust.OpenRetainedNativeAsync(source.OpenFile(path), packages.Native.Manifest,
+            packages.Native.Signature, packages.Native.VerificationProjection, CancellationToken.None);
+        Assert.Same(trust, incoming.Authenticator);
+        Assert.True(incoming.Service.RequiresMailboxHandoff);
+        var platform = WindowsSetupPlatformTestFactory.Create(serviceControl: new InertNativeScm { Exists = true, State = SetupServiceState.Running },
+            paths: tree.Paths, payloadDirectory: tree.Payload, nativePackage: incoming, nativeRequest: Guid.NewGuid());
+        platform.OpenNativeProductStore = epochs.RetainFixtureView;
+        platform.OpenManagedHandoffStore = handoff.RetainFixtureView;
+        await using var staged = await platform.StagePayloadAsync(CancellationToken.None);
+        var before = Directory.EnumerateFiles(handoff.Root, "*", SearchOption.AllDirectories)
+            .Where(p => !p.EndsWith(".lock", StringComparison.Ordinal)).ToDictionary(p => p, File.ReadAllBytes);
+
+        // The predecessor authenticates; this fixture has no installed managed
+        // build, so the capture then stops at the installed-build check.
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => platform.PrepareServiceForInstallAsync(CancellationToken.None));
+        Assert.Equal(1, enrollments);
+        Assert.DoesNotContain("Incoming native package", failure.Message, StringComparison.Ordinal);
+        foreach (var (file, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(file)); }
+    }
+
     private sealed class InertNativeHealth : ISetupServiceHealthProbe
     {
         public Task VerifyAsync(CancellationToken token) => Task.CompletedTask;
@@ -484,6 +533,7 @@ public sealed partial class SetupCommandRunnerTests
     private sealed class InertNativeProcesses(List<string> operations) : ISetupProcessOperations
     {
         public IReadOnlyList<ISetupProcess> GetProcessesByName(string processName) { operations.Add(processName); return []; }
+        public ISetupProcess GetProcessById(int processId) => throw new InvalidOperationException("no actual processes");
         public bool TrySignalEvent(string name) => throw new InvalidOperationException("no actual processes");
     }
 
@@ -496,9 +546,13 @@ public sealed partial class SetupCommandRunnerTests
     {
         internal List<string[]> Commands { get; } = [];
         internal bool Exists;
+        internal SetupServiceState State = SetupServiceState.Stopped;
         internal Action<IReadOnlyList<string>>? BeforeRun;
         public Task<bool> ExistsAsync(string name, CancellationToken token) => Task.FromResult(Exists);
-        public Task<SetupServiceState?> GetStateAsync(string name, CancellationToken token) => Task.FromResult<SetupServiceState?>(Exists ? SetupServiceState.Stopped : null);
+        public Task<SetupServiceState?> GetStateAsync(string name, CancellationToken token) => Task.FromResult<SetupServiceState?>(Exists ? State : null);
+        // Inert: no service process identity is ever reported.
+        public Task<SetupServiceStatus?> GetStatusAsync(string name, CancellationToken token) =>
+            Task.FromResult<SetupServiceStatus?>(Exists ? new(State, null) : null);
         public Task RunAsync(IReadOnlyList<string> arguments, IReadOnlyCollection<int> codes, CancellationToken token) { Commands.Add(arguments.ToArray()); BeforeRun?.Invoke(arguments); return Task.CompletedTask; }
         public Task WaitForStateAsync(string name, SetupServiceState state, TimeSpan timeout, CancellationToken token) => Task.CompletedTask;
         public Task WaitForDeletionAsync(string name, TimeSpan timeout, CancellationToken token) => Task.CompletedTask;

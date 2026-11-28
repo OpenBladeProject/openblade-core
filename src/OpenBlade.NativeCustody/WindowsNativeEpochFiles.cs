@@ -7,7 +7,7 @@ using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 internal enum ManagedBootstrapBoundary { IntentPublished, DirectoryCreated, ExclusionCreated, RootPublished, Completed }
 
@@ -79,6 +79,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             RequireNtfs(lease);
             return value;
         }
+        // The caller owns root, which may be a product directory: release the
+        // pin and leave the directory in place.
         catch { value.Dispose(); throw; }
     }
 
@@ -99,10 +101,20 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         new DirectoryInfo(root).Create(security);
         var value = new WindowsNativeEpochFiles(root, user);
-        var lease = value.PinDirectory(root);
-        value.retained.Add(lease);
-        RequireNtfs(lease);
-        return value;
+        try
+        {
+            var lease = value.PinDirectory(root);
+            value.retained.Add(lease);
+            RequireNtfs(lease);
+            return value;
+        }
+        catch
+        {
+            // Release the pin and remove the still-empty root this call created.
+            value.Dispose();
+            try { Directory.Delete(root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
@@ -411,7 +423,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         using (var created = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { created.Flush(true); }
         // Validate the original lock and complete bootstrap under both boundaries.
         // AcquireRetiredOwner accepts known-empty history without fabricating a record.
-        using var original = WindowsNativeTrustLifecycle.AcquireRetiredOwner(this);
+        using var original = NativeOwnerCustody.AcquireRetiredOwner(this);
         using var check = OpenFile(Path.Combine(Root, "root.bin"));
         RequireExact(check, NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
         if (!Directory.EnumerateFileSystemEntries(Root).Select(Path.GetFileName).Order(StringComparer.Ordinal)
@@ -689,7 +701,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         {
             if (handle.IsInvalid)
             {
-                throw new IOException("The native epoch path could not be retained.",
+                throw new IOException("The native epoch path could not be retained: " + path,
                     new Win32Exception(Marshal.GetLastPInvokeError()));
             }
             const FileAttributes types = FileAttributes.Directory | FileAttributes.ReparsePoint;

@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace OpenBlade.Deployment;
+namespace OpenBlade.NativeCustody;
 
 // Versioned counterpart of fan_history.rs. Raw rows remain in their original
 // producer chain; canonical recipe bytes bind intent, commands and retained IDs.

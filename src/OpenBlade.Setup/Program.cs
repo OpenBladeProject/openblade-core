@@ -82,7 +82,8 @@ try
     platform = new WindowsSetupPlatform(platformOptions);
 #endif
 #if OPENBLADE_NATIVE_STATUS_INTEGRATION
-    using var existingNative = await OpenBlade.Deployment.WindowsNativeInstalledSelection.OpenProductAsync(CancellationToken.None, incomingNative);
+    using var existingNative = await OpenBlade.NativeCustody.WindowsNativeInstalledSelection.OpenProductAsync(
+        OpenBlade.Deployment.LocalDevNativePackageTrust.Default, CancellationToken.None, incomingNative);
     platform.BindExistingNativeSelection(existingNative);
 #endif
     int exitCode = await new SetupCommandRunner(platform,

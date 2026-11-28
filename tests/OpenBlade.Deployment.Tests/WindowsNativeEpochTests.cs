@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -1439,10 +1440,10 @@ public sealed class WindowsNativeEpochTests
         Assert.Equal(NativeRecoveryReason.RetirementPublicationFailed,
             Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.RecoverUnresolvedPublication(files, Frontier())).Reason);
         Assert.Equal(before, files.ReadCurrent());
-        using (var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { recovery!.RetireRecoverableSelection(); }
         byte[] retired = files.ReadCurrent()!;
-        using (var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { recovery!.RetireRecoverableSelection(); }
         Assert.Equal(retired, files.ReadCurrent());
         Assert.Equal(NativeEpochPhase.Retired, NativeEpochRecord.Parse(retired).Phase);
@@ -1474,7 +1475,7 @@ public sealed class WindowsNativeEpochTests
         tx.Dispose();
         files.PublishCurrent(committed);
         Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()));
-        using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+        using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Equal(retired, files.ReadCurrent());
     }
 
@@ -1500,14 +1501,14 @@ public sealed class WindowsNativeEpochTests
         string Frontier() => NativeCanonical.Digest(File.ReadAllBytes(Directory.EnumerateFiles(files.Root, "selection-*.bin").Order(StringComparer.Ordinal).Last()));
         if (boundary == (int)NativeFileBoundary.Renamed)
         {
-            using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None);
+            using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
             recovery!.RetireRecoverableSelection();
         }
         else { WindowsNativeEpochTransaction.RecoverUnresolvedPublication(files, Frontier()); }
         var phase = NativeEpochRecord.Parse(files.ReadCurrent()!).Phase;
         Assert.Equal(boundary == (int)NativeFileBoundary.Renamed ? NativeEpochPhase.Retired : NativeEpochPhase.Unresolved, phase);
         byte[] recovered = files.ReadCurrent()!;
-        using (var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(files, CancellationToken.None))
+        using (var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None))
         { Assert.Equal(phase, recovery!.Record.Phase); }
         Assert.Equal(recovered, files.ReadCurrent());
     }
@@ -1592,7 +1593,7 @@ public sealed class WindowsNativeEpochTests
         string epoch;
         using (var tx = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()))
         { epoch = tx.Record.Epoch; tx.CommitAfterBoundReadiness(new string('e', 64)); }
-        using var cleanup = await WindowsNativeInstalledSelection.OpenAsync(files, CancellationToken.None);
+        using var cleanup = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Equal(Path.Combine(files.Root, epoch, "app", "OpenBlade.Service.exe"), cleanup.ServicePath);
         Assert.Throws<NativeRecoveryException>(() => cleanup.RetireAfterStatusDrain(17, 1));
         files.Publish(Path.Combine(files.Root, epoch, "status-drain-17-1.bin"), NativeCanonical.Lines("OpenBlade.NativeStatusDrain.v1", epoch, "17", "1"));
@@ -1622,9 +1623,9 @@ public sealed class WindowsNativeEpochTests
         string owner = Path.Combine(files.Root, "owner");
         files.CreateDirectoryOnce(owner);
         File.WriteAllBytes(Path.Combine(owner, "writer.lock"), []);
-        WindowsNativeTrustLifecycle.RequireOwnerRetired(files);
+        NativeOwnerCustody.RequireOwnerRetired(files);
         files.Publish(Path.Combine(owner, "unrecognized.bin"), NativeCanonical.Lines("unknown-owner-state", "retain"));
-        Assert.Throws<NativeRecoveryException>(() => WindowsNativeTrustLifecycle.RequireOwnerRetired(files));
+        Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.RequireOwnerRetired(files));
     }
 
     private static FileStream OpenNativeCurrent(string path)

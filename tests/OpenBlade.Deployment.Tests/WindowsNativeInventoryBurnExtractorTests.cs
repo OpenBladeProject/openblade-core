@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 

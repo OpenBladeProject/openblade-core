@@ -3,7 +3,7 @@ using System.Security.Principal;
 using System.Text;
 using OpenBlade.Contracts;
 using OpenBlade.Core.Native;
-using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 using OpenBlade.Protocol;
 
 namespace OpenBlade.Service;

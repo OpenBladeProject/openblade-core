@@ -1,4 +1,5 @@
 using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -188,7 +189,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Equal(selected.Request, File.ReadAllBytes(ManagedMailboxRecovery.PathFor(files, selected, "request")));
         Assert.Equal(selected.Run, File.ReadAllBytes(ManagedMailboxRecovery.PathFor(files, selected, "run")));
         Assert.Equal(selected.Encode(), File.ReadAllBytes(Path.Combine(files.Root, "transfer-current.bin")));
-        Assert.Equal(before.Count + 4, Snapshot(files.Root).Count); Preserved(files.Root, before);
+        Assert.Equal(before.Count + 4, Snapshot(files.Root).Count); PreservedExisting(files.Root, before);
         foreach (string suffix in new[] { "receipt", "original-exit", "terminal", "epoch-intent", "mapping", "native-proof" })
         { Assert.False(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, suffix))); }
     }
@@ -224,7 +225,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             files.PublishCustody(ManagedMailboxRecovery.PathFor(files, selected, "request"), "racing conflict"u8.ToArray());
         };
         Assert.Throws<IOException>(() => ManagedMailboxRecovery.Selected(files)); files.PublishedForTests = null;
-        Preserved(files.Root, before);
+        PreservedExisting(files.Root, before);
         Assert.Equal(selected.Encode(), File.ReadAllBytes(ManagedMailboxRecovery.PathFor(files, selected, "selection")));
         Assert.False(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, "run")));
         Assert.False(File.Exists(Path.Combine(files.Root, "transfer-current.bin")));

@@ -1,4 +1,5 @@
-using OpenBlade.Deployment;
+using Microsoft.Extensions.Logging;
+using OpenBlade.NativeCustody;
 using OpenBlade.Protocol;
 
 namespace OpenBlade.Service;
@@ -23,33 +24,60 @@ internal sealed class ServiceMailboxHandoff : IDisposable
     internal NativeHandbackBinding NativeHandbacks =>
         startup?.NativeHandbacks ?? throw new InvalidOperationException("Native custody admission is not open.");
     private readonly Func<ManagedMailboxStartup.Admission> admit = OpenProductAdmission;
+    private readonly Action<TimeSpan>? contentionWait;
+    private readonly INativePackageAuthenticator trust = ProductTrust;
     public ServiceMailboxHandoff()
     {
         Lifetime = new(admitted: false);
     }
-    // Tests inject the admission that the hosted startup's Open acquires.
-    internal ServiceMailboxHandoff(Func<ManagedMailboxStartup.Admission> admit) : this() => this.admit = admit;
+    // Tests inject the admission that the hosted startup's Open acquires, may
+    // replace the contention retry's sleep, and name the trust that admission
+    // authenticates with.
+    internal ServiceMailboxHandoff(Func<ManagedMailboxStartup.Admission> admit, Action<TimeSpan>? contentionWait = null,
+        INativePackageAuthenticator? trust = null) : this()
+    { this.admit = admit; this.contentionWait = contentionWait; this.trust = trust ?? ProductTrust; }
 
     // Called once by ServiceMailboxCustodyStartup, which the host constructs before Worker.
+    // NativeCustody retries lock contention and classifies every other failure;
+    // only its fence stops the host, and contention that outlasts the retry
+    // fails startup so SCM restarts the Service.
     internal void Open()
     {
         if (Interlocked.Exchange(ref openAttempted, 1) != 0)
         { throw new IOException("Service mailbox custody is never reacquired."); }
-        startup = admit();
+        try { startup = NativeCustodyAdmission.Admit(admit, trust, contentionWait); }
+        catch (NativeCustodyFenceException fence) { throw new ServiceCustodyFencedException(fence.InnerException!); }
         run = startup.Run;
         Lifetime.Admit();
     }
 
+#if OPENBLADE_LOCAL_DEV_DEPLOYMENT
+    // LocalDev authenticates native and mailbox history with its enrollment,
+    // and its broker may supply an enrolled image's managed handoff upgrade.
+    private static INativePackageAuthenticator ProductTrust => OpenBlade.Deployment.LocalDevNativePackageTrust.Default;
     private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
-        ManagedMailboxStartup.Open(ManagedMailboxNativeCustody.Acquire,
-            WindowsManagedMailboxRun.AcquireLegacyExclusion,
-            native =>
-            {
-                if (!WindowsManagedMailboxRun.IsEnrolledImage) { return null; }
-                using var upgrade = OpenBlade.DeploymentBroker.BrokerNativePackageCommitmentProducer
-                    .OpenManagedCurrentAsync(CancellationToken.None).GetAwaiter().GetResult();
-                return WindowsManagedMailboxRun.Start(upgrade, native);
-            }, WindowsManagedMailboxRun.AcquireUnenrolledExclusion);
+        OpenProductAdmission(ProductTrust, native =>
+        {
+            if (!WindowsManagedMailboxRun.IsEnrolledImage) { return null; }
+            using var upgrade = OpenBlade.DeploymentBroker.BrokerNativePackageCommitmentProducer
+                .OpenManagedCurrentAsync(CancellationToken.None).GetAwaiter().GetResult();
+            return WindowsManagedMailboxRun.Start(upgrade, native);
+        });
+#else
+    // Other builds have no trust domain and no broker. They never enroll: a
+    // build-current selection is enrollment evidence, not ownership evidence,
+    // and LocalDev also runs unenrolled when it cannot authenticate that build.
+    // The unenrolled exclusion still resolves every retained epoch, transfer
+    // and legacy history, which refuses and fences startup when it needs trust.
+    private static INativePackageAuthenticator ProductTrust => RefusingNativePackageAuthenticator.Instance;
+    private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
+        OpenProductAdmission(ProductTrust, _ => null);
+#endif
+
+    private static ManagedMailboxStartup.Admission OpenProductAdmission(INativePackageAuthenticator trust,
+        Func<ManagedMailboxNativeCustody, IManagedMailboxRun?> enroll) =>
+        ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.Acquire(trust),
+            WindowsManagedMailboxRun.AcquireLegacyExclusion, enroll, WindowsManagedMailboxRun.AcquireUnenrolledExclusion);
     internal ServiceMailboxHandoff(IManagedMailboxRun run) { this.run = run; }
     // An admission produced by ManagedMailboxStartup.Open over injected storage.
     internal ServiceMailboxHandoff(ManagedMailboxStartup.Admission startup) { this.startup = startup; run = startup.Run; }
@@ -125,7 +153,17 @@ internal sealed class ServiceMailboxHandoff : IDisposable
 // where DI resolution of the handoff used to acquire it.
 internal sealed class ServiceMailboxCustodyStartup : IHostedService
 {
-    public ServiceMailboxCustodyStartup(ServiceMailboxHandoff handoff) => handoff.Open();
+    public ServiceMailboxCustodyStartup(ServiceMailboxHandoff handoff, ILogger<ServiceMailboxCustodyStartup> logger)
+    {
+        // Contention that outlasts the retry fails startup for SCM to restart;
+        // log why, so a custody held for a long time leaves a durable reason.
+        try { handoff.Open(); }
+        catch (NativeCustodyContentionException error)
+        {
+            logger.LogCritical(error, "{NativeCustodyContention}", error.Message);
+            throw;
+        }
+    }
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
