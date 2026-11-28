@@ -62,3 +62,29 @@ internal interface INativePackageAuthenticator
     // which optional managed enrollment reports and skips.
     bool IsAuthenticationFailure(Exception error);
 }
+
+// The authenticator a build without a trust domain uses. It authenticates
+// nothing, so retained native or managed-mailbox history stays fenced. This
+// exception is outside every unavailable-storage filter on purpose: a refusal
+// says nothing about whether history exists and never admits a fallback.
+internal sealed class NativePackageTrustRefusedException(string message) : Exception(message);
+
+[SupportedOSPlatform("windows")]
+internal sealed class RefusingNativePackageAuthenticator : INativePackageAuthenticator
+{
+    internal const string Message = "This build has no native package trust domain; retained native or managed-mailbox history cannot be authenticated, so native custody remains fenced.";
+    internal static RefusingNativePackageAuthenticator Instance { get; } = new();
+    private RefusingNativePackageAuthenticator() { }
+
+    public Task<IAuthenticatedNativePackage> OpenRetainedNativeAsync(FileStream package, byte[] manifest, byte[] signature,
+        byte[] projection, CancellationToken token)
+    {
+        package.Dispose();
+        throw new NativePackageTrustRefusedException(Message);
+    }
+    public IAuthenticatedManagedPackage OpenCachedManaged(WindowsNativeEpochFiles files, string digest) =>
+        throw new NativePackageTrustRefusedException(Message);
+    public IAuthenticatedManagedPackage OpenCachedManagedHistorical(WindowsNativeEpochFiles files, string digest, byte[] projection) =>
+        throw new NativePackageTrustRefusedException(Message);
+    public bool IsAuthenticationFailure(Exception error) => false;
+}

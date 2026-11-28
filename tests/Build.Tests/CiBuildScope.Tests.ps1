@@ -103,6 +103,25 @@ Assert-NotContains $contracts.AffectedProjects `
 Assert-Equal $true $contracts.RunInstaller `
     'Contracts changes affect Setup and require complete installer validation.'
 
+$custody = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
+    'src/OpenBlade.NativeCustody/ManagedMailboxRecovery.cs')
+foreach ($consumer in @(
+        'src/OpenBlade.Deployment/OpenBlade.Deployment.csproj',
+        'src/OpenBlade.Service/OpenBlade.Service.csproj',
+        'src/OpenBlade.Setup/OpenBlade.Setup.csproj')) {
+    Assert-Contains $custody.AffectedProjects $consumer `
+        'Native custody changes must reach the LocalDev trust domain, Service and Setup.'
+}
+foreach ($suite in @(
+        'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj',
+        'tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj',
+        'tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj')) {
+    Assert-Contains $custody.TestProjects $suite `
+        'Native custody changes must run the tests of every custody consumer.'
+}
+Assert-Equal $true $custody.RunInstaller `
+    'Native custody changes affect Setup and require complete installer validation.'
+
 $linkedSetup = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
     'src/OpenBlade.Setup/StartupShortcutWriter.cs')
 Assert-Contains $linkedSetup.QualityProjects `

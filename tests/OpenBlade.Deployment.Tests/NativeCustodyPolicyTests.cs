@@ -9,6 +9,12 @@ namespace OpenBlade.Deployment.Tests;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class NativeCustodyPolicyTests
 {
+    // Custody admits retained role images under its own bound because it does
+    // not carry the LocalDev role inventory. Both must state the same limit.
+    [Fact]
+    public void CustodyImageBoundMatchesTheRoleInventoryBound() =>
+        Assert.Equal(WindowsNativeRoleInventory.MaximumRoleImageBytes, NativeArtifact.MaximumImageBytes);
+
     [Fact]
     public void SharedCannedDescriptorsRequirePrivateCustodyWithoutChangingPublicRecordPolicy()
     {

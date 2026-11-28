@@ -40,14 +40,28 @@ internal sealed class ServiceMailboxHandoff : IDisposable
         Lifetime.Admit();
     }
 
+#if OPENBLADE_LOCAL_DEV_DEPLOYMENT
+    // LocalDev authenticates native and mailbox history with its enrollment,
+    // and its broker may supply an enrolled image's managed handoff upgrade.
     private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
-        ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.Acquire(OpenBlade.Deployment.LocalDevNativePackageTrust.Default),
+        OpenProductAdmission(OpenBlade.Deployment.LocalDevNativePackageTrust.Default,
+            () => OpenBlade.DeploymentBroker.BrokerNativePackageCommitmentProducer
+                .OpenManagedCurrentAsync(CancellationToken.None).GetAwaiter().GetResult());
+#else
+    // Other builds have no trust domain and no broker. History that needs
+    // authentication refuses, which fences startup instead of reading as absent.
+    private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
+        OpenProductAdmission(RefusingNativePackageAuthenticator.Instance, () => null);
+#endif
+
+    private static ManagedMailboxStartup.Admission OpenProductAdmission(INativePackageAuthenticator trust,
+        Func<IAuthenticatedManagedPackage?> openUpgrade) =>
+        ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.Acquire(trust),
             WindowsManagedMailboxRun.AcquireLegacyExclusion,
             native =>
             {
                 if (!WindowsManagedMailboxRun.IsEnrolledImage) { return null; }
-                using var upgrade = OpenBlade.DeploymentBroker.BrokerNativePackageCommitmentProducer
-                    .OpenManagedCurrentAsync(CancellationToken.None).GetAwaiter().GetResult();
+                using var upgrade = openUpgrade();
                 return WindowsManagedMailboxRun.Start(upgrade, native);
             }, WindowsManagedMailboxRun.AcquireUnenrolledExclusion);
     internal ServiceMailboxHandoff(IManagedMailboxRun run) { this.run = run; }

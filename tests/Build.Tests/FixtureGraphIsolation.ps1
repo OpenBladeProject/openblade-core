@@ -36,7 +36,7 @@ function Assert-FixtureGraphIsolation([object[]]$Rows) {
         }
     }
     foreach ($layout in @('ordinary','artifacts')) {
-        foreach ($name in @('OpenBlade.Setup','OpenBlade.DeploymentBroker','OpenBlade.Deployment','OpenBlade.Contracts','OpenBlade.Deployment.Tests','OpenBlade.Setup.Tests','OpenBlade.Service','OpenBlade.Session','OpenBlade.DeploymentClient','OpenBlade.CandidateReceipt.Scratch')) {
+        foreach ($name in @('OpenBlade.Setup','OpenBlade.DeploymentBroker','OpenBlade.Deployment','OpenBlade.NativeCustody','OpenBlade.Contracts','OpenBlade.Deployment.Tests','OpenBlade.Setup.Tests','OpenBlade.Service','OpenBlade.Session','OpenBlade.DeploymentClient','OpenBlade.CandidateReceipt.Scratch')) {
             if (-not ($Rows | Where-Object { $_.layout -eq $layout -and $_.project -eq $name -and $_.variant -eq 'full' })) { throw "Missing reachable $name ($layout)" }
         }
     }

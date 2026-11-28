@@ -49,6 +49,10 @@
   </Target>
   <ItemGroup>
     <ProjectReference Include="../OpenBlade.NativeCustody/OpenBlade.NativeCustody.csproj" />
+  </ItemGroup>
+  <!-- The LocalDev trust domain is only for installed native status and the
+       offline receipt and package-proof fixtures; other Setup builds omit it. -->
+  <ItemGroup Condition="'$(OpenBladeNativeStatusIntegration)' == 'true' Or '$(OpenBladeCandidateReceiptFixture)' == 'true' Or '$(OpenBladePackageProofFixture)' == 'true'">
     <ProjectReference Include="../OpenBlade.Deployment/OpenBlade.Deployment.csproj" />
   </ItemGroup>
   <PropertyGroup Condition="'$(OpenBladePackageProofFixture)' == 'true'">

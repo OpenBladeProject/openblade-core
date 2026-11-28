@@ -119,6 +119,60 @@ Assert-True (
     $setupProjectSource.Contains('<Compile Remove="LocalDevEnrollmentUser.cs" />') -and
     $setupProjectSource.Contains('<Compile Remove="LocalDevRelatedBundleCompatibility.cs" />')) `
     'Ordinary Setup builds must compile out local-development enrollment and cached-bundle compatibility.'
+
+# The LocalDev trust domain and broker reach only LocalDev or fixture builds.
+# Native custody itself is production code with an injected authenticator.
+function Get-ProjectReferenceConditions([xml]$Project, [string]$Leaf) {
+    @($Project.SelectNodes('//ProjectReference') |
+        Where-Object { ([string]$_.Include) -match ('[\\/]' + [regex]::Escape($Leaf) + '$') } |
+        ForEach-Object {
+            [pscustomobject]@{
+                Item = [string]$_.GetAttribute('Condition')
+                Group = [string]$_.ParentNode.GetAttribute('Condition')
+            }
+        })
+}
+function Read-ProjectXml([string]$RelativePath) {
+    [xml]$project = [IO.File]::ReadAllText((Join-Path $repository $RelativePath))
+    return $project
+}
+$localDevCondition = "'`$(OpenBladeLocalDevDeployment)' == 'true'"
+$serviceProject = Read-ProjectXml 'src\OpenBlade.Service\OpenBlade.Service.csproj'
+foreach ($leaf in @('OpenBlade.Deployment.csproj', 'OpenBlade.DeploymentBroker.csproj')) {
+    $references = @(Get-ProjectReferenceConditions $serviceProject $leaf)
+    Assert-True ($references.Count -eq 1 -and $references[0].Item -eq '' -and
+        $references[0].Group -eq $localDevCondition) `
+        "Only a LocalDev Service build may reference $leaf."
+}
+$serviceDefines = @($serviceProject.SelectNodes('//DefineConstants') |
+    Where-Object { ([string]$_.InnerText).Contains('OPENBLADE_LOCAL_DEV_DEPLOYMENT') })
+Assert-True ($serviceDefines.Count -eq 1 -and
+    $serviceDefines[0].ParentNode.GetAttribute('Condition') -eq $localDevCondition) `
+    'Only a LocalDev Service build may compile the LocalDev mailbox admission.'
+$setupReferences = @(Get-ProjectReferenceConditions (Read-ProjectXml 'src\OpenBlade.Setup\OpenBlade.Setup.csproj') `
+        'OpenBlade.Deployment.csproj')
+Assert-True ($setupReferences.Count -eq 1 -and $setupReferences[0].Item -eq '' -and
+    $setupReferences[0].Group -eq ("'`$(OpenBladeNativeStatusIntegration)' == 'true' Or " +
+        "'`$(OpenBladeCandidateReceiptFixture)' == 'true' Or '`$(OpenBladePackageProofFixture)' == 'true'")) `
+    'Ordinary Setup builds must not reference the LocalDev trust domain.'
+Assert-True (@((Read-ProjectXml 'src\OpenBlade.NativeCustody\OpenBlade.NativeCustody.csproj').SelectNodes(
+            '//ProjectReference')).Count -eq 0) `
+    'Production native custody must not reference the LocalDev trust domain or broker.'
+$handoffSource = [IO.File]::ReadAllText((Join-Path $repository 'src\OpenBlade.Service\ServiceMailboxHandoff.cs'))
+$localDevStart = $handoffSource.IndexOf('#if OPENBLADE_LOCAL_DEV_DEPLOYMENT', [StringComparison]::Ordinal)
+$localDevElse = if ($localDevStart -ge 0) { $handoffSource.IndexOf('#else', $localDevStart, [StringComparison]::Ordinal) } else { -1 }
+$localDevEnd = if ($localDevElse -ge 0) { $handoffSource.IndexOf('#endif', $localDevElse, [StringComparison]::Ordinal) } else { -1 }
+Assert-True ($localDevEnd -gt $localDevElse -and $localDevElse -gt $localDevStart -and $localDevStart -ge 0) `
+    'The Service mailbox admission must keep its LocalDev and ordinary variants.'
+foreach ($localDevToken in @('OpenBlade.DeploymentBroker', 'OpenBlade.Deployment.')) {
+    $first = $handoffSource.IndexOf($localDevToken, [StringComparison]::Ordinal)
+    $last = $handoffSource.LastIndexOf($localDevToken, [StringComparison]::Ordinal)
+    Assert-True ($first -gt $localDevStart -and $last -lt $localDevElse) `
+        "The Service may name '$localDevToken' only in its LocalDev mailbox admission."
+}
+Assert-True ($handoffSource.Substring($localDevElse, $localDevEnd - $localDevElse).Contains(
+        'RefusingNativePackageAuthenticator.Instance')) `
+    'Ordinary Service builds must use the refusing native package authenticator.'
 Assert-True (
     $setupProgramSource.Contains('#if OPENBLADE_LOCAL_DEV_DEPLOYMENT') -and
     $setupProgramSource.Contains('LocalDevRelatedBundleCompatibility.PrepareCachedSetupEnvironment()') -and
