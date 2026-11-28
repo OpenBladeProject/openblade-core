@@ -24,7 +24,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             ["transfer-current.bin"] = selected.Encode()
         };
         Assert.Equal(expected.Keys.Order(), Snapshot(files.Root).Keys.Order());
-        Preserved(files.Root, expected);
+        PreservedExisting(files.Root, expected);
     }
 
     [Theory]

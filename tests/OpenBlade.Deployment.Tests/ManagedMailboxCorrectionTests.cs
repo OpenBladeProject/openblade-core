@@ -99,14 +99,26 @@ public sealed partial class ManagedMailboxCorrectionTests
         var transfer = new WindowsManagedMailboxTransfer(files.RetainFixtureView(), run.Encode(), new(NativeCanonical.Digest(run.Encode()), packages.Managed.Installation, new string(request, 32), NativeCanonical.Digest(packages.Native.Record)));
         owner.PublishQuiescent(); owner.Dispose(); transfer.ConfirmOriginalExited(); return transfer;
     }
-    private static Dictionary<string, byte[]> Snapshot(string root, bool unlockedOnly = false) => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-        .Where(path => !unlockedOnly || !path.EndsWith(".lock", StringComparison.Ordinal))
-        .ToDictionary(p => Path.GetRelativePath(root, p), File.ReadAllBytes, StringComparer.Ordinal);
-    // The snapshot's exact file set and bytes: nothing changed, appeared or
-    // disappeared. Take the snapshot with the same lock filter.
-    private static void Preserved(string root, Dictionary<string, byte[]> before, bool unlockedOnly = false)
+    // A tree's file bytes by relative path, plus its directory set so strict
+    // preservation also sees a directory that a step created or removed.
+    private sealed class TreeSnapshot(IEnumerable<KeyValuePair<string, byte[]>> files, IReadOnlyList<string> directories)
+        : Dictionary<string, byte[]>(files, StringComparer.Ordinal)
+    {
+        internal IReadOnlyList<string> Directories { get; } = directories;
+    }
+    private static TreeSnapshot Snapshot(string root, bool unlockedOnly = false) => new(
+        Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .Where(path => !unlockedOnly || !path.EndsWith(".lock", StringComparison.Ordinal))
+            .Select(path => KeyValuePair.Create(Path.GetRelativePath(root, path), File.ReadAllBytes(path))),
+        DirectorySet(root));
+    private static List<string> DirectorySet(string root) => Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
+        .Select(path => Path.GetRelativePath(root, path)).Order(StringComparer.Ordinal).ToList();
+    // The snapshot's exact directory set, file set and bytes: nothing changed,
+    // appeared or disappeared. Take the snapshot with the same lock filter.
+    private static void Preserved(string root, TreeSnapshot before, bool unlockedOnly = false)
     {
         var after = Snapshot(root, unlockedOnly);
+        Assert.Equal(before.Directories, after.Directories);
         Assert.Equal(before.Keys.Order(StringComparer.Ordinal), after.Keys.Order(StringComparer.Ordinal));
         PreservedExisting(root, before);
     }
@@ -858,7 +870,9 @@ public sealed partial class ManagedMailboxCorrectionTests
         if (current == "exact") { Resolve(); Assert.True(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, "history"))); }
         else { Assert.NotNull(Record.Exception(Resolve)); Assert.False(File.Exists(ManagedMailboxRecovery.PathFor(files, selected, "history"))); }
         Assert.Equal(1, currentReads);
-        custody.Dispose(); PreservedExisting(files.Root, before);
+        custody.Dispose();
+        // Only the exact projection's upgrade adds history; a refusal changes nothing.
+        if (current == "exact") { PreservedExisting(files.Root, before); } else { Preserved(files.Root, before); }
     }
 
     [Fact]

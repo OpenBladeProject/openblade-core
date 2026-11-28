@@ -129,6 +129,17 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Equal(1, attempts);
     }
 
+    // A held path below a wrapping custody refusal stays in the reason.
+    [Fact]
+    public void ContentionDetailKeepsTheWrappedHeldPath()
+    {
+        var held = new IOException("The native epoch path could not be retained: C:\\custody\\owner\\writer.lock", new Win32Exception(32));
+        var wrapped = new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "Native firmware owner is unresolved.", held);
+        Assert.Equal(Failure.Contention, ReleaseClassify(wrapped));
+        Assert.EndsWith(" Caused by: The native epoch path could not be retained: C:\\custody\\owner\\writer.lock (Win32 error 32)",
+            new NativeCustodyContentionException(wrapped).Message, StringComparison.Ordinal);
+    }
+
     // An old terminal must re-read the current LocalDev enrollment; a malformed
     // one is invalid custody data, so admission fences on the first attempt.
     [Theory]

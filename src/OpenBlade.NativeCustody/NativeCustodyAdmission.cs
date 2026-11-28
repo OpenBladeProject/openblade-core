@@ -60,15 +60,20 @@ internal static class NativeCustodyAdmission
         return false;
     }
 
-    // The failure's message plus the first Win32 error code in its chain.
+    // The chain's distinct messages, outermost first, plus its first Win32
+    // error code, so a wrapped open keeps the path it could not retain. The
+    // Win32 system text says no more than its code.
     internal static string Detail(Exception error)
     {
+        var messages = new List<string>();
+        int? code = null;
         for (Exception? current = error; current is not null; current = current.InnerException)
         {
-            if (current is Win32Exception win32)
-            { return error.Message + " (Win32 error " + win32.NativeErrorCode.ToString(CultureInfo.InvariantCulture) + ")"; }
+            if (current is Win32Exception win32) { code ??= win32.NativeErrorCode; }
+            else if (!messages.Contains(current.Message, StringComparer.Ordinal)) { messages.Add(current.Message); }
         }
-        return error.Message;
+        string detail = messages.Count == 0 ? error.Message : string.Join(" Caused by: ", messages);
+        return code is { } value ? detail + " (Win32 error " + value.ToString(CultureInfo.InvariantCulture) + ")" : detail;
     }
 
     // Retries only contention, logging each wait. Each attempt is a complete
