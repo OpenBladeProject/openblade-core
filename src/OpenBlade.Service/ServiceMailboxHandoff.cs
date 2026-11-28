@@ -23,21 +23,26 @@ internal sealed class ServiceMailboxHandoff : IDisposable
     internal NativeHandbackBinding NativeHandbacks =>
         startup?.NativeHandbacks ?? throw new InvalidOperationException("Native custody admission is not open.");
     private readonly Func<ManagedMailboxStartup.Admission> admit = OpenProductAdmission;
+    private readonly Action<TimeSpan>? contentionWait;
     public ServiceMailboxHandoff()
     {
         Lifetime = new(admitted: false);
     }
-    // Tests inject the admission that the hosted startup's Open acquires.
-    internal ServiceMailboxHandoff(Func<ManagedMailboxStartup.Admission> admit) : this() => this.admit = admit;
+    // Tests inject the admission that the hosted startup's Open acquires, and
+    // may replace the contention retry's sleep.
+    internal ServiceMailboxHandoff(Func<ManagedMailboxStartup.Admission> admit, Action<TimeSpan>? contentionWait = null) : this()
+    { this.admit = admit; this.contentionWait = contentionWait; }
 
     // Called once by ServiceMailboxCustodyStartup, which the host constructs before Worker.
+    // NativeCustody retries lock contention and classifies every other failure;
+    // only its fence stops the host, and contention that outlasts the retry
+    // fails startup so SCM restarts the Service.
     internal void Open()
     {
         if (Interlocked.Exchange(ref openAttempted, 1) != 0)
         { throw new IOException("Service mailbox custody is never reacquired."); }
-        try { startup = admit(); }
-        catch (Exception error) when (ServiceCustodyFencedException.IsFence(error))
-        { throw new ServiceCustodyFencedException(error); }
+        try { startup = NativeCustodyAdmission.Admit(admit, contentionWait); }
+        catch (NativeCustodyFenceException fence) { throw new ServiceCustodyFencedException(fence.InnerException!); }
         run = startup.Run;
         Lifetime.Admit();
     }

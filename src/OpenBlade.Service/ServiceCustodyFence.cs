@@ -2,18 +2,17 @@ using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Service;
 
-// Native custody admission refused startup: retained history needs a trust
-// domain this build does not have, or custody evidence is structurally
-// unresolved. Either way the Service must not take control, and a restart
-// cannot change the answer, so the host stops deliberately.
-internal sealed class ServiceCustodyFencedException(Exception fence) : Exception(Describe(fence), fence)
+// NativeCustody classified the admission failure as a fence: retained history
+// needs a trust domain this build does not have, or custody evidence is
+// structurally unresolved. A restart reads the same evidence, so the host stops
+// deliberately. Lock contention is not a fence; NativeCustody retries it and
+// then fails startup so SCM's restart actions apply.
+internal sealed class ServiceCustodyFencedException(Exception cause) : Exception(Describe(cause), cause)
 {
-    // Only these leave custody fenced. Anything else stays a startup failure.
-    internal static bool IsFence(Exception error) => error is NativePackageTrustRefusedException or IOException;
-
-    private static string Describe(Exception fence) => fence is NativePackageTrustRefusedException
+    private static string Describe(Exception cause) => (cause is NativePackageTrustRefusedException
         ? "OpenBlade Service stopped without taking control: this PC keeps native or handoff history from a developer (LocalDev) build, and this build cannot verify it. The service stays stopped until a LocalDev build resolves that history."
-        : "OpenBlade Service stopped without taking control: its native handoff records could not be confirmed safe. " + fence.Message;
+        : "OpenBlade Service stopped without taking control: its native handoff records could not be confirmed safe.")
+        + " Detail: " + cause.Message;
 }
 
 internal static class ServiceHostRun

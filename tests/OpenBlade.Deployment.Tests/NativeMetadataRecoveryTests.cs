@@ -211,7 +211,10 @@ public sealed class NativeMetadataRecoveryTests
         var before = Snapshot(directory);
         using var busy = fault == "occupied-lock" ? files.AcquireOwnerWriter() : null;
         using var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
-        Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection());
+        var refusal = Assert.Throws<NativeRecoveryException>(() => selection!.RetireRecoverableSelection());
+        // Only an owner writer held by another process is contention for admission.
+        Assert.Equal(fault == "occupied-lock" ? NativeCustodyAdmission.Failure.Contention : NativeCustodyAdmission.Failure.Fence,
+            NativeCustodyAdmission.Classify(refusal));
         AssertSnapshot(before, directory);
         Assert.False(File.Exists(Path.Combine(directory, "Retired.bin")));
         if (fault == "missing-lock") { Assert.False(File.Exists(ownerLock)); }
