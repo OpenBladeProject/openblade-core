@@ -79,7 +79,13 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             RequireNtfs(lease);
             return value;
         }
-        catch { value.Dispose(); throw; }
+        catch
+        {
+            // Release the pin and remove the still-empty root this call created.
+            value.Dispose();
+            try { Directory.Delete(root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
     // Private-filesystem fixtures have their own current-token owner, never a
@@ -99,10 +105,20 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         new DirectoryInfo(root).Create(security);
         var value = new WindowsNativeEpochFiles(root, user);
-        var lease = value.PinDirectory(root);
-        value.retained.Add(lease);
-        RequireNtfs(lease);
-        return value;
+        try
+        {
+            var lease = value.PinDirectory(root);
+            value.retained.Add(lease);
+            RequireNtfs(lease);
+            return value;
+        }
+        catch
+        {
+            // Release the pin and remove the still-empty root this call created.
+            value.Dispose();
+            try { Directory.Delete(root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
