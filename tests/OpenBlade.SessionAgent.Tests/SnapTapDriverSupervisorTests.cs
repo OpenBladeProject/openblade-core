@@ -195,6 +195,63 @@ public sealed class SnapTapDriverSupervisorTests
     }
 
     [Fact]
+    public void FunctionRowContextPauseRequiresItsOwnExitAndTheWorkersFreshCertainStatus()
+    {
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        // The worker's own record, so producer and consumer cannot drift apart.
+        DiagnosticFailure produced = SnapTapDriverLoop.FunctionRowContextFailure(
+            "Condition=ActionFailed; ExceptionType=InvalidOperationException; InnerExceptionType=TimeoutException", false);
+        var status = new SnapTapRuntimeStatus(SnapTapRuntimeState.Paused, start.AddMilliseconds(1), 123, Failure: produced);
+        bool Eligible(int code, SnapTapRuntimeStatus? value) =>
+            SnapTapDriverSupervisor.IsFunctionRowContextPause(code, value, 123, start);
+
+        Assert.Equal(9, SnapTapDriverLoop.FunctionRowContextPauseExitCode);
+        Assert.True(Eligible(SnapTapDriverLoop.FunctionRowContextPauseExitCode, status));
+        foreach (int code in new[] { 0, 1, 3, 4, SnapTapDriverLoop.CleanPauseExitCode, SnapTapDriverSupervisor.KilledExitCode })
+        {
+            Assert.False(Eligible(code, status));
+        }
+        Assert.False(Eligible(9, null));
+        Assert.False(Eligible(9, status with { ProcessId = 124 }));
+        Assert.False(Eligible(9, status with { UpdatedAt = start.AddMilliseconds(-1) }));
+        Assert.False(Eligible(9, status with { State = SnapTapRuntimeState.Failed }));
+        Assert.False(Eligible(9, status with { Failure = null }));
+        // The same failure with uncertain output is published as Failed, but must not match either way.
+        Assert.False(Eligible(9, status with { Failure = SnapTapDriverLoop.FunctionRowContextFailure("Condition=ActionFailed", true) }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Reason = "CleanupFailed" } }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Stage = "Cleanup" } }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Component = SnapTapDiagnosticFailure.Supervisor } }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Cause = produced } }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Related = [produced] } }));
+        // A clean pause and a context pause never share an exit.
+        Assert.False(SnapTapDriverSupervisor.IsCleanPause(9, status, 123, start));
+        Assert.False(SnapTapDriverSupervisor.IsCleanPause(SnapTapDriverLoop.CleanPauseExitCode, status, 123, start));
+    }
+
+    [Fact]
+    public void FunctionRowContextPauseNeedsCertainOutputAndACompletedStop()
+    {
+        bool Eligible(bool processorFaulted = false, bool sessionClosed = true, bool statusFailed = false,
+            bool functionFaulted = false, bool functionOutputUncertain = false, bool releaseUncertain = false,
+            bool releaseAttempted = false, bool keysReleased = false, bool contextStopCompleted = true) =>
+            SnapTapDriverLoop.CanPauseForFunctionRowContext(processorFaulted, sessionClosed, statusFailed,
+                functionFaulted, functionOutputUncertain, releaseUncertain, releaseAttempted, keysReleased,
+                contextStopCompleted);
+
+        Assert.True(Eligible());
+        Assert.True(Eligible(releaseAttempted: true, keysReleased: true));
+        Assert.False(Eligible(releaseAttempted: true, keysReleased: false));
+        Assert.False(Eligible(processorFaulted: true));
+        Assert.False(Eligible(sessionClosed: false));
+        Assert.False(Eligible(statusFailed: true));
+        Assert.False(Eligible(functionFaulted: true));
+        Assert.False(Eligible(functionOutputUncertain: true));
+        Assert.False(Eligible(releaseUncertain: true));
+        // A failed final native-brightness reset may leave a key pressed in the service.
+        Assert.False(Eligible(contextStopCompleted: false));
+    }
+
+    [Fact]
     public void ForegroundPauseRequiresDedicatedExitAndFreshUnambiguousStatus()
     {
         DateTimeOffset start = DateTimeOffset.UtcNow;

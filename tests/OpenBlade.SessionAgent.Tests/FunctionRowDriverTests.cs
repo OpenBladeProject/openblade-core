@@ -409,6 +409,34 @@ public sealed class FunctionRowDriverTests
     }
 
     [Fact]
+    public async Task ActionGuardKeepsTheFirstCauseAndClearsResetUncertaintyOnlyAfterASuccessfulReset()
+    {
+        bool failReset = true;
+        var guard = new FunctionRowDriverActionGuard(
+            (_, _) => throw new InvalidOperationException("Function-row action VolumeUp failed: x",
+                new TimeoutException("y")),
+            _ => failReset ? throw new IOException("Release failed.") : Task.CompletedTask);
+        var press = new FunctionRowInputEvent(0x30, FunctionRowAction.VolumeUp, FunctionRowInputPhase.Down);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => guard.ExecuteAsync(press, default));
+        Assert.True(guard.Failed);
+        Assert.False(guard.ResetUncertain);
+        await Assert.ThrowsAsync<IOException>(() => guard.ResetAsync(default));
+        Assert.True(guard.ResetUncertain);
+        Assert.IsType<InvalidOperationException>(guard.FailureException);
+        failReset = false;
+        await guard.ResetAsync(default);
+        Assert.False(guard.ResetUncertain);
+        Assert.True(guard.Failed);
+
+        // Type names only: the action message names the media key.
+        string described = FunctionRowDriverActionGuard.Describe(guard.FailureException);
+        Assert.Equal("ExceptionType=InvalidOperationException; InnerExceptionType=TimeoutException", described);
+        Assert.DoesNotContain("VolumeUp", described);
+        Assert.Equal("ExceptionType=None", FunctionRowDriverActionGuard.Describe(null));
+    }
+
+    [Fact]
     public async Task QueuedMediaFailureBlocksSubsequentPressesBeforeWorkerPollAndAllowsCleanup()
     {
         var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
