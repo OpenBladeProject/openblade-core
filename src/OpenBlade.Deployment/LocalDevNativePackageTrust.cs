@@ -22,7 +22,7 @@ internal sealed class LocalDevNativePackageTrust : INativePackageAuthenticator
         NativeLocalDevEnrollment enrollment;
         try { enrollment = NativeLocalDevEnrollment.FromProtectedProjection(projection); }
         catch { package.Dispose(); throw; }
-        return await WindowsNativePackage.OpenLocalDevAsync(package, NoLease.Instance, manifest, signature, enrollment, token)
+        return await WindowsNativePackage.OpenLocalDevAsync(package, NoLease.Instance, manifest, signature, enrollment, this, token)
             .ConfigureAwait(false);
     }
 

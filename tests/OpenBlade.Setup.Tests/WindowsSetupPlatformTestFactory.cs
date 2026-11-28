@@ -1,3 +1,4 @@
+using OpenBlade.NativeCustody;
 using OpenBlade.Setup;
 
 namespace OpenBlade.Setup.Tests;
@@ -25,8 +26,10 @@ internal static class WindowsSetupPlatformTestFactory
         string? currentUserSid = null,
         ISignInTaskScheduler? signInTaskScheduler = null,
         IPawnIoPrerequisite? pawnIoPrerequisite = null,
-        ISetupGuardianQuiescenceGuard? guardianQuiescenceGuard = null) =>
-        new(
+        ISetupGuardianQuiescenceGuard? guardianQuiescenceGuard = null,
+        IAuthenticatedNativePackage? nativePackage = null,
+        Guid nativeRequest = default) =>
+        Construct(
             new WindowsSetupPlatformOptions(
                 ServiceControl: serviceControl,
                 ShortcutWriter: shortcutWriter,
@@ -51,7 +54,12 @@ internal static class WindowsSetupPlatformTestFactory
                 // Unit fixtures must not consult installed guardian records or
                 // enumerate real helpers. Guardian behavior tests inject their
                 // own guard with controlled paths and process observations.
-                GuardianQuiescenceGuard: guardianQuiescenceGuard ?? AcceptingGuardianQuiescenceGuard.Instance));
+                GuardianQuiescenceGuard: guardianQuiescenceGuard ?? AcceptingGuardianQuiescenceGuard.Instance), nativePackage, nativeRequest);
+
+    // A selected native package uses the internal native-selection constructor.
+    private static WindowsSetupPlatform Construct(WindowsSetupPlatformOptions options,
+        IAuthenticatedNativePackage? nativePackage, Guid nativeRequest) =>
+        nativePackage is null ? new(options) : new(options, nativePackage, nativeRequest);
 
     private sealed class EmptyProcessOperations(SetupPaths paths) : ISetupProcessOperations
     {

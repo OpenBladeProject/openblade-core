@@ -75,10 +75,16 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private SetupNativePackageTransaction? selectedNativeTransaction;
     private WindowsNativeInstalledSelection? priorNativeSelection;
     private WindowsManagedMailboxTransfer? managedTransfer;
-    private sealed record IncomingMailbox(string Installation, string Package);
+    // Staging consumes the selected package before the managed handoff runs, so
+    // the handoff keeps the incoming package's own identity and trust domain.
+    private sealed record IncomingMailbox(string Installation, string Package, INativePackageAuthenticator Trust);
     private IncomingMailbox? incomingMailbox;
     public SetupServiceTransition ServiceTransition { get; private set; }
     internal Func<CancellationToken, Task<SetupCandidateServiceObservation>> ReadPredecessorService { get; set; } = WindowsSetupCandidateService.ReadAsync;
+    // Tests substitute private fixtures for the machine native and handoff stores.
+    internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
+    internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
+        () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
     internal void BindExistingNativeSelection(WindowsNativeInstalledSelection? selection)
     {
         priorNativeSelection = selection;
@@ -118,7 +124,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         selectedNativePackage = package;
         nativeRequest = request;
         if (package.Service.RequiresMailboxHandoff)
-        { incomingMailbox = new(package.Installation, NativeCanonical.Digest(package.Record)); }
+        { incomingMailbox = new(package.Installation, NativeCanonical.Digest(package.Record), package.Authenticator); }
     }
 
 
@@ -284,7 +290,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         if (priorNativeSelection is { Record.Phase: not NativeEpochPhase.Retired } || state != SetupServiceState.Running)
         { throw new IOException("Native mailbox observation requires a running handoff-capable managed upgrade first."); }
-        var files = WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
+        var files = OpenManagedHandoffStore();
         WindowsSetupRetainedNativeLaunch? original = null;
         IAuthenticatedManagedPackage? authenticated = null;
         try
@@ -297,8 +303,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             if (binding.RunDigest != NativeCanonical.Digest(runBytes) || binding.Installation != incoming.Installation)
             { throw new IOException("Managed predecessor installation/run differs from the authenticated incoming package."); }
             // The incoming package's trust domain authenticates its managed predecessor.
-            authenticated = (selectedNativePackage ?? throw new IOException("Incoming native package is unavailable.")).Authenticator
-                .OpenCachedManaged(files, binding.Package);
+            authenticated = incoming.Trust.OpenCachedManaged(files, binding.Package);
             if (authenticated.Installation != binding.Installation || authenticated.EnrollmentDigest != binding.Enrollment)
             { throw new IOException("Managed predecessor trust enrollment changed."); }
             var identity = authenticated.AuthenticateInstalled(paths.InstallDirectory);
@@ -335,7 +340,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         try
         {
             BindSelectedNativeTransaction(new SetupNativePackageTransaction(payload,
-                WindowsNativeEpochFiles.CreateOrOpenProductForInstall(), selectedNativePackage, nativeRequest,
+                OpenNativeProductStore(), selectedNativePackage, nativeRequest,
                 managedTransfer: managedTransfer));
             managedTransfer = null;
             selectedNativePackage = null;

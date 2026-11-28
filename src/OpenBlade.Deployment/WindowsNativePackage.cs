@@ -97,7 +97,8 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
     public byte[] Inventory => (byte[])inventory.Clone();
     public byte[] VerificationProjection => (byte[])enrollment.Projection.Clone();
     internal OpenBladeVerifiedRelease Release { get; }
-    public INativePackageAuthenticator Authenticator => LocalDevNativePackageTrust.Default;
+    // The trust domain that opened and authenticated this package.
+    public INativePackageAuthenticator Authenticator { get; }
     public string Installation => Release.Manifest.InstallationId.ToString("N");
     public string SourceRevision => Release.Manifest.SourceRevision;
     public ImmutableArray<byte> ServiceImage { get; }
@@ -106,8 +107,10 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
     public NativeArtifact Agent { get; }
 
     private WindowsNativePackage(FileStream snapshot, IDisposable enrollmentLease, byte[] manifest, byte[] signature,
-        OpenBladeVerifiedRelease release, WindowsNativeInventoryBurnExtractor.RoleExtraction extracted, NativeLocalDevEnrollment enrollment)
+        OpenBladeVerifiedRelease release, WindowsNativeInventoryBurnExtractor.RoleExtraction extracted, NativeLocalDevEnrollment enrollment,
+        LocalDevNativePackageTrust trust)
     {
+        Authenticator = trust;
         this.snapshot = snapshot;
         this.enrollmentLease = enrollmentLease;
         this.enrollment = enrollment;
@@ -131,8 +134,14 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
             "two-executables-static-crt-system-imports-v2", NativeCanonical.Digest(enrollment.Projection));
     }
 
+    // The broker opens packages under the protected default enrollment.
+    internal static Task<WindowsNativePackage> OpenLocalDevAsync(FileStream heldPackage, IDisposable enrollmentLease,
+        byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, CancellationToken cancellationToken) =>
+        OpenLocalDevAsync(heldPackage, enrollmentLease, manifest, signature, enrollment, LocalDevNativePackageTrust.Default, cancellationToken);
+
     internal static async Task<WindowsNativePackage> OpenLocalDevAsync(FileStream heldPackage, IDisposable enrollmentLease,
-        byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, CancellationToken cancellationToken)
+        byte[] manifest, byte[] signature, NativeLocalDevEnrollment enrollment, LocalDevNativePackageTrust trust,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -145,7 +154,7 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
             heldPackage.Position = 0;
             var extracted = WindowsNativeInventoryBurnExtractor.ExtractRoles(heldPackage,
                 WindowsNativeBurnProfile.AuthoredOpenBlade, release.Manifest.Version, cancellationToken);
-            return new(heldPackage, enrollmentLease, (byte[])manifest.Clone(), (byte[])signature.Clone(), release, extracted, enrollment);
+            return new(heldPackage, enrollmentLease, (byte[])manifest.Clone(), (byte[])signature.Clone(), release, extracted, enrollment, trust);
         }
         catch { heldPackage.Dispose(); enrollmentLease.Dispose(); enrollment.Dispose(); throw; }
     }
