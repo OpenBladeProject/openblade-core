@@ -79,13 +79,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             RequireNtfs(lease);
             return value;
         }
-        catch
-        {
-            // Release the pin and remove the still-empty root this call created.
-            value.Dispose();
-            try { Directory.Delete(root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            throw;
-        }
+        // The caller owns root, which may be a product directory: release the
+        // pin and leave the directory in place.
+        catch { value.Dispose(); throw; }
     }
 
     // Private-filesystem fixtures have their own current-token owner, never a
