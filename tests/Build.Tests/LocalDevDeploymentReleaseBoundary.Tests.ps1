@@ -170,9 +170,11 @@ foreach ($localDevToken in @('OpenBlade.DeploymentBroker', 'OpenBlade.Deployment
     Assert-True ($first -gt $localDevStart -and $last -lt $localDevElse) `
         "The Service may name '$localDevToken' only in its LocalDev mailbox admission."
 }
-Assert-True ($handoffSource.Substring($localDevElse, $localDevEnd - $localDevElse).Contains(
-        'RefusingNativePackageAuthenticator.Instance')) `
-    'Ordinary Service builds must use the refusing native package authenticator.'
+$ordinaryAdmission = $handoffSource.Substring($localDevElse, $localDevEnd - $localDevElse)
+Assert-True ($ordinaryAdmission.Contains('OpenProductAdmission(RefusingNativePackageAuthenticator.Instance, _ => null)')) `
+    'Ordinary Service builds must use the refusing native package authenticator and never enroll.'
+Assert-True (-not $ordinaryAdmission.Contains('WindowsManagedMailboxRun.Start')) `
+    'Ordinary Service builds must not start an enrolled managed mailbox run.'
 Assert-True (
     $setupProgramSource.Contains('#if OPENBLADE_LOCAL_DEV_DEPLOYMENT') -and
     $setupProgramSource.Contains('LocalDevRelatedBundleCompatibility.PrepareCachedSetupEnvironment()') -and

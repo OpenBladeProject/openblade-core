@@ -94,9 +94,30 @@ running. It never stops that Service automatically.
 ## Managed upgrade prerequisite
 
 An old, uninstrumented Service cannot be certified retrospectively. Before native
-read cutover, a later authorized rollout must install and run this handoff-capable
-managed build from an enrolled, signed standard LocalDev package. During that
-managed upgrade the Service authenticates the broker's original signed package,
+read cutover, a later authorized rollout must install and run a handoff-capable
+managed build from an enrolled, signed standard LocalDev package.
+
+No installable package contains such a build yet. Only a Service compiled with
+`OpenBladeLocalDevDeployment=true` carries the LocalDev trust domain and broker
+(`OPENBLADE_LOCAL_DEV_DEPLOYMENT` in `ServiceMailboxHandoff.cs`). `build/Publish.ps1`
+passes that property only to Setup and the installer UI, on every channel, and
+its payload guard refuses `OpenBlade.Deployment.dll` and the broker in every
+channel. The standard LocalDev package therefore installs a Service without
+trust or handoff capability. A real LocalDev Service build needs Publish.ps1 to
+pass the property to the Service and to the Guardian and Capture that carry its
+references, and a reviewed LocalDev-channel exception to that guard, while
+release channels keep refusing both assemblies.
+
+Every other Service build uses `RefusingNativePackageAuthenticator`. It never
+enrolls a managed run, so a preserved build selection alone does not stop it,
+but it still resolves every retained native epoch, managed transfer and legacy
+history. History that needs authentication refuses, and the Service logs one
+reason and stops cleanly instead of crash-looping: it reports `SERVICE_STOPPED`
+with exit code 0, which Setup's restart actions ignore. A release build
+installed on a PC with retained LocalDev native or transfer history therefore
+stays stopped until a LocalDev build resolves that history.
+
+During a managed upgrade the LocalDev Service authenticates the broker's original signed package,
 verifies its actual resolved Service dependency closure and loaded module IDs,
 and preserves the original package/signature/enrollment binding in protected
 `%ProgramData%\OpenBlade\ManagedHandoff` storage under the installer-protected

@@ -35,7 +35,9 @@ internal sealed class ServiceMailboxHandoff : IDisposable
     {
         if (Interlocked.Exchange(ref openAttempted, 1) != 0)
         { throw new IOException("Service mailbox custody is never reacquired."); }
-        startup = admit();
+        try { startup = admit(); }
+        catch (Exception error) when (ServiceCustodyFencedException.IsFence(error))
+        { throw new ServiceCustodyFencedException(error); }
         run = startup.Run;
         Lifetime.Admit();
     }
@@ -44,26 +46,27 @@ internal sealed class ServiceMailboxHandoff : IDisposable
     // LocalDev authenticates native and mailbox history with its enrollment,
     // and its broker may supply an enrolled image's managed handoff upgrade.
     private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
-        OpenProductAdmission(OpenBlade.Deployment.LocalDevNativePackageTrust.Default,
-            () => OpenBlade.DeploymentBroker.BrokerNativePackageCommitmentProducer
-                .OpenManagedCurrentAsync(CancellationToken.None).GetAwaiter().GetResult());
+        OpenProductAdmission(OpenBlade.Deployment.LocalDevNativePackageTrust.Default, native =>
+        {
+            if (!WindowsManagedMailboxRun.IsEnrolledImage) { return null; }
+            using var upgrade = OpenBlade.DeploymentBroker.BrokerNativePackageCommitmentProducer
+                .OpenManagedCurrentAsync(CancellationToken.None).GetAwaiter().GetResult();
+            return WindowsManagedMailboxRun.Start(upgrade, native);
+        });
 #else
-    // Other builds have no trust domain and no broker. History that needs
-    // authentication refuses, which fences startup instead of reading as absent.
+    // Other builds have no trust domain and no broker. They never enroll: a
+    // build-current selection is enrollment evidence, not ownership evidence,
+    // and LocalDev also runs unenrolled when it cannot authenticate that build.
+    // The unenrolled exclusion still resolves every retained epoch, transfer
+    // and legacy history, which refuses and fences startup when it needs trust.
     private static ManagedMailboxStartup.Admission OpenProductAdmission() =>
-        OpenProductAdmission(RefusingNativePackageAuthenticator.Instance, () => null);
+        OpenProductAdmission(RefusingNativePackageAuthenticator.Instance, _ => null);
 #endif
 
     private static ManagedMailboxStartup.Admission OpenProductAdmission(INativePackageAuthenticator trust,
-        Func<IAuthenticatedManagedPackage?> openUpgrade) =>
+        Func<ManagedMailboxNativeCustody, IManagedMailboxRun?> enroll) =>
         ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.Acquire(trust),
-            WindowsManagedMailboxRun.AcquireLegacyExclusion,
-            native =>
-            {
-                if (!WindowsManagedMailboxRun.IsEnrolledImage) { return null; }
-                using var upgrade = openUpgrade();
-                return WindowsManagedMailboxRun.Start(upgrade, native);
-            }, WindowsManagedMailboxRun.AcquireUnenrolledExclusion);
+            WindowsManagedMailboxRun.AcquireLegacyExclusion, enroll, WindowsManagedMailboxRun.AcquireUnenrolledExclusion);
     internal ServiceMailboxHandoff(IManagedMailboxRun run) { this.run = run; }
     // An admission produced by ManagedMailboxStartup.Open over injected storage.
     internal ServiceMailboxHandoff(ManagedMailboxStartup.Admission startup) { this.startup = startup; run = startup.Run; }

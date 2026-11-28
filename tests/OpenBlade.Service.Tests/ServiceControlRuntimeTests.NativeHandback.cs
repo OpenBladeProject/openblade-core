@@ -1131,7 +1131,9 @@ public sealed partial class ServiceControlRuntimeTests
 
         int opens = 0;
         var refused = new ServiceMailboxHandoff(() => { opens++; throw new IOException("custody refused"); });
-        Assert.Throws<IOException>(() => new ServiceMailboxCustodyStartup(refused));
+        // A custody fence surfaces as the host-level fence, carrying the refusal.
+        var fenced = Assert.Throws<ServiceCustodyFencedException>(() => new ServiceMailboxCustodyStartup(refused));
+        Assert.IsType<IOException>(fenced.InnerException);
         Assert.Throws<IOException>(() => refused.Lifetime.Reserve());
         Assert.Throws<InvalidOperationException>(() => refused.NativeHandbacks);
         Assert.Throws<IOException>(() => refused.Open());
