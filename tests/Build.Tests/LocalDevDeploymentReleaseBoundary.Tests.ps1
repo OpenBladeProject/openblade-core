@@ -158,6 +158,21 @@ Assert-True ($setupReferences.Count -eq 1 -and $setupReferences[0].Item -eq '' -
 Assert-True (@((Read-ProjectXml 'src\OpenBlade.NativeCustody\OpenBlade.NativeCustody.csproj').SelectNodes(
             '//ProjectReference')).Count -eq 0) `
     'Production native custody must not reference the LocalDev trust domain or broker.'
+# A private fixture roots custody in the current user's temp directory instead
+# of the protected product paths, so only tests may create one.
+$fixtureDefinition = Join-Path $repository 'src\OpenBlade.NativeCustody\WindowsNativeEpochFiles.cs'
+Assert-True ([regex]::Matches([IO.File]::ReadAllText($fixtureDefinition),
+        'static WindowsNativeEpochFiles CreatePrivateFixture\(\)').Count -eq 1) `
+    'The private native fixture factory must stay defined once in WindowsNativeEpochFiles.'
+$fixtureCallers = @(Get-ChildItem -LiteralPath (Join-Path $repository 'src') -Filter '*.cs' -File -Recurse |
+    Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
+    ForEach-Object {
+        $count = [regex]::Matches([IO.File]::ReadAllText($_.FullName), '\bCreatePrivateFixture\b').Count
+        if ($_.FullName -eq $fixtureDefinition) { $count-- }
+        if ($count -ne 0) { $_.FullName.Substring($repository.Length + 1) }
+    })
+Assert-True ($fixtureCallers.Count -eq 0) `
+    "Production code must not create a private native fixture: $($fixtureCallers -join ', ')"
 $handoffSource = [IO.File]::ReadAllText((Join-Path $repository 'src\OpenBlade.Service\ServiceMailboxHandoff.cs'))
 $localDevStart = $handoffSource.IndexOf('#if OPENBLADE_LOCAL_DEV_DEPLOYMENT', [StringComparison]::Ordinal)
 $localDevElse = if ($localDevStart -ge 0) { $handoffSource.IndexOf('#else', $localDevStart, [StringComparison]::Ordinal) } else { -1 }
