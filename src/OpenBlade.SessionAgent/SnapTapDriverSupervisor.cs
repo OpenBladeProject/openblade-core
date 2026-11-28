@@ -291,7 +291,10 @@ internal static class SnapTapDriverSupervisor
                     observedWorkerFailure ??= MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt);
                     bool cleanPause = IsCleanPause(worker.ExitCode, finalStatus, worker.Id, workerStartedAt)
                         && observedWorkerFailure is null;
-                    if (worker.ExitCode != 0 && !cleanPause && observedWorkerFailure is null)
+                    // Not clean: the journal still latches before cleanup below.
+                    bool contextPause = IsFunctionRowContextPause(worker.ExitCode, finalStatus, worker.Id, workerStartedAt)
+                        && observedWorkerFailure is null;
+                    if (worker.ExitCode != 0 && !cleanPause && !contextPause && observedWorkerFailure is null)
                     {
                         observedWorkerFailure = SnapTapDiagnosticFailure.Create(
                             SnapTapDiagnosticFailure.Supervisor, "SuperviseWorker",
@@ -316,7 +319,8 @@ internal static class SnapTapDriverSupervisor
                     {
                         return PublishTerminal(endpoint.Profile, SnapTapRuntimeState.Failed,
                             SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Supervisor,
-                                "ReconcileHooks", stage, cleanupReason!, true, observedWorkerFailure), 1);
+                                "ReconcileHooks", stage, cleanupReason!, true,
+                                observedWorkerFailure ?? (contextPause ? finalStatus!.Failure : null)), 1);
                     }
                     clean = worker.ExitCode is 0 or 3 || cleanPause;
                     if (clean)
@@ -371,6 +375,34 @@ internal static class SnapTapDriverSupervisor
                             continue;
                         }
                     }
+                    else if (contextPause)
+                    {
+                        // A media action, its reset or the Fn source failed while keyboard
+                        // output stayed certain, and reconciliation has cleared and read back
+                        // the hooks. Resume under the killed-stall checks and shared budget.
+                        DiagnosticFailure contextFailure = finalStatus!.Failure!;
+                        Trace.TraceWarning("SnapTap function-row context failed: {0}", contextFailure);
+                        if (shouldStop())
+                        {
+                            if (SnapTapDriverLoop.AllReleased())
+                            {
+                                clean = true;
+                                File.Delete(ownEvidence);
+                                return 0;
+                            }
+                        }
+                        else if (WaitForReleasedInput(SnapTapDriverLoop.AllReleased, shouldStop, RetryReleaseBudgetMilliseconds)
+                            && TryAdmitStallRearm(stallRearms, Environment.TickCount64)
+                            && ClearJournalLatch(journal))
+                        {
+                            Trace.TraceInformation("SnapTap function-row context failure reconciled; rearming.");
+                            File.Delete(ownEvidence);
+                            clean = false;
+                            rearming = true;
+                            continue;
+                        }
+                        observedWorkerFailure = contextFailure;
+                    }
                     if (cleanPause)
                     {
                         Trace.TraceInformation("SnapTap clean pause reconciled; waiting to rearm: {0}", finalStatus?.Failure);
@@ -388,7 +420,8 @@ internal static class SnapTapDriverSupervisor
                     if (!clean)
                     {
                         DiagnosticFailure cleanupFailure = RecoveryRequiredFailure(stage, observedWorkerFailure,
-                            worker.ExitCode, MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt));
+                            worker.ExitCode, contextPause ? finalStatus!.Failure
+                                : MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt));
                         return PublishTerminal(endpoint.Profile, SnapTapRuntimeState.RecoveryRequired,
                             cleanupFailure, exitCode);
                     }
@@ -466,6 +499,25 @@ internal static class SnapTapDriverSupervisor
         }
         && failure is { Stage: "InputLoop", Reason: "ForegroundUnavailable" }
             or { Stage: "HookSetup", Reason: "SubscriptionDeferred" };
+
+    // The worker's own pause after a function-row context failure with certain output
+    // (SnapTapDriverLoop.CanPauseForFunctionRowContext). Only its dedicated exit with
+    // its own fresh, unambiguous Paused status qualifies.
+    internal static bool IsFunctionRowContextPause(
+        int exitCode, SnapTapRuntimeStatus? status, int processId, DateTimeOffset startedAt) =>
+        exitCode == SnapTapDriverLoop.FunctionRowContextPauseExitCode
+        && status is { State: SnapTapRuntimeState.Paused, Failure: { } failure }
+        && status.ProcessId == processId && status.UpdatedAt >= startedAt
+        && failure is
+        {
+            Component: SnapTapDiagnosticFailure.Worker,
+            Operation: "Run",
+            Stage: "InputLoop",
+            Reason: "FunctionRowContextFailed",
+            MayHaveSubmitted: false,
+            Cause: null,
+            Related: null,
+        };
 
     // Stall diagnostics never decide recovery: the failure record stays the exact
     // HeartbeatTimeoutFailure so IsCleanStall and IsKilledStall keep matching it.

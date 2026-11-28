@@ -8,6 +8,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Fixed
 
 - Media keys, the function row and SnapTap no longer stop working until a restart after OpenBlade is force-closed, for example from Task Manager, on laptops that use the Razer driver for these keys. OpenBlade clears the key hooks it left behind and resumes on its next start, and it also recovers on its own when the key helper freezes under heavy load, for example right after a Windows update restart. A force-close before this update still needs one restart. ([#1019](https://github.com/OpenBladeProject/openblade-core/pull/1019))
+- Experimental Razer-driver media keys no longer stop working until a restart after one media key action fails on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528) and Blade 18 (2023, RZ09-0484). OpenBlade restarts its key helper on its own, and diagnostics now name what failed. ([#1020](https://github.com/OpenBladeProject/openblade-core/pull/1020))
 
 ## [0.77.1] - 2026-11-26
 

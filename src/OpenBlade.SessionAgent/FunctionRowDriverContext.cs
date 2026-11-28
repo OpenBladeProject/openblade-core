@@ -54,6 +54,30 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
 
     internal bool Failed => Volatile.Read(ref failed) != 0 || actions.Failed
         || observation.IsFaulted || Volatile.Read(ref source)?.Completion.IsCompleted == true;
+
+    /// <summary>
+    /// True after <see cref="Stop"/> released everything without an exception, including the
+    /// pump's final native-brightness reset. An earlier media action failure does not clear it.
+    /// </summary>
+    internal bool StopCompleted { get; private set; }
+
+    /// <summary>
+    /// Which condition made <see cref="Failed"/> true, with exception type names only.
+    /// The worker has no log, so this is the only record of the cause. Read it before
+    /// <see cref="Stop"/>, which completes the Fn source.
+    /// </summary>
+    internal string? DescribeFailure()
+    {
+        if (Volatile.Read(ref failed) != 0) { return "Condition=QueueRejected"; }
+        if (actions.ResetUncertain) { return "Condition=ResetFailed; " + FunctionRowDriverActionGuard.Describe(actions.FailureException); }
+        if (actions.Failed) { return "Condition=ActionFailed; " + FunctionRowDriverActionGuard.Describe(actions.FailureException); }
+        if (observation.IsFaulted) { return "Condition=ObservationFaulted; " + FunctionRowDriverActionGuard.Describe(observation.Exception?.InnerException); }
+        if (Volatile.Read(ref source)?.Completion is { IsCompleted: true } completion)
+        {
+            return "Condition=SourceCompleted; " + FunctionRowDriverActionGuard.Describe(completion.Exception?.InnerException);
+        }
+        return null;
+    }
     internal bool FunctionKeyPressed => FunctionKeyState == true;
     internal bool FunctionKeyKnown =>
         Volatile.Read(ref source)?.IsDriverFunctionKeyKnown(expectedDevice) == true;
@@ -120,6 +144,7 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
             pump.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
             actionClient.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
             statusClient.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+            StopCompleted = !actions.ResetUncertain;
         }
         catch (Exception exception)
         {
@@ -143,26 +168,51 @@ internal sealed class FunctionRowDriverActionGuard(
     Func<CancellationToken, Task> reset)
 {
     private int failed;
+    private int resetUncertain;
+    private Exception? failure;
     internal bool Failed => Volatile.Read(ref failed) != 0;
+
+    /// <summary>True while the most recent reset failed: a native brightness key may still be pressed.</summary>
+    internal bool ResetUncertain => Volatile.Read(ref resetUncertain) != 0;
+
+    /// <summary>The first exception that latched this guard.</summary>
+    internal Exception? FailureException => Volatile.Read(ref failure);
 
     internal async Task ExecuteAsync(FunctionRowInputEvent input, CancellationToken cancellationToken)
     {
         if (Failed && input.Phase != FunctionRowInputPhase.Up) { return; }
         try { await execute(input, cancellationToken).ConfigureAwait(false); }
-        catch
+        catch (Exception exception)
         {
-            Volatile.Write(ref failed, 1);
+            Latch(exception);
             throw;
         }
     }
 
     internal async Task ResetAsync(CancellationToken cancellationToken)
     {
-        try { await reset(cancellationToken).ConfigureAwait(false); }
-        catch
+        try
         {
-            Volatile.Write(ref failed, 1);
+            await reset(cancellationToken).ConfigureAwait(false);
+            // A later successful reset releases whatever an earlier failed one left pressed.
+            Volatile.Write(ref resetUncertain, 0);
+        }
+        catch (Exception exception)
+        {
+            Volatile.Write(ref resetUncertain, 1);
+            Latch(exception);
             throw;
         }
+    }
+
+    // Type names only: action messages name the media key.
+    internal static string Describe(Exception? exception) => exception is null
+        ? "ExceptionType=None"
+        : $"ExceptionType={exception.GetType().Name}; InnerExceptionType={exception.InnerException?.GetType().Name ?? "None"}";
+
+    private void Latch(Exception exception)
+    {
+        Interlocked.CompareExchange(ref failure, exception, null);
+        Volatile.Write(ref failed, 1);
     }
 }

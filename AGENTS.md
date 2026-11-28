@@ -414,7 +414,9 @@ See [UI typography](docs/ui-typography.md) for the semantic scale and table use.
    released automatically, through that owner's worker evidence and the verified
    cleanup and released-input checks in [SnapTap](docs/snap-tap.md). A live supervisor
    that had to terminate its own stalled worker may rearm, or close its journal on
-   stop, under those same checks, within the bounded stall-rearm budget. A separate, explicitly
+   stop, under those same checks, within the bounded stall-rearm budget. So may a worker that
+   stopped after a function-row media action, its reset or the Fn source failed while its
+   keyboard output and final native-brightness reset stayed certain and no forwarded key was down. A separate, explicitly
    user-initiated elevated helper may install each of the seven reviewed models'
    separately pinned complete stack after exact host, topology, package hash and
    Windows catalog verification. Original Razer carriers are data-only sources:
