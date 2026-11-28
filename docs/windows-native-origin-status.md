@@ -128,7 +128,9 @@ A sharing or lock violation that reaches admission, such as a stopping Service
 that still owns its handoff exclusion, is not a fence. Startup retries it for
 about six seconds, logging each wait, then logs one critical entry with the
 held path and Win32 error and fails, so Setup's restart actions start the
-Service again.
+Service again. Optional mailbox storage and the legacy exclusion currently
+treat contention as absent storage instead, tracked in
+[#1021](https://github.com/OpenBladeProject/openblade-core/issues/1021).
 
 During a managed upgrade the LocalDev Service authenticates the broker's original signed package,
 verifies its actual resolved Service dependency closure and loaded module IDs,
