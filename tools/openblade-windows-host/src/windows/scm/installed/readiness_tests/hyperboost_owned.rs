@@ -784,3 +784,23 @@ async fn entry_refuses_unclassified_external_power() {
 
 #[path = "hyperboost_status.rs"]
 mod status;
+
+/// A pending one-shot record pauses a HyperBoost entry with managed's
+/// pending message (ServiceControlRuntime.cs 6921-6924): no row and no
+/// setter. Once the record is read, the entry goes.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_pauses_hyperboost_until_read() {
+    use super::super::one_shot::{PAUSED, pend, reconcile};
+    let rig = rig_at(0, 0, FULL, saved_files());
+    pend(&rig).await;
+    let result = rig.hyperboost(1, true).await;
+    assert_eq!(result["result"], json!({"status":2,"message":PAUSED}));
+    assert!(setters(&rig).is_empty());
+    assert!(rows(&rig).is_empty());
+    reconcile(&rig).await;
+    let result = rig.hyperboost(2, true).await;
+    assert_eq!(result["result"], json!({"status":1,"message":ENTERED}));
+    assert_eq!(setters(&rig), enable());
+    rig.stop_in_hyperboost().await;
+}
