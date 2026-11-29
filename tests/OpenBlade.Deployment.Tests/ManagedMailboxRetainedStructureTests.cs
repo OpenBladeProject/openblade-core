@@ -59,7 +59,8 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.Equal(ManagedMailboxRecovery.RunHistory(run.Encode(), binding, projection), File.ReadAllBytes(Path.Combine(files.Root, historyName)));
         }
         Assert.Equal(expectedNames.Order(), Directory.EnumerateFileSystemEntries(files.Root).Select(Path.GetFileName).Order());
-        Preserved(files.Root, initial);
+        // The exact name set is asserted above; the initial files keep their bytes.
+        PreservedExisting(files.Root, initial);
         Assert.Equal(next.Encode(), File.ReadAllBytes(Path.Combine(files.Root, "current.bin")));
     }
 
