@@ -122,7 +122,7 @@ concurrency:
 
 jobs:
   workspace:
-    name: Rust (${{ matrix.target }})
+    name: Rust (${{ matrix.target }}${{ matrix.part && format(', {0}', matrix.part) || '' }}${{ matrix.slice && format(' {0}', matrix.slice) || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -131,6 +131,20 @@ jobs:
         include:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
+          # The Windows candidate lanes outgrew one job's timeout. An entry with
+          # a part runs only that part's steps, and the entry without one runs
+          # every other step, so each step and lane still runs exactly once.
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: decoders
+            slice: 0/2
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: decoders
+            slice: 1/2
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: lint
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - os: macos-15-intel
@@ -172,15 +186,19 @@ jobs:
         run: cargo fetch --locked
 
       - name: Check workspace boundaries
+        if: ${{ !matrix.part }}
         run: ./Check-Workspace.ps1
 
       - name: Test workspace guard
+        if: ${{ !matrix.part }}
         run: ./Test-WorkspaceCheck.ps1
 
       - name: Check formatting
+        if: ${{ !matrix.part }}
         run: cargo fmt --all --check
 
       - name: Build
+        if: ${{ !matrix.part }}
         run: cargo build --locked --workspace --all-targets --target ${{ matrix.target }}
 
       - name: Verify unsupported transport output
@@ -196,14 +214,17 @@ jobs:
           exit 0
 
       - name: Test workspace and all 43 canonical report and profile cases
+        if: ${{ !matrix.part }}
         run: cargo test --locked --workspace --all-targets --target ${{ matrix.target }}
 
       - name: Clippy
+        if: ${{ !matrix.part }}
         run: cargo clippy --locked --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
 
       # The workspace build leaves openblade-domain's optional features off;
       # they carry the history grammars that tools/openblade-windows-host enables.
       - name: Test and lint the domain thermal-history, profile-set, thermal-convergence, driver-mode-history, hyperboost-exit and hyperboost features
+        if: ${{ !matrix.part }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -233,7 +254,7 @@ jobs:
       # off. Its tests drive scripted process seams only; none opens, signals
       # or closes a real process.
       - name: Test and lint the Windows Session GPU close backend
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !matrix.part
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -271,7 +292,7 @@ jobs:
           }
 
       - name: Verify the isolated Windows Rust service host
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !matrix.part
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -293,14 +314,24 @@ jobs:
       # request, response and endpoint tests run in an Agent build that
       # serves GPU beside Display.
       - name: Test the candidates' object-only IPC decoders
-        if: runner.os == 'Windows'
+        if: matrix.part == 'decoders'
         # GitHub caps a run script that contains an expression at 21000
         # characters, and this one is longer, so the target comes from the
         # environment and the script stays expression-free.
         env:
           CANDIDATE_TARGET: ${{ matrix.target }}
+          CANDIDATE_SLICE: ${{ matrix.slice }}
         run: |
           $ErrorActionPreference = 'Stop'
+          # Each decoders entry runs the builds whose first-seen position falls
+          # in its slice, so every lane runs once and each build compiles once.
+          if ($env:CANDIDATE_SLICE -notmatch '^(\d+)/([1-9]\d*)$' -or [int]$Matches[1] -ge [int]$Matches[2]) {
+            throw "Invalid candidate slice '$env:CANDIDATE_SLICE'."
+          }
+          $slice = [int]$Matches[1]
+          $slices = [int]$Matches[2]
+          $builds = @{}
+          $ran = 0
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           $agent = @('openblade-windows-agent-candidate', 'agent-display-brightness-write-v1')
           # The GPU endpoint runs beside Display so the shared feature
@@ -663,6 +694,10 @@ jobs:
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'job_tests'),
               @('openblade-windows-service-candidate', 'service-metadata-only-v1', 'service_status::object_tests'),
               @('openblade-windows-service-candidate', 'service-profiles-v1', 'device_mode'))) {
+            $build = "$($run[0]) $($run[1])"
+            if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
+            if ($builds[$build] % $slices -ne $slice) { continue }
+            $ran++
             # Capture the exit code instead of throwing, so the output is printed first.
             $PSNativeCommandUseErrorActionPreference = $false
             $output = cargo test --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $run[0] --features $run[1] -- $run[2]
@@ -675,12 +710,14 @@ jobs:
               throw "No $($run[2]) tests ran in $($run[0])."
             }
           }
+          if ($ran -eq 0) { throw "Candidate slice $env:CANDIDATE_SLICE ran no lanes." }
+          "Candidate slice $env:CANDIDATE_SLICE ran $ran lanes in $(@($builds.Values | Where-Object { $_ % $slices -eq $slice }).Count) of $($builds.Count) builds."
 
       # Tests compile the installed Agent's endpoints but not its monitor
       # wiring, which only a non-test build selects. Check that build with
       # the GPU endpoint alone and beside Battery and every Display write.
       - name: Check the installed Agent builds that serve GPU
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !matrix.part
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -691,7 +728,7 @@ jobs:
 
       # The default Clippy steps skip the code each candidate feature lane adds.
       - name: Lint the candidate feature lanes
-        if: runner.os == 'Windows'
+        if: matrix.part == 'lint'
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -768,7 +805,7 @@ jobs:
           }
 
       - name: Verify the Windows configuration writer against the managed store
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !matrix.part
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -790,7 +827,7 @@ jobs:
           if ($exchange.Count -ne 1) { throw 'The Rust and managed byte exchange did not pass.' }
 
       - name: Verify the current-user Windows Rust Session Agent
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !matrix.part
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -799,7 +836,7 @@ jobs:
           dotnet test ../tests/OpenBlade.Tray.Tests/OpenBlade.Tray.Tests.csproj --filter FullyQualifiedName~RustSessionAgentTests
 
       - name: Smoke Windows discovery metadata on the hosted VM
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !matrix.part
         timeout-minutes: 2
         run: |
           $ErrorActionPreference = 'Stop'
@@ -817,9 +854,10 @@ jobs:
           Write-Output $output
 
       - name: Smoke native SCM lifecycle on the hosted Windows VM
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !matrix.part
         timeout-minutes: 5
         run: ../tools/openblade-windows-host/Test-HostedScm.ps1
 
       - name: Build native libraries and execute C and .NET interop
+        if: ${{ !matrix.part }}
         run: ./Test-NativeInterop.ps1 -Target ${{ matrix.target }}
