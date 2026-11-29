@@ -1447,6 +1447,32 @@ and has not been run on a laptop. See
 [native keyboard lighting](windows-native-lighting.md) for the order, the
 interim divergences and the differences from managed.
 
+#### One-shot laptop controls
+
+A Service built with `service-one-shot-laptop-controls-v1` serves
+`applyOneShotLaptopControl` on exact RZ09-0581: the startup animation, the
+function-key mode, Gaming Mode and the write-only microphone mute indicator,
+through the reviewed 0F/18, 02/06, 00/08 and 18/04 setters and their getters.
+It follows managed's executor: it saves managed's pending record before the
+setter, reads each readable control back, and stops on an unconfirmed
+submission until a read-only reconciliation. While the record requires
+reconciliation, every native counterpart of a managed `RequiresReconciliation`
+site pauses with managed's pending message: thermal, HyperBoost, fan, battery
+and lighting requests, the profile triggers, the lighting keepalive and frame
+stream, and the keyboard Driver-mode owner's maintenance and release. Fan
+handback and HyperBoost cleanup at Stop are not paused, as in managed.
+
+The feature adds the capability marker `service-one-shot-laptop-controls-v1`
+after keyboard lighting's. Both package readers refuse the feature and the
+marker by name ("One-shot laptop controls are not admitted for packaging.").
+Admission is blocked by the handback: native keeps its record in its own
+custody store, the native handback document has no one-shot family
+(`WindowsNativeHandback.cs` admits performance, HyperBoost, fan, battery and
+temporary charge), and managed does not read native's record, so a pending
+entry would be lost when managed takes over. Admitting the feature needs that
+family in managed first. The feature is source-reviewed and has not been run
+on a laptop; its attended RZ09-0581 validation is a separate step.
+
 #### Lifecycle operations
 
 Two features serve the lifecycle requests other processes send the Service.

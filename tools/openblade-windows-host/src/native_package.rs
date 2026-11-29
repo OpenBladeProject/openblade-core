@@ -840,8 +840,14 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     }
     // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04
     // setters, which no admitted composition sends, and their attended
-    // RZ09-0581 validation is outstanding. Admitting them is a separate
-    // packaging decision. Refuse the feature and its marker by name.
+    // RZ09-0581 validation is outstanding. Their pending record has no
+    // managed handback either: the native handback document's families are
+    // performance, HyperBoost, fan, battery and temporary charge
+    // (`WindowsNativeHandback.cs`), and managed reads its own record, not
+    // native's, so a pending one-shot entry would be lost at a handback.
+    // Admitting them needs that family in managed first, then a separate
+    // packaging decision. Refuse the feature and its marker by name
+    // (docs/windows-rust-development-service.md).
     const ONE_SHOT: &str = "service-one-shot-laptop-controls-v1";
     if has(ONE_SHOT) || value.split(',').any(|capability| capability == ONE_SHOT) {
         return Err(deny());
