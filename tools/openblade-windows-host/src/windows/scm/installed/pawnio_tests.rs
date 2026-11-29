@@ -325,6 +325,11 @@ fn the_device_must_be_one_present_bound_instance_with_a_status() {
             service: Some("PawnIO2".into()),
             hardware_ids: Some(vec![r"Root\PawnIO".into()]),
         },
+        // An embedded NUL is part of the value, as .NET reads it.
+        Binding {
+            service: Some("PawnIO\0junk".into()),
+            hardware_ids: Some(vec![r"Root\PawnIO".into()]),
+        },
         Binding {
             service: Some("PawnIO".into()),
             hardware_ids: Some(vec![r"Root\Other".into()]),

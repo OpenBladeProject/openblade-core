@@ -240,14 +240,16 @@ fn units(data: &[u8]) -> Vec<u16> {
 }
 
 /// Managed `RegistryKey.GetValue` as a string: REG_SZ, and REG_EXPAND_SZ,
-/// which only managed expands; a service name has no variables.
+/// which only managed expands; a service name has no variables. As in .NET,
+/// only the one trailing terminator is removed, so an embedded NUL stays in
+/// the value and it no longer compares equal.
 fn text(kind: u32, data: &[u8]) -> Option<String> {
     if kind != REG_SZ && kind != REG_EXPAND_SZ {
         return None;
     }
     let mut units = units(data);
-    if let Some(end) = units.iter().position(|unit| *unit == 0) {
-        units.truncate(end);
+    if units.last() == Some(&0) {
+        units.pop();
     }
     Some(String::from_utf16_lossy(&units))
 }
@@ -407,6 +409,13 @@ mod tests {
     fn registry_values_decode_as_managed_reads_them() {
         assert_eq!(text(REG_SZ, &bytes("PawnIO\0")), Some("PawnIO".into()));
         assert_eq!(text(REG_EXPAND_SZ, &bytes("PawnIO")), Some("PawnIO".into()));
+        // Managed refuses these service names, so they must not decode to it.
+        assert_eq!(
+            text(REG_SZ, &bytes("PawnIO\0junk\0")),
+            Some("PawnIO\0junk".into())
+        );
+        assert_eq!(text(REG_SZ, &bytes("PawnIO\0\0")), Some("PawnIO\0".into()));
+        assert_eq!(text(REG_SZ, &[]), Some(String::new()));
         assert_eq!(text(REG_MULTI_SZ, &bytes("PawnIO\0\0")), None);
         assert_eq!(text(REG_DWORD, &[1, 0, 0, 0]), None);
         assert_eq!(
