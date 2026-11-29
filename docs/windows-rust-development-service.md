@@ -1462,8 +1462,10 @@ after a lifecycle notice, at most every 15 seconds and never in low power,
 each run bounded by an observation's budget. A client that disconnects
 does not cancel its request, so the request saves its own completion, which
 the write-only indicator, with no getter, needs. A Stop ends a running
-request with the Service, and its entry stays pending for the next start. An
-unconfirmed microphone indicator stays paused, as managed's does. While the record requires
+request with the Service, and its entry stays pending for the next start,
+where an indicator whose claim was saved restarts unconfirmed. An
+unconfirmed microphone indicator stays paused, as managed's does. While the
+record requires
 reconciliation, every native counterpart of a managed
 `RequiresReconciliation` or `WritesBlocked` site
 pauses with managed's reply: thermal, HyperBoost, fan, battery and lighting

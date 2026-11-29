@@ -41,6 +41,8 @@ pub(super) struct LaptopRecord {
     attempts: AtomicUsize,
     /// Every read fails with an ordinary error.
     unreadable: AtomicBool,
+    /// How many reads were attempted.
+    reads: AtomicUsize,
     /// Runs once at the start of the next replace, as the world changing
     /// while the record is saved.
     before: StdMutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -58,6 +60,7 @@ impl LaptopRecord {
             .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
     }
     pub(super) fn read(&self) -> io::Result<Option<Vec<u8>>> {
+        self.reads.fetch_add(1, Ordering::AcqRel);
         if self.unreadable.load(Ordering::Acquire) {
             return Err(io::Error::other("injected laptop record read failure"));
         }
@@ -1511,21 +1514,39 @@ async fn the_tick_is_bounded_while_a_dropped_request_has_not_retired() {
 }
 
 /// The tick's own getter, held by a driver that ignores cancellation, holds
-/// the tick only for its budget, leaving the getter's job in flight; once
-/// it returns, the next paced tick retires it with no dropped
-/// request to read (`settle_orphan`), reads the record back, and writes go
-/// with no observation.
+/// the tick only for its budget, leaving the getter's job in flight: a
+/// thermal write served meanwhile is refused at once with nothing sent, and
+/// another tick within the pace takes nothing. Once the getter returns, the
+/// next paced tick retires it with no dropped request to read
+/// (`settle_orphan`), reads the record back, and writes go with no
+/// observation.
 #[tokio::test]
 async fn the_tick_is_bounded_while_its_own_getter_has_not_returned() {
     let rig = observed_thermal().await;
     pend(&rig).await;
-    consoled(&rig);
+    let (_, reads) = consoled(&rig);
     let (_holding, release) = hold_next_frame(&rig);
     let begun = std::time::Instant::now();
     tokio::time::timeout(std::time::Duration::from_secs(10), tick(&rig))
         .await
         .expect("the tick returned");
     assert!(begun.elapsed() < TICK_BOUND, "{:?}", begun.elapsed());
+    // Served on a raw connection, off the rig's held clock, which does not
+    // advance while a port job thread runs.
+    let frames = sent(&rig).len();
+    let reply = exchange(&rig, &thermal_request(2)).await;
+    let reply = crate::service_frame::read_payload(&mut reply.as_slice())
+        .await
+        .unwrap();
+    let thermal: Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!(thermal["result"]["status"], 2, "{thermal}");
+    assert_eq!(sent(&rig).len(), frames, "the paused write sends nothing");
+    let console = reads.load(Ordering::Acquire);
+    let begun = std::time::Instant::now();
+    tick(&rig).await;
+    assert!(begun.elapsed() < std::time::Duration::from_millis(500));
+    assert_eq!(sent(&rig).len(), frames, "within the pace");
+    assert_eq!(reads.load(Ordering::Acquire), console, "within the pace");
     release.store(true, Ordering::Release);
     rig.runtime.age_one_shot_tick(pace());
     tick(&rig).await;
@@ -1536,14 +1557,19 @@ async fn the_tick_is_bounded_while_its_own_getter_has_not_returned() {
     rig.stop().await;
 }
 
-/// In confirmed low power the tick takes nothing, reads neither the console
-/// nor the firmware and spends no pace, so the first tick after a resume
-/// reconciles at once.
+/// In confirmed low power the tick takes nothing, reading neither the
+/// console nor the firmware, and clears its pace: the first tick after a
+/// resume reconciles at once, even when a tick spent the pace just before
+/// the suspend.
 #[tokio::test]
 async fn the_tick_takes_nothing_in_low_power_and_reconciles_at_resume() {
     let rig = observed_thermal().await;
     pend(&rig).await;
-    let (_, reads) = consoled(&rig);
+    let (present, reads) = consoled(&rig);
+    present.store(false, Ordering::Release);
+    tick(&rig).await;
+    assert_eq!(reads.load(Ordering::Acquire), 1, "the pace is spent");
+    present.store(true, Ordering::Release);
     let power = windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
     let frames = sent(&rig).len();
     let captures = rig.factory_calls.load(Ordering::Acquire);
@@ -1553,7 +1579,7 @@ async fn the_tick_takes_nothing_in_low_power_and_reconciles_at_resume() {
     tick(&rig).await;
     assert_eq!(sent(&rig).len(), frames, "no frame in low power");
     assert_eq!(rig.factory_calls.load(Ordering::Acquire), captures);
-    assert_eq!(reads.load(Ordering::Acquire), 0, "no console read");
+    assert_eq!(reads.load(Ordering::Acquire), 1, "no console read");
     rig.custody.lifecycle.ingress(power, 18);
     tick(&rig).await;
     assert_eq!(sent(&rig).len(), frames + 1, "one getter at resume");
@@ -1660,4 +1686,126 @@ async fn a_dropped_acknowledged_readable_request_is_read_back() {
     assert_eq!(sent(&rig).len(), frames + 1, "one getter reads it back");
     assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
     rig.stop().await;
+}
+
+/// A thermal preset request as managed's client writes it.
+fn thermal_request(n: u8) -> Value {
+    json!({"operation":"setPerformanceOverride","version":91,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value(1, 1)})
+}
+
+/// Answers each one-shot transfer after `latency` on the running clock, as
+/// a device that is slow to answer while its driver still honours the job's
+/// deadline.
+fn slow_one_shot_transfers(rig: &Rig, latency: std::time::Duration) {
+    let mut state = rig.port.state.lock().unwrap();
+    state.one_shot_held = Some(Arc::new(AtomicBool::new(true)));
+    state.latency = Some(latency);
+}
+
+/// A tick getter that finishes shortly before its job's deadline resolves
+/// the entry within the tick, and leaves nothing in flight.
+#[tokio::test]
+async fn a_tick_getter_finishing_before_its_job_deadline_resolves_the_entry() {
+    let rig = observed_thermal().await;
+    pend(&rig).await;
+    consoled(&rig);
+    slow_one_shot_transfers(&rig, std::time::Duration::from_millis(800));
+    let frames = sent(&rig).len();
+    tick(&rig).await;
+    rig.port.state.lock().unwrap().latency = None;
+    assert_eq!(sent(&rig).len(), frames + 1, "one getter");
+    assert!(!rig.reader.one_shot_in_flight());
+    assert!(entries(&rig).iter().all(|e| !e.3), "{:?}", entries(&rig));
+    let thermal = rig.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// A tick getter still waiting on the device at its job's deadline ends
+/// early enough for the reader to retire it within the tick's bound
+/// (`RETIRE_SLACK`): nothing stays in flight, so the entry pauses with the
+/// record's pending message, not the in-flight job's, and the next tick
+/// waits for its pace.
+#[tokio::test]
+async fn a_tick_getter_cut_at_its_job_deadline_is_retired_within_the_tick() {
+    let rig = observed_thermal().await;
+    pend(&rig).await;
+    consoled(&rig);
+    // The getter is sent within the job, and its reply would arrive just
+    // past the job's deadline.
+    slow_one_shot_transfers(&rig, std::time::Duration::from_millis(990));
+    let begun = std::time::Instant::now();
+    tick(&rig).await;
+    assert!(begun.elapsed() < TICK_BOUND, "{:?}", begun.elapsed());
+    rig.port.state.lock().unwrap().latency = None;
+    assert!(!rig.reader.one_shot_in_flight(), "retired within the tick");
+    assert_eq!(entries(&rig), [(0, json!(false), Value::Null, true)]);
+    let frames = sent(&rig).len();
+    tick(&rig).await;
+    assert_eq!(sent(&rig).len(), frames, "within the pace");
+    rig.stop().await;
+}
+
+/// A record that cannot be read, with no user at the console to reconcile
+/// for, is read by the tick once per pace and epoch move, not once per
+/// tick.
+#[tokio::test]
+async fn an_unreadable_record_is_read_by_the_tick_once_per_pace() {
+    let rig = observed_thermal().await;
+    let files = rig.files.clone();
+    rig.stop().await;
+    let restarted = Rig::restarted(files);
+    restarted
+        .custody
+        .laptop
+        .unreadable
+        .store(true, Ordering::Release);
+    let (present, _) = consoled(&restarted);
+    present.store(false, Ordering::Release);
+    assert_eq!(restarted.get().await["success"], true);
+    let reads = || restarted.custody.laptop.reads.load(Ordering::Acquire);
+    let before = reads();
+    tick(&restarted).await;
+    let first = reads();
+    assert_eq!(first, before + 1, "the first tick reads the record");
+    for _ in 0..3 {
+        tick(&restarted).await;
+    }
+    assert_eq!(reads(), first, "within the pace");
+    restarted.runtime.age_one_shot_tick(pace());
+    restarted.custody.lifecycle.ingress(
+        windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
+        10,
+    );
+    tick(&restarted).await;
+    assert_eq!(reads(), first + 1, "once past the pace at a moved epoch");
+    assert!(sent(&restarted).is_empty());
+    restarted.stop().await;
+}
+
+/// Fatal admission evidence while the tick retires a job left in flight
+/// fails that tick, as it fails every other step, rather than the next.
+#[tokio::test]
+async fn fatal_admission_evidence_while_retiring_a_job_fails_the_tick() {
+    let rig = observed_thermal().await;
+    consoled(&rig);
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        state.mutation_open_fails = 1;
+        state.mutation_worker_error = Some(Arc::new(|| io::Error::other("injected")));
+    }
+    assert_eq!(
+        apply(&rig, 1, 2, Some(true), None).await,
+        (3, PENDING.into())
+    );
+    // The tick checks custody integrity once before it retires the job, and
+    // again as it retires it (`ReadSource::settle_one_shot`), which fails.
+    rig.custody.integrity_lost_at.store(2, Ordering::Release);
+    let reconcile = rig.source.lock().await.reconcile_paused_laptop_controls();
+    let error = reconcile.expect("a publisher").await.unwrap_err();
+    assert!(
+        crate::installed::readiness::thermal_mutation::is_fatal_admission(&error),
+        "{error}"
+    );
+    assert!(sent(&rig).is_empty());
 }

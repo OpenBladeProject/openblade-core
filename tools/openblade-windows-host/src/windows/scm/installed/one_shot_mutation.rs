@@ -41,7 +41,8 @@
 //! stays pending, as managed's unconfirmed indicator does. A Stop aborts a
 //! running request with the Service and nothing reads its job, so its entry
 //! stays pending for the next start: the first origin tick reads a readable
-//! control back, and an acknowledged indicator restarts unconfirmed.
+//! control back, and an indicator whose claim was saved restarts
+//! unconfirmed.
 //!
 //! While the record requires reconciliation, every native counterpart of a
 //! managed `RequiresReconciliation` or `WritesBlocked` site refuses or
@@ -394,6 +395,15 @@ struct Ticked {
 /// (ServicePeriodicObservationLoop.cs 7). A burst of lifecycle notices, such
 /// as battery-level ones, therefore takes one.
 const TICK_PACE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// What a reconciliation's deadline keeps after its getters' job for the
+/// reader to retire it (`ReadSource::drain_mutation`), as the keyboard
+/// release keeps its own (`driver_mode_owner`). Its caller bounds the whole
+/// reconciliation by the same deadline, the origin tick and an observation
+/// alike, so a job that ran to it would be cut inside its own drain and stay
+/// in flight, pausing every writer until a later tick, though its thread
+/// exits at once.
+const RETIRE_SLACK: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The request as `apply_one_shot` reads it.
 pub(in super::super) struct OneShotRequest {
@@ -879,8 +889,8 @@ impl Runtime {
     /// `TICK_PACE`; a job whose worker was not confirmed stopped, or a
     /// reconciliation that ran out of its budget, is retried at that pace
     /// without a move. A reconciliation that clears the pause leaves the next
-    /// pause to the next tick. In low power the tick takes nothing and spends
-    /// no pace, so the first tick after a resume reconciles. The pace is
+    /// pause to the next tick. In low power the tick takes nothing and clears
+    /// its pace, so the first tick after a resume reconciles. The pace is
     /// checked before the record, so a record that cannot be read is read
     /// again only at the pace. A tick that finds the operation gate held
     /// takes nothing: the request holding it reconciles first. Its capture
@@ -895,7 +905,10 @@ impl Runtime {
         };
         let epoch = match self.admission_epoch.get() {
             Some(read) => match read() {
-                None => return Ok(None),
+                None => {
+                    self.one_shot.ticked.set(None);
+                    return Ok(None);
+                }
                 epoch => epoch,
             },
             None => None,
@@ -1169,7 +1182,8 @@ impl Runtime {
             job: OneShotJob::read(readables),
             fatal: self.fatal.clone(),
         });
-        let result = reader.mutate(permit.clone(), deadline).await;
+        let job_deadline = deadline.checked_sub(RETIRE_SLACK).unwrap_or(deadline);
+        let result = reader.mutate(permit.clone(), job_deadline).await;
         verify_retained_failure(&self.fatal)?;
         if let Err(error) = result
             && is_fatal_admission(&error)
