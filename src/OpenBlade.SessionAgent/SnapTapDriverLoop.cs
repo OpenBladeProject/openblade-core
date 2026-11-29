@@ -11,6 +11,10 @@ internal static class SnapTapDriverLoop
     // rearms only with this code and the matching fresh unambiguous Paused status.
     internal const int CleanPauseExitCode = 8;
 
+    // The function-row context failed with keyboard output still certain. The supervisor
+    // latches before cleanup as for any failure, then rearms only under the stall budget.
+    internal const int FunctionRowContextPauseExitCode = 9;
+
     internal static int Run(int parentId, Func<bool> shouldStop,
         KeyboardDriverFeatures features = KeyboardDriverFeatures.SnapTap)
     {
@@ -30,6 +34,7 @@ internal static class SnapTapDriverLoop
         FunctionRowDriverContext? functionContext = null;
         FunctionRowDriverInputProcessor? functionProcessor = null;
         SnapTapDeliveryMonitor? delivery = null;
+        SnapTapWorkerProgress? progress = null;
         var deliveryTracker = new SnapTapDeliveryTracker();
         var deliveryClock = Stopwatch.StartNew();
         bool deliveryObservable = false;
@@ -59,10 +64,13 @@ internal static class SnapTapDriverLoop
                 SnapTapDriverSupervisor.HeartbeatName(parentId));
             using EventWaitHandle admitting = EventWaitHandle.OpenExisting(
                 SnapTapDriverSupervisor.AdmissionName(parentId));
+            progress = SnapTapWorkerProgress.TryOpen(parentId);
             stage = "TransportOpen";
             transport = new RazerSnapTapDriverTransport(endpoint!.Path,
-                () => AdmitWithProgress(() => admission.IsCurrent(endpoint), () => heartbeat.Set(), admitting),
-                () => !shouldStop() && AllReleased() && (functionContext is null || functionContext.Ready), CanOutput, purpose);
+                () => AdmitWithProgress(() => TimedAdmission(() => admission.IsCurrent(endpoint), progress),
+                    () => heartbeat.Set(), admitting),
+                () => !shouldStop() && AllReleased() && (functionContext is null || functionContext.Ready), CanOutput, purpose,
+                () => !shouldStop());
             output = new DriverKeyboardOutput(DecideOutput, SendDriverOutput);
             if (functionContext is not null)
             {
@@ -82,6 +90,7 @@ internal static class SnapTapDriverLoop
             delivery = new SnapTapDeliveryMonitor(functionContext?.DeliveryFeed);
             publisher.Publish(SnapTapRuntimeState.WaitingForRelease);
             stage = "WaitingForRelease";
+            progress?.Enter("WaitingForRelease");
             // Do not hook an in-flight hold whose initial down we did not see.
             while (!shouldStop())
             {
@@ -111,14 +120,16 @@ internal static class SnapTapDriverLoop
                 owned =>
                 {
                     RazerKeyboardOwnedHookEvidence.Write(parentId, owned);
+                    progress?.HooksSet(owned.Count);
                     heartbeat.Set();
-                });
+                },
+                step => progress?.Enter(step), shouldStop);
             if (!session.Start())
             {
                 if (session.SubscriptionDeferred)
                 {
-                    // A key, mouse button or metadata change during hook setup refused the
-                    // idle-only enable before submission. Exit like a focus pause: the
+                    // A stop before the next hook, or a key, mouse button or metadata change
+                    // before the idle-only enable, refused before submission. Exit like a focus pause: the
                     // guardian clears and reads back the owned hooks, then rearms.
                     publisher.Publish(SnapTapRuntimeState.Paused, SubscriptionDeferredFailure());
                     return CleanPauseExitCode;
@@ -130,6 +141,7 @@ internal static class SnapTapDriverLoop
                 return 1;
             }
             stage = "InputLoop";
+            progress?.Enter("InputLoop");
             DiagnosticFailure? loopFailure = null;
             bool foregroundPause = false;
             while (!shouldStop() && !processor.Faulted && !publisher.Failed
@@ -211,6 +223,11 @@ internal static class SnapTapDriverLoop
                 loopFailure = SnapTapDiagnosticFailure.Create(
                     SnapTapDiagnosticFailure.Worker, "PublishStatus", stage, "StatusWriteFailed");
             }
+            // The loop also ends when the function-row context fails (a media action,
+            // its reset, the status observer or the Fn source). Name it before Stop()
+            // completes the source; otherwise only a generic CleanupFailed remains.
+            string? functionContextFailure = loopFailure is null && functionContext?.Failed == true
+                ? functionContext.DescribeFailure() ?? "Condition=Unknown" : null;
             stopping = true;
             if (!processor.Faulted && Native.GetForegroundWindow() == targetWindow
                 && KeyboardLayout(targetWindow) == targetLayout)
@@ -242,6 +259,7 @@ internal static class SnapTapDriverLoop
             // On ambiguous output, close the subscription without more writes.
             // The guardian reconciles only owned hook configuration after exit.
             stage = "Cleanup";
+            progress?.Enter("Cleanup");
             var stopExit = new StopRefusalExit(output!.SnapStopRefused, output.FunctionStopRefused, publisher.Failed,
                 session.Failure, processor.Faulted, processor.Failure, functionProcessor?.Faulted == true,
                 functionProcessor?.Failure, loopFailure,
@@ -282,6 +300,19 @@ internal static class SnapTapDriverLoop
                 publisher.Publish(SnapTapRuntimeState.Paused, loopFailure);
                 return CleanPauseExitCode;
             }
+            if (functionContextFailure is not null && terminalFailure is null
+                && CanPauseForFunctionRowContext(processor.Faulted, closed, publisher.Failed,
+                    functionProcessor?.Faulted == true, functionProcessor?.OutputUncertain == true,
+                    output.ReleaseUncertain, output.DeliveredCount, functionContext!.StopCompleted))
+            {
+                publisher.Publish(SnapTapRuntimeState.Paused, FunctionRowContextFailure(functionContextFailure, false));
+                return FunctionRowContextPauseExitCode;
+            }
+            if (functionContextFailure is not null)
+            {
+                terminalFailure ??= FunctionRowContextFailure(functionContextFailure,
+                    functionProcessor?.OutputUncertain == true || output.ReleaseUncertain);
+            }
             if (failed || terminalFailure is not null)
             {
                 terminalFailure ??= SnapTapDiagnosticFailure.Create(
@@ -318,6 +349,7 @@ internal static class SnapTapDriverLoop
             functionProcessor?.ReleaseMedia();
             functionContext?.Dispose();
             delivery?.Dispose();
+            progress?.Dispose();
         }
 
         void SendDriverOutput(SnapTapKeyStroke stroke)
@@ -357,6 +389,20 @@ internal static class SnapTapDriverLoop
             ? DriverOutputDecision.TargetChanged
             : !stopping && stopRequested ? DriverOutputDecision.StopRequested : DriverOutputDecision.Allowed;
 
+    // Records how long the last per-mutation admission took, for stall diagnostics.
+    internal static bool TimedAdmission(Func<bool> admit, SnapTapWorkerProgress? progress)
+    {
+        long started = Environment.TickCount64;
+        try
+        {
+            return admit();
+        }
+        finally
+        {
+            progress?.Admission(Environment.TickCount64 - started);
+        }
+    }
+
     // Brackets only the user-mode admission that precedes each driver mutation, never
     // the driver request itself. Progress is signalled before the window flag is
     // cleared so the supervisor cannot see a closed window with a stale heartbeat.
@@ -386,6 +432,26 @@ internal static class SnapTapDriverLoop
     internal static DiagnosticFailure SubscriptionDeferredFailure() =>
         SnapTapDiagnosticFailure.Create(
             SnapTapDiagnosticFailure.Worker, "Run", "HookSetup", "SubscriptionDeferred");
+
+    internal static DiagnosticFailure FunctionRowContextFailure(string condition, bool mayHaveSubmitted) =>
+        SnapTapDiagnosticFailure.Create(
+            SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "FunctionRowContextFailed", mayHaveSubmitted) with
+        {
+            Context = condition,
+        };
+
+    // A failed media action, its reset or the Fn source ends the worker but says
+    // nothing about keyboard output. The worker may pause for a rearm only when that
+    // output stayed certain: nothing faulted or was left uncertain, the subscription
+    // closed, no key this worker delivered is still down in Windows (a key-up consumed
+    // before the close would otherwise strand it), and the context's final stop,
+    // including its native-brightness reset, completed. A faulted status observer makes
+    // that stop fail, so it is diagnosed but never paused.
+    internal static bool CanPauseForFunctionRowContext(bool processorFaulted, bool sessionClosed,
+        bool statusFailed, bool functionFaulted, bool functionOutputUncertain, bool releaseUncertain,
+        int deliveredKeysHeld, bool contextStopCompleted) =>
+        !processorFaulted && sessionClosed && !statusFailed && !functionFaulted && !functionOutputUncertain
+        && !releaseUncertain && deliveredKeysHeld == 0 && contextStopCompleted;
 
     internal static bool CanPauseForForegroundLoss(SnapTapDriverInputProcessor processor) =>
         !processor.Faulted && processor.Winner == 0 && processor.ArePhysicallyReleased;

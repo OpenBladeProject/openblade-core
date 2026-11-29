@@ -409,7 +409,14 @@ See [UI typography](docs/ui-typography.md) for the semantic scale and table use.
    owned-hook restoration and uncertain-output recovery. It must not load the
    Synapse mapping engine, acquire the service's HID handle, install or bundle
    drivers. Backend failures remain visible; never automatically select another
-   backend or bypass an uncertain ownership or output recovery gate. A separate, explicitly
+   backend or bypass an uncertain ownership or output recovery gate. Only a same-boot
+   journal whose own identified supervisor was terminated before cleanup may be
+   released automatically, through that owner's worker evidence and the verified
+   cleanup and released-input checks in [SnapTap](docs/snap-tap.md). A live supervisor
+   that had to terminate its own stalled worker may rearm, or close its journal on
+   stop, under those same checks, within the bounded stall-rearm budget. So may a worker that
+   stopped after a function-row media action, its reset or the Fn source failed while its
+   keyboard output and final native-brightness reset stayed certain and no forwarded key was down. A separate, explicitly
    user-initiated elevated helper may install each of the seven reviewed models'
    separately pinned complete stack after exact host, topology, package hash and
    Windows catalog verification. Original Razer carriers are data-only sources:

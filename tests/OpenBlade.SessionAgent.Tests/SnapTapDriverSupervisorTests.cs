@@ -195,6 +195,68 @@ public sealed class SnapTapDriverSupervisorTests
     }
 
     [Fact]
+    public void FunctionRowContextPauseRequiresItsOwnExitAndTheWorkersFreshCertainStatus()
+    {
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        // The worker's own record, so producer and consumer cannot drift apart.
+        DiagnosticFailure produced = SnapTapDriverLoop.FunctionRowContextFailure(
+            "Condition=ActionFailed; ExceptionType=InvalidOperationException; InnerExceptionType=TimeoutException", false);
+        var status = new SnapTapRuntimeStatus(SnapTapRuntimeState.Paused, start.AddMilliseconds(1), 123, Failure: produced);
+        bool Eligible(int code, SnapTapRuntimeStatus? value) =>
+            SnapTapDriverSupervisor.IsFunctionRowContextPause(code, value, 123, start);
+
+        Assert.Equal(9, SnapTapDriverLoop.FunctionRowContextPauseExitCode);
+        Assert.True(Eligible(SnapTapDriverLoop.FunctionRowContextPauseExitCode, status));
+        foreach (int code in new[] { 0, 1, 3, 4, SnapTapDriverLoop.CleanPauseExitCode, SnapTapDriverSupervisor.KilledExitCode })
+        {
+            Assert.False(Eligible(code, status));
+        }
+        Assert.False(Eligible(9, null));
+        Assert.False(Eligible(9, status with { ProcessId = 124 }));
+        Assert.False(Eligible(9, status with { UpdatedAt = start.AddMilliseconds(-1) }));
+        Assert.False(Eligible(9, status with { State = SnapTapRuntimeState.Failed }));
+        Assert.False(Eligible(9, status with { Failure = null }));
+        // The same failure with uncertain output is published as Failed, but must not match either way.
+        Assert.False(Eligible(9, status with { Failure = SnapTapDriverLoop.FunctionRowContextFailure("Condition=ActionFailed", true) }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Reason = "CleanupFailed" } }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Stage = "Cleanup" } }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Component = SnapTapDiagnosticFailure.Supervisor } }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Cause = produced } }));
+        Assert.False(Eligible(9, status with { Failure = produced with { Related = [produced] } }));
+        // A clean pause and a context pause never share an exit.
+        Assert.False(SnapTapDriverSupervisor.IsCleanPause(9, status, 123, start));
+        Assert.False(SnapTapDriverSupervisor.IsCleanPause(SnapTapDriverLoop.CleanPauseExitCode, status, 123, start));
+        // A context pause after a heartbeat timeout is neither stall kind: it latches.
+        DiagnosticFailure stall = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
+        Assert.False(SnapTapDriverSupervisor.IsCleanStall(stall, 9, status, 123, start));
+        Assert.False(SnapTapDriverSupervisor.IsKilledStall(stall, false, 9, null));
+        Assert.False(SnapTapDriverSupervisor.IsKilledStall(stall, true, 9, null));
+    }
+
+    [Fact]
+    public void FunctionRowContextPauseNeedsCertainOutputAndACompletedStop()
+    {
+        bool Eligible(bool processorFaulted = false, bool sessionClosed = true, bool statusFailed = false,
+            bool functionFaulted = false, bool functionOutputUncertain = false, bool releaseUncertain = false,
+            int deliveredKeysHeld = 0, bool contextStopCompleted = true) =>
+            SnapTapDriverLoop.CanPauseForFunctionRowContext(processorFaulted, sessionClosed, statusFailed,
+                functionFaulted, functionOutputUncertain, releaseUncertain, deliveredKeysHeld,
+                contextStopCompleted);
+
+        Assert.True(Eligible());
+        // A forwarded F-key still down, released or not attempted, could lose its key-up to the close.
+        Assert.False(Eligible(deliveredKeysHeld: 1));
+        Assert.False(Eligible(processorFaulted: true));
+        Assert.False(Eligible(sessionClosed: false));
+        Assert.False(Eligible(statusFailed: true));
+        Assert.False(Eligible(functionFaulted: true));
+        Assert.False(Eligible(functionOutputUncertain: true));
+        Assert.False(Eligible(releaseUncertain: true));
+        // A failed final native-brightness reset may leave a key pressed in the service.
+        Assert.False(Eligible(contextStopCompleted: false));
+    }
+
+    [Fact]
     public void ForegroundPauseRequiresDedicatedExitAndFreshUnambiguousStatus()
     {
         DateTimeOffset start = DateTimeOffset.UtcNow;
@@ -263,6 +325,65 @@ public sealed class SnapTapDriverSupervisorTests
         Assert.False(Eligible(stall with { Operation = "ReconcileHooks" }, 0, off));
         Assert.False(Eligible(stall with { Cause = stall }, 0, off));
         Assert.False(Eligible(stall with { Related = [stall] }, 0, off));
+    }
+
+    [Fact]
+    public void OnlyAnInputStallThatNeededAKillIsAKilledStall()
+    {
+        DiagnosticFailure stall = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
+        int killed = SnapTapDriverSupervisor.KilledExitCode;
+        bool Eligible(DiagnosticFailure? observed, bool kill = true, int code = -1, DiagnosticFailure? terminal = null) =>
+            SnapTapDriverSupervisor.IsKilledStall(observed, kill, code, terminal);
+        Assert.Equal(-1, killed);
+        Assert.True(Eligible(stall));
+        // A worker that honoured the stop goes through IsCleanStall instead.
+        Assert.False(Eligible(stall, kill: false));
+        Assert.False(Eligible(null));
+        // Kill() does not fail on a worker that already exited: only termination counts.
+        foreach (int code in new[] { 0, 1, 3, 4, unchecked((int)0x80131623) })
+        {
+            Assert.False(Eligible(stall, code: code));
+            Assert.False(Eligible(stall, kill: false, code: code));
+        }
+        // A clean-pause exit whose Paused status never landed gets the same strict checks,
+        // whether it beat the kill or honoured the stop in time.
+        Assert.True(Eligible(stall, code: SnapTapDriverLoop.CleanPauseExitCode));
+        Assert.True(Eligible(stall, kill: false, code: SnapTapDriverLoop.CleanPauseExitCode));
+        Assert.False(Eligible(stall, kill: false, code: SnapTapDriverLoop.CleanPauseExitCode,
+            terminal: SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Worker, "Run", "HookSetup", "HookSetupFailed", true)));
+        Assert.False(Eligible(null, kill: false, code: SnapTapDriverLoop.CleanPauseExitCode));
+        // A worker that published its own terminal failure keeps that failure's latch.
+        Assert.False(Eligible(stall, terminal: SnapTapDiagnosticFailure.Create(
+            SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "SendTimedOut", true)));
+        // A startup stall keeps its own budget and is not admitted.
+        Assert.False(Eligible(SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: false)));
+        Assert.False(Eligible(stall with { Reason = "WorkerDidNotExit" }));
+        Assert.False(Eligible(stall with { Component = SnapTapDiagnosticFailure.Worker }));
+        Assert.False(Eligible(stall with { Cause = stall }));
+        Assert.False(Eligible(SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Supervisor,
+            "SuperviseWorker", "WorkerExit", "UnexpectedExit", processExitCode: -1)));
+    }
+
+    [Fact]
+    public void AnyNonCleanFailureThisWorkerPublishedBlocksTheUnconfirmedExitGate()
+    {
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        var paused = new SnapTapRuntimeStatus(SnapTapRuntimeState.Paused, start.AddMilliseconds(1), 123,
+            Failure: SnapTapDriverLoop.SubscriptionDeferredFailure());
+        DiagnosticFailure? Matching(SnapTapRuntimeStatus? status) =>
+            SnapTapDriverSupervisor.MatchingWorkerFailure(status, 123, start);
+        // The fixed clean-pause failure and a status without failure are not claims.
+        Assert.Null(Matching(paused));
+        Assert.Null(Matching(paused with { Failure = null }));
+        Assert.Null(Matching(null));
+        // A non-terminal status whose failure is not a clean pause still counts.
+        DiagnosticFailure unclean = paused.Failure! with { MayHaveSubmitted = true };
+        Assert.Equal(unclean, Matching(paused with { Failure = unclean }));
+        DiagnosticFailure failed = SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "SendTimedOut", true);
+        Assert.Equal(failed, Matching(paused with { State = SnapTapRuntimeState.Failed, Failure = failed }));
+        // Another worker or an earlier status is not this worker's claim.
+        Assert.Null(Matching(paused with { Failure = unclean, ProcessId = 124 }));
+        Assert.Null(Matching(paused with { Failure = unclean, UpdatedAt = start.AddMilliseconds(-1) }));
     }
 
     [Fact]
