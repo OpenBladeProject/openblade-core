@@ -1,9 +1,13 @@
-//! Windows transport for the development protocol fixture.
+//! Windows transport for the CPU worker: the development protocol fixture
+//! (`cpu-worker-fixture`) and the installed `OpenBlade.CpuTemperature`
+//! helper (`service-live-readings-v1`). Both launch one job-owned child per
+//! generation over the same private pipes. They differ only in the image,
+//! its command line and environment, and the launcher's own admission.
 
 use std::{
     future::Future,
     io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll, ready},
@@ -14,20 +18,28 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, Join, ReadBuf},
     net::windows::named_pipe::NamedPipeServer,
     sync::{oneshot, watch},
-    time::{Instant, sleep, timeout},
+    time::{Instant, sleep},
 };
 
-use super::{Diagnostics, Exit, PrivateChild, Readiness, STOP_TIMEOUT, Sample, Supervisor};
+#[cfg(feature = "cpu-worker-fixture")]
+use super::{Diagnostics, Readiness, STOP_TIMEOUT, Sample, Supervisor};
+use super::{Exit, PrivateChild};
 
 mod native;
 
+#[cfg(feature = "cpu-worker-fixture")]
 const FIXTURE_NAME: &str = "openblade-cpu-worker-fixture.exe";
-const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// The first timed exit check without a process signal, or after a failed
+/// check; each further one doubles, up to `EXIT_RECHECK_LIMIT`.
+const EXIT_RECHECK_FIRST: Duration = Duration::from_millis(10);
+const EXIT_RECHECK_LIMIT: Duration = Duration::from_secs(1);
 type Pipes = Join<NamedPipeServer, NamedPipeServer>;
 type PipeDelivery = oneshot::Receiver<Result<Pipes, Fault>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stage {
+    /// The launcher's own admission, checked before any handle is created.
+    Admission,
     Image,
     Pipe,
     Stderr,
@@ -73,24 +85,188 @@ pub struct NativeDiagnostics {
 
 type FaultLog = Arc<Mutex<NativeDiagnostics>>;
 
-/// Development-only entry point. The caller supplies its own fresh, trusted
-/// fixture build directory. The image name is fixed and there is no argument
-/// or environment override.
-pub struct FixtureSupervisor {
-    directory: PathBuf,
-    supervisor: Supervisor<FixtureIo>,
+/// A check the launcher runs on its blocking thread before it creates any
+/// handle for a generation. A refusal launches nothing.
+pub type Admission = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
+
+/// Where an image is launched from.
+#[derive(Clone)]
+enum Directory {
+    /// A fixed directory: the fixture's, or a test's.
+    #[cfg(any(test, feature = "cpu-worker-fixture"))]
+    Fixed(PathBuf),
+    /// `%ProgramFiles%\OpenBlade`, resolved again for every launch, so a
+    /// failure is a launch fault that is retried, not a lasting absence.
+    #[cfg(feature = "service-live-readings-v1")]
+    Installed,
+}
+
+impl Directory {
+    fn resolve(&self) -> io::Result<PathBuf> {
+        match self {
+            #[cfg(any(test, feature = "cpu-worker-fixture"))]
+            Self::Fixed(directory) => Ok(directory.clone()),
+            #[cfg(feature = "service-live-readings-v1")]
+            Self::Installed => Ok(crate::service_install_identity::program_files()?
+                .join(crate::service_install_identity::INSTALL_DIRECTORY)),
+        }
+    }
+}
+
+/// What one generation launches. The image name is fixed by its launcher
+/// and there is no argument or environment override.
+#[derive(Clone)]
+struct Image {
+    directory: Directory,
+    name: &'static str,
+    /// The command line after the image name, or empty.
+    arguments: &'static str,
+    /// The installed helper inherits this process's environment, as managed
+    /// `Process.Start` gives it the Service's; the fixture gets none.
+    inherit_environment: bool,
+    /// The private pipe names' prefix.
+    pipes: &'static str,
+}
+
+impl Image {
+    /// The command line CreateProcessW is given beside the explicit
+    /// application path: a fixed argv[0] and the fixed arguments.
+    fn command_line(&self) -> String {
+        if self.arguments.is_empty() {
+            self.name.to_owned()
+        } else {
+            format!("{} {}", self.name, self.arguments)
+        }
+    }
+}
+
+/// Launches one generation per `attach` and records its native faults.
+struct Launcher {
+    image: Image,
+    admission: Option<Admission>,
     faults: FaultLog,
 }
 
+impl Launcher {
+    fn attach(&self) -> io::Result<PrivateChild<WorkerIo>> {
+        let (stop, stop_rx) = watch::channel(None);
+        let (exit_tx, exit) = watch::channel(Exit::Pending);
+        let (pipe_tx, pipe_rx) = oneshot::channel();
+        *self.faults.lock().unwrap() = NativeDiagnostics::default();
+        let log = self.faults.clone();
+        let image = self.image.clone();
+        let admission = self.admission.clone();
+        tokio::spawn(run_generation(
+            async move {
+                let launched = tokio::task::spawn_blocking(move || {
+                    if let Some(admit) = admission {
+                        admit().map_err(|error| Fault::new(Stage::Admission, error))?;
+                    }
+                    native::launch(&image)
+                })
+                .await;
+                match launched {
+                    Ok(Ok((owner, pipes))) => Launch::Started(owner, pipes.register()),
+                    Ok(Err(fault)) => Launch::NoChild(fault),
+                    Err(_) => Launch::Uncertain(Fault::new(
+                        Stage::LaunchTask,
+                        io::ErrorKind::Other.into(),
+                    )),
+                }
+            },
+            stop_rx,
+            exit_tx,
+            pipe_tx,
+            log,
+        ));
+        Ok(PrivateChild {
+            io: WorkerIo {
+                pipes: None,
+                delivery: pipe_rx,
+                faults: self.faults.clone(),
+            },
+            stop,
+            exit,
+        })
+    }
+
+    fn diagnostics(&self) -> NativeDiagnostics {
+        *self.faults.lock().unwrap()
+    }
+}
+
+/// The installed `OpenBlade.CpuTemperature.exe --worker` helper, launched
+/// from the installation directory as managed `WindowsCpuTemperatureChild`
+/// launches it beside the Service.
+#[cfg(feature = "service-live-readings-v1")]
+pub struct InstalledLauncher(Launcher);
+
+#[cfg(feature = "service-live-readings-v1")]
+impl InstalledLauncher {
+    /// Managed `WindowsCpuTemperatureChild.Start`'s image.
+    pub const IMAGE: &'static str = "OpenBlade.CpuTemperature.exe";
+    /// The helper refuses any other command line.
+    pub const ARGUMENTS: &'static str = "--worker";
+
+    /// The helper in `%ProgramFiles%\OpenBlade`, the directory the installed
+    /// Service runs from, resolved for each launch. `admission` runs before
+    /// every launch.
+    pub fn new(admission: Admission) -> Self {
+        Self(Launcher {
+            image: Image {
+                directory: Directory::Installed,
+                name: Self::IMAGE,
+                arguments: Self::ARGUMENTS,
+                inherit_environment: true,
+                pipes: "OpenBlade-CpuTemperature",
+            },
+            admission: Some(admission),
+            faults: FaultLog::default(),
+        })
+    }
+
+    /// One generation: the admission, then the job-owned launch, both on a
+    /// blocking thread. The stream is released after creation and
+    /// registration succeed.
+    pub fn attach(&self) -> io::Result<PrivateChild<WorkerIo>> {
+        self.0.attach()
+    }
+
+    /// The last generation's admission, launch, I/O and exit-observation
+    /// faults.
+    pub fn diagnostics(&self) -> NativeDiagnostics {
+        self.0.diagnostics()
+    }
+}
+
+/// Development-only entry point. The caller supplies its own fresh, trusted
+/// fixture build directory. The image name is fixed and there is no argument
+/// or environment override.
+#[cfg(feature = "cpu-worker-fixture")]
+pub struct FixtureSupervisor {
+    launcher: Launcher,
+    supervisor: Supervisor<WorkerIo>,
+}
+
+#[cfg(feature = "cpu-worker-fixture")]
 impl FixtureSupervisor {
-    pub fn new(directory: &Path) -> io::Result<Self> {
+    pub fn new(directory: &std::path::Path) -> io::Result<Self> {
         if !directory.is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         Ok(Self {
-            directory: directory.into(),
+            launcher: Launcher {
+                image: Image {
+                    directory: Directory::Fixed(directory.into()),
+                    name: FIXTURE_NAME,
+                    arguments: "",
+                    inherit_environment: false,
+                    pipes: "OpenBlade-CpuFixture",
+                },
+                admission: None,
+                faults: FaultLog::default(),
+            },
             supervisor: Supervisor::default(),
-            faults: FaultLog::default(),
         })
     }
 
@@ -100,18 +276,16 @@ impl FixtureSupervisor {
 
     pub async fn prepare_readiness(&mut self) -> Option<Readiness> {
         self.supervisor
-            .prepare_readiness(|| attach(&self.directory, &self.faults))
+            .prepare_readiness(|| self.launcher.attach())
             .await
     }
 
     pub async fn sample(&mut self) -> Option<Sample> {
-        self.supervisor
-            .sample(|| attach(&self.directory, &self.faults))
-            .await
+        self.supervisor.sample(|| self.launcher.attach()).await
     }
 
     pub fn diagnostics(&self) -> (Diagnostics, NativeDiagnostics) {
-        (self.supervisor.diagnostics(), *self.faults.lock().unwrap())
+        (self.supervisor.diagnostics(), self.launcher.diagnostics())
     }
 
     /// Request retirement and wait briefly for proof from the original process
@@ -121,7 +295,7 @@ impl FixtureSupervisor {
             return true;
         };
         lease.stop(Instant::now());
-        timeout(
+        tokio::time::timeout(
             STOP_TIMEOUT,
             lease.exit.wait_for(|state| *state == Exit::Confirmed),
         )
@@ -130,42 +304,13 @@ impl FixtureSupervisor {
     }
 }
 
-fn attach(directory: &Path, faults: &FaultLog) -> io::Result<PrivateChild<FixtureIo>> {
-    let (stop, stop_rx) = watch::channel(None);
-    let (exit_tx, exit) = watch::channel(Exit::Pending);
-    let (pipe_tx, pipe_rx) = oneshot::channel();
-    *faults.lock().unwrap() = NativeDiagnostics::default();
-    let log = faults.clone();
-    let directory = directory.to_owned();
-    tokio::spawn(run_generation(
-        async move {
-            match tokio::task::spawn_blocking(move || native::launch(&directory)).await {
-                Ok(Ok((owner, pipes))) => Launch::Started(owner, pipes.register()),
-                Ok(Err(fault)) => Launch::NoChild(fault),
-                Err(_) => {
-                    Launch::Uncertain(Fault::new(Stage::LaunchTask, io::ErrorKind::Other.into()))
-                }
-            }
-        },
-        stop_rx,
-        exit_tx,
-        pipe_tx,
-        log,
-    ));
-    Ok(PrivateChild {
-        io: FixtureIo {
-            pipes: None,
-            delivery: pipe_rx,
-            faults: faults.clone(),
-        },
-        stop,
-        exit,
-    })
-}
-
 trait ProcessOwner {
     fn close_job(&mut self);
     fn exited(&self) -> Result<bool, Fault>;
+    /// A one-shot wakeup when the process handle signals, as managed
+    /// `WaitForExitAsync` waits. It only prompts a check; `exited` is the
+    /// proof. A dropped sender means no signal can arrive.
+    fn exit_signal(&mut self) -> Result<oneshot::Receiver<()>, Fault>;
 }
 
 enum Launch<P, S> {
@@ -207,8 +352,19 @@ async fn run_generation<P: ProcessOwner, S>(
         owner.close_job();
     }
 
+    // The process handle's own signal wakes the check, so nothing wakes
+    // while the helper runs. Without that signal, or after a failed check,
+    // checks back off to one a second instead.
+    let mut signal = match owner.exit_signal() {
+        Ok(signal) => Some(signal),
+        Err(fault) => {
+            faults.lock().unwrap().observation = Some(fault);
+            None
+        }
+    };
+    let mut recheck = EXIT_RECHECK_FIRST;
     loop {
-        match owner.exited() {
+        let observed = match owner.exited() {
             Ok(true) => {
                 // Finish closing the generation before enabling replacement.
                 owner.close_job();
@@ -216,7 +372,7 @@ async fn run_generation<P: ProcessOwner, S>(
                 exit.send_replace(Exit::Confirmed);
                 return;
             }
-            Ok(false) => {}
+            Ok(false) => true,
             Err(fault) => {
                 faults.lock().unwrap().observation = Some(fault);
                 exit.send_replace(Exit::Unobservable);
@@ -224,19 +380,26 @@ async fn run_generation<P: ProcessOwner, S>(
                     owner.close_job();
                     stopping = true;
                 }
+                false
             }
+        };
+        let timed = (!observed || signal.is_none()).then(|| {
+            let delay = recheck;
+            recheck = (recheck * 2).min(EXIT_RECHECK_LIMIT);
+            delay
+        });
+        // At least one branch is enabled: without a signal the check is timed.
+        tokio::select! {
+            _ = async { signal.as_mut().unwrap().await }, if signal.is_some() => {
+                // Fired or abandoned, it cannot wake again.
+                signal = None;
+            }
+            () = async { sleep(timed.unwrap()).await }, if timed.is_some() => {}
+            _ = stop.changed(), if !stopping => {}
         }
-        if stopping {
-            sleep(EXIT_POLL_INTERVAL).await;
-        } else {
-            tokio::select! {
-                _ = sleep(EXIT_POLL_INTERVAL) => {}
-                _ = stop.changed() => {}
-            }
-            if stop_requested(&stop) {
-                owner.close_job();
-                stopping = true;
-            }
+        if !stopping && stop_requested(&stop) {
+            owner.close_job();
+            stopping = true;
         }
     }
 }
@@ -245,13 +408,15 @@ fn stop_requested(stop: &watch::Receiver<Option<Instant>>) -> bool {
     stop.has_changed().is_err() || stop.borrow().is_some()
 }
 
-struct FixtureIo {
+/// One generation's private pipe stream, delivered once its launch has
+/// created and registered it.
+pub struct WorkerIo {
     pipes: Option<Pipes>,
     delivery: PipeDelivery,
     faults: FaultLog,
 }
 
-impl FixtureIo {
+impl WorkerIo {
     fn poll_pipes(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<&mut Pipes>> {
         if self.pipes.is_none() {
             self.pipes = Some(match ready!(Pin::new(&mut self.delivery).poll(cx)) {
@@ -279,7 +444,7 @@ impl FixtureIo {
     }
 }
 
-impl AsyncRead for FixtureIo {
+impl AsyncRead for WorkerIo {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -290,7 +455,7 @@ impl AsyncRead for FixtureIo {
     }
 }
 
-impl AsyncWrite for FixtureIo {
+impl AsyncWrite for WorkerIo {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,

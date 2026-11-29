@@ -185,10 +185,12 @@ service-keyboard-driver-mode-v1 = ["service-keyboard-driver-mode-read-v1", "serv
 # worker thread, and their MCU version from the capture-backed 00/87 query,
 # the read job's last, and the GPU temperature from NVIDIA's NVML on its own
 # worker thread, only for a D0 adapter: at each sample with a workload, and
-# without one once D0 has lasted 3 s, reusing a valid reading for 10 s. It
-# sends no setter and reads no CPU temperature. Packaging refuses an image
-# that carries it.
-service-live-readings-v1 = ["service-mailbox-observation-v1"]
+# without one once D0 has lasted 3 s, reusing a valid reading for 10 s. The
+# CPU temperature is read from the installed OpenBlade.CpuTemperature helper,
+# launched inside a kill-on-close job after the read-only PawnIO admission,
+# whose catalog check needs the installed-driver trust. It sends no setter.
+# Packaging refuses an image that carries it.
+service-live-readings-v1 = ["service-mailbox-observation-v1", "driver-api-trust"]
 # Read-only exportDiagnostics: the managed diagnostic archive over the status
 # the Service already publishes and the bounded in-memory managed history,
 # with no firmware, device or storage read of its own. It composes with the

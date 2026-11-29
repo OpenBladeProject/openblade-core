@@ -1,6 +1,10 @@
 //! The installed reader's live readings and battery health over the real
 //! ReadSource, Worker, Reader and retirement, with a fake fan controller
 //! behind the Port and a fake Windows battery behind `Capture`.
+use super::super::cpu_temperature::{
+    self,
+    fake::{Children, READY, VALUE, child, serving, serving_host},
+};
 use super::super::driver_mode_rig::{Custody, status};
 use super::super::*;
 use super::{Capture, Host, map_battery_health, map_battery_power_flow};
@@ -261,6 +265,11 @@ impl Rig {
         self.source = self.source.with_gpu_for_tests(factory);
         self
     }
+
+    fn with_cpu(mut self, cpu: cpu_temperature::Host) -> Self {
+        self.source = self.source.with_cpu_for_tests(cpu);
+        self
+    }
 }
 
 fn readings(value: &Value) -> [&Value; 5] {
@@ -342,7 +351,8 @@ async fn a_confirmed_read_carries_the_identified_capability_record() {
 
 /// Only the sensors an ObserveState asks for are read: fan speeds by the
 /// 0D/88 pair after the thermal read, battery power from Windows, and no
-/// temperature. A request for none publishes no live readings.
+/// temperature without its source. A request for none publishes no live
+/// readings.
 #[tokio::test]
 async fn each_observation_reads_only_the_requested_sensors() {
     for (mask, battery, fans, queries, state_reads) in [
@@ -838,6 +848,73 @@ async fn stop_ends_the_gpu_worker() {
         .expect("the worker outlived Stop");
 }
 
+/// The CPU helper is started and sampled only for an ObserveState that asks
+/// for its temperature, and the sample is published in that reply alone.
+#[tokio::test]
+async fn cpu_temperature_is_sampled_and_published_only_for_an_observe_state_that_asks() {
+    let children = Children::default();
+    children.push(Ok(serving(vec![47_000, 48_500])));
+    let rig = Rig::new().with_cpu(children.host());
+    for mask in [0, 1, 2, 8, 11] {
+        let observed = rig.observe(mask).await.unwrap();
+        assert_eq!(readings(&observed)[3], &Value::Null, "{mask}");
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let outside = rig
+        .source
+        .observe(status(0), deadline, rig.publisher.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(outside).unwrap()["liveReadings"],
+        Value::Null
+    );
+    assert_eq!(children.attached(), 0);
+
+    let observed = rig.observe(4).await.unwrap();
+    assert_eq!(readings(&observed)[3], &json!(47));
+    let observed = rig.observe(ALL).await.unwrap();
+    assert_eq!(readings(&observed)[3], &json!(49));
+    assert_eq!(children.attached(), 1);
+    for published in rig.published() {
+        assert_eq!(published["liveReadings"], Value::Null);
+    }
+}
+
+/// A CPU temperature the managed codec refuses is null, and the rest of the
+/// reply is published.
+#[tokio::test]
+async fn a_cpu_temperature_above_the_codec_bound_is_null() {
+    let rig = Rig::new().with_cpu(serving_host(vec![115_001]));
+    rig.battery.state.set(Some((true, (-25000i32) as u32)));
+    let observed = rig.observe(ALL).await.unwrap();
+    let [power, fan1, _, cpu, _] = readings(&observed);
+    assert_eq!(
+        [power, fan1, cpu],
+        [&json!(-25000), &json!(3200), &Value::Null]
+    );
+}
+
+/// Stop retires the CPU helper without waiting for it.
+#[tokio::test]
+async fn stop_retires_the_cpu_helper() {
+    let children = Children::default();
+    let (attached, mut helper) = child();
+    children.push(Ok(attached));
+    let rig = Rig::new().with_cpu(children.host());
+    let (observed, ()) = tokio::join!(rig.observe(4), async {
+        helper.answer(READY, 0).await;
+        helper.answer(VALUE, 52_000).await;
+    });
+    assert_eq!(readings(&observed.unwrap())[3], &json!(52));
+    assert!(!helper.stop_requested());
+    rig.source.stop().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), helper.stopped())
+        .await
+        .expect("the helper outlived Stop");
+}
+
 /// Each LiveReadings member is published only when its bit was asked for,
 /// and an observation that asked for none publishes no LiveReadings.
 #[test]
@@ -847,6 +924,7 @@ fn live_readings_carry_only_the_asked_sensors() {
             mask,
             Some(-25000),
             Some([3200, 3000]),
+            Some(47),
             Some(52),
         ))
         .unwrap()
@@ -880,7 +958,7 @@ fn live_readings_carry_only_the_asked_sensors() {
                 null.clone(),
                 null.clone(),
                 null.clone(),
-                null.clone(),
+                json!(47),
                 null.clone(),
             ],
         ),
@@ -900,7 +978,7 @@ fn live_readings_carry_only_the_asked_sensors() {
                 json!(-25000),
                 json!(3200),
                 json!(3000),
-                null.clone(),
+                json!(47),
                 json!(52),
             ],
         ),
@@ -940,8 +1018,9 @@ async fn native_frames_match_the_recorded_managed_codec_input() {
     let battery = Battery::default();
     battery.state.set(Some((true, 25_000)));
     *battery.capacities.borrow_mut() = Some(vec![HEALTH]);
-    let rig =
-        Rig::with(FanIo::new([0x20, 0x1e]), battery).with_gpu(Gpu::default().factory(52, None));
+    let rig = Rig::with(FanIo::new([0x20, 0x1e]), battery)
+        .with_gpu(Gpu::default().factory(52, None))
+        .with_cpu(serving_host(vec![46_200]));
     rig.metadata(false);
     let observed = rig.snapshot(ALL).await.unwrap();
     record(
@@ -949,7 +1028,8 @@ async fn native_frames_match_the_recorded_managed_codec_input() {
         &observed,
         json!({
             "hyperBoostActive": false, "capabilityRow": "read only",
-            "fan1Rpm": 3200, "fan2Rpm": 3000, "batteryPowerFlowMilliwatts": 25000, "gpuTemperatureCelsius": 52,
+            "fan1Rpm": 3200, "fan2Rpm": 3000, "batteryPowerFlowMilliwatts": 25000,
+            "cpuTemperatureCelsius": 47, "gpuTemperatureCelsius": 52,
             "designCapacityMilliwattHours": 90000, "fullChargeCapacityMilliwattHours": 85000,
         }),
     );
@@ -962,7 +1042,8 @@ async fn native_frames_match_the_recorded_managed_codec_input() {
         &observed,
         json!({
             "hyperBoostActive": true, "capabilityRow": "read only",
-            "fan1Rpm": 3200, "fan2Rpm": 3000, "batteryPowerFlowMilliwatts": null, "gpuTemperatureCelsius": null,
+            "fan1Rpm": 3200, "fan2Rpm": 3000, "batteryPowerFlowMilliwatts": null,
+            "cpuTemperatureCelsius": null, "gpuTemperatureCelsius": null,
             "designCapacityMilliwattHours": null, "fullChargeCapacityMilliwattHours": null,
         }),
     );
@@ -972,7 +1053,8 @@ async fn native_frames_match_the_recorded_managed_codec_input() {
         &published.active,
         json!({
             "hyperBoostActive": true, "capabilityRow": "read only",
-            "fan1Rpm": null, "fan2Rpm": null, "batteryPowerFlowMilliwatts": null, "gpuTemperatureCelsius": null,
+            "fan1Rpm": null, "fan2Rpm": null, "batteryPowerFlowMilliwatts": null,
+            "cpuTemperatureCelsius": null, "gpuTemperatureCelsius": null,
             "designCapacityMilliwattHours": null, "fullChargeCapacityMilliwattHours": null,
         }),
     );
@@ -984,7 +1066,8 @@ async fn native_frames_match_the_recorded_managed_codec_input() {
         &published.active,
         json!({
             "hyperBoostActive": null, "capabilityRow": "unidentified",
-            "fan1Rpm": null, "fan2Rpm": null, "batteryPowerFlowMilliwatts": null, "gpuTemperatureCelsius": null,
+            "fan1Rpm": null, "fan2Rpm": null, "batteryPowerFlowMilliwatts": null,
+            "cpuTemperatureCelsius": null, "gpuTemperatureCelsius": null,
             "designCapacityMilliwattHours": null, "fullChargeCapacityMilliwattHours": null,
         }),
     );

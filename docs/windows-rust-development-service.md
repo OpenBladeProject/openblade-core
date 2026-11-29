@@ -933,8 +933,11 @@ marker by name. A build without the feature still refuses the request with
     and no native reader, and the source-reviewed models have no managed MCU
     read, so their version stays `Unavailable`. The read has not been
     compared with the managed Service on the device.
-- **Temperatures.** The CPU temperature stays null; the CPU temperature
-  worker below is unchanged. The GPU temperature follows managed live
+- **Temperatures.** The CPU temperature comes from the installed
+  `OpenBlade.CpuTemperature.exe --worker` helper, as managed's
+  `WindowsCpuTemperatureReader` reads it, only for an ObserveState that asks
+  for `CpuTemperature` (see **Installed CPU temperature** below). The GPU
+  temperature follows managed live
   readings, `SafeWindowsFanTemperatureSource.ReadForLiveReadingsAsync` since
   8331bbf4: the same user-mode `nvml.dll` behind the same two Windows reads,
   neither of which opens a GPU device or calls an NVIDIA API.
@@ -2120,11 +2123,15 @@ The fixture launcher supplies the absolute image path and an explicit stdio
 handle list to `CreateProcessW`. Windows assigns the child to the unnamed,
 non-inheritable kill-on-close job as part of creation. The launcher releases the
 private pipe stream to the supervisor after creation and pipe registration
-succeed. The parent uses overlapped I/O and the child writes only two typed
+succeed. Each pipe is a first instance with a protected DACL for LocalSystem
+and its creating owner alone, and its client must be this process. The parent uses overlapped I/O and the child writes only two typed
 replies. Standard error goes to `NUL`. The original process handle must signal
 before replacement. The stop deadline bounds the caller's wait, while the
 observer retains the handle and keeps checking after a timeout or a failed
-wait. Diagnostics distinguish the native launch or I/O stage from the
+wait. A one-shot thread-pool wait on the process handle wakes the observer,
+as managed `WaitForExitAsync` does, so nothing wakes while the child runs. A
+failed check, or a wait that cannot be registered, is retried after 10 ms,
+doubling to once a second. Diagnostics distinguish the native launch or I/O stage from the
 exit-observation stage.
 [Process creation attributes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) ·
 [Job objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) ·
@@ -2142,10 +2149,56 @@ cargo +1.99.1 test --offline --locked --manifest-path $manifest --features cpu-w
 cargo +1.99.1 test --offline --locked --manifest-path $manifest --features cpu-worker-fixture --test cpu_worker_windows -- --ignored --exact exchanges_with_an_inert_job_owned_fixture
 ```
 
-Installed thermal admission still requires a protected and verified worker
-image, the approved PawnIO and CPU sensor admission path, and fresh sample
-evidence wired into the installed thermal policy. The fixture returns a
-constant synthetic value and the development host has no CLI mode that launches it.
+The fixture returns a constant synthetic value and the development host has
+no CLI mode that launches it.
+
+### Installed CPU temperature
+
+`service-live-readings-v1`, which now also implies `driver-api-trust`,
+supervises the installed helper with the same supervisor and transport
+(`cpu_worker::windows::InstalledLauncher`, `installed/cpu_temperature.rs`):
+
+- **Helper.** `%ProgramFiles%\OpenBlade\OpenBlade.CpuTemperature.exe
+  --worker`, created inside its kill-on-close job, with the Service's
+  environment as managed `Process.Start` gives it. Standard error goes to
+  `NUL`; managed leaves it inherited. The launch path has no `\\?\` prefix.
+  The directory is resolved for each launch, so a failure there is a failed
+  start, retried after the back-off.
+- **PawnIO admission.** Before every launch the Service runs a port of
+  managed `PawnIoRuntimeAdmission.VerifyAvailable` (`installed/pawnio.rs`):
+  SCM Connect and service QueryConfig/QueryStatus, a demand-start kernel
+  driver bound to `PawnIO.sys` in a `pawnio.inf_amd64_*` DriverStore
+  package, `PawnIO.cat` trusted under the Microsoft Windows Hardware
+  Compatibility Publisher with the driver as its member, exactly one present
+  `ROOT\PawnIO` device bound to the service and its hardware ID, and a
+  running service. Every step only reads. Managed runs this check only inside
+  the helper, which still runs its own; a refusal here launches nothing and
+  counts as a failed start. The driver's file version is not read.
+- **Reads.** The reader runs on a task of its own, never on the HID read job.
+  An observation's sample starts beside the job, and the observation waits
+  for it as for the GPU's: at most 250 ms after its own reading and never
+  later than 500 ms before its deadline. Managed waits for its sample up to
+  the 1 s read timeout, so a reply slower than 250 ms after the HID reading
+  is published there and is null here. One sample runs and one request may
+  wait; any further one gets null, where managed waits up to 1 s for its
+  semaphore. A started sample is not cancelled when its observation stops
+  waiting, so a slow reply does not retire a healthy helper; managed retires
+  it when its caller cancels. A value above the codec's 115 C bound is
+  published as null.
+- **Failures.** A refused PawnIO, a helper that cannot start, a cold start,
+  a timeout, a malformed or terminal reply, an exit mid-read and the
+  back-off all publish null. Supervisor and launcher diagnostics are kept
+  but not exported, where managed traces them into its diagnostic history.
+- **Stop and suspend.** Stop drops a running sample, which retires its
+  helper without waiting, and ends the task. Suspend changes nothing: with no
+  requests the helper exits on its 10 s idle timeout and a later sample
+  starts another.
+
+The native Service has no fan-curve or Fan Stop loop, so the CPU temperature
+feeds no thermal policy; the installed thermal policy still needs fresh
+sample evidence before it may use one. The live-readings image stays refused
+by its marker. The reader has not been run against the installed helper or
+compared with the managed Service on the device.
 
 ## Replay a power-source profile transition
 

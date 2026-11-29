@@ -31,6 +31,9 @@ use windows_sys::{
 mod driver_mode;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 pub(super) use driver_mode::INTERVAL as DRIVER_MODE_INTERVAL;
+#[cfg(feature = "service-live-readings-v1")]
+#[path = "cpu_temperature.rs"]
+mod cpu_temperature;
 #[cfg(all(test, not(feature = "service-keyboard-driver-mode-read-v1")))]
 #[path = "driver_mode_absent_tests.rs"]
 mod driver_mode_absent_tests;
@@ -1318,6 +1321,8 @@ pub(super) struct ReadSource {
     firmware: Rc<firmware_versions::Host>,
     #[cfg(feature = "service-live-readings-v1")]
     gpu: Rc<gpu_temperature::Host>,
+    #[cfg(feature = "service-live-readings-v1")]
+    cpu: Rc<cpu_temperature::Host>,
     metadata: Rc<RefCell<Option<Arc<Publication>>>>,
 }
 impl ReadSource {
@@ -1333,7 +1338,7 @@ impl ReadSource {
         #[cfg(feature = "service-thermal-mutation-v1")]
         let source = source.with_mutation(MutationFactories::native());
         // Only the acquired production source reads Windows battery state,
-        // firmware versions and the GPU temperature.
+        // firmware versions and the GPU and CPU temperatures.
         #[cfg(feature = "service-live-readings-v1")]
         let source = Self {
             live: Rc::new(live_readings::Host::new(Rc::new(live_readings::Windows))),
@@ -1343,9 +1348,17 @@ impl ReadSource {
             gpu: Rc::new(gpu_temperature::Host::new(
                 gpu_temperature::windows_sampler(),
             )),
+            cpu: Rc::new(cpu_temperature::Host::installed()),
             ..source
         };
         Ok(source)
+    }
+    #[cfg(all(test, feature = "service-live-readings-v1"))]
+    fn with_cpu_for_tests(self, cpu: cpu_temperature::Host) -> Self {
+        Self {
+            cpu: Rc::new(cpu),
+            ..self
+        }
     }
     #[cfg(all(test, feature = "service-live-readings-v1"))]
     fn with_firmware_capture_for_tests(self, capture: Arc<dyn firmware_versions::Capture>) -> Self {
@@ -1421,6 +1434,8 @@ impl ReadSource {
             firmware: Rc::new(firmware_versions::Host::none()),
             #[cfg(feature = "service-live-readings-v1")]
             gpu: Rc::new(gpu_temperature::Host::none()),
+            #[cfg(feature = "service-live-readings-v1")]
+            cpu: Rc::new(cpu_temperature::Host::none()),
             metadata: Rc::default(),
         }
     }
@@ -1633,6 +1648,13 @@ impl ReadSource {
             let gpu = (live & crate::service_status::live_sensors::GPU_TEMPERATURE != 0)
                 .then(|| source.gpu.request(deadline))
                 .flatten();
+            // Managed reads CPU temperature after its device read, too. The
+            // helper sends no HID traffic, so its sample also runs beside
+            // the job, on the CPU reader's own task.
+            #[cfg(feature = "service-live-readings-v1")]
+            let cpu = (live & crate::service_status::live_sensors::CPU_TEMPERATURE != 0)
+                .then(|| source.cpu.request(deadline))
+                .flatten();
             // The 0D/88 pair rides this serialized job only for an
             // ObserveState that asked for fan speeds, after the thermal read,
             // and not while an unconfirmed pair's back-off lasts.
@@ -1732,14 +1754,25 @@ impl ReadSource {
             let Some(reading) = reading else {
                 return Ok(None);
             };
-            // The sample is waited for at most `gpu_temperature::AFTER_READING`
-            // and never past `RESERVE` before the deadline, ahead of the
-            // admission and deadline checks below.
+            // The samples are waited for together, each at most
+            // `gpu_temperature::AFTER_READING` and never past `RESERVE`
+            // before the deadline, ahead of the admission and deadline
+            // checks below.
             #[cfg(feature = "service-live-readings-v1")]
-            let gpu = match gpu {
-                Some(pending) => pending.temperature().await,
-                None => None,
-            };
+            let (cpu, gpu) = tokio::join!(
+                async {
+                    match cpu {
+                        Some(pending) => pending.temperature().await,
+                        None => None,
+                    }
+                },
+                async {
+                    match gpu {
+                        Some(pending) => pending.temperature().await,
+                        None => None,
+                    }
+                },
+            );
             let admission = source.lease.authorize();
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;
@@ -1796,7 +1829,7 @@ impl ReadSource {
                 // publication carries it.
                 source.firmware.mcu_read(reading.mcu_version);
                 observed = observed
-                    .with_live_readings(live, battery_power, fans, gpu)
+                    .with_live_readings(live, battery_power, fans, cpu, gpu)
                     .with_battery_health(source.live.battery_health());
             }
             source.retain(&observed, started);
@@ -1820,13 +1853,15 @@ impl ReadSource {
     }
     pub(super) async fn stop(&self) -> io::Result<()> {
         self.lease.revoke();
-        // A firmware capture still running ends after the read it is in, and
-        // the GPU worker makes no call after the one it is in and then ends
-        // its NVML session; neither is waited for.
+        // A firmware capture still running ends after the read it is in, the
+        // GPU worker makes no call after the one it is in and then ends its
+        // NVML session, and the CPU reader drops its sample, which closes its
+        // helper's job; none is waited for.
         #[cfg(feature = "service-live-readings-v1")]
         {
             self.firmware.stop();
             self.gpu.stop();
+            self.cpu.stop();
         }
         #[cfg(feature = "service-thermal-mutation-v1")]
         let settlement = self.drain_mutation(false).await;

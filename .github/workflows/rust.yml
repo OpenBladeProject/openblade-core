@@ -307,6 +307,21 @@ jobs:
           dotnet test ../tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj --filter 'FullyQualifiedName~RustBatteryParity|FullyQualifiedName~RustPerformanceParity|FullyQualifiedName~RustFanParity'
           dotnet test ../tests/OpenBlade.Protocol.Tests/OpenBlade.Protocol.Tests.csproj --filter FullyQualifiedName~RustFanParity
 
+      # The default library tests skip the Windows CPU worker transport, which
+      # compiles only in a build that launches a helper. Run its unit tests,
+      # the Service-side admission included, in the live-readings build that
+      # launches the installed CPU temperature helper.
+      - name: Test the Windows CPU worker transport
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $manifest = '../tools/openblade-windows-host/Cargo.toml'
+          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-live-readings-v1 -- cpu_worker
+          # The inert fixture smoke is the only test of the real process exit
+          # signal and pipe ownership. It launches only the test fixture.
+          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --features cpu-worker-fixture --test cpu_worker_windows -- --include-ignored
+
       # The default test run builds neither candidate. Run the shared-fixture
       # IPC decoder tests in the Service build that admits every request and
       # in an Agent build that reads Service status events and Display
@@ -554,6 +569,7 @@ jobs:
               ($liveReadings + 'live_readings::windows::tests'),
               ($liveReadings + 'firmware_versions'),
               ($liveReadings + 'gpu_temperature'),
+              ($liveReadings + 'cpu_temperature'),
               ($liveReadings + 'fan_rpm'),
               ($liveReadings + 'mcu_version'),
               ($liveReadings + 'readiness::tests::observation'),

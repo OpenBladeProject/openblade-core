@@ -176,6 +176,9 @@ public sealed partial class ServiceControlRuntimeTests
                 (int?)expected["batteryPowerFlowMilliwatts"],
                 status.LiveReadings?.BatteryPowerFlowMilliwatts);
             Assert.Equal(
+                (int?)expected["cpuTemperatureCelsius"],
+                status.LiveReadings?.CpuTemperatureCelsius);
+            Assert.Equal(
                 (int?)expected["gpuTemperatureCelsius"],
                 status.LiveReadings?.GpuTemperatureCelsius);
             Assert.Equal(

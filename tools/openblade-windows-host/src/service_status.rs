@@ -47,12 +47,12 @@ pub(crate) fn production_path() -> String {
 // LiveReadingSensors is a four-bit mask. The managed legacy default is All.
 const ALL_LIVE_READINGS: u8 = 15;
 
-/// The LiveReadingSensors bits this Service reads. CPU temperature (4) is
-/// never read here.
+/// The LiveReadingSensors bits this Service reads.
 #[cfg(all(windows, feature = "service-live-readings-v1"))]
 pub(crate) mod live_sensors {
     pub(crate) const BATTERY_POWER: u8 = 1;
     pub(crate) const FAN_SPEEDS: u8 = 2;
+    pub(crate) const CPU_TEMPERATURE: u8 = 4;
     pub(crate) const GPU_TEMPERATURE: u8 = 8;
 }
 
@@ -1676,23 +1676,24 @@ impl Snapshot {
     /// when it asked for none, otherwise each asked sensor. Battery power is
     /// this observation's read. `fans` is this job's confirmed pair or the
     /// pair `live_readings::Host` still retains from an earlier job under the
-    /// same admission. `gpu_temperature` is this observation's GPU sample;
-    /// CPU temperature is never read here.
+    /// same admission. `cpu_temperature` and `gpu_temperature` are this
+    /// observation's CPU and GPU samples.
     #[cfg(all(windows, feature = "service-live-readings-v1"))]
     pub(crate) fn with_live_readings(
         mut self,
         mask: u8,
         battery_power_flow: Option<i32>,
         fans: Option<[u16; 2]>,
+        cpu_temperature: Option<i32>,
         gpu_temperature: Option<i32>,
     ) -> Self {
-        use live_sensors::{BATTERY_POWER, FAN_SPEEDS, GPU_TEMPERATURE};
+        use live_sensors::{BATTERY_POWER, CPU_TEMPERATURE, FAN_SPEEDS, GPU_TEMPERATURE};
         let fans = fans.filter(|_| mask & FAN_SPEEDS != 0);
         self.live_readings = (mask != 0).then(|| LiveReadings {
             battery_power_flow_milliwatts: battery_power_flow.filter(|_| mask & BATTERY_POWER != 0),
             fan1_rpm: fans.map(|[first, _]| i32::from(first)),
             fan2_rpm: fans.map(|[_, second]| i32::from(second)),
-            cpu_temperature_celsius: None,
+            cpu_temperature_celsius: cpu_temperature.filter(|_| mask & CPU_TEMPERATURE != 0),
             gpu_temperature_celsius: gpu_temperature.filter(|_| mask & GPU_TEMPERATURE != 0),
         });
         self

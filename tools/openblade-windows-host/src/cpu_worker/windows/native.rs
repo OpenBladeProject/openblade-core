@@ -2,26 +2,33 @@
 #![allow(unsafe_code)]
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString, c_void},
     fs::{self, File},
     io,
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::OpenOptionsExt,
         io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle},
     },
-    path::Path,
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
+    sync::Mutex,
 };
 
-use tokio::{io::join, net::windows::named_pipe::NamedPipeServer};
+use tokio::{io::join, net::windows::named_pipe::NamedPipeServer, sync::oneshot};
 use windows_sys::{
     Win32::{
         Foundation::{
             ERROR_INSUFFICIENT_BUFFER, GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT,
-            INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            INVALID_HANDLE_VALUE, LocalFree, SetHandleInformation, WAIT_FAILED, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
         },
-        Security::SECURITY_ATTRIBUTES,
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
+            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+        },
         Storage::FileSystem::{
             CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ,
             OPEN_EXISTING, PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND, SECURITY_IDENTIFICATION,
@@ -38,21 +45,25 @@ use windows_sys::{
             Threading::{
                 CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
                 DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcessId,
-                InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+                INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-                PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-                UpdateProcThreadAttribute, WaitForSingleObject,
+                PROCESS_INFORMATION, RegisterWaitForSingleObject, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, UnregisterWaitEx, UpdateProcThreadAttribute, WT_EXECUTEONLYONCE,
+                WaitForSingleObject,
             },
         },
     },
     core::GUID,
 };
 
-use super::{FIXTURE_NAME, Fault, Pipes, ProcessOwner, Stage};
+use super::{Fault, Image, Pipes, ProcessOwner, Stage};
 
 const PIPE_BUFFER: u32 = 4096;
 
 pub(super) struct Process {
+    // Declared first: the wait is unregistered before the handle it waits on
+    // is closed.
+    wait: Option<ExitWait>,
     job: Option<OwnedHandle>,
     process: OwnedHandle,
 }
@@ -60,6 +71,12 @@ pub(super) struct Process {
 impl ProcessOwner for Process {
     fn close_job(&mut self) {
         drop(self.job.take());
+    }
+
+    fn exit_signal(&mut self) -> Result<oneshot::Receiver<()>, Fault> {
+        let (wait, signal) = ExitWait::register(self.process.as_raw_handle())?;
+        self.wait = Some(wait);
+        Ok(signal)
     }
 
     fn exited(&self) -> Result<bool, Fault> {
@@ -73,6 +90,68 @@ impl ProcessOwner for Process {
                 io::ErrorKind::InvalidData.into(),
             )),
         }
+    }
+}
+
+type SignalSlot = Mutex<Option<oneshot::Sender<()>>>;
+
+/// A one-shot thread-pool wait on a handle: the callback sends once when the
+/// handle signals, and no thread or timer wakes before that.
+pub(super) struct ExitWait {
+    handle: HANDLE,
+    /// Owned by this wait; the callback borrows it until unregistration.
+    slot: *mut SignalSlot,
+}
+
+// SAFETY: the wait handle and the slot are owned by this value alone; the
+// slot is a Mutex, so the pool callback may use it from its own thread.
+unsafe impl Send for ExitWait {}
+
+impl ExitWait {
+    /// Waits on `object`, which the caller keeps open until this is dropped.
+    pub(super) fn register(object: HANDLE) -> Result<(Self, oneshot::Receiver<()>), Fault> {
+        let (sender, signal) = oneshot::channel();
+        let slot = Box::into_raw(Box::new(Mutex::new(Some(sender))));
+        let mut handle = null_mut();
+        // SAFETY: `object` is a live waitable handle the caller keeps open
+        // until this wait is dropped, and `slot` stays valid until then.
+        let registered = unsafe {
+            RegisterWaitForSingleObject(
+                &mut handle,
+                object,
+                Some(signaled),
+                slot.cast_const().cast(),
+                INFINITE,
+                WT_EXECUTEONLYONCE,
+            )
+        };
+        if registered == 0 {
+            let fault = last(Stage::ObserveExit);
+            // SAFETY: registration failed, so no callback holds the slot.
+            drop(unsafe { Box::from_raw(slot) });
+            return Err(fault);
+        }
+        Ok((Self { handle, slot }, signal))
+    }
+}
+
+impl Drop for ExitWait {
+    fn drop(&mut self) {
+        // SAFETY: a registered wait handle. INVALID_HANDLE_VALUE waits for a
+        // running callback, so none can use the slot after a success.
+        if unsafe { UnregisterWaitEx(self.handle, INVALID_HANDLE_VALUE) } != 0 {
+            // SAFETY: the slot came from Box::into_raw and is unreferenced.
+            drop(unsafe { Box::from_raw(self.slot) });
+        }
+        // Otherwise a callback might still run: the slot is leaked, not freed.
+    }
+}
+
+unsafe extern "system" fn signaled(slot: *mut c_void, _timed_out: bool) {
+    // SAFETY: the slot outlives the registration (`ExitWait::drop`).
+    let slot = unsafe { &*slot.cast::<SignalSlot>() };
+    if let Some(sender) = slot.lock().ok().and_then(|mut sender| sender.take()) {
+        let _ = sender.send(());
     }
 }
 
@@ -93,15 +172,16 @@ impl ParentPipes {
     }
 }
 
-pub(super) fn launch(directory: &Path) -> Result<(Process, ParentPipes), Fault> {
+pub(super) fn launch(spec: &Image) -> Result<(Process, ParentPipes), Fault> {
     let image_error = |err| Fault::new(Stage::Image, err);
-    let directory = fs::canonicalize(directory).map_err(image_error)?;
-    let image_path = directory.join(FIXTURE_NAME);
+    let directory = spec.directory.resolve().map_err(image_error)?;
+    let directory = fs::canonicalize(&directory).map_err(image_error)?;
+    let image_path = directory.join(spec.name);
     let image = fs::canonicalize(&image_path).map_err(image_error)?;
     if image != image_path {
         return Err(image_error(io::ErrorKind::InvalidInput.into()));
     }
-    // Pin the fixture file against ordinary write/delete sharing during launch.
+    // Pin the image file against ordinary write/delete sharing during launch.
     let pinned_image = File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ)
@@ -110,16 +190,25 @@ pub(super) fn launch(directory: &Path) -> Result<(Process, ParentPipes), Fault> 
     if !pinned_image.metadata().map_err(image_error)?.is_file() {
         return Err(image_error(io::ErrorKind::InvalidInput.into()));
     }
-    let application = wide(image.as_os_str())?;
-    let cwd = wide(directory.as_os_str())?;
+    let application = wide(plain(&image).as_os_str())?;
+    let cwd = wide(plain(&directory).as_os_str())?;
     // CreateProcessW is given an explicit application path, so this string only
-    // supplies a fixed argv[0]. There are no other arguments.
-    let mut command = wide(OsStr::new(FIXTURE_NAME))?;
+    // supplies a fixed argv[0] and the image's fixed arguments.
+    let mut command = wide(OsStr::new(&spec.command_line()))?;
     let empty_environment = [0_u16; 2];
+    // A null block inherits this process's environment.
+    let (environment, unicode) = if spec.inherit_environment {
+        (null(), 0)
+    } else {
+        (
+            empty_environment.as_ptr().cast(),
+            CREATE_UNICODE_ENVIRONMENT,
+        )
+    };
 
     let job = kill_job()?;
-    let (stdin, child_in) = pipe(PIPE_ACCESS_OUTBOUND, GENERIC_READ)?;
-    let (stdout, child_out) = pipe(PIPE_ACCESS_INBOUND, GENERIC_WRITE)?;
+    let (stdin, child_in) = pipe(spec.pipes, PIPE_ACCESS_OUTBOUND, GENERIC_READ)?;
+    let (stdout, child_out) = pipe(spec.pipes, PIPE_ACCESS_INBOUND, GENERIC_WRITE)?;
     let stderr = File::options()
         .write(true)
         .open("NUL")
@@ -160,8 +249,8 @@ pub(super) fn launch(directory: &Path) -> Result<(Process, ParentPipes), Fault> 
                 null(),
                 null(),
                 1,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                empty_environment.as_ptr().cast(),
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | unicode,
+                environment,
                 cwd.as_ptr(),
                 &info.StartupInfo,
                 &mut created,
@@ -175,6 +264,7 @@ pub(super) fn launch(directory: &Path) -> Result<(Process, ParentPipes), Fault> 
     drop(unsafe { OwnedHandle::from_raw_handle(created.hThread) });
     Ok((
         Process {
+            wait: None,
             job: Some(job),
             process,
         },
@@ -205,7 +295,48 @@ fn kill_job() -> Result<OwnedHandle, Fault> {
     Ok(job)
 }
 
-fn pipe(server_access: u32, client_access: u32) -> Result<(OwnedHandle, OwnedHandle), Fault> {
+/// The private pipes' protected DACL: full access for LocalSystem and the
+/// creating token's owner, and none for anyone else. The default named-pipe
+/// DACL also gives Everyone and Anonymous read access, which would let
+/// another local user open the single instance first.
+const PIPE_SECURITY: &str = "D:P(A;;GA;;;SY)(A;;GA;;;OW)";
+
+/// A self-relative security descriptor from `PIPE_SECURITY`.
+struct PipeSecurity(PSECURITY_DESCRIPTOR);
+
+impl PipeSecurity {
+    fn new() -> Result<Self, Fault> {
+        let sddl: Vec<u16> = PIPE_SECURITY.encode_utf16().chain([0]).collect();
+        let mut descriptor = null_mut();
+        // SAFETY: a terminated SDDL string and writable descriptor storage;
+        // the size output is optional.
+        check(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    null_mut(),
+                )
+            },
+            Stage::Pipe,
+        )?;
+        Ok(Self(descriptor))
+    }
+}
+
+impl Drop for PipeSecurity {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor was allocated by LocalAlloc in the conversion.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
+pub(super) fn pipe(
+    prefix: &str,
+    server_access: u32,
+    client_access: u32,
+) -> Result<(OwnedHandle, OwnedHandle), Fault> {
     let mut nonce = GUID::default();
     // SAFETY: writable GUID storage.
     let result = unsafe { CoCreateGuid(&mut nonce) };
@@ -216,14 +347,21 @@ fn pipe(server_access: u32, client_access: u32) -> Result<(OwnedHandle, OwnedHan
         ));
     }
     let name = format!(
-        r"\\.\pipe\OpenBlade-CpuFixture-{:08x}{:04x}{:04x}{:016x}",
+        r"\\.\pipe\{prefix}-{:08x}{:04x}{:04x}{:016x}",
         nonce.data1,
         nonce.data2,
         nonce.data3,
         u64::from_be_bytes(nonce.data4),
     );
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    // SAFETY: the name is terminated, with default security and one local instance.
+    let descriptor = PipeSecurity::new()?;
+    let server_security = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
+    };
+    // SAFETY: the name is terminated, the descriptor outlives the call, and
+    // the first-instance flag refuses a name another process created first.
     let server = owned(
         unsafe {
             CreateNamedPipeW(
@@ -234,7 +372,7 @@ fn pipe(server_access: u32, client_access: u32) -> Result<(OwnedHandle, OwnedHan
                 PIPE_BUFFER,
                 PIPE_BUFFER,
                 0,
-                null(),
+                &server_security,
             )
         },
         Stage::Pipe,
@@ -326,6 +464,21 @@ impl Drop for Attributes {
     fn drop(&mut self) {
         // SAFETY: constructed only after a successful initialization.
         unsafe { DeleteProcThreadAttributeList(self.raw()) };
+    }
+}
+
+/// A canonical drive path without the verbatim `\\?\` prefix
+/// `fs::canonicalize` adds, as managed passes the helper's path. Any other
+/// form, such as a verbatim UNC path, is kept.
+pub(super) fn plain(path: &Path) -> PathBuf {
+    let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+    match units.as_slice() {
+        [0x5C, 0x5C, 0x3F, 0x5C, drive, 0x3A, 0x5C, ..]
+            if u8::try_from(*drive).is_ok_and(|drive| drive.is_ascii_alphabetic()) =>
+        {
+            PathBuf::from(OsString::from_wide(&units[4..]))
+        }
+        _ => path.to_owned(),
     }
 }
 
