@@ -45,6 +45,7 @@ Razer Blade. Оно позволяет настраивать производи
 | Razer Blade 17 (2022) | `RZ09-0423` |
 | Razer Blade 14 (2021) | `RZ09-0370` |
 | Razer Blade 15 Advanced (середина 2021 года) | `RZ09-0409` |
+| Razer Blade 15 Base (начало 2021 года) | `RZ09-0369` |
 | Razer Blade 15 Base (начало 2020 года) | `RZ09-0328` |
 | Razer Blade 15 Advanced (начало 2020 года) | `RZ09-0330` |
 | Razer Blade 15 Base (конец 2020 года) | `RZ09-0351` |

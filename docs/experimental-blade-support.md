@@ -4,7 +4,7 @@
 
 English | [简体中文](zh-CN/experimental-blade-support.md) | [Русский](ru-RU/experimental-blade-support.md)
 
-These twenty laptop families are officially supported using reviewed exact-model
+These twenty-one laptop families are officially supported using reviewed exact-model
 Synapse and upstream sources. OpenBlade recognizes them automatically in both
 stable and pre-release builds. Physical validation is tracked separately for each
 model and feature; source-reviewed support does not claim complete hardware
@@ -22,7 +22,7 @@ installed; PawnIO supplies CPU temperatures only.
 | Models | Lighting controls |
 | --- | --- |
 | RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0370, RZ09-0409, RZ09-0508 | Keyboard brightness; logo Off, Static and Breathing |
-| RZ09-0300, RZ09-0351 | Keyboard brightness |
+| RZ09-0300, RZ09-0351, RZ09-0369 | Keyboard brightness |
 | RZ09-0301 | Brightness; keyboard Off, Static, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls |
 | RZ09-0421 | Brightness; keyboard Off, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter |
 | RZ09-0423, RZ09-0427 | Brightness; keyboard Off, Static, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls |
@@ -43,7 +43,7 @@ map and remain unavailable. Host-drawn effects on RZ09-0509 and RZ09-0510 are
 not established. The added controls
 use exact-model source evidence; physical validation remains pending. Existing
 lighting backends retain their own admission. See the
-[lighting review](source-reviewed-lighting.md) for all 22 profiles, MCU-first
+[lighting review](source-reviewed-lighting.md) for all 23 profiles, MCU-first
 and upstream evidence, frame/input mapping and remaining gaps.
 
 ## Available controls
@@ -152,6 +152,19 @@ reviewed HID preset; it does not apply Synapse's additional native GPU overclock
 Physical validation remains pending. See the
 [2019/2020 source review](source-reviewed-blades-2019-2020.md) for evidence and
 reviewed candidates that still lack an exact Windows identity.
+
+### Blade 15 Base Early 2021
+
+| Laptop | Model | Available controls |
+| --- | --- | --- |
+| Blade 15 Base (Early 2021) | `RZ09-0369` | Balanced, Gaming and Creator on full-power AC; Automatic, fixed fans and curves at 4200–5400 RPM; keyboard brightness |
+
+It follows the Blade 15 Base (2019) rules above: Balanced with Automatic fans on
+battery, and the same adapter and fan checks before AC performance changes.
+Synapse has no Silent or Custom mode for this model. Charge limits, Maximum
+Fans, logo lighting, HyperBoost and driver/THX integrations are unavailable.
+Physical validation is pending. See the
+[RZ09-0369 source review](source-reviewed-blades-issue-1023.md).
 
 ### Blade 15 Advanced Mid 2021 and Blade Pro 17 2019
 
@@ -280,7 +293,7 @@ Synapse for these settings.
 | --- | --- | --- |
 | CPU power limit | `RZ09-0508`, `RZ09-0530` | 45–95 W in Custom |
 | CPU power limits (PL1, PL2, time window) | `RZ09-0483`, `RZ09-0484`, `RZ09-0510`, `RZ09-0509`, `RZ09-0529` | PL1 1–190 W, PL2 1–200 W with an on/off switch, 0.125 W steps; time window 1–128 s; default PL2 160 W, PL1 120 W, 56 s |
-| Gaming-mode GPU overclock | `RZ09-0300`, `RZ09-0351`, `RZ09-0328` | Gaming adds the laptop's stored GPU and memory overclock |
+| Gaming-mode GPU overclock | `RZ09-0300`, `RZ09-0351`, `RZ09-0369`, `RZ09-0328` | Gaming adds the laptop's stored GPU and memory overclock |
 | Local dimming | `RZ09-0530`, `RZ09-0528`, `RZ09-0581` | Follows the Windows HDR setting |
 
 The ranges listed for the Intel models come from the RZ09-0510, RZ09-0509 and

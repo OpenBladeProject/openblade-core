@@ -60,9 +60,10 @@
       "models": [
         { "model": "RZ09-0300", "usbIdentity": "1532:0246", "synapseProduct": 582 },
         { "model": "RZ09-0351", "usbIdentity": "1532:0268", "synapseProduct": 616 },
-        { "model": "RZ09-0328", "usbIdentity": "1532:0255", "synapseProduct": 597 }
+        { "model": "RZ09-0328", "usbIdentity": "1532:0255", "synapseProduct": 597 },
+        { "model": "RZ09-0369", "usbIdentity": "1532:026F", "synapseProduct": 623 }
       ],
-      "observed": "rzDevice25LedMatrixBladeWattage setOverClockingMode (582 @928): Gaming mode reads getThermalFanInformation 0D/83 [12,13,131] and passes GPU data[1..2] and VRAM data[3..4] to native SetGPUValue. Balanced, Creator and Battery Saver send SetGPUValue(0,0). The parser is at 582 rzDevice25 @57272, 597 @62544 and 616 @60211; product 597 6737 calls setOverClockingMode at @1186807 and @1559626.",
+      "observed": "rzDevice25LedMatrixBladeWattage setOverClockingMode (582 @928): Gaming mode reads getThermalFanInformation 0D/83 [12,13,131] and passes GPU data[1..2] and VRAM data[3..4] to native SetGPUValue. Balanced, Creator and Battery Saver send SetGPUValue(0,0). The parser is at 582 rzDevice25 @57272, 597 @62544, 616 @60211 and 623 @57272; the 623 Wattage module has the same call at @928; product 597 6737 calls setOverClockingMode at @1186807 and @1559626.",
       "unpinned": "The 597 (rzDevice25LedMatrixBladeWattage.5473a2df...) and 616 (rzDevice25LedMatrixBladeWattage.f57ee707...) Wattage modules were not downloaded or hashed; those two models rest on their pinned main, 6737 and rzDevice25 files.",
       "writePath": "SetGPUValue is a native vendor call with no reviewed contract, so OpenBlade adds no write path. Gaming mode in OpenBlade does not apply this overclock.",
       "sources": [
@@ -71,7 +72,9 @@
         { "url": "https://apps.razer.com/synapse/products/616/mw/main.f9ef043eaf3feceba719.js", "bytes": 151705, "sha256": "ABC074EB488E0848E4751D8417D6B3EF3BA02FAC06C9C98ED32B5E1E1350B2C7" },
         { "url": "https://apps.razer.com/synapse/products/616/mw/rzDevice25.9c9299b0f9660c882e16.js", "bytes": 275172, "sha256": "330835150F88BC505B181EAC4828506750CD7365F9F4CB242437CF3CFC133A24" },
         { "url": "https://apps.razer.com/synapse/products/597/mw/6737.6da70458ec9e64b00f37.js", "bytes": 1957293, "sha256": "C6E6E76DFB61F960913E22B864A31273280547E21E1462DE3138F096D2DB56EA" },
-        { "url": "https://apps.razer.com/synapse/products/597/mw/rzDevice25.ae57bbfa911460c03510.js", "bytes": 272265, "sha256": "2F41299C36E60E65D0BFCCE1E666FF67F0FC07F21F4523BED0A4E8CA5AC6043D" }
+        { "url": "https://apps.razer.com/synapse/products/597/mw/rzDevice25.ae57bbfa911460c03510.js", "bytes": 272265, "sha256": "2F41299C36E60E65D0BFCCE1E666FF67F0FC07F21F4523BED0A4E8CA5AC6043D" },
+        { "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js", "bytes": 2913, "sha256": "D2FF51D5923BE5453A22A1ED91B13FDDA709AAA22D0AF6EE8E5BC26108C70E6B" },
+        { "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js", "bytes": 279018, "sha256": "502FFA07ABFB482DCF1BB749CA42CE16BA78F4A7393B55701E11AF68F0D761B5" }
       ]
     },
     {

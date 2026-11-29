@@ -100,8 +100,9 @@ compatibility.
 | Blade 15 Base (2019), RZ09-0300 | `Blade 15 Mid 2019-Base` | `1532:0246` | 582 | Full-power AC Balanced/Gaming/Creator, Automatic fans; battery Balanced |
 | Blade 15 Advanced (Early 2020), RZ09-0330 | `Blade 15 Advanced Model (Early 2020) - RZ09-033` | `1532:0253` | 595 | Full-power AC Balanced/Custom, CPU/GPU 0–2, Automatic fans; battery Balanced |
 | Blade 15 Base (Late 2020), RZ09-0351 | `Blade 15 Base Model (Late 2020)` | `1532:0268` | 616 | Full-power AC Balanced/Gaming/Creator, Automatic fans; battery Balanced |
+| Blade 15 Base (Early 2021), RZ09-0369 | `Blade 15 Base Model (Early 2021) - RZ09-0369` | `1532:026F` | 623 | Full-power AC Balanced/Gaming/Creator, Automatic fans; battery Balanced ([review](source-reviewed-blades-issue-1023.md)) |
 
-All three use query/write profile 1. Balanced is raw 0 on both AC and battery;
+All four use query/write profile 1. Balanced is raw 0 on both AC and battery;
 there is no raw-6 DC Balanced authority. The Base models use Gaming raw 1 and
 Creator raw 2, without Custom or Silent. The Advanced model uses Custom raw 4,
 CPU and GPU levels 0–2. CPU Boost raw 3 is observed in its source menu but remains

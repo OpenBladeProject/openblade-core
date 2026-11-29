@@ -60,6 +60,11 @@ internal sealed partial class ExperimentalBladePort
                 Add(PerformancePreset.Gaming, 3600, 5200);
                 Add(PerformancePreset.Creator, 3600, 5200);
                 break;
+            case 0x026F:
+                Add(PerformancePreset.Balanced, 4200, 5400);
+                Add(PerformancePreset.Gaming, 4200, 5400);
+                Add(PerformancePreset.Creator, 4200, 5400);
+                break;
             case 0x0270:
                 Add(PerformancePreset.Balanced, 3300, 5400);
                 break;

@@ -25,15 +25,16 @@ internal sealed partial class ExperimentalBladePort
     internal static bool SupportsObservedIntelCpuPowerLimit(ExperimentalBladeModel model) =>
         model.ProductId is 0x029F or 0x02A0 or 0x02B7 or 0x02B8 or 0x02C7;
 
-    // Products 582 (RZ09-0300), 616 (RZ09-0351) and 597 (RZ09-0328) use the
-    // rzDevice25LedMatrixBladeWattage setOverClockingMode: Gaming mode reads the
-    // 0D/83 GPU and VRAM fields and passes them to native SetGPUValue; other modes
-    // send 0,0. The same 0D/83 bytes also carry fan-table fields. Only the 582
-    // Wattage module is pinned; the 597 (5473a2df...) and 616 (f57ee707...)
-    // Wattage modules were not downloaded, so those two rest on their pinned
-    // main, 6737 and rzDevice25 files.
+    // Products 582 (RZ09-0300), 616 (RZ09-0351), 623 (RZ09-0369) and 597
+    // (RZ09-0328) use the rzDevice25LedMatrixBladeWattage setOverClockingMode:
+    // Gaming mode reads the 0D/83 GPU and VRAM fields and passes them to native
+    // SetGPUValue; other modes send 0,0. The same 0D/83 bytes also carry
+    // fan-table fields. The 582 and 623 Wattage modules are pinned, and 623's
+    // matches 582's apart from build identifiers. The 597 (5473a2df...) and 616
+    // (f57ee707...) Wattage modules were not downloaded, so those two rest on
+    // their pinned main, 6737 and rzDevice25 files.
     internal static bool SupportsObservedFirmwareGamingGpuOverclock(ExperimentalBladeModel model) =>
-        model.ProductId is 0x0246 or 0x0268 or 0x0255;
+        model.ProductId is 0x0246 or 0x0268 or 0x026F or 0x0255;
 
     // UI ranges from 695 main.65ed4ee5.js (byte 6904126), 696 main.cb24c0fc.js
     // (byte 7174591) and 711 chunk 892.12b29c32.js (byte 113285): PL2 1-200 W
@@ -105,7 +106,7 @@ internal sealed partial class ExperimentalBladePort
         }
         if (SupportsObservedFirmwareGamingGpuOverclock(model))
         {
-            features.Add(new("FirmwareGamingGpuOverclock", model.ProductId == 0x0246
+            features.Add(new("FirmwareGamingGpuOverclock", model.ProductId is 0x0246 or 0x026F
                     ? "SynapseSourceObservedOnlyNativeVendorWrite"
                     : "SynapseSourceObservedOnlyNativeVendorWriteWattageModuleUnpinned",
                 model.ProductId switch
@@ -114,6 +115,9 @@ internal sealed partial class ExperimentalBladePort
                         SynapseProducts + "582/mw/rzDevice25.56d11fe9830f93920735.js;SHA256=A5F75408C2D859ACF0F3418B950989271E98DFEE5056DD17DCA6BA5557FDD4C6", ObservedFeaturesReview],
                     0x0268 => [SynapseProducts + "616/mw/main.f9ef043eaf3feceba719.js;SHA256=ABC074EB488E0848E4751D8417D6B3EF3BA02FAC06C9C98ED32B5E1E1350B2C7",
                         SynapseProducts + "616/mw/rzDevice25.9c9299b0f9660c882e16.js;SHA256=330835150F88BC505B181EAC4828506750CD7365F9F4CB242437CF3CFC133A24", ObservedFeaturesReview],
+                    0x026F => [SynapseProducts + "623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js;SHA256=D2FF51D5923BE5453A22A1ED91B13FDDA709AAA22D0AF6EE8E5BC26108C70E6B",
+                        SynapseProducts + "623/mw/rzDevice25.760fb43cfc54781c4bcb.js;SHA256=502FFA07ABFB482DCF1BB749CA42CE16BA78F4A7393B55701E11AF68F0D761B5",
+                        ObservedFeaturesReview],
                     _ => [SynapseProducts + "597/mw/6737.6da70458ec9e64b00f37.js;SHA256=C6E6E76DFB61F960913E22B864A31273280547E21E1462DE3138F096D2DB56EA",
                         SynapseProducts + "597/mw/rzDevice25.ae57bbfa911460c03510.js;SHA256=2F41299C36E60E65D0BFCCE1E666FF67F0FC07F21F4523BED0A4E8CA5AC6043D", ObservedFeaturesReview],
                 }));
