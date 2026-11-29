@@ -154,6 +154,14 @@
       "reason": "These test projects link the public API surface helper directly."
     },
     {
+      "patterns": ["tests/OpenBlade.Testing/CurrentUserDefaultOwner.cs", "tests/OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs"],
+      "testProjects": [
+        "tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj",
+        "tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj"
+      ],
+      "reason": "These test projects link the private-fixture default-owner setup directly."
+    },
+    {
       "patterns": ["scripts/Test-FirmwareUpdate.ps1"],
       "testProjects": ["tests/OpenBlade.FirmwareSmoke.Tests/OpenBlade.FirmwareSmoke.Tests.csproj"],
       "reason": "FirmwareSmoke tests inspect the firmware-update script."
