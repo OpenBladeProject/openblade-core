@@ -1185,7 +1185,7 @@ impl Runtime {
                 Request::SetFullChargeOverride { enabled: true }
             )
         {
-            // Register prospectively; the worker may commit after caller disconnect.
+            // Register prospectively; the worker may commit after the request is dropped.
             *self.temporary_pending.borrow_mut() = Some(permit.clone());
         }
         let awaiting = BatteryAwaitGuard(permit.clone());

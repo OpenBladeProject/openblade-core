@@ -76,6 +76,48 @@ async fn a_changed_report_applies_the_saved_application_intent_and_stores_nothin
     rig.stop().await;
 }
 
+/// A client that disconnects while its report's reconciliation has a setter
+/// in flight does not drop the report (`readiness::serve_mutation`): the step
+/// settles and the debt is cleared, so a renewal of the same report applies
+/// nothing more. Dropped there, the debt would stay owed and the step's row
+/// unsettled.
+#[tokio::test]
+async fn a_disconnected_report_clears_the_debt_it_reconciles() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    let release = Arc::new(AtomicBool::new(false));
+    let holding = {
+        let mut state = rig.port.state.lock().unwrap();
+        state.held_write = Some((state.writes + 1, release.clone()));
+        state.holding.clone()
+    };
+    let payload = serde_json::to_vec(&json!({"operation":"reportApplicationContext","version":91,"requestId":"bbbbbbbb-bbbb-cccc-dddd-000000000001","instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":1,"executablePath":r"C:\Games\Game.exe"})).unwrap();
+    let served = super::disconnect::serve_disconnected(
+        &rig,
+        payload,
+        async move { holding.notified().await },
+        move || release.store(true, Ordering::Release),
+    )
+    .await;
+    assert!(
+        !matches!(served, Err(ExchangeError::Runtime(_))),
+        "{served:?}"
+    );
+    rig.port.state.lock().unwrap().held_write = None;
+    // The Game rule's Performance, applied from saved intent.
+    let status = rig.get().await;
+    assert_eq!(status["status"]["confirmedState"]["performance"], 2);
+    let after = writes(&rig);
+    let renewed = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!(
+        renewed["result"],
+        json!({"status":0,"message":"The active application profile lease was renewed."})
+    );
+    assert_eq!(writes(&rig), after);
+    rig.stop().await;
+}
+
 #[tokio::test]
 async fn the_first_admitted_report_reconciles_once_and_unknown_power_does_not_consume_it() {
     let files = MemoryFiles::default();

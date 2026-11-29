@@ -3168,8 +3168,9 @@ A failed write, including one refused because the file changed under the
 running Service, closes the store, which the status then reports
 quarantined. Once a rearm is attempted, the status
 is republished from the ledger at once, before any step runs, as managed
-publishes `AwaitingObservation` right after its rearm, so a request a client
-disconnect drops later still leaves the rearmed status published. After a
+publishes `AwaitingObservation` right after its rearm, so a request that Stop
+aborts, or whose step is dropped past `RECONCILE_MARGIN`, still leaves the
+rearmed status published; a client disconnect drops nothing. After a
 rearm the next evaluation of the same drift reserves a fresh claim.
 The drift reapply is one reconciliation scoped to the drifted
 subsystems native tracks, performance and fans, ordered as managed's
@@ -3206,10 +3207,11 @@ ledger each leaves and whether it wrote, recorded by
 dispatcher over the convergence rig, and pins a rearm followed by the same
 drift converging again with a fresh claim, a rearm that cannot persist and
 its immediate quarantined publication, the pending and in-flight blocks
-writing nothing, a rearm still published when a client disconnect drops the
-request at its first step, a Stored reply after a rearm, unknown Windows
-power, a performance-only reapply running no fan step, and the manual-fan
-bridge on battery. `thermal_reapply.rs` checks the three reply summaries.
+writing nothing, a rearm published before the first step of a reapply whose
+client disconnected, which then converges the drift, a Stored reply after a
+rearm, unknown Windows power, a performance-only reapply running no fan
+step, and the manual-fan bridge on battery. `thermal_reapply.rs` checks the
+three reply summaries.
 
 ## Fan Stop without its guardian (`service-fan-stop-v1`)
 

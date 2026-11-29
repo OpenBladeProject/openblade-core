@@ -1566,31 +1566,37 @@ entry would be lost when managed takes over. Admitting the feature needs that
 family in managed first. The feature is source-reviewed and has not been run
 on a laptop; its attended RZ09-0581 validation is a separate step.
 
-Follow-up, shared with every writer: a client that disconnects drops every
-other mutation request, where managed finishes it. The requests are the
+#### Disconnected requests
+
+A client that disconnects cancels no mutation request, as managed runs every
+handler on the listener's token (`NamedPipeControlServer.cs` 401) and watches
+a disconnect only for a subscription (541). Once a mutation request is read,
+the Service reads nothing more from its connection: the request runs to its
+own completion or deadline, and only its reply is lost. That covers the
 thermal, fan and battery requests; `SetHyperBoost` and
 `RecoverHyperBoostRestore`; the four Fan Stop requests;
 `SetDisplayBrightnessHidUsage`; `ReportApplicationContext`, `UpdateProfiles`
-and `ReapplyChangedSettings`, which bound themselves past their deadline but
-not past a disconnect; the two thermal-policy requests; the performance
-shortcut requests; and keyboard lighting. What a drop costs, most severe
-first:
+and `ReapplyChangedSettings`; the two thermal-policy requests; the
+performance shortcut requests; keyboard lighting; and the one-shot controls.
+A recipe still waiting on its setter settles its journal row, so the store is
+not fenced. A report or profile save clears the debt it reconciles, and a
+reapply converges the drift it rearmed. A lighting request settles its claim
+without latching the lighting doubt, starts its renderer and, with the
+profile store, remembers the lighting it applied.
 
-- Thermal, fan, battery and HyperBoost recipes record each journal stage on
-  the job thread, which the reader keeps until it retires, so a job that
-  finishes loses no completion record. A drop cancels a job still waiting on
-  its setter, though, which can leave its row unsettled and fence that store
-  where managed's request would have finished.
-- A dropped profile report or update leaves its debt owed for the next
-  report. A dropped keyboard lighting request loses the work it does after
-  its job, saving the profile lighting intent and starting an animated
-  renderer, and its dropped claim latches the lighting doubt, which the next
-  lighting request resolves read-only. A dropped thermal reapply has already
-  published its rearm.
-- A dropped display-brightness press, thermal-policy request or performance
-  shortcut request costs the least.
+Each request keeps the bound a connected one has: its mutation budget, or
+for the three requests that reconcile saved intent their own pace and
+margin. Stop still aborts every connection task with its request in it, so
+the drain's budget is unchanged, nothing a request does outlives the
+Service, and an aborted request leaves its journal or record as it does when
+its client is still connected. A runtime failure a request returns, from its
+snapshot or its runtime, stops the Service whether or not its client is still
+connected.
 
-Whether to let those requests finish too is open.
+Two requests still end at a disconnect, where managed's run on: an
+observation, after any laptop-control reconciliation it ran, and the
+diagnostic export. Neither stores intent. A disconnected mutation request
+keeps its connection slot until it ends.
 
 #### Lifecycle operations
 

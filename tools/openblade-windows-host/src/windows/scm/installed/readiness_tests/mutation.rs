@@ -1,6 +1,8 @@
 //! Prelisted fake-I/O installed dispatcher tests. Every root, SID, authority,
 //! metadata sample and native port is injected before a default resolver exists.
 use super::*;
+#[path = "disconnect.rs"]
+mod disconnect;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "driver_mode_owner.rs"]
 mod driver_mode_owner;
@@ -4875,24 +4877,33 @@ async fn correction_disconnected_first_intent_fatal_precedes_later_owner_loss() 
         .await
         .unwrap();
         gate.reached().await;
-        // Exercise serve_mutation's real biased disconnect branch while the
-        // accepted mutation future is still waiting for actual retirement.
+        // The client leaves while the accepted mutation still waits for
+        // actual retirement; the request runs on (`serve_mutation`).
         drop(client);
+        tokio::task::yield_now().await;
+        assert_eq!(rig.files.first_intent_attempts.load(Ordering::Acquire), 1);
+        let prepared = rig.files.read("thermal-mutation.journal").unwrap();
+        assert_eq!(prepared, *rig.files.first_intent_prior.lock().unwrap());
+        // A was retained by the worker before the disconnected caller
+        // disappeared. B must never replace A at an earlier reader-admission
+        // checkpoint.
+        rig.custody.integrity_lost.store(true, Ordering::Release);
+        gate.open();
+        prepared
     };
-    let (server, ()) = tokio::time::timeout(RetirementGate::LIVENESS, async {
+    let (server, prepared) = tokio::time::timeout(RetirementGate::LIVENESS, async {
         tokio::join!(server, disconnect)
     })
     .await
     .unwrap();
-    assert!(matches!(server, Err(ExchangeError::Client(_))));
+    // The request itself returns A, as it would to a client that stayed.
+    assert!(
+        matches!(&server, Err(ExchangeError::Runtime(error))
+        if crate::installed::readiness::thermal_mutation::is_fatal_admission(error)
+            && error.to_string() == "injected FirstIntent staging protection failure"),
+        "{server:?}"
+    );
     rig.source.lock().await.verify_origin().unwrap();
-    assert_eq!(rig.files.first_intent_attempts.load(Ordering::Acquire), 1);
-    let prepared = rig.files.read("thermal-mutation.journal").unwrap();
-    assert_eq!(prepared, *rig.files.first_intent_prior.lock().unwrap());
-    // A was retained by the worker before the disconnected caller disappeared.
-    // B must never replace A at an earlier reader-admission checkpoint.
-    rig.custody.integrity_lost.store(true, Ordering::Release);
-    gate.open();
     for (operation, sid) in [
         ("getStatus", SID),
         ("observeState", SID),
