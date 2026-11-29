@@ -4,6 +4,10 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwner.cs" Link="CurrentUserDefaultOwner.cs" />
+    <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs" Link="CurrentUserDefaultOwnerTests.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v2.json" Link="managed-mailbox-handoff-v2.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Fixtures/Parity/native-handback-record-v1.json" Link="native-handback-record-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v1.json" Link="managed-mailbox-handoff-v1.json" CopyToOutputDirectory="PreserveNewest" />

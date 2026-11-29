@@ -65,6 +65,8 @@
     <Compile Include="..\OpenBlade.Testing\ManagedAutomationPolicyBaseline.cs" Link="ManagedAutomationPolicyBaseline.cs" />
     <Compile Include="..\OpenBlade.Testing\ManagedProfilePolicyBaseline.cs" Link="ManagedProfilePolicyBaseline.cs" />
     <Compile Include="..\OpenBlade.Testing\ParityFixture.cs" Link="ParityFixture.cs" />
+    <Compile Include="..\OpenBlade.Testing\CurrentUserDefaultOwner.cs" Link="CurrentUserDefaultOwner.cs" />
+    <Compile Include="..\OpenBlade.Testing\CurrentUserDefaultOwnerTests.cs" Link="CurrentUserDefaultOwnerTests.cs" />
     <None Include="..\Fixtures\Parity\v1\profile-policy.json"
           Link="Parity\profile-policy.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
