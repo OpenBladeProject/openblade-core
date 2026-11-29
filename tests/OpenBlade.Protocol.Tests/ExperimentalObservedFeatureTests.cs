@@ -7,7 +7,7 @@ public sealed class ExperimentalObservedFeatureTests
 {
     private static readonly int[] AmdPowerLimitModels = [0x02B6, 0x02C5];
     private static readonly int[] IntelPowerLimitModels = [0x029F, 0x02A0, 0x02B7, 0x02B8, 0x02C7];
-    private static readonly int[] FirmwareGamingGpuModels = [0x0246, 0x0268, 0x0255];
+    private static readonly int[] FirmwareGamingGpuModels = [0x0246, 0x0268, 0x026F, 0x0255];
 
     [Fact]
     public void AmdCpuPowerLimit_IsObservedOnlyAt45To95WattsOnTheReviewedModels()
@@ -89,6 +89,7 @@ public sealed class ExperimentalObservedFeatureTests
     [Theory]
     [InlineData(0x0246, "SynapseSourceObservedOnlyNativeVendorWrite")]
     [InlineData(0x0268, "SynapseSourceObservedOnlyNativeVendorWriteWattageModuleUnpinned")]
+    [InlineData(0x026F, "SynapseSourceObservedOnlyNativeVendorWrite")]
     [InlineData(0x0255, "SynapseSourceObservedOnlyNativeVendorWriteWattageModuleUnpinned")]
     public void FirmwareGamingGpuOverclock_MarksTheUnpinnedWattageModules(int productId, string basis)
     {
@@ -96,7 +97,7 @@ public sealed class ExperimentalObservedFeatureTests
         ExperimentalFeatureEvidence evidence = Assert.Single(
             ExperimentalBladeModels.FeatureEvidenceFor(model), item => item.Feature == "FirmwareGamingGpuOverclock");
         Assert.Equal(basis, evidence.Basis);
-        Assert.Equal(productId == 0x0246, evidence.Sources.Any(source => source.Contains("Wattage", StringComparison.Ordinal)));
+        Assert.Equal(productId is 0x0246 or 0x026F, evidence.Sources.Any(source => source.Contains("Wattage", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -135,6 +136,7 @@ public sealed class ExperimentalObservedFeatureTests
     [InlineData(0x02C7, "IntelCpuPowerLimits")]
     [InlineData(0x0246, "FirmwareGamingGpuOverclock")]
     [InlineData(0x0268, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x026F, "FirmwareGamingGpuOverclock")]
     [InlineData(0x0255, "FirmwareGamingGpuOverclock")]
     [InlineData(0x02B7, "LocalDimmingClearOnMiniLedPanels")]
     [InlineData(0x02B8, "LocalDimmingClearOnMiniLedPanels")]

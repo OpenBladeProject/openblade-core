@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- Support Blade 15 Base (Early 2021, RZ09-0369) with temperatures, fan speeds, Balanced, Gaming and Creator modes, Automatic, fixed fans and fan curves from 4200 to 5400 RPM, and keyboard brightness. Synapse has no Silent mode for this laptop. Physical validation is pending. ([#PRNUM](https://github.com/OpenBladeProject/openblade-core/pull/PRNUM))
+
 ### Fixed
 
 - Media keys, the function row and SnapTap no longer stop working until a restart after OpenBlade is force-closed, for example from Task Manager, on laptops that use the Razer driver for these keys. OpenBlade clears the key hooks it left behind and resumes on its next start, and it also recovers on its own when the key helper freezes under heavy load, for example right after a Windows update restart. A force-close before this update still needs one restart. ([#1019](https://github.com/OpenBladeProject/openblade-core/pull/1019))

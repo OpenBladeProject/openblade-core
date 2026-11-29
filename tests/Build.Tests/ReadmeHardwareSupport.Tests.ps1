@@ -63,6 +63,7 @@ Assert-ModelNumber -Model 'RZ09-0301' -Expected '`RZ09-0301`'
 Assert-ModelNumber -Model 'RZ09-0300' -Expected '`RZ09-0300`'
 Assert-ModelNumber -Model 'RZ09-0330' -Expected '`RZ09-0330`'
 Assert-ModelNumber -Model 'RZ09-0351' -Expected '`RZ09-0351`'
+Assert-ModelNumber -Model 'RZ09-0369' -Expected '`RZ09-0369`'
 Assert-ModelNumber -Model 'RZ09-0328' -Expected '`RZ09-0328`'
 Assert-ModelNumber -Model 'RZ09-0370' -Expected '`RZ09-0370`'
 Assert-ModelNumber -Model 'RZ09-0427' -Expected '`RZ09-0427`'
@@ -74,8 +75,8 @@ Assert-ModelNumber -Model 'RZ09-0287' -Expected '`RZ09-0287`'
 Assert-ModelNumber -Model 'RZ09-0314' -Expected '`RZ09-0314`'
 
 $supportedRows = @($readme | Where-Object { $_ -match '^\| .*`RZ09-\d{4}`.*\|$' })
-if ($supportedRows.Count -ne 22) {
-    throw 'README must list all twenty-two reviewed supported models.'
+if ($supportedRows.Count -ne 23) {
+    throw 'README must list all twenty-three reviewed supported models.'
 }
 $supportText = $readme -join "`n"
 # Keep the introduction brief; detailed evidence and validation status belong
@@ -117,6 +118,7 @@ Assert-UsbIdentity -Model 'RZ09-0301' -Expected '1532:0245'
 Assert-UsbIdentity -Model 'RZ09-0300' -Expected '1532:0246'
 Assert-UsbIdentity -Model 'RZ09-0330' -Expected '1532:0253'
 Assert-UsbIdentity -Model 'RZ09-0351' -Expected '1532:0268'
+Assert-UsbIdentity -Model 'RZ09-0369' -Expected '1532:026F'
 Assert-UsbIdentity -Model 'RZ09-0328' -Expected '1532:0255'
 Assert-UsbIdentity -Model 'RZ09-0370' -Expected '1532:0270'
 Assert-UsbIdentity -Model 'RZ09-0427' -Expected '1532:028C'

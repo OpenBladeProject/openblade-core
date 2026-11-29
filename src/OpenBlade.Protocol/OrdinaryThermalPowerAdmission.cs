@@ -11,7 +11,7 @@ internal static class OrdinaryThermalPowerAdmission
     internal const string EvidenceSource = "evidence/source-reviewed-blades/2026-11-14-unclassified-external-thermal.json";
 
     internal static bool SupportsProduct(ushort productId) => productId is
-        0x0234 or 0x024C or 0x0245 or 0x0253 or 0x0246 or 0x0268 or 0x0270
+        0x0234 or 0x024C or 0x0245 or 0x0253 or 0x0246 or 0x0268 or 0x026F or 0x0270
         or 0x0276 or 0x028A or 0x028B or 0x028C or 0x0255 or 0x02C5
         or 0x02B6 or 0x02B7 or 0x02B8 or 0x02C7 or 0x029D or 0x029F
         or 0x02A0 or 0x02C6 or 0x02E0;
