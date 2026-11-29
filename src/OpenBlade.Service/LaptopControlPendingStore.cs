@@ -6,7 +6,17 @@ using OpenBlade.Contracts;
 namespace OpenBlade.Service;
 
 internal sealed record LaptopControlPendingEntry(
-    ApplyOneShotLaptopControl Requested, bool ReconciliationRequired);
+    ApplyOneShotLaptopControl Requested, bool ReconciliationRequired)
+{
+    // A write-only control has no getter, so no readback can ever resolve its
+    // uncertainty. Its entry is advisory: a newer request for the same control
+    // supersedes it, and it must not pause other control writes. Entries saved
+    // as blocking by earlier releases are read the same way.
+    internal bool BlocksWrites => ReconciliationRequired && !IsWriteOnly(Requested.Control);
+
+    internal static bool IsWriteOnly(OneShotLaptopControl control) =>
+        control == OneShotLaptopControl.MicrophoneMuteIndicator;
+}
 
 internal sealed record LaptopControlPendingDocument(
     int Version, string Machine, string Identity, LaptopControlPendingEntry[] Entries);
@@ -15,7 +25,7 @@ internal sealed record LaptopControlPendingLoad(
     LaptopControlPendingDocument? Document, string? Sha256, string? Failure)
 {
     internal bool RequiresReconciliation => Failure is not null
-        || Document?.Entries.Any(entry => entry.ReconciliationRequired) == true;
+        || Document?.Entries.Any(entry => entry.BlocksWrites) == true;
 }
 
 // Machine-owned service storage, never the active user's profile directory. A
