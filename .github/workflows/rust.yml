@@ -425,6 +425,13 @@ jobs:
           # Beside every writer its pending record pauses: fan, battery, the
           # keyboard Driver-mode owner, and lighting with its brightness steps.
           $oneShotWriters = @('openblade-windows-service-candidate', 'service-battery-policy-v1,service-fan-mutation-v2,service-keyboard-driver-mode-v1,service-lighting-v1,service-profiles-v1,service-one-shot-laptop-controls-v1')
+          # Beside the profile triggers, whose report and lifecycle work the
+          # pause parks and re-arms; beside owned HyperBoost and the keyboard,
+          # whose entry pauses and whose Stop handoff does not; and beside
+          # display-brightness input, whose press pauses.
+          $oneShotTriggers = @('openblade-windows-service-candidate', 'service-profile-triggers-v1,service-one-shot-laptop-controls-v1')
+          $oneShotHyperBoost = @('openblade-windows-service-candidate', 'service-hyperboost-v1,service-keyboard-driver-mode-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1')
+          $oneShotBrightness = @('openblade-windows-service-candidate', 'service-brightness-hid-usage-v1,service-one-shot-laptop-controls-v1')
           # Display-brightness input on RZ09-0581 over a scripted lane, alone and
           # beside the profile store, whose identity chain carries its marker.
           # The lanes without it pin managed's unsupported reply.
@@ -651,6 +658,9 @@ jobs:
               ($oneShotLighting + 'lighting'),
               ($oneShotWriters + 'one_shot'),
               ($oneShotWriters + 'compiled_identity'),
+              ($oneShotTriggers + 'one_shot'),
+              ($oneShotHyperBoost + 'one_shot'),
+              ($oneShotBrightness + 'one_shot'),
               # Without the feature, the record and its stage are refused.
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'laptop_pending'),
               ($brightness + 'brightness'),
@@ -770,6 +780,9 @@ jobs:
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-battery-policy-v1,service-fan-mutation-v2,service-keyboard-driver-mode-v1,service-lighting-v1,service-profiles-v1,service-one-shot-laptop-controls-v1'),
+              @('openblade-windows-service-candidate', 'service-profile-triggers-v1,service-one-shot-laptop-controls-v1'),
+              @('openblade-windows-service-candidate', 'service-hyperboost-v1,service-keyboard-driver-mode-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1'),
+              @('openblade-windows-service-candidate', 'service-brightness-hid-usage-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-brightness-hid-usage-v1'),
               @('openblade-windows-service-candidate', 'service-brightness-hid-usage-v1,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-brightness-hid-usage-v1,service-keyboard-driver-mode-v1'),
