@@ -150,6 +150,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // Refuse the feature and its capability marker by name (docs/windows-native-lighting.md).
         if (features.Contains("service-lighting-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-lighting-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Keyboard lighting is not admitted for packaging."); }
+        // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04 setters, which no admitted
+        // composition sends, and their attended RZ09-0581 validation is outstanding. Admitting them is a separate
+        // packaging decision. Refuse the feature and its capability marker by name.
+        if (features.Contains("service-one-shot-laptop-controls-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-one-shot-laptop-controls-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("One-shot laptop controls are not admitted for packaging."); }
         // Display-brightness input submits RzCommon input IOCTLs that have no readback and no capture
         // evidence. Admitting it is a separate packaging decision. Refuse the feature and its capability
         // marker by name (docs/windows-rust-development-service.md).
