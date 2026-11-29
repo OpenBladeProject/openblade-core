@@ -349,6 +349,61 @@ async fn a_tick_during_an_off_that_restores_keeps_the_keepalive() {
     rig.stop().await;
 }
 
+/// A client that disconnects while its Static request's brightness setter is
+/// in flight does not drop the request (`readiness::serve_mutation`): the job
+/// draws its frame, and the work after it runs, as it does for a client that
+/// stays. The renderer is started and keeps its keepalive, the request's
+/// claim settles without latching the doubt, so the next request retains the
+/// renderer rather than resolving read-only, and with the profile store the
+/// applied lighting is remembered. Dropped there, the request would have
+/// left no renderer and a latched doubt.
+#[tokio::test]
+async fn a_disconnected_request_starts_its_renderer() {
+    let files = MemoryFiles::default();
+    #[cfg(feature = "service-profiles-v1")]
+    files.profiles(1);
+    let rig = Rig::new(files);
+    lit(&rig, [0x40, 1, 0]);
+    let remembered = |rig: &Rig| {
+        rig.files
+            .read("battery-preferences.json")
+            .unwrap()
+            .is_some_and(|_| {
+                rig.files.document("battery-preferences.json")["preferences"]["lastKnownLighting"]
+                    ["parameters"]["kind"]
+                    == "static"
+            })
+    };
+    assert!(!remembered(&rig));
+    let release = Arc::new(AtomicBool::new(false));
+    let holding = {
+        let mut state = rig.port.state.lock().unwrap();
+        state.lighting_held = Some((1, release.clone()));
+        state.holding.clone()
+    };
+    let served = super::disconnect::serve_disconnected(
+        &rig,
+        request(1, Some(STATIC), 1),
+        async move { holding.notified().await },
+        move || release.store(true, Ordering::Release),
+    )
+    .await;
+    assert!(
+        !matches!(served, Err(ExchangeError::Runtime(_))),
+        "{served:?}"
+    );
+    rig.port.state.lock().unwrap().lighting_held = None;
+    assert_eq!(saved(&rig), STATIC);
+    assert_eq!(frames(&rig), 1);
+    assert_eq!(remembered(&rig), cfg!(feature = "service-profiles-v1"));
+    let first = due(&rig);
+    keepalive(&rig, first).await;
+    assert_eq!(frames(&rig), 2, "the renderer keeps its keepalive");
+    assert_eq!(set(&rig, 2, Some(STATIC), 1).await, (1, RENDERED.into()));
+    assert_eq!(frames(&rig), 2, "retained, not drawn anew");
+    rig.stop().await;
+}
+
 /// A request dropped after it drew a new frame latches the doubt and ends
 /// the renderer it replaced, so the old renderer's keepalive cannot draw
 /// over the newer frame, even when the resolution clears the latch before

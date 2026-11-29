@@ -262,11 +262,13 @@ async fn published(rig: &Rig) -> Value {
 }
 
 /// A rearm is published before any step runs, as managed publishes right
-/// after its rearm: a client that disconnects while the first step's
-/// adapter read is held drops the request there, and subscribers already
-/// see the suppression retired. Nothing was written.
+/// after its rearm, and a client that disconnects while the first step's
+/// adapter read is held does not drop the request
+/// (`readiness::serve_mutation`): subscribers already see the suppression
+/// retired, and once the read returns the reapply converges the drift
+/// itself, as it does for a client that stays.
 #[tokio::test]
-async fn a_rearm_is_published_before_a_disconnect_drops_the_request() {
+async fn a_rearm_is_published_before_a_disconnected_reapply_converges() {
     let (rig, _journal) = converging().await;
     tombstoned(&rig).await;
     drift(&rig, 2).await;
@@ -275,8 +277,8 @@ async fn a_rearm_is_published_before_a_disconnect_drops_the_request() {
     let (mut client, server) = duplex(65536);
     let source = rig.source.clone();
     let publications = source.lock().await.publications();
-    // The read's job thread waits under the fixture's lock until the
-    // request was dropped, so no later step can run first.
+    // The read's job thread waits under the fixture's lock until the client
+    // left and the member was read, so no later step can run first.
     let (reached, release) = (
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
@@ -300,7 +302,7 @@ async fn a_rearm_is_published_before_a_disconnect_drops_the_request() {
         Rc::new(Subscriptions::new(2)),
     );
     let payload = serde_json::to_vec(&reapply_request(1)).unwrap();
-    let exchange = async move {
+    let exchange = async {
         crate::service_frame::write_payload(&mut client, &payload)
             .await
             .unwrap();
@@ -310,17 +312,23 @@ async fn a_rearm_is_published_before_a_disconnect_drops_the_request() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         drop(client);
+        let member = published(&rig).await;
+        release.store(true, Ordering::Release);
+        member
     };
-    let (served, ()) = tokio::join!(served, exchange);
-    assert!(!matches!(served, Err(ExchangeError::Runtime(_))));
-    let member = published(&rig).await;
-    release.store(true, Ordering::Release);
+    let (served, member) = tokio::join!(served, exchange);
+    assert!(
+        !matches!(served, Err(ExchangeError::Runtime(_))),
+        "{served:?}"
+    );
     assert_ne!(member["state"], SUPPRESSED, "{member}");
     assert_eq!(member["explicitReapplyRequired"], false, "{member}");
     rig.port.state.lock().unwrap().on_power = None;
-    assert_eq!(writes(&rig), written);
+    assert!(writes(&rig) > written, "the drift was reapplied");
+    assert_eq!(performance(&rig.get().await), 2);
     let state = ledger(&rig);
     assert_eq!(state["tombstones"], json!([]), "{state}");
+    assert_eq!(state["budgets"], json!([]), "{state}");
     abandon(rig).await;
 }
 

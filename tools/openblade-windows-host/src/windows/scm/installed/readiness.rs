@@ -1257,23 +1257,23 @@ fn reconciles(request: &StatusRequest) -> bool {
         )
 }
 
-/// A request that runs to its own completion or deadline after its client
-/// disconnects, as managed runs every handler on the listener's token
-/// (NamedPipeControlServer.cs 401; it watches a disconnect only for a
-/// subscription, 541). A one-shot request saves its completion after the
-/// setter in the request itself (`Runtime::apply_one_shot`): dropped there,
-/// the write-only microphone indicator would stay pending, with no getter
-/// to read it back, and pause every writer. Every other mutation is still
-/// dropped at a disconnect: thermal, fan and battery recipes journal each
-/// stage on the job thread, which the Reader keeps until it retires
-/// (`ReadSource::drain_mutation`), so a job that finishes loses no
-/// completion record. What a drop still costs them, and lighting, is a
-/// recorded follow-up (docs/windows-rust-development-service.md).
-#[cfg(feature = "service-thermal-mutation-v1")]
-fn completes(request: &StatusRequest) -> bool {
-    matches!(request, StatusRequest::ApplyOneShotLaptopControl { .. })
-}
-
+/// Serves one mutation request, which runs to its own completion or deadline
+/// whatever its client does, as managed runs every handler on the listener's
+/// token (NamedPipeControlServer.cs 401; it watches a disconnect only for a
+/// subscription, 541). Nothing reads the connection while the request runs,
+/// so a client that disconnects loses only the reply: no job is cancelled
+/// while it waits on its setter, which would leave its journal row unsettled
+/// and fence the store, no report or profile save drops the reconciliation
+/// it owes, and no request loses the work it does after its job, such as a
+/// one-shot request saving its completion (`Runtime::apply_one_shot`) or a
+/// lighting request saving its intent and starting its renderer
+/// (`Runtime::set_lighting`).
+///
+/// The request stays bounded as a connected one is: by `mutation_budget`,
+/// or for `reconciles` by its own runtime, and by Stop, which aborts the
+/// connection task with the request in it (`serve_connections`), so nothing
+/// it does outlives the Service. A fatal admission failure it returns stops
+/// the Service whether or not its client is still there.
 #[cfg(feature = "service-thermal-mutation-v1")]
 async fn serve_mutation(
     stream: &mut dyn Stream,
@@ -1308,26 +1308,12 @@ async fn serve_mutation(
     };
     // A request that may reconcile after committing is never canceled at its
     // deadline: its runtime bounds itself (`reconciles`).
-    let bounded = async {
-        if reconciles(request) {
-            Ok(future.await)
-        } else {
-            timeout_at(deadline, future).await
-        }
-    };
-    let mut probe = [0];
-    let (outcome, status) = if completes(request) {
-        bounded
-            .await
-            .map_err(|e| Client(e.into()))?
-            .map_err(Runtime)?
+    let bounded = if reconciles(request) {
+        Ok(future.await)
     } else {
-        tokio::select! {
-            biased;
-            disconnected=stream.read(&mut probe)=>{disconnected.map_err(Client)?;return Err(Client(io::ErrorKind::BrokenPipe.into()));}
-            result=bounded=>result.map_err(|e|Client(e.into()))?.map_err(Runtime)?,
-        }
+        timeout_at(deadline, future).await
     };
+    let (outcome, status) = bounded.map_err(|e| Client(e.into()))?.map_err(Runtime)?;
     // The deadline bounds the wait above and each runtime's own admission.
     // A mutation that has returned is answered even when it finished late:
     // it may have stored or submitted, and the caller must learn the outcome

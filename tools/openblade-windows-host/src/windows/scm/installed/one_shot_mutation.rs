@@ -25,24 +25,23 @@
 //! | readback differs | Failed, `MISMATCH`; a tombstone is kept |
 //! | readback matches, or the write-only indicator acknowledged | Applied, managed `CreateOneShotLaptopControlResult` |
 //!
-//! A client that disconnects does not cancel its request, as managed runs
-//! every handler on the listener's token (NamedPipeControlServer.cs 401):
-//! the request saves its completion itself, which the write-only microphone
-//! indicator, with no getter, needs (`readiness::completes`). A job whose
-//! worker is not confirmed stopped at its deadline may still save its claim
-//! and send its setter: the reply is Failed with the pending message, and
-//! every write pauses until the record is read again. A request dropped
-//! past its deadline while its job runs leaves its job (`State::orphan`) to
-//! be read once its worker retires, saving what its reply would have: a
-//! claim that never reached the setter restores the prior record, and an
-//! acknowledged indicator or a value the job read back saves the
-//! completion. A drop cancels the job, so a setter still in flight stays
-//! unconfirmed: a readable control is then read back, and the indicator
-//! stays pending, as managed's unconfirmed indicator does. A Stop aborts a
-//! running request with the Service and nothing reads its job, so its entry
-//! stays pending for the next start: the first origin tick reads a readable
-//! control back, and an indicator whose claim was saved restarts
-//! unconfirmed.
+//! A client that disconnects does not cancel its request, as it cancels no
+//! mutation request (`readiness::serve_mutation`): the request saves its
+//! completion itself, which the write-only microphone indicator, with no
+//! getter, needs. A job whose worker is not confirmed stopped at its
+//! deadline may still save its claim and send its setter: the reply is
+//! Failed with the pending message, and every write pauses until the
+//! record is read again. A request dropped past its deadline while its job
+//! runs leaves its job (`State::orphan`) to be read once its worker
+//! retires, saving what its reply would have: a claim that never reached
+//! the setter restores the prior record, and an acknowledged indicator or
+//! a value the job read back saves the completion. A drop cancels the job,
+//! so a setter still in flight stays unconfirmed: a readable control is
+//! then read back, and the indicator stays pending, as managed's
+//! unconfirmed indicator does. A Stop aborts a running request with the
+//! Service and nothing reads its job, so its entry stays pending for the
+//! next start: the first origin tick reads a readable control back, and an
+//! indicator whose claim was saved restarts unconfirmed.
 //!
 //! While the record requires reconciliation, every native counterpart of a
 //! managed `RequiresReconciliation` or `WritesBlocked` site refuses or
