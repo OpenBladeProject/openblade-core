@@ -1303,6 +1303,202 @@
       ]
     },
     {
+      "productId": 623,
+      "model": "RZ09-0369",
+      "usbPid": "026F",
+      "keyboardBrightnessQuery": true,
+      "keyboardBrightnessSetter": true,
+      "logoQuery": false,
+      "logoSetter": false,
+      "logoEffects": [],
+      "observedQuickEffects": [
+        "Audio_Meter_Effect",
+        "Breathing_Effect",
+        "Spectrum_Effect",
+        "Static_Effect",
+        "Tidal_Effect"
+      ],
+      "quickEffectsEstablishMatrixReadback": false,
+      "selectedClass": "rzDevice25LedMatrixBladeWattage",
+      "sources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+          "bytes": 2353639,
+          "sha256": "B4196CA740BD2443DC4AFC33C6F04BF9A9FCA98818BCE9720C4F1409FAB8C877"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+          "bytes": 163499,
+          "sha256": "494241CE0F86D80735DFE8121660892BD2B5848F2C0E3F778E9DBEA06FB166A2"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+          "bytes": 279018,
+          "sha256": "502FFA07ABFB482DCF1BB749CA42CE16BA78F4A7393B55701E11AF68F0D761B5"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js",
+          "bytes": 2913,
+          "sha256": "D2FF51D5923BE5453A22A1ED91B13FDDA709AAA22D0AF6EE8E5BC26108C70E6B"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+          "bytes": 6486719,
+          "sha256": "8BC9F16B99077E69D9AB8C383E1483055CFB10FAD1160C1BC66045CF80B3BE4D"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+          "bytes": 6451,
+          "sha256": "DF4E0C1E7459C60217B5709B71E232EFC8FFCE499EE3D8784648F20B46223B3A"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+          "bytes": 13089,
+          "sha256": "CC61BCF79039F7E63464131A13C6897233C1A74DAA0F3AF60CCFD57AE405D828"
+        }
+      ],
+      "selectedDependencyPins": [
+        {
+          "product": 623,
+          "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+          "bytes": 6451,
+          "sha256": "DF4E0C1E7459C60217B5709B71E232EFC8FFCE499EE3D8784648F20B46223B3A",
+          "mainAssetMapOffset": 158237,
+          "mainHashMapOffset": 160305
+        },
+        {
+          "product": 623,
+          "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+          "bytes": 13089,
+          "sha256": "CC61BCF79039F7E63464131A13C6897233C1A74DAA0F3AF60CCFD57AE405D828",
+          "mainAssetMapOffset": 158502,
+          "mainHashMapOffset": 160585
+        },
+        {
+          "product": 623,
+          "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js",
+          "bytes": 2913,
+          "sha256": "D2FF51D5923BE5453A22A1ED91B13FDDA709AAA22D0AF6EE8E5BC26108C70E6B",
+          "mainAssetMapOffset": 157885,
+          "mainHashMapOffset": 159941
+        }
+      ],
+      "excerpts": [
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+          "zeroBasedUtf16Start": 155177,
+          "zeroBasedUtf16EndExclusive": 155235,
+          "reason": "exact selected device subclass",
+          "text": "useFeature(\"rzDeviceType\",\"rzDevice25LedMatrixBladeWattage"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+          "zeroBasedUtf16Start": 154281,
+          "zeroBasedUtf16EndExclusive": 154406,
+          "reason": "exact brightness two-mode selector5",
+          "text": "untimeCache\",value:_.A}],A={brightness:{hasTwoMode:!0},performance:{hasPerformanceMode:!0,hasFanSpeed:!0},notification:{hasCu"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+          "zeroBasedUtf16Start": 147641,
+          "zeroBasedUtf16EndExclusive": 147643,
+          "reason": "LOGO_EFFECTS exact exported array",
+          "text": "[]"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+          "zeroBasedUtf16Start": 145133,
+          "zeroBasedUtf16EndExclusive": 145323,
+          "reason": "QUICK_EFFECTS exact exported array",
+          "text": "[{name:n.ncy,id:i.AoV.Audio_Meter_Effect},{name:n.xkP,id:i.AoV.Breathing_Effect},{name:n.k9y,id:i.AoV.Spectrum_Effect},{name:n.DU0,id:i.AoV.Static_Effect},{name:n.jag,id:i.AoV.Tidal_Effect}]"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+          "zeroBasedUtf16Start": 788,
+          "zeroBasedUtf16EndExclusive": 1348,
+          "reason": "LedMatrix inheritance import and base constructor",
+          "text": "atch(e){s(e)}}function c(e){try{o(r.throw(e))}catch(e){s(e)}}function o(e){var t;e.done?n(e.value):(t=e.value,t instanceof a?t:new a((function(e){e(t)}))).then(i,c)}o((r=r.apply(e,t||[])).next())}))};class u extends r.default{constructor(e,t,a=\"\",r=n.SLEEP_TIME_BETWEEN_OUT,s=n.SLEEP_TIME_BETWEEN_OUT_IN,f=n.SLEEP_TIME_BETWEEN_IN,u=n.MAX_RETRY_IN,m=n.MAX_RETRY_OUT){super(e,t,a,r,s,f,u,m),this.getBrightness=({profileId:e,regionId:t})=>h(this,void 0,void 0,(function*(){if((void 0===t||isNaN(t))&&(t=0),0===(t=parseInt(t)))try{const e=yield i.fn(this);void 0!="
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+          "zeroBasedUtf16Start": 1177,
+          "zeroBasedUtf16EndExclusive": 1827,
+          "reason": "LED brightness query override",
+          "text": "this.getBrightness=({profileId:e,regionId:t})=>h(this,void 0,void 0,(function*(){if((void 0===t||isNaN(t))&&(t=0),0===(t=parseInt(t)))try{const e=yield i.fn(this);void 0!==e.jsonData.idList&&e.jsonData.idList.length>0&&(t=e.jsonData.idList[0])}catch(e){t=1}return i.PU(this,e,t)})),this.setBrightness=({profileId:e,regionId:t,brightness:a})=>h(this,void 0,void 0,(function*(){return i.dD(this,e,t,a)})),this.generateChromaFrameData=({profileId:e,regionId:t,row:a,start:r,end:n,colorArray:s,frameId:i=255})=>{const c=4+s.length;let o=[i,a,r,n,...s];return o.length<l.aS[0]&&(o=o.concat(...new Uint8Array(l.aS[0]-o.length))),{dataArrayIn:new Uint8Array"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+          "zeroBasedUtf16Start": 1000,
+          "zeroBasedUtf16EndExclusive": 1600,
+          "reason": "Blade inheritance import and base constructor",
+          "text": ").then(l,r)}a((n=n.apply(e,t||[])).next())}))};const p={SCREEN_SETTING_UNKNOWN:0,SCREEN_SETTING_PC_SCREEN_ONLY:1,SCREEN_SETTING_DUPLICATE:2,SCREEN_SETTING_EXTEND:3,SCREEN_SETTING_SECOND_SCREEN_ONLY:4};Object.freeze(p);const{apiElectron:v}=window.top;class N extends o.default{constructor(e,t,i=\"\",o=n.SLEEP_TIME_BETWEEN_OUT,s=n.SLEEP_TIME_BETWEEN_OUT_IN,h=n.SLEEP_TIME_BETWEEN_IN,d=n.MAX_RETRY_IN,u=n.MAX_RETRY_OUT){super(e,t,i,o,s,h,d,u),this.callDLLApi=(e,t)=>m(this,void 0,void 0,(function*(){let i;return this.supportElectron20?(i=yield(0,c.yL)(e,t),console.log(`SendDLLActionMain channel:${e}, a"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+          "zeroBasedUtf16Start": 2113,
+          "zeroBasedUtf16EndExclusive": 2343,
+          "reason": "Blade LED brightness setter override",
+          "text": "this.setBrightness=({profileId:e,regionId:t,brightness:i})=>m(this,void 0,void 0,(function*(){return 0==(t=+t)&&(t=r.k9.Backlight_LED),l.dD(this,e,t,i)})),this.enumScreenRefreshRatesFilter=()=>m(this,void 0,void 0,(function*(){con"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+          "zeroBasedUtf16Start": 35953,
+          "zeroBasedUtf16EndExclusive": 37013,
+          "reason": "legacy LED command headers include03/80,03/82,03/83,03/00,03/02,03/03",
+          "text": "sx:()=>tt,t$:()=>i,v2:()=>r,vA:()=>H,vC:()=>P,vR:()=>d,vq:()=>D,vr:()=>c,w:()=>b,xV:()=>L,yc:()=>Q,ys:()=>W,z0:()=>E,zB:()=>I,zU:()=>V});const o=new Uint8Array([3,3,128]),i=new Uint8Array([3,3,0]),r=\"Get LED State\",a=\"Set LED State\",d=new Uint8Array([5,3,129]),s=new Uint8Array([5,3,1]),c=\"Get LED RGB\",u=\"Set LED RGB\",l=new Uint8Array([3,3,130]),m=new Uint8Array([3,3,2]),v=\"Get LED Effect\",h=\"Set LED Effect\",f=new Uint8Array([3,3,131]),S=new Uint8Array([3,3,3]),A=\"Get LED Brightness\",I=\"Set LED Brightness\",y=new Uint8Array([4,3,132]),U=new Uint8Array([4,3,4]),N=\"Get LED Blinking\",C=\"Set LED Blinking\",w=new Uint8Array([20,3,133]),g=new Uint8Array([20,3,5]),E=\"Get LED Pulsating\",D=\"Set LED Pulsating\",_=new Uint8Array([6,3,134]),R=new Uint8Array([6,3,6]),p=\"Get LED SW Controlled Parameter\",T=\"Set LED SW Controlled Parameter\",L=new Uint8Array([6,3,135]),P=new Uint8Array([6,3,7]),O=\"Get LED Transition Time\",V=\"Set LED Transition Time\",j=new Uint8Array([6,3,136]),$=new Uint8Array([6,3,8]),k=\"Get LED RGB Max Value\",M=\"Set LED RGB Max Value\",b=new Uint8"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+          "zeroBasedUtf16Start": 17167,
+          "zeroBasedUtf16EndExclusive": 20648,
+          "reason": "LED selector encoding and response brightness/state/effect decoding",
+          "text": ";const c=t=>{t.jsonData={ledClassId:t.data[0],ledId:t.data[1],ledIdEnum:a.np(r.k9,t.data[1]),ledOn:t.data[2]}},u=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Pe[1],commandId:i.Pe[2],commandDesc:i.v2});const r=new Uint8Array(i.Pe[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.Pe,i.v2,r);return c(a),a})),l=(t,n,e,r)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||isNaN(n)||isNaN(e)||isNaN(r))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.t$[1],commandId:i.t$[2],commandDesc:i.BR});const a=new Uint8Array(i.t$[0]);a[0]=n,a[1]=e,a[2]=r;const s=yield t.sendCommand(i.t$,i.BR,a);return c(s),s})),m=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={ledClassId:t.data[0],ledIdEnum:a.np(r.k9,t.data[1]),ledId:t.data[1],red:t.data[2],green:t.data[3],blue:t.data[4]})},v=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.vR[1],commandId:i.vR[2],commandDesc:i.vr});const r=new Uint8Array(i.vR[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.vR,i.vr,r);return m(a),a})),h=(t,n,e,r,a,c)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||void 0===a||void 0===c||isNaN(n)||isNaN(r)||isNaN(a)||isNaN(c))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.rd[1],commandId:i.rd[2],commandDesc:i.l_});const s=new Uint8Array(i.rd[0]);s[0]=n,s[1]=e,s[2]=r,s[3]=a,s[4]=c;const u=yield t.sendCommand(i.rd,i.l_,s);return m(u),u})),f=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={ledClassId:t.data[0],ledIdEnum:a.np(r.k9,t.data[1]),ledId:t.data[1],effectId:t.data[2]})},S=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.r_[1],commandId:i.r_[2],commandDesc:i.P6});const r=new Uint8Array(i.r_[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.r_,i.P6,r);return f(a),a})),A=(t,n,e,r)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||isNaN(n)||isNaN(e)||isNaN(r))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.$E[1],commandId:i.$E[2],commandDesc:i.hF});const a=new Uint8Array(i.$E[0]);a[0]=n,a[1]=e,a[2]=r;const s=yield t.sendCommand(i.$E,i.hF,a);return f(s),s})),I=t=>{t.jsonData={ledClassId:t.data[0],ledIdEnum:a.np(r.k9,t.data[1]),ledId:t.data[1],brightness:Math.floor(t.data[2]/255*100)}},y=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Je[1],commandId:i.Je[2],commandDesc:i.Rs});const r=new Uint8Array(i.Je[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.Je,i.Rs,r);return I(a),a})),U=(t,n,e,r)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||isNaN(n)||isNaN(e)||isNaN(r))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Xr[1],commandId:i.Xr[2],commandDesc:i.zB});const a=new Uint8Array(i.Xr[0]);a[0]=n,a[1]=e,r>=100&&(r=100),a[2]=Math.ceil(r/100*255);const s=yield t.sendCommand(i.Xr,i.zB,a);return I(s),s})),N=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={ledClassId:t.data[0],ledIdEnum:a.np(r.k9,t.data[1]),ledId:t.data[1],onPeriod:t.data[2],offPeriod:t.data[3]})},C=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0=="
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+          "zeroBasedUtf16Start": 111509,
+          "zeroBasedUtf16EndExclusive": 111739,
+          "reason": "native feature report length91",
+          "text": "`${this.name}-${this.device.productId}-${this.containerId}`,this.reportLength=91,this.ignoreSetDeviceModeTimeoutError=!1,this.reportId=null!==(l=null==u?void 0:u.reportId)&&void 0!==l?l:0,this.restoreFileSuffix=\"\",this.isElectron)"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+          "zeroBasedUtf16Start": 112248,
+          "zeroBasedUtf16EndExclusive": 112888,
+          "reason": "transaction range and90-byte protocol encoding",
+          "text": ".useSendCommandEx=!1}_calculateChecksum(t){let n=0;for(let e=2;e<88;e++)n=t[e]^n;return n}_getTransactionId(){return 31===this.transactionId&&(this.transactionId=0),this.transactionId++}_createDataSend(t,n,e){const o=new Uint8Array(90),i=this._getTransactionId();o[0]=0,o[1]=i,o[2]=0,o[3]=0,o[4]=0,o[5]=t[0],o[6]=t[1],o[7]=t[2],void 0!==e&&\"\"!==e&&-1!==e&&!isNaN(e)&&e>0&&(o[5]=e);for(let t=0;t<n.length&&t<o[5];t++)o[t+8]=n[t];const r=this._calculateChecksum(o);return o[88]=r,o}connectDevice(){var t;return ja(this,void 0,void 0,(function*(){const n=\"connectDevice\";if(void 0===this.device)return{result:!1,error:i.ERROR_VALUE_UNDEFINED};"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+          "zeroBasedUtf16Start": 2282285,
+          "zeroBasedUtf16EndExclusive": 2282915,
+          "reason": "vendor two-query logo read, profile default1",
+          "text": "nKeyStateFromDevice failed\",null!==(t=null==e?void 0:e.message)&&void 0!==t?t:e)}})),Pe=(e=1)=>x(void 0,void 0,void 0,(function*(){var t,i,n;const o=r.jf.rzDevice,a=U.h_p.LogoLED;try{const n=yield o.getLedState(e,a),r=null===(t=null==n?void 0:n.jsonData)||void 0===t?void 0:t.ledOn;if(\"number\"!=typeof r)return;if(0===r)return 0;const s=yield o.getLedEffect(e,a);return 2===(null===(i=null==s?void 0:s.jsonData)||void 0===i?void 0:i.effectId)?2:1}catch(e){console.warn(\"getLogoLightingFromDevice failed\",null!==(n=null==e?void 0:e.message)&&void 0!==n?n:e)}})),Le=(e=1)=>x(void 0,void 0,void 0,(function*(){var t,i,n;const o=r.jf."
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+          "zeroBasedUtf16Start": 1809031,
+          "zeroBasedUtf16EndExclusive": 1809681,
+          "reason": "vendor logo mutation effect before state, default profile0",
+          "text": "{const o=s.jf.rzDevice;c.value={params:{effectId:n}};try{let e=0;const t=r.h_p.LogoLED,i=n?1:0,a=E.A.getFeatureParam(\"persistentInHardware\",\"config\");!0===(null==a?void 0:a.logoLighting)&&(console.log(\"PersistentInHardware Logo Lighting enabled, use profileId 0x01\"),e=1),yield o.setLedEffect(e,t,2===n?2:0),yield o.setLedState(e,t,i),console.log(\"%c taskRunnerSetLogoEffect SUCCESS\",\"background: green; color: white\"),c.result=!0,c.error=null}catch(e){return console.log(\"%c taskRunnerSetLogoEffect FAILED\",\"background: red; color: white\"),c.result=!1,c.error=e,Promise.reject(c)}if(null==l?void 0:l.signal.aborted)throw c.error=new Error(\"canceled\""
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+          "zeroBasedUtf16Start": 1806381,
+          "zeroBasedUtf16EndExclusive": 1806661,
+          "reason": "vendor keyboard brightness selector1 and BacklightLED",
+          "text": "error\",g.error;let u,v;try{if(we.hasTwoMode){if(u=o.isEnabled,v=o.value,yield A.setBrightness({profileId:1,regionId:r.h_p.BacklightLED,brightness:u?v:0}),E.A.getFeatureParam(\"hasVCLed\",\"yes\")){const e=s.jf.rzDevice;yield e.setBrightness({profileId:1,regionId:38,brightness:u?v:0})"
+        },
+        {
+          "sourceUrl": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js",
+          "zeroBasedUtf16Start": 506,
+          "zeroBasedUtf16EndExclusive": 1006,
+          "reason": "Wattage inherits Blade; no brightness/logo override found",
+          "text": "kproject_anne_dana6||[]).push([[3589],{27388:(e,t,a)=>{a.r(t),a.d(t,{default:()=>c});var n=a(48817),o=a(77127),s=a(83379);const i=\"bladeNativeAction\";class l extends o.default{constructor(e,t,a=\"\",o=n.SLEEP_TIME_BETWEEN_OUT,s=n.SLEEP_TIME_BETWEEN_OUT_IN,i=n.SLEEP_TIME_BETWEEN_IN,l=n.MAX_RETRY_IN,c=n.MAX_RETRY_OUT){super(e,t,a,o,s,i,l,c),this.name=\"rzDevice25LedMatrixBladeWattage\",console.log(\"rzDevice name\",this.name)}setOverClockingMode(e){const t=Object.create(null,{getAdvFanModeWattage:{get:("
+        }
+      ]
+    },
+    {
       "productId": 595,
       "model": "RZ09-0330",
       "usbPid": "0253",

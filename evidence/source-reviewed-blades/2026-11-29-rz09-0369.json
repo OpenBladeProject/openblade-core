@@ -1,0 +1,1151 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-11-29",
+  "trackingIssue": "https://github.com/OpenBladeProject/openblade-core/issues/1023",
+  "baseCoreRevision": "96aae00752d25d6051ce47a338579f285e3842e0",
+  "supportPolicy": "Official source-reviewed support; physical validation pending per feature.",
+  "sourceHandling": "Static vendor sources, manifests and public DMI reports were read as inert data. No vendor code, driver or installer was executed. Only hashes and short excerpts are committed.",
+  "model": {
+    "modelNumber": "RZ09-0369",
+    "productName": "Blade 15 Base Model (Early 2021) - RZ09-0369",
+    "manufacturer": "Razer",
+    "modelYear": 2021,
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "026F"
+    },
+    "vendorProductId": 623,
+    "vendorCodename": "Dana6",
+    "vendorBuild": 2609301510,
+    "vendorRevision": "0a2b4b66ad6650ade32038eceddc9c06ea29c65c",
+    "supportBasis": "SourceReviewed",
+    "physicalValidation": "Pending",
+    "identityEvidence": {
+      "dmiPrimary": [
+        {
+          "url": "https://raw.githubusercontent.com/linuxhw/DMI/57b21bc6fdd863380e99c228c22aafcd1509528c/Notebook/Razer/Blade/Blade%2015%20Base%20Model%20-%20RZ09-0369/28A71C061DB9",
+          "bytes": 20391,
+          "sha256": "14899FE5D388955F18D89DE4B645AAF947C9EE14DF0FCCF895F782CE6C9EDF12",
+          "excerpt": "System Information\n\tManufacturer: Razer\n\tProduct Name: Blade 15 Base Model (Early 2021) - RZ09-0369\n\tVersion: 6.04"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/linuxhw/DMI/57b21bc6fdd863380e99c228c22aafcd1509528c/Notebook/Razer/Blade/Blade%2015%20Base%20Model%20-%20RZ09-0369/5258376AA507",
+          "bytes": 20632,
+          "sha256": "BB35D7977CCBEDD8D9A1D8B08D91C680E0966F50186213922E426D49BF405A3B",
+          "excerpt": "System Information\n\tManufacturer: Razer\n\tProduct Name: Blade 15 Base Model (Early 2021) - RZ09-0369\n\tVersion: 6.04"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/linuxhw/DMI/57b21bc6fdd863380e99c228c22aafcd1509528c/Notebook/Razer/Blade/Blade%2015%20Base%20Model%20-%20RZ09-0369/54877733CA13",
+          "bytes": 20476,
+          "sha256": "C5D32170792F5208527BEF7B6C8E6079DD30342A6238F6D1A03D62ED27089FA9",
+          "excerpt": "System Information\n\tManufacturer: Razer\n\tProduct Name: Blade 15 Base Model (Early 2021) - RZ09-0369\n\tVersion: 6.04"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/linuxhw/DMI/57b21bc6fdd863380e99c228c22aafcd1509528c/Notebook/Razer/Blade/Blade%2015%20Base%20Model%20-%20RZ09-0369/B77220634810",
+          "bytes": 20335,
+          "sha256": "2506F345126C8190C253CFE9085FE5348B3A9CEC01AD6BF8BE3253966732D023",
+          "excerpt": "System Information\n\tManufacturer: Razer\n\tProduct Name: Blade 15 Base Model (Early 2021) - RZ09-0369\n\tVersion: 6.04"
+        }
+      ],
+      "usbProduct": [
+        "Synapse product 623 declares resource NormalDriver_PID026fDrv; see deviceExcerpts.",
+        "Synapse product IDs equal the decimal USB PID: 0x026F is 623, as 0x0268 is 616 (RZ09-0351).",
+        {
+          "url": "https://raw.githubusercontent.com/openrazer/openrazer/477f4d6d3ab7e9deb6310d5bd3742560c5cbe80d/driver/razerkbd_driver.h",
+          "bytes": 8773,
+          "sha256": "F9ECB9D39ACB3753BC875F7BD6FBACAEB2D8D48A74DE6F1ECE6F8F59D6C79434",
+          "excerpt": "#define USB_DEVICE_ID_RAZER_BLADE_15_BASE_EARLY_2021 0x026F"
+        }
+      ],
+      "issueReport": "Issue 1023 reports model RZ09-0369, Blade 15 Base Model (Early 2021).",
+      "scope": "Exact product name and 1532:026F only. SKU and BIOS are diagnostic."
+    },
+    "transport": {
+      "reportId": 0,
+      "claimInterface": 2,
+      "protocolReportBytes": 90,
+      "nativeFeatureReportBytes": 91,
+      "minimumTransactionId": 1,
+      "maximumTransactionId": 31,
+      "transactionIdNote": "1-31 is the OpenBlade shared source-reviewed transport range, unchanged by this admission. The pinned Synapse encoder starts at 0 and cycles 0-30: _getTransactionId resets 31 to 0 before post-increment."
+    },
+    "queryProfile": 1,
+    "presets": {
+      "Balanced": 0,
+      "Gaming": 1,
+      "Creator": 2
+    },
+    "batteryBalancedRaw": 0,
+    "customCpuLevels": [],
+    "customGpuLevels": [],
+    "manualFanRanges": {
+      "Balanced": {
+        "min": 4200,
+        "max": 5400,
+        "step": 100,
+        "defaultSourceOnly": 4800
+      },
+      "Gaming": {
+        "min": 4200,
+        "max": 5400,
+        "step": 100,
+        "defaultSourceOnly": 4800
+      },
+      "Creator": {
+        "min": 4200,
+        "max": 5400,
+        "step": 100,
+        "defaultSourceOnly": 4800
+      }
+    },
+    "dynamicRange": "0D/83 class 0 size 12; min=B*100, default=D*100, max=F*100; intersected with the exact preset envelope, as for RZ09-0300 and RZ09-0351.",
+    "lighting": {
+      "keyboardBrightness": true,
+      "logo": [],
+      "writableEffects": [],
+      "selectedClass": "rzDevice25LedMatrixBladeWattage"
+    },
+    "chargeProtection": false,
+    "maximumFans": false,
+    "fanStop": "NotEstablished: no exact EC Stop contract reviewed.",
+    "observedOnly": [
+      "Gaming mode can call native SetGPUValue with 0D/83 GPU and VRAM fields through the Wattage module; OpenBlade does not reproduce it.",
+      "The UI not-enough-battery list names Custom, but the middleware defines no Custom levels for product 623."
+    ],
+    "notAdmitted": [
+      "Custom",
+      "Turbo",
+      "Silent",
+      "Maximum Fans",
+      "Charge limiter",
+      "Temporary full charge",
+      "Logo lighting",
+      "Keyboard effects or frames",
+      "HyperBoost",
+      "Native GPU overclocking",
+      "Fan Stop",
+      "Keyboard driver, THX or other driver integrations"
+    ]
+  },
+  "equivalenceTo582": {
+    "rule": "Compared with the pinned product 582 (RZ09-0300) sources after replacing Sentry UUIDs, 40-hex release IDs, the webpack chunk namespace and source-map names. main, 6737 and the UI bundle are separate builds and are reviewed through own-model excerpts.",
+    "files": [
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+        "product582Sha256": "EFFE1404E33611F8B26AA248B64A7B25A1F9283217BE1CC5C85DEEC98AB10B6E",
+        "result": "Different build; reviewed through own-model excerpts"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/main.c9ac81170313d8740ddc.js",
+        "product582Sha256": "EAEE32B144B086165E43FC97446378D22919FB19360826028A0434B03D7190C4",
+        "result": "Different build; reviewed through own-model excerpts"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+        "product582Sha256": "A5F75408C2D859ACF0F3418B950989271E98DFEE5056DD17DCA6BA5557FDD4C6",
+        "result": "Identical except build identifiers"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrix.e2382008c1993f0aa740.js",
+        "product582Sha256": "A679866CD21F4F47E645C495F5026C3083A2E163E98F64898FC869C2EC995EAF",
+        "result": "Identical except build identifiers"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBlade.a4db46356fdb831037e2.js",
+        "product582Sha256": "B43A923BCF590E180CBF7E1F8143CD9F3E4F96FE1045E690E924D3CE7D13EB9C",
+        "result": "Identical except build identifiers and swapped minified local names"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade2.5748172816d4ce289f13.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBlade2.709215c15d725163d77a.js",
+        "product582Sha256": "D30AADAFD0AEE11420441EEB432909B58F11FAD29E6CFB4D21CE21984528D6ED",
+        "result": "Identical except build identifiers and swapped minified local names"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBladeWattage.45c847b37f79a031cbaf.js",
+        "product582Sha256": "71D91DFF87CB617384535C5DEC4643A2CC551C3CDE63EE691A29D7282FF96AB2",
+        "result": "Identical except build identifiers"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/rzHardwareEventsProtocol25Parser.c50930c9836196020071.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/rzHardwareEventsProtocol25Parser.cfb9d1ffd1c63bf1aedb.js",
+        "product582Sha256": "435D60A9CD7388EF35D09467B4C1EF94CA67F3F19D933D84F6838B6B625020FA",
+        "result": "Identical except build identifiers"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/432.a48ab969cdf50ba5a03a.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/432.402562e0f6c5610bc2e4.js",
+        "product582Sha256": "694B3AB9D060922BDD7DF755AF71E74F1A25E8D5ABE0B09C3599C12C6B82FD15",
+        "result": "Identical except build identifiers"
+      },
+      {
+        "product623": "https://apps.razer.com/synapse/products/623/mw/onLoad.9e2929ec084d4a635a77.js",
+        "product582": "https://apps.razer.com/synapse/products/582/mw/onLoad.c47e1c46267dad279afc.js",
+        "product582Sha256": "037D12620F0E198F42790C5E1E379ED7044C7B2AABD6349F08355B07E3992C56",
+        "result": "Different build; reviewed through own-model excerpts"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "file": "6737.ff6dcfb3dd299809a036.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "bytes": 2353639,
+      "sha256": "B4196CA740BD2443DC4AFC33C6F04BF9A9FCA98818BCE9720C4F1409FAB8C877"
+    },
+    {
+      "file": "main.9b9ff20720f2649dd2c3.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "bytes": 163499,
+      "sha256": "494241CE0F86D80735DFE8121660892BD2B5848F2C0E3F778E9DBEA06FB166A2"
+    },
+    {
+      "file": "rzDevice25.760fb43cfc54781c4bcb.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "bytes": 279018,
+      "sha256": "502FFA07ABFB482DCF1BB749CA42CE16BA78F4A7393B55701E11AF68F0D761B5"
+    },
+    {
+      "file": "rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+      "bytes": 6451,
+      "sha256": "DF4E0C1E7459C60217B5709B71E232EFC8FFCE499EE3D8784648F20B46223B3A"
+    },
+    {
+      "file": "rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+      "bytes": 13089,
+      "sha256": "CC61BCF79039F7E63464131A13C6897233C1A74DAA0F3AF60CCFD57AE405D828"
+    },
+    {
+      "file": "rzDevice25LedMatrixBlade2.5748172816d4ce289f13.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade2.5748172816d4ce289f13.js",
+      "bytes": 20243,
+      "sha256": "3D251E64A5FB8E53A3DB73FC857EA1BC5342D90BFB3B315B7E5A29560AC81025"
+    },
+    {
+      "file": "rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js",
+      "bytes": 2913,
+      "sha256": "D2FF51D5923BE5453A22A1ED91B13FDDA709AAA22D0AF6EE8E5BC26108C70E6B"
+    },
+    {
+      "file": "rzHardwareEventsProtocol25Parser.c50930c9836196020071.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzHardwareEventsProtocol25Parser.c50930c9836196020071.js",
+      "bytes": 9191,
+      "sha256": "7970C1DD5C30D342907A77461EDB870703194EAA795BF99A6A6192CF898E44A6"
+    },
+    {
+      "file": "432.a48ab969cdf50ba5a03a.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/432.a48ab969cdf50ba5a03a.js",
+      "bytes": 143013,
+      "sha256": "AD44E604ED6734C37EB165EA1EAE991647409A3D3A51C104E89B6B4B12F91A32"
+    },
+    {
+      "file": "onLoad.9e2929ec084d4a635a77.js",
+      "url": "https://apps.razer.com/synapse/products/623/mw/onLoad.9e2929ec084d4a635a77.js",
+      "bytes": 45441,
+      "sha256": "66EF7A2E852F3B3D2934163CDD39DAEA761080BA73ABCD18A03E0F5441E03516"
+    },
+    {
+      "file": "index.html",
+      "url": "https://apps.razer.com/synapse/products/623/mw/index.html",
+      "bytes": 4389,
+      "sha256": "E085DAE90F2518143025F68DF3BEE1FF382715922813B3ADB68EABF6B8BFAD6A"
+    },
+    {
+      "file": "manifest.json",
+      "url": "https://apps.razer.com/synapse/products/623/mw/manifest.json",
+      "bytes": 4787,
+      "sha256": "F09D040612ECAAD5CD363E69D3458787DAA770488FAC51CD9D121C208AE2A298"
+    },
+    {
+      "file": "installer-manifest.json",
+      "url": "https://apps.razer.com/synapse/products/623/mw/installer-manifest.json",
+      "bytes": 4408,
+      "sha256": "763E0C39E6AD83C3873D888DB1D65ACA1017135E23B82B1ADAE79013F3AC74FC"
+    },
+    {
+      "file": "index.html",
+      "url": "https://apps.razer.com/synapse/products/623/ui/index.html",
+      "bytes": 4922,
+      "sha256": "44EDF341BDF623ADE2F308CB00D9DC76F85AF41D5C49DF88DF17FC23F5F0EF0F"
+    },
+    {
+      "file": "main.dc8e0034.js",
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "bytes": 6486719,
+      "sha256": "8BC9F16B99077E69D9AB8C383E1483055CFB10FAD1160C1BC66045CF80B3BE4D"
+    }
+  ],
+  "deviceExcerpts": [
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Exact product 623 binding, guide, interface 2",
+      "utf16Start": 142575,
+      "utf16EndExclusive": 142851,
+      "utf8Start": 142575,
+      "utf8EndExclusive": 142851,
+      "text": "productId:623,vendorId:5426,deviceName:u,backlightStep:6.25,masterGuideURL:\"https://dl.razer.com/master-guides/RazerSynapse3/Blade-00000623-\",supportPage:\"https://mysupport.razer.com/app/answers/detail/a_id/3641/\",WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Balanced: shown on battery; source fan range 4200-5400, default 4800",
+      "utf16Start": 143324,
+      "utf16EndExclusive": 143414,
+      "utf8Start": 143324,
+      "utf8EndExclusive": 143414,
+      "text": "isShowOnBattery:!0,minFanSpeedValue:4200,maxFanSpeedValue:5400,defaultFanSpeedValue:4800},"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Gaming (last list entry): source fan range 4200-5400, default 4800",
+      "utf16Start": 144972,
+      "utf16EndExclusive": 145045,
+      "utf8Start": 144972,
+      "utf8EndExclusive": 145045,
+      "text": "minFanSpeedValue:4200,maxFanSpeedValue:5400,defaultFanSpeedValue:4800}],A"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "SupportedPerformanceModes exports the Balanced/Creator/Gaming list p",
+      "utf16Start": 142082,
+      "utf16EndExclusive": 142113,
+      "utf8Start": 142082,
+      "utf8EndExclusive": 142113,
+      "text": "SupportedPerformanceModes:()=>p"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Preset list starts with Balanced",
+      "utf16Start": 142852,
+      "utf16EndExclusive": 142886,
+      "utf8Start": 142852,
+      "utf8EndExclusive": 142886,
+      "text": "p=[{id:1,mode:i.mNQ.Balanced_Mode,"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Creator preset in the exact list",
+      "utf16Start": 143420,
+      "utf16EndExclusive": 143469,
+      "utf8Start": 143420,
+      "utf8EndExclusive": 143469,
+      "text": "mode:i.mNQ.Productivity_Creator_Mode,title:n.w8F,"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Creator: source fan range 4200-5400, default 4800",
+      "utf16Start": 143420,
+      "utf16EndExclusive": 144129,
+      "utf8Start": 143420,
+      "utf8EndExclusive": 144129,
+      "text": "mode:i.mNQ.Productivity_Creator_Mode,title:n.w8F,content:n.Qn5,icon:\"M22,4A18,18,0,1,1,4,22,18.021,18.021,0,0,1,22,4m0-2A20,20,0,1,0,42,22,20,20,0,0,0,22,2ZM11.214,28.884A12.122,12.122,0,0,1,10.9,16.412a11.894,11.894,0,0,1,4.487-4.446,11.663,11.663,0,0,1,6.025-1.495,11.4,11.4,0,0,1,9.837,6.281,11.273,11.273,0,0,1,1.1,5.793,10.784,10.784,0,0,1-2,5.431l4.189,2.812A15.6,15.6,0,0,0,35,14.742a15.4,15.4,0,0,0-5.776-5.77A15.143,15.143,0,0,0,21.405,7,14.949,14.949,0,0,0,13.8,9.332,14.56,14.56,0,0,0,7.042,22.757a14.253,14.253,0,0,0,2.6,7.187ZM32.9,32.025s-9.056-6.379-10.06-6.841a2,2,0,0,0-1.674,3.632C22.166,29.279,32.9,32.025,32.9,32.025Z\",minFanSpeedValue:4200,maxFanSpeedValue:5400,defaultFanSpeedValue:4800}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Gaming preset in the exact list",
+      "utf16Start": 144136,
+      "utf16EndExclusive": 144170,
+      "utf8Start": 144136,
+      "utf8EndExclusive": 144170,
+      "text": "mode:i.mNQ.Gaming_Mode,title:n.vOG"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "LOGO_EFFECTS export",
+      "utf16Start": 141997,
+      "utf16EndExclusive": 142015,
+      "utf8Start": 141997,
+      "utf8EndExclusive": 142015,
+      "text": "LOGO_EFFECTS:()=>g"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "LOGO_EFFECTS is an empty array: no logo lighting",
+      "utf16Start": 147627,
+      "utf16EndExclusive": 147650,
+      "utf8Start": 147627,
+      "utf8EndExclusive": 147650,
+      "text": "y=\"AUO31EB\",g=[],m={per"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "QUICK_EFFECTS: software quick effects only",
+      "utf16Start": 145131,
+      "utf16EndExclusive": 145321,
+      "utf8Start": 145131,
+      "utf8EndExclusive": 145321,
+      "text": "f=[{name:n.ncy,id:i.AoV.Audio_Meter_Effect},{name:n.xkP,id:i.AoV.Breathing_Effect},{name:n.k9y,id:i.AoV.Spectrum_Effect},{name:n.DU0,id:i.AoV.Static_Effect},{name:n.jag,id:i.AoV.Tidal_Effect"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Feature injection: two-mode brightness, performance mode and fan speed",
+      "utf16Start": 154309,
+      "utf16EndExclusive": 154449,
+      "utf8Start": 154309,
+      "utf8EndExclusive": 154449,
+      "text": "brightness:{hasTwoMode:!0},performance:{hasPerformanceMode:!0,hasFanSpeed:!0},notification:{hasCustomFooter:!0},power:{hasSystemPower:!0}};v"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Selected device subclass rzDevice25LedMatrixBladeWattage",
+      "utf16Start": 155177,
+      "utf16EndExclusive": 155235,
+      "utf8Start": 155177,
+      "utf8EndExclusive": 155235,
+      "text": "useFeature(\"rzDeviceType\",\"rzDevice25LedMatrixBladeWattage"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Runtime data: product 623, adapter wattage enabled, no hasGPUmode",
+      "utf16Start": 156169,
+      "utf16EndExclusive": 156419,
+      "utf8Start": 156169,
+      "utf8EndExclusive": 156419,
+      "text": "runtimeData:{serialNumber:\"\",editionId:0,layoutId:1,activeProfile:\"\",productId:623,profiles:[],setupStatus:\"waiting\",isChromaDevice:!0,hasColorProfiles:!0,hasCustomPerformance:!0,hasAdapterWattageLevel:!0},installData:null,updateData:null,lightingEff"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/manifest.json",
+      "claim": "Product 623 resource is the PID 026F driver package",
+      "utf16Start": 3245,
+      "utf16EndExclusive": 3425,
+      "utf8Start": 3265,
+      "utf8EndExclusive": 3445,
+      "text": "\"resourceName\": \"NormalDriver_PID026fDrv\",\n        \"resourceVersion\": \"0.1.0.0\",\n        \"url\": \"https://app-assets.razer.com/files/synapse/devices/623/v1.0.0.0/PID026fDrv_v0.1.0.0"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "claim": "UI binding for product 623, interface 2",
+      "utf16Start": 4735946,
+      "utf16EndExclusive": 4736222,
+      "utf8Start": 5602991,
+      "utf8EndExclusive": 5603267,
+      "text": "productId:623,vendorId:5426,deviceName:T,backlightStep:6.25,masterGuideURL:\"https://dl.razer.com/master-guides/RazerSynapse3/Blade-00000623-\",supportPage:\"https://mysupport.razer.com/app/answers/detail/a_id/4015/\",WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "claim": "UI exports the ordinary list I and a separate not-enough-battery list O",
+      "utf16Start": 4735453,
+      "utf16EndExclusive": 4735533,
+      "utf8Start": 5602498,
+      "utf8EndExclusive": 5602578,
+      "text": "SupportedPerformanceModes:()=>I,SupportedPerformanceModesNotEnoughBattery:()=>O,"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "claim": "UI Balanced range matches middleware",
+      "utf16Start": 4736695,
+      "utf16EndExclusive": 4736800,
+      "utf8Start": 5603740,
+      "utf8EndExclusive": 5603845,
+      "text": "isShowOnBattery:!0,isNotEnoughBattery:!0,minFanSpeedValue:4200,maxFanSpeedValue:5400,defaultFanSpeedValue"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "claim": "UI-only not-enough-battery list names Custom; middleware defines no Custom levels, so Custom is not admitted",
+      "utf16Start": 4738929,
+      "utf16EndExclusive": 4738969,
+      "utf8Start": 5605974,
+      "utf8EndExclusive": 5606014,
+      "text": "{id:2,mode:i.mNQ.Custom_Mode,title:a.DBO"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "claim": "UI default curve export",
+      "utf16Start": 4735326,
+      "utf16EndExclusive": 4735354,
+      "utf8Start": 5602371,
+      "utf8EndExclusive": 5602399,
+      "text": "PLUGGED_DEFAULT_CURVES:()=>H"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "claim": "Empty default curve objects: no source curve tables",
+      "utf16Start": 4743371,
+      "utf16EndExclusive": 4743385,
+      "utf8Start": 5610416,
+      "utf8EndExclusive": 5610430,
+      "text": "h=!1,G={},H={}"
+    }
+  ],
+  "relocatedExcerpts": [
+    {
+      "claim": "Balanced_Mode:0,Gaming_Mode:1,Productivity_Creator_Mode:2",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 873324,
+      "utf16EndExclusive": 874444,
+      "utf8Start": 874218,
+      "utf8EndExclusive": 875338,
+      "text": "0,CPUCore:1,GPUCore:2}),Object.freeze({Quiet:0,Cool:1,Balanced:2,GamingOptimized:3,VirtualRealityOptimized:4});const n={Balanced_Mode:0,Gaming_Mode:1,Productivity_Creator_Mode:2,BatterySaver_Ultrabook_LowPowerMode:3,Custom_Mode:4,Silent_Mode:5,Normal_Mode:6,Performance_Mode:7};Object.freeze(n),Object.freeze({Auto:0,Manual:1,ForceAuto:2});const o={NotApplicable:0,CPU_Fan:1,GPU_Fan:2,BAT_Fan1:3,BAT_Fan2:4,Fan1:5,Fan2:6,Fan3:7,Fan4:8,Fan5:9,Fan6:10,Fan7:11,Fan8:12};Object.freeze(o),Object.freeze(o);const r={Low:0,Medium:1,High:2,Extreme:3};Object.freeze(r),Object.freeze({Microsoft_Hybrid:0,Discrete_MUX:1});const a={UHD:0,FHD:1};Object.freeze(a);const s={DDS:1,Mini_LED_Resolution:2,Illegal_Battery_Support:4},l={Low:0,Medium:1,High:2,Quiet:3,Balanced:4,Performance:5,TurnOffFan:6};Object.freeze(l);const c={Firmware:0,Synapse:1};Object.freeze(c)},70353:(e,t,i)=>{\"use strict\";i.d(t,{A0:()=>o,EI:()=>r,FN:()=>c,NV:()=>A,SH:()=>a,_$:()=>n,q$:()=>l,v6:()=>s});const n={ANALOG_DATA:0,CONTROLLER_SYNC:1};Object.freeze(n);const o={NOT_SUPPORTED:-1,BUTTON_EVENT:0,CHROMA_EFFECT:1,CHROMA_ANIMATION_SPEED:2,CHROMA_BRIGHTNESS"
+    },
+    {
+      "claim": "static getPerformanceFanModeProfile",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 2264470,
+      "utf16EndExclusive": 2265590,
+      "utf8Start": 2265474,
+      "utf8EndExclusive": 2266594,
+      "text": ";var i}}},50779:(e,t,i)=>{\"use strict\";i.d(t,{A:()=>r});var n=i(3327);const o={auto:0,manual:1,smartFanCurve:1};class r{static getPerformanceFanModeProfile(e,t,i,r=1){return{profileId:r,thermalId:e,fanMode:(0,n.P5)(t),fanModeValue:o[i]}}static getPerformanceFanSpeedProfile(e,t,i=1){return{classId:i,thermalId:e,thermalFanSpeed:t/100}}static getAdvFanMode(e,t=1){return{thermalId:e,profileId:t}}static getAdvFanModeWattage(e,t=1){return{thermalId:e,profileId:t}}}},25434:(e,t,i)=>{\"use strict\";i.d(t,{L:()=>n});const n=e=>{const t=e.outputType;return\"object\"==typeof e[t]&&0===Object.keys(e[t]).length}},34938:(e,t,i)=>{\"use strict\";i.d(t,{KB:()=>X,jM:()=>q,zV:()=>Z,N:()=>ee,rh:()=>pe,c6:()=>ze,HA:()=>ae,FI:()=>Ve,Hj:()=>Se,iF:()=>Ae,fU:()=>_e,h3:()=>Fe,W1:()=>De,xs:()=>we,Xj:()=>Be,Kj:()=>Le,Zo:()=>Ne,PM:()=>ye,e:()=>fe,t8:()=>de,P5:()=>Re,tL:()=>Ue,hJ:()=>Ke,yZ:()=>Pe,b7:()=>Ce,S9:()=>me,Ei:()=>Oe,Op:()=>Me,go:()=>ke,mO:()=>be,ol:()=>qe,yj:()=>Te,wB:()=>We,_$:()=>Ee,GM:()=>et,fw:()=>Ie,cR:()=>ot,wo:()=>lt,pb:()=>Ze,cq:()=>re,r4:()=>ve,br:()=>Qe,ym:()=>Ye,Av:()=>$e,_w:()=>Ge,aH:()=>he,yC:()=>rt,pS:()=>ue,a4:()"
+    },
+    {
+      "claim": "static getAdvFanMode",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 2264685,
+      "utf16EndExclusive": 2265805,
+      "utf8Start": 2265689,
+      "utf8EndExclusive": 2266809,
+      "text": "t),fanModeValue:o[i]}}static getPerformanceFanSpeedProfile(e,t,i=1){return{classId:i,thermalId:e,thermalFanSpeed:t/100}}static getAdvFanMode(e,t=1){return{thermalId:e,profileId:t}}static getAdvFanModeWattage(e,t=1){return{thermalId:e,profileId:t}}}},25434:(e,t,i)=>{\"use strict\";i.d(t,{L:()=>n});const n=e=>{const t=e.outputType;return\"object\"==typeof e[t]&&0===Object.keys(e[t]).length}},34938:(e,t,i)=>{\"use strict\";i.d(t,{KB:()=>X,jM:()=>q,zV:()=>Z,N:()=>ee,rh:()=>pe,c6:()=>ze,HA:()=>ae,FI:()=>Ve,Hj:()=>Se,iF:()=>Ae,fU:()=>_e,h3:()=>Fe,W1:()=>De,xs:()=>we,Xj:()=>Be,Kj:()=>Le,Zo:()=>Ne,PM:()=>ye,e:()=>fe,t8:()=>de,P5:()=>Re,tL:()=>Ue,hJ:()=>Ke,yZ:()=>Pe,b7:()=>Ce,S9:()=>me,Ei:()=>Oe,Op:()=>Me,go:()=>ke,mO:()=>be,ol:()=>qe,yj:()=>Te,wB:()=>We,_$:()=>Ee,GM:()=>et,fw:()=>Ie,cR:()=>ot,wo:()=>lt,pb:()=>Ze,cq:()=>re,r4:()=>ve,br:()=>Qe,ym:()=>Ye,Av:()=>$e,_w:()=>Ge,aH:()=>he,yC:()=>rt,pS:()=>ue,a4:()=>tt,_E:()=>nt,CA:()=>st,_y:()=>at,tX:()=>oe});var n=i(48817),o=i(37915),r=i(7414),a=i(61286),s=i(90994),l=i(54209),c=i(81988),A=i(32273),u=i(52262),d=i(88558),p=i(68432),g=i(78077),f=i(3327),y=i(26192),v=i(89423),m"
+    },
+    {
+      "claim": "function Ze(e,t,i,n,o,a,l,c,A,u,g)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1819524,
+      "utf16EndExclusive": 1821844,
+      "utf8Start": 1820520,
+      "utf8EndExclusive": 1822840,
+      "text": "{params:Object.assign({},a.value.params),result:Object.assign({},a.result)}}}),(0,f.QY)({type:A,payload:{timertick:e}})}function Ze(e,t,i,n,o,a,l,c,A,u,g){var f,m;return ke(this,void 0,void 0,(function*(){const c=s.jf.rzDevice;void 0===g&&(g={result:!1,error:null,value:null}),g.value={params:Object.assign({},n)};try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;const A=yield(0,d.FI)();y.A.isLowPower=A;const u=yield p.A.isOnBatteryPower;(null==Oe?void 0:Oe.needSwitchCreatorToGamingMode)&&i===r.mNQ.Productivity_Creator_Mode&&(i=r.mNQ.Gaming_Mode);const h=(null===(m=null===(f=s.jf.memoryStorageCache)||void 0===f?void 0:f.compactDeviceData)||void 0===m?void 0:m.fanIdList)||[];if(i!==r.mNQ.Custom_Mode)(null==Oe?void 0:Oe.hasMaxFanSpeedModeEnabled)&&(yield(0,d._w)(Fe.maxFanSpeedMode,Fe.disabled)),yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const{profileId:o,fanMode:r,fanModeValue:a}=v.A.getPerformanceFanModeProfile(n,i,e);if(u&&E.A.getFeatureParam(\"isBalancedDCSupported\",\"yes\")&&r===d.KB?yield c.setThermalFanMode(o,n,d.jM,a):!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e?(console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:o,thermalId:n}),yield c.setThermalFanMode(o,n,d.KB,0)):yield c.setThermalFanMode(o,n,r,a),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}})))));else if(yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const o=(null==Oe?void 0:Oe.customModeSupportsMoreThanAuto)?e:\"auto\",{profileId:r,fanMode:a,fanModeValue:s}=v.A.getPerformanceFanModeProfile(n,i,o);if(!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e)console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:r,thermalId:n}),yield c.setThermalFanMode(r,n,d.KB,0);else if(yield c.setThermalFanMode(r,n,a,s),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}}))))),Oe.hasMaxFanSpeedModeEnabled){const e=n.performanceSettings.maxFanSpeedModeEnabled?Fe.maxFanSpeedModeEnabled:Fe.disabled;yield(0,d._w)(Fe.maxFanSpeedMode,e)}if(yield c.setOverClockingMode(i),i===r.mNQ.Custom_Mode)if(A&&\"manual\"!==e&&\"smartFanCurve\"!==e)yield Promise.all(h.map((n=>ke("
+    },
+    {
+      "claim": "const A=yield(0,d.FI)();",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1819804,
+      "utf16EndExclusive": 1820924,
+      "utf8Start": 1820800,
+      "utf8EndExclusive": 1821920,
+      "text": "alue={params:Object.assign({},n)};try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;const A=yield(0,d.FI)();y.A.isLowPower=A;const u=yield p.A.isOnBatteryPower;(null==Oe?void 0:Oe.needSwitchCreatorToGamingMode)&&i===r.mNQ.Productivity_Creator_Mode&&(i=r.mNQ.Gaming_Mode);const h=(null===(m=null===(f=s.jf.memoryStorageCache)||void 0===f?void 0:f.compactDeviceData)||void 0===m?void 0:m.fanIdList)||[];if(i!==r.mNQ.Custom_Mode)(null==Oe?void 0:Oe.hasMaxFanSpeedModeEnabled)&&(yield(0,d._w)(Fe.maxFanSpeedMode,Fe.disabled)),yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const{profileId:o,fanMode:r,fanModeValue:a}=v.A.getPerformanceFanModeProfile(n,i,e);if(u&&E.A.getFeatureParam(\"isBalancedDCSupported\",\"yes\")&&r===d.KB?yield c.setThermalFanMode(o,n,d.jM,a):!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e?(console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:o,thermalId:n}),yield c.setThermalFanMode(o,n,d.KB,0)):yield c.setThermalFanMode(o,n,r,a),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfi"
+    },
+    {
+      "claim": "Low power mode detected",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1820552,
+      "utf16EndExclusive": 1821672,
+      "utf8Start": 1821548,
+      "utf8EndExclusive": 1822668,
+      "text": "orted\",\"yes\")&&r===d.KB?yield c.setThermalFanMode(o,n,d.jM,a):!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e?(console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:o,thermalId:n}),yield c.setThermalFanMode(o,n,d.KB,0)):yield c.setThermalFanMode(o,n,r,a),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}})))));else if(yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const o=(null==Oe?void 0:Oe.customModeSupportsMoreThanAuto)?e:\"auto\",{profileId:r,fanMode:a,fanModeValue:s}=v.A.getPerformanceFanModeProfile(n,i,o);if(!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e)console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:r,thermalId:n}),yield c.setThermalFanMode(r,n,d.KB,0);else if(yield c.setThermalFanMode(r,n,a,s),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}}))))),Oe.hasMaxFanSpeedModeEnabled){const e=n.performanceSettings.maxFanSpeedModeEnabled?Fe.maxFanSpeedModeEnabled:Fe."
+    },
+    {
+      "claim": "if(!u)if(o)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1822015,
+      "utf16EndExclusive": 1823135,
+      "utf8Start": 1823011,
+      "utf8EndExclusive": 1824131,
+      "text": "const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}})))));else if(!u)if(o)yield(0,O.qq)(a),yield(0,O.k$)();else{const{profileId:e}=v.A.getAdvFanMode(r.U08.CPU_Fan);let t=l?s.kS:n.performanceSettings.cpu;const i=(null==Oe?void 0:Oe.hasAMDOverclock)&&(null==Me?void 0:Me.bladeSeries)===k.IwP.SERIES_11;l&&i&&(t=2),yield c.setAdvFanMode(e,r.U08.CPU_Fan,t),yield c.setAdvFanModeWattage(e,r.U08.GPU_Fan,n.performanceSettings.gpu)}console.log(\"%c taskRunnerSetActivePerformanceMode SUCCESS\",\"background: green; color: white\"),g.result=!0,g.error=null}catch(e){return console.log(\"%c taskRunnerSetActivePerformanceMode FAILED\",\"background: red; color: white\"),g.result=!1,g.value=null,g.error=e,Promise.reject(g)}if(null==u?void 0:u.signal.aborted)throw g.error=new Error(\"canceled\"),g.value.status=\"error\",g.error;g.value.status=\"completed\";try{U.p4.currValue=Object.assign({},n),U.p4.lastModifiedDate=s.jf.currentTimerTick?s.jf.currentTimerTick:Date.now(),s.jf.taskRunnerPerformanceModeMemoryStorageCache[e][t]=i,s.jf.taskRunnerPerformanceModeMemoryStorageCache[e].val"
+    },
+    {
+      "claim": "FI:()=>Ve",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 2265056,
+      "utf16EndExclusive": 2266176,
+      "utf8Start": 2266060,
+      "utf8EndExclusive": 2267180,
+      "text": "ys(e[t]).length}},34938:(e,t,i)=>{\"use strict\";i.d(t,{KB:()=>X,jM:()=>q,zV:()=>Z,N:()=>ee,rh:()=>pe,c6:()=>ze,HA:()=>ae,FI:()=>Ve,Hj:()=>Se,iF:()=>Ae,fU:()=>_e,h3:()=>Fe,W1:()=>De,xs:()=>we,Xj:()=>Be,Kj:()=>Le,Zo:()=>Ne,PM:()=>ye,e:()=>fe,t8:()=>de,P5:()=>Re,tL:()=>Ue,hJ:()=>Ke,yZ:()=>Pe,b7:()=>Ce,S9:()=>me,Ei:()=>Oe,Op:()=>Me,go:()=>ke,mO:()=>be,ol:()=>qe,yj:()=>Te,wB:()=>We,_$:()=>Ee,GM:()=>et,fw:()=>Ie,cR:()=>ot,wo:()=>lt,pb:()=>Ze,cq:()=>re,r4:()=>ve,br:()=>Qe,ym:()=>Ye,Av:()=>$e,_w:()=>Ge,aH:()=>he,yC:()=>rt,pS:()=>ue,a4:()=>tt,_E:()=>nt,CA:()=>st,_y:()=>at,tX:()=>oe});var n=i(48817),o=i(37915),r=i(7414),a=i(61286),s=i(90994),l=i(54209),c=i(81988),A=i(32273),u=i(52262),d=i(88558),p=i(68432),g=i(78077),f=i(3327),y=i(26192),v=i(89423),m=i(14374),h=i.n(m),I=i(51765),E=i(73095),S=i(64598),_=i(72233),D=i(32226),T=i(23007),b=i(9778),k=i(75921),w=i(54081),C=i(3963),O=i(36305),B=i(58334),M=i(94245),R=function(e,t,i,n){return new(i||(i=Promise))((function(o,r){function a(e){try{l(n.next(e))}catch(e){r(e)}}function s(e){try{l(n.throw(e))}catch(e){r(e)}}function l(e){var t;e.done?o(e.value):(t=e.value,t insta"
+    },
+    {
+      "claim": "const Ve=()=>",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 2285780,
+      "utf16EndExclusive": 2287100,
+      "utf8Start": 2286786,
+      "utf8EndExclusive": 2288106,
+      "text": "or(const e of n.colors)yield i.setLedState(0,e,n.isOn)}}catch(e){console.error(\"Tartarus Led indicator\",e)}}));let je=0;const Ve=()=>x(void 0,void 0,void 0,(function*(){const e=r.jf.rzDevice;let t,i,n=!1,o=!1;const a=\"getAdapterWattageLevel\";try{const{jsonData:{adapterWattageLevelEnum:o,recommendedAdapterWattageLevelEnum:r}}=yield e.getAdapterWattageLevel();t=parseInt(o),i=parseInt(r),n=0===t}catch(e){console.log(e)}return 0===t&&je<=5?(console.warn(`${a} has been called ${je} times with adapterWattageLevel: ${t} , recommendedAdapterWattageLevel: ${i}`),yield(0,f.yy)(500*Math.pow(2,je)),!(yield d.A.isOnBatteryPower)&&(je++,yield Ve())):je>5?(console.warn(`${a} has exceeded maximum number of calls: 5, current count: ${je}, returning isLowPower to false`),je=0,!1):(je=0,t<i&&!n&&(o=!0),u.A.isLowPower=o,console.log(`${a} adapterWattageLevel: ${t} , recommendedAdapterWattageLevel: ${i}`),o)})),Ye=e=>x(void 0,void 0,void 0,(function*(){const t=r.jf.rzDevice,i={1:[255,0,0],2:[0,255,0],3:[0,0,255],4:[255,255,0],5:[255,0,255],6:[0,255,255],7:[255,255,255],8:[0,0,0]};try{yield t.setChromaEffectCommon({profileId:1,regionId:11,effectId:1,flags:0,rate:1,numOfColor:1,colorArray:i[e]})}catch(e){console.error(e)}}));function ze(){var e,t,i,n;return x(this,void 0,void 0,(function*(){const o=[\"%c[%s]\",\"color: #0f8;\""
+    },
+    {
+      "claim": "for(const o of i){let i;for(const n of t)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1207051,
+      "utf16EndExclusive": 1208171,
+      "utf8Start": 1208029,
+      "utf8EndExclusive": 1209149,
+      "text": ",(function*(){const e=N.jf.rzDevice,t=yield(0,St._$)(),i=[],n=[];rt.A.SupportedPerformanceModes.forEach((e=>i.push(e)));for(const o of i){let i;for(const n of t){const{profileId:t,fanMode:r,fanModeValue:a}=Wi.A.getPerformanceFanModeProfile(n,o.mode,\"auto\");yield e.setThermalFanMode(t,n,r,a).catch((e=>{console.warn(\"[%s] [%s]\",(new Date).toLocaleString(),\"setThermalFanMode\",e)})),i=yield e.getThermalFanInformation(0).catch((e=>{console.warn(\"[%s] [%s]\",(new Date).toLocaleString(),\"getThermalFanInformation\",e)}))}void 0!==i&&(o.minFanSpeedValue=100*i.jsonData.B,o.defaultFanSpeedValue=100*i.jsonData.D,o.maxFanSpeedValue=100*i.jsonData.F,0!==o.minFanSpeedValue&&0!==o.defaultFanSpeedValue&&0!==o.maxFanSpeedValue&&n.push({mode:o.mode,min:o.minFanSpeedValue,default:o.defaultFanSpeedValue,max:o.maxFanSpeedValue}))}ct.A.fanValues=n})),Po=()=>Vn(void 0,void 0,void 0,(function*(){const e=N.jf.rzDevice,t={supportedFlag:1,total:2};try{const{jsonData:{total:i,switchInterface:n}}=yield e.getSynapseUISetting();t.total=i,[B.IwP.SERIES_9,B.IwP.SERIES_10].includes(null==Jn?void 0:Jn.bladeSeries)?t.supportedFlag=n===B.fvD."
+    },
+    {
+      "claim": "getThermalFanInformation(0)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1207323,
+      "utf16EndExclusive": 1208443,
+      "utf8Start": 1208301,
+      "utf8EndExclusive": 1209421,
+      "text": "malFanMode(t,n,r,a).catch((e=>{console.warn(\"[%s] [%s]\",(new Date).toLocaleString(),\"setThermalFanMode\",e)})),i=yield e.getThermalFanInformation(0).catch((e=>{console.warn(\"[%s] [%s]\",(new Date).toLocaleString(),\"getThermalFanInformation\",e)}))}void 0!==i&&(o.minFanSpeedValue=100*i.jsonData.B,o.defaultFanSpeedValue=100*i.jsonData.D,o.maxFanSpeedValue=100*i.jsonData.F,0!==o.minFanSpeedValue&&0!==o.defaultFanSpeedValue&&0!==o.maxFanSpeedValue&&n.push({mode:o.mode,min:o.minFanSpeedValue,default:o.defaultFanSpeedValue,max:o.maxFanSpeedValue}))}ct.A.fanValues=n})),Po=()=>Vn(void 0,void 0,void 0,(function*(){const e=N.jf.rzDevice,t={supportedFlag:1,total:2};try{const{jsonData:{total:i,switchInterface:n}}=yield e.getSynapseUISetting();t.total=i,[B.IwP.SERIES_9,B.IwP.SERIES_10].includes(null==Jn?void 0:Jn.bladeSeries)?t.supportedFlag=n===B.fvD.NON_SWITCH?B.fvD.SWITCH:B.fvD.NON_SWITCH:t.supportedFlag=n}catch(e){console.log(e)}return t})),Lo=()=>Vn(void 0,void 0,void 0,(function*(){var e;let t=!1,i=1;const n=yield dt.A.systemSKU;let o=!1;const r=yield Qt.A.callInjected(\"extraCondition\");if(void 0!==r&&(o=r),[B.Iw"
+    },
+    {
+      "claim": "Balanced_Mode:0,Gaming_Mode:1,Productivity_Creator_Mode:2",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/main.c9ac81170313d8740ddc.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "utf16Start": 46628,
+      "utf16EndExclusive": 47748,
+      "utf8Start": 46628,
+      "utf8EndExclusive": 47748,
+      "text": ",Hebrew:19,Ukraine:21};Object.freeze(wo),Object.freeze({Default:0,Game:1,Music:2,Movie:3,Treble:4,Custom:16});const vo={Balanced_Mode:0,Gaming_Mode:1,Productivity_Creator_Mode:2,BatterySaver_Ultrabook_LowPowerMode:3,Custom_Mode:4,Silent_Mode:5,Normal_Mode:6,Performance_Mode:2,Hyperboost_Mode:7};Object.freeze(vo);const bo={Balanced_Mode:\"balanced\",Gaming_Mode:\"gaming\",Productivity_Creator_Mode:\"creator\",BatterySaver_Ultrabook_LowPowerMode:\"lowPower\",Custom_Mode:\"custom\",Battery_Saver_Mode:\"batterySaver\",Performance_Mode:\"maximumPower\",Silent_Mode:\"silent\",Turbo_Mode:\"turbo\",Hyperboost_Mode:\"hyperboost\"};Object.freeze(bo),Object.freeze({Auto:0,Manual:1});const Uo={DDS_Supported:{Non_DDS_Supported:0,DDS_Supported:1},Mini_LED_Resolution:{Non_Mini_LED_Supported:0,Mini_LED_Supported:2},Illegal_Battery_Support:{Legit_Battery:0,Illegal_Battery:4}};Object.freeze(Uo);const Wo={NotApplicable:0,CPU_Fan:1,GPU_Fan:2,BAT_Fan1:3,BAT_Fan2:4};Object.freeze(Wo),Object.freeze({Low:0,Medium:1,High:2,Extreme:3});const Go={NvidiaOptimus:{name:n.Nzx,value:0,description:n.fDg},DedicatedGpu:{name:n.x9w,value:1,description:n.FsE}"
+    },
+    {
+      "claim": "E=e=>{switch(e)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/main.c9ac81170313d8740ddc.js",
+      "match": "Identical after normalizing minified identifiers of three characters or fewer",
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "utf16Start": 118948,
+      "utf16EndExclusive": 120068,
+      "utf8Start": 118948,
+      "utf8EndExclusive": 120068,
+      "text": "let n=1;n<=100;++n){if(\"Keymap\"===t&&(o=`${t} ${n}`),-1===e.findIndex((e=>e.name===o)))return o;o=`${t} ${n}`}return o},E=e=>{switch(e){case s.mNQ.Balanced_Mode:return s.IH3.Balanced_Mode;case s.mNQ.Gaming_Mode:return s.IH3.Gaming_Mode;case s.mNQ.Productivity_Creator_Mode:return s.IH3.Productivity_Creator_Mode;case s.mNQ.BatterySaver_Ultrabook_LowPowerMode:return s.IH3.BatterySaver_Ultrabook_LowPowerMode;case s.mNQ.Custom_Mode:return s.IH3.Custom_Mode;case s.mNQ.Battery_Saver_Mode:return s.IH3.BatterySaver_Ultrabook_LowPowerMode;case s.mNQ.Performance_Mode:return s.IH3.Performance_Mode;case s.mNQ.Silent_Mode:return s.IH3.Silent_Mode;case s.mNQ.Turbo_Mode:return s.IH3.Gaming_Mode;case s.mNQ.Hyperboost_Mode:return s.IH3.Hyperboost_Mode}},_=e=>new Promise((t=>setTimeout(t,e))),u=e=>new Promise((t=>{let o=indexedDB.open(\"rzr\");o.onsuccess=function(){const n=o.result;t(((e,t)=>new Promise(((o,n)=>{const r=\"auth\";var i=t.transaction([r]).objectStore(r).get(e);i.onerror=function(){n(\"fail\")},i.onsuccess=function(){o(i.result)}})))(e,n))}}));let d,p=1,A=1,f=1,T=1;const S={getMappingDefault:()=>({actuationMax:A,"
+    },
+    {
+      "claim": "getAdapterWattageLevel(){",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 140849,
+      "utf16EndExclusive": 141969,
+      "utf8Start": 140849,
+      "utf8EndExclusive": 141969,
+      "text": "eturn En.Rv(this,t)}))}setTimeToDim(t,n,e,o=20){return ja(this,void 0,void 0,(function*(){return En.HY(this,t,n,e,o)}))}getAdapterWattageLevel(){return ja(this,void 0,void 0,(function*(){return En.FI(this)}))}getPowerSecurityStatus(){return ja(this,void 0,void 0,(function*(){return En.M$(this)}))}getCPUBoostControl(){return ja(this,void 0,void 0,(function*(){return En.Rb(this)}))}setCPUBoostControl(t){return ja(this,void 0,void 0,(function*(){return En.l$(this,t)}))}getPowerModeControl(){return ja(this,void 0,void 0,(function*(){return En.Il(this)}))}setPowerModeControl(t){return ja(this,void 0,void 0,(function*(){return En._w(this,t)}))}getIndicatorLedConfiguration(){return ja(this,void 0,void 0,(function*(){return En.hK(this)}))}setIndicatorLedConfiguration(t){return ja(this,void 0,void 0,(function*(){return En.Vw(this,t)}))}getSmartIlluminationControl(t){return ja(this,void 0,void 0,(function*(){return En.Ir(this,t)}))}setSmartIlluminationControl(t,n,e){return ja(this,void 0,void 0,(function*(){return En.wv(this,t,n,e)}))}getBatteryDischargeCurve(){return ja(this,void 0,void 0,(function*(){return En."
+    },
+    {
+      "claim": "adapterWattageLevel:t.data[0]",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 46285,
+      "utf16EndExclusive": 47405,
+      "utf8Start": 46285,
+      "utf8EndExclusive": 47405,
+      "text": ".A$[0]),e=yield t.sendCommand(i.A$,i.wH,n);return(t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={adapterWattageLevel:t.data[0],adapterWattageLevelEnum:a.np(r.d_,t.data[0]),recommendedAdapterWattageLevel:t.data[1],recommendedAdapterWattageLevelEnum:a.np(r.d_,t.data[1])})})(e),e})),_=t=>s(void 0,void 0,void 0,(function*(){const n=new Uint8Array(i.lj[0]),e=yield t.sendCommand(i.lj,i.Xu,n);return(t=>{if(t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0){const n=[];for(let e=7;e>=0;e--)n.push(t.data[2]>>e&1);t.jsonData={shortCondition:t.data[0],abnormalVoltage:t.data[1],abnormalCurrent:t.data[2],glitterAbnormalCurrent:{port0:n[7],port1:n[6],port2:n[5],port3:n[4],port4:n[3],port5:n[2],global:n[0]}}}})(e),e})),R=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={enabled:t.data[0]})},p=t=>s(void 0,void 0,void 0,(function*(){const n=new Uint8Array(i.aL[0]),e=yield t.sendCommand(i.aL,i.C5,n);return R(e),e})),T=(t,n)=>s(void 0,void 0,void 0,(function*(){const e=new Uint8Array(i.S9[0]);e[0]=n?1:0;const o=yield t.sendCommand(i.S9,i.Yg,e);return R(o),o})),L=t=>{t.status===o"
+    },
+    {
+      "claim": "new Uint8Array([2,7,140])",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 52233,
+      "utf16EndExclusive": 53353,
+      "utf8Start": 52233,
+      "utf8EndExclusive": 53353,
+      "text": "ew Uint8Array([2,7,10]),new Uint8Array([5,7,139])),g=new Uint8Array([5,7,11]),E=\"Get Time To Dim\",D=\"Set Time To Dim\",_=new Uint8Array([2,7,140]),R=\"Get Adapter Wattage Level\",p=new Uint8Array([3,7,142]),T=\"Get Power Security Status\",L=new Uint8Array([1,7,143]),P=new Uint8Array([1,7,15]),O=\"Get CPU Boost Control\",V=\"Set CPU Boost Control\",j=new Uint8Array([1,7,143]),$=new Uint8Array([1,7,15]),k=\"Get Power Mode Control\",M=\"Set Power Mode Control\",b=new Uint8Array([1,7,144]),z=new Uint8Array([1,7,16]),x=\"Get Indicator Led Configuration\",F=\"Set Indicator Led Configuration\",G=(new Uint8Array([1,7,145]),new Uint8Array([1,7,17]),new Uint8Array([1,7,146])),B=new Uint8Array([1,7,18]),H=\"Get Battery Charge Limiter Control\",K=\"Set Battery Charge Limiter Control\",J=new Uint8Array([3,7,147]),W=new Uint8Array([3,7,19]),Y=\"Get Smart illumination Control\",Q=\"Set Smart illumination Control\",q=new Uint8Array([1,7,148]),Z=new Uint8Array([1,7,20]),X=\"Get Battery Discharge Curve\",tt=\"Set Battery Discharge Curve\",nt=new Uint8Array([3,7,149]),et=new Uint8Array([3,7,21]),ot=\"Get indicator LEDs Configuration\",it=\"Set indicator"
+    },
+    {
+      "claim": "\"0W\":0,\"40W\":1",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 53646,
+      "utf16EndExclusive": 54766,
+      "utf8Start": 53646,
+      "utf8EndExclusive": 54766,
+      "text": "ChargingFailed:2,ForeignObjectDetection:3,FastCharging:4,FullCharging:5,ReachChargingLimit:6};Object.freeze(o);const i={\"0W\":0,\"40W\":1,\"45W\":2,\"60W\":3,\"65W\":4,\"80W\":5,\"90W\":6,\"100W\":7,\"120W\":8,\"130W\":9,\"150W\":10,\"180W\":11,\"200W\":12,\"230W\":13,\"250W\":14,\"310W\":15,\"280W\":17,\"330W\":18,\"400W\":19,\"Unknown type\":255};Object.freeze(i);const r={Connection:1,BatteryLevel:2,BatteryWarning:3};Object.freeze(r);const a={Half:0,Quarter:1,Off:2};Object.freeze(a);const d={Alkaline:0,NiMH:1,Lithium:2};Object.freeze(d),Object.freeze({Off:0,Battery_Level:1,Connection_Quality:2,Polling_Rate:3,Dpi_Stage:4})},13546:(t,n,e)=>{e.d(n,{$W:()=>D,$q:()=>k,Ei:()=>b,FD:()=>R,Mo:()=>I,NF:()=>$,NH:()=>j,NK:()=>P,Q:()=>l,WN:()=>N,Xn:()=>E,_$:()=>c,aU:()=>h,dy:()=>A,fI:()=>p,fT:()=>g,j8:()=>M,jD:()=>y,jY:()=>S,kU:()=>m,mE:()=>V,mc:()=>f,sw:()=>C,vc:()=>O,zt:()=>L});var o=e(48817),i=e(94735),r=e(83379),a=e(28277),d=e(64116),s=function(t,n,e,o){return new(e||(e=Promise))((function(i,r){function a(t){try{s(o.next(t))}catch(t){r(t)}}function d(t){try{s(o.throw(t))}catch(t){r(t)}}function s(t){var n;t.done?i(t.value):(n=t.value,n instanceof e"
+    },
+    {
+      "claim": "this.reportLength=91",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 111449,
+      "utf16EndExclusive": 112569,
+      "utf8Start": 111449,
+      "utf8EndExclusive": 112569,
+      "text": "mandEx=!1,this.instanceId=t.deviceContainerId,this.lockName=`${this.name}-${this.device.productId}-${this.containerId}`,this.reportLength=91,this.ignoreSetDeviceModeTimeoutError=!1,this.reportId=null!==(l=null==u?void 0:u.reportId)&&void 0!==l?l:0,this.restoreFileSuffix=\"\",this.isElectron){const t=window.apiElectron.engineVersion;\"darwin\"===a.R0()?this.supportHIDMutex=!0:a.Zy(t,\"4.0.174\")<0?this.supportHIDMutex=!1:this.supportHIDMutex=!0}else this.supportHIDMutex=!1;console.log(`${this.name} this.supportHidMutex:`,this.supportHIDMutex),console.log(`${this._getLoggerPrepend()} ${a.bV(this.device.productId)}, productName: ${this.device.productName}, claimInterface:${n}, reportId:${this.reportId}, regionId:${this.regionId}, lockName:${this.lockName}, constructor`)}setUseSendCommandEx(t){this.useSendCommandEx=!1}_calculateChecksum(t){let n=0;for(let e=2;e<88;e++)n=t[e]^n;return n}_getTransactionId(){return 31===this.transactionId&&(this.transactionId=0),this.transactionId++}_createDataSend(t,n,e){const o=new Uint8Array(90),i=this._getTransactionId();o[0]=0,o[1]=i,o[2]=0,o[3]=0,o[4]=0,o[5]=t[0],o[6]=t[1],o[7"
+    },
+    {
+      "claim": "_getTransactionId(){",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 112218,
+      "utf16EndExclusive": 113338,
+      "utf8Start": 112218,
+      "utf8EndExclusive": 113338,
+      "text": "`)}setUseSendCommandEx(t){this.useSendCommandEx=!1}_calculateChecksum(t){let n=0;for(let e=2;e<88;e++)n=t[e]^n;return n}_getTransactionId(){return 31===this.transactionId&&(this.transactionId=0),this.transactionId++}_createDataSend(t,n,e){const o=new Uint8Array(90),i=this._getTransactionId();o[0]=0,o[1]=i,o[2]=0,o[3]=0,o[4]=0,o[5]=t[0],o[6]=t[1],o[7]=t[2],void 0!==e&&\"\"!==e&&-1!==e&&!isNaN(e)&&e>0&&(o[5]=e);for(let t=0;t<n.length&&t<o[5];t++)o[t+8]=n[t];const r=this._calculateChecksum(o);return o[88]=r,o}connectDevice(){var t;return ja(this,void 0,void 0,(function*(){const n=\"connectDevice\";if(void 0===this.device)return{result:!1,error:i.ERROR_VALUE_UNDEFINED};const e={result:!1,error:\"\"};if(this.isElectron){const o=La.K_,i=new Uint8Array,r=this._createDataSend(o,i);for(let o=0;o<3;o++)try{const n=[a.Yh()?this.claimInterface:this.reportId,...r],o=yield Ta.A.connectHidDevice({productId:this.device.productId||this.productId,vendorId:this.device.vendorId,deviceContainerId:this.containerId,claimInterface:this.claimInterface,queryData:n});if(e.result=null==o?void 0:o.result,e.error=null!==(t=null==o?void 0:"
+    },
+    {
+      "claim": "_createDataSend(t,n,e)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 112314,
+      "utf16EndExclusive": 113434,
+      "utf8Start": 112314,
+      "utf8EndExclusive": 113434,
+      "text": "8;e++)n=t[e]^n;return n}_getTransactionId(){return 31===this.transactionId&&(this.transactionId=0),this.transactionId++}_createDataSend(t,n,e){const o=new Uint8Array(90),i=this._getTransactionId();o[0]=0,o[1]=i,o[2]=0,o[3]=0,o[4]=0,o[5]=t[0],o[6]=t[1],o[7]=t[2],void 0!==e&&\"\"!==e&&-1!==e&&!isNaN(e)&&e>0&&(o[5]=e);for(let t=0;t<n.length&&t<o[5];t++)o[t+8]=n[t];const r=this._calculateChecksum(o);return o[88]=r,o}connectDevice(){var t;return ja(this,void 0,void 0,(function*(){const n=\"connectDevice\";if(void 0===this.device)return{result:!1,error:i.ERROR_VALUE_UNDEFINED};const e={result:!1,error:\"\"};if(this.isElectron){const o=La.K_,i=new Uint8Array,r=this._createDataSend(o,i);for(let o=0;o<3;o++)try{const n=[a.Yh()?this.claimInterface:this.reportId,...r],o=yield Ta.A.connectHidDevice({productId:this.device.productId||this.productId,vendorId:this.device.vendorId,deviceContainerId:this.containerId,claimInterface:this.claimInterface,queryData:n});if(e.result=null==o?void 0:o.result,e.error=null!==(t=null==o?void 0:o.errorMsg)&&void 0!==t?t:\"\",null==o?void 0:o.result)break}catch(t){console.warn(`${this.name}.$"
+    },
+    {
+      "claim": "new Uint8Array([4,13,130])",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 65559,
+      "utf16EndExclusive": 66679,
+      "utf8Start": 65559,
+      "utf8EndExclusive": 66679,
+      "text": " Id List\",r=new Uint8Array([3,13,129]),a=new Uint8Array([3,13,1]),d=\"Get Thermal Fan Speed\",s=\"Set Thermal Fan Speed\",c=new Uint8Array([4,13,130]),u=new Uint8Array([4,13,2]),l=\"Get Thermal Fan Mode\",m=\"Set Thermal Fan Mode\",v=new Uint8Array([12,13,131]),h=(new Uint8Array([12,13,3]),\"Get Thermal Fan Information\"),f=(new Uint8Array([80,13,132]),new Uint8Array([80,13,4])),S=\"Set Thermal Fan Table\",A=new Uint8Array([80,13,133]),I=(new Uint8Array([80,13,5]),\"Get Thermal Reading\"),y=new Uint8Array([7,13,134]),U=(new Uint8Array([7,13,6]),\"Get Thermal Active Core Radio Limit\"),N=new Uint8Array([3,13,135]),C=new Uint8Array([3,13,7]),w=\"Get Thermal Advance Fan Mode\",g=\"Set Thermal Advance Fan Mode\",E=new Uint8Array([3,13,135]),D=new Uint8Array([3,13,7]),_=\"Get Thermal Advance Fan Mode Wattage\",R=\"Set Thermal Advance Fan Mode Wattage\",p=new Uint8Array([3,13,136]),T=\"Get Thermal Fan Current Speed\",L=new Uint8Array([2,13,137]),P=new Uint8Array([2,13,9]),O=\"Get VGA Configure Setting\",V=\"Set VGA Configure Setting\",j=new Uint8Array([3,13,144]),$=new Uint8Array([3,13,16]),k=\"Get Thermal Fan Cooling Mode\",M=\"Set Thermal "
+    },
+    {
+      "claim": "new Uint8Array([3,13,135])",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 66017,
+      "utf16EndExclusive": 67137,
+      "utf8Start": 66017,
+      "utf8EndExclusive": 67137,
+      "text": "Get Thermal Reading\"),y=new Uint8Array([7,13,134]),U=(new Uint8Array([7,13,6]),\"Get Thermal Active Core Radio Limit\"),N=new Uint8Array([3,13,135]),C=new Uint8Array([3,13,7]),w=\"Get Thermal Advance Fan Mode\",g=\"Set Thermal Advance Fan Mode\",E=new Uint8Array([3,13,135]),D=new Uint8Array([3,13,7]),_=\"Get Thermal Advance Fan Mode Wattage\",R=\"Set Thermal Advance Fan Mode Wattage\",p=new Uint8Array([3,13,136]),T=\"Get Thermal Fan Current Speed\",L=new Uint8Array([2,13,137]),P=new Uint8Array([2,13,9]),O=\"Get VGA Configure Setting\",V=\"Set VGA Configure Setting\",j=new Uint8Array([3,13,144]),$=new Uint8Array([3,13,16]),k=\"Get Thermal Fan Cooling Mode\",M=\"Set Thermal Fan Cooling Mode\",b=new Uint8Array([2,13,138]),z=\"Get VGA Hardware Information\",x=new Uint8Array([2,13,139]),F=\"Get Synapse UI Setting\",G=\"Get Thermal Fan Duty Cycle\",B=\"Set Thermal Fan Duty Cycle\",H=new Uint8Array([1,13,142]),K=new Uint8Array([1,13,14]),J=\"Get Mini LED Panel Resolution\",W=\"Set Mini LED Panel Resolution\",Y=new Uint8Array([1,13,143]),Q=\"Get SKU hardware configuration\"},74503:(t,n,e)=>{e.r(n),e.d(n,{default:()=>ka});var o=e(11520),i=e(4881"
+    },
+    {
+      "claim": "new Uint8Array([80,13,128])",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 65393,
+      "utf16EndExclusive": 66513,
+      "utf8Start": 65393,
+      "utf8EndExclusive": 66513,
+      "text": ">s,lR:()=>p,mo:()=>M,p9:()=>T,qI:()=>j,sh:()=>S,t:()=>a,tI:()=>c,ug:()=>_,vy:()=>b,xl:()=>Q,y8:()=>$,yz:()=>h});const o=new Uint8Array([80,13,128]),i=\"Get Thermal Fan Id List\",r=new Uint8Array([3,13,129]),a=new Uint8Array([3,13,1]),d=\"Get Thermal Fan Speed\",s=\"Set Thermal Fan Speed\",c=new Uint8Array([4,13,130]),u=new Uint8Array([4,13,2]),l=\"Get Thermal Fan Mode\",m=\"Set Thermal Fan Mode\",v=new Uint8Array([12,13,131]),h=(new Uint8Array([12,13,3]),\"Get Thermal Fan Information\"),f=(new Uint8Array([80,13,132]),new Uint8Array([80,13,4])),S=\"Set Thermal Fan Table\",A=new Uint8Array([80,13,133]),I=(new Uint8Array([80,13,5]),\"Get Thermal Reading\"),y=new Uint8Array([7,13,134]),U=(new Uint8Array([7,13,6]),\"Get Thermal Active Core Radio Limit\"),N=new Uint8Array([3,13,135]),C=new Uint8Array([3,13,7]),w=\"Get Thermal Advance Fan Mode\",g=\"Set Thermal Advance Fan Mode\",E=new Uint8Array([3,13,135]),D=new Uint8Array([3,13,7]),_=\"Get Thermal Advance Fan Mode Wattage\",R=\"Set Thermal Advance Fan Mode Wattage\",p=new Uint8Array([3,13,136]),T=\"Get Thermal Fan Current Speed\",L=new Uint8Array([2,13,137]),P=new Uint8Array([2,13,9])"
+    },
+    {
+      "claim": "fanMode:t.data[2]",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 55938,
+      "utf16EndExclusive": 57058,
+      "utf8Start": 55938,
+      "utf8EndExclusive": 57058,
+      "text": "u(s),s})),v=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={classId:t.data[0],thermalId:t.data[1],fanMode:t.data[2],fanModeEnum:a.np(r.IH,t.data[2]),fanModeValue:t.data[3]})},h=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.tI[1],commandId:i.tI[2],commandDesc:i.Bu});const r=new Uint8Array(i.tI[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.tI,i.Bu,r);return v(a),a})),f=(t,n,e,r,c=0)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||void 0===c||isNaN(n)||isNaN(e)||isNaN(r)||isNaN(c))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.ZK[1],commandId:i.ZK[2],commandDesc:i.F8});const s=new Uint8Array(i.ZK[0]);s[0]=n,s[1]=e,s[2]=r,s[3]=c;const u=yield t.sendCommand(i.ZK,i.F8,s);return yield a.yy(200),console.log(`setThermalFanMode classId:${n}, thermalId:${e}, fanMode:${r}, fanModeValue:${c}`),v(u),u})),S=(t,n)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||isNaN(n))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Uo[1"
+    },
+    {
+      "claim": "wattage:t.data[2]",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 60080,
+      "utf16EndExclusive": 61200,
+      "utf8Start": 60080,
+      "utf8EndExclusive": 61200,
+      "text": "U(s),s})),w=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={classId:t.data[0],thermalId:t.data[1],wattage:t.data[2]})},g=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.K2[1],commandId:i.K2[2],commandDesc:i.ug});const r=new Uint8Array(i.K2[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.K2,i.ug,r);return w(a),a})),E=(t,n,e,r)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||isNaN(n)||isNaN(e)||isNaN(r))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.E9[1],commandId:i.E9[2],commandDesc:i.SS});const a=new Uint8Array(i.E9[0]);a[0]=n,a[1]=e,a[2]=r;const s=yield t.sendCommand(i.E9,i.SS,a);return w(s),s})),D=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.lR[1],commandId:i.lR[2],commandDesc:i.p9});const r=new Uint8Array(i.lR[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.lR,i.p9,r);return(t=>{t.status===o.STATUS_SUCCESS&&t.packetSi"
+    },
+    {
+      "claim": "setThermalFanMode classId",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 56708,
+      "utf16EndExclusive": 57828,
+      "utf8Start": 56708,
+      "utf8EndExclusive": 57828,
+      "text": "Array(i.ZK[0]);s[0]=n,s[1]=e,s[2]=r,s[3]=c;const u=yield t.sendCommand(i.ZK,i.F8,s);return yield a.yy(200),console.log(`setThermalFanMode classId:${n}, thermalId:${e}, fanMode:${r}, fanModeValue:${c}`),v(u),u})),S=(t,n)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||isNaN(n))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Uo[1],commandId:i.Uo[2],commandDesc:i.yz});const e=new Uint8Array(i.Uo[0]);e[0]=n;const r=yield t.sendCommand(i.Uo,i.yz,e);return(t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={classId:t.data[0],GPU:a.Jz(t.data[1],t.data[2]),VRAM:a.Jz(t.data[3],t.data[4]),A:t.data[5],B:t.data[6],C:t.data[7],D:t.data[8],E:t.data[9],F:t.data[10],G:t.data[11],thermalSampling:a.Jz(t.data[1],t.data[2]),hysteresis:t.data[3],fanUpdate:a.Jz(t.data[4],t.data[5]),fanMaxDelta:a.Jz(t.data[6],t.data[7])})})(r),r})),A=(t,n,e,r,c,u=-1)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||void 0===c||isNaN(n)||isNaN(e)||isNaN(r)||!Array.isArray(c)||c.some((t=>isNaN(t.temperature)||isNaN(t.target)||void 0===t.temperature||void 0===t.target)))throw new "
+    },
+    {
+      "claim": "setThermalAdvanceFanMode classId",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 59890,
+      "utf16EndExclusive": 61010,
+      "utf8Start": 59890,
+      "utf8EndExclusive": 61010,
+      "text": ".OO});const a=new Uint8Array(i.iG[0]);a[0]=n,a[1]=e,a[2]=r;const s=yield t.sendCommand(i.iG,i.OO,a);return console.log(`setThermalAdvanceFanMode classId:${n}, thermalId:${e}, fanMode:${r}`),U(s),s})),w=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={classId:t.data[0],thermalId:t.data[1],wattage:t.data[2]})},g=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.K2[1],commandId:i.K2[2],commandDesc:i.ug});const r=new Uint8Array(i.K2[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.K2,i.ug,r);return w(a),a})),E=(t,n,e,r)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||isNaN(n)||isNaN(e)||isNaN(r))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.E9[1],commandId:i.E9[2],commandDesc:i.SS});const a=new Uint8Array(i.E9[0]);a[0]=n,a[1]=e,a[2]=r;const s=yield t.sendCommand(i.E9,i.SS,a);return w(s),s})),D=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,comma"
+    },
+    {
+      "claim": "getThermalFanIdList(){",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 142204,
+      "utf16EndExclusive": 143324,
+      "utf8Start": 142204,
+      "utf8EndExclusive": 143324,
+      "text": "ion*(){return this.keepDeviceAwake()}))}exitDimStatus(){return ja(this,void 0,void 0,(function*(){return En.hF(this)}))}getThermalFanIdList(){return ja(this,void 0,void 0,(function*(){return qe._$(this)}))}getThermalFanSpeed(t,n){return ja(this,void 0,void 0,(function*(){return qe.Q(this,t,n)}))}setThermalFanSpeed(t,n,e){return ja(this,void 0,void 0,(function*(){return qe.kU(this,t,n,e)}))}getThermalFanMode(t,n){return ja(this,void 0,void 0,(function*(){return qe.aU(this,t,n)}))}setThermalFanMode(t,n,e,o){return ja(this,void 0,void 0,(function*(){return qe.mc(this,t,n,e,o)}))}getThermalFanInformation(t){return ja(this,void 0,void 0,(function*(){return qe.jY(this,t)}))}setThermalFanTable(t,n,e,o){return ja(this,void 0,void 0,(function*(){return qe.dy(this,t,n,e,o)}))}getThermalReading(){return ja(this,void 0,void 0,(function*(){return qe.Mo(this)}))}getAdvFanMode(t,n){return ja(this,void 0,void 0,(function*(){return qe.WN(this,t,n)}))}setAdvFanMode(t,n,e){return ja(this,void 0,void 0,(function*(){return qe.sw(this,t,n,e)}))}getAdvFanModeWattage(t,n){return ja(this,void 0,void 0,(function*(){return qe.fT("
+    },
+    {
+      "claim": "case s.IH.Gaming_Mode:",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBlade.a4db46356fdb831037e2.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+      "utf16Start": 6936,
+      "utf16EndExclusive": 8056,
+      "utf8Start": 6936,
+      "utf8EndExclusive": 8056,
+      "text": "(performanceMode:${e})`;console.log(`${this.name}.${t}`);let i=0;if(this.isInit||this.init(),this.isInit){try{switch(e){case s.IH.Gaming_Mode:{const e=yield this.getThermalFanInformation(0);if(e.status===n.STATUS_SUCCESS&&this.isInit){const n={action:\"SetGPUValue\",payload:{actionArgs:[e.jsonData.GPU,e.jsonData.VRAM]}};i=yield this.callDLLApiAsync(this.channelName,n),console.log(`${this.name}.${t} r:${i}`)}}break;case s.IH.Balanced_Mode:case s.IH.Productivity_Creator_Mode:case s.IH.BatterySaver_Ultrabook_LowPowerMode:case s.IH.Custom_Mode:{const e={action:\"SetGPUValue\",payload:{actionArgs:[0,0]}};i=yield this.callDLLApiAsync(this.channelName,e),console.log(`${this.name}.${t} r:${i}`)}}}catch(e){return console.warn(\"error\",e),i}return i}console.log(`${this.name}.${t} dll not init`)}))}destroy(){return m(this,void 0,void 0,(function*(){console.log(`${this.name}-destroy`),yield this.terminate()}))}terminate(){return m(this,void 0,void 0,(function*(){const e=\"terminate()\";if(console.log(`${this.name}.${e}`),this.isInit&&this.supportTerminate){let t;if(this.isInit){const i={action:\"Terminate\"};t=yield this.ca"
+    },
+    {
+      "claim": "getThermalFanInformation(0)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBlade.a4db46356fdb831037e2.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+      "utf16Start": 6978,
+      "utf16EndExclusive": 8098,
+      "utf8Start": 6978,
+      "utf8EndExclusive": 8098,
+      "text": "s.name}.${t}`);let i=0;if(this.isInit||this.init(),this.isInit){try{switch(e){case s.IH.Gaming_Mode:{const e=yield this.getThermalFanInformation(0);if(e.status===n.STATUS_SUCCESS&&this.isInit){const n={action:\"SetGPUValue\",payload:{actionArgs:[e.jsonData.GPU,e.jsonData.VRAM]}};i=yield this.callDLLApiAsync(this.channelName,n),console.log(`${this.name}.${t} r:${i}`)}}break;case s.IH.Balanced_Mode:case s.IH.Productivity_Creator_Mode:case s.IH.BatterySaver_Ultrabook_LowPowerMode:case s.IH.Custom_Mode:{const e={action:\"SetGPUValue\",payload:{actionArgs:[0,0]}};i=yield this.callDLLApiAsync(this.channelName,e),console.log(`${this.name}.${t} r:${i}`)}}}catch(e){return console.warn(\"error\",e),i}return i}console.log(`${this.name}.${t} dll not init`)}))}destroy(){return m(this,void 0,void 0,(function*(){console.log(`${this.name}-destroy`),yield this.terminate()}))}terminate(){return m(this,void 0,void 0,(function*(){const e=\"terminate()\";if(console.log(`${this.name}.${e}`),this.isInit&&this.supportTerminate){let t;if(this.isInit){const i={action:\"Terminate\"};t=yield this.callDLLApi(this.channelName,i),console.log(`"
+    },
+    {
+      "claim": "case s.IH.Gaming_Mode:",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBlade2.709215c15d725163d77a.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade2.5748172816d4ce289f13.js",
+      "utf16Start": 8575,
+      "utf16EndExclusive": 9695,
+      "utf8Start": 8575,
+      "utf8EndExclusive": 9695,
+      "text": "(performanceMode:${e})`;console.log(`${this.name}.${t}`);let i=0;if(this.isInit||this.init(),this.isInit){try{switch(e){case s.IH.Gaming_Mode:{const e=yield this.getThermalFanInformation(0);if(e.status===o.STATUS_SUCCESS&&this.isInit){const o={action:\"SetGPUValue\",payload:{actionArgs:[e.jsonData.GPU,e.jsonData.VRAM]}};i=yield this.callDLLApiAsync(this.channelName,o),console.log(`${this.name}.${t} r:${i}`)}}break;case s.IH.Balanced_Mode:case s.IH.Productivity_Creator_Mode:case s.IH.BatterySaver_Ultrabook_LowPowerMode:case s.IH.Custom_Mode:{const e={action:\"SetGPUValue\",payload:{actionArgs:[0,0]}};i=yield this.callDLLApiAsync(this.channelName,e),console.log(`${this.name}.${t} r:${i}`)}}}catch(e){return console.warn(\"error\",e),i}return i}console.log(`${this.name}.${t} dll not init`)}))}setOverClockingValue(e,t){return m(this,void 0,void 0,(function*(){const i=`setOverClockingValue(gpu:${e} vram:${t})`;console.log(`${this.name}.${i}`);let o=0;if(this.isInit||this.init(),this.isInit){try{if(this.isInit){const n={action:\"SetGPUValue\",payload:{actionArgs:[e,t]}};o=yield this.callDLLApiAsync(this.channelName,n)"
+    },
+    {
+      "claim": "getThermalFanInformation(0)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBlade2.709215c15d725163d77a.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade2.5748172816d4ce289f13.js",
+      "utf16Start": 8617,
+      "utf16EndExclusive": 9737,
+      "utf8Start": 8617,
+      "utf8EndExclusive": 9737,
+      "text": "s.name}.${t}`);let i=0;if(this.isInit||this.init(),this.isInit){try{switch(e){case s.IH.Gaming_Mode:{const e=yield this.getThermalFanInformation(0);if(e.status===o.STATUS_SUCCESS&&this.isInit){const o={action:\"SetGPUValue\",payload:{actionArgs:[e.jsonData.GPU,e.jsonData.VRAM]}};i=yield this.callDLLApiAsync(this.channelName,o),console.log(`${this.name}.${t} r:${i}`)}}break;case s.IH.Balanced_Mode:case s.IH.Productivity_Creator_Mode:case s.IH.BatterySaver_Ultrabook_LowPowerMode:case s.IH.Custom_Mode:{const e={action:\"SetGPUValue\",payload:{actionArgs:[0,0]}};i=yield this.callDLLApiAsync(this.channelName,e),console.log(`${this.name}.${t} r:${i}`)}}}catch(e){return console.warn(\"error\",e),i}return i}console.log(`${this.name}.${t} dll not init`)}))}setOverClockingValue(e,t){return m(this,void 0,void 0,(function*(){const i=`setOverClockingValue(gpu:${e} vram:${t})`;console.log(`${this.name}.${i}`);let o=0;if(this.isInit||this.init(),this.isInit){try{if(this.isInit){const n={action:\"SetGPUValue\",payload:{actionArgs:[e,t]}};o=yield this.callDLLApiAsync(this.channelName,n),console.log(`${this.name}.${i} r:${o}`)}}"
+    },
+    {
+      "claim": "case s.IH.Gaming_Mode:",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBladeWattage.45c847b37f79a031cbaf.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js",
+      "utf16Start": 1104,
+      "utf16EndExclusive": 2224,
+      "utf8Start": 1104,
+      "utf8EndExclusive": 2224,
+      "text": "(performanceMode:${e})`;console.log(`${this.name}.${a}`);let o=0;if(this.isInit||this.init(),this.isInit){try{switch(e){case s.IH.Gaming_Mode:if(this.isElectron){const e=yield this.getThermalFanInformation(0);if(e.status===n.STATUS_SUCCESS&&this.isInit){const t={action:\"SetGPUValue\",payload:{actionArgs:[e.jsonData.GPU,e.jsonData.VRAM]}};o=yield this.callDLLApiAsync(i,t),console.log(`${this.name}.${a} r:${o}`)}}else{const e=yield this.getThermalFanInformation(0);e.status===n.STATUS_SUCCESS&&(o=this.lib.call(\"SetGPUValue\",e.jsonData.GPU,e.jsonData.VRAM))}break;case s.IH.Balanced_Mode:case s.IH.Productivity_Creator_Mode:case s.IH.BatterySaver_Ultrabook_LowPowerMode:if(this.isElectron){const e={action:\"SetGPUValue\",payload:{actionArgs:[0,0]}};o=yield this.callDLLApiAsync(i,e),console.log(`${this.name}.${a} r:${o}`)}else o=this.lib.call(\"SetGPUValue\",0,0);break;case s.IH.Custom_Mode:{let e=yield t.getAdvFanModeWattage.call(this,0,s.U0.GPU_Fan);if(e.status===n.STATUS_SUCCESS&&(e.wattage===s.zC.High||e.wattage===s.zC.Extreme)&&(e=yield this.getThermalFanInformation(0),e.status===n.STATUS_SUCCESS))if(this.isEle"
+    },
+    {
+      "claim": "getThermalFanInformation(0)",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBladeWattage.45c847b37f79a031cbaf.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js",
+      "utf16Start": 1165,
+      "utf16EndExclusive": 2285,
+      "utf8Start": 1165,
+      "utf8EndExclusive": 2285,
+      "text": "o=0;if(this.isInit||this.init(),this.isInit){try{switch(e){case s.IH.Gaming_Mode:if(this.isElectron){const e=yield this.getThermalFanInformation(0);if(e.status===n.STATUS_SUCCESS&&this.isInit){const t={action:\"SetGPUValue\",payload:{actionArgs:[e.jsonData.GPU,e.jsonData.VRAM]}};o=yield this.callDLLApiAsync(i,t),console.log(`${this.name}.${a} r:${o}`)}}else{const e=yield this.getThermalFanInformation(0);e.status===n.STATUS_SUCCESS&&(o=this.lib.call(\"SetGPUValue\",e.jsonData.GPU,e.jsonData.VRAM))}break;case s.IH.Balanced_Mode:case s.IH.Productivity_Creator_Mode:case s.IH.BatterySaver_Ultrabook_LowPowerMode:if(this.isElectron){const e={action:\"SetGPUValue\",payload:{actionArgs:[0,0]}};o=yield this.callDLLApiAsync(i,e),console.log(`${this.name}.${a} r:${o}`)}else o=this.lib.call(\"SetGPUValue\",0,0);break;case s.IH.Custom_Mode:{let e=yield t.getAdvFanModeWattage.call(this,0,s.U0.GPU_Fan);if(e.status===n.STATUS_SUCCESS&&(e.wattage===s.zC.High||e.wattage===s.zC.Extreme)&&(e=yield this.getThermalFanInformation(0),e.status===n.STATUS_SUCCESS))if(this.isElectron){const e={action:\"SetGPUValue\",payload:{actionArgs:[0,0"
+    },
+    {
+      "claim": "\"0W\":0,\"40W\":1",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzHardwareEventsProtocol25Parser.cfb9d1ffd1c63bf1aedb.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzHardwareEventsProtocol25Parser.c50930c9836196020071.js",
+      "utf16Start": 658,
+      "utf16EndExclusive": 1778,
+      "utf8Start": 658,
+      "utf8EndExclusive": 1778,
+      "text": "ChargingFailed:2,ForeignObjectDetection:3,FastCharging:4,FullCharging:5,ReachChargingLimit:6};Object.freeze(s);const n={\"0W\":0,\"40W\":1,\"45W\":2,\"60W\":3,\"65W\":4,\"80W\":5,\"90W\":6,\"100W\":7,\"120W\":8,\"130W\":9,\"150W\":10,\"180W\":11,\"200W\":12,\"230W\":13,\"250W\":14,\"310W\":15,\"280W\":17,\"330W\":18,\"400W\":19,\"Unknown type\":255};Object.freeze(n);const E={Connection:1,BatteryLevel:2,BatteryWarning:3};Object.freeze(E);const c={Half:0,Quarter:1,Off:2};Object.freeze(c);const r={Alkaline:0,NiMH:1,Lithium:2};Object.freeze(r),Object.freeze({Off:0,Battery_Level:1,Connection_Quality:2,Polling_Rate:3,Dpi_Stage:4})},79885:(e,a,t)=>{t.r(a),t.d(a,{default:()=>o});var s=t(87142),n=t(12121),E=t(40722),c=t(36475),r=t(28277),_=t(39674);const o=class{constructor(){this.parse=e=>{const a=Array.from(new Uint8Array(e.data.buffer)),t=a[0];t!==s._$.NOT_SUPPORTED&&console.log(\"rzHardwareEventsProtocol25Parser-parse\",e),this.productId=e.productId;let n={};switch(t){case s._$.MEDIA_KEYS:n=this.parseMediaKeys(a);break;case s._$.POWER_KEYS:n=this.parsePowerKeys(a);break;case s._$.RAZER_KEYS:case s._$.DONGLE_SECONDARY_DEVICE_RAZER_KEYS:n={razerKeys:a"
+    },
+    {
+      "claim": "max:O?O.cpu.max:2",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/ui/static/js/main.6ce6c0b6.js",
+      "match": "Identical after normalizing minified identifiers of three characters or fewer",
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "utf16Start": 5405723,
+      "utf16EndExclusive": 5406843,
+      "utf8Start": 6274464,
+      "utf8EndExclusive": 6275584,
+      "text": ")(\"div\",{style:{margin:\"0px 0px 10px 0px\"},children:(0,qa.jsx)(N_.A,{text:xe.j8N})}),(0,qa.jsx)(ls.A,{min:O?O.cpu.min:0,max:O?O.cpu.max:2,step:1,noTip:!0,midTag:xe.E_p,boostTag:O?3===O.cpu.max&&xe.YyC:null,active:_,value:k,changeValue:Se})]}),(0,qa.jsx)(\"br\",{}),(0,qa.jsxs)(\"div\",{className:\"gpu-slider\",children:[(0,qa.jsx)(\"div\",{style:{margin:\"0px 0px 10px 0px\"},children:(0,qa.jsx)(N_.A,{text:xe.VnK})}),(0,qa.jsx)(ls.A,{min:O?O.gpu.min:0,max:O?O.gpu.max:2,step:1,noTip:!0,midTag:xe.E_p,active:_,value:X,changeValue:Re})]})]})}):b!==be.ZCP&&b!==be.TxO?!y&&P&&(()=>{const e=V===be.XuP.manual,{minVal:E,maxVal:t,defaultValue:a}=Oe(b);return(0,qa.jsxs)(\"div\",{className:\"fan-mode \"+(i?\"\":\"disabled\"),children:[(0,qa.jsx)(\"div\",{className:\"fan-title\",children:(0,qa.jsx)(N_.A,{text:xe.qTB})}),(0,qa.jsx)(XI.A,{name:xe.GMJ,id:be.XuP.auto,extraClass:\"display_content\",active:V===be.XuP.auto,onCheck:()=>Ie(be.XuP.auto)}),(0,qa.jsx)(\"div\",{style:{margin:\"0px 0px 10px 30px\"},className:\"subText\",children:(0,qa.jsx)(N_.A,{text:xe.okU})}),(0,qa.jsx)(XI.A,{name:xe.LTT,id:be.XuP.manual,extraClass:\"display_content\",active:V=="
+    },
+    {
+      "claim": "max:O?O.gpu.max:2",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/ui/static/js/main.6ce6c0b6.js",
+      "match": "Identical after normalizing minified identifiers of three characters or fewer",
+      "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
+      "utf16Start": 5406047,
+      "utf16EndExclusive": 5407167,
+      "utf8Start": 6274788,
+      "utf8EndExclusive": 6275908,
+      "text": ")(\"div\",{style:{margin:\"0px 0px 10px 0px\"},children:(0,qa.jsx)(N_.A,{text:xe.VnK})}),(0,qa.jsx)(ls.A,{min:O?O.gpu.min:0,max:O?O.gpu.max:2,step:1,noTip:!0,midTag:xe.E_p,active:_,value:X,changeValue:Re})]})]})}):b!==be.ZCP&&b!==be.TxO?!y&&P&&(()=>{const e=V===be.XuP.manual,{minVal:E,maxVal:t,defaultValue:a}=Oe(b);return(0,qa.jsxs)(\"div\",{className:\"fan-mode \"+(i?\"\":\"disabled\"),children:[(0,qa.jsx)(\"div\",{className:\"fan-title\",children:(0,qa.jsx)(N_.A,{text:xe.qTB})}),(0,qa.jsx)(XI.A,{name:xe.GMJ,id:be.XuP.auto,extraClass:\"display_content\",active:V===be.XuP.auto,onCheck:()=>Ie(be.XuP.auto)}),(0,qa.jsx)(\"div\",{style:{margin:\"0px 0px 10px 30px\"},className:\"subText\",children:(0,qa.jsx)(N_.A,{text:xe.okU})}),(0,qa.jsx)(XI.A,{name:xe.LTT,id:be.XuP.manual,extraClass:\"display_content\",active:V===be.XuP.manual,onCheck:()=>Ie(be.XuP.manual)}),(0,qa.jsx)(\"div\",{style:{margin:\"0px 0px 10px 30px\"},className:\"subText\",children:(0,qa.jsx)(N_.A,{text:xe.B9b})}),(0,qa.jsxs)(\"div\",{className:\"fan-slider\",children:[(0,qa.jsx)(\"div\",{className:e?\"on\":\"\",children:(0,qa.jsx)(cs,{d:\"M7,12a5.211,5.211,0,0,0,.05.69A9.389,9.389,0,"
+    },
+    {
+      "claim": null,
+      "reviewedProduct582Source": "main.c9ac81170313d8740ddc.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "utf16Start": 102903,
+      "utf16EndExclusive": 103303,
+      "utf8Start": 102903,
+      "utf8EndExclusive": 103303,
+      "text": "):this.isRzAppEngine?window.keyboardlayout:void 0}get isOnBatteryPower(){return this.isElectron?this.callElectronAction({action:\"isOnBatteryPower\"}):\"function\"==typeof window.isOnBatteryPower?window.isOnBatteryPower():(console.warn(`${this.name}.isOnBatteryPower not supported`),!1)}get isScreenLocked(){return this.isElectron?this.callElectronAction({action:\"IsScreenLocked\"}):\"function\"==typeof win"
+    },
+    {
+      "claim": null,
+      "reviewedProduct582Source": "6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 2264540,
+      "utf16EndExclusive": 2264940,
+      "utf8Start": 2265544,
+      "utf8EndExclusive": 2265944,
+      "text": "const o={auto:0,manual:1,smartFanCurve:1};class r{static getPerformanceFanModeProfile(e,t,i,r=1){return{profileId:r,thermalId:e,fanMode:(0,n.P5)(t),fanModeValue:o[i]}}static getPerformanceFanSpeedProfile(e,t,i=1){return{classId:i,thermalId:e,thermalFanSpeed:t/100}}static getAdvFanMode(e,t=1){return{thermalId:e,profileId:t}}static getAdvFanModeWattage(e,t=1){return{thermalId:e,profileId:t}}}},25434"
+    },
+    {
+      "claim": null,
+      "reviewedProduct582Source": "6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1207213,
+      "utf16EndExclusive": 1207913,
+      "utf8Start": 1208191,
+      "utf8EndExclusive": 1208891,
+      "text": "const{profileId:t,fanMode:r,fanModeValue:a}=Wi.A.getPerformanceFanModeProfile(n,o.mode,\"auto\");yield e.setThermalFanMode(t,n,r,a).catch((e=>{console.warn(\"[%s] [%s]\",(new Date).toLocaleString(),\"setThermalFanMode\",e)})),i=yield e.getThermalFanInformation(0).catch((e=>{console.warn(\"[%s] [%s]\",(new Date).toLocaleString(),\"getThermalFanInformation\",e)}))}void 0!==i&&(o.minFanSpeedValue=100*i.jsonData.B,o.defaultFanSpeedValue=100*i.jsonData.D,o.maxFanSpeedValue=100*i.jsonData.F,0!==o.minFanSpeedValue&&0!==o.defaultFanSpeedValue&&0!==o.maxFanSpeedValue&&n.push({mode:o.mode,min:o.minFanSpeedValue,default:o.defaultFanSpeedValue,max:o.maxFanSpeedValue}))}ct.A.fanValues=n})),Po=()=>Vn(void 0,void 0,"
+    },
+    {
+      "claim": null,
+      "reviewedProduct582Source": "6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 2285889,
+      "utf16EndExclusive": 2286839,
+      "utf8Start": 2286895,
+      "utf8EndExclusive": 2287845,
+      "text": ");let je=0;const Ve=()=>x(void 0,void 0,void 0,(function*(){const e=r.jf.rzDevice;let t,i,n=!1,o=!1;const a=\"getAdapterWattageLevel\";try{const{jsonData:{adapterWattageLevelEnum:o,recommendedAdapterWattageLevelEnum:r}}=yield e.getAdapterWattageLevel();t=parseInt(o),i=parseInt(r),n=0===t}catch(e){console.log(e)}return 0===t&&je<=5?(console.warn(`${a} has been called ${je} times with adapterWattageLevel: ${t} , recommendedAdapterWattageLevel: ${i}`),yield(0,f.yy)(500*Math.pow(2,je)),!(yield d.A.isOnBatteryPower)&&(je++,yield Ve())):je>5?(console.warn(`${a} has exceeded maximum number of calls: 5, current count: ${je}, returning isLowPower to false`),je=0,!1):(je=0,t<i&&!n&&(o=!0),u.A.isLowPower=o,console.log(`${a} adapterWattageLevel: ${t} , recommendedAdapterWattageLevel: ${i}`),o)})),Ye=e=>x(void 0,void 0,void 0,(function*(){const t=r.jf.rzDevice,i={1:[255,0,0],2:[0,255,0],3:[0,0,255],4:[255,255,0],5:[255,0,255],6:[0,255,255],7:[255,255,"
+    },
+    {
+      "claim": null,
+      "reviewedProduct582Source": "6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1821022,
+      "utf16EndExclusive": 1821522,
+      "utf8Start": 1822018,
+      "utf8EndExclusive": 1822518,
+      "text": "0,void 0,(function*(){const o=(null==Oe?void 0:Oe.customModeSupportsMoreThanAuto)?e:\"auto\",{profileId:r,fanMode:a,fanModeValue:s}=v.A.getPerformanceFanModeProfile(n,i,o);if(!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e)console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:r,thermalId:n}),yield c.setThermalFanMode(r,n,d.KB,0);else if(yield c.setThermalFanMode(r,n,a,s),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yie"
+    },
+    {
+      "claim": null,
+      "reviewedProduct582Source": "rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 55067,
+      "utf16EndExclusive": 55517,
+      "utf8Start": 55067,
+      "utf8EndExclusive": 55517,
+      "text": "e.data[0]+1)}),e})),u=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={classId:t.data[0],thermalId:t.data[1],thermalFanSpeed:t.data[2]})},l=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Ny[1],commandId:i.Ny[2],commandDesc:i.JK});const r=new Uint8Array(i.Ny[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.Ny,i.JK,r);ret"
+    },
+    {
+      "claim": null,
+      "reviewedProduct582Source": "rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 65491,
+      "utf16EndExclusive": 65941,
+      "utf8Start": 65491,
+      "utf8EndExclusive": 65941,
+      "text": ">$,yz:()=>h});const o=new Uint8Array([80,13,128]),i=\"Get Thermal Fan Id List\",r=new Uint8Array([3,13,129]),a=new Uint8Array([3,13,1]),d=\"Get Thermal Fan Speed\",s=\"Set Thermal Fan Speed\",c=new Uint8Array([4,13,130]),u=new Uint8Array([4,13,2]),l=\"Get Thermal Fan Mode\",m=\"Set Thermal Fan Mode\",v=new Uint8Array([12,13,131]),h=(new Uint8Array([12,13,3]),\"Get Thermal Fan Information\"),f=(new Uint8Array([80,13,132]),new Uint8Array([80,13,4])),S=\"Set The"
+    },
+    {
+      "claim": null,
+      "reviewedProduct582Source": "rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 57245,
+      "utf16EndExclusive": 57595,
+      "utf8Start": 57245,
+      "utf8EndExclusive": 57595,
+      "text": "sonData={classId:t.data[0],GPU:a.Jz(t.data[1],t.data[2]),VRAM:a.Jz(t.data[3],t.data[4]),A:t.data[5],B:t.data[6],C:t.data[7],D:t.data[8],E:t.data[9],F:t.data[10],G:t.data[11],thermalSampling:a.Jz(t.data[1],t.data[2]),hysteresis:t.data[3],fanUpdate:a.Jz(t.data[4],t.data[5]),fanMaxDelta:a.Jz(t.data[6],t.data[7])})})(r),r})),A=(t,n,e,r,c,u=-1)=>s(void "
+    },
+    {
+      "claim": "exact brightness two-mode selector5",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/main.c9ac81170313d8740ddc.js",
+      "match": "Identical after normalizing minified identifiers of three characters or fewer",
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "utf16Start": 154281,
+      "utf16EndExclusive": 154406,
+      "utf8Start": 154281,
+      "utf8EndExclusive": 154406,
+      "text": "untimeCache\",value:_.A}],A={brightness:{hasTwoMode:!0},performance:{hasPerformanceMode:!0,hasFanSpeed:!0},notification:{hasCu"
+    },
+    {
+      "claim": "LOGO_EFFECTS exact exported array",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/main.c9ac81170313d8740ddc.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "utf16Start": 147641,
+      "utf16EndExclusive": 147643,
+      "utf8Start": 147641,
+      "utf8EndExclusive": 147643,
+      "text": "[]"
+    },
+    {
+      "claim": "QUICK_EFFECTS exact exported array",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/main.c9ac81170313d8740ddc.js",
+      "match": "Identical after normalizing minified identifiers of three characters or fewer",
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "utf16Start": 145133,
+      "utf16EndExclusive": 145323,
+      "utf8Start": 145133,
+      "utf8EndExclusive": 145323,
+      "text": "[{name:n.ncy,id:i.AoV.Audio_Meter_Effect},{name:n.xkP,id:i.AoV.Breathing_Effect},{name:n.k9y,id:i.AoV.Spectrum_Effect},{name:n.DU0,id:i.AoV.Static_Effect},{name:n.jag,id:i.AoV.Tidal_Effect}]"
+    },
+    {
+      "claim": "LedMatrix inheritance import and base constructor",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrix.e2382008c1993f0aa740.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+      "utf16Start": 788,
+      "utf16EndExclusive": 1348,
+      "utf8Start": 788,
+      "utf8EndExclusive": 1348,
+      "text": "atch(e){s(e)}}function c(e){try{o(r.throw(e))}catch(e){s(e)}}function o(e){var t;e.done?n(e.value):(t=e.value,t instanceof a?t:new a((function(e){e(t)}))).then(i,c)}o((r=r.apply(e,t||[])).next())}))};class u extends r.default{constructor(e,t,a=\"\",r=n.SLEEP_TIME_BETWEEN_OUT,s=n.SLEEP_TIME_BETWEEN_OUT_IN,f=n.SLEEP_TIME_BETWEEN_IN,u=n.MAX_RETRY_IN,m=n.MAX_RETRY_OUT){super(e,t,a,r,s,f,u,m),this.getBrightness=({profileId:e,regionId:t})=>h(this,void 0,void 0,(function*(){if((void 0===t||isNaN(t))&&(t=0),0===(t=parseInt(t)))try{const e=yield i.fn(this);void 0!="
+    },
+    {
+      "claim": "LED brightness query override",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrix.e2382008c1993f0aa740.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js",
+      "utf16Start": 1177,
+      "utf16EndExclusive": 1827,
+      "utf8Start": 1177,
+      "utf8EndExclusive": 1827,
+      "text": "this.getBrightness=({profileId:e,regionId:t})=>h(this,void 0,void 0,(function*(){if((void 0===t||isNaN(t))&&(t=0),0===(t=parseInt(t)))try{const e=yield i.fn(this);void 0!==e.jsonData.idList&&e.jsonData.idList.length>0&&(t=e.jsonData.idList[0])}catch(e){t=1}return i.PU(this,e,t)})),this.setBrightness=({profileId:e,regionId:t,brightness:a})=>h(this,void 0,void 0,(function*(){return i.dD(this,e,t,a)})),this.generateChromaFrameData=({profileId:e,regionId:t,row:a,start:r,end:n,colorArray:s,frameId:i=255})=>{const c=4+s.length;let o=[i,a,r,n,...s];return o.length<l.aS[0]&&(o=o.concat(...new Uint8Array(l.aS[0]-o.length))),{dataArrayIn:new Uint8Array"
+    },
+    {
+      "claim": "Blade LED brightness setter override",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBlade.a4db46356fdb831037e2.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js",
+      "utf16Start": 2113,
+      "utf16EndExclusive": 2343,
+      "utf8Start": 2113,
+      "utf8EndExclusive": 2343,
+      "text": "this.setBrightness=({profileId:e,regionId:t,brightness:i})=>m(this,void 0,void 0,(function*(){return 0==(t=+t)&&(t=r.k9.Backlight_LED),l.dD(this,e,t,i)})),this.enumScreenRefreshRatesFilter=()=>m(this,void 0,void 0,(function*(){con"
+    },
+    {
+      "claim": "legacy LED command headers include03/80,03/82,03/83,03/00,03/02,03/03",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 35953,
+      "utf16EndExclusive": 37013,
+      "utf8Start": 35953,
+      "utf8EndExclusive": 37013,
+      "text": "sx:()=>tt,t$:()=>i,v2:()=>r,vA:()=>H,vC:()=>P,vR:()=>d,vq:()=>D,vr:()=>c,w:()=>b,xV:()=>L,yc:()=>Q,ys:()=>W,z0:()=>E,zB:()=>I,zU:()=>V});const o=new Uint8Array([3,3,128]),i=new Uint8Array([3,3,0]),r=\"Get LED State\",a=\"Set LED State\",d=new Uint8Array([5,3,129]),s=new Uint8Array([5,3,1]),c=\"Get LED RGB\",u=\"Set LED RGB\",l=new Uint8Array([3,3,130]),m=new Uint8Array([3,3,2]),v=\"Get LED Effect\",h=\"Set LED Effect\",f=new Uint8Array([3,3,131]),S=new Uint8Array([3,3,3]),A=\"Get LED Brightness\",I=\"Set LED Brightness\",y=new Uint8Array([4,3,132]),U=new Uint8Array([4,3,4]),N=\"Get LED Blinking\",C=\"Set LED Blinking\",w=new Uint8Array([20,3,133]),g=new Uint8Array([20,3,5]),E=\"Get LED Pulsating\",D=\"Set LED Pulsating\",_=new Uint8Array([6,3,134]),R=new Uint8Array([6,3,6]),p=\"Get LED SW Controlled Parameter\",T=\"Set LED SW Controlled Parameter\",L=new Uint8Array([6,3,135]),P=new Uint8Array([6,3,7]),O=\"Get LED Transition Time\",V=\"Set LED Transition Time\",j=new Uint8Array([6,3,136]),$=new Uint8Array([6,3,8]),k=\"Get LED RGB Max Value\",M=\"Set LED RGB Max Value\",b=new Uint8"
+    },
+    {
+      "claim": "LED selector encoding and response brightness/state/effect decoding",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 17167,
+      "utf16EndExclusive": 20648,
+      "utf8Start": 17167,
+      "utf8EndExclusive": 20648,
+      "text": ";const c=t=>{t.jsonData={ledClassId:t.data[0],ledId:t.data[1],ledIdEnum:a.np(r.k9,t.data[1]),ledOn:t.data[2]}},u=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Pe[1],commandId:i.Pe[2],commandDesc:i.v2});const r=new Uint8Array(i.Pe[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.Pe,i.v2,r);return c(a),a})),l=(t,n,e,r)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||isNaN(n)||isNaN(e)||isNaN(r))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.t$[1],commandId:i.t$[2],commandDesc:i.BR});const a=new Uint8Array(i.t$[0]);a[0]=n,a[1]=e,a[2]=r;const s=yield t.sendCommand(i.t$,i.BR,a);return c(s),s})),m=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={ledClassId:t.data[0],ledIdEnum:a.np(r.k9,t.data[1]),ledId:t.data[1],red:t.data[2],green:t.data[3],blue:t.data[4]})},v=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.vR[1],commandId:i.vR[2],commandDesc:i.vr});const r=new Uint8Array(i.vR[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.vR,i.vr,r);return m(a),a})),h=(t,n,e,r,a,c)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||void 0===a||void 0===c||isNaN(n)||isNaN(r)||isNaN(a)||isNaN(c))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.rd[1],commandId:i.rd[2],commandDesc:i.l_});const s=new Uint8Array(i.rd[0]);s[0]=n,s[1]=e,s[2]=r,s[3]=a,s[4]=c;const u=yield t.sendCommand(i.rd,i.l_,s);return m(u),u})),f=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={ledClassId:t.data[0],ledIdEnum:a.np(r.k9,t.data[1]),ledId:t.data[1],effectId:t.data[2]})},S=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.r_[1],commandId:i.r_[2],commandDesc:i.P6});const r=new Uint8Array(i.r_[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.r_,i.P6,r);return f(a),a})),A=(t,n,e,r)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||isNaN(n)||isNaN(e)||isNaN(r))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.$E[1],commandId:i.$E[2],commandDesc:i.hF});const a=new Uint8Array(i.$E[0]);a[0]=n,a[1]=e,a[2]=r;const s=yield t.sendCommand(i.$E,i.hF,a);return f(s),s})),I=t=>{t.jsonData={ledClassId:t.data[0],ledIdEnum:a.np(r.k9,t.data[1]),ledId:t.data[1],brightness:Math.floor(t.data[2]/255*100)}},y=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||isNaN(n)||isNaN(e))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Je[1],commandId:i.Je[2],commandDesc:i.Rs});const r=new Uint8Array(i.Je[0]);r[0]=n,r[1]=e;const a=yield t.sendCommand(i.Je,i.Rs,r);return I(a),a})),U=(t,n,e,r)=>s(void 0,void 0,void 0,(function*(){if(void 0===n||void 0===e||void 0===r||isNaN(n)||isNaN(e)||isNaN(r))throw new d.jl({error:o.ERROR_INVALID_INPUT_VALUE,commandClass:i.Xr[1],commandId:i.Xr[2],commandDesc:i.zB});const a=new Uint8Array(i.Xr[0]);a[0]=n,a[1]=e,r>=100&&(r=100),a[2]=Math.ceil(r/100*255);const s=yield t.sendCommand(i.Xr,i.zB,a);return I(s),s})),N=t=>{t.status===o.STATUS_SUCCESS&&t.packetSizeReturned>0&&(t.jsonData={ledClassId:t.data[0],ledIdEnum:a.np(r.k9,t.data[1]),ledId:t.data[1],onPeriod:t.data[2],offPeriod:t.data[3]})},C=(t,n,e)=>s(void 0,void 0,void 0,(function*(){if(void 0=="
+    },
+    {
+      "claim": "native feature report length91",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 111509,
+      "utf16EndExclusive": 111739,
+      "utf8Start": 111509,
+      "utf8EndExclusive": 111739,
+      "text": "`${this.name}-${this.device.productId}-${this.containerId}`,this.reportLength=91,this.ignoreSetDeviceModeTimeoutError=!1,this.reportId=null!==(l=null==u?void 0:u.reportId)&&void 0!==l?l:0,this.restoreFileSuffix=\"\",this.isElectron)"
+    },
+    {
+      "claim": "transaction range and90-byte protocol encoding",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25.56d11fe9830f93920735.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 112248,
+      "utf16EndExclusive": 112888,
+      "utf8Start": 112248,
+      "utf8EndExclusive": 112888,
+      "text": ".useSendCommandEx=!1}_calculateChecksum(t){let n=0;for(let e=2;e<88;e++)n=t[e]^n;return n}_getTransactionId(){return 31===this.transactionId&&(this.transactionId=0),this.transactionId++}_createDataSend(t,n,e){const o=new Uint8Array(90),i=this._getTransactionId();o[0]=0,o[1]=i,o[2]=0,o[3]=0,o[4]=0,o[5]=t[0],o[6]=t[1],o[7]=t[2],void 0!==e&&\"\"!==e&&-1!==e&&!isNaN(e)&&e>0&&(o[5]=e);for(let t=0;t<n.length&&t<o[5];t++)o[t+8]=n[t];const r=this._calculateChecksum(o);return o[88]=r,o}connectDevice(){var t;return ja(this,void 0,void 0,(function*(){const n=\"connectDevice\";if(void 0===this.device)return{result:!1,error:i.ERROR_VALUE_UNDEFINED};"
+    },
+    {
+      "claim": "vendor two-query logo read, profile default1",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 2282285,
+      "utf16EndExclusive": 2282915,
+      "utf8Start": 2283291,
+      "utf8EndExclusive": 2283921,
+      "text": "nKeyStateFromDevice failed\",null!==(t=null==e?void 0:e.message)&&void 0!==t?t:e)}})),Pe=(e=1)=>x(void 0,void 0,void 0,(function*(){var t,i,n;const o=r.jf.rzDevice,a=U.h_p.LogoLED;try{const n=yield o.getLedState(e,a),r=null===(t=null==n?void 0:n.jsonData)||void 0===t?void 0:t.ledOn;if(\"number\"!=typeof r)return;if(0===r)return 0;const s=yield o.getLedEffect(e,a);return 2===(null===(i=null==s?void 0:s.jsonData)||void 0===i?void 0:i.effectId)?2:1}catch(e){console.warn(\"getLogoLightingFromDevice failed\",null!==(n=null==e?void 0:e.message)&&void 0!==n?n:e)}})),Le=(e=1)=>x(void 0,void 0,void 0,(function*(){var t,i,n;const o=r.jf."
+    },
+    {
+      "claim": "vendor logo mutation effect before state, default profile0",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1809031,
+      "utf16EndExclusive": 1809681,
+      "utf8Start": 1810027,
+      "utf8EndExclusive": 1810677,
+      "text": "{const o=s.jf.rzDevice;c.value={params:{effectId:n}};try{let e=0;const t=r.h_p.LogoLED,i=n?1:0,a=E.A.getFeatureParam(\"persistentInHardware\",\"config\");!0===(null==a?void 0:a.logoLighting)&&(console.log(\"PersistentInHardware Logo Lighting enabled, use profileId 0x01\"),e=1),yield o.setLedEffect(e,t,2===n?2:0),yield o.setLedState(e,t,i),console.log(\"%c taskRunnerSetLogoEffect SUCCESS\",\"background: green; color: white\"),c.result=!0,c.error=null}catch(e){return console.log(\"%c taskRunnerSetLogoEffect FAILED\",\"background: red; color: white\"),c.result=!1,c.error=e,Promise.reject(c)}if(null==l?void 0:l.signal.aborted)throw c.error=new Error(\"canceled\""
+    },
+    {
+      "claim": "vendor keyboard brightness selector1 and BacklightLED",
+      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/6737.3d32e8efb681572a4d05.js",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1806381,
+      "utf16EndExclusive": 1806661,
+      "utf8Start": 1807377,
+      "utf8EndExclusive": 1807657,
+      "text": "error\",g.error;let u,v;try{if(we.hasTwoMode){if(u=o.isEnabled,v=o.value,yield A.setBrightness({profileId:1,regionId:r.h_p.BacklightLED,brightness:u?v:0}),E.A.getFeatureParam(\"hasVCLed\",\"yes\")){const e=s.jf.rzDevice;yield e.setBrightness({profileId:1,regionId:38,brightness:u?v:0})"
+    },
+    {
+      "claim": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "reviewedProduct582Source": "582-policy",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 2285903,
+      "utf16EndExclusive": 2287168,
+      "utf8Start": 2286909,
+      "utf8EndExclusive": 2288174,
+      "text": "st Ve=()=>x(void 0,void 0,void 0,(function*(){const e=r.jf.rzDevice;let t,i,n=!1,o=!1;const a=\"getAdapterWattageLevel\";try{const{jsonData:{adapterWattageLevelEnum:o,recommendedAdapterWattageLevelEnum:r}}=yield e.getAdapterWattageLevel();t=parseInt(o),i=parseInt(r),n=0===t}catch(e){console.log(e)}return 0===t&&je<=5?(console.warn(`${a} has been called ${je} times with adapterWattageLevel: ${t} , recommendedAdapterWattageLevel: ${i}`),yield(0,f.yy)(500*Math.pow(2,je)),!(yield d.A.isOnBatteryPower)&&(je++,yield Ve())):je>5?(console.warn(`${a} has exceeded maximum number of calls: 5, current count: ${je}, returning isLowPower to false`),je=0,!1):(je=0,t<i&&!n&&(o=!0),u.A.isLowPower=o,console.log(`${a} adapterWattageLevel: ${t} , recommendedAdapterWattageLevel: ${i}`),o)})),Ye=e=>x(void 0,void 0,void 0,(function*(){const t=r.jf.rzDevice,i={1:[255,0,0],2:[0,255,0],3:[0,0,255],4:[255,255,0],5:[255,0,255],6:[0,255,255],7:[255,255,255],8:[0,0,0]};try{yield t.setChromaEffectCommon({profileId:1,regionId:11,effectId:1,flags:0,rate:1,numOfColor:1,colorArray:i[e]})}catch(e){console.error(e)}}));function ze(){var e,t,i,n;return x(this,void 0,void 0,(function*(){const o=[\"%c[%s]\",\"color: #0f8;\",\"FIRMWARE\"],a=r.jf.rzDevice,l=r.jf.rzDevice,c=null!==(e=Q.latestFir"
+    },
+    {
+      "claim": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "reviewedProduct582Source": "582-policy",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js",
+      "utf16Start": 1819838,
+      "utf16EndExclusive": 1822562,
+      "utf8Start": 1820834,
+      "utf8EndExclusive": 1823558,
+      "text": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;const A=yield(0,d.FI)();y.A.isLowPower=A;const u=yield p.A.isOnBatteryPower;(null==Oe?void 0:Oe.needSwitchCreatorToGamingMode)&&i===r.mNQ.Productivity_Creator_Mode&&(i=r.mNQ.Gaming_Mode);const h=(null===(m=null===(f=s.jf.memoryStorageCache)||void 0===f?void 0:f.compactDeviceData)||void 0===m?void 0:m.fanIdList)||[];if(i!==r.mNQ.Custom_Mode)(null==Oe?void 0:Oe.hasMaxFanSpeedModeEnabled)&&(yield(0,d._w)(Fe.maxFanSpeedMode,Fe.disabled)),yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const{profileId:o,fanMode:r,fanModeValue:a}=v.A.getPerformanceFanModeProfile(n,i,e);if(u&&E.A.getFeatureParam(\"isBalancedDCSupported\",\"yes\")&&r===d.KB?yield c.setThermalFanMode(o,n,d.jM,a):!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e?(console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:o,thermalId:n}),yield c.setThermalFanMode(o,n,d.KB,0)):yield c.setThermalFanMode(o,n,r,a),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}})))));else if(yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const o=(null==Oe?void 0:Oe.customModeSupportsMoreThanAuto)?e:\"auto\",{profileId:r,fanMode:a,fanModeValue:s}=v.A.getPerformanceFanModeProfile(n,i,o);if(!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e)console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:r,thermalId:n}),yield c.setThermalFanMode(r,n,d.KB,0);else if(yield c.setThermalFanMode(r,n,a,s),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}}))))),Oe.hasMaxFanSpeedModeEnabled){const e=n.performanceSettings.maxFanSpeedModeEnabled?Fe.maxFanSpeedModeEnabled:Fe.disabled;yield(0,d._w)(Fe.maxFanSpeedMode,e)}if(yield c.setOverClockingMode(i),i===r.mNQ.Custom_Mode)if(A&&\"manual\"!==e&&\"smartFanCurve\"!==e)yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const{profileId:o,fanMode:r,fanModeValue:a}=v.A.getPerformanceFanModeProfile(n,i,e);if(yield c.setThermalFanMode(o,n,d.KB,a),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}})))));else if(!u)if(o)yield(0,O.qq)(a),yield(0,O.k$)();else{const{profileId:e}=v.A.getAdvFanMode(r.U08.CPU_Fan);let t=l?s.kS:n.performanceSettings.cpu;const i=(null==Oe?void 0:Oe.hasAMDOverclock)&&(null==Me?void 0:Me.bladeSeries)===k.IwP.SERIES_11;l&&i&&(t=2),yield c.setAdvFanMode(e,r.U08.CPU_Fan,t),yield c.setAdvFanModeWattage(e,r.U08.GPU_Fan,n.performanceSettings.gpu)}console.log(\"%c taskRunnerSetActivePerformanceMode SUCCESS\",\"back"
+    },
+    {
+      "claim": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "reviewedProduct582Source": "582-device",
+      "match": "Byte-identical text",
+      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js",
+      "utf16Start": 115280,
+      "utf16EndExclusive": 116810,
+      "utf8Start": 115280,
+      "utf8EndExclusive": 116810,
+      "text": "switch(e.packetSizeReturned=c[5],c[0]){case 0:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_NEW_COMMAND,d=!1,e.resendOutCommand=!0;break;case 1:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_BUSY,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_BUSY, retry get:${d}, i:${s}`);break;case 2:e.status=i.STATUS_SUCCESS,e.error=\"\",d=!1,e.resendOutCommand=!1;break;case 3:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_FAILED,d=!1,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_FAILED, retry get:${d}, i:${s}`);break;case 4:t===La.A&&this.ignoreSetDeviceModeTimeoutError?(d=!1,console.log(`${this.name} workaround for setDeviceMode(DriverMode)`),e.status=i.STATUS_SUCCESS,e.error=\"\",e.resendOutCommand=!1):(d=!1,e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_TIMEOUT,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_TIMEOUT, retry get:${d}, i:${s}`));break;case 5:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_COMMAND_NOT_SUPPORTED,d=!1,e.resendOutCommand=!1,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_COMMAND_NOT_SUPPORTED, retry get:${d}, i:${s}`);break;default:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_COMMAND_UNKNOWN,d=!1,e.resendOutCommand=!1,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_COMM"
+    }
+  ]
+}
