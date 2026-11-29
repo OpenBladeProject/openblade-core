@@ -523,6 +523,7 @@ jobs:
               ($liveReadings + 'live_readings::windows::tests'),
               ($liveReadings + 'firmware_versions'),
               ($liveReadings + 'gpu_temperature'),
+              ($liveReadings + 'cpu_temperature'),
               ($liveReadings + 'fan_rpm'),
               ($liveReadings + 'mcu_version'),
               ($liveReadings + 'readiness::tests::observation'),
