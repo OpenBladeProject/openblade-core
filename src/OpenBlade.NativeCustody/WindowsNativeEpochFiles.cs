@@ -701,8 +701,13 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         {
             if (handle.IsInvalid)
             {
-                throw new IOException("The native epoch path could not be retained: " + path,
-                    new Win32Exception(Marshal.GetLastPInvokeError()));
+                int error = Marshal.GetLastPInvokeError();
+                // Admission retries a sharing or lock violation. Only an entry
+                // this scope trusts may be retried, so an untrusted owner
+                // cannot turn its refusal into contention by holding it open.
+                if (scope is not null && error is SharingViolation or LockViolation)
+                { scope.RequireTrustedWhileHeld(path, directory, privateCustody, legacyCustody); }
+                throw new IOException("The native epoch path could not be retained: " + path, new Win32Exception(error));
             }
             const FileAttributes types = FileAttributes.Directory | FileAttributes.ReparsePoint;
             var finalPath = new StringBuilder(PathCapacity);
@@ -715,7 +720,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             {
                 throw new IOException("Native epoch storage requires its exact non-reparse path and a single-link file.");
             }
-            scope?.VerifyAccess(handle, directory, path == scope.Root, path, privateCustody || Path.GetFileName(path) == "custody.lock", legacyCustody);
+            scope?.VerifyAccess(handle, directory, path, privateCustody, legacyCustody);
             return handle;
         }
         catch
@@ -723,6 +728,26 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             handle.Dispose();
             throw;
         }
+    }
+
+    private const int SharingViolation = 32, LockViolation = 33;
+
+    // Reads a held entry's descriptor through a READ_CONTROL-only handle, which
+    // no share mode denies, and applies the same trust check as a successful
+    // open. Returns only for a trusted entry; an untrusted entry, or one whose
+    // descriptor cannot be read, refuses as untrusted. Neither refusal carries
+    // the sharing violation, so admission never retries it.
+    private void RequireTrustedWhileHeld(string path, bool directory, bool privateCustody, bool legacyCustody)
+    {
+        const uint readControl = 0x00020000, openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
+        using SafeFileHandle probe = CreateFileW(path, readControl, FileShare.ReadWrite | FileShare.Delete, 0, openExisting,
+            openReparsePoint | (directory ? backupSemantics : 0), 0);
+        if (probe.IsInvalid)
+        {
+            throw new UnauthorizedAccessException("The held native epoch path could not be verified: " + path + " (Win32 error "
+                + Marshal.GetLastPInvokeError().ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
+        }
+        VerifyAccess(probe, directory, path, privateCustody, legacyCustody);
     }
 
     private FileStream CreatePublicationFile(string path, bool privateCustody)
@@ -794,8 +819,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
-    private void VerifyAccess(SafeFileHandle handle, bool directory, bool isRoot, string path, bool privateCustody, bool legacyCustody = false)
+    private void VerifyAccess(SafeFileHandle handle, bool directory, string path, bool privateCustody, bool legacyCustody)
     {
+        bool isRoot = path == Root;
+        privateCustody |= Path.GetFileName(path) == "custody.lock";
         var descriptor = new RawSecurityDescriptor(
             new HandleSecurity(handle, directory).GetSecurityDescriptorBinaryForm(), 0);
 

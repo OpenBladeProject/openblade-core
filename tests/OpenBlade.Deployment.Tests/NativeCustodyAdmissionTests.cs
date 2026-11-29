@@ -262,27 +262,113 @@ public sealed partial class ManagedMailboxCorrectionTests
         if (fault == "missing")
         { Assert.Contains(Assert.IsType<Win32Exception>(Assert.IsType<IOException>(refusal).InnerException).NativeErrorCode, new[] { 2, 3 }); }
         else { Assert.IsType<UnauthorizedAccessException>(refusal); }
+        AdmitsOnceWithoutOptionalStorage(name, epochs, files, ProductShapedStorage(name, root, files));
+        Assert.Equal(fault == "untrusted", Directory.Exists(root));
+        if (fault == "untrusted") { Assert.Empty(Directory.EnumerateFileSystemEntries(root)); }
+    }
+
+    // Any user may create the legacy root, or the anchor before Setup does, in
+    // ProgramData and keep it open. Holding an entry it owns must not let an
+    // untrusted owner turn its refusal into retried contention.
+    [Theory]
+    [InlineData("managed", "delete")]
+    [InlineData("managed", "share-none")]
+    [InlineData("legacy", "delete")]
+    [InlineData("legacy", "share-none")]
+    public void UntrustedOptionalStorageHeldByItsOwnerStaysOptional(string name, string mode)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var scratch = WindowsNativeEpochFiles.CreatePrivateFixture();
+        // Owned by the token user, so it is not a protected root.
+        string root = Path.Combine(scratch.Root, "squatted");
+        Directory.CreateDirectory(root);
+        using (HoldDirectory(root, mode))
+        {
+            // The held root refuses as untrusted, not as a sharing violation.
+            var refusal = Assert.IsType<UnauthorizedAccessException>(Record.Exception(() => WindowsNativeEpochFiles.OpenProtected(root).Dispose()));
+            Assert.Equal(Failure.Fence, ReleaseClassify(refusal));
+            AdmitsOnceWithoutOptionalStorage(name, epochs, files, ProductShapedStorage(name, root, files));
+        }
+        Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+    }
+
+    // Required custody uses the same open: a held native writer lock whose
+    // descriptor the scope rejects fences on the first attempt, as it does
+    // when nobody holds it, instead of being retried as contention.
+    [Fact]
+    public void UntrustedHeldNativeWriterLockFencesInsteadOfRetrying()
+    {
+        using var files = Handoff(); using var epochs = Bootstrap();
+        epochs.AcquireWriter().Dispose();
+        var writer = new FileInfo(Path.Combine(epochs.Root, "writer.lock"));
+        var security = writer.GetAccessControl();
+        security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+            new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null),
+            System.Security.AccessControl.FileSystemRights.Read, System.Security.AccessControl.AccessControlType.Allow));
+        writer.SetAccessControl(security);
+        Assert.IsType<UnauthorizedAccessException>(Record.Exception(() => epochs.AcquireWriter().Dispose()));
+        var waits = new List<TimeSpan>();
+        int attempts = 0;
+        NativeCustodyFenceException fence;
+        using (new FileStream(writer.FullName, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            fence = Assert.Throws<NativeCustodyFenceException>(
+                () => ReleaseAdmit(() => { attempts++; return ReleaseAdmission(files, epochs); }, waits.Add));
+        }
+        Assert.IsType<UnauthorizedAccessException>(fence.InnerException);
+        Assert.Equal(1, attempts);
+        Assert.Empty(waits);
+    }
+
+    // Only the listed refusals mean unavailable storage. Any other failure of
+    // an optional store's open is not adopted as absence: admission stops with
+    // it unchanged, on the first attempt, and leaves no exclusion behind.
+    [Theory]
+    [InlineData("managed", "invalid-operation")]
+    [InlineData("managed", "cryptographic")]
+    [InlineData("legacy", "invalid-operation")]
+    [InlineData("legacy", "cryptographic")]
+    public void UnlistedOptionalStorageFailureIsNotTakenAsAbsence(string name, string kind)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap();
+        Exception failure = kind == "cryptographic"
+            ? new System.Security.Cryptography.CryptographicException("unexpected")
+            : new InvalidOperationException("unexpected");
         var storage = name == "managed"
-            // The product shape: a protected anchor, then its handoff child.
-            ? new ManagedMailboxStorage(() => false, () => throw new InvalidOperationException("No legacy root"), () =>
-            {
-                using var anchor = WindowsNativeEpochFiles.OpenProtected(root);
-                return anchor.CreateOrOpenManagedHandoffChild();
-            })
-            // A missing legacy root was observed present, then went away.
-            : new ManagedMailboxStorage(() => true, () => WindowsNativeEpochFiles.OpenProtected(root), () => files.RetainFixtureView());
+            ? new ManagedMailboxStorage(() => false, () => throw new InvalidOperationException("No legacy root"), () => throw failure)
+            : new ManagedMailboxStorage(() => true, () => throw failure, () => files.RetainFixtureView());
+        int attempts = 0;
+        Assert.Same(failure, Record.Exception(
+            () => ReleaseAdmit(() => { attempts++; return OptionalAdmission(epochs, storage); }, _ => Assert.Fail("no wait"))));
+        Assert.Equal(1, attempts);
+        files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")).Dispose();
+    }
+
+    // Optional storage at an unprotected root, opened as the product opens it:
+    // a protected anchor and its handoff child, or a protected legacy root
+    // observed present (a missing one went away after that check).
+    private static ManagedMailboxStorage ProductShapedStorage(string name, string root, WindowsNativeEpochFiles managed) => name == "managed"
+        ? new(() => false, () => throw new InvalidOperationException("No legacy root"), () =>
+        {
+            using var anchor = WindowsNativeEpochFiles.OpenProtected(root);
+            return anchor.CreateOrOpenManagedHandoffChild();
+        })
+        : new(() => true, () => WindowsNativeEpochFiles.OpenProtected(root), managed.RetainFixtureView);
+
+    // Admission proceeds on its first attempt without the optional store.
+    // Without a legacy root the managed exclusion is still taken.
+    private static void AdmitsOnceWithoutOptionalStorage(string name, WindowsNativeEpochFiles epochs, WindowsNativeEpochFiles files,
+        ManagedMailboxStorage storage)
+    {
         var waits = new List<TimeSpan>();
         int attempts = 0;
         using (ReleaseAdmit(() => { attempts++; return OptionalAdmission(epochs, storage); }, waits.Add))
         {
             Assert.Equal(1, attempts);
             Assert.Empty(waits);
-            // Without a legacy root the managed exclusion is still taken.
             if (name == "legacy")
             { Assert.ThrowsAny<IOException>(() => files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock"))); }
         }
-        Assert.Equal(fault == "untrusted", Directory.Exists(root));
-        if (fault == "untrusted") { Assert.Empty(Directory.EnumerateFileSystemEntries(root)); }
+        files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")).Dispose();
     }
 
     // An enrolled image's handoff storage that another process holds is
@@ -348,7 +434,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             return new(root, true, new(() => WindowsNativeEpochFiles.IsPresentDirectory(root.Root), root.RetainFixtureView, managed.RetainFixtureView));
         }
 
-        internal IDisposable Hold() => legacy ? HoldForDeletion(store.Root) : store.AcquireWriter();
+        internal IDisposable Hold() => legacy ? HoldDirectory(store.Root, "delete") : store.AcquireWriter();
 
         internal FileStream AcquireExclusion()
         {
@@ -357,19 +443,26 @@ public sealed partial class ManagedMailboxCorrectionTests
         }
 
         public void Dispose() => store.Dispose();
-
-        private static Microsoft.Win32.SafeHandles.SafeFileHandle HoldForDeletion(string directory)
-        {
-            const uint delete = 0x00010000, shareAll = 7, openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
-            var handle = CreateFileW(directory, delete, shareAll, 0, openExisting, openReparsePoint | backupSemantics, 0);
-            if (handle.IsInvalid) { throw new IOException("The directory could not be held.", new Win32Exception()); }
-            return handle;
-        }
-
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-        private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share,
-            nint security, uint creation, uint flags, nint template);
     }
+
+    // Holds a directory the way its owner can: "delete" opens it for deletion
+    // sharing everything, as a rename or removal does; "share-none" lists it
+    // sharing nothing. Either makes a pin, which shares read and write but
+    // not delete, fail with a sharing violation.
+    private static Microsoft.Win32.SafeHandles.SafeFileHandle HoldDirectory(string directory, string mode)
+    {
+        const uint delete = 0x00010000, list = 0x00000001, shareAll = 7, shareNone = 0;
+        const uint openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
+        var handle = mode == "delete"
+            ? CreateFileW(directory, delete, shareAll, 0, openExisting, openReparsePoint | backupSemantics, 0)
+            : CreateFileW(directory, list, shareNone, 0, openExisting, openReparsePoint | backupSemantics, 0);
+        if (handle.IsInvalid) { throw new IOException("The directory could not be held.", new Win32Exception()); }
+        return handle;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share,
+        nint security, uint creation, uint flags, nint template);
 
     // The release Service admission over private storage: no enrollment, so
     // the unenrolled exclusion resolves the handoff root.
