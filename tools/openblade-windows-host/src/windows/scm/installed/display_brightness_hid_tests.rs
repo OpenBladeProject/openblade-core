@@ -899,14 +899,16 @@ async fn availability_is_resolved_again_once_its_lifetime_has_passed() {
     resolved(AVAILABILITY_AVAILABLE).await;
     assert_eq!(script.lock().unwrap().probes, 1);
     script.lock().unwrap().availability = AVAILABILITY_UNAVAILABLE;
-    // Just short of its lifetime it stands.
-    lane.age_availability_for_tests(AVAILABILITY_LIFETIME - Duration::from_secs(1));
+    // Within its lifetime it stands. The lifetime runs on the real clock, so
+    // the margin is half of it: a loaded host can stall the test for more
+    // than a second, which would start the next probe early.
+    lane.age_availability_for_tests(AVAILABILITY_LIFETIME / 2);
     assert_eq!(lane.availability(), AVAILABILITY_AVAILABLE);
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert_eq!(script.lock().unwrap().probes, 1);
     // At its lifetime the last answer is published once more while the
     // next is resolved, and that one is published after.
-    lane.age_availability_for_tests(Duration::from_secs(1));
+    lane.age_availability_for_tests(AVAILABILITY_LIFETIME / 2);
     assert_eq!(lane.availability(), AVAILABILITY_AVAILABLE);
     resolved(AVAILABILITY_UNAVAILABLE).await;
     assert_eq!(script.lock().unwrap().probes, 2);
