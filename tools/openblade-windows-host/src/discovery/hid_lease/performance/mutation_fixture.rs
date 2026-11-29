@@ -373,8 +373,8 @@ impl Fixture {
         struct Waiting<'a>(&'a Threads);
         impl Drop for Waiting<'_> {
             fn drop(&mut self) {
-                *self.0.clock_until.lock().unwrap() = None;
                 self.0.clocked.fetch_sub(1, Ordering::AcqRel);
+                *self.0.clock_until.lock().unwrap() = None;
             }
         }
         let _clock = clock.enter();

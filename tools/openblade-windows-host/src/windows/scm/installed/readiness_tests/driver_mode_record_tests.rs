@@ -718,7 +718,7 @@ async fn a_foreign_change_is_recorded_only_within_the_share() {
     {
         let mut port = rig.port.state.lock().unwrap();
         port.device_mode = NORMAL;
-        port.device_mode_retire_delay = Some(Duration::from_millis(2400));
+        port.device_mode_retire_after = Some(Duration::from_millis(2400));
     }
     assert_eq!(release(&rig).await, Some(Release::ForeignChange));
     assert_eq!(held(&rig), Some((State::Owned, ids)));
@@ -736,13 +736,26 @@ async fn a_foreign_change_is_recorded_only_within_the_share() {
 async fn a_dropped_low_power_release_leaves_its_intent_for_a_read() {
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
-    rig.port.state.lock().unwrap().device_mode_retire_delay = Some(Duration::from_millis(300));
+    // The release is dropped once its job is done and only its worker's
+    // retirement, 300 ms of the Service's clock, is left.
+    rig.port.state.lock().unwrap().device_mode_retire_after = Some(Duration::from_millis(300));
     suspend(&rig);
-    let dropped = tokio::time::timeout(Duration::from_millis(100), tick(&rig)).await;
-    assert!(dropped.is_err(), "the release was still running");
+    let running = tokio::select! {
+        () = async { tick(&rig).await } => false,
+        () = retiring(&rig) => true,
+    };
+    assert!(running, "the release was still running");
     rig.custody.lifecycle.ingress(POWER, RESUME);
-    std::thread::sleep(Duration::from_millis(400));
-    rig.port.state.lock().unwrap().device_mode_retire_delay = None;
+    // The dropped job's worker retires once the clock, running again, has
+    // passed its instant; the test waits for that, not for a time it guessed.
+    tokio::time::timeout(HANG_GUARD, async {
+        while rig.port.clock_wait_until().is_some() || rig.port.running_threads() > 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the dropped job's worker retired");
+    rig.port.state.lock().unwrap().device_mode_retire_after = None;
     assert_eq!(mode(&rig), NORMAL);
     assert_eq!(held(&rig).unwrap().0, State::ReleaseIntent);
     assert!(rig.runtime.driver_mode_uncertain_for_tests());

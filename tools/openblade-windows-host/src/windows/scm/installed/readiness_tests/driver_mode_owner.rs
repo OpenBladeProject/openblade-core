@@ -250,6 +250,30 @@ async fn release_on_skipping_clock(rig: &Rig) -> (Option<Release>, Duration) {
     released.expect("the release hung").unwrap();
     (rig.runtime.driver_mode_release(), spent)
 }
+/// Waits until a job thread of the rig is parked in a test hook (such as the
+/// one `device_mode_on_query` installs), so a boundary the test then moves
+/// finds the job there however slowly the host ran it. A job that never parks
+/// fails at `HANG_GUARD`.
+async fn parked(rig: &Rig) {
+    tokio::time::timeout(HANG_GUARD, async {
+        while rig.port.hooks_running() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("a job parked in the hook");
+}
+/// Completes once a job thread of the rig has done its work and waits only for
+/// the Service's clock to retire (`device_mode_retire_after`), so a test that
+/// drops the release then drops it with its job finished, however slowly the
+/// host got there. A job that never gets there fails at `HANG_GUARD`.
+async fn retiring(rig: &Rig) {
+    let began = std::time::Instant::now();
+    while rig.port.clock_wait_until().is_none() {
+        assert!(began.elapsed() < HANG_GUARD, "no worker retiring");
+        tokio::task::yield_now().await;
+    }
+}
 /// Arms a competing controller from the `nth` fresh authorization after
 /// the first 00/84 query of the next job is sent.
 fn refuse_after_first_query(rig: &Rig, nth: usize) {
@@ -1419,8 +1443,8 @@ async fn a_held_suspend_callback_ends_when_the_preparation_records_it() {
     let dispatcher = std::thread::spawn(move || {
         assert_ne!(std::thread::current().id(), runtime_thread);
         let hold = custody.lifecycle.notice(POWER, SUSPEND, None).unwrap();
-        accepted.send(()).unwrap();
         let at = Instant::now();
+        accepted.send(()).unwrap();
         (hold.wait(), at.elapsed())
     });
     delivered.recv().unwrap();
@@ -1429,11 +1453,9 @@ async fn a_held_suspend_callback_ends_when_the_preparation_records_it() {
     tick(&rig).await;
     let (recorded, waited) = dispatcher.join().unwrap();
     assert!(recorded);
-    assert!(
-        waited >= Duration::from_millis(50)
-            && waited < crate::installed::readiness::thermal_mutation::LOW_POWER_MAXIMUM_AGE,
-        "{waited:?}"
-    );
+    // A hold that timed out reports it, so `recorded` says the preparation
+    // ended it; the time is only what the test kept it for.
+    assert!(waited >= Duration::from_millis(50), "{waited:?}");
     assert_eq!(prepared(&rig), Some(Release::Restored));
     assert_eq!(
         keyboard(&rig)[sent..]
@@ -1452,8 +1474,9 @@ async fn a_held_suspend_callback_ends_when_the_preparation_records_it() {
 /// release, fatal admission evidence and a preparation dropped mid-release.
 #[tokio::test]
 async fn every_exit_of_the_preparation_ends_the_hold() {
-    let fast =
-        |(recorded, waited): (bool, Duration)| recorded && waited < Duration::from_millis(100);
+    // A hold that is not recorded ends by its own timeout and reports it, so
+    // `recorded` is what says the exit ended it, whatever the host's speed.
+    let fast = |(recorded, _): (bool, Duration)| recorded;
     // Aged out.
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
@@ -1492,12 +1515,17 @@ async fn every_exit_of_the_preparation_ends_the_hold() {
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
     rig.runtime.hold_suspend_for_tests(&rig.custody.lifecycle);
-    rig.port.state.lock().unwrap().device_mode_retire_delay = Some(Duration::from_millis(300));
+    // The preparation is dropped once the release's job is done and only its
+    // worker's retirement, 300 ms of the Service's clock, is left.
+    rig.port.state.lock().unwrap().device_mode_retire_after = Some(Duration::from_millis(300));
     let hold = held_suspend(&rig);
-    let dropped = tokio::time::timeout(Duration::from_millis(100), tick(&rig)).await;
-    assert!(dropped.is_err(), "the release was still running");
+    let running = tokio::select! {
+        () = async { tick(&rig).await } => false,
+        () = retiring(&rig) => true,
+    };
+    assert!(running, "the release was still running");
     assert!(fast(wait_elsewhere(hold)), "dropped");
-    rig.port.state.lock().unwrap().device_mode_retire_delay = None;
+    rig.port.state.lock().unwrap().device_mode_retire_after = None;
 }
 
 /// WTSSESSION_NOTIFICATION codes Windows sends as it logs every user off
@@ -2040,11 +2068,14 @@ async fn a_stop_during_the_low_power_release_reads_the_dropped_job() {
             }
         }));
         suspend(&rig);
-        let dropped = tokio::time::timeout(Duration::from_millis(100), tick(&rig)).await;
-        assert!(
-            dropped.is_err(),
-            "{ambiguous}: the release was still running"
-        );
+        // The release is dropped once its job is parked at the held query, so
+        // that is the point the boundary finds it at, however loaded the host:
+        // a release dropped earlier would cancel a job that never got there.
+        let running = tokio::select! {
+            () = async { tick(&rig).await } => false,
+            () = parked(&rig) => true,
+        };
+        assert!(running, "{ambiguous}: the release was still running");
         // The generation ends before the held reply, so the dropped job
         // stops at its next authorization.
         rig.custody.lifecycle.ingress(POWER, RESUME);
