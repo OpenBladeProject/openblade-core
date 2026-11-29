@@ -21,7 +21,9 @@ internal static class NativeCustodyAdmission
 {
     internal enum Failure { Contention, Fence, Unclassified }
 
-    private const int SharingViolation = 32, LockViolation = 33;
+    // The Win32 errors admission retries. WindowsNativeEpochFiles checks a held
+    // entry's trust on exactly these before they can reach this classifier.
+    internal const int SharingViolation = 32, LockViolation = 33;
     private const int SharingViolationHResult = unchecked((int)0x80070020), LockViolationHResult = unchecked((int)0x80070021);
 
     // Six attempts over about six seconds: long enough for a stopping Service

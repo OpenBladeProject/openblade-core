@@ -21,6 +21,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private const string RootPrefix = "OpenBlade.NativeEpochFixture-";
     private const int PathCapacity = 512;
     private const int MaximumRecordBytes = 16384;
+    // CreateFileW access rights, disposition and flags shared by every open.
+    private const uint ReadControl = 0x00020000, ListDirectory = 0x00000001, GenericRead = 0x80000000, DeleteAccess = 0x00010000;
+    private const uint OpenExisting = 3, OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
     private readonly SecurityIdentifier? owner;
     private readonly List<IDisposable> retained = [];
 
@@ -687,16 +690,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private static SafeFileHandle OpenChecked(string path, bool directory, WindowsNativeEpochFiles? scope,
         bool delete = false, bool mutable = false, bool exclusive = false, bool privateCustody = false, bool legacyCustody = false)
     {
-        const uint listDirectoryAndReadControl = 0x00020001;
-        const uint genericRead = 0x80000000;
-        const uint deleteAccess = 0x00010000;
-        const uint openExisting = 3;
-        const uint openReparsePoint = 0x00200000;
-        const uint backupSemantics = 0x02000000;
-        uint access = directory ? listDirectoryAndReadControl : genericRead;
-        SafeFileHandle handle = CreateFileW(path, delete ? access | deleteAccess : access,
-            exclusive ? FileShare.None : directory ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read, 0, openExisting,
-            openReparsePoint | (directory ? backupSemantics : 0), 0);
+        uint access = directory ? ListDirectory | ReadControl : GenericRead;
+        SafeFileHandle handle = CreateFileW(path, delete ? access | DeleteAccess : access,
+            exclusive ? FileShare.None : directory ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read, 0, OpenExisting,
+            OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
         try
         {
             if (handle.IsInvalid)
@@ -705,7 +702,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 // Admission retries a sharing or lock violation. Only an entry
                 // this scope trusts may be retried, so an untrusted owner
                 // cannot turn its refusal into contention by holding it open.
-                if (scope is not null && error is SharingViolation or LockViolation)
+                if (scope is not null && error is NativeCustodyAdmission.SharingViolation or NativeCustodyAdmission.LockViolation)
                 { scope.RequireTrustedWhileHeld(path, directory, privateCustody, legacyCustody); }
                 throw new IOException("The native epoch path could not be retained: " + path, new Win32Exception(error));
             }
@@ -730,24 +727,25 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
-    private const int SharingViolation = 32, LockViolation = 33;
-
-    // Reads a held entry's descriptor through a READ_CONTROL-only handle, which
-    // no share mode denies, and applies the same trust check as a successful
-    // open. Returns only for a trusted entry; an untrusted entry, or one whose
-    // descriptor cannot be read, refuses as untrusted. Neither refusal carries
-    // the sharing violation, so admission never retries it.
+    // Reads a held entry's own descriptor (a reparse point's, never its
+    // target's) through a READ_CONTROL-only handle, which no share mode
+    // denies, and applies the same owner and DACL check as a successful open.
+    // Returns only for a trusted entry; an untrusted entry, or one whose
+    // descriptor cannot be read, refuses as untrusted, naming the path.
+    // Neither refusal carries the sharing violation, so admission never
+    // retries it.
     private void RequireTrustedWhileHeld(string path, bool directory, bool privateCustody, bool legacyCustody)
     {
-        const uint readControl = 0x00020000, openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
-        using SafeFileHandle probe = CreateFileW(path, readControl, FileShare.ReadWrite | FileShare.Delete, 0, openExisting,
-            openReparsePoint | (directory ? backupSemantics : 0), 0);
+        using SafeFileHandle probe = CreateFileW(path, ReadControl, FileShare.ReadWrite | FileShare.Delete, 0, OpenExisting,
+            OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
         if (probe.IsInvalid)
         {
             throw new UnauthorizedAccessException("The held native epoch path could not be verified: " + path + " (Win32 error "
                 + Marshal.GetLastPInvokeError().ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
         }
-        VerifyAccess(probe, directory, path, privateCustody, legacyCustody);
+        try { VerifyAccess(probe, directory, path, privateCustody, legacyCustody); }
+        catch (UnauthorizedAccessException refusal)
+        { throw new UnauthorizedAccessException("The held native epoch path is untrusted: " + path, refusal); }
     }
 
     private FileStream CreatePublicationFile(string path, bool privateCustody)

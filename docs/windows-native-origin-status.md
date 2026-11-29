@@ -129,8 +129,9 @@ of the failure, including inside a `NativeRecoveryException`. Startup retries
 it for about six seconds, logging each wait, then logs one critical entry with
 the held path and Win32 error and fails, so Setup's restart actions start the
 Service again. Every admission open, whether a directory, a lock or a record,
-is retried this way when the held entry passes the same trust check as a
-successful open; no admission path treats it as absent storage. For example:
+is retried this way when the held entry itself, not a reparse target, passes
+the same owner and DACL check as a successful open; no admission path treats
+it as absent storage. For example:
 
 - the native root's `writer.lock`, `owner\writer.lock` and each retained
   epoch's `attempts\custody.lock`;
@@ -142,9 +143,9 @@ successful open; no admission path treats it as absent storage. For example:
   `exclusion.lock` and its records;
 - in a LocalDev build, the storage an enrolled run opens.
 
-A held entry whose owner or DACL fails that check, or whose descriptor cannot
-be read, refuses as untrusted instead, so its owner cannot turn a refusal into
-a retry by holding it open. Optional storage that is missing or untrusted
+A held entry that fails that check, or whose descriptor cannot be read,
+refuses as untrusted instead, naming the path, so its owner cannot turn a
+refusal into a retry by holding it open. Optional storage that is missing or untrusted
 (Win32 errors 2, 3 or 5, or an ownership, protection, creation or record
 refusal) stays optional, even while another process holds it: startup
 continues without it on the first attempt and creates nothing in it. Required

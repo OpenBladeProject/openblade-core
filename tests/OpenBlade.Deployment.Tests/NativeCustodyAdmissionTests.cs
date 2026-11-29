@@ -285,6 +285,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         {
             // The held root refuses as untrusted, not as a sharing violation.
             var refusal = Assert.IsType<UnauthorizedAccessException>(Record.Exception(() => WindowsNativeEpochFiles.OpenProtected(root).Dispose()));
+            Assert.Equal("The held native epoch path is untrusted: " + root, refusal.Message);
             Assert.Equal(Failure.Fence, ReleaseClassify(refusal));
             AdmitsOnceWithoutOptionalStorage(name, epochs, files, ProductShapedStorage(name, root, files));
         }
@@ -309,14 +310,98 @@ public sealed partial class ManagedMailboxCorrectionTests
         var waits = new List<TimeSpan>();
         int attempts = 0;
         NativeCustodyFenceException fence;
-        using (new FileStream(writer.FullName, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (HoldFile(writer.FullName))
         {
             fence = Assert.Throws<NativeCustodyFenceException>(
                 () => ReleaseAdmit(() => { attempts++; return ReleaseAdmission(files, epochs); }, waits.Add));
         }
         Assert.IsType<UnauthorizedAccessException>(fence.InnerException);
+        // The reason names the held path.
+        Assert.Equal("The held native epoch path is untrusted: " + writer.FullName, fence.Message);
         Assert.Equal(1, attempts);
         Assert.Empty(waits);
+    }
+
+    // A squatted junction to a trusted directory: the probe reads the
+    // junction's own descriptor, never its target's, or a trusted target would
+    // turn the squat back into retried contention.
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("share-none")]
+    public void HeldJunctionSquatStaysOptional(string mode)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var scratch = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string target = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        // The target alone passes a protected root's owner and DACL check.
+        WindowsNativeEpochFiles.OpenProtected(target).Dispose();
+        string junction = Path.Combine(scratch.Root, "junction");
+        CreateJunction(junction, target);
+        try
+        {
+            using (HoldDirectory(junction, mode))
+            {
+                Assert.IsType<UnauthorizedAccessException>(Record.Exception(() => WindowsNativeEpochFiles.OpenProtected(junction).Dispose()));
+                AdmitsOnceWithoutOptionalStorage("managed", epochs, files, ProductShapedStorage("managed", junction, files));
+            }
+        }
+        finally { Directory.Delete(junction); }
+    }
+
+    // A held handoff exclusion with an ordinary inherited DACL is a public
+    // lock, which private custody never adopts: it fences on the first
+    // attempt, as it does unheld, and is never retried.
+    [Fact]
+    public void HeldPublicExclusionLockFencesOnFirstAttempt()
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture(); using var epochs = Bootstrap();
+        string exclusion = Path.Combine(files.Root, "exclusion.lock");
+        File.WriteAllBytes(exclusion, []);
+        Assert.IsType<UnauthorizedAccessException>(Record.Exception(() => files.AcquireServiceCustody(exclusion).Dispose()));
+        var waits = new List<TimeSpan>();
+        int attempts = 0;
+        NativeCustodyFenceException fence;
+        using (HoldFile(exclusion))
+        {
+            fence = Assert.Throws<NativeCustodyFenceException>(
+                () => ReleaseAdmit(() => { attempts++; return ReleaseAdmission(files, epochs); }, waits.Add));
+        }
+        Assert.Equal("The held native epoch path is untrusted: " + exclusion, fence.Message);
+        Assert.Equal(1, attempts);
+        Assert.Empty(waits);
+    }
+
+    // Authenticated legacy cleanup also accepts a legacy public lock's DACL,
+    // so the same held lock is contention for that open and untrusted for the
+    // private-custody open.
+    [Fact]
+    public void HeldLegacyCleanupLockIsContentionOnlyForTheLegacyCleanupOpen()
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string path = Path.Combine(files.Root, "legacy-custody.lock");
+        File.WriteAllBytes(path, []);
+        files.AcquireServiceCustody(path, authenticatedLegacyCleanup: true).Dispose();
+        using (HoldFile(path))
+        {
+            Assert.Equal(Failure.Contention, ReleaseClassify(
+                Assert.ThrowsAny<IOException>(() => files.AcquireServiceCustody(path, authenticatedLegacyCleanup: true))));
+            var refusal = Assert.IsType<UnauthorizedAccessException>(Record.Exception(() => files.AcquireServiceCustody(path)));
+            Assert.Equal("The held native epoch path is untrusted: " + path, refusal.Message);
+        }
+    }
+
+    private static void CreateJunction(string junction, string target)
+    {
+        using var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            ArgumentList = { "/d", "/c", "mklink", "/J", junction, target },
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+        })!;
+        mklink.StandardOutput.ReadToEnd();
+        mklink.WaitForExit();
+        Assert.Equal(0, mklink.ExitCode);
+        Assert.True(File.GetAttributes(junction).HasFlag(FileAttributes.ReparsePoint));
     }
 
     // Only the listed refusals mean unavailable storage. Any other failure of
@@ -449,16 +534,37 @@ public sealed partial class ManagedMailboxCorrectionTests
     // sharing everything, as a rename or removal does; "share-none" lists it
     // sharing nothing. Either makes a pin, which shares read and write but
     // not delete, fail with a sharing violation.
-    private static Microsoft.Win32.SafeHandles.SafeFileHandle HoldDirectory(string directory, string mode)
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle HoldDirectory(string directory, string mode)
     {
         const uint delete = 0x00010000, list = 0x00000001, shareAll = 7, shareNone = 0;
-        const uint openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
         var handle = mode == "delete"
-            ? CreateFileW(directory, delete, shareAll, 0, openExisting, openReparsePoint | backupSemantics, 0)
-            : CreateFileW(directory, list, shareNone, 0, openExisting, openReparsePoint | backupSemantics, 0);
+            ? CreateFileW(directory, delete, shareAll, 0, OpenExisting, OpenReparsePoint | BackupSemantics, 0)
+            : CreateFileW(directory, list, shareNone, 0, OpenExisting, OpenReparsePoint | BackupSemantics, 0);
         if (handle.IsInvalid) { throw new IOException("The directory could not be held.", new Win32Exception()); }
+        Assert.Equal(NativeCustodyAdmission.SharingViolation, PinShapedOpenError(directory, directory: true));
         return handle;
     }
+
+    // Holds a file sharing nothing, as an exclusive custody lock owner does.
+    internal static FileStream HoldFile(string path)
+    {
+        var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Equal(NativeCustodyAdmission.SharingViolation, PinShapedOpenError(path, directory: false));
+        return held;
+    }
+
+    // The Win32 error of an open shaped like the custody open of this entry
+    // (a directory pin, or an exclusive lock), or 0 when it would succeed.
+    private static int PinShapedOpenError(string path, bool directory)
+    {
+        const uint listAndReadControl = 0x00020001, genericRead = 0x80000000, shareReadWrite = 3, shareNone = 0;
+        using var handle = directory
+            ? CreateFileW(path, listAndReadControl, shareReadWrite, 0, OpenExisting, OpenReparsePoint | BackupSemantics, 0)
+            : CreateFileW(path, genericRead, shareNone, 0, OpenExisting, OpenReparsePoint, 0);
+        return handle.IsInvalid ? System.Runtime.InteropServices.Marshal.GetLastPInvokeError() : 0;
+    }
+
+    private const uint OpenExisting = 3, OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share,
@@ -479,4 +585,48 @@ public sealed partial class ManagedMailboxCorrectionTests
     private static FileStream Hold(WindowsNativeEpochFiles files, WindowsNativeEpochFiles epochs, string name) => name == "exclusion"
         ? files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock"))
         : epochs.AcquireWriter();
+}
+
+// The held-entry probe opens one handle per contended open and must close it
+// before the contention is reported. Handle counts are process-wide, so this
+// runs alone, after the parallel tests, with no GC that could finalize a
+// leaked handle while it counts.
+[CollectionDefinition(nameof(NativeCustodyProbeHandleTests), DisableParallelization = true)]
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+public sealed class NativeCustodyProbeHandleTestsCollection;
+
+[Collection(nameof(NativeCustodyProbeHandleTests))]
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+public sealed class NativeCustodyProbeHandleTests
+{
+    [Fact]
+    public void TrustedHeldProbeReleasesItsHandle()
+    {
+        const int Probes = 256;
+        using var files = ManagedMailboxCorrectionTests.Handoff();
+        string exclusion = Path.Combine(files.Root, "exclusion.lock");
+        using var held = ManagedMailboxCorrectionTests.HoldFile(exclusion);
+        // Warm the path so one-time allocations and handles are not counted.
+        Assert.ThrowsAny<IOException>(() => files.AcquireServiceCustody(exclusion));
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        Assert.True(GC.TryStartNoGCRegion(64L * 1024 * 1024));
+        int before, after;
+        try
+        {
+            before = HandleCount();
+            for (int i = 0; i < Probes; i++) { Assert.ThrowsAny<IOException>(() => files.AcquireServiceCustody(exclusion)); }
+            after = HandleCount();
+        }
+        finally
+        {
+            if (System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) { GC.EndNoGCRegion(); }
+        }
+        Assert.InRange(after - before, int.MinValue, Probes / 8);
+    }
+
+    private static int HandleCount()
+    {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        return process.HandleCount;
+    }
 }
