@@ -2127,7 +2127,10 @@ succeed. The parent uses overlapped I/O and the child writes only two typed
 replies. Standard error goes to `NUL`. The original process handle must signal
 before replacement. The stop deadline bounds the caller's wait, while the
 observer retains the handle and keeps checking after a timeout or a failed
-wait. Diagnostics distinguish the native launch or I/O stage from the
+wait. A one-shot thread-pool wait on the process handle wakes the observer,
+as managed `WaitForExitAsync` does, so nothing wakes while the child runs. A
+failed check, or a wait that cannot be registered, is retried after 10 ms,
+doubling to once a second. Diagnostics distinguish the native launch or I/O stage from the
 exit-observation stage.
 [Process creation attributes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) ·
 [Job objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) ·

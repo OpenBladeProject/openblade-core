@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::{OsStr, OsString, c_void},
     fs::{self, File},
     io,
     os::windows::{
@@ -12,9 +12,10 @@ use std::{
     },
     path::{Path, PathBuf},
     ptr::{null, null_mut},
+    sync::Mutex,
 };
 
-use tokio::{io::join, net::windows::named_pipe::NamedPipeServer};
+use tokio::{io::join, net::windows::named_pipe::NamedPipeServer, sync::oneshot};
 use windows_sys::{
     Win32::{
         Foundation::{
@@ -38,10 +39,11 @@ use windows_sys::{
             Threading::{
                 CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
                 DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcessId,
-                InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+                INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-                PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-                UpdateProcThreadAttribute, WaitForSingleObject,
+                PROCESS_INFORMATION, RegisterWaitForSingleObject, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, UnregisterWaitEx, UpdateProcThreadAttribute, WT_EXECUTEONLYONCE,
+                WaitForSingleObject,
             },
         },
     },
@@ -53,6 +55,9 @@ use super::{Fault, Image, Pipes, ProcessOwner, Stage};
 const PIPE_BUFFER: u32 = 4096;
 
 pub(super) struct Process {
+    // Declared first: the wait is unregistered before the handle it waits on
+    // is closed.
+    wait: Option<ExitWait>,
     job: Option<OwnedHandle>,
     process: OwnedHandle,
 }
@@ -60,6 +65,12 @@ pub(super) struct Process {
 impl ProcessOwner for Process {
     fn close_job(&mut self) {
         drop(self.job.take());
+    }
+
+    fn exit_signal(&mut self) -> Result<oneshot::Receiver<()>, Fault> {
+        let (wait, signal) = ExitWait::register(self.process.as_raw_handle())?;
+        self.wait = Some(wait);
+        Ok(signal)
     }
 
     fn exited(&self) -> Result<bool, Fault> {
@@ -73,6 +84,68 @@ impl ProcessOwner for Process {
                 io::ErrorKind::InvalidData.into(),
             )),
         }
+    }
+}
+
+type SignalSlot = Mutex<Option<oneshot::Sender<()>>>;
+
+/// A one-shot thread-pool wait on a handle: the callback sends once when the
+/// handle signals, and no thread or timer wakes before that.
+pub(super) struct ExitWait {
+    handle: HANDLE,
+    /// Owned by this wait; the callback borrows it until unregistration.
+    slot: *mut SignalSlot,
+}
+
+// SAFETY: the wait handle and the slot are owned by this value alone; the
+// slot is a Mutex, so the pool callback may use it from its own thread.
+unsafe impl Send for ExitWait {}
+
+impl ExitWait {
+    /// Waits on `object`, which the caller keeps open until this is dropped.
+    pub(super) fn register(object: HANDLE) -> Result<(Self, oneshot::Receiver<()>), Fault> {
+        let (sender, signal) = oneshot::channel();
+        let slot = Box::into_raw(Box::new(Mutex::new(Some(sender))));
+        let mut handle = null_mut();
+        // SAFETY: `object` is a live waitable handle the caller keeps open
+        // until this wait is dropped, and `slot` stays valid until then.
+        let registered = unsafe {
+            RegisterWaitForSingleObject(
+                &mut handle,
+                object,
+                Some(signaled),
+                slot.cast_const().cast(),
+                INFINITE,
+                WT_EXECUTEONLYONCE,
+            )
+        };
+        if registered == 0 {
+            let fault = last(Stage::ObserveExit);
+            // SAFETY: registration failed, so no callback holds the slot.
+            drop(unsafe { Box::from_raw(slot) });
+            return Err(fault);
+        }
+        Ok((Self { handle, slot }, signal))
+    }
+}
+
+impl Drop for ExitWait {
+    fn drop(&mut self) {
+        // SAFETY: a registered wait handle. INVALID_HANDLE_VALUE waits for a
+        // running callback, so none can use the slot after a success.
+        if unsafe { UnregisterWaitEx(self.handle, INVALID_HANDLE_VALUE) } != 0 {
+            // SAFETY: the slot came from Box::into_raw and is unreferenced.
+            drop(unsafe { Box::from_raw(self.slot) });
+        }
+        // Otherwise a callback might still run: the slot is leaked, not freed.
+    }
+}
+
+unsafe extern "system" fn signaled(slot: *mut c_void, _timed_out: bool) {
+    // SAFETY: the slot outlives the registration (`ExitWait::drop`).
+    let slot = unsafe { &*slot.cast::<SignalSlot>() };
+    if let Some(sender) = slot.lock().ok().and_then(|mut sender| sender.take()) {
+        let _ = sender.send(());
     }
 }
 
@@ -184,6 +257,7 @@ pub(super) fn launch(spec: &Image) -> Result<(Process, ParentPipes), Fault> {
     drop(unsafe { OwnedHandle::from_raw_handle(created.hThread) });
     Ok((
         Process {
+            wait: None,
             job: Some(job),
             process,
         },

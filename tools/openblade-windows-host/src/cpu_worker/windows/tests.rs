@@ -2,14 +2,41 @@ use super::*;
 
 use std::{
     collections::VecDeque,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::{sync::oneshot::error::TryRecvError, task::yield_now, time::advance};
 
 struct ScriptedProcess {
     closed: Arc<AtomicBool>,
     waits: Mutex<VecDeque<Result<bool, Fault>>>,
+    /// Every exit check, so a test sees each wakeup.
+    checks: Arc<AtomicUsize>,
+    /// The process signal, or none when its registration fails.
+    signal: Option<oneshot::Receiver<()>>,
 }
+
+impl ScriptedProcess {
+    fn new(
+        closed: Arc<AtomicBool>,
+        waits: impl IntoIterator<Item = Result<bool, Fault>>,
+        signal: Option<oneshot::Receiver<()>>,
+    ) -> (Self, Arc<AtomicUsize>) {
+        let checks = Arc::new(AtomicUsize::new(0));
+        let process = Self {
+            closed,
+            waits: Mutex::new(waits.into_iter().collect()),
+            checks: checks.clone(),
+            signal,
+        };
+        (process, checks)
+    }
+}
+
+const UNREGISTERED: Fault = Fault {
+    stage: Stage::ObserveExit,
+    win32: Some(8),
+    kind: io::ErrorKind::OutOfMemory,
+};
 
 impl ProcessOwner for ScriptedProcess {
     fn close_job(&mut self) {
@@ -17,7 +44,12 @@ impl ProcessOwner for ScriptedProcess {
     }
 
     fn exited(&self) -> Result<bool, Fault> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
         self.waits.lock().unwrap().pop_front().unwrap_or(Ok(false))
+    }
+
+    fn exit_signal(&mut self) -> Result<oneshot::Receiver<()>, Fault> {
+        self.signal.take().ok_or(UNREGISTERED)
     }
 }
 
@@ -65,21 +97,17 @@ async fn stop_during_launch_never_delivers_the_late_stream() {
     assert_eq!(stream.try_recv(), Err(TryRecvError::Empty));
     request_stop.send_replace(Some(Instant::now()));
     assert_eq!(*seen.borrow(), Exit::Pending);
+    let (fire, signal) = oneshot::channel();
+    let (process, _) = ScriptedProcess::new(closed.clone(), [Ok(false), Ok(true)], Some(signal));
     assert!(
         complete_launch
-            .send(Launch::Started(
-                ScriptedProcess {
-                    closed: closed.clone(),
-                    waits: Mutex::new(VecDeque::from([Ok(false), Ok(true)])),
-                },
-                Ok(())
-            ))
+            .send(Launch::Started(process, Ok(())))
             .is_ok()
     );
     yield_now().await;
     assert!(closed.load(Ordering::SeqCst));
     assert_eq!(*seen.borrow(), Exit::Pending);
-    advance(EXIT_POLL_INTERVAL).await;
+    fire.send(()).unwrap();
     task.await.unwrap();
     assert_eq!(*seen.borrow(), Exit::Confirmed);
     assert_eq!(stream.try_recv(), Err(TryRecvError::Closed));
@@ -94,17 +122,14 @@ async fn pipe_registration_failure_waits_for_exact_exit_after_a_failed_wait() {
     let closed = Arc::new(AtomicBool::new(false));
     let registration = Fault::new(Stage::RegisterPipe, io::Error::from_raw_os_error(87));
     let wait = Fault::new(Stage::ObserveExit, io::Error::from_raw_os_error(6));
-    let observed_close = closed.clone();
+    let (fire, signal) = oneshot::channel();
+    let (process, checks) = ScriptedProcess::new(
+        closed.clone(),
+        [Err(wait), Ok(false), Ok(true)],
+        Some(signal),
+    );
     let task = tokio::spawn(run_generation(
-        async move {
-            Launch::Started(
-                ScriptedProcess {
-                    closed: observed_close,
-                    waits: Mutex::new(VecDeque::from([Err(wait), Ok(false), Ok(true)])),
-                },
-                Err(registration),
-            )
-        },
+        async move { Launch::Started(process, Err(registration)) },
         stop,
         exit,
         deliver,
@@ -120,12 +145,166 @@ async fn pipe_registration_failure_waits_for_exact_exit_after_a_failed_wait() {
             observation: Some(wait),
         }
     );
-    advance(EXIT_POLL_INTERVAL).await;
+    // A failed check is retried on a timer; a passing one then waits for
+    // the process signal alone.
+    advance(EXIT_RECHECK_FIRST).await;
     yield_now().await;
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
     assert_eq!(*seen.borrow(), Exit::Unobservable);
-    advance(EXIT_POLL_INTERVAL).await;
+    advance(Duration::from_secs(3600)).await;
+    yield_now().await;
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    fire.send(()).unwrap();
     task.await.unwrap();
     assert_eq!(*seen.borrow(), Exit::Confirmed);
+}
+
+/// Managed `WaitForExitAsync`: a live helper wakes nothing until its process
+/// signals or Stop is asked for, however long it runs.
+#[tokio::test(start_paused = true)]
+async fn a_live_helper_wakes_nothing_until_its_process_signals() {
+    let (request_stop, stop) = watch::channel(None);
+    let (exit, seen) = watch::channel(Exit::Pending);
+    let (deliver, stream) = oneshot::channel::<Result<(), Fault>>();
+    let closed = Arc::new(AtomicBool::new(false));
+    let (fire, signal) = oneshot::channel();
+    let (process, checks) = ScriptedProcess::new(
+        closed.clone(),
+        [Ok(false), Ok(false), Ok(true)],
+        Some(signal),
+    );
+    let task = tokio::spawn(run_generation(
+        async move { Launch::Started(process, Ok(())) },
+        stop,
+        exit,
+        deliver,
+        FaultLog::default(),
+    ));
+    assert_eq!(stream.await.unwrap(), Ok(()));
+    for _ in 0..24 {
+        advance(Duration::from_secs(3600)).await;
+        yield_now().await;
+    }
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+    assert!(!closed.load(Ordering::SeqCst));
+
+    request_stop.send_replace(Some(Instant::now()));
+    yield_now().await;
+    assert!(closed.load(Ordering::SeqCst));
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    advance(Duration::from_secs(3600)).await;
+    yield_now().await;
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    assert_eq!(*seen.borrow(), Exit::Pending);
+
+    fire.send(()).unwrap();
+    task.await.unwrap();
+    assert_eq!(checks.load(Ordering::SeqCst), 3);
+    assert_eq!(*seen.borrow(), Exit::Confirmed);
+}
+
+/// Exit checks that keep failing stay unobservable and back off to one a
+/// second instead of spinning; so do checks with no process signal.
+#[tokio::test(start_paused = true)]
+async fn failing_or_unsignalled_exit_checks_back_off() {
+    let wait = Fault::new(Stage::ObserveExit, io::Error::from_raw_os_error(6));
+    for (waits, signalled) in [
+        (vec![Err(wait); 1000], true),
+        (vec![Ok(false); 1000], false),
+    ] {
+        let (_request_stop, stop) = watch::channel(None);
+        let (exit, seen) = watch::channel(Exit::Pending);
+        let (deliver, _stream) = oneshot::channel::<Result<(), Fault>>();
+        let log = FaultLog::default();
+        let (_fire, signal) = oneshot::channel();
+        let (process, checks) = ScriptedProcess::new(
+            Arc::new(AtomicBool::new(false)),
+            waits,
+            signalled.then_some(signal),
+        );
+        let task = tokio::spawn(run_generation(
+            async move { Launch::Started(process, Ok(())) },
+            stop,
+            exit,
+            deliver,
+            log.clone(),
+        ));
+        for _ in 0..6000 {
+            advance(EXIT_RECHECK_FIRST).await;
+        }
+        // At 0, then after 10, 20, ... 640 ms, then once a second: 66 checks
+        // in 60 s, where a 10 ms poll would make 6000.
+        let made = checks.load(Ordering::SeqCst);
+        assert!((64..=67).contains(&made), "{signalled}: {made}");
+        if signalled {
+            assert_eq!(*seen.borrow(), Exit::Unobservable);
+            assert_eq!(log.lock().unwrap().observation, Some(wait));
+        } else {
+            assert_eq!(*seen.borrow(), Exit::Pending);
+            assert_eq!(log.lock().unwrap().observation, Some(UNREGISTERED));
+        }
+        task.abort();
+    }
+}
+
+/// An abandoned process signal falls back to timed checks.
+#[tokio::test(start_paused = true)]
+async fn an_abandoned_process_signal_falls_back_to_timed_checks() {
+    let (_request_stop, stop) = watch::channel(None);
+    let (exit, seen) = watch::channel(Exit::Pending);
+    let (deliver, _stream) = oneshot::channel::<Result<(), Fault>>();
+    let (fire, signal) = oneshot::channel::<()>();
+    drop(fire);
+    let (process, checks) = ScriptedProcess::new(
+        Arc::new(AtomicBool::new(false)),
+        [Ok(false), Ok(false), Ok(true)],
+        Some(signal),
+    );
+    let task = tokio::spawn(run_generation(
+        async move { Launch::Started(process, Ok(())) },
+        stop,
+        exit,
+        deliver,
+        FaultLog::default(),
+    ));
+    for _ in 0..16 {
+        yield_now().await;
+    }
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    advance(EXIT_RECHECK_FIRST).await;
+    task.await.unwrap();
+    assert_eq!(*seen.borrow(), Exit::Confirmed);
+}
+
+/// The native wait sends once when its handle signals, and a wait dropped
+/// first unregisters without sending.
+#[allow(unsafe_code)]
+#[tokio::test]
+async fn the_native_exit_wait_signals_once_its_handle_does() {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
+    let event = || {
+        // SAFETY: an unnamed manual-reset event, owned at once.
+        let handle = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!handle.is_null());
+        unsafe { OwnedHandle::from_raw_handle(handle) }
+    };
+    let set = event();
+    let (wait, mut signal) = native::ExitWait::register(set.as_raw_handle()).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(signal.try_recv(), Err(TryRecvError::Empty));
+    // SAFETY: a live event handle.
+    assert_ne!(unsafe { SetEvent(set.as_raw_handle()) }, 0);
+    tokio::time::timeout(Duration::from_secs(5), signal)
+        .await
+        .expect("the wait never signalled")
+        .unwrap();
+    drop(wait);
+
+    let unset = event();
+    let (wait, signal) = native::ExitWait::register(unset.as_raw_handle()).unwrap();
+    drop(wait);
+    assert!(signal.await.is_err());
 }
 
 #[tokio::test(start_paused = true)]

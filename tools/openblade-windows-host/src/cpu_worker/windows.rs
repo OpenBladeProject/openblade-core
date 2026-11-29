@@ -29,7 +29,10 @@ mod native;
 
 #[cfg(feature = "cpu-worker-fixture")]
 const FIXTURE_NAME: &str = "openblade-cpu-worker-fixture.exe";
-const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// The first timed exit check without a process signal, or after a failed
+/// check; each further one doubles, up to `EXIT_RECHECK_LIMIT`.
+const EXIT_RECHECK_FIRST: Duration = Duration::from_millis(10);
+const EXIT_RECHECK_LIMIT: Duration = Duration::from_secs(1);
 type Pipes = Join<NamedPipeServer, NamedPipeServer>;
 type PipeDelivery = oneshot::Receiver<Result<Pipes, Fault>>;
 
@@ -281,6 +284,10 @@ impl FixtureSupervisor {
 trait ProcessOwner {
     fn close_job(&mut self);
     fn exited(&self) -> Result<bool, Fault>;
+    /// A one-shot wakeup when the process handle signals, as managed
+    /// `WaitForExitAsync` waits. It only prompts a check; `exited` is the
+    /// proof. A dropped sender means no signal can arrive.
+    fn exit_signal(&mut self) -> Result<oneshot::Receiver<()>, Fault>;
 }
 
 enum Launch<P, S> {
@@ -322,8 +329,19 @@ async fn run_generation<P: ProcessOwner, S>(
         owner.close_job();
     }
 
+    // The process handle's own signal wakes the check, so nothing wakes
+    // while the helper runs. Without that signal, or after a failed check,
+    // checks back off to one a second instead.
+    let mut signal = match owner.exit_signal() {
+        Ok(signal) => Some(signal),
+        Err(fault) => {
+            faults.lock().unwrap().observation = Some(fault);
+            None
+        }
+    };
+    let mut recheck = EXIT_RECHECK_FIRST;
     loop {
-        match owner.exited() {
+        let observed = match owner.exited() {
             Ok(true) => {
                 // Finish closing the generation before enabling replacement.
                 owner.close_job();
@@ -331,7 +349,7 @@ async fn run_generation<P: ProcessOwner, S>(
                 exit.send_replace(Exit::Confirmed);
                 return;
             }
-            Ok(false) => {}
+            Ok(false) => true,
             Err(fault) => {
                 faults.lock().unwrap().observation = Some(fault);
                 exit.send_replace(Exit::Unobservable);
@@ -339,19 +357,26 @@ async fn run_generation<P: ProcessOwner, S>(
                     owner.close_job();
                     stopping = true;
                 }
+                false
             }
+        };
+        let timed = (!observed || signal.is_none()).then(|| {
+            let delay = recheck;
+            recheck = (recheck * 2).min(EXIT_RECHECK_LIMIT);
+            delay
+        });
+        // At least one branch is enabled: without a signal the check is timed.
+        tokio::select! {
+            _ = async { signal.as_mut().unwrap().await }, if signal.is_some() => {
+                // Fired or abandoned, it cannot wake again.
+                signal = None;
+            }
+            () = async { sleep(timed.unwrap()).await }, if timed.is_some() => {}
+            _ = stop.changed(), if !stopping => {}
         }
-        if stopping {
-            sleep(EXIT_POLL_INTERVAL).await;
-        } else {
-            tokio::select! {
-                _ = sleep(EXIT_POLL_INTERVAL) => {}
-                _ = stop.changed() => {}
-            }
-            if stop_requested(&stop) {
-                owner.close_job();
-                stopping = true;
-            }
+        if !stopping && stop_requested(&stop) {
+            owner.close_job();
+            stopping = true;
         }
     }
 }
