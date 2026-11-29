@@ -69,7 +69,7 @@ internal static class ExperimentalBladeModels
                         "SynapseSourceBackedWithoutPhysicalValidation", sources) }
                     : []),
                 .. (ExperimentalBladePort.SupportsIndependentLighting(model)
-                    ? new ExperimentalFeatureEvidence[] { new(model.ProductId is 0x0246 or 0x0268 or 0x028A
+                    ? new ExperimentalFeatureEvidence[] { new(model.ProductId is 0x0246 or 0x0268 or 0x026F or 0x028A
                         ? "IndependentKeyboardBrightness" : "IndependentKeyboardBrightnessAndLogo",
                         "SynapseSourceBackedWithoutPhysicalValidation", sources) }
                     : []),
@@ -475,6 +475,13 @@ internal static class ExperimentalBladeModels
             "main.f9ef043eaf3feceba719.js", "rzDevice25.9c9299b0f9660c882e16.js",
             "330835150F88BC505B181EAC4828506750CD7365F9F4CB242437CF3CFC133A24", false, turbo: false, silent: false, balancedDc: false,
             batteryProtection: false, custom: false, gaming: true, creator: true),
+        // Four linuxhw DMI reports give this exact product; product 623 (Dana6)
+        // ships PID026fDrv. Its command and LED modules match reviewed 582 code.
+        // See evidence/source-reviewed-blades/2026-11-29-rz09-0369.json.
+        CreateSourceReviewed("RZ09-0369", "Blade 15 Base Model (Early 2021) - RZ09-0369", 0x026F,
+            "main.9b9ff20720f2649dd2c3.js", "rzDevice25.760fb43cfc54781c4bcb.js",
+            "502FFA07ABFB482DCF1BB749CA42CE16BA78F4A7393B55701E11AF68F0D761B5", false, turbo: false, silent: false, balancedDc: false,
+            batteryProtection: false, custom: false, gaming: true, creator: true),
         // RZ09-0301 is Mid 2019 Advanced (Razer answer 1580). Product 581
         // explicitly admits ordinary and Mercury editions; the original Mid 2019
         // Advanced owner report corroborates 0245 (OpenRGB issue 199).
@@ -582,6 +589,14 @@ internal static class ExperimentalBladeModels
                 "https://apps.razer.com/synapse/products/616/ui/static/js/main.700be592.js;SHA256=A802348F6BA596483A820A90D583C3680903C74AEB1CCB559174CBEB47C0E2F2",
                 "https://apps.razer.com/synapse/products/616/mw/rzDevice25LedMatrix.4c26238bf2faca60f170.js;SHA256=90578F207DC08DFD31291281D4381E442426757900A061FAAA97D9ABAFD99D8B",
                 "https://apps.razer.com/synapse/products/616/mw/rzDevice25LedMatrixBlade.4495de9ea9ea03b9e8de.js;SHA256=3B48422C14BDC098904459710AF66336429EC4350623C197A6994CCC4433D4C9"],
+            623 => [
+                "https://apps.razer.com/synapse/products/623/mw/6737.ff6dcfb3dd299809a036.js;SHA256=B4196CA740BD2443DC4AFC33C6F04BF9A9FCA98818BCE9720C4F1409FAB8C877",
+                "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js;SHA256=494241CE0F86D80735DFE8121660892BD2B5848F2C0E3F778E9DBEA06FB166A2",
+                "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js;SHA256=502FFA07ABFB482DCF1BB749CA42CE16BA78F4A7393B55701E11AF68F0D761B5",
+                "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js;SHA256=D2FF51D5923BE5453A22A1ED91B13FDDA709AAA22D0AF6EE8E5BC26108C70E6B",
+                "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js;SHA256=8BC9F16B99077E69D9AB8C383E1483055CFB10FAD1160C1BC66045CF80B3BE4D",
+                "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrix.2380cb0164529ea7f623.js;SHA256=DF4E0C1E7459C60217B5709B71E232EFC8FFCE499EE3D8784648F20B46223B3A",
+                "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBlade.d876e81de1dfce7ad87a.js;SHA256=CC61BCF79039F7E63464131A13C6897233C1A74DAA0F3AF60CCFD57AE405D828"],
             624 => [
                 "https://apps.razer.com/synapse/products/624/mw/6737.6b47e5cb8059a1bdacfb.js;SHA256=C36EFB8BD1F15DC65F8C235895EFA5F20A59D71D45BC6D22BF92D88C9C8D79F7",
                 "https://apps.razer.com/synapse/products/624/mw/main.c661207b6abe5eb319cb.js;SHA256=50DFF3488639F22BD3890596A047378D14CB52334A49EDDCEDDAFC7EAF0669C2",

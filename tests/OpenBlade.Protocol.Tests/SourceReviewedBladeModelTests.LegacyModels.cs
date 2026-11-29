@@ -8,9 +8,9 @@ public sealed partial class SourceReviewedBladeModelTests
 
     private static bool IsLegacyAdvanced(int product) => LegacyAdvancedProductIds.Contains(product);
 
-    public static TheoryData<int> LegacyProducts => new() { 0x024C, 0x0234, 0x0245, 0x0246, 0x0253, 0x0268 };
+    public static TheoryData<int> LegacyProducts => new() { 0x024C, 0x0234, 0x0245, 0x0246, 0x0253, 0x0268, 0x026F };
     public static TheoryData<int> LegacyAdvancedProducts => new() { 0x024C, 0x0234, 0x0245, 0x0253 };
-    public static TheoryData<int> LegacyBaseProducts => new() { 0x0246, 0x0268 };
+    public static TheoryData<int> LegacyBaseProducts => new() { 0x0246, 0x0268, 0x026F };
 
     [Theory]
     [MemberData(nameof(LegacyProducts))]
@@ -314,7 +314,7 @@ public sealed partial class SourceReviewedBladeModelTests
     [Fact]
     public async Task GamingAndCreator_DoNotBroadenPreviouslyAdmittedModels()
     {
-        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model => model.ProductId is not (0x0246 or 0x0268 or 0x0255)))
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model => model.ProductId is not (0x0246 or 0x0268 or 0x026F or 0x0255)))
         {
             var session = new Session();
             await using var port = Create(model.ProductId, session);

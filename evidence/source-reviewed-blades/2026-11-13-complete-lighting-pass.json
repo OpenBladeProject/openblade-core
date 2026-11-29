@@ -284,6 +284,25 @@
       "physicalValidation": "Pending for these additions."
     },
     {
+      "model": "RZ09-0369",
+      "pid": "026F",
+      "primaryEvidence": "Exact-model Synapse independent fields (product 623); its LED modules match reviewed product 582 code. See 2026-11-29-rz09-0369.json.",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [],
+      "independentFieldControls": true,
+      "frameTransport": "Not admitted; no firmware effect baseline or restoration is established.",
+      "geometry": "Not admitted by this backend.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Independent keyboard brightness field; no logo; keyboard effect/RGB unavailable.",
+      "restoration": "Field-specific baseline and readback; no effect or pixel write.",
+      "gaps": [
+        "No exact-model keyboard MCU or upstream effect setter was reviewed.",
+        "Synapse quick effects are host-rendered and do not establish a firmware effect readback."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
       "model": "RZ09-0370",
       "pid": "0270",
       "primaryEvidence": "Exact-model Synapse independent fields; pinned OpenRazer/OpenRGB setter cross-check after MCU inventory",
