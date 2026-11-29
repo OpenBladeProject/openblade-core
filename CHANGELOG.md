@@ -7,7 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Support Blade 15 Base (Early 2021, RZ09-0369) with temperatures, fan speeds, Balanced, Gaming and Creator modes, Automatic, fixed fans and fan curves from 4200 to 5400 RPM, and keyboard brightness. Synapse has no Silent mode for this laptop. Physical validation is pending. ([#PRNUM](https://github.com/OpenBladeProject/openblade-core/pull/PRNUM))
+- Support Blade 15 Base (Early 2021, RZ09-0369) with temperatures, fan speeds, Balanced, Gaming and Creator modes, Automatic, fixed fans and fan curves from 4200 to 5400 RPM, and keyboard brightness. Synapse has no Silent mode for this laptop. Physical validation is pending. ([#1026](https://github.com/OpenBladeProject/openblade-core/pull/1026))
 
 ### Fixed
 

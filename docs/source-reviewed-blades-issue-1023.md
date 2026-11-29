@@ -44,8 +44,9 @@ Synapse's Gaming mode passes the `0D/83` GPU and VRAM fields to native
 observed only and does not reproduce it.
 
 Charge limits, temporary full charge, Maximum Fans, keyboard effects and frames,
-HyperBoost, native GPU overclocking and Fan Stop are unavailable. The driver
-catalog review records a NotEstablished decision for every existing artifact;
+HyperBoost, native GPU overclocking and Fan Stop are unavailable. The
+[companion catalog review](https://github.com/OpenBladeProject/blade-driver-catalog/pull/31)
+records a NotEstablished decision for every existing artifact;
 keyboard-driver, THX and other driver integrations are not admitted.
 Software tests cover failure and recovery. Physical setting changes,
 restoration and lifecycle behavior remain untested.
