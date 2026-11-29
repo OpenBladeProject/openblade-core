@@ -708,6 +708,7 @@ public sealed class WindowsNativeEpochTests
         // The features and the marker build.rs gives each admitted Service composition
         // built with service-live-readings-v1. Packaging has not admitted the 0D/88 read,
         // so the image is refused by name rather than taken for the composition it extends.
+        // The feature implies driver-api-trust for the CPU helper's PawnIO catalog check.
         const string marker = "service-live-readings-v1";
         const string refusal = "The live-reading read is not admitted for packaging.";
         (string Features, string Admitted, string Policy)[] compositions =
@@ -721,7 +722,7 @@ public sealed class WindowsNativeEpochTests
         {
             Assert.Equal(policy, NativeArtifact.Inspect(
                 [.. Image("service", schema: 2, features: features, capabilities: admitted)], "service", new string('a', 40)).StartupPolicy);
-            string built = features.Replace("service-mailbox-observation-v1,", marker + ",service-mailbox-observation-v1,", StringComparison.Ordinal);
+            string built = string.Join(',', features.Split(',').Append("driver-api-trust").Append(marker).Order(StringComparer.Ordinal));
             foreach (string claimed in new[] { admitted + "," + marker, admitted })
             {
                 var refused = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
