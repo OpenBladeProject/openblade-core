@@ -22,8 +22,10 @@ equal the decimal USB PID (0x026F is 623). A pinned OpenRazer header names
 
 Product 623 (`Dana6`) is a separate build of the same code as product 582
 (RZ09-0300). After replacing Sentry IDs, release IDs, the webpack chunk
-namespace and source-map names, its `rzDevice25`, LED matrix and Wattage modules
-match the pinned 582 files. The middleware `main`, `6737` and UI bundles are
+namespace and source-map names, its `rzDevice25`, `rzDevice25LedMatrix` and
+Wattage modules match the pinned 582 files. The two `rzDevice25LedMatrixBlade`
+modules also match once minified local names of three characters or fewer are
+replaced, because the build swaps some of them. The middleware `main`, `6737` and UI bundles are
 separate builds and are reviewed through their own excerpts.
 
 The exact middleware lists Balanced, Creator and Gaming, each with a
@@ -33,7 +35,8 @@ levels, so Custom is not admitted. Balanced is the only preset shown on battery.
 
 The commands, profile, transport and recovery match the reviewed RZ09-0300 and
 RZ09-0351 path: thermal profile 1, interface 2, report ID 0, a 90-byte body in a
-91-byte feature report and transaction IDs 1–31. Fixed fans and curves
+91-byte feature report, and OpenBlade's shared transaction IDs 1–31. (The
+Synapse encoder itself starts at 0 and cycles 0–30.) Fixed fans and curves
 intersect the 4200–5400 RPM envelope with fresh `0D/83` metadata for the current
 preset. Ordinary controls also run on unclassified external power, as for the
 other Base models. Lighting is independent keyboard brightness (`03/83` and

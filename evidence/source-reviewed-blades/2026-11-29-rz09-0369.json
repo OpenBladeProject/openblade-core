@@ -66,7 +66,8 @@
       "protocolReportBytes": 90,
       "nativeFeatureReportBytes": 91,
       "minimumTransactionId": 1,
-      "maximumTransactionId": 31
+      "maximumTransactionId": 31,
+      "transactionIdNote": "1-31 is the OpenBlade shared source-reviewed transport range, unchanged by this admission. The pinned Synapse encoder starts at 0 and cycles 0-30: _getTransactionId resets 31 to 0 before post-increment."
     },
     "queryProfile": 1,
     "presets": {
@@ -288,10 +289,10 @@
       "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
       "claim": "Exact product 623 binding, guide, interface 2",
       "utf16Start": 142575,
-      "utf16EndExclusive": 142845,
+      "utf16EndExclusive": 142851,
       "utf8Start": 142575,
-      "utf8EndExclusive": 142845,
-      "text": "productId:623,vendorId:5426,deviceName:u,backlightStep:6.25,masterGuideURL:\"https://dl.razer.com/master-guides/RazerSynapse3/Blade-00000623-\",supportPage:\"https://mysupport.razer.com/app/answers/detail/a_id/3641/\",WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterf"
+      "utf8EndExclusive": 142851,
+      "text": "productId:623,vendorId:5426,deviceName:u,backlightStep:6.25,masterGuideURL:\"https://dl.razer.com/master-guides/RazerSynapse3/Blade-00000623-\",supportPage:\"https://mysupport.razer.com/app/answers/detail/a_id/3641/\",WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2}"
     },
     {
       "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
@@ -337,6 +338,15 @@
       "utf8Start": 143420,
       "utf8EndExclusive": 143469,
       "text": "mode:i.mNQ.Productivity_Creator_Mode,title:n.w8F,"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
+      "claim": "Creator: source fan range 4200-5400, default 4800",
+      "utf16Start": 143420,
+      "utf16EndExclusive": 144129,
+      "utf8Start": 143420,
+      "utf8EndExclusive": 144129,
+      "text": "mode:i.mNQ.Productivity_Creator_Mode,title:n.w8F,content:n.Qn5,icon:\"M22,4A18,18,0,1,1,4,22,18.021,18.021,0,0,1,22,4m0-2A20,20,0,1,0,42,22,20,20,0,0,0,22,2ZM11.214,28.884A12.122,12.122,0,0,1,10.9,16.412a11.894,11.894,0,0,1,4.487-4.446,11.663,11.663,0,0,1,6.025-1.495,11.4,11.4,0,0,1,9.837,6.281,11.273,11.273,0,0,1,1.1,5.793,10.784,10.784,0,0,1-2,5.431l4.189,2.812A15.6,15.6,0,0,0,35,14.742a15.4,15.4,0,0,0-5.776-5.77A15.143,15.143,0,0,0,21.405,7,14.949,14.949,0,0,0,13.8,9.332,14.56,14.56,0,0,0,7.042,22.757a14.253,14.253,0,0,0,2.6,7.187ZM32.9,32.025s-9.056-6.379-10.06-6.841a2,2,0,0,0-1.674,3.632C22.166,29.279,32.9,32.025,32.9,32.025Z\",minFanSpeedValue:4200,maxFanSpeedValue:5400,defaultFanSpeedValue:4800}"
     },
     {
       "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
@@ -412,12 +422,12 @@
     },
     {
       "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
-      "claim": "UI binding for product 623",
+      "claim": "UI binding for product 623, interface 2",
       "utf16Start": 4735946,
-      "utf16EndExclusive": 4736216,
+      "utf16EndExclusive": 4736222,
       "utf8Start": 5602991,
-      "utf8EndExclusive": 5603261,
-      "text": "productId:623,vendorId:5426,deviceName:T,backlightStep:6.25,masterGuideURL:\"https://dl.razer.com/master-guides/RazerSynapse3/Blade-00000623-\",supportPage:\"https://mysupport.razer.com/app/answers/detail/a_id/4015/\",WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterf"
+      "utf8EndExclusive": 5603267,
+      "text": "productId:623,vendorId:5426,deviceName:T,backlightStep:6.25,masterGuideURL:\"https://dl.razer.com/master-guides/RazerSynapse3/Blade-00000623-\",supportPage:\"https://mysupport.razer.com/app/answers/detail/a_id/4015/\",WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2}"
     },
     {
       "url": "https://apps.razer.com/synapse/products/623/ui/static/js/main.dc8e0034.js",
@@ -775,28 +785,6 @@
       "text": "ion*(){return this.keepDeviceAwake()}))}exitDimStatus(){return ja(this,void 0,void 0,(function*(){return En.hF(this)}))}getThermalFanIdList(){return ja(this,void 0,void 0,(function*(){return qe._$(this)}))}getThermalFanSpeed(t,n){return ja(this,void 0,void 0,(function*(){return qe.Q(this,t,n)}))}setThermalFanSpeed(t,n,e){return ja(this,void 0,void 0,(function*(){return qe.kU(this,t,n,e)}))}getThermalFanMode(t,n){return ja(this,void 0,void 0,(function*(){return qe.aU(this,t,n)}))}setThermalFanMode(t,n,e,o){return ja(this,void 0,void 0,(function*(){return qe.mc(this,t,n,e,o)}))}getThermalFanInformation(t){return ja(this,void 0,void 0,(function*(){return qe.jY(this,t)}))}setThermalFanTable(t,n,e,o){return ja(this,void 0,void 0,(function*(){return qe.dy(this,t,n,e,o)}))}getThermalReading(){return ja(this,void 0,void 0,(function*(){return qe.Mo(this)}))}getAdvFanMode(t,n){return ja(this,void 0,void 0,(function*(){return qe.WN(this,t,n)}))}setAdvFanMode(t,n,e){return ja(this,void 0,void 0,(function*(){return qe.sw(this,t,n,e)}))}getAdvFanModeWattage(t,n){return ja(this,void 0,void 0,(function*(){return qe.fT("
     },
     {
-      "claim": "_getTransactionId(){",
-      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25DualLinkKeyboard.093377ee2683255289c7.js",
-      "match": "Identical after normalizing minified identifiers of three characters or fewer",
-      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25DualLinkKeyboard.0b2e3a3247535e4b627a.js",
-      "utf16Start": 3811,
-      "utf16EndExclusive": 4931,
-      "utf8Start": 3811,
-      "utf8EndExclusive": 4931,
-      "text": "inerId}`,console.log(\"rzDevice name\",this.name,\"lockName\",this.lockName),this.isDualLink=!0,this.restoreFileSuffix=\"kb\"}_getTransactionId(){return 31===this.transactionId&&(this.transactionId=0),128|this.transactionId++}connectDevice(){var e;return I(this,void 0,void 0,(function*(){const t=\"connectDevice\";if(void 0===this.device)return{result:!1,error:r.ERROR_VALUE_UNDEFINED};const i={result:!1,error:\"\"};if(this.isElectron){const n=c.K_,r=new Uint8Array,a=this._createDataSend(n,r);for(let n=0;n<3;n++)try{const t=[o.Yh()?this.claimInterface:this.reportId,...a],n=yield u.A.connectHidDevice({productId:this.device.productId||this.productId,vendorId:this.device.vendorId,deviceContainerId:this.containerId,claimInterface:this.claimInterface,queryData:t});if(i.result=null==n?void 0:n.result,i.error=null!==(e=null==n?void 0:n.errorMsg)&&void 0!==e?e:\"\",null==n?void 0:n.result)break}catch(e){s.A.error(`${this.name}.${t} i: ${n}, claimInterface:${this.claimInterface}`,e),i.result=!1,i.error=e}}else for(let e=0;e<3;e++)try{s.A.log(`${this._getLoggerPrepend()} ${t}: claimInterface:${this.claimInterface}`),yield this"
-    },
-    {
-      "claim": "_getTransactionId(){",
-      "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25DualLinkMouse.be510366a1da05342a67.js",
-      "match": "Byte-identical text",
-      "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25DualLinkMouse.b1f5a8df95cf70dc274d.js",
-      "utf16Start": 4339,
-      "utf16EndExclusive": 5459,
-      "utf8Start": 4339,
-      "utf8EndExclusive": 5459,
-      "text": "s.name,\"lockName\",this.lockName),this.isDualLink=!0,this.restoreFileSuffix=\"ms\",this.ignoreSetDeviceModeTimeoutError=!1}_getTransactionId(){return 31===this.transactionId&&(this.transactionId=0),this.transactionId++}connectDevice(){var e;return h(this,void 0,void 0,(function*(){const t=\"connectDevice\";if(void 0===this.device)return{result:!1,error:r.ERROR_VALUE_UNDEFINED};const i={result:!1,error:\"\"};if(this.isElectron){const n=c.K_,r=new Uint8Array,a=this._createDataSend(n,r);for(let n=0;n<3;n++)try{const t=[d.Yh()?this.claimInterface:this.reportId,...a],n=yield u.A.connectHidDevice({productId:this.device.productId||this.productId,vendorId:this.device.vendorId,deviceContainerId:this.containerId,claimInterface:this.claimInterface,queryData:t});if(i.result=null==n?void 0:n.result,i.error=null!==(e=null==n?void 0:n.errorMsg)&&void 0!==e?e:\"\",null==n?void 0:n.result)break}catch(e){s.A.error(`${this.name}.${t} i: ${n}, claimInterface:${this.claimInterface}`,e),i.result=!1,i.error=e}}else for(let e=0;e<3;e++)try{s.A.log(`${this._getLoggerPrepend()} ${t}: claimInterface:${this.claimInterface}`),yield this.dev"
-    },
-    {
       "claim": "case s.IH.Gaming_Mode:",
       "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/rzDevice25LedMatrixBlade.a4db46356fdb831037e2.js",
       "match": "Byte-identical text",
@@ -999,10 +987,10 @@
       "reviewedProduct582Source": "https://apps.razer.com/synapse/products/582/mw/main.c9ac81170313d8740ddc.js",
       "match": "Byte-identical text",
       "url": "https://apps.razer.com/synapse/products/623/mw/main.9b9ff20720f2649dd2c3.js",
-      "utf16Start": 1444,
-      "utf16EndExclusive": 1446,
-      "utf8Start": 1444,
-      "utf8EndExclusive": 1446,
+      "utf16Start": 147641,
+      "utf16EndExclusive": 147643,
+      "utf8Start": 147641,
+      "utf8EndExclusive": 147643,
       "text": "[]"
     },
     {
