@@ -1455,14 +1455,21 @@ function-key mode, Gaming Mode and the write-only microphone mute indicator,
 through the reviewed 0F/18, 02/06, 00/08 and 18/04 setters and their getters.
 It follows managed's executor: it saves managed's pending record before the
 setter, reads each readable control back, and stops on an unconfirmed
-submission until a read-only reconciliation, which the next observation runs,
-as managed's does. While the record requires reconciliation, every native
-counterpart of a managed `RequiresReconciliation` or `WritesBlocked` site
+submission until a read-only reconciliation. As managed's, an observation runs
+it and then reports whether the record was resolved; with no client
+observing, the Service runs it for the console user at its first tick and
+after a lifecycle notice, at most every 15 seconds. A client that disconnects
+does not cancel its request, so the request saves its own completion, which
+the write-only indicator, with no getter, needs. An unconfirmed microphone
+indicator stays paused, as managed's does. While the record requires
+reconciliation, every native counterpart of a managed
+`RequiresReconciliation` or `WritesBlocked` site
 pauses with managed's reply: thermal, HyperBoost, fan, battery and lighting
 requests, refresh-rate changes, display-brightness presses, the profile
 triggers, the temporary-charge cancel on Battery, the lighting keepalive and
 frame stream, and the keyboard Driver-mode owner's maintenance and release.
-Paused lifecycle and report reconciliations run once the pause clears. The fan
+A paused lifecycle cause runs once the pause clears, and a paused report's
+reconciliation stays owed for the next report. The fan
 handback at Stop and HyperBoost's lifecycle cleanup still run, unlike
 managed's: native reaches those firmware handoffs directly, and their writes
 touch none of the one-shot controls.
@@ -1477,6 +1484,18 @@ temporary charge), and managed does not read native's record, so a pending
 entry would be lost when managed takes over. Admitting the feature needs that
 family in managed first. The feature is source-reviewed and has not been run
 on a laptop; its attended RZ09-0581 validation is a separate step.
+
+Follow-up, shared with every writer: a client that disconnects drops every
+other mutation request, where managed finishes it. Thermal, fan and battery
+recipes record each journal stage on the job thread, which the reader keeps
+until it retires, so a job that finishes loses no completion record. A drop
+cancels a job still waiting on its setter, though, which can leave its row
+unsettled and fence the store where managed's request would have finished.
+A dropped keyboard lighting request loses the work it does after its job,
+saving the profile lighting intent and starting an animated renderer, and its
+dropped claim latches the lighting doubt, which the next lighting request
+resolves read-only. A dropped thermal reapply has already published its
+rearm. Whether to let those requests finish too is open.
 
 #### Lifecycle operations
 

@@ -1824,3 +1824,31 @@ async fn a_power_change_the_one_shot_record_paused_is_applied_once_it_clears() {
     );
     rig.stop().await;
 }
+
+/// With no client observing, the origin tick's own reconciliation of the
+/// paused record, for the console user, clears the pause, so the power
+/// change it parked is applied at the next lifecycle tick, as managed's
+/// lifecycle observation reads the record back with no client asking
+/// (ServiceLifecycleRefreshLoop.cs 170 and 185).
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_power_change_the_one_shot_record_paused_is_applied_after_the_origin_tick_reads_it() {
+    use super::super::super::one_shot::pend;
+    let vectors: Value = serde_json::from_str(LIFECYCLE_VECTORS).unwrap();
+    let rig = applied_game().await;
+    pend(&rig).await;
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!(owed(&rig), Some(0));
+    let reconcile = rig.source.lock().await.reconcile_paused_laptop_controls();
+    reconcile.unwrap().await.unwrap();
+    let read = sent(&rig);
+    tick(&rig).await;
+    assert!(sent(&rig) > read);
+    assert_eq!(owed(&rig), None);
+    assert_eq!(
+        performance(&rig.get().await),
+        &vector(&vectors, "powerToBattery")["desired"]
+    );
+    rig.stop().await;
+}

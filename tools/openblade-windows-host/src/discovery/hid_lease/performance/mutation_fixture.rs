@@ -241,6 +241,11 @@ pub(crate) struct State {
     /// The next one-shot query's reply times out.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     pub(crate) one_shot_query_timeout: bool,
+    /// Holds the next one-shot frame, a setter or a query, after it was
+    /// sent, on real time until released, as `held_write` holds a thermal
+    /// setter.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(crate) one_shot_held: Option<Arc<AtomicBool>>,
 }
 /// A scripted one-shot setter fault (`State::one_shot_fault`).
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -438,6 +443,8 @@ impl Fixture {
                     let real = false;
                     #[cfg(feature = "service-lighting-v1")]
                     let real = real || s.lighting_real_clock;
+                    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+                    let real = real || s.one_shot_held.is_some();
                     let paused = (latency || permit.is_none() || thermal)
                         && s.held_read.is_none()
                         && s.held_write.is_none()
@@ -896,6 +903,10 @@ impl Port for MemoryPort {
                     (0x0f, 0x18 | 0x98) | (2, 0x06 | 0x86) | (0, 0x08 | 0x88) | (0x18, 0x04) => {
                         s.one_shot_sent
                             .push((class, command, payload.to_vec(), mutation));
+                        if let Some(release) = s.one_shot_held.take() {
+                            self.held = Some(release);
+                            s.holding.notify_one();
+                        }
                         let setter = command & 0x80 == 0;
                         assert_eq!(setter, mutation, "{class:x}/{command:x}");
                         let index = match class {

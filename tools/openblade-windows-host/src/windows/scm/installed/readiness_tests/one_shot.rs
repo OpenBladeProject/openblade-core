@@ -21,6 +21,7 @@ const PENDING: &str =
     "OpenBlade must read the pending laptop-control state before further control writes.";
 const MICROPHONE_PENDING: &str = "The microphone indicator write is unconfirmed. Its firmware state cannot be read; control writes remain paused.";
 const RECONCILED: &str = "Laptop-control state was read. An unconfirmed request will not be replayed automatically; use its explicit control to request it again.";
+const RECOVERED: &str = "Laptop-control recovery was read and reconciled without writes. Unconfirmed intent will not be replayed automatically; use the explicit laptop control to request it again.";
 const IDENTITY_MISMATCH: &str =
     "The laptop identity does not match the retained laptop-control recovery record.";
 const MICROPHONE_APPLIED: &str =
@@ -1072,8 +1073,209 @@ async fn a_job_whose_worker_is_not_confirmed_stopped_replies_pending() {
     assert_eq!(rig.port.state.lock().unwrap().writes, writes);
 }
 
-/// The connection closes while the job's worker is inside its claim, so the
-/// request future is dropped: no reply restores the record. A writer that
+/// How a served one-shot request's connection ends once its job reached a
+/// held point (`serve_until`).
+#[derive(Clone, Copy)]
+enum Ends {
+    /// The client closes the connection; the request runs on.
+    Disconnect,
+    /// The request itself is dropped, as at a Stop or past its deadline.
+    Drop,
+}
+
+/// Holds the next one-shot frame after it is sent (`State::one_shot_held`):
+/// the job's signal and its release.
+fn hold_next_frame(rig: &Rig) -> (Arc<tokio::sync::Notify>, Arc<AtomicBool>) {
+    let release = Arc::new(AtomicBool::new(false));
+    let mut state = rig.port.state.lock().unwrap();
+    state.one_shot_held = Some(release.clone());
+    (state.holding.clone(), release)
+}
+
+/// Serves `request` as USER until `held` signals that its job is inside a
+/// held point, ends the connection as `ends` says, and then runs `release`.
+async fn serve_until(
+    rig: &Rig,
+    request: &Value,
+    held: impl std::future::Future<Output = ()>,
+    release: impl FnOnce(),
+    ends: Ends,
+) {
+    let (mut client, server) = duplex(65536);
+    let source = rig.source.clone();
+    let publications = source.lock().await.publications();
+    let served = serve_connection(
+        Box::new(SidStream {
+            inner: test_stream(server, USER, Fault::None),
+            sid: SID.to_owned(),
+        }),
+        source,
+        publications,
+        Rc::new(Subscriptions::new(2)),
+    );
+    let payload = serde_json::to_vec(request).unwrap();
+    let client_side = async move {
+        crate::service_frame::write_payload(&mut client, &payload)
+            .await
+            .unwrap();
+        held.await;
+        client
+    };
+    match ends {
+        Ends::Disconnect => {
+            let client_side = async move {
+                drop(client_side.await);
+                release();
+            };
+            let (served, ()) = tokio::join!(served, client_side);
+            assert!(!matches!(served, Err(ExchangeError::Runtime(_))));
+        }
+        Ends::Drop => {
+            let client = tokio::select! {
+                biased;
+                client = client_side => client,
+                served = served => panic!("served before the hold: {}", served.is_ok()),
+            };
+            release();
+            drop(client);
+        }
+    }
+}
+
+/// A client that disconnects while its microphone-indicator setter is in
+/// flight does not cancel the request, as managed runs it on the listener's
+/// token (NamedPipeControlServer.cs 401): the request saves its completion
+/// itself, so nothing is left pending once it returns, and writes go.
+#[tokio::test]
+async fn a_disconnected_microphone_request_runs_to_completion() {
+    let rig = observed_thermal().await;
+    let (holding, release) = hold_next_frame(&rig);
+    serve_until(
+        &rig,
+        &request(1, 3, Some(true), None),
+        async move { holding.notified().await },
+        move || release.store(true, Ordering::Release),
+        Ends::Disconnect,
+    )
+    .await;
+    assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
+    assert_eq!(sent(&rig), [(0x18, 0x04, true)]);
+    let thermal = rig.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// Holds the next mutation job's worker after its job finished, before it
+/// retires (`State::on_mutation_retired`): the job's signal and its release.
+fn hold_after_the_job(
+    rig: &Rig,
+) -> (
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (reached, signal) = tokio::sync::oneshot::channel();
+    let reached = StdMutex::new(Some(reached));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = StdMutex::new(held);
+    rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+        if let Some(reached) = reached.lock().unwrap().take() {
+            reached.send(()).ok();
+            held.lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .ok();
+        }
+    }));
+    (signal, release)
+}
+
+/// A microphone-indicator request dropped after its job was acknowledged,
+/// as a Stop can drop it while the worker retires: once it retires, the
+/// next observation saves the completion the request's reply would have,
+/// since the write-only indicator has no getter to read back. Nothing is
+/// replayed, and writes go.
+#[tokio::test]
+async fn a_dropped_acknowledged_microphone_request_saves_its_completion_when_read() {
+    let rig = observed_thermal().await;
+    let (reached, release) = hold_after_the_job(&rig);
+    serve_until(
+        &rig,
+        &request(1, 3, Some(true), None),
+        async move { reached.await.unwrap() },
+        move || release.send(()).unwrap(),
+        Ends::Drop,
+    )
+    .await;
+    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, true)]);
+    status(&rig).await;
+    assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
+    assert_eq!(sent(&rig), [(0x18, 0x04, true)], "nothing replayed");
+    let thermal = rig.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// A readable control's request dropped after its job read the applied
+/// value back: the next observation saves the completion from that reading
+/// and publishes the member, with no getter of its own; writes go.
+#[tokio::test]
+async fn a_dropped_request_that_read_its_value_back_completes_from_that_reading() {
+    let rig = observed_thermal().await;
+    let (reached, release) = hold_after_the_job(&rig);
+    serve_until(
+        &rig,
+        &request(1, 2, Some(true), None),
+        async move { reached.await.unwrap() },
+        move || release.send(()).unwrap(),
+        Ends::Drop,
+    )
+    .await;
+    assert_eq!(entries(&rig), [(2, json!(true), Value::Null, true)]);
+    status(&rig).await;
+    assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
+    assert_eq!(
+        sent(&rig),
+        [(0, 0x08, true), (0, 0x88, false)],
+        "the job's own readback only"
+    );
+    assert_eq!(published(&published_status(&rig).await).2, json!(true));
+    let thermal = rig.set(3, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// A readable control's request dropped while its setter was in flight,
+/// as at a Stop or past its deadline, cancels its job, so the setter may
+/// have been applied: the next observation reads it back with one getter,
+/// the entry resolves, the member is published, and writes go.
+#[tokio::test]
+async fn a_request_dropped_after_its_setter_is_read_back() {
+    let rig = observed_thermal().await;
+    let (holding, release) = hold_next_frame(&rig);
+    serve_until(
+        &rig,
+        &request(1, 2, Some(true), None),
+        async move { holding.notified().await },
+        move || release.store(true, Ordering::Release),
+        Ends::Drop,
+    )
+    .await;
+    assert_eq!(entries(&rig), [(2, json!(true), Value::Null, true)]);
+    let thermal = rig.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["message"], PAUSED, "{thermal}");
+    let frames = sent(&rig).len();
+    status(&rig).await;
+    assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
+    assert_eq!(setters(&rig), 1);
+    assert_eq!(sent(&rig).len(), frames + 1, "one getter");
+    assert_eq!(published(&published_status(&rig).await).2, json!(true));
+    let thermal = rig.set(3, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// A request dropped while its job's worker is inside its claim, as at a
+/// Stop or past its deadline: no reply restores the record. A writer that
 /// drains the retired worker first reads the saved claim afresh and pauses
 /// (the drain forgets the cached pause). The next observation then reads
 /// the dropped job: its claim never reached the setter, so the prior record
@@ -1095,29 +1297,14 @@ async fn a_request_dropped_inside_its_claim_restores_the_prior_record() {
         claimed_tx.send(()).ok();
         held.recv_timeout(std::time::Duration::from_secs(30)).ok();
     }));
-    let (mut client, server) = duplex(65536);
-    let source = rig.source.clone();
-    let publications = source.lock().await.publications();
-    let served = serve_connection(
-        Box::new(SidStream {
-            inner: test_stream(server, USER, Fault::None),
-            sid: SID.to_owned(),
-        }),
-        source,
-        publications,
-        Rc::new(Subscriptions::new(2)),
-    );
-    let payload = serde_json::to_vec(&request(1, 2, Some(true), None)).unwrap();
-    let client_side = async move {
-        crate::service_frame::write_payload(&mut client, &payload)
-            .await
-            .unwrap();
-        claimed_rx.await.unwrap();
-        drop(client);
-    };
-    let (served, ()) = tokio::join!(served, client_side);
-    assert!(!matches!(served, Err(ExchangeError::Runtime(_))));
-    release.send(()).unwrap();
+    serve_until(
+        &rig,
+        &request(1, 2, Some(true), None),
+        async move { claimed_rx.await.unwrap() },
+        move || release.send(()).unwrap(),
+        Ends::Drop,
+    )
+    .await;
     #[cfg(feature = "service-fan-mutation-v2")]
     {
         let writes = rig.port.state.lock().unwrap().writes;
@@ -1131,6 +1318,132 @@ async fn a_request_dropped_inside_its_claim_restores_the_prior_record() {
     assert_eq!(setters(&rig), 0, "the setter was never sent");
     let thermal = rig.set(3, value(1, 1)).await;
     assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// Managed's laptop-recovery observation ends with the recovery's message
+/// (ServiceControlRuntime.cs 17938-17942): that it was read and reconciled
+/// once nothing pends, and the record's pending message while it still
+/// does. An observation with nothing to recover keeps its own message.
+#[tokio::test]
+async fn a_recovery_observation_ends_with_the_recovery_message() {
+    let rig = observed_thermal().await;
+    pend(&rig).await;
+    let recovered = status(&rig).await;
+    assert_eq!(recovered["message"], RECOVERED, "{recovered}");
+    assert_eq!(published_status(&rig).await["message"], RECOVERED);
+    let ordinary = status(&rig).await;
+    assert_ne!(ordinary["message"], RECOVERED, "{ordinary}");
+    fault(&rig, OneShotFault::Timeout);
+    assert_eq!(
+        apply(&rig, 1, 3, Some(true), None).await,
+        (3, INDETERMINATE.into())
+    );
+    let unresolved = status(&rig).await;
+    assert_eq!(unresolved["message"], MICROPHONE_PENDING, "{unresolved}");
+    assert_eq!(published_status(&rig).await["message"], MICROPHONE_PENDING);
+    rig.stop().await;
+}
+
+/// Wires the console user and the lifecycle's write epoch in, as
+/// `Runtime::native` does.
+fn consoled(rig: &Rig) {
+    let custody = rig.custody.clone();
+    rig.runtime.read_console(move || {
+        Some((
+            custody.current_sid.lock().unwrap().clone(),
+            custody.current_session.load(Ordering::Acquire) as u32,
+        ))
+    });
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_admission_epoch(move || custody.lifecycle.active());
+}
+
+/// The origin tick's pace between two reconciliations of a paused record.
+fn pace() -> std::time::Duration {
+    crate::installed::readiness::thermal_mutation::Runtime::one_shot_tick_pace()
+}
+
+/// One origin tick's laptop-control reconciliation, as the serving loop
+/// runs it.
+async fn tick(rig: &Rig) {
+    let reconcile = rig.source.lock().await.reconcile_paused_laptop_controls();
+    if let Some(reconcile) = reconcile {
+        reconcile.await.unwrap();
+    }
+}
+
+/// With no client observing, the origin tick reconciles a restarted
+/// Service's paused record for the console user, as managed's startup
+/// observation does (ServiceStartupCoordinator.cs 85): writes go before any
+/// observation, and nothing is replayed.
+#[tokio::test]
+async fn the_first_origin_tick_reconciles_a_paused_record_at_startup() {
+    let rig = observed_thermal().await;
+    pend(&rig).await;
+    let files = rig.files.clone();
+    rig.stop().await;
+    let restarted = Rig::restarted(files);
+    consoled(&restarted);
+    // A status read starts the publisher, as serving does; it reads no
+    // firmware and reconciles nothing.
+    assert_eq!(restarted.get().await["success"], true);
+    assert!(sent(&restarted).is_empty());
+    tick(&restarted).await;
+    assert_eq!(sent(&restarted), [(0x0f, 0x98, false)]);
+    assert!(
+        entries(&restarted).iter().all(|e| !e.3),
+        "{:?}",
+        entries(&restarted)
+    );
+    assert_eq!(published_status(&restarted).await["message"], RECOVERED);
+    let thermal = restarted.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    tick(&restarted).await;
+    assert_eq!(sent(&restarted).len(), 1, "nothing pends, nothing is read");
+    restarted.stop().await;
+}
+
+/// While a paused record stays unresolved, the origin tick reconciles once
+/// per write epoch, at most every pace: an unmoved epoch or a burst of
+/// notices captures nothing more, and a lifecycle notice past the pace
+/// reconciles again.
+#[tokio::test]
+async fn the_origin_tick_reconciles_a_paused_record_once_per_epoch_and_pace() {
+    let rig = observed_thermal().await;
+    consoled(&rig);
+    fault(&rig, OneShotFault::Timeout);
+    assert_eq!(
+        apply(&rig, 1, 3, Some(true), None).await,
+        (3, INDETERMINATE.into())
+    );
+    let captures = || rig.factory_calls.load(Ordering::Acquire);
+    let before = captures();
+    tick(&rig).await;
+    let first = captures();
+    assert_eq!(first, before + 1, "the first tick reconciles");
+    for _ in 0..3 {
+        tick(&rig).await;
+    }
+    let epoch = rig.custody.lifecycle.active();
+    rig.custody.lifecycle.ingress(
+        windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
+        10,
+    );
+    assert_ne!(rig.custody.lifecycle.active(), epoch);
+    tick(&rig).await;
+    assert_eq!(captures(), first, "the epoch moved within the pace");
+    rig.runtime.age_one_shot_tick(pace());
+    for _ in 0..3 {
+        tick(&rig).await;
+    }
+    assert_eq!(captures(), first + 1, "once past the pace at a moved epoch");
+    rig.runtime.age_one_shot_tick(pace());
+    tick(&rig).await;
+    assert_eq!(captures(), first + 1, "an unmoved epoch past the pace");
+    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, true)]);
+    assert_eq!(sent(&rig), [(0x18, 0x04, true)], "nothing replayed");
     rig.stop().await;
 }
 

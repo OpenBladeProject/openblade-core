@@ -25,12 +25,20 @@
 //! | readback differs | Failed, `MISMATCH`; a tombstone is kept |
 //! | readback matches, or the write-only indicator acknowledged | Applied, managed `CreateOneShotLaptopControlResult` |
 //!
-//! A job whose worker is not confirmed stopped at its deadline may still
-//! save its claim and send its setter: the reply is Failed with the pending
-//! message, and every write pauses until the record is read again. A job
-//! whose request was dropped (a client that disconnected) is kept
-//! (`State::orphan`) and read once its worker retires: a claim that never
-//! reached the setter restores the prior record, as its reply would have.
+//! A client that disconnects does not cancel its request, as managed runs
+//! every handler on the listener's token (NamedPipeControlServer.cs 401):
+//! the request saves its completion itself, which the write-only microphone
+//! indicator, with no getter, needs (`readiness::completes`). A job whose
+//! worker is not confirmed stopped at its deadline may still save its claim
+//! and send its setter: the reply is Failed with the pending message, and
+//! every write pauses until the record is read again. A request dropped
+//! while its job runs, past its deadline or at a Stop, leaves its job
+//! (`State::orphan`) to be read once its worker retires, saving what its
+//! reply would have: a claim that never reached the setter restores the
+//! prior record, and an acknowledged indicator or a value the job read back
+//! saves the completion. A drop cancels the job, so a setter still in
+//! flight stays unconfirmed: a readable control is then read back, and the
+//! indicator stays pending, as managed's unconfirmed indicator does.
 //!
 //! While the record requires reconciliation, every native counterpart of a
 //! managed `RequiresReconciliation` or `WritesBlocked` site refuses or
@@ -53,9 +61,17 @@
 //! 16207-16233): only the three admitted getters, under the active-user,
 //! exact-device, power, session and custody admission a one-shot request's
 //! reconciliation takes, and never while a one-shot job's worker is not
-//! confirmed stopped (`Runtime::reconcile_observed`). A timed-out or
-//! dropped request therefore pauses control writers only until the next
-//! observation, also after a restart.
+//! confirmed stopped (`Runtime::reconcile_observed`). Such an observation
+//! ends with managed's recovery message, or the record's pending message
+//! while it stays unresolved (17938-17942). Managed also reconciles at
+//! startup and after device arrival and removal with no client asking
+//! (ServiceStartupCoordinator.cs 85, ServiceLifecycleRefreshLoop.cs 170 and
+//! 185): the origin tick reconciles a paused record for the console user
+//! at its first tick and after a lifecycle notice moves the write epoch, at
+//! most every `TICK_PACE` (`Runtime::reconcile_paused`). A readable control
+//! left pending therefore pauses control writers only until it is read
+//! back, also after a restart and with the tray closed; an unconfirmed
+//! microphone indicator stays paused, as managed's does.
 //!
 //! A known non-submission restores the prior record (managed
 //! `RememberNonSubmissionAsync`), bound to the exact intent bytes; if the
@@ -87,6 +103,10 @@
 //!   controls, and strand nothing for the next start to recover.
 //! - A setter reply with another non-success status, which managed's
 //!   session may map to `KnownNotApplied`, is unconfirmed here.
+//! - The recovery message omits managed's note that a new power profile is
+//!   waiting to apply (ServiceControlRuntime.cs 17943-17946); with profile
+//!   triggers, the lifecycle tick applies a power change the pause parked
+//!   once it clears (`Pending::paused`).
 //! - Native observation reads none of the three getters outside its
 //!   reconciliation of a pending record, so their status members are what
 //!   one-shot requests and reconciliations read.
@@ -139,6 +159,9 @@ pub(in super::super) const PENDING: &str =
 const MICROPHONE_PENDING: &str = "The microphone indicator write is unconfirmed. Its firmware state cannot be read; control writes remain paused.";
 /// Managed `ReconcilePendingLaptopControlsAsync`'s published message.
 const RECONCILED: &str = "Laptop-control state was read. An unconfirmed request will not be replayed automatically; use its explicit control to request it again.";
+/// Managed's final message of a laptop-recovery observation that leaves
+/// nothing pending (ServiceControlRuntime.cs 17942).
+const RECOVERED: &str = "Laptop-control recovery was read and reconciled without writes. Unconfirmed intent will not be replayed automatically; use the explicit laptop control to request it again.";
 const INVALID_SIZE: &str = "The laptop-control recovery record has an invalid size.";
 const INVALID: &str = "The laptop-control recovery record is unsupported or invalid.";
 
@@ -331,15 +354,41 @@ struct Known {
     prior: Vec<u8>,
 }
 
+/// The job of a request dropped while it ran, with what its reply would
+/// have saved: its claim (`known`), and the entries its completion keeps.
+struct Orphan {
+    known: Known,
+    permit: Arc<OneShotPermit>,
+    setting: Setting,
+    retained: Vec<Entry>,
+}
+
 /// The runtime's one-shot state.
 #[derive(Default)]
 pub(super) struct State {
     known: RefCell<Option<Known>>,
-    /// The job of a request dropped while it ran, and what it would have
-    /// claimed: its step is read once its worker retires
+    /// A dropped request's job, whose step is read once its worker retires
     /// (`Runtime::settle_orphan`).
-    orphan: RefCell<Option<(Known, Arc<OneShotPermit>)>>,
+    orphan: RefCell<Option<Orphan>>,
+    /// The origin tick's last reconciliation while the record paused
+    /// (`Runtime::reconcile_paused`).
+    ticked: std::cell::Cell<Option<Ticked>>,
 }
+
+/// When the origin tick last reconciled a paused record, at which write
+/// epoch, and whether a job still in flight left it to retry at its pace.
+#[derive(Clone, Copy)]
+struct Ticked {
+    epoch: Option<u64>,
+    at: Instant,
+    retry: bool,
+}
+
+/// The least time between two of the origin tick's reconciliations of a
+/// paused record: managed's periodic observation interval
+/// (ServicePeriodicObservationLoop.cs 7). A burst of lifecycle notices, such
+/// as battery-level ones, therefore takes one.
+const TICK_PACE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The request as `apply_one_shot` reads it.
 pub(in super::super) struct OneShotRequest {
@@ -349,6 +398,27 @@ pub(in super::super) struct OneShotRequest {
     pub(in super::super) deadline: Instant,
     /// The latest published status, read after the gate.
     pub(in super::super) current: Box<dyn Fn() -> Snapshot>,
+}
+
+/// A laptop-recovery reconciliation that ran (`Runtime::reconcile_observed`,
+/// `Runtime::reconcile_paused`).
+pub(in super::super) struct Recovery {
+    read: bool,
+    in_flight: bool,
+    settled: bool,
+}
+
+impl Recovery {
+    /// Managed's message to publish with what the reconciliation read, if it
+    /// read a control (`PublishLaptopControlReadback`).
+    pub(in super::super) fn read_message(&self) -> Option<&'static str> {
+        self.read.then_some(RECONCILED)
+    }
+    /// Whether it read a control or left nothing pending, so a status
+    /// without an observation of its own has something new to publish.
+    pub(in super::super) fn changed(&self) -> bool {
+        self.read || self.settled
+    }
 }
 
 /// The reply, and the message managed publishes with it, if any.
@@ -456,6 +526,45 @@ fn applied(setting: Setting) -> Outcome {
 /// Managed `LaptopControlReadback.Matches`, which no write-only control has.
 fn readable_of(entry: &Entry) -> Option<Readable> {
     entry.requested.setting().and_then(Setting::readable)
+}
+
+/// Managed `ExecuteAsync`'s completion save after an acknowledged setter:
+/// the claimed `intent` is replaced by the entries `retained` beside it,
+/// with a tombstone when `readback` differs from `setting`, and no entry
+/// when it matches or the write-only indicator was acknowledged. Returns
+/// why the completion could not be saved; only fatal admission evidence is
+/// an error.
+fn complete(
+    custody: &Arc<dyn super::ReadCustody>,
+    intent: &[u8],
+    mut retained: Vec<Entry>,
+    setting: Setting,
+    readback: Option<Setting>,
+) -> io::Result<Result<(), String>> {
+    if readback.is_some_and(|value| value != setting) {
+        retained.push(Entry {
+            requested: Requested::of(setting),
+            reconciliation_required: false,
+        });
+    }
+    let next = Document::new(retained).bytes()?;
+    Ok(match custody.laptop_pending_replace(Some(intent), &next) {
+        Ok(()) => Ok(()),
+        Err(error) if is_fatal_admission(&error) => return Err(error),
+        // A replace that failed after publishing `next` saved the
+        // completion (`Store::laptop_pending_replace`).
+        Err(error) => {
+            let load = Load::from(custody.laptop_pending_read())?;
+            match load.failure {
+                Some(failure) => Err(failure),
+                None if load.bytes.as_deref() == Some(next.as_slice()) => Ok(()),
+                None if load.requires_reconciliation() => Err(load.pending_message()),
+                None => Err(format!(
+                    "Laptop-control recovery could not be saved: {error}"
+                )),
+            }
+        }
+    })
 }
 
 /// The managed `ControlOperationStatus` name history records.
@@ -625,13 +734,15 @@ impl Runtime {
         // A request dropped while its job runs leaves the job to be read
         // once its worker retires, so a claim that never reached the setter
         // is still a known non-submission (`settle_orphan`).
-        *self.one_shot.orphan.borrow_mut() = Some((
-            Known {
+        *self.one_shot.orphan.borrow_mut() = Some(Orphan {
+            known: Known {
                 intent: intent.clone(),
                 prior: prior.clone(),
             },
-            permit.clone(),
-        ));
+            permit: permit.clone(),
+            setting,
+            retained: retained.clone(),
+        });
         let result = reader.mutate(permit.clone(), deadline).await;
         // A worker not confirmed stopped keeps its job for the same reading.
         if !reader.one_shot_in_flight() {
@@ -707,32 +818,7 @@ impl Runtime {
                     _ => None,
                 };
                 let matches = readback.is_none_or(|value| value == setting);
-                let mut completed = retained;
-                if !matches {
-                    completed.push(Entry {
-                        requested: Requested::of(setting),
-                        reconciliation_required: false,
-                    });
-                }
-                let next = Document::new(completed).bytes()?;
-                let saved = match custody.laptop_pending_replace(Some(&intent), &next) {
-                    Ok(()) => Ok(()),
-                    Err(error) if is_fatal_admission(&error) => return Err(error),
-                    // A replace that failed after publishing `next` saved the
-                    // completion (`Store::laptop_pending_replace`).
-                    Err(error) => {
-                        let load = Load::from(custody.laptop_pending_read())?;
-                        match load.failure {
-                            Some(failure) => Err(failure),
-                            None if load.bytes.as_deref() == Some(next.as_slice()) => Ok(()),
-                            None if load.requires_reconciliation() => Err(load.pending_message()),
-                            None => Err(format!(
-                                "Laptop-control recovery could not be saved: {error}"
-                            )),
-                        }
-                    }
-                };
-                match saved {
+                match complete(&custody, &intent, retained, setting, readback)? {
                     Ok(()) if matches => Executed {
                         outcome: Outcome {
                             status: APPLIED,
@@ -752,44 +838,158 @@ impl Runtime {
     /// observation's own read: while the record pauses control writes, the
     /// read-only reconciliation a one-shot request runs (`reconcile_as`),
     /// under the same active-user, exact-device, power, session and custody
-    /// admission. Nothing runs while a one-shot job's worker is not
-    /// confirmed stopped, or for a caller that does not control the active
-    /// session. Returns managed's message to publish when it read a control.
-    /// Only fatal admission evidence is an error.
+    /// admission (`reconcile_paused_locked`). Nothing runs for a caller that
+    /// does not control the active session. Returns whether this is managed's
+    /// laptop-recovery observation, whose final message is
+    /// `recovery_message`. Only fatal admission evidence is an error.
     pub(in super::super) async fn reconcile_observed(
         &self,
         mailbox: &MailboxSource,
         caller: Caller,
         sid: &str,
         deadline: Instant,
-    ) -> io::Result<Option<String>> {
+    ) -> io::Result<Option<Recovery>> {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(None);
         };
-        if self.one_shot.orphan.borrow().is_none() && reader.laptop_control_pause().is_none() {
+        if !self.recovery_owed(reader) {
             return Ok(None);
         }
         if caller.logon != Logon::Interactive || caller.control_session != Some(caller.session) {
             return Ok(None);
         }
         let _serial = self.gate.lock().await;
+        self.reconcile_paused_locked(reader, sid, caller.session, deadline)
+            .await
+    }
+
+    /// Managed's reconciliation at startup (ServiceStartupCoordinator.cs 85)
+    /// and after device arrival and removal (ServiceLifecycleRefreshLoop.cs
+    /// 170 and 185), on the origin tick: while the record pauses control
+    /// writes, the observation's reconciliation (`reconcile_paused_locked`)
+    /// for the console session's interactive user, the user a lifecycle
+    /// attempt reconciles for when no report names it. It runs at the first
+    /// tick, and then once the lifecycle's write epoch has moved, as a
+    /// resume, a power change, a logon or an unlock moves it, at most every
+    /// `TICK_PACE`; a job whose worker was not confirmed stopped is retried
+    /// at that pace without a move. A tick that finds the operation gate
+    /// held takes nothing: the request holding it reconciles first. Its
+    /// capture refuses in low power and checks the console session afresh,
+    /// so the tick reads no firmware there. Only fatal admission evidence is
+    /// an error.
+    pub(in super::super) async fn reconcile_paused(
+        &self,
+        mailbox: &MailboxSource,
+    ) -> io::Result<Option<Recovery>> {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(None);
+        };
+        if !self.recovery_owed(reader) {
+            self.one_shot.ticked.set(None);
+            return Ok(None);
+        }
+        let epoch = self.admission_epoch.get().and_then(|read| read());
+        let now = Instant::now();
+        if self.one_shot.ticked.get().is_some_and(|ticked| {
+            now.saturating_duration_since(ticked.at) < TICK_PACE
+                || (!ticked.retry && ticked.epoch == epoch)
+        }) {
+            return Ok(None);
+        }
+        let Ok(_serial) = self.gate.try_lock() else {
+            return Ok(None);
+        };
+        let recovery = match self.console.get().and_then(|read| read()) {
+            Some((sid, session)) => {
+                // An observation's budget, which its reconciliation shares.
+                let deadline = now + crate::service_frame::FRAME_TIMEOUT;
+                self.reconcile_paused_locked(reader, &sid, session, deadline)
+                    .await?
+            }
+            None => None,
+        };
+        self.one_shot.ticked.set(Some(Ticked {
+            epoch,
+            at: Instant::now(),
+            retry: recovery.as_ref().is_some_and(|r| r.in_flight),
+        }));
+        Ok(recovery)
+    }
+
+    /// Moves the origin tick's last reconciliation `by` into the past
+    /// (`Runtime::reconcile_paused`).
+    #[cfg(test)]
+    pub(in super::super) fn age_one_shot_tick(&self, by: std::time::Duration) {
+        if let Some(ticked) = self.one_shot.ticked.get() {
+            self.one_shot.ticked.set(Some(Ticked {
+                at: ticked.at.checked_sub(by).expect("an aged tick"),
+                ..ticked
+            }));
+        }
+    }
+    #[cfg(test)]
+    pub(in super::super) fn one_shot_tick_pace() -> std::time::Duration {
+        TICK_PACE
+    }
+
+    /// Whether a recovery is owed: the record pauses control writes, or a
+    /// dropped request's job is still to be read (`State::orphan`). The
+    /// pause is the cached record verdict, so this reads no file while that
+    /// verdict is known.
+    fn recovery_owed(&self, reader: &super::super::mailbox_read::ReadSource) -> bool {
+        self.one_shot.orphan.borrow().is_some() || reader.laptop_control_pause().is_some()
+    }
+
+    /// The reconciliation an observation and the origin tick run under the
+    /// operation gate: a dropped request's job is read first
+    /// (`settle_orphan`), and then, unless a one-shot job's worker is still
+    /// not confirmed stopped, the record is read back for `sid` in `session`
+    /// (`reconcile_as`) and published with what it read.
+    async fn reconcile_paused_locked(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        sid: &str,
+        session: u32,
+        deadline: Instant,
+    ) -> io::Result<Option<Recovery>> {
+        if !self.recovery_owed(reader) {
+            return Ok(None);
+        }
         verify_retained_failure(&self.fatal)?;
         let custody = reader.custody();
         custody.verify_integrity()?;
         self.settle_orphan(reader).await?;
         if reader.one_shot_in_flight() {
-            return Ok(None);
+            return Ok(Some(Recovery {
+                read: false,
+                in_flight: true,
+                settled: false,
+            }));
         }
         let load = Load::from(custody.laptop_pending_read())?;
-        if !load.requires_reconciliation() && self.one_shot.known.borrow().is_none() {
-            self.publish_one_shot(reader, &[])?;
-            return Ok(None);
+        let readings = if load.requires_reconciliation() || self.one_shot.known.borrow().is_some() {
+            self.reconcile_as(reader, sid, session, deadline).await?
+        } else {
+            Vec::new()
+        };
+        let pause = self.publish_one_shot(reader, &readings)?;
+        Ok(Some(Recovery {
+            read: !readings.is_empty(),
+            in_flight: false,
+            settled: pause.is_none(),
+        }))
+    }
+
+    /// Managed's final message of a laptop-recovery observation
+    /// (ServiceControlRuntime.cs 17938-17942): the record's pending message
+    /// while it still pauses control writes, else that it was read and
+    /// reconciled without writes.
+    pub(in super::super) fn recovery_message(&self, mailbox: &MailboxSource) -> String {
+        match mailbox {
+            MailboxSource::Reader(reader) => reader.laptop_control_pause(),
+            _ => None,
         }
-        let readings = self
-            .reconcile_as(reader, sid, caller.session, deadline)
-            .await?;
-        self.publish_one_shot(reader, &readings)?;
-        Ok((!readings.is_empty()).then(|| RECONCILED.into()))
+        .unwrap_or_else(|| RECOVERED.into())
     }
 
     /// The read-only reconciliation (`reconcile`) under a fresh capture of
@@ -813,12 +1013,15 @@ impl Runtime {
         }
     }
 
-    /// Reads the job of a request dropped while it ran (`State::orphan`)
-    /// once its worker retires: a claim that never reached the setter is a
-    /// known non-submission, which restores the prior record, as the
-    /// request's own reply would have (`execute`). A job that may have sent
-    /// its setter leaves the record to the reconciliation. A worker that
-    /// cannot be confirmed stopped keeps the job for a later reading.
+    /// Reads the job of a request dropped while it ran (`State::orphan`),
+    /// as at a Stop or past its deadline, once its worker retires, and saves
+    /// what the request's own reply would have (`execute`): a claim that
+    /// never reached the setter is a known non-submission, which restores
+    /// the prior record; an acknowledged write-only indicator, or a readback
+    /// the job read itself, saves the completion. A job that may have sent
+    /// its setter without either leaves the record to the reconciliation. A
+    /// worker that cannot be confirmed stopped keeps the job for a later
+    /// reading.
     async fn settle_orphan(
         &self,
         reader: &super::super::mailbox_read::ReadSource,
@@ -834,16 +1037,31 @@ impl Runtime {
         if reader.one_shot_in_flight() {
             return Ok(());
         }
-        let Some((known, permit)) = self.one_shot.orphan.borrow_mut().take() else {
+        let Some(orphan) = self.one_shot.orphan.borrow_mut().take() else {
             return Ok(());
         };
-        if matches!(
-            permit.job.step(),
-            OneShotStep::Unrecorded | OneShotStep::Claimed | OneShotStep::Rejected
-        ) {
-            self.remember_non_submission(&reader.custody(), known)?;
-            self.publish_one_shot(reader, &[])?;
-        }
+        let custody = reader.custody();
+        let readback = match orphan.permit.job.step() {
+            OneShotStep::Unrecorded | OneShotStep::Claimed | OneShotStep::Rejected => {
+                self.remember_non_submission(&custody, orphan.known)?;
+                self.publish_one_shot(reader, &[])?;
+                return Ok(());
+            }
+            OneShotStep::Acknowledged if orphan.setting.readable().is_none() => None,
+            OneShotStep::Read(value) => Some(value),
+            _ => return Ok(()),
+        };
+        // A completion that could not be saved leaves the entry pending, for
+        // the reconciliation, as the request's reply would have said.
+        let _ = complete(
+            &custody,
+            &orphan.known.intent,
+            orphan.retained,
+            orphan.setting,
+            readback,
+        )?;
+        let readings: Vec<Setting> = readback.into_iter().collect();
+        self.publish_one_shot(reader, &readings)?;
         Ok(())
     }
 
@@ -968,7 +1186,9 @@ impl Runtime {
     /// stands to every later status and writer
     /// (`ReadSource::laptop_control_pause`), which it returns. A pause
     /// withdraws an animated renderer's clean reading, so no frame follows
-    /// before an origin tick reads the record again.
+    /// before an origin tick reads the record again. A record left with no
+    /// pause lets the next pause be reconciled at the first origin tick
+    /// (`Runtime::reconcile_paused`).
     fn publish_one_shot(
         &self,
         reader: &super::super::mailbox_read::ReadSource,
@@ -985,6 +1205,9 @@ impl Runtime {
                 .then(|| PENDING.into())
         };
         reader.update_one_shot(readings, pause.clone());
+        if pause.is_none() {
+            self.one_shot.ticked.set(None);
+        }
         #[cfg(feature = "service-lighting-v1")]
         if pause.is_some() {
             self.withdraw_stream_clean();

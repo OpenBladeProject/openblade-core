@@ -451,13 +451,17 @@ type ReleaseHook = Rc<dyn Fn()>;
 type LowPowerProbe = Box<dyn Fn() -> Option<openblade_domain::low_power_gate::Transition>>;
 /// Reads the lifecycle's Windows power generation without sampling it
 /// (`Lifecycle::observe_power_kind(None)`); every SCM power notice samples.
-#[cfg(feature = "service-profile-triggers-v1")]
+#[cfg(any(
+    feature = "service-profile-triggers-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
 type PowerProbe = Box<dyn Fn() -> Option<u64>>;
 /// Reads the console session and its primary user's SID
 /// (`thermal_native::console_user`); `None` while none is known.
 #[cfg(any(
     feature = "service-profile-triggers-v1",
-    feature = "service-keyboard-driver-mode-v1"
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-one-shot-laptop-controls-v1"
 ))]
 type ConsoleProbe = Box<dyn Fn() -> Option<(String, u32)>>;
 /// How long a foreground report holds without renewal (managed
@@ -502,13 +506,17 @@ pub(super) struct Runtime {
     // Unset reads the reporter and activates no one.
     #[cfg(any(
         feature = "service-profile-triggers-v1",
-        feature = "service-keyboard-driver-mode-v1"
+        feature = "service-keyboard-driver-mode-v1",
+        feature = "service-one-shot-laptop-controls-v1"
     ))]
     console: Rc<std::cell::OnceCell<ConsoleProbe>>,
     // The lifecycle's ordinary write epoch (`Lifecycle::active`), so a step
     // refused by a fence that left the gate generation in place keeps its
     // debt (`reconcile_locked`). Unset reads unknown: no such retry.
-    #[cfg(feature = "service-profile-triggers-v1")]
+    #[cfg(any(
+        feature = "service-profile-triggers-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
     admission_epoch: Rc<std::cell::OnceCell<PowerProbe>>,
     // The Service's owned-cleanup admission (`Cleanup`), for the fan
     // handback at Stop and shutdown, with the keyboard owner its release
@@ -864,10 +872,14 @@ impl Runtime {
             lifecycle: Rc::default(),
             #[cfg(any(
                 feature = "service-profile-triggers-v1",
-                feature = "service-keyboard-driver-mode-v1"
+                feature = "service-keyboard-driver-mode-v1",
+                feature = "service-one-shot-laptop-controls-v1"
             ))]
             console: Rc::default(),
-            #[cfg(feature = "service-profile-triggers-v1")]
+            #[cfg(any(
+                feature = "service-profile-triggers-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
             admission_epoch: Rc::default(),
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::default(),
@@ -942,7 +954,13 @@ impl Runtime {
     }
     /// Reads the lifecycle's ordinary write epoch from `probe`
     /// (`Runtime::admission_epoch`); it may be set once.
-    #[cfg(all(test, feature = "service-profile-triggers-v1"))]
+    #[cfg(all(
+        test,
+        any(
+            feature = "service-profile-triggers-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        )
+    ))]
     pub(super) fn read_admission_epoch(&self, probe: impl Fn() -> Option<u64> + 'static) {
         assert!(self.admission_epoch.set(Box::new(probe)).is_ok());
     }
@@ -970,7 +988,8 @@ impl Runtime {
         test,
         any(
             feature = "service-profile-triggers-v1",
-            feature = "service-keyboard-driver-mode-v1"
+            feature = "service-keyboard-driver-mode-v1",
+            feature = "service-one-shot-laptop-controls-v1"
         )
     ))]
     pub(super) fn read_console(&self, probe: impl Fn() -> Option<(String, u32)> + 'static) {
@@ -1013,7 +1032,10 @@ impl Runtime {
             let origin = origin.clone();
             Box::new(move || origin.lifecycle.observe_power_kind(None))
         };
-        #[cfg(feature = "service-profile-triggers-v1")]
+        #[cfg(any(
+            feature = "service-profile-triggers-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        ))]
         let admission_epoch: PowerProbe = {
             let origin = origin.clone();
             Box::new(move || origin.lifecycle.active())
@@ -1141,12 +1163,16 @@ impl Runtime {
             lifecycle: Rc::default(),
             #[cfg(any(
                 feature = "service-profile-triggers-v1",
-                feature = "service-keyboard-driver-mode-v1"
+                feature = "service-keyboard-driver-mode-v1",
+                feature = "service-one-shot-laptop-controls-v1"
             ))]
             console: Rc::new(std::cell::OnceCell::from(
                 Box::new(super::thermal_native::console_user) as ConsoleProbe,
             )),
-            #[cfg(feature = "service-profile-triggers-v1")]
+            #[cfg(any(
+                feature = "service-profile-triggers-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
             admission_epoch: Rc::new(admission_epoch.into()),
             #[cfg(feature = "service-fan-mutation-v2")]
             cleanup: Rc::new(cleanup.into()),

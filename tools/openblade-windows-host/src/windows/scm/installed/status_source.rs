@@ -743,6 +743,21 @@ fn publish_next(
     }));
     Ok(status)
 }
+/// Publishes the latest status, joined to what the one-shot reconciliation
+/// read (`ReadSource::current_policy`), with a laptop-recovery `message`.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+fn publish_recovery(
+    publisher: &watch::Sender<Arc<Publication>>,
+    mailbox: &super::mailbox_read::MailboxSource,
+    message: &str,
+) -> io::Result<()> {
+    let mut status = publisher.borrow().active.clone();
+    if let super::mailbox_read::MailboxSource::Reader(reader) = mailbox {
+        status = reader.current_policy(status)?;
+    }
+    publish_next(publisher, status.with_one_shot_message(message))?;
+    Ok(())
+}
 impl StatusSource for GuardedStatus {
     #[cfg(feature = "service-lifecycle-shutdown-v1")]
     fn shutdown(
@@ -820,25 +835,52 @@ impl StatusSource for GuardedStatus {
         caller: Caller,
         sid: String,
         deadline: Instant,
-    ) -> Option<super::Reconciling> {
+    ) -> Option<super::Recovering> {
         let runtime = self.mutation.clone()?;
         let publisher = self.inner.publisher.clone()?;
         let mailbox = self.mailbox.clone();
         Some(Box::pin(async move {
-            let Some(message) = runtime
+            let Some(recovery) = runtime
                 .reconcile_observed(&mailbox, caller, &sid, deadline)
                 .await?
             else {
-                return Ok(());
+                return Ok(false);
             };
             // Managed publishes what it read with its message
             // (`PublishLaptopControlReadback`), as a one-shot request's
-            // reconciliation does.
-            let mut status = publisher.borrow().active.clone();
-            if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                status = reader.current_policy(status)?;
+            // reconciliation does; the observation's final message follows
+            // its read (`finish_laptop_recovery`).
+            if let Some(message) = recovery.read_message() {
+                publish_recovery(&publisher, &mailbox, message)?;
             }
-            publish_next(&publisher, status.with_one_shot_message(&message))?;
+            Ok(true)
+        }))
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn finish_laptop_recovery(&mut self, status: Snapshot) -> io::Result<Snapshot> {
+        let (Some(runtime), Some(publisher)) = (&self.mutation, &self.inner.publisher) else {
+            return Ok(status);
+        };
+        let message = runtime.recovery_message(&self.mailbox);
+        publish_recovery(publisher, &self.mailbox, &message)?;
+        Ok(status.with_one_shot_message(&message))
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn reconcile_paused_laptop_controls(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            let Some(recovery) = runtime.reconcile_paused(&mailbox).await? else {
+                return Ok(());
+            };
+            // No observation follows, so the reconciliation publishes what
+            // it read with the recovery's final message, and a record it
+            // left as it was publishes nothing new.
+            if recovery.changed() {
+                let message = runtime.recovery_message(&mailbox);
+                publish_recovery(&publisher, &mailbox, &message)?;
+            }
             Ok(())
         }))
     }

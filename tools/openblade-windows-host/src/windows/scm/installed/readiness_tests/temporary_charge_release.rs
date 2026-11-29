@@ -1879,3 +1879,33 @@ async fn tfc_release_a_pending_one_shot_record_defers_the_source_cancel_until_re
     assert_canceled_once(&r, before).await;
     r.stop().await;
 }
+/// A pause that starts after the tick found the cancel needed, while it
+/// waits for the operation gate, as a one-shot request holding the gate can
+/// leave one: the cancel claims nothing and drains nothing, and the first
+/// tick after the record is read cancels once.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn tfc_release_a_one_shot_pause_behind_the_gate_claims_nothing() {
+    use super::one_shot::{pend, reconcile};
+    let r = Rig::new(MemoryFiles::default());
+    policy_and_enable(&r, 960).await;
+    let mailbox = MailboxSource::Reader(r.reader.clone());
+    source_battery(&r);
+    let epoch = r.custody.lifecycle.active().unwrap();
+    assert!(r.runtime.temporary_event_needed(&mailbox, epoch).unwrap());
+    pend(&r).await;
+    assert!(r.runtime.temporary_owned_for_tests());
+    let before = writes(&r);
+    let current = || r.custody.lifecycle.active();
+    let event = r
+        .runtime
+        .battery_source_event(mailbox.clone(), epoch, &current)
+        .await
+        .unwrap();
+    assert!(event.is_none());
+    assert_eq!(writes(&r), before);
+    assert!(r.runtime.temporary_owned_for_tests());
+    reconcile(&r).await;
+    assert_canceled_once(&r, before).await;
+    r.stop().await;
+}

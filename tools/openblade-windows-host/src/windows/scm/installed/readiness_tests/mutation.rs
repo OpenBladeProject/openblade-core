@@ -1456,13 +1456,13 @@ struct Rig {
     #[cfg(any(
         feature = "service-fan-mutation-v2",
         feature = "service-lighting-v1",
-        all(
-            feature = "service-one-shot-laptop-controls-v1",
-            feature = "service-diagnostics-export-v1"
-        )
+        feature = "service-one-shot-laptop-controls-v1"
     ))]
     runtime: Runtime,
-    #[cfg(feature = "service-fan-mutation-v2")]
+    #[cfg(any(
+        feature = "service-fan-mutation-v2",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
     factory_calls: Arc<AtomicUsize>,
     #[cfg(feature = "service-fan-mutation-v2")]
     storage: Arc<Storage>,
@@ -1741,13 +1741,13 @@ impl Rig {
             #[cfg(any(
                 feature = "service-fan-mutation-v2",
                 feature = "service-lighting-v1",
-                all(
-                    feature = "service-one-shot-laptop-controls-v1",
-                    feature = "service-diagnostics-export-v1"
-                )
+                feature = "service-one-shot-laptop-controls-v1"
             ))]
             runtime,
-            #[cfg(feature = "service-fan-mutation-v2")]
+            #[cfg(any(
+                feature = "service-fan-mutation-v2",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
             factory_calls,
             #[cfg(feature = "service-fan-mutation-v2")]
             storage: retained_storage,
