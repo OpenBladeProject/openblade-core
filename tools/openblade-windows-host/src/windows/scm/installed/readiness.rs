@@ -258,11 +258,13 @@ type Mutation = Pin<
     Box<dyn Future<Output = io::Result<(thermal_mutation::Outcome, Option<Snapshot>)>> + 'static>,
 >;
 /// One lifecycle reconciliation, keyboard Driver-mode step or lighting
-/// keepalive, awaited without the source lock.
+/// keepalive, or an observation's laptop-control reconciliation, awaited
+/// without the source lock.
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-keyboard-driver-mode-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1"
 ))]
 type Reconciling = Pin<Box<dyn Future<Output = io::Result<()>> + 'static>>;
 trait StatusSource {
@@ -334,6 +336,20 @@ trait StatusSource {
     }
 
     fn snapshot(&mut self, caller: Caller, requested: Instant) -> Pending<'_, Snapshot>;
+
+    // An observation's read-only reconciliation of the pending laptop-control
+    // record before its read (`Runtime::reconcile_observed`), for the caller
+    // `sid` names. It is taken under the source lock and awaited after it is
+    // released, as a mutation is.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn reconcile_laptop_controls(
+        &mut self,
+        _: Caller,
+        _: String,
+        _: Instant,
+    ) -> Option<Reconciling> {
+        None
+    }
 
     // Only an admitted, independent read started for this call can supply
     // performance. This port must not reconcile, mutate or reuse a publication.
@@ -813,7 +829,29 @@ async fn serve_observation(
     } else if request.requests_live_readings() && !cfg!(feature = "service-live-readings-v1") {
         StatusResponse::failure(request, "Live readings are unavailable.", None)
     } else {
+        // Managed reconciles a pending laptop-control record at an
+        // observation, before its read (ServiceControlRuntime.cs 17919-17922).
+        // A caller whose SID cannot be read reconciles nothing.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let sid = stream.user_sid_after_read().ok();
         let observation = async {
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            if let Some(sid) = sid {
+                let reconciling = {
+                    let mut source = source.lock().await;
+                    let caller = refresh_caller(stream, caller)?;
+                    if caller.access().map_err(Client)? != 0 {
+                        return Ok(None);
+                    }
+                    source.reconcile_laptop_controls(caller, sid, deadline)
+                };
+                if let Some(reconciling) = reconciling
+                    && let Err(error) = reconciling.await
+                    && thermal_mutation::is_fatal_admission(&error)
+                {
+                    return Err(Runtime(error));
+                }
+            }
             let observed = {
                 let mut source = source.lock().await;
                 let caller = refresh_caller(stream, caller)?;

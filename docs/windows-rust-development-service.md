@@ -1455,12 +1455,17 @@ function-key mode, Gaming Mode and the write-only microphone mute indicator,
 through the reviewed 0F/18, 02/06, 00/08 and 18/04 setters and their getters.
 It follows managed's executor: it saves managed's pending record before the
 setter, reads each readable control back, and stops on an unconfirmed
-submission until a read-only reconciliation. While the record requires
-reconciliation, every native counterpart of a managed `RequiresReconciliation`
-site pauses with managed's pending message: thermal, HyperBoost, fan, battery
-and lighting requests, the profile triggers, the lighting keepalive and frame
-stream, and the keyboard Driver-mode owner's maintenance and release. Fan
-handback and HyperBoost cleanup at Stop are not paused, as in managed.
+submission until a read-only reconciliation, which the next observation runs,
+as managed's does. While the record requires reconciliation, every native
+counterpart of a managed `RequiresReconciliation` or `WritesBlocked` site
+pauses with managed's reply: thermal, HyperBoost, fan, battery and lighting
+requests, refresh-rate changes, display-brightness presses, the profile
+triggers, the temporary-charge cancel on Battery, the lighting keepalive and
+frame stream, and the keyboard Driver-mode owner's maintenance and release.
+Paused lifecycle and report reconciliations run once the pause clears. The fan
+handback at Stop and HyperBoost's lifecycle cleanup still run, unlike
+managed's: native reaches those firmware handoffs directly, and their writes
+touch none of the one-shot controls.
 
 The feature adds the capability marker `service-one-shot-laptop-controls-v1`
 after keyboard lighting's. Both package readers refuse the feature and the

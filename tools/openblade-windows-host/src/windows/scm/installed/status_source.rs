@@ -814,6 +814,34 @@ impl StatusSource for GuardedStatus {
             Ok(())
         }))
     }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn reconcile_laptop_controls(
+        &mut self,
+        caller: Caller,
+        sid: String,
+        deadline: Instant,
+    ) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            let Some(message) = runtime
+                .reconcile_observed(&mailbox, caller, &sid, deadline)
+                .await?
+            else {
+                return Ok(());
+            };
+            // Managed publishes what it read with its message
+            // (`PublishLaptopControlReadback`), as a one-shot request's
+            // reconciliation does.
+            let mut status = publisher.borrow().active.clone();
+            if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                status = reader.current_policy(status)?;
+            }
+            publish_next(&publisher, status.with_one_shot_message(&message))?;
+            Ok(())
+        }))
+    }
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn low_power_wake(&self) -> Option<Arc<tokio::sync::Notify>> {
         self.origin.low_power_wake()

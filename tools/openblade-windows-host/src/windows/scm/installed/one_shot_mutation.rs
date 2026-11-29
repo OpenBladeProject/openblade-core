@@ -10,9 +10,9 @@
 //! | codec `IsWellFormed` | decode error (`StatusRequest::validate`) |
 //! | operation gate | `Runtime::gate` |
 //! | `RequiresReconciliation` | Blocked, after a read-only reconciliation (see below), with the pending message the record then holds, or `UNAVAILABLE` once it holds none |
+//! | `RequiresReconciliation`: a job whose worker is not confirmed stopped | Blocked, the pending message (`ReadSource::laptop_control_pause`) |
 //! | `DeviceVerified`, `Capabilities` | Blocked, `UNAVAILABLE` |
-//! | `WritesBlocked`: an unsettled journal row | Blocked, its reason (`write_pause`) |
-//! | `WritesBlocked`: an unsettled fan write | Blocked, `UNAVAILABLE` |
+//! | `WritesBlocked`: an unsettled journal row or fan write | Blocked, `UNAVAILABLE` |
 //! | `HasFreshDirectControlPowerContext` | Blocked, `UNAVAILABLE`: a fresh write capture and its admission |
 //! | executor: identity binding | Blocked, `IDENTITY_MISMATCH` |
 //! | executor: first `writeAllowed` | Blocked, `AUTHORITY_CHANGED`: the Reader's authorization or the job's first checkpoint; `UNAVAILABLE` when the Reader fails otherwise before the job |
@@ -27,20 +27,35 @@
 //!
 //! A job whose worker is not confirmed stopped at its deadline may still
 //! save its claim and send its setter: the reply is Failed with the pending
-//! message, and every write pauses until the record is read again.
+//! message, and every write pauses until the record is read again. A job
+//! whose request was dropped (a client that disconnected) is kept
+//! (`State::orphan`) and read once its worker retires: a claim that never
+//! reached the setter restores the prior record, as its reply would have.
 //!
 //! While the record requires reconciliation, every native counterpart of a
-//! managed `RequiresReconciliation` site refuses or waits, through one
-//! predicate (`ReadSource::laptop_control_pause`), each citing its managed
-//! line: thermal, HyperBoost, fan and battery requests and the profile
-//! triggers (`write_pause`), keyboard lighting requests and brightness
-//! steps, the lighting keepalive and stream frames, the keyboard
-//! Driver-mode owner's maintenance and its release at shutdown and low
-//! power, and the temporary-charge cancel on Battery. Read-only
-//! reconciliations, the lighting doubt's resolution among them, are not
-//! paused; neither are the owned-Stop fan handback and HyperBoost's
-//! lifecycle cleanup, which managed does not pause. Managed's reactive-key
+//! managed `RequiresReconciliation` or `WritesBlocked` site refuses or
+//! waits, through one predicate (`ReadSource::laptop_control_pause`), each
+//! citing its managed line: thermal, HyperBoost, fan and battery requests and
+//! the profile triggers (`write_pause`), keyboard lighting requests,
+//! brightness steps and refresh-rate changes, display-brightness presses,
+//! the lighting keepalive and stream frames, the keyboard Driver-mode
+//! owner's maintenance and its release at shutdown and low power, and the
+//! temporary-charge cancel on Battery. Work a pause parks is retried once it
+//! clears, which moves no write epoch: a report's debt stays owed for the
+//! next report, a lifecycle cause is re-armed (`Pending::paused`) and the
+//! temporary-charge cancel is not needed while paused
+//! (`temporary_event_needed`). Read-only reconciliations, the lighting
+//! doubt's resolution among them, are not paused. Managed's reactive-key
 //! pulse and lighting recovery writes have no native counterpart.
+//!
+//! An observation reconciles the record read-only before its own read, as
+//! managed's does (ServiceControlRuntime.cs 11277-11290, 17919-17922 and
+//! 16207-16233): only the three admitted getters, under the active-user,
+//! exact-device, power, session and custody admission a one-shot request's
+//! reconciliation takes, and never while a one-shot job's worker is not
+//! confirmed stopped (`Runtime::reconcile_observed`). A timed-out or
+//! dropped request therefore pauses control writers only until the next
+//! observation, also after a restart.
 //!
 //! A known non-submission restores the prior record (managed
 //! `RememberNonSubmissionAsync`), bound to the exact intent bytes; if the
@@ -56,17 +71,30 @@
 //!   managed's document format. Managed does not read it at handback, and
 //!   the native handback document has no family for it, so packaging refuses
 //!   the feature (`native_package`).
-//! - Managed reconciles pending controls on each observation; native
-//!   reconciles them read-only on the next one-shot request, which replies
-//!   managed's pending refusal, as the lighting doubt latch does.
+//! - A one-shot request also reconciles the record read-only before its
+//!   refusal, as the lighting doubt latch does; managed's request replies
+//!   the pending message without reading.
+//! - The owned-Stop fan handback and HyperBoost's lifecycle cleanup run
+//!   while the record is pending. Managed pauses both: the fan handback
+//!   reaches `ApplyScopedIntentAsync` (ServiceControlRuntime.cs 13997-14001
+//!   and 14029), which refuses at 15176-15179, and HyperBoost's
+//!   `RestoreOwnedHyperBoostForLifecycleCoreAsync` (13194) reaches
+//!   `SetHyperBoostCoreAsync` (13295), which refuses at 6921-6924. Native
+//!   reaches those firmware handoffs directly, as the repository's
+//!   transition rules require: those writes restore firmware
+//!   Automatic and leave HyperBoost through their own journal, exact-device
+//!   and competing-controller admission, touch none of the three one-shot
+//!   controls, and strand nothing for the next start to recover.
 //! - A setter reply with another non-success status, which managed's
 //!   session may map to `KnownNotApplied`, is unconfirmed here.
-//! - Native observation reads none of the three getters, so their status
-//!   members are what one-shot requests and reconciliation read.
-//! - A paused write is refused before its intent is stored. Managed stores
-//!   it before its apply refuses (ServiceControlRuntime.cs 15176) and a
-//!   later recovery observation applies it; native reconciles only on the
-//!   next one-shot request, so a stored intent would wait for nothing.
+//! - Native observation reads none of the three getters outside its
+//!   reconciliation of a pending record, so their status members are what
+//!   one-shot requests and reconciliations read.
+//!
+//! A paused write is refused before its intent is stored, in managed's
+//! order: `ApplyScopedIntentAsync` refuses at ServiceControlRuntime.cs 15176
+//! before it commits the request's intent (`CommitScopedIntentAsync`,
+//! 15372), so a refused request stores nothing there either.
 use super::{
     Caller, Fresh, Logon, MailboxSource, Outcome, Runtime, is_fatal_admission, remember_failure,
     verify_retained_failure,
@@ -307,6 +335,10 @@ struct Known {
 #[derive(Default)]
 pub(super) struct State {
     known: RefCell<Option<Known>>,
+    /// The job of a request dropped while it ran, and what it would have
+    /// claimed: its step is read once its worker retires
+    /// (`Runtime::settle_orphan`).
+    orphan: RefCell<Option<(Known, Arc<OneShotPermit>)>>,
 }
 
 /// The request as `apply_one_shot` reads it.
@@ -461,19 +493,14 @@ impl Runtime {
         };
         let custody = reader.custody();
         custody.verify_integrity()?;
+        self.settle_orphan(&reader).await?;
         let load = Load::from(custody.laptop_pending_read())?;
         if load.requires_reconciliation() || self.one_shot.known.borrow().is_some() {
             // The reconciliation only reads, so the write fences below do
             // not hold it back.
-            let readings = match self.capture(&sid, caller.session, custody.clone()) {
-                Ok((_, fresh)) if fresh.authorize().is_some() => {
-                    fresh.verify_health()?;
-                    self.reconcile(&reader, fresh, deadline).await?
-                }
-                Ok(_) => Vec::new(),
-                Err(error) if is_fatal_admission(&error) => return Err(error),
-                Err(_) => Vec::new(),
-            };
+            let readings = self
+                .reconcile_as(&reader, &sid, caller.session, deadline)
+                .await?;
             let pause = self.publish_one_shot(&reader, &readings)?;
             // A record that no longer requires reconciliation once the known
             // non-submission is restored admits this request. Otherwise the
@@ -486,6 +513,12 @@ impl Runtime {
                 });
             }
         }
+        // A job whose worker is not confirmed stopped may still save its
+        // claim, so the record is not known to be settled: managed's
+        // `RequiresReconciliation` reply (`ReadSource::laptop_control_pause`).
+        if let Some(pause) = reader.laptop_control_pause() {
+            return Ok(OneShotReply::refused(&pause));
+        }
         let status = current();
         if !status.one_shot_admitted(setting) {
             return Ok(OneShotReply::refused(UNAVAILABLE));
@@ -497,17 +530,14 @@ impl Runtime {
         };
         fresh.verify_health()?;
         // Managed `WritesBlocked` (ServiceControlRuntime.cs 5713-5721, and
-        // `LaptopControlWriteAllowed`, 11008-11011, before the setter): an
-        // unsettled journal row, HyperBoost's included, refuses with its
-        // reason, as each sibling writer's does (`write_pause`), and an
-        // unsettled fan write (managed `FanStopController
-        // .BlocksOrdinaryHardware`, which `GetStatus` projects into
-        // `WritesBlocked`) with managed's reply. Native enters no Fan Stop,
-        // so nothing else blocks.
-        if let Some(pause) = super::write_pause(&reader, &storage)? {
-            return Ok(OneShotReply::refused(&pause));
-        }
-        if self.fan_unsettled() {
+        // `LaptopControlWriteAllowed`, 11008-11011, before the setter)
+        // refuses with managed's reply: an unsettled journal row, HyperBoost's
+        // included (`write_pause`, whose record pause is answered above), and
+        // an unsettled fan write (managed
+        // `FanStopController.BlocksOrdinaryHardware`, which `GetStatus`
+        // projects into `WritesBlocked`). Native enters no Fan Stop, so
+        // nothing else blocks.
+        if super::write_pause(&reader, &storage)?.is_some() || self.fan_unsettled() {
             return Ok(OneShotReply::refused(UNAVAILABLE));
         }
         if fresh.authorize().is_none() {
@@ -592,7 +622,21 @@ impl Runtime {
             job,
             fatal: self.fatal.clone(),
         });
+        // A request dropped while its job runs leaves the job to be read
+        // once its worker retires, so a claim that never reached the setter
+        // is still a known non-submission (`settle_orphan`).
+        *self.one_shot.orphan.borrow_mut() = Some((
+            Known {
+                intent: intent.clone(),
+                prior: prior.clone(),
+            },
+            permit.clone(),
+        ));
         let result = reader.mutate(permit.clone(), deadline).await;
+        // A worker not confirmed stopped keeps its job for the same reading.
+        if !reader.one_shot_in_flight() {
+            self.one_shot.orphan.borrow_mut().take();
+        }
         verify_retained_failure(&self.fatal)?;
         // The Reader's refusal before the job: its authorization's denial
         // (`ErrorKind::PermissionDenied`), or another failure.
@@ -701,6 +745,106 @@ impl Runtime {
                 }
             }
         })
+    }
+
+    /// Managed `ReconcilePendingLaptopControlsAsync` at an observation
+    /// (ServiceControlRuntime.cs 17919-17922 and 16207-16233), before the
+    /// observation's own read: while the record pauses control writes, the
+    /// read-only reconciliation a one-shot request runs (`reconcile_as`),
+    /// under the same active-user, exact-device, power, session and custody
+    /// admission. Nothing runs while a one-shot job's worker is not
+    /// confirmed stopped, or for a caller that does not control the active
+    /// session. Returns managed's message to publish when it read a control.
+    /// Only fatal admission evidence is an error.
+    pub(in super::super) async fn reconcile_observed(
+        &self,
+        mailbox: &MailboxSource,
+        caller: Caller,
+        sid: &str,
+        deadline: Instant,
+    ) -> io::Result<Option<String>> {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(None);
+        };
+        if self.one_shot.orphan.borrow().is_none() && reader.laptop_control_pause().is_none() {
+            return Ok(None);
+        }
+        if caller.logon != Logon::Interactive || caller.control_session != Some(caller.session) {
+            return Ok(None);
+        }
+        let _serial = self.gate.lock().await;
+        verify_retained_failure(&self.fatal)?;
+        let custody = reader.custody();
+        custody.verify_integrity()?;
+        self.settle_orphan(reader).await?;
+        if reader.one_shot_in_flight() {
+            return Ok(None);
+        }
+        let load = Load::from(custody.laptop_pending_read())?;
+        if !load.requires_reconciliation() && self.one_shot.known.borrow().is_none() {
+            self.publish_one_shot(reader, &[])?;
+            return Ok(None);
+        }
+        let readings = self
+            .reconcile_as(reader, sid, caller.session, deadline)
+            .await?;
+        self.publish_one_shot(reader, &readings)?;
+        Ok((!readings.is_empty()).then(|| RECONCILED.into()))
+    }
+
+    /// The read-only reconciliation (`reconcile`) under a fresh capture of
+    /// `sid` in `session` and its admission; a refused capture or admission
+    /// reads nothing.
+    async fn reconcile_as(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        sid: &str,
+        session: u32,
+        deadline: Instant,
+    ) -> io::Result<Vec<Setting>> {
+        match self.capture(sid, session, reader.custody()) {
+            Ok((_, fresh)) if fresh.authorize().is_some() => {
+                fresh.verify_health()?;
+                self.reconcile(reader, fresh, deadline).await
+            }
+            Ok(_) => Ok(Vec::new()),
+            Err(error) if is_fatal_admission(&error) => Err(error),
+            Err(_) => Ok(Vec::new()),
+        }
+    }
+
+    /// Reads the job of a request dropped while it ran (`State::orphan`)
+    /// once its worker retires: a claim that never reached the setter is a
+    /// known non-submission, which restores the prior record, as the
+    /// request's own reply would have (`execute`). A job that may have sent
+    /// its setter leaves the record to the reconciliation. A worker that
+    /// cannot be confirmed stopped keeps the job for a later reading.
+    async fn settle_orphan(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+    ) -> io::Result<()> {
+        if self.one_shot.orphan.borrow().is_none() {
+            return Ok(());
+        }
+        match reader.settle_one_shot().await {
+            Ok(()) => {}
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => return Ok(()),
+        }
+        if reader.one_shot_in_flight() {
+            return Ok(());
+        }
+        let Some((known, permit)) = self.one_shot.orphan.borrow_mut().take() else {
+            return Ok(());
+        };
+        if matches!(
+            permit.job.step(),
+            OneShotStep::Unrecorded | OneShotStep::Claimed | OneShotStep::Rejected
+        ) {
+            self.remember_non_submission(&reader.custody(), known)?;
+            self.publish_one_shot(reader, &[])?;
+        }
+        Ok(())
     }
 
     /// Managed `RememberNonSubmissionAsync`: only this process knows that

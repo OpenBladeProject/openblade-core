@@ -634,9 +634,10 @@ async fn a_completed_rejection_restores_the_prior_record() {
 }
 
 /// A setter that may have reached the firmware without its exact
-/// acknowledgement stops further one-shot writes: the entry stays pending,
-/// writes are published blocked, and the next request reads instead of
-/// writing. A matching reading resolves it; nothing is replayed.
+/// acknowledgement stops further one-shot writes: the entry stays pending
+/// and writes are published blocked until the next observation reads it
+/// instead of writing, as managed's does (ServiceControlRuntime.cs
+/// 17919-17922). A matching reading resolves it; nothing is replayed.
 #[tokio::test]
 async fn an_ambiguous_submission_stops_further_writes_until_read() {
     for (fault_kind, message) in [
@@ -652,21 +653,12 @@ async fn an_ambiguous_submission_stops_further_writes_until_read() {
             "{fault_kind:?}"
         );
         assert_eq!(entries(&rig), [(0, json!(false), Value::Null, true)]);
-        // An observation reads none of the getters, so it resolves nothing.
-        status(&rig).await;
-        assert_eq!(entries(&rig), [(0, json!(false), Value::Null, true)]);
-        // Another control is refused too, and reconciles the pending one
-        // read-only. The reading resolves the entry, so the refusal names
-        // no pending state.
-        assert_eq!(
-            apply(&rig, 2, 2, Some(true), None).await,
-            (2, UNAVAILABLE.into()),
-            "{fault_kind:?}"
-        );
+        // The next observation reconciles the pending entry read-only,
+        // before its own read. Managed publishes the reading with its message
+        // before the observation publishes its own status.
+        let latest = status(&rig).await;
         assert_eq!(setters(&rig), 1, "{fault_kind:?}: nothing replayed");
         assert_eq!(sent(&rig).last(), Some(&(0x0f, 0x98, false)));
-        let latest = published_status(&rig).await;
-        assert_eq!(latest["message"], RECONCILED);
         let applied = fault_kind != OneShotFault::Fail;
         assert_eq!(latest["startupAnimationEnabled"], json!(!applied));
         // A reading that differs leaves a tombstone, which requires nothing.
@@ -676,7 +668,9 @@ async fn an_ambiguous_submission_stops_further_writes_until_read() {
             vec![(0, json!(false), Value::Null, false)]
         };
         assert_eq!(entries(&rig), expected, "{fault_kind:?}");
+        // Another observation has nothing to read.
         status(&rig).await;
+        assert_eq!(sent(&rig).len(), 2, "{fault_kind:?}");
         assert_eq!(
             apply(&rig, 3, 2, Some(true), None).await,
             (1, "Gaming Mode is on.".into()),
@@ -739,8 +733,8 @@ async fn an_unreadable_readback_keeps_the_entry_pending() {
 }
 
 /// A restarted Service reads the pending record: writes are published
-/// blocked from the first status, the next request reconciles read-only,
-/// and nothing is replayed.
+/// blocked from the first status, the first observation reconciles
+/// read-only, and nothing is replayed.
 #[tokio::test]
 async fn a_restart_reconciles_the_pending_record_before_any_write() {
     let rig = admitted().await;
@@ -753,13 +747,8 @@ async fn a_restart_reconciles_the_pending_record_before_any_write() {
     rig.stop().await;
     let restarted = Rig::restarted(files);
     // The restarted firmware never applied it. The reading leaves a
-    // tombstone that requires nothing, so the refusal names no pending
-    // state.
+    // tombstone that requires nothing.
     status(&restarted).await;
-    assert_eq!(
-        apply(&restarted, 2, 0, Some(false), None).await,
-        (2, UNAVAILABLE.into())
-    );
     assert_eq!(sent(&restarted), [(0, 0x88, false)]);
     assert_eq!(entries(&restarted), [(2, json!(true), Value::Null, false)]);
     let latest = status(&restarted).await;
@@ -896,6 +885,11 @@ pub(super) async fn reconcile(rig: &Rig) {
         (2, UNAVAILABLE.into())
     );
     assert_eq!(setters(rig), setters_before, "nothing replayed");
+    let latest = published_status(rig).await;
+    assert!(
+        latest["message"].as_str().unwrap().starts_with(RECONCILED),
+        "{latest}"
+    );
     assert!(
         entries(rig).iter().all(|entry| !entry.3),
         "{:?}",
@@ -907,9 +901,8 @@ pub(super) async fn reconcile(rig: &Rig) {
 pub(super) const PAUSED: &str = PENDING;
 
 /// An unsettled thermal journal row (a setter whose acknowledgement is
-/// corrupt) refuses a one-shot write with its reason, as managed
-/// `WritesBlocked` does (`pendingWriteConfirmations`): nothing is saved or
-/// sent.
+/// corrupt) refuses a one-shot write with managed's `WritesBlocked` reply
+/// (ServiceControlRuntime.cs 5713-5721): nothing is saved or sent.
 #[tokio::test]
 async fn an_unsettled_thermal_journal_refuses_a_one_shot_write() {
     let files = MemoryFiles::default();
@@ -926,10 +919,7 @@ async fn an_unsettled_thermal_journal_refuses_a_one_shot_write() {
     );
     assert_eq!(
         apply(&rig, 2, 2, Some(true), None).await,
-        (
-            2,
-            "A thermal command may have been submitted. Read-only reconciliation is required and no mutation will be replayed.".into()
-        )
+        (2, UNAVAILABLE.into())
     );
     assert!(sent(&rig).is_empty());
     assert_eq!(firmware(&rig), [0; 4]);
@@ -1038,5 +1028,125 @@ async fn a_completion_save_that_published_before_failing_is_applied() {
         apply(&rig, 2, 2, Some(false), None).await,
         (1, "Gaming Mode is off.".into())
     );
+    rig.stop().await;
+}
+
+/// A thermal rig whose first observation published the exact device.
+async fn observed_thermal() -> Rig {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    status(&rig).await;
+    rig
+}
+
+/// A job whose worker is not confirmed stopped may still save its claim
+/// and send its setter, although it had not started: the reply is Failed
+/// with the pending message, nothing was saved or sent, and every writer
+/// pauses (`ReadSource::laptop_control_pause`), the next one-shot request
+/// and an observation's reconciliation included, which read nothing while
+/// it runs.
+#[tokio::test]
+async fn a_job_whose_worker_is_not_confirmed_stopped_replies_pending() {
+    let rig = observed_thermal().await;
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        state.mutation_open_fails = 1;
+        state.mutation_worker_error = Some(Arc::new(|| io::Error::other("injected")));
+    }
+    assert_eq!(
+        apply(&rig, 1, 2, Some(true), None).await,
+        (3, PENDING.into())
+    );
+    assert!(record(&rig).is_none() && sent(&rig).is_empty());
+    let writes = rig.port.state.lock().unwrap().writes;
+    let thermal = rig.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["message"], PAUSED, "{thermal}");
+    let observed = rig.request(json!({"operation":"observeState","version":91,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    assert_eq!(observed["success"], false, "{observed}");
+    assert_eq!(
+        apply(&rig, 3, 2, Some(true), None).await,
+        (2, PENDING.into())
+    );
+    assert!(sent(&rig).is_empty());
+    assert_eq!(rig.port.state.lock().unwrap().writes, writes);
+}
+
+/// The connection closes while the job's worker is inside its claim, so the
+/// request future is dropped: no reply restores the record. A writer that
+/// drains the retired worker first reads the saved claim afresh and pauses
+/// (the drain forgets the cached pause). The next observation then reads
+/// the dropped job: its claim never reached the setter, so the prior record
+/// is restored, as the request's own reply would have, and writes go again
+/// with nothing sent.
+#[tokio::test]
+async fn a_request_dropped_inside_its_claim_restores_the_prior_record() {
+    #[cfg(feature = "service-fan-mutation-v2")]
+    let rig = {
+        let rig = fan_rig_with(0, 0, 2);
+        status(&rig).await;
+        rig
+    };
+    #[cfg(not(feature = "service-fan-mutation-v2"))]
+    let rig = observed_thermal().await;
+    let (claimed_tx, claimed_rx) = tokio::sync::oneshot::channel::<()>();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    *rig.custody.laptop.before.lock().unwrap() = Some(Box::new(move || {
+        claimed_tx.send(()).ok();
+        held.recv_timeout(std::time::Duration::from_secs(30)).ok();
+    }));
+    let (mut client, server) = duplex(65536);
+    let source = rig.source.clone();
+    let publications = source.lock().await.publications();
+    let served = serve_connection(
+        Box::new(SidStream {
+            inner: test_stream(server, USER, Fault::None),
+            sid: SID.to_owned(),
+        }),
+        source,
+        publications,
+        Rc::new(Subscriptions::new(2)),
+    );
+    let payload = serde_json::to_vec(&request(1, 2, Some(true), None)).unwrap();
+    let client_side = async move {
+        crate::service_frame::write_payload(&mut client, &payload)
+            .await
+            .unwrap();
+        claimed_rx.await.unwrap();
+        drop(client);
+    };
+    let (served, ()) = tokio::join!(served, client_side);
+    assert!(!matches!(served, Err(ExchangeError::Runtime(_))));
+    release.send(()).unwrap();
+    #[cfg(feature = "service-fan-mutation-v2")]
+    {
+        let writes = rig.port.state.lock().unwrap().writes;
+        let fan = rig.request(fan_request(2, Some(1), 3700)).await;
+        assert_eq!(fan["result"]["message"], PAUSED, "{fan}");
+        assert_eq!(entries(&rig), [(2, json!(true), Value::Null, true)]);
+        assert_eq!(rig.port.state.lock().unwrap().writes, writes);
+    }
+    status(&rig).await;
+    assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
+    assert_eq!(setters(&rig), 0, "the setter was never sent");
+    let thermal = rig.set(3, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// A pending record pauses writes only until the next observation, which
+/// reads it back (managed reconciles at each observation,
+/// ServiceControlRuntime.cs 17919-17922).
+#[tokio::test]
+async fn an_observation_reads_a_pending_record_back() {
+    let rig = observed_thermal().await;
+    pend(&rig).await;
+    let reads = sent(&rig).len();
+    for _ in 0..3 {
+        status(&rig).await;
+    }
+    assert_eq!(sent(&rig).len(), reads + 1, "one read, then nothing pends");
+    let thermal = rig.set(1, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
     rig.stop().await;
 }

@@ -411,6 +411,11 @@ impl Fixture {
                     let mut s = fixture.state.lock().unwrap();
                     if s.mutation_open_fails > 0 {
                         s.mutation_open_fails -= 1;
+                        // With a worker error set, the job that never
+                        // started also leaves its worker's stop unconfirmed.
+                        if let Some(error) = s.mutation_worker_error.clone() {
+                            return Err(error());
+                        }
                         return Ok(None);
                     }
                 }

@@ -2179,6 +2179,18 @@ impl ReadSource {
             .as_ref()
             .is_some_and(|(_, permit)| permit.one_shot().is_some())
     }
+    /// Retires a one-shot job whose request is gone, so its step is final
+    /// and the record is read again (`drain_mutation`). Without such a job
+    /// it drains nothing.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) async fn settle_one_shot(&self) -> io::Result<()> {
+        if !self.one_shot_in_flight() {
+            return Ok(());
+        }
+        let _serial = self.operation.lock().await;
+        self.lease.verify_integrity()?;
+        self.drain_mutation(true).await
+    }
     /// Retains what a one-shot request read and the record's pause as it
     /// left it, for every later status and writer (`laptop_control_pause`).
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
