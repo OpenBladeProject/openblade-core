@@ -1,0 +1,874 @@
+//! Managed `ApplyOneShotLaptopControlAsync` on exact RZ09-0581
+//! (ServiceControlRuntime.cs 5690-5727 and 10981-11095) with managed
+//! `LaptopControlExecutor` (LaptopControlExecutor.cs) and its pending store
+//! (LaptopControlPendingStore.cs), under the operation gate.
+//!
+//! The order is managed's:
+//!
+//! | Managed | Native reply |
+//! |---|---|
+//! | codec `IsWellFormed` | decode error (`StatusRequest::validate`) |
+//! | operation gate | `Runtime::gate` |
+//! | `RequiresReconciliation` | Blocked, the pending message, after a read-only reconciliation (see below) |
+//! | `DeviceVerified`, `WritesBlocked`, `Capabilities` | Blocked, `UNAVAILABLE` |
+//! | `HasFreshDirectControlPowerContext` | Blocked, `UNAVAILABLE`: a fresh write capture and its admission |
+//! | executor: identity binding | Blocked, `IDENTITY_MISMATCH` |
+//! | executor: first `writeAllowed` | Blocked, `AUTHORITY_CHANGED`: the job's first checkpoint |
+//! | executor: pending save | Blocked, the pending message: the job's claim |
+//! | executor: second `writeAllowed` | Blocked, `AUTHORITY_CHANGED`: the checkpoint before the setter |
+//! | setter `KnownNotApplied` | Blocked, `NOT_APPLIED`: a correlated FAILED or NOT_SUPPORTED reply |
+//! | setter indeterminate | Failed, `UNCONFIRMED` and its reason; the entry stays pending |
+//! | readback unknown | Failed, the pending message; the entry stays pending |
+//! | readback differs | Failed, `MISMATCH`; a tombstone is kept |
+//! | readback matches, or the write-only indicator acknowledged | Applied, managed `CreateOneShotLaptopControlResult` |
+//!
+//! A known non-submission restores the prior record (managed
+//! `RememberNonSubmissionAsync`), bound to the exact intent bytes; if the
+//! restore fails, a later request retries it before anything else, storage
+//! only, as managed's `ReconcileAsync` does first.
+//!
+//! Declared differences:
+//!
+//! - The caller must control the active interactive session, as every
+//!   native mutation requires (`ACTIVE_USER`).
+//! - The record is the owner custody's `laptop-control-pending.json`
+//!   (`laptop_pending_store`), not managed's `ProgramData\OpenBlade` file, in
+//!   managed's document format. Managed does not read it at handback.
+//! - Managed reconciles pending controls on each observation; native
+//!   reconciles them read-only on the next one-shot request, which replies
+//!   managed's pending refusal, as the lighting doubt latch does.
+//! - A setter reply with another non-success status, which managed's
+//!   session may map to `KnownNotApplied`, is unconfirmed here.
+//! - Native observation reads none of the three getters, so their status
+//!   members are what one-shot requests and reconciliation read.
+//! - Other native writers do not consult this record; the published
+//!   `writesBlocked` is the only cross-subsystem pause.
+use super::{
+    Caller, Fresh, Logon, MailboxSource, Outcome, Runtime, is_fatal_admission, remember_failure,
+    verify_retained_failure,
+};
+use crate::{
+    discovery::performance::{
+        ObservedPerformance, OneShotJob, OneShotStep, ReadAdmission,
+        mutation::{Permit, Settlement},
+    },
+    service_status::{OneShotStatus, Snapshot},
+};
+use openblade_domain::thermal_mutation::{Destination, Progress};
+use openblade_protocol::laptop_control::{FunctionKeyMode, Readable, Setting};
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::RefCell,
+    io,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+};
+use tokio::time::Instant;
+
+const APPLIED: u8 = 1;
+const BLOCKED: u8 = 2;
+const FAILED: u8 = 3;
+
+const ACTIVE_USER: &str = "The active interactive Windows user is required.";
+const UNAVAILABLE: &str = "This laptop control is unavailable right now.";
+const IDENTITY_MISMATCH: &str =
+    "The laptop identity does not match the retained laptop-control recovery record.";
+const AUTHORITY_CHANGED: &str = "Laptop-control write authority changed before submission.";
+/// Managed `ProductionBatteryPort.MapWriteFailure`'s `KnownNotApplied`.
+const NOT_APPLIED: &str = "The battery write was definitively not applied.";
+const UNCONFIRMED: &str = "The laptop-control write is unconfirmed: ";
+/// Managed `MapWriteFailure`'s indeterminate reason.
+const INDETERMINATE: &str = "The battery write outcome is indeterminate.";
+/// Managed `ExecuteSetterAsync`'s reason for a differing acknowledgement.
+const MISACKNOWLEDGED: &str =
+    "The acknowledged payload did not match the admitted command response.";
+const MISMATCH: &str = "The laptop control did not match the requested setting.";
+const PENDING: &str =
+    "OpenBlade must read the pending laptop-control state before further control writes.";
+const MICROPHONE_PENDING: &str = "The microphone indicator write is unconfirmed. Its firmware state cannot be read; control writes remain paused.";
+/// Managed `ReconcilePendingLaptopControlsAsync`'s published message.
+const RECONCILED: &str = "Laptop-control state was read. An unconfirmed request will not be replayed automatically; use its explicit control to request it again.";
+const INVALID_SIZE: &str = "The laptop-control recovery record has an invalid size.";
+const INVALID: &str = "The laptop-control recovery record is unsupported or invalid.";
+
+/// Managed `LaptopControlRecoveryIdentity` for the one admitted device:
+/// `$"{Model}|{VendorId:X4}:{ProductId:X4}"`.
+const IDENTITY: &str = "RZ09-0581|1532:02E0";
+/// Managed `LaptopControlPendingStore.Load`'s size bound.
+const MAX_BYTES: usize = 8192;
+
+/// Managed `ApplyOneShotLaptopControl` as `JsonSerializer`'s default
+/// options write it: PascalCase, numeric enums, nulls written.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Requested {
+    control: i32,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    function_key_mode: Option<i32>,
+}
+
+impl Requested {
+    fn of(setting: Setting) -> Self {
+        let value = crate::service_status::OneShotLaptopControl::of(setting);
+        Self {
+            control: value.control,
+            enabled: value.enabled,
+            function_key_mode: value.function_key_mode,
+        }
+    }
+    fn setting(&self) -> Option<Setting> {
+        crate::service_status::OneShotLaptopControl {
+            control: self.control,
+            enabled: self.enabled,
+            function_key_mode: self.function_key_mode,
+        }
+        .setting()
+    }
+}
+
+/// Managed `LaptopControlPendingEntry`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Entry {
+    requested: Requested,
+    #[serde(default)]
+    reconciliation_required: bool,
+}
+
+/// Managed `LaptopControlPendingDocument`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Document {
+    version: i32,
+    machine: String,
+    identity: String,
+    entries: Vec<Entry>,
+}
+
+impl Document {
+    fn new(entries: Vec<Entry>) -> Self {
+        Self {
+            version: 1,
+            machine: machine(),
+            identity: IDENTITY.into(),
+            entries,
+        }
+    }
+    fn bytes(&self) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec(self)?)
+    }
+}
+
+/// Managed `Environment.MachineName`: provenance only, never compared.
+fn machine() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|name| !name.trim().is_empty() && name.encode_utf16().count() <= 256)
+        .unwrap_or_else(|| "OpenBlade".into())
+}
+
+/// Managed `LaptopControlPendingLoad`: the document and its exact bytes, or
+/// why the record is paused.
+#[derive(Clone, Debug, Default)]
+struct Load {
+    document: Option<Document>,
+    bytes: Option<Vec<u8>>,
+    failure: Option<String>,
+}
+
+impl Load {
+    /// Managed `LaptopControlPendingStore.Load` over `read`. Fatal custody
+    /// evidence is an error; every other failure pauses.
+    fn from(read: io::Result<Option<Vec<u8>>>) -> io::Result<Self> {
+        let bytes = match read {
+            Ok(None) => return Ok(Self::default()),
+            Ok(Some(bytes)) => bytes,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) => return Ok(Self::paused(&error.to_string())),
+        };
+        if bytes.is_empty() || bytes.len() > MAX_BYTES {
+            return Ok(Self::paused(INVALID_SIZE));
+        }
+        match parse(&bytes) {
+            Some(document) => Ok(Self {
+                document: Some(document),
+                bytes: Some(bytes),
+                failure: None,
+            }),
+            None => Ok(Self::paused(INVALID)),
+        }
+    }
+    fn paused(reason: &str) -> Self {
+        Self {
+            failure: Some(format!("Laptop-control recovery is paused: {reason}")),
+            ..Self::default()
+        }
+    }
+    /// Managed `RequiresReconciliation`.
+    fn requires_reconciliation(&self) -> bool {
+        self.failure.is_some()
+            || self
+                .document
+                .as_ref()
+                .is_some_and(|document| document.entries.iter().any(|e| e.reconciliation_required))
+    }
+    /// Managed `PendingMessage`.
+    fn pending_message(&self) -> String {
+        if let Some(failure) = &self.failure {
+            return failure.clone();
+        }
+        let microphone = self.document.as_ref().is_some_and(|document| {
+            document
+                .entries
+                .iter()
+                .any(|e| e.reconciliation_required && e.requested.control == 3)
+        });
+        if microphone {
+            MICROPHONE_PENDING
+        } else {
+            PENDING
+        }
+        .into()
+    }
+}
+
+/// Managed `Load`'s validation, stricter in two ways: a duplicate member and
+/// an absent `Control` pause instead of binding a default.
+fn parse(bytes: &[u8]) -> Option<Document> {
+    openblade_domain::thermal_history::validate_json_members(bytes).ok()?;
+    let document: Document = serde_json::from_slice(bytes).ok()?;
+    let bounded = |text: &str| !text.trim().is_empty() && text.encode_utf16().count() <= 256;
+    let mut controls: Vec<i32> = document
+        .entries
+        .iter()
+        .map(|e| e.requested.control)
+        .collect();
+    controls.sort_unstable();
+    controls.dedup();
+    (document.version == 1
+        && bounded(&document.machine)
+        && bounded(&document.identity)
+        && document.entries.len() <= 4
+        && document
+            .entries
+            .iter()
+            .all(|e| e.requested.setting().is_some())
+        && controls.len() == document.entries.len())
+    .then_some(document)
+}
+
+/// Whether the record `read` returned requires reconciliation, for the
+/// status projection (`ReadSource::current_policy`): a paused record does,
+/// and so does fatal evidence.
+pub(in super::super) fn reconciliation_required(read: io::Result<Option<Vec<u8>>>) -> bool {
+    Load::from(read).map_or(true, |load| load.requires_reconciliation())
+}
+
+/// Managed `knownNonSubmission`: the exact intent bytes this process saved
+/// and the prior document they replaced.
+#[derive(Clone)]
+struct Known {
+    intent: Vec<u8>,
+    prior: Vec<u8>,
+}
+
+/// The runtime's one-shot state.
+#[derive(Default)]
+pub(super) struct State {
+    known: RefCell<Option<Known>>,
+}
+
+/// The request as `apply_one_shot` reads it.
+pub(in super::super) struct OneShotRequest {
+    pub(in super::super) caller: Caller,
+    pub(in super::super) sid: String,
+    pub(in super::super) setting: Setting,
+    pub(in super::super) deadline: Instant,
+    /// The latest published status, read after the gate.
+    pub(in super::super) current: Box<dyn Fn() -> Snapshot>,
+}
+
+/// The reply, and the message managed publishes with it, if any.
+pub(in super::super) struct OneShotReply {
+    pub(in super::super) outcome: Outcome,
+    pub(in super::super) published: Option<String>,
+}
+
+impl OneShotReply {
+    fn refused(message: &str) -> Self {
+        Self {
+            outcome: Outcome::blocked(message),
+            published: None,
+        }
+    }
+}
+
+/// What the executor returned: managed `LaptopControlApplyOutcome`'s result
+/// and readback.
+struct Executed {
+    outcome: Outcome,
+    readback: Option<Setting>,
+}
+
+impl Executed {
+    fn blocked(message: impl Into<String>) -> Self {
+        Self {
+            outcome: Outcome::blocked(message),
+            readback: None,
+        }
+    }
+    fn failed(message: impl Into<String>, readback: Option<Setting>) -> Self {
+        Self {
+            outcome: Outcome {
+                status: FAILED,
+                message: message.into(),
+            },
+            readback,
+        }
+    }
+}
+
+/// One job's permit: its request's fresh admission before every exchange.
+/// It keeps no journal row.
+struct OneShotPermit {
+    fresh: Arc<dyn Fresh>,
+    job: OneShotJob,
+    fatal: Arc<Mutex<Option<&'static str>>>,
+}
+
+impl Permit for OneShotPermit {
+    fn one_shot(&self) -> Option<&OneShotJob> {
+        Some(&self.job)
+    }
+    fn authorize(&self) -> Option<ReadAdmission> {
+        self.fresh.authorize()
+    }
+    fn windows_on_battery(&self) -> Option<bool> {
+        self.fresh.on_battery()
+    }
+    fn resolve(
+        &self,
+        _: i32,
+        _: ObservedPerformance,
+        _: &AtomicBool,
+    ) -> io::Result<Option<Destination>> {
+        Ok(None)
+    }
+    fn failed(&self, error: &io::Error) {
+        remember_failure(&self.fatal, error)
+    }
+    fn retired(&self) -> io::Result<Settlement> {
+        verify_retained_failure(&self.fatal)?;
+        self.fresh.verify_health()?;
+        Ok(Settlement::Complete)
+    }
+    fn record(&self, _: Progress) -> io::Result<()> {
+        Err(io::Error::other(
+            "A one-shot laptop-control write keeps no thermal journal row.",
+        ))
+    }
+}
+
+/// Managed `CreateOneShotLaptopControlResult`.
+fn applied(setting: Setting) -> Outcome {
+    let on_off =
+        |label: &str, enabled: bool| format!("{label} is {}.", if enabled { "on" } else { "off" });
+    let message = match setting {
+        Setting::StartupAnimation(enabled) => on_off("Startup animation", enabled),
+        Setting::GamingMode(enabled) => on_off("Gaming Mode", enabled),
+        Setting::FunctionKeyPrimary(FunctionKeyMode::FunctionKeys) => {
+            "Function key behavior is Function keys.".into()
+        }
+        Setting::FunctionKeyPrimary(FunctionKeyMode::MultimediaKeys) => {
+            "Function key behavior is Media keys.".into()
+        }
+        Setting::MicrophoneMuteIndicator(_) => "Microphone mute indicator was applied. OpenBlade cannot read its current firmware value.".into(),
+    };
+    Outcome {
+        status: APPLIED,
+        message,
+    }
+}
+
+/// Managed `LaptopControlReadback.Matches`, which no write-only control has.
+fn readable_of(entry: &Entry) -> Option<Readable> {
+    entry.requested.setting().and_then(Setting::readable)
+}
+
+/// The managed `ControlOperationStatus` name history records.
+fn status_name(status: u8) -> &'static str {
+    match status {
+        0 => "Stored",
+        APPLIED => "Applied",
+        BLOCKED => "Blocked",
+        _ => "Failed",
+    }
+}
+
+impl Runtime {
+    /// Managed `ApplyOneShotLaptopControlAsync`, in the order the module
+    /// documents. Only fatal admission evidence is an error.
+    pub(in super::super) async fn apply_one_shot(
+        &self,
+        mailbox: MailboxSource,
+        request: OneShotRequest,
+    ) -> io::Result<OneShotReply> {
+        let OneShotRequest {
+            caller,
+            sid,
+            setting,
+            deadline,
+            current,
+        } = request;
+        let _serial = self.gate.lock().await;
+        verify_retained_failure(&self.fatal)?;
+        if caller.logon != Logon::Interactive || caller.control_session != Some(caller.session) {
+            return Ok(OneShotReply::refused(ACTIVE_USER));
+        }
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(OneShotReply::refused(UNAVAILABLE));
+        };
+        let custody = reader.custody();
+        custody.verify_integrity()?;
+        let load = Load::from(custody.laptop_pending_read())?;
+        if load.requires_reconciliation() || self.one_shot.known.borrow().is_some() {
+            let message = load.pending_message();
+            let readings = match self.capture(&sid, caller.session, custody.clone()) {
+                Ok((_, fresh)) if fresh.authorize().is_some() => {
+                    fresh.verify_health()?;
+                    self.reconcile(&reader, fresh, deadline).await?
+                }
+                Ok(_) => Vec::new(),
+                Err(error) if is_fatal_admission(&error) => return Err(error),
+                Err(_) => Vec::new(),
+            };
+            self.publish_one_shot(&reader, &readings)?;
+            // A record that no longer requires reconciliation once the known
+            // non-submission is restored admits this request.
+            if load.requires_reconciliation() || !readings.is_empty() {
+                return Ok(OneShotReply {
+                    outcome: Outcome::blocked(message),
+                    published: (!readings.is_empty()).then(|| RECONCILED.into()),
+                });
+            }
+        }
+        let status = current();
+        if !status.one_shot_admitted(setting) {
+            return Ok(OneShotReply::refused(UNAVAILABLE));
+        }
+        let fresh = match self.capture(&sid, caller.session, custody.clone()) {
+            Ok((_, fresh)) => fresh,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => return Ok(OneShotReply::refused(UNAVAILABLE)),
+        };
+        fresh.verify_health()?;
+        if fresh.authorize().is_none() {
+            return Ok(OneShotReply::refused(UNAVAILABLE));
+        }
+        let executed = self.execute(&reader, fresh, setting, deadline).await?;
+        let readings: Vec<Setting> = executed.readback.into_iter().collect();
+        self.publish_one_shot(&reader, &readings)?;
+        let outcome = if executed.outcome.status == APPLIED {
+            applied(setting)
+        } else {
+            executed.outcome
+        };
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        self.diagnostic_history
+            .record_summary(status_name(outcome.status), &outcome.message);
+        #[cfg(not(feature = "service-diagnostics-export-v1"))]
+        let _ = status_name;
+        Ok(OneShotReply {
+            published: Some(outcome.message.clone()),
+            outcome,
+        })
+    }
+
+    /// Managed `LaptopControlExecutor.ExecuteAsync` for an explicit request.
+    async fn execute(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        fresh: Arc<dyn Fresh>,
+        setting: Setting,
+        deadline: Instant,
+    ) -> io::Result<Executed> {
+        let custody = reader.custody();
+        let load = Load::from(custody.laptop_pending_read())?;
+        if load.requires_reconciliation() {
+            return Ok(Executed::blocked(load.pending_message()));
+        }
+        let document = load
+            .document
+            .clone()
+            .unwrap_or_else(|| Document::new(Vec::new()));
+        if !document.entries.is_empty() && document.identity != IDENTITY {
+            return Ok(Executed::blocked(IDENTITY_MISMATCH));
+        }
+        let requested = Requested::of(setting);
+        let retained: Vec<Entry> = document
+            .entries
+            .iter()
+            .filter(|e| e.requested.control != requested.control)
+            .cloned()
+            .collect();
+        let prior = document.bytes()?;
+        let mut entries = retained.clone();
+        entries.push(Entry {
+            requested,
+            reconciliation_required: true,
+        });
+        let intent = Document::new(entries).bytes()?;
+        if intent.len() > MAX_BYTES {
+            return Ok(Executed::blocked(load.pending_message()));
+        }
+        let saved = Arc::new(Mutex::new(None::<String>));
+        let job = {
+            let (custody, expected, intent, saved) = (
+                custody.clone(),
+                load.bytes.clone(),
+                intent.clone(),
+                saved.clone(),
+            );
+            OneShotJob::write(setting, move || {
+                let result = custody.laptop_pending_replace(expected.as_deref(), &intent);
+                if let Err(error) = &result
+                    && let Ok(mut slot) = saved.lock()
+                {
+                    *slot = Some(error.to_string());
+                }
+                result
+            })
+        };
+        let permit = Arc::new(OneShotPermit {
+            fresh,
+            job,
+            fatal: self.fatal.clone(),
+        });
+        let result = reader.mutate(permit.clone(), deadline).await;
+        verify_retained_failure(&self.fatal)?;
+        if let Err(error) = result
+            && is_fatal_admission(&error)
+        {
+            return Err(error);
+        }
+        let step = permit.job.step();
+        let known = || Known {
+            intent: intent.clone(),
+            prior: prior.clone(),
+        };
+        Ok(match step {
+            OneShotStep::Pending => Executed::blocked(AUTHORITY_CHANGED),
+            OneShotStep::Unrecorded => {
+                let reason = saved
+                    .lock()
+                    .ok()
+                    .and_then(|slot| slot.clone())
+                    .unwrap_or_else(|| INDETERMINATE.into());
+                let message = format!("Laptop-control recovery could not be saved: {reason}");
+                self.remember_non_submission(&custody, known())?;
+                Executed::blocked(message)
+            }
+            OneShotStep::Claimed => {
+                self.remember_non_submission(&custody, known())?;
+                Executed::blocked(AUTHORITY_CHANGED)
+            }
+            OneShotStep::Rejected => {
+                self.remember_non_submission(&custody, known())?;
+                Executed::blocked(NOT_APPLIED)
+            }
+            OneShotStep::Submitted => {
+                Executed::failed(format!("{UNCONFIRMED}{INDETERMINATE}"), None)
+            }
+            OneShotStep::Misacknowledged => {
+                Executed::failed(format!("{UNCONFIRMED}{MISACKNOWLEDGED}"), None)
+            }
+            OneShotStep::Acknowledged if setting.readable().is_some() => {
+                let load = Load::from(custody.laptop_pending_read())?;
+                Executed::failed(load.pending_message(), None)
+            }
+            OneShotStep::Acknowledged | OneShotStep::Read(_) => {
+                let readback = match step {
+                    OneShotStep::Read(value) => Some(value),
+                    _ => None,
+                };
+                let matches = readback.is_none_or(|value| value == setting);
+                let mut completed = retained;
+                if !matches {
+                    completed.push(Entry {
+                        requested: Requested::of(setting),
+                        reconciliation_required: false,
+                    });
+                }
+                let next = Document::new(completed).bytes()?;
+                match custody.laptop_pending_replace(Some(&intent), &next) {
+                    Ok(()) if matches => Executed {
+                        outcome: Outcome {
+                            status: APPLIED,
+                            message: "The laptop control was applied.".into(),
+                        },
+                        readback,
+                    },
+                    Ok(()) => Executed::failed(MISMATCH, readback),
+                    Err(error) if is_fatal_admission(&error) => return Err(error),
+                    Err(error) => {
+                        let load = Load::from(custody.laptop_pending_read())?;
+                        let failure = match load.failure {
+                            Some(failure) => failure,
+                            None if load.requires_reconciliation() => load.pending_message(),
+                            None => format!("Laptop-control recovery could not be saved: {error}"),
+                        };
+                        Executed::failed(failure, readback)
+                    }
+                }
+            }
+        })
+    }
+
+    /// Managed `RememberNonSubmissionAsync`: only this process knows that
+    /// submission never began, bound to the exact intent bytes.
+    fn remember_non_submission(
+        &self,
+        custody: &Arc<dyn super::ReadCustody>,
+        known: Known,
+    ) -> io::Result<()> {
+        *self.one_shot.known.borrow_mut() = Some(known);
+        self.clear_known_non_submission(custody)
+    }
+
+    /// Managed `ClearKnownNonSubmissionAsync`: the prior record replaces
+    /// the intent only while the record still holds those exact bytes. A
+    /// replacement record belongs to another operation and is never cleared.
+    fn clear_known_non_submission(&self, custody: &Arc<dyn super::ReadCustody>) -> io::Result<()> {
+        let Some(known) = self.one_shot.known.borrow().clone() else {
+            return Ok(());
+        };
+        let load = Load::from(custody.laptop_pending_read())?;
+        if load.failure.is_some() {
+            return Ok(());
+        }
+        if load.bytes.as_deref() != Some(known.intent.as_slice()) {
+            self.one_shot.known.borrow_mut().take();
+            return Ok(());
+        }
+        match custody.laptop_pending_replace(Some(&known.intent), &known.prior) {
+            Ok(()) => {
+                self.one_shot.known.borrow_mut().take();
+                Ok(())
+            }
+            Err(error) if is_fatal_admission(&error) => Err(error),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Managed `ReconcileAsync`: a known non-submission is cleaned up,
+    /// storage only, and nothing else runs; otherwise each pending readable
+    /// control is read once, a definite value resolves its entry, and a
+    /// differing one leaves a tombstone so it is never replayed. The
+    /// microphone indicator has no getter and stays pending.
+    async fn reconcile(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        fresh: Arc<dyn Fresh>,
+        deadline: Instant,
+    ) -> io::Result<Vec<Setting>> {
+        let custody = reader.custody();
+        if self.one_shot.known.borrow().is_some() {
+            self.clear_known_non_submission(&custody)?;
+            return Ok(Vec::new());
+        }
+        let load = Load::from(custody.laptop_pending_read())?;
+        let (Some(document), Some(bytes), None) = (&load.document, &load.bytes, &load.failure)
+        else {
+            return Ok(Vec::new());
+        };
+        if document.identity != IDENTITY {
+            return Ok(Vec::new());
+        }
+        let readables: Vec<Readable> = document
+            .entries
+            .iter()
+            .filter(|e| e.reconciliation_required)
+            .filter_map(readable_of)
+            .collect();
+        if readables.is_empty() {
+            return Ok(Vec::new());
+        }
+        let permit = Arc::new(OneShotPermit {
+            fresh,
+            job: OneShotJob::read(readables),
+            fatal: self.fatal.clone(),
+        });
+        let result = reader.mutate(permit.clone(), deadline).await;
+        verify_retained_failure(&self.fatal)?;
+        if let Err(error) = result
+            && is_fatal_admission(&error)
+        {
+            return Err(error);
+        }
+        let readings = permit.job.readings();
+        let mut entries = document.entries.clone();
+        for pending in document
+            .entries
+            .iter()
+            .filter(|e| e.reconciliation_required)
+        {
+            let Some(readable) = readable_of(pending) else {
+                continue;
+            };
+            let Some(value) = readings.iter().find(|v| v.readable() == Some(readable)) else {
+                continue;
+            };
+            entries.retain(|e| e != pending);
+            if pending.requested.setting() != Some(*value) {
+                entries.push(Entry {
+                    requested: pending.requested.clone(),
+                    reconciliation_required: false,
+                });
+            }
+        }
+        if entries != document.entries {
+            let next = Document {
+                entries,
+                ..document.clone()
+            }
+            .bytes()?;
+            match custody.laptop_pending_replace(Some(bytes), &next) {
+                Err(error) if is_fatal_admission(&error) => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(readings)
+    }
+
+    /// Joins what this request read and whether the record now requires
+    /// reconciliation to every later status (`ReadSource::current_policy`).
+    fn publish_one_shot(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        readings: &[Setting],
+    ) -> io::Result<()> {
+        let pending = Load::from(reader.custody().laptop_pending_read())?;
+        reader.update_one_shot(|status: &mut OneShotStatus| {
+            for reading in readings {
+                status.confirm(*reading);
+            }
+            status.reconciliation_required =
+                pending.requires_reconciliation() || self.one_shot.known.borrow().is_some();
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(control: i32, enabled: Option<bool>, mode: Option<i32>, pending: bool) -> Entry {
+        Entry {
+            requested: Requested {
+                control,
+                enabled,
+                function_key_mode: mode,
+            },
+            reconciliation_required: pending,
+        }
+    }
+
+    /// The document as managed `JsonSerializer.SerializeToUtf8Bytes` writes
+    /// it, and managed's load validation.
+    #[test]
+    fn the_record_is_managed_document_format_and_validation() {
+        let document = Document {
+            version: 1,
+            machine: "PC".into(),
+            identity: IDENTITY.into(),
+            entries: vec![
+                entry(0, Some(true), None, true),
+                entry(1, None, Some(1), false),
+            ],
+        };
+        let bytes = document.bytes().unwrap();
+        assert_eq!(
+            String::from_utf8(bytes.clone()).unwrap(),
+            r#"{"Version":1,"Machine":"PC","Identity":"RZ09-0581|1532:02E0","Entries":[{"Requested":{"Control":0,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":true},{"Requested":{"Control":1,"Enabled":null,"FunctionKeyMode":1},"ReconciliationRequired":false}]}"#
+        );
+        let load = Load::from(Ok(Some(bytes))).unwrap();
+        assert_eq!(load.document, Some(document));
+        assert!(load.requires_reconciliation());
+        assert_eq!(load.pending_message(), PENDING);
+        for invalid in [
+            r#"{"Version":2,"Machine":"PC","Identity":"x","Entries":[]}"#,
+            r#"{"Version":1,"Machine":" ","Identity":"x","Entries":[]}"#,
+            r#"{"Version":1,"Machine":"PC","Identity":"x","Entries":null}"#,
+            r#"{"Version":1,"Machine":"PC","Identity":"x","Entries":[{"Requested":{"Control":0},"ReconciliationRequired":true}]}"#,
+            r#"{"Version":1,"Machine":"PC","Identity":"x","Entries":[{"Requested":{"Control":2,"Enabled":true},"ReconciliationRequired":true},{"Requested":{"Control":2,"Enabled":false},"ReconciliationRequired":false}]}"#,
+            r#"{"Version":1,"Version":1,"Machine":"PC","Identity":"x","Entries":[]}"#,
+            "not json",
+        ] {
+            let load = Load::from(Ok(Some(invalid.as_bytes().to_vec()))).unwrap();
+            assert_eq!(
+                load.failure.as_deref(),
+                Some(format!("Laptop-control recovery is paused: {INVALID}").as_str()),
+                "{invalid}"
+            );
+            assert!(load.requires_reconciliation());
+        }
+        let empty = Load::from(Ok(Some(Vec::new()))).unwrap();
+        assert_eq!(
+            empty.failure.as_deref(),
+            Some(format!("Laptop-control recovery is paused: {INVALID_SIZE}").as_str())
+        );
+        let microphone = Load::from(Ok(Some(
+            Document {
+                entries: vec![entry(3, Some(true), None, true)],
+                ..Document::new(Vec::new())
+            }
+            .bytes()
+            .unwrap(),
+        )))
+        .unwrap();
+        assert_eq!(microphone.pending_message(), MICROPHONE_PENDING);
+        // A tombstone alone requires nothing.
+        let tombstone = Load::from(Ok(Some(
+            Document::new(vec![entry(2, Some(true), None, false)])
+                .bytes()
+                .unwrap(),
+        )))
+        .unwrap();
+        assert!(!tombstone.requires_reconciliation());
+        assert!(!Load::default().requires_reconciliation());
+    }
+
+    /// Managed `CreateOneShotLaptopControlResult`'s messages.
+    #[test]
+    fn applied_messages_are_managed() {
+        for (setting, message) in [
+            (Setting::StartupAnimation(true), "Startup animation is on."),
+            (
+                Setting::StartupAnimation(false),
+                "Startup animation is off.",
+            ),
+            (Setting::GamingMode(true), "Gaming Mode is on."),
+            (Setting::GamingMode(false), "Gaming Mode is off."),
+            (
+                Setting::FunctionKeyPrimary(FunctionKeyMode::FunctionKeys),
+                "Function key behavior is Function keys.",
+            ),
+            (
+                Setting::FunctionKeyPrimary(FunctionKeyMode::MultimediaKeys),
+                "Function key behavior is Media keys.",
+            ),
+            (
+                Setting::MicrophoneMuteIndicator(false),
+                "Microphone mute indicator was applied. OpenBlade cannot read its current firmware value.",
+            ),
+        ] {
+            let outcome = applied(setting);
+            assert_eq!(
+                (outcome.status, outcome.message.as_str()),
+                (APPLIED, message)
+            );
+        }
+    }
+}

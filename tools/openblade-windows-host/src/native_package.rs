@@ -838,6 +838,14 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     if has(LIGHTING) || value.split(',').any(|capability| capability == LIGHTING) {
         return Err(deny());
     }
+    // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04
+    // setters, which no admitted composition sends, and their attended
+    // RZ09-0581 validation is outstanding. Admitting them is a separate
+    // packaging decision. Refuse the feature and its marker by name.
+    const ONE_SHOT: &str = "service-one-shot-laptop-controls-v1";
+    if has(ONE_SHOT) || value.split(',').any(|capability| capability == ONE_SHOT) {
+        return Err(deny());
+    }
     // Display-brightness input submits RzCommon input IOCTLs that have no
     // readback and no capture evidence. Admitting it is a separate packaging
     // decision. Refuse the feature and its marker by name

@@ -36,6 +36,17 @@ mod driver_mode_record_store;
 #[cfg(all(
     test,
     feature = "service-thermal-mutation-v1",
+    not(feature = "service-one-shot-laptop-controls-v1")
+))]
+#[path = "laptop_pending_absent_tests.rs"]
+mod laptop_pending_absent_tests;
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[path = "laptop_pending_store.rs"]
+mod laptop_pending_store;
+
+#[cfg(all(
+    test,
+    feature = "service-thermal-mutation-v1",
     not(feature = "service-keyboard-driver-mode-v1")
 ))]
 #[path = "driver_mode_record_absent_tests.rs"]
@@ -549,6 +560,10 @@ fn separately_validated(name: &str) -> bool {
     }
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     if driver_mode_record_store::NAMES.contains(&name) {
+        return true;
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    if laptop_pending_store::NAMES.contains(&name) {
         return true;
     }
     let _ = name;

@@ -254,6 +254,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the one-shot laptop controls, under the same rule.
+        let capabilities = if role == "service" && has("service-one-shot-laptop-controls-v1") {
+            format!("{capabilities},service-one-shot-laptop-controls-v1")
+        } else {
+            capabilities
+        };
         // Nor the lifecycle operations: the Tray's shutdown, which stops the
         // Service, and the Session Agent's power relay.
         let capabilities = if role == "service" && has("service-lifecycle-shutdown-v1") {

@@ -160,6 +160,13 @@ pub(super) use lighting::STREAM_SETTLE_BUDGET;
 pub(super) use lighting::{LightingRequest, logo_wire};
 #[cfg(all(feature = "service-lighting-v1", feature = "service-profiles-v1"))]
 pub(super) use lighting::{StepRequest, step_lifetime};
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[path = "one_shot_mutation.rs"]
+mod one_shot;
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+pub(super) use one_shot::{
+    OneShotRequest, reconciliation_required as one_shot_reconciliation_required,
+};
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "low_power_cleanup.rs"]
 mod low_power;
@@ -525,6 +532,9 @@ pub(super) struct Runtime {
     // renderer (`lighting::Session`).
     #[cfg(feature = "service-lighting-v1")]
     lighting: Rc<lighting::Session>,
+    // A known one-shot non-submission (`one_shot::State`).
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    one_shot: Rc<one_shot::State>,
     // Display-brightness HID input and its held usage (`brightness`).
     #[cfg(feature = "service-brightness-hid-usage-v1")]
     brightness: Rc<brightness::Brightness>,
@@ -816,6 +826,8 @@ impl Runtime {
             fan_stop: Rc::default(),
             #[cfg(feature = "service-lighting-v1")]
             lighting: Rc::default(),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            one_shot: Rc::default(),
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             brightness: Rc::default(),
             application: Rc::default(),
@@ -1091,6 +1103,8 @@ impl Runtime {
             fan_stop: Rc::default(),
             #[cfg(feature = "service-lighting-v1")]
             lighting: Rc::default(),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            one_shot: Rc::default(),
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             brightness,
             application: Rc::default(),

@@ -232,6 +232,23 @@ pub(super) trait ReadCustody: Send + Sync {
     ) -> io::Result<()> {
         Err(deny())
     }
+    /// The one-shot laptop-control pending record's bytes in the original
+    /// owner custody, `None` while there is none
+    /// (`Store::laptop_pending_read`). Reading it writes nothing, so a
+    /// recovery-only custody reads it too.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        Err(deny())
+    }
+    /// Replaces that record with `next` while it holds `expected`
+    /// (`Store::laptop_pending_replace`). It is storage only, as managed's
+    /// `LaptopControlPendingStore.TrySaveAsync` is: custody integrity, not a
+    /// fresh device admission, which the setter's own checkpoint takes. A
+    /// recovery-only custody refuses.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_replace(&self, _expected: Option<&[u8]>, _next: &[u8]) -> io::Result<()> {
+        Err(deny())
+    }
 }
 
 // Every reader factory and repeated native checkpoint receives this same
@@ -362,6 +379,16 @@ impl ReadCustody for GuardedReadCustody {
         self.verify_integrity()?;
         self.original
             .driver_mode_record_replace_cleanup(scope, expected, next)
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        self.verify_integrity()?;
+        self.original.laptop_pending_read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
+        self.verify_integrity()?;
+        self.original.laptop_pending_replace(expected, next)
     }
 }
 
@@ -1054,6 +1081,32 @@ impl ReadCustody for ReadLease {
             ._owner
             .driver_mode_record_replace(expected, next)
     }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        self.resources
+            .lock()
+            .map_err(|_| deny())?
+            .as_ref()
+            .ok_or_else(deny)?
+            ._owner
+            .laptop_pending_read()
+    }
+    // The owner Store refuses a custody this process never activated as
+    // well; the recovery-only check names the reason here.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
+        if self.recovery_only {
+            return Err(deny());
+        }
+        self.verify_integrity()?;
+        self.resources
+            .lock()
+            .map_err(|_| deny())?
+            .as_ref()
+            .ok_or_else(deny)?
+            ._owner
+            .laptop_pending_replace(expected, next)
+    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
         use ActivationFailure::{KnownUnpublished, Uncertain};
@@ -1301,6 +1354,11 @@ pub(super) struct ReadSource {
     // status (`current_policy`).
     #[cfg(feature = "service-performance-shortcut-v1")]
     shortcut_preview: Rc<RefCell<Option<crate::service_status::ShortcutPreview>>>,
+    // What one-shot laptop-control requests confirmed and whether the
+    // pending record requires reconciliation (`with_one_shot`); `None`
+    // until the record was read.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    one_shot: Rc<RefCell<Option<crate::service_status::OneShotStatus>>>,
     last: Rc<RefCell<Option<(Snapshot, Instant)>>>,
     /// When the job behind `last` started. Observations finish out of job
     /// order while one waits for its GPU sample, so a reading from an
@@ -1407,6 +1465,8 @@ impl ReadSource {
             battery_expiry: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
             shortcut_preview: Rc::default(),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            one_shot: Rc::default(),
             last: Rc::default(),
             newest_job: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
@@ -2069,6 +2129,41 @@ impl ReadSource {
     pub(super) fn custody(&self) -> Arc<dyn ReadCustody> {
         self.lease.clone()
     }
+    /// Managed's laptop-control status members and its `WritesBlocked`
+    /// while the pending record requires reconciliation (`GetStatus`). The
+    /// record is read once; until a read succeeds, writes stay blocked.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn with_one_shot(&self, value: Snapshot) -> Snapshot {
+        let mut held = self.one_shot.borrow_mut();
+        let status = match *held {
+            Some(status) => status,
+            None => {
+                let read = self.lease.laptop_pending_read();
+                let loaded = read.is_ok();
+                let status = crate::service_status::OneShotStatus {
+                    reconciliation_required:
+                        super::thermal_mutation::one_shot_reconciliation_required(read),
+                    ..Default::default()
+                };
+                if loaded {
+                    *held = Some(status);
+                }
+                status
+            }
+        };
+        value.with_one_shot(&status)
+    }
+    /// Updates what later statuses project (`with_one_shot`).
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) fn update_one_shot(
+        &self,
+        update: impl FnOnce(&mut crate::service_status::OneShotStatus),
+    ) {
+        let mut held = self.one_shot.borrow_mut();
+        let mut status = held.unwrap_or_default();
+        update(&mut status);
+        *held = Some(status);
+    }
     pub(super) fn current_policy(&self, value: Snapshot) -> io::Result<Snapshot> {
         self.lease.verify_integrity()?;
         let value = project_private_policy(
@@ -2095,6 +2190,8 @@ impl ReadSource {
         let value = self.with_drift(value)?;
         #[cfg(feature = "service-performance-shortcut-v1")]
         let value = value.with_shortcut_preview(self.shortcut_preview.borrow().as_ref());
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let value = self.with_one_shot(value);
         Ok(value)
     }
     /// Managed `SetPerformanceShortcutPreviewAsync` over the held preview:

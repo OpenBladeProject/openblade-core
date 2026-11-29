@@ -58,6 +58,11 @@ pub(crate) use lighting::{
 #[cfg(feature = "service-lighting-v1")]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use lighting_admission::approved as lighting_approved;
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+mod one_shot;
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[allow(unused_imports)] // Shared with the standalone discovery binary.
+pub(crate) use one_shot::{OneShotJob, OneShotStep};
 #[cfg(any(test, feature = "service-live-readings-v1"))]
 mod fan_rpm;
 #[cfg(any(test, feature = "service-live-readings-v1"))]
@@ -84,6 +89,8 @@ pub(crate) mod device_mode_tests;
 mod fan;
 #[cfg(test)]
 mod job_tests;
+#[cfg(test)]
+mod laptop_control_guard_tests;
 #[cfg(test)]
 mod lighting_guard_tests;
 #[cfg(feature = "service-thermal-mutation-v1")]

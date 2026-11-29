@@ -95,5 +95,8 @@
   "fanStop": {
     "hasFanStopTrialEvidence": true,
     "hasFanStopSourceEvidence": true
+  },
+  "oneShot": {
+    "oneShotLaptopControls": [0,1,2,3]
   }
 }

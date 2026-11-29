@@ -223,6 +223,39 @@ pub(crate) struct State {
     /// How many times the stream was asked to settle.
     #[cfg(feature = "service-lighting-v1")]
     pub(crate) stream_settles: usize,
+    /// The one-shot laptop controls the firmware holds: the startup
+    /// animation byte the 0F/98 query reports (0 on, 1 off), the
+    /// function-key primary byte of 02/86 (0 function keys, 1 media keys),
+    /// the Gaming Mode byte of 00/88 (1 on), and the write-only microphone
+    /// indicator byte 18/04 set.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(crate) one_shot: [u8; 4],
+    /// Every one-shot report received: its class, command, payload and
+    /// whether it was a mutation transfer.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(crate) one_shot_sent: Vec<(u8, u8, Vec<u8>, bool)>,
+    /// What the next one-shot setter does instead of applying and
+    /// acknowledging exactly.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(crate) one_shot_fault: Option<OneShotFault>,
+    /// The next one-shot query's reply times out.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(crate) one_shot_query_timeout: bool,
+}
+/// A scripted one-shot setter fault (`State::one_shot_fault`).
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OneShotFault {
+    /// The submission fails, applying nothing.
+    Fail,
+    /// It applies, and its reply times out.
+    Timeout,
+    /// It applies, and acknowledges another payload.
+    BadAck,
+    /// It applies nothing, and replies with this status.
+    Reject(u8),
+    /// It acknowledges exactly, and applies nothing.
+    Ignore,
 }
 /// When the test sent the request a job serves, on the test's clock. They sit
 /// beside the state, not in it: the state is locked for as long as a test hook
@@ -551,7 +584,10 @@ impl Port for MemoryPort {
             .unwrap()
             .latency
             .map(|latency| Instant::now() + latency);
-        #[cfg(feature = "service-lighting-v1")]
+        #[cfg(any(
+            feature = "service-lighting-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        ))]
         let mutation = matches!(transfer, Transfer::SendMutation(_));
         match transfer {
             Transfer::ReceiveReply => {
@@ -597,6 +633,8 @@ impl Port for MemoryPort {
                     let reads = s.battery_reads;
                     self.fixture.hooked(|| hook(command, reads));
                 }
+                #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+                let mut one_shot_status = None;
                 let response = match (class, command) {
                     (13, 1 | 2 | 7) => {
                         if let Some(check) = &s.before_write {
@@ -849,6 +887,61 @@ impl Port for MemoryPort {
                             vec![1, led, value]
                         }
                     }
+                    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+                    (0x0f, 0x18 | 0x98) | (2, 0x06 | 0x86) | (0, 0x08 | 0x88) | (0x18, 0x04) => {
+                        s.one_shot_sent
+                            .push((class, command, payload.to_vec(), mutation));
+                        let setter = command & 0x80 == 0;
+                        assert_eq!(setter, mutation, "{class:x}/{command:x}");
+                        let index = match class {
+                            0x0f => 0,
+                            2 => 1,
+                            0 => 2,
+                            _ => 3,
+                        };
+                        if setter {
+                            let (value, mut ack) = match (class, payload) {
+                                (0x0f, [0, value @ (0 | 1)]) => (*value, payload.to_vec()),
+                                (2, [1, value @ (0 | 1)]) => (*value, payload.to_vec()),
+                                (0, [value @ (0 | 1), 0, 0, 0]) => (*value, vec![0x32, 0x0a, 0, 0]),
+                                (0x18, [0, 2, value @ (0 | 1)]) => (*value, payload.to_vec()),
+                                _ => panic!(
+                                    "unexpected one-shot setter {class:x}/{command:x} {payload:?}"
+                                ),
+                            };
+                            let fault = s.one_shot_fault.take();
+                            if fault == Some(OneShotFault::Fail) {
+                                return Err(io::ErrorKind::Other.into());
+                            }
+                            if !matches!(
+                                fault,
+                                Some(OneShotFault::Ignore | OneShotFault::Reject(_))
+                            ) {
+                                s.one_shot[index] = value;
+                            }
+                            match fault {
+                                Some(OneShotFault::Timeout) => self.reply_timeout = true,
+                                Some(OneShotFault::BadAck) => ack[0] ^= 1,
+                                Some(OneShotFault::Reject(status)) => {
+                                    one_shot_status = Some(status)
+                                }
+                                _ => {}
+                            }
+                            ack
+                        } else {
+                            if std::mem::take(&mut s.one_shot_query_timeout) {
+                                self.reply_timeout = true;
+                            }
+                            match (class, payload) {
+                                (0x0f, [0]) => vec![s.one_shot[0]],
+                                (2, [1, 0]) => vec![1, s.one_shot[1]],
+                                (0, [0, 0, 0, 0]) => vec![s.one_shot[2], 0, 0, 0],
+                                _ => panic!(
+                                    "unexpected one-shot query {class:x}/{command:x} {payload:?}"
+                                ),
+                            }
+                        }
+                    }
                     _ => panic!("unexpected typed fixture command {class:x}/{command:x}"),
                 };
                 let mut reply = [0; FRAME_LENGTH];
@@ -858,6 +951,10 @@ impl Port for MemoryPort {
                         .encode(),
                 );
                 reply[1] = 2;
+                #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+                if let Some(status) = one_shot_status {
+                    reply[1] = status;
+                }
                 if class == 7 && command == 0x8c && s.power_status != 0 {
                     reply[1] = s.power_status;
                 }

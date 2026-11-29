@@ -722,7 +722,8 @@ fn publish_preview(
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
     feature = "service-hyperboost-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1"
 ))]
 fn publish_next(
     publisher: &watch::Sender<Arc<Publication>>,
@@ -1296,6 +1297,41 @@ impl StatusSource for GuardedStatus {
                     }
                     let status = publish_next(&publisher, status)?;
                     Ok((lit.outcome, Some(status)))
+                }
+                // Managed `ApplyOneShotLaptopControlAsync`
+                // (`Runtime::apply_one_shot`). Its reply carries no status;
+                // what it read and managed's message are published with the
+                // next revision.
+                #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+                crate::service_status::StatusRequest::ApplyOneShotLaptopControl {
+                    value, ..
+                } => {
+                    // Validated well formed at decode (`StatusRequest::validate`).
+                    let setting = value
+                        .setting()
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+                    let latest = publisher.clone();
+                    let reply = runtime
+                        .apply_one_shot(
+                            mailbox.clone(),
+                            super::thermal_mutation::OneShotRequest {
+                                caller,
+                                sid,
+                                setting,
+                                deadline,
+                                current: Box::new(move || latest.borrow().active.clone()),
+                            },
+                        )
+                        .await?;
+                    let Some(message) = reply.published else {
+                        return Ok((reply.outcome, None));
+                    };
+                    let mut status = publisher.borrow().active.clone();
+                    if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                        status = reader.current_policy(status)?;
+                    }
+                    let status = publish_next(&publisher, status.with_one_shot_message(&message))?;
+                    Ok((reply.outcome, Some(status)))
                 }
                 crate::service_status::StatusRequest::SetPerformanceOverride {
                     request_id,
