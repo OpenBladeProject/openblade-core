@@ -128,6 +128,79 @@ public sealed class ServiceMicrophoneMuteIndicatorLoopTests
     }
 
     [Fact]
+    public async Task RepeatedFailuresStopResendingUntilTheMuteStateChanges()
+    {
+        var client = new WatchClient();
+        for (int index = 0; index < 3; index++)
+        {
+            client.Results.Enqueue(new ControlOperationResult(
+                ControlOperationStatus.Failed,
+                "The microphone mute indicator update is unconfirmed."));
+        }
+        var source = new MutableMuteSource();
+        List<Exception> failures = [];
+        var loop = new ServiceMicrophoneMuteIndicatorLoop(
+            client,
+            source,
+            failures.Add,
+            static (_, _) => Task.CompletedTask);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task running = loop.RunAsync(cancellation.Token);
+
+        client.PublishConnected();
+        source.Publish(true);
+        await WaitUntilAsync(() => client.Requests.Count == 3, cancellation.Token);
+        await Task.Delay(50, cancellation.Token);
+        Assert.Equal([true, true, true], client.Requests);
+        Assert.Equal(3, failures.Count);
+
+        source.Publish(false);
+        await WaitUntilAsync(() => client.Requests.Count == 4, cancellation.Token);
+        source.Publish(true);
+        await WaitUntilAsync(() => client.Requests.Count == 5, cancellation.Token);
+
+        Assert.Equal([true, true, true, false, true], client.Requests);
+
+        await cancellation.CancelAsync();
+        await running;
+    }
+
+    [Fact]
+    public async Task ReconnectRetriesAValueThatStoppedAfterRepeatedFailures()
+    {
+        var client = new WatchClient();
+        for (int index = 0; index < 3; index++)
+        {
+            client.Results.Enqueue(new ControlOperationResult(
+                ControlOperationStatus.Failed,
+                "The microphone mute indicator update is unconfirmed."));
+        }
+        var source = new MutableMuteSource();
+        var loop = new ServiceMicrophoneMuteIndicatorLoop(
+            client,
+            source,
+            static _ => { },
+            static (_, _) => Task.CompletedTask);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task running = loop.RunAsync(cancellation.Token);
+
+        client.PublishConnected();
+        source.Publish(true);
+        await WaitUntilAsync(() => client.Requests.Count == 3, cancellation.Token);
+        await Task.Delay(50, cancellation.Token);
+        Assert.Equal(3, client.Requests.Count);
+
+        client.PublishReconnecting();
+        client.PublishConnected();
+
+        await WaitUntilAsync(() => client.Requests.Count == 4, cancellation.Token);
+        Assert.Equal([true, true, true, true], client.Requests);
+
+        await cancellation.CancelAsync();
+        await running;
+    }
+
+    [Fact]
     public async Task WritesBlockedStatusDefersInitialIndicatorUntilUnblocked()
     {
         var client = new WatchClient();

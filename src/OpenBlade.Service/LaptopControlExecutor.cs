@@ -49,6 +49,19 @@ internal sealed class LaptopControlExecutor
 
     internal void Refresh() => loaded = store?.Load() ?? loaded;
 
+    // A known-unsubmitted write-only intent is advisory, so it never triggers a
+    // recovery observation. Retry its storage-only restoration from ordinary
+    // observation instead. Blocking intents keep the ReconcileAsync path.
+    internal async Task RetryAdvisoryCleanupAsync(CancellationToken token)
+    {
+        Refresh();
+        if (knownNonSubmission is null || RequiresReconciliation)
+        {
+            return;
+        }
+        await ClearKnownNonSubmissionAsync(token).ConfigureAwait(false);
+    }
+
     internal async Task<IReadOnlyList<LaptopControlReadback>> ReconcileAsync(
         IBladeDevice device, string? identity, CancellationToken token)
     {
@@ -104,9 +117,16 @@ internal sealed class LaptopControlExecutor
                 : PendingMessage);
         }
         LaptopControlPendingDocument document = loaded.Document ?? new(1, Environment.MachineName, identity, []);
+        LaptopControlPendingDocument priorDocument = document;
         if (document.Entries.Length > 0 && !IdentityMatches(document, identity))
         {
-            return Blocked("The laptop identity does not match the retained laptop-control recovery record.");
+            if (!document.Entries.All(entry => LaptopControlPendingEntry.IsWriteOnly(entry.Requested.Control)))
+            {
+                return Blocked("The laptop identity does not match the retained laptop-control recovery record.");
+            }
+            // Advisory write-only entries carry no recovery or replay meaning, so
+            // they must not lock out a laptop whose identity no longer matches.
+            document = new(1, Environment.MachineName, identity, []);
         }
         if (!explicitRequest && document.Entries.Any(entry => entry.Requested == requested))
         {
@@ -118,7 +138,6 @@ internal sealed class LaptopControlExecutor
             return Blocked("Laptop-control write authority changed before submission.");
         }
         LaptopControlPendingEntry[] retained = [.. document.Entries.Where(entry => entry.Requested.Control != requested.Control)];
-        LaptopControlPendingDocument priorDocument = document;
         // A write-only indicator is journaled as advisory: its uncertainty stays
         // visible, but no readback can ever resolve it, so it must not pause
         // other controls. Sending the current indicator state again supersedes it.

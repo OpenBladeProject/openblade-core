@@ -217,13 +217,14 @@ public sealed partial class ServiceControlRuntimeTests
         var store = new LaptopControlPendingStore(Path.Combine(directory, "microphone-pending.json"));
         var device = new CountingBladeDevice { FunctionKeyPrimary = FunctionKeyPrimaryMode.MultimediaKeys };
         var muted = new ApplyOneShotLaptopControl(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true);
+        // Capture here and assert after ExecuteAsync: the executor's broad
+        // exception handler would turn a failed assertion into the expected Failed.
+        LaptopControlPendingEntry[]? journaledAtSubmission = null;
         device.AfterOneShotSet = value =>
         {
             if (value == muted)
             {
-                LaptopControlPendingLoad journal = store.Load();
-                Assert.Equal(muted, Assert.Single(journal.Document!.Entries).Requested);
-                Assert.False(journal.RequiresReconciliation);
+                journaledAtSubmission ??= store.Load().Document?.Entries;
             }
         };
         if (uncertain)
@@ -235,11 +236,18 @@ public sealed partial class ServiceControlRuntimeTests
         LaptopControlApplyOutcome result = await executor.ExecuteAsync(device, LaptopIdentity,
             muted, true, static () => true, CancellationToken.None);
 
+        // The intent is written before submission with the raw advisory flag,
+        // not a blocking flag that BlocksWrites happens to mask.
+        LaptopControlPendingEntry atSubmission = Assert.Single(journaledAtSubmission!);
+        Assert.Equal(muted, atSubmission.Requested);
+        Assert.False(atSubmission.ReconciliationRequired);
         Assert.Equal(uncertain ? ControlOperationStatus.Failed : ControlOperationStatus.Applied, result.Result.Status);
         Assert.False(result.StopFurtherWrites);
         Assert.False(executor.RequiresReconciliation);
         // The uncertain submission stays visible, without pausing other writes.
-        Assert.Equal(uncertain ? 1 : 0, store.Load().Document!.Entries.Length);
+        LaptopControlPendingEntry[] retainedEntries = store.Load().Document!.Entries;
+        Assert.Equal(uncertain ? 1 : 0, retainedEntries.Length);
+        Assert.All(retainedEntries, entry => Assert.False(entry.ReconciliationRequired));
         var restarted = new LaptopControlExecutor(store);
         await restarted.ReconcileAsync(device, LaptopIdentity, CancellationToken.None);
         Assert.False(restarted.RequiresReconciliation);
@@ -282,6 +290,133 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(ControlOperationStatus.Applied, indicator.Result.Status);
         Assert.Empty(store.Load().Document!.Entries);
         Assert.Equal(2, device.OneShotSetCalls);
+    }
+
+    [Fact]
+    public async Task LaptopRecovery_WriteOnlyEntriesDoNotLockOutAChangedIdentity()
+    {
+        var store = new LaptopControlPendingStore(Path.Combine(directory, "identity-microphone-pending.json"));
+        var indicator = new ApplyOneShotLaptopControl(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true);
+        Assert.True(await store.TrySaveAsync(null, new(1, "computer", "RZ09-0528|1532:02C6",
+            [new(indicator, ReconciliationRequired: false)]), CancellationToken.None));
+        var device = new CountingBladeDevice { FunctionKeyPrimary = FunctionKeyPrimaryMode.MultimediaKeys };
+        var executor = new LaptopControlExecutor(store);
+
+        LaptopControlApplyOutcome functionKeys = await executor.ExecuteAsync(device, LaptopIdentity,
+            FunctionKeysRequest, true, static () => true, CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Applied, functionKeys.Result.Status);
+        LaptopControlPendingDocument rebound = store.Load().Document!;
+        Assert.Equal(LaptopIdentity, rebound.Identity);
+        Assert.Empty(rebound.Entries);
+    }
+
+    [Fact]
+    public async Task LaptopRecovery_ChangedIdentityStillBlocksWithReadbackEntries()
+    {
+        var store = new LaptopControlPendingStore(Path.Combine(directory, "identity-tombstone-pending.json"));
+        Assert.True(await store.TrySaveAsync(null, new(1, "computer", "RZ09-0528|1532:02C6",
+            [new(new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true), false),
+                new(FunctionKeysRequest, ReconciliationRequired: false)]), CancellationToken.None));
+        var device = new CountingBladeDevice { FunctionKeyPrimary = FunctionKeyPrimaryMode.MultimediaKeys };
+        var executor = new LaptopControlExecutor(store);
+
+        LaptopControlApplyOutcome result = await executor.ExecuteAsync(device, LaptopIdentity,
+            new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: false), true, static () => true, CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Blocked, result.Result.Status);
+        Assert.Equal(0, device.OneShotSetCalls);
+        Assert.Equal(2, store.Load().Document!.Entries.Length);
+    }
+
+    [Fact]
+    public async Task LaptopRecovery_ObservationRestoresAnAdvisoryIntentThatWasNeverSubmitted()
+    {
+        string path = Path.Combine(directory, "advisory-cleanup-pending.json");
+        var store = new LaptopControlPendingStore(path);
+        var earlier = new ApplyOneShotLaptopControl(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true);
+        Assert.True(await store.TrySaveAsync(null, new(1, "computer", LaptopIdentity,
+            [new(earlier, ReconciliationRequired: false)]), CancellationToken.None));
+        var device = new CountingBladeDevice();
+        var executor = new LaptopControlExecutor(store);
+        FileStream? journalLock = null;
+        device.AfterOneShotSet = _ =>
+        {
+            journalLock = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            device.OneShotFailure = new BladeWriteException(WriteSubmissionState.KnownNotApplied, "Refused before submission");
+        };
+        try
+        {
+            LaptopControlApplyOutcome refused = await executor.ExecuteAsync(device, LaptopIdentity,
+                earlier with { Enabled = false }, true, static () => true, CancellationToken.None);
+            Assert.Equal(ControlOperationStatus.Blocked, refused.Result.Status);
+        }
+        finally
+        {
+            journalLock?.Dispose();
+        }
+        // The lock kept the refused intent on disk. It is advisory, so nothing
+        // blocks writes and no recovery observation will run.
+        executor.Refresh();
+        Assert.False(executor.RequiresReconciliation);
+        Assert.False(Assert.Single(store.Load().Document!.Entries).Requested.Enabled);
+
+        await executor.RetryAdvisoryCleanupAsync(CancellationToken.None);
+
+        Assert.Equal(earlier, Assert.Single(store.Load().Document!.Entries).Requested);
+        Assert.False(executor.RequiresReconciliation);
+        Assert.Equal(1, device.OneShotSetCalls);
+    }
+
+    [Fact]
+    public async Task LaptopRecovery_ServiceObservationRestoresAnUnsubmittedIndicatorIntent()
+    {
+        TestContext context = await CreateLaptopBehaviorTransitionContextAsync();
+        using ServiceControlRuntime runtime = context.Runtime;
+        context.Device.Capabilities = context.Device.Capabilities with
+        {
+            OneShotLaptopControls = new HashSet<OneShotLaptopControl>
+            {
+                OneShotLaptopControl.FunctionKeyPrimary,
+                OneShotLaptopControl.GamingMode,
+                OneShotLaptopControl.StartupAnimation,
+                OneShotLaptopControl.MicrophoneMuteIndicator,
+            },
+        };
+        await runtime.ObserveAsync(CancellationToken.None);
+        string path = Path.Combine(directory, "laptop-control-pending.json");
+        var store = new LaptopControlPendingStore(path);
+        var earlier = new ApplyOneShotLaptopControl(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true);
+        context.Device.OneShotFailure = new BladeWriteException(WriteSubmissionState.Indeterminate, "Unknown completion");
+        ControlOperationResult uncertain = await runtime.ApplyOneShotLaptopControlAsync(earlier, CancellationToken.None);
+        Assert.Equal(ControlOperationStatus.Failed, uncertain.Status);
+        Assert.False(runtime.GetStatus().WritesBlocked);
+        FileStream? journalLock = null;
+        context.Device.OneShotFailure = null;
+        context.Device.AfterOneShotSet = _ =>
+        {
+            journalLock = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            context.Device.OneShotFailure = new BladeWriteException(WriteSubmissionState.KnownNotApplied, "Refused before submission");
+        };
+        try
+        {
+            ControlOperationResult refused = await runtime.ApplyOneShotLaptopControlAsync(
+                earlier with { Enabled = false }, CancellationToken.None);
+            Assert.Equal(ControlOperationStatus.Blocked, refused.Status);
+        }
+        finally
+        {
+            journalLock?.Dispose();
+        }
+        context.Device.AfterOneShotSet = null;
+        context.Device.OneShotFailure = null;
+        int setters = context.Device.OneShotSetCalls;
+
+        await runtime.ObserveAsync(CancellationToken.None);
+
+        Assert.Equal(earlier, Assert.Single(store.Load().Document!.Entries).Requested);
+        Assert.Equal(setters, context.Device.OneShotSetCalls);
+        Assert.False(runtime.GetStatus().WritesBlocked);
     }
 
     [Fact]

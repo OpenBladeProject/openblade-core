@@ -7,6 +7,9 @@ namespace OpenBlade.SessionAgent;
 internal sealed class ServiceMuteIndicatorLoop
 {
     private static readonly TimeSpan FailureRetryInterval = TimeSpan.FromSeconds(2);
+    // An unchanged indicator value that keeps failing is not resent forever.
+    // A new mute state or a fresh service connection or delivery tries again.
+    private const int MaxConsecutiveFailures = 3;
 
     private readonly IServiceStatusWatcher statusWatcher;
     private readonly Func<CancellationToken, IAsyncEnumerable<bool?>> watchMuted;
@@ -29,6 +32,9 @@ internal sealed class ServiceMuteIndicatorLoop
     private int blockedStatusGeneration = -1;
     private int latestMuteState = -1;
     private int lastSentState = -1;
+    private int exhaustedState = -1;
+    private int failingState = -1;
+    private int consecutiveFailures;
 
     public ServiceMuteIndicatorLoop(
         IServiceStatusWatcher statusWatcher,
@@ -103,6 +109,7 @@ internal sealed class ServiceMuteIndicatorLoop
                         || connectedUpdate.SubscriptionOpened)
                     {
                         Interlocked.Exchange(ref lastSentState, -1);
+                        Volatile.Write(ref exhaustedState, -1);
                     }
                     SignalStateChanged();
                     break;
@@ -111,6 +118,7 @@ internal sealed class ServiceMuteIndicatorLoop
                     Volatile.Write(ref connected, 0);
                     Volatile.Write(ref deliveryEnabled, 0);
                     Interlocked.Exchange(ref lastSentState, -1);
+                    Volatile.Write(ref exhaustedState, -1);
                     break;
             }
         }
@@ -164,11 +172,13 @@ internal sealed class ServiceMuteIndicatorLoop
                 || Volatile.Read(ref blockedStatusGeneration)
                     == currentStatusGeneration
                 || encoded is not (0 or 1)
-                || Volatile.Read(ref lastSentState) == encoded)
+                || Volatile.Read(ref lastSentState) == encoded
+                || Volatile.Read(ref exhaustedState) == encoded)
             {
                 continue;
             }
 
+            Volatile.Write(ref exhaustedState, -1);
             try
             {
                 ControlOperationResult result = await setIndicator(
@@ -188,6 +198,8 @@ internal sealed class ServiceMuteIndicatorLoop
                 }
 
                 Volatile.Write(ref lastSentState, encoded);
+                failingState = -1;
+                consecutiveFailures = 0;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -197,6 +209,14 @@ internal sealed class ServiceMuteIndicatorLoop
             {
                 errorHandler?.Invoke(exception);
                 Interlocked.Exchange(ref lastSentState, -1);
+                consecutiveFailures = failingState == encoded ? consecutiveFailures + 1 : 1;
+                failingState = encoded;
+                if (consecutiveFailures >= MaxConsecutiveFailures)
+                {
+                    consecutiveFailures = 0;
+                    Volatile.Write(ref exhaustedState, encoded);
+                    continue;
+                }
                 await delay(FailureRetryInterval, cancellationToken)
                     .ConfigureAwait(false);
                 SignalStateChanged();
