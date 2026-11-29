@@ -3042,3 +3042,39 @@ mod display_brightness {
         assert_eq!(usages(&rig).len(), 2, "nothing held, nothing owed");
     }
 }
+
+/// A pending one-shot record holds the owner's acquire (managed
+/// `MaintainDriverModeAsync`, ServiceControlRuntime.cs 13019) and refuses
+/// its release (13859), sending nothing; once the record is read, the owner
+/// acquires and releases again.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_holds_the_owner_until_read() {
+    use super::one_shot::{pend, reconcile};
+    // The acquire.
+    let (rig, _) = owner_rig(NORMAL).await;
+    pend(&rig).await;
+    let sent = keyboard(&rig).len();
+    tick(&rig).await;
+    later(&rig).await;
+    assert_eq!(
+        (keyboard(&rig).len(), sets(&rig), mode(&rig)),
+        (sent, 0, NORMAL)
+    );
+    reconcile(&rig).await;
+    later(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
+    rig.stop().await;
+
+    // The release.
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!(mode(&rig), DRIVER);
+    pend(&rig).await;
+    let sent = keyboard(&rig).len();
+    assert_eq!(release(&rig).await, Some(Release::Unsettled));
+    assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
+    reconcile(&rig).await;
+    assert_eq!(release(&rig).await, Some(Release::Restored));
+    assert_eq!(mode(&rig), NORMAL);
+}

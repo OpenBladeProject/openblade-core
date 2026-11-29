@@ -235,6 +235,23 @@ pub(super) trait ReadCustody: Send + Sync {
     ) -> io::Result<()> {
         Err(deny())
     }
+    /// The one-shot laptop-control pending record's bytes in the original
+    /// owner custody, `None` while there is none
+    /// (`Store::laptop_pending_read`). Reading it writes nothing, so a
+    /// recovery-only custody reads it too.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        Err(deny())
+    }
+    /// Replaces that record with `next` while it holds `expected`
+    /// (`Store::laptop_pending_replace`). It is storage only, as managed's
+    /// `LaptopControlPendingStore.TrySaveAsync` is: custody integrity, not a
+    /// fresh device admission, which the setter's own checkpoint takes. A
+    /// recovery-only custody refuses.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_replace(&self, _expected: Option<&[u8]>, _next: &[u8]) -> io::Result<()> {
+        Err(deny())
+    }
 }
 
 // Every reader factory and repeated native checkpoint receives this same
@@ -365,6 +382,16 @@ impl ReadCustody for GuardedReadCustody {
         self.verify_integrity()?;
         self.original
             .driver_mode_record_replace_cleanup(scope, expected, next)
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        self.verify_integrity()?;
+        self.original.laptop_pending_read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
+        self.verify_integrity()?;
+        self.original.laptop_pending_replace(expected, next)
     }
 }
 
@@ -1057,6 +1084,32 @@ impl ReadCustody for ReadLease {
             ._owner
             .driver_mode_record_replace(expected, next)
     }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        self.resources
+            .lock()
+            .map_err(|_| deny())?
+            .as_ref()
+            .ok_or_else(deny)?
+            ._owner
+            .laptop_pending_read()
+    }
+    // The owner Store refuses a custody this process never activated as
+    // well; the recovery-only check names the reason here.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
+        if self.recovery_only {
+            return Err(deny());
+        }
+        self.verify_integrity()?;
+        self.resources
+            .lock()
+            .map_err(|_| deny())?
+            .as_ref()
+            .ok_or_else(deny)?
+            ._owner
+            .laptop_pending_replace(expected, next)
+    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
         use ActivationFailure::{KnownUnpublished, Uncertain};
@@ -1304,6 +1357,13 @@ pub(super) struct ReadSource {
     // status (`current_policy`).
     #[cfg(feature = "service-performance-shortcut-v1")]
     shortcut_preview: Rc<RefCell<Option<crate::service_status::ShortcutPreview>>>,
+    // What one-shot laptop-control requests confirmed (`with_one_shot`).
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    one_shot: Rc<RefCell<crate::service_status::OneShotStatus>>,
+    // Why the pending record pauses control writes (`laptop_control_pause`):
+    // `None` until the record was read, and again once a one-shot job drained.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    one_shot_pause: Rc<RefCell<Option<Option<String>>>>,
     last: Rc<RefCell<Option<(Snapshot, Instant)>>>,
     /// When the job behind `last` started. Observations finish out of job
     /// order while one waits for its GPU sample, so a reading from an
@@ -1420,6 +1480,10 @@ impl ReadSource {
             battery_expiry: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
             shortcut_preview: Rc::default(),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            one_shot: Rc::default(),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            one_shot_pause: Rc::default(),
             last: Rc::default(),
             newest_job: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
@@ -2104,6 +2168,82 @@ impl ReadSource {
     pub(super) fn custody(&self) -> Arc<dyn ReadCustody> {
         self.lease.clone()
     }
+    /// Managed's laptop-control status members, and its `WritesBlocked`
+    /// while the pending record requires reconciliation (`GetStatus`).
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn with_one_shot(&self, value: Snapshot) -> Snapshot {
+        let paused = self.laptop_control_pause().is_some();
+        value.with_one_shot(&self.one_shot.borrow(), paused)
+    }
+    /// Managed `LaptopControlExecutor.RequiresReconciliation` and its
+    /// `PendingMessage`: why every control write pauses while the one-shot
+    /// pending record requires reconciliation. It is the one predicate each
+    /// native writer consults (`one_shot_mutation`). The record is read
+    /// once, again after each one-shot job (`drain_mutation`), and again at
+    /// the next check while it cannot be read, which pauses, until a
+    /// reconciliation publishes its verdict (`update_one_shot`), as managed
+    /// refreshes its load at each reconciliation. The reread is a local file
+    /// read with no device I/O, and the origin tick's reconciliation reads
+    /// the record only at its pace (`Runtime::reconcile_paused`). A one-shot
+    /// job whose worker has not stopped may still save its claim, so it
+    /// pauses too. Without the feature no native writer keeps the record, and
+    /// nothing pauses.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) fn laptop_control_pause(&self) -> Option<String> {
+        if self.one_shot_in_flight() {
+            return Some(super::thermal_mutation::ONE_SHOT_PENDING.into());
+        }
+        let mut held = self.one_shot_pause.borrow_mut();
+        if let Some(pause) = held.as_ref() {
+            return pause.clone();
+        }
+        let read = self.lease.laptop_pending_read();
+        let loaded = read.is_ok();
+        let pause = super::thermal_mutation::one_shot_pause(read);
+        if loaded {
+            *held = Some(pause.clone());
+        }
+        pause
+    }
+    #[cfg(not(feature = "service-one-shot-laptop-controls-v1"))]
+    pub(super) fn laptop_control_pause(&self) -> Option<String> {
+        None
+    }
+    /// Whether a one-shot job's worker has not been confirmed stopped
+    /// (`drain_mutation`), so its step may still advance.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) fn one_shot_in_flight(&self) -> bool {
+        self.mutation
+            .borrow()
+            .as_ref()
+            .is_some_and(|(_, permit)| permit.one_shot().is_some())
+    }
+    /// Retires a one-shot job whose request is gone, so its step is final
+    /// and the record is read again (`drain_mutation`). Without such a job
+    /// it drains nothing.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) async fn settle_one_shot(&self) -> io::Result<()> {
+        if !self.one_shot_in_flight() {
+            return Ok(());
+        }
+        let _serial = self.operation.lock().await;
+        self.lease.verify_integrity()?;
+        self.drain_mutation(true).await
+    }
+    /// Retains what a one-shot request read and the record's pause as it
+    /// left it, for every later status and writer (`laptop_control_pause`).
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(super) fn update_one_shot(
+        &self,
+        readings: &[openblade_protocol::laptop_control::Setting],
+        pause: Option<String>,
+    ) {
+        let mut status = self.one_shot.borrow_mut();
+        for reading in readings {
+            status.confirm(*reading);
+        }
+        *self.one_shot_pause.borrow_mut() = Some(pause);
+    }
     pub(super) fn current_policy(&self, value: Snapshot) -> io::Result<Snapshot> {
         self.lease.verify_integrity()?;
         let value = project_private_policy(
@@ -2130,6 +2270,8 @@ impl ReadSource {
         let value = self.with_drift(value)?;
         #[cfg(feature = "service-performance-shortcut-v1")]
         let value = value.with_shortcut_preview(self.shortcut_preview.borrow().as_ref());
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let value = self.with_one_shot(value);
         Ok(value)
     }
     /// Managed `SetPerformanceShortcutPreviewAsync` over the held preview:
@@ -2184,6 +2326,11 @@ impl ReadSource {
                 return Err(error);
             }
             self.mutation.borrow_mut().take();
+            // The job may have saved its claim: the record is read again.
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            if permit.one_shot().is_some() {
+                self.one_shot_pause.borrow_mut().take();
+            }
             self.phase.set(MutationPhase::ReaderDrain);
             let settlement = self.lease.verify_integrity().and_then(|_| permit.retired());
             match settlement {

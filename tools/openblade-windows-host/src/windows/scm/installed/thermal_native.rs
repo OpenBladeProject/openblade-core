@@ -642,7 +642,8 @@ fn session_unlocked(session: u32) -> bool {
 /// SID and logon LUID, and every other admission, before any read or write.
 #[cfg(any(
     feature = "service-profile-triggers-v1",
-    feature = "service-keyboard-driver-mode-v1"
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-one-shot-laptop-controls-v1"
 ))]
 #[cfg_attr(test, allow(dead_code))] // Only the native composition reads the console; tests inject it.
 pub(super) fn console_user() -> Option<(String, u32)> {

@@ -1395,11 +1395,10 @@ impl Runtime {
                 ))));
             }
         };
-        if storage.pending() {
-            return Ok(Stepped::new(
-                Outcome::blocked(storage.pending_reason()?),
-                None,
-            ));
+        // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176 for
+        // a scoped intent, 16870 for a transition), then the unsettled journal.
+        if let Some(pause) = super::write_pause(&reader, &storage)? {
+            return Ok(Stepped::new(Outcome::blocked(pause), None));
         }
         fresh.verify_health()?;
         let Some(proof) = fresh.authorize() else {
@@ -1918,9 +1917,12 @@ impl Runtime {
     /// Whether a fan write is not settled: a fan job not yet joined, or a fan
     /// journal row not yet resolved (managed
     /// `FanStopController.BlocksOrdinaryHardware`). The keyboard Driver-mode
-    /// owner writes nothing then. Fans OpenBlade holds manual and settled do
-    /// not block it.
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    /// owner and a one-shot write send nothing then. Fans OpenBlade holds
+    /// manual and settled do not block them.
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
     pub(super) fn fan_unsettled(&self) -> bool {
         self.fan_pending
             .borrow()

@@ -84,6 +84,12 @@ pub(crate) trait Permit: Send + Sync {
     fn lighting(&self) -> Option<&super::LightingJob> {
         None
     }
+    /// The one-shot laptop-control job this permit carries, if it is one
+    /// (`Reader::apply_one_shot`). Its result travels through the job.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn one_shot(&self) -> Option<&super::OneShotJob> {
+        None
+    }
     /// Admits a lighting job at class `power`, which the job classified under
     /// its own admission (`Reader::lighting_power`), and stores its intent:
     /// whether the intent was stored, and so whether the job may continue.
@@ -426,6 +432,13 @@ impl<P: Port> Reader<P, ReadAdmission> {
         #[cfg(feature = "service-lighting-v1")]
         if let Some(job) = permit.lighting() {
             self.apply_lighting(permit, job, limit).await;
+            return None;
+        }
+        // A one-shot laptop-control job runs its own recipe and reads no
+        // thermal state.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        if let Some(job) = permit.one_shot() {
+            self.apply_one_shot(permit, job, limit).await;
             return None;
         }
         if let Some(enabled) = permit.temporary_target() {

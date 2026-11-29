@@ -22,6 +22,9 @@ mod lighting_override;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_stream.rs"]
 mod lighting_stream;
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[path = "one_shot.rs"]
+mod one_shot;
 #[cfg(feature = "service-performance-shortcut-v1")]
 #[path = "performance_shortcut.rs"]
 mod performance_shortcut;
@@ -635,6 +638,9 @@ struct Custody {
     // The keyboard Driver-mode record in the rig's files.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     driver_mode: driver_mode_record_model::RecordModel,
+    // The one-shot laptop-control pending record in the rig's files.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    laptop: one_shot::LaptopRecord,
 }
 impl Custody {
     fn new(port: &Fixture) -> Arc<Self> {
@@ -643,6 +649,8 @@ impl Custody {
             journal_failures: StdMutex::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             driver_mode: Default::default(),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            laptop: Default::default(),
             me: me.clone(),
             current_sid: StdMutex::new(SID.into()),
             current_session: AtomicUsize::new(7),
@@ -681,6 +689,19 @@ impl Custody {
     }
 }
 impl ReadCustody for Custody {
+    // The one-shot pending record the files hold, as the owner custody
+    // keeps it (`one_shot::LaptopRecord`): only an activated, writable
+    // lease replaces it.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_read(&self) -> io::Result<Option<Vec<u8>>> {
+        self.laptop.read()
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
+        let writable = self.activations.load(Ordering::Acquire) > 0
+            && self.activation_refusal.load(Ordering::Acquire) != 3;
+        self.laptop.replace(writable, expected, next)
+    }
     fn journal_read_release(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
         if let Some(failure) = self.journal_failures.lock().unwrap().pop_front() {
             return Err(failure);
@@ -1430,9 +1451,16 @@ struct Rig {
     store_unavailable: Arc<AtomicBool>,
     #[cfg(feature = "service-hyperboost-v1")]
     hyperboost: HyperBoostProbes,
-    #[cfg(any(feature = "service-fan-mutation-v2", feature = "service-lighting-v1"))]
+    #[cfg(any(
+        feature = "service-fan-mutation-v2",
+        feature = "service-lighting-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
     runtime: Runtime,
-    #[cfg(feature = "service-fan-mutation-v2")]
+    #[cfg(any(
+        feature = "service-fan-mutation-v2",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
     factory_calls: Arc<AtomicUsize>,
     #[cfg(feature = "service-fan-mutation-v2")]
     storage: Arc<Storage>,
@@ -1507,6 +1535,8 @@ impl Rig {
         custody
             .driver_mode
             .bind(&files, if journal.is_some() { 'b' } else { 'a' });
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        custody.laptop.bind(&files);
         if let Some(failures) = journal {
             *custody.journal.lock().unwrap() = Some(files.clone());
             *custody.journal_failures.lock().unwrap() = failures.into();
@@ -1706,9 +1736,16 @@ impl Rig {
             observations,
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             store_unavailable,
-            #[cfg(any(feature = "service-fan-mutation-v2", feature = "service-lighting-v1"))]
+            #[cfg(any(
+                feature = "service-fan-mutation-v2",
+                feature = "service-lighting-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
             runtime,
-            #[cfg(feature = "service-fan-mutation-v2")]
+            #[cfg(any(
+                feature = "service-fan-mutation-v2",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
             factory_calls,
             #[cfg(feature = "service-fan-mutation-v2")]
             storage: retained_storage,

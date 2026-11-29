@@ -72,8 +72,10 @@ const RETRIES: u8 = 2;
 /// A trigger's admission before any firmware read or transaction pair
 /// (`admit_trigger`).
 enum TriggerAdmission {
-    /// The store is fenced by an earlier submission or a changed document.
-    Fenced,
+    /// Control writes pause (`write_pause`): the one-shot record requires
+    /// reconciliation, or the store is fenced by an earlier submission or a
+    /// changed document. It names why.
+    Fenced(String),
     /// Unclassified Windows power, nothing owed at a class it admits, or a
     /// refused fresh authorization: the owed classes it admits.
     Refused(Classes),
@@ -87,20 +89,22 @@ enum TriggerAdmission {
 
 /// Managed applies only on classified power with a verified device and
 /// writes not blocked (`ActivePowerSource`, `DeviceVerified`,
-/// `WritesBlocked`, `pendingWriteConfirmations`). Every write still passes
+/// `WritesBlocked`, `pendingWriteConfirmations`, and
+/// `RequiresReconciliation`, ServiceControlRuntime.cs 16870), which `pause`
+/// carries (`write_pause`). Every write still passes
 /// its own admission, and each step refuses an adapter its own reading
 /// finds unclassified. A refusal here reads no firmware and leaves the debt
 /// as it was. `gpu_fenced` is awaited last, so only a trigger admitted
 /// otherwise reads the GPU clock lane.
 async fn admit_trigger(
-    storage: &Storage,
+    pause: Option<String>,
     fresh: &dyn Fresh,
     owed: Classes,
     gpu_fenced: impl Future<Output = bool>,
 ) -> io::Result<TriggerAdmission> {
     let classes = owed.intersection(Classes::admitted(fresh));
-    if storage.pending() {
-        return Ok(TriggerAdmission::Fenced);
+    if let Some(pause) = pause {
+        return Ok(TriggerAdmission::Fenced(pause));
     }
     fresh.verify_health()?;
     let admitted = !classes.is_empty() && fresh.authorize().is_some();
@@ -631,17 +635,19 @@ impl Runtime {
             return stored(idle);
         };
         let unapplied = if changed { RECORDED } else { idle };
-        let admission =
-            admit_trigger(&storage, fresh.as_ref(), owed, self.gpu_fenced(deadline)).await?;
+        let admission = admit_trigger(
+            write_pause(reader, &storage)?,
+            fresh.as_ref(),
+            owed,
+            self.gpu_fenced(deadline),
+        )
+        .await?;
         let classes = match admission {
-            // A fenced store, such as an override document changed outside
-            // the Service, names its storage reconciliation before any
-            // submission.
-            TriggerAdmission::Fenced => {
-                return Ok((
-                    Outcome::blocked(format!("{unapplied} {}", storage.pending_reason()?)),
-                    None,
-                ));
+            // A paused write, such as a store fenced by an override document
+            // changed outside the Service, names its reconciliation before
+            // any submission.
+            TriggerAdmission::Fenced(pause) => {
+                return Ok((Outcome::blocked(format!("{unapplied} {pause}")), None));
             }
             TriggerAdmission::Refused(classes) => {
                 // Managed checks the gate inside `ApplyFullTransitionAsync`,

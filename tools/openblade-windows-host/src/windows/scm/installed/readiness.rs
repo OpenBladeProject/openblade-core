@@ -259,13 +259,19 @@ type Mutation = Pin<
     Box<dyn Future<Output = io::Result<(thermal_mutation::Outcome, Option<Snapshot>)>> + 'static>,
 >;
 /// One lifecycle reconciliation, keyboard Driver-mode step or lighting
-/// keepalive, awaited without the source lock.
+/// keepalive, or an observation's laptop-control reconciliation, awaited
+/// without the source lock.
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-keyboard-driver-mode-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1"
 ))]
 type Reconciling = Pin<Box<dyn Future<Output = io::Result<()>> + 'static>>;
+/// An observation's laptop-control reconciliation, which yields whether it
+/// was a laptop-recovery observation (`StatusSource::reconcile_laptop_controls`).
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+type Recovering = Pin<Box<dyn Future<Output = io::Result<bool>> + 'static>>;
 trait StatusSource {
     fn process_power_source(&mut self) -> Pending<'_, ()> {
         Box::pin(async { Ok(()) })
@@ -335,6 +341,36 @@ trait StatusSource {
     }
 
     fn snapshot(&mut self, caller: Caller, requested: Instant) -> Pending<'_, Snapshot>;
+
+    // An observation's read-only reconciliation of the pending laptop-control
+    // record before its read (`Runtime::reconcile_observed`), for the caller
+    // `sid` names. It is taken under the source lock and awaited after it is
+    // released, as a mutation is. It yields whether this observation is
+    // managed's laptop-recovery observation, whose read ends with
+    // `finish_laptop_recovery`.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn reconcile_laptop_controls(
+        &mut self,
+        _: Caller,
+        _: String,
+        _: Instant,
+    ) -> Option<Recovering> {
+        None
+    }
+    // A laptop-recovery observation's final message after its read: the
+    // record's pending message, or that it was read and reconciled
+    // (`Runtime::recovery_message`), published and set on `status`.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn finish_laptop_recovery(&mut self, status: Snapshot) -> io::Result<Snapshot> {
+        Ok(status)
+    }
+    // The origin tick's reconciliation of a paused laptop-control record at
+    // startup and after lifecycle notices (`Runtime::reconcile_paused`),
+    // taken under the source lock and awaited after it is released.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn reconcile_paused_laptop_controls(&mut self) -> Option<Reconciling> {
+        None
+    }
 
     // Only an admitted, independent read started for this call can supply
     // performance. This port must not reconcile, mutate or reuse a publication.
@@ -634,6 +670,25 @@ impl Ports {
                         reconcile.await?;
                     }
                 }
+                // Managed reconciles a pending laptop-control record at startup
+                // and after device arrival and removal, with no client asking:
+                // the first tick, and the first after a lifecycle notice,
+                // reconciles a paused record for the console user. A cause it
+                // parked above is retried at the next tick once it clears.
+                #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+                {
+                    #[cfg(any(
+                        feature = "service-keyboard-driver-mode-v1",
+                        feature = "service-lighting-v1",
+                        feature = "service-profile-triggers-v1"
+                    ))]
+                    let mut source = self.source.lock().await;
+                    let reconcile = source.reconcile_paused_laptop_controls();
+                    drop(source);
+                    if let Some(reconcile) = reconcile {
+                        reconcile.await?;
+                    }
+                }
             }
         };
         tokio::pin!(origin_check);
@@ -799,6 +854,7 @@ async fn serve_connection(
                 | StatusRequest::SetLightingOverride { .. }
                 | StatusRequest::StepKeyboardBrightness { .. }
                 | StatusRequest::SetLightingRefreshRate { .. }
+                | StatusRequest::ApplyOneShotLaptopControl { .. }
         )
     {
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -856,7 +912,37 @@ async fn serve_observation(
     } else if request.requests_live_readings() && !cfg!(feature = "service-live-readings-v1") {
         StatusResponse::failure(request, "Live readings are unavailable.", None)
     } else {
+        // Managed reconciles a pending laptop-control record at an
+        // observation, before its read (ServiceControlRuntime.cs 17919-17922).
+        // A caller whose SID cannot be read reconciles nothing.
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        let sid = stream.user_sid_after_read().ok();
         let observation = async {
+            // Managed's laptop-recovery observation ends its read with the
+            // recovery's message (ServiceControlRuntime.cs 17918 and
+            // 17933-17947).
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            let mut recovery = false;
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            if let Some(sid) = sid {
+                let reconciling = {
+                    let mut source = source.lock().await;
+                    let caller = refresh_caller(stream, caller)?;
+                    if caller.access().map_err(Client)? != 0 {
+                        return Ok(None);
+                    }
+                    source.reconcile_laptop_controls(caller, sid, deadline)
+                };
+                if let Some(reconciling) = reconciling {
+                    match reconciling.await {
+                        Ok(recovered) => recovery = recovered,
+                        Err(error) if thermal_mutation::is_fatal_admission(&error) => {
+                            return Err(Runtime(error));
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
             let observed = {
                 let mut source = source.lock().await;
                 let caller = refresh_caller(stream, caller)?;
@@ -867,7 +953,7 @@ async fn serve_observation(
             };
             // EOF or another request cancels this single-request connection.
             let mut probe = [0];
-            tokio::select! {
+            let status = tokio::select! {
                 biased;
                 disconnected = stream.read(&mut probe) => {
                     disconnected.map_err(Client)?;
@@ -878,7 +964,17 @@ async fn serve_observation(
                     Err(error) if thermal_mutation::is_fatal_admission(&error) => Err(Runtime(error)),
                     other => Ok(other.ok().flatten()),
                 },
+            }?;
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            if recovery && let Some(status) = status {
+                return source
+                    .lock()
+                    .await
+                    .finish_laptop_recovery(status)
+                    .map(Some)
+                    .map_err(Runtime);
             }
+            Ok(status)
         };
         let status = timeout_at(deadline, observation)
             .await
@@ -1134,6 +1230,7 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 // It writes no hardware, but it waits for the gate, and its
                 // lighting admission reads the power source over HID.
                 | StatusRequest::SetLightingRefreshRate { .. }
+                | StatusRequest::ApplyOneShotLaptopControl { .. }
         )
     {
         RECIPE_BUDGET
@@ -1158,6 +1255,23 @@ fn reconciles(request: &StatusRequest) -> bool {
                 | StatusRequest::UpdateProfiles { .. }
                 | StatusRequest::ReapplyChangedSettings { .. }
         )
+}
+
+/// A request that runs to its own completion or deadline after its client
+/// disconnects, as managed runs every handler on the listener's token
+/// (NamedPipeControlServer.cs 401; it watches a disconnect only for a
+/// subscription, 541). A one-shot request saves its completion after the
+/// setter in the request itself (`Runtime::apply_one_shot`): dropped there,
+/// the write-only microphone indicator would stay pending, with no getter
+/// to read it back, and pause every writer. Every other mutation is still
+/// dropped at a disconnect: thermal, fan and battery recipes journal each
+/// stage on the job thread, which the Reader keeps until it retires
+/// (`ReadSource::drain_mutation`), so a job that finishes loses no
+/// completion record. What a drop still costs them, and lighting, is a
+/// recorded follow-up (docs/windows-rust-development-service.md).
+#[cfg(feature = "service-thermal-mutation-v1")]
+fn completes(request: &StatusRequest) -> bool {
+    matches!(request, StatusRequest::ApplyOneShotLaptopControl { .. })
 }
 
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1202,10 +1316,17 @@ async fn serve_mutation(
         }
     };
     let mut probe = [0];
-    let (outcome, status) = tokio::select! {
-        biased;
-        disconnected=stream.read(&mut probe)=>{disconnected.map_err(Client)?;return Err(Client(io::ErrorKind::BrokenPipe.into()));}
-        result=bounded=>result.map_err(|e|Client(e.into()))?.map_err(Runtime)?,
+    let (outcome, status) = if completes(request) {
+        bounded
+            .await
+            .map_err(|e| Client(e.into()))?
+            .map_err(Runtime)?
+    } else {
+        tokio::select! {
+            biased;
+            disconnected=stream.read(&mut probe)=>{disconnected.map_err(Client)?;return Err(Client(io::ErrorKind::BrokenPipe.into()));}
+            result=bounded=>result.map_err(|e|Client(e.into()))?.map_err(Runtime)?,
+        }
     };
     // The deadline bounds the wait above and each runtime's own admission.
     // A mutation that has returned is answered even when it finished late:

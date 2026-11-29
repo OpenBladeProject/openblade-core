@@ -26,9 +26,7 @@ fn identity_selects_the_record() {
     assert_eq!(unidentified["supportsTemporaryFullCharge"], false);
     assert!(identified["hyperBoostAccess"].as_i64().unwrap() >= 1);
     // Nothing native does not serve is claimed, whatever the composition.
-    for list in ["oneShotLaptopControls", "hostManagedLaptopControls"] {
-        assert_eq!(identified[list], json!([]), "{list}");
-    }
+    assert_eq!(identified["hostManagedLaptopControls"], json!([]));
     assert_eq!(identified["specialKeyBindingsAccess"], Value::Null);
     assert_eq!(identified["supportsPlaybackMuteIndicator"], false);
     assert_eq!(identified["supportsFanStop"], false);
@@ -53,6 +51,11 @@ fn the_record_admits_what_this_composition_serves() {
     );
     assert_eq!(listed("chargeLimits"), serves("setBatteryPolicy"));
     assert_eq!(listed("lightingEffects"), serves("setLightingOverride"));
+    // Every one-shot control or none (`one_shot_mutation`).
+    assert_eq!(
+        listed("oneShotLaptopControls"),
+        serves("applyOneShotLaptopControl")
+    );
     assert_eq!(
         record["supportsKeyboardBrightness"],
         serves("stepKeyboardBrightness")

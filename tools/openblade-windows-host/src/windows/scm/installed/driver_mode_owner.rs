@@ -142,8 +142,10 @@ pub(in super::super) enum Release {
     /// the handback never settles an unsettled fan row, so nothing could
     /// clear it and there is no retry.
     FanBlocked,
-    /// A laptop-control journal row or earlier write is not settled (managed
-    /// `RequiresReconciliation`). Nothing was sent.
+    /// The one-shot pending record requires reconciliation (managed
+    /// `RequiresReconciliation`, ServiceControlRuntime.cs 13859), or a
+    /// thermal journal row or earlier write is not settled (managed
+    /// `pendingWriteConfirmations`). Nothing was sent.
     Unsettled,
     /// No cleanup admission: none composed, a competing controller, unknown
     /// power, origin or custody trust lost, a lifecycle change since the
@@ -562,6 +564,15 @@ impl Runtime {
         Ok(Some((storage, fresh)))
     }
 
+    /// Managed `MaintainDriverModeAsync`'s hold (ServiceControlRuntime.cs
+    /// 13019): a pending one-shot record (`RequiresReconciliation`) or an
+    /// unsettled fan write (`FanStopController.BlocksOrdinaryHardware`),
+    /// and native's unsettled journal (`write_pause`). The step then sends
+    /// nothing.
+    fn console_held(&self, reader: &ReadSource, storage: &Storage) -> io::Result<bool> {
+        Ok(self.fan_unsettled() || write_pause(reader, storage)?.is_some())
+    }
+
     /// One acquire attempt under a fresh capture. `None` when it was refused
     /// before any exchange: managed returns without publishing while a fan or
     /// laptop-control write is unsettled, and a refused capture or job keeps
@@ -585,7 +596,7 @@ impl Runtime {
         if keyboard.started.get() && reader.driver_mode_confirmed() == Some(true) {
             return Ok(Some(Acquired::Current));
         }
-        if self.fan_unsettled() || storage.pending() {
+        if self.console_held(reader, &storage)? {
             return Ok(None);
         }
         let admission = fresh.authorize();
@@ -655,7 +666,7 @@ impl Runtime {
         let Some((storage, fresh)) = self.capture_console(reader)? else {
             return Ok(());
         };
-        if self.fan_unsettled() || storage.pending() {
+        if self.console_held(reader, &storage)? {
             return Ok(());
         }
         let admission = fresh.authorize();
@@ -787,16 +798,18 @@ impl Runtime {
         if self.fan_unsettled() {
             return Ok(Release::FanBlocked);
         }
-        // An unsettled journal row blocks the release (managed
-        // `RequiresReconciliation`). The latest capture's store has seen
-        // every row (`Runtime::captured`); a console capture alone would miss
-        // one another console user's request wrote after the owner's last
-        // step.
-        if self
-            .captured
-            .borrow()
-            .as_ref()
-            .is_some_and(|storage| storage.pending())
+        // A pending one-shot record (managed `RequiresReconciliation`,
+        // ServiceControlRuntime.cs 13859), and an unsettled journal row, block
+        // the release at shutdown and low power alike. The latest capture's
+        // store has seen every row (`Runtime::captured`); a console capture
+        // alone would miss one another console user's request wrote after the
+        // owner's last step.
+        if reader.laptop_control_pause().is_some()
+            || self
+                .captured
+                .borrow()
+                .as_ref()
+                .is_some_and(|storage| storage.pending())
         {
             return Ok(Release::Unsettled);
         }

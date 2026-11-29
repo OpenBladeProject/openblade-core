@@ -1749,3 +1749,30 @@ async fn an_explicit_no_op_readback_is_own_state() {
 }
 #[path = "request_triggers_low_power.rs"]
 mod low_power;
+
+/// A report the pending laptop-control record's pause refuses writes
+/// nothing and keeps the reconciliation owed, with managed's pending message
+/// (`RequiresReconciliation`, ServiceControlRuntime.cs 16870); the report
+/// after a read-only reconciliation clears the pause applies it.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_report_the_one_shot_record_paused_is_applied_by_the_next_report() {
+    use super::one_shot::{PAUSED as RECORD_PAUSED, pend, reconcile};
+    let rig = rig_at(files_with_game(json!({"pluggedIn":{"performance":2}})), 0);
+    pend(&rig).await;
+    let before = writes(&rig);
+    let paused = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!(
+        paused["result"],
+        json!({"status":2,"message":format!("{RECORDED} {RECORD_PAUSED}")})
+    );
+    assert_eq!(writes(&rig), before);
+    reconcile(&rig).await;
+    let applied = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!(applied["result"]["status"], 1, "{applied}");
+    assert_eq!(
+        rig.get().await["status"]["confirmedState"]["performance"],
+        2
+    );
+    rig.stop().await;
+}

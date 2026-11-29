@@ -618,6 +618,37 @@ mod beside_the_keyboard {
         assert!(!owns(&rig));
     }
 
+    /// A pending one-shot record holds the keyboard in Driver mode at Stop,
+    /// as managed's release refuses (ServiceControlRuntime.cs 13859), while
+    /// the fan handback and HyperBoost's exit still reach firmware's own
+    /// state: native's declared difference from managed, which pauses both
+    /// (`one_shot_mutation`), since those writes touch none of the one-shot
+    /// controls and the handoff is reached directly.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    #[tokio::test]
+    async fn a_pending_one_shot_record_holds_the_keyboard_but_not_the_handoff_at_stop() {
+        use crate::installed::readiness::tests::mutation::one_shot::pend;
+        // Owned HyperBoost is exited to Balanced.
+        let rig = owned_with_keyboard().await;
+        pend(&rig).await;
+        stop(&rig).await.unwrap();
+        assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
+        assert!(!owns(&rig) && !pending(&rig));
+        assert_eq!(keyboard(&rig), DRIVER);
+        assert_eq!(rig.runtime.driver_mode_release(), Some(Release::Unsettled));
+        // Owned manual fans are handed back to Automatic.
+        let rig = owned_with_keyboard().await;
+        rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+        let fan = rig.request(fan_request(182, Some(1), 3700)).await;
+        assert_eq!(fan["result"]["status"], 1, "{fan}");
+        pend(&rig).await;
+        stop(&rig).await.unwrap();
+        assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
+        assert!(!rig.storage.outstanding_fan());
+        assert_eq!(keyboard(&rig), DRIVER);
+        assert_eq!(rig.runtime.driver_mode_release(), Some(Release::Unsettled));
+    }
+
     /// No HyperBoost failure skips the keyboard release at Stop: an exit
     /// that is refused, one whose setter may have been submitted and one the
     /// drain has no time for each leave the keyboard restored to Normal. An

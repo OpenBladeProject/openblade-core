@@ -12,8 +12,13 @@ pub(crate) use profiles::ProfilesBody;
 #[path = "service_status/lighting.rs"]
 mod lighting;
 pub(crate) use lighting::LightingBody;
+#[path = "service_status/one_shot.rs"]
+mod one_shot;
 #[cfg(feature = "service-lighting-v1")]
 pub(crate) use lighting::{LightingOverride, PERSISTENT as LIGHTING_PERSISTENT};
+pub(crate) use one_shot::OneShotLaptopControl;
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+pub(crate) use one_shot::OneShotStatus;
 #[cfg(feature = "service-fan-stop-v1")]
 #[path = "service_status/fan_stop.rs"]
 pub(crate) mod fan_stop;
@@ -272,6 +277,14 @@ pub(crate) enum StatusRequest {
         request_id: String,
         refresh_rate: i32,
     },
+    /// Managed `ApplyOneShotLaptopControlRequest`: its value `IsWellFormed`,
+    /// validated at decode as the managed codec validates it.
+    ApplyOneShotLaptopControl {
+        version: i32,
+        request_id: String,
+        #[serde(deserialize_with = "object")]
+        value: OneShotLaptopControl,
+    },
     ObserveState {
         include_live_readings: bool,
         #[serde(default = "all_live_readings")]
@@ -389,7 +402,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 28] = [
+    pub(crate) const OPERATIONS: [&'static str; 29] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -418,6 +431,7 @@ impl StatusRequest {
         "reportSessionPowerTransition",
         "stepKeyboardBrightness",
         "setLightingRefreshRate",
+        "applyOneShotLaptopControl",
     ];
 
     #[cfg(all(test, feature = "installed-service-candidate"))]
@@ -451,6 +465,7 @@ impl StatusRequest {
             Self::ReportSessionPowerTransition { .. } => 25,
             Self::StepKeyboardBrightness { .. } => 26,
             Self::SetLightingRefreshRate { .. } => 27,
+            Self::ApplyOneShotLaptopControl { .. } => 28,
         }]
     }
 
@@ -474,7 +489,8 @@ impl StatusRequest {
         const BRIGHTNESS: bool = cfg!(feature = "service-brightness-hid-usage-v1");
         const SHUTDOWN: bool = cfg!(feature = "service-lifecycle-shutdown-v1");
         const RELAY: bool = cfg!(feature = "service-session-power-relay-v1");
-        const COMPILED: [bool; 28] = [
+        const ONE_SHOT: bool = cfg!(feature = "service-one-shot-laptop-controls-v1");
+        const COMPILED: [bool; 29] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -503,6 +519,7 @@ impl StatusRequest {
             RELAY,
             LIGHTING && PROFILES,
             LIGHTING && PROFILES,
+            ONE_SHOT,
         ];
         Self::OPERATIONS
             .iter()
@@ -709,6 +726,11 @@ impl StatusRequest {
                 version,
                 request_id,
                 ..
+            }
+            | Self::ApplyOneShotLaptopControl {
+                version,
+                request_id,
+                ..
             } => (*version, request_id),
             Self::ExportDiagnostics {
                 version,
@@ -891,6 +913,17 @@ impl StatusRequest {
             && !matches!(refresh_rate, 0 | 1)
         {
             return Err(invalid("lighting refresh rate is undefined"));
+        }
+        // Managed `IpcMessageCodec`: a value that `IsWellFormed`.
+        if let Self::ApplyOneShotLaptopControl { value, .. } = self {
+            if !cfg!(feature = "service-one-shot-laptop-controls-v1") {
+                return Err(invalid(
+                    "signed one-shot laptop-control composition is unavailable",
+                ));
+            }
+            if value.setting().is_none() {
+                return Err(invalid("the laptop control request is invalid"));
+            }
         }
         // Managed `IpcMessageCodec`: `Enum.IsDefined(set.Usage)`.
         if let Self::SetDisplayBrightnessHidUsage { usage, .. } = self {

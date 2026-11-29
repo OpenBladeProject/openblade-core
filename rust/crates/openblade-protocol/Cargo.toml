@@ -23,3 +23,7 @@ device-mode-setters = []
 # The reviewed RZ09-0581 03/03, 03/00 and 03/02 brightness and logo setters.
 # Only the host's lighting composition enables it; the queries need no feature.
 lighting-setters = []
+# The reviewed RZ09-0581 one-shot laptop-control setters (0F/18, 02/06,
+# 00/08, 18/04). Only the host's one-shot composition enables it; the queries
+# need no feature.
+laptop-control-setters = []

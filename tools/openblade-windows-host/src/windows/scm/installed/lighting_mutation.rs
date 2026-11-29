@@ -988,6 +988,14 @@ impl Runtime {
         };
         fresh.verify_health()?;
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
+        // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176),
+        // before the low-power deferral, as managed's apply checks it. A
+        // latched doubt's resolution only reads, so it is not paused.
+        if !self.lighting.latched()
+            && let Some(pause) = reader.laptop_control_pause()
+        {
+            return Ok(Lit::refused(Outcome::blocked(pause)));
+        }
         #[cfg(feature = "service-profile-triggers-v1")]
         if self.in_low_power() {
             return store_deferred(&storage, fresh.as_ref(), value.as_ref());
@@ -1224,6 +1232,12 @@ impl Runtime {
         // The tick's instant on its own clock, after what this step took.
         let observed = || now + started.elapsed();
         reader.custody().verify_integrity()?;
+        // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 14432):
+        // the keepalive waits, as for a refused capture.
+        if reader.laptop_control_pause().is_some() {
+            lighting.defer(advance(due, observed()));
+            return Ok(());
+        }
         let (storage, fresh) = match self.capture(&sid, session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),

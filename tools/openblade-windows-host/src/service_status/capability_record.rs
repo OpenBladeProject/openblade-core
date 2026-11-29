@@ -37,6 +37,7 @@ pub(crate) struct Composition {
     pub(crate) hyper_boost: bool,
     pub(crate) gpu_clock_tuning: bool,
     pub(crate) fan_stop: bool,
+    pub(crate) one_shot: bool,
 }
 
 impl Composition {
@@ -67,13 +68,14 @@ impl Composition {
         // has a tripwire: `serialize_confirmed_state` and `capability_tests`.
         gpu_clock_tuning: false,
         fan_stop: cfg!(feature = "service-fan-stop-v1"),
+        one_shot: cfg!(feature = "service-one-shot-laptop-controls-v1"),
     };
 
     /// Each data fragment in merge order, and whether this composition
     /// takes it. Keyboard brightness and refresh rates are served only by
     /// `stepKeyboardBrightness` and `setLightingRefreshRate`, which need
     /// profiles beside lighting (`StatusRequest::serves`).
-    fn fragments(self) -> [(&'static str, bool); 9] {
+    fn fragments(self) -> [(&'static str, bool); 10] {
         [
             ("thermal", self.thermal),
             ("fans", self.fans),
@@ -84,6 +86,7 @@ impl Composition {
             ("hyperBoost", self.hyper_boost),
             ("gpuClockTuning", self.gpu_clock_tuning),
             ("fanStop", self.fan_stop),
+            ("oneShot", self.one_shot),
         ]
     }
 }
@@ -172,6 +175,7 @@ mod tests {
                 "hyperBoost" => &mut composition.hyper_boost,
                 "gpuClockTuning" => &mut composition.gpu_clock_tuning,
                 "fanStop" => &mut composition.fan_stop,
+                "oneShot" => &mut composition.one_shot,
                 other => panic!("unknown group {other}"),
             };
             *flag = true;
@@ -285,6 +289,7 @@ mod tests {
         assert!(!c.hyper_boost || c.profiles);
         assert!(!c.gpu_clock_tuning || c.profiles);
         assert!(!c.fan_stop || c.profiles);
+        assert!(!c.one_shot || c.thermal);
         // The cached publication is the record of this composition.
         for identity in [false, true] {
             assert_eq!(
@@ -308,6 +313,14 @@ mod tests {
         assert_eq!(
             identified["supportsTemporaryFullCharge"],
             json!(c.temporary_charge)
+        );
+        assert_eq!(
+            identified["oneShotLaptopControls"],
+            if c.one_shot {
+                json!([0, 1, 2, 3])
+            } else {
+                json!([])
+            }
         );
         // Manual fans are ranged only where native's recipes plan them.
         let ranged: Vec<&String> = identified["fanSpeedRangesByPerformancePreset"]

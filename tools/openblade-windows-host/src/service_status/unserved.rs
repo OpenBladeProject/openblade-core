@@ -130,7 +130,7 @@ mod tests {
     }
 
     // One valid request per variant: each decodes wherever it is compiled.
-    fn variants() -> [StatusRequest; 28] {
+    fn variants() -> [StatusRequest; 29] {
         let id = || ID.to_owned();
         let version = PROTOCOL_VERSION;
         [
@@ -280,6 +280,15 @@ mod tests {
                 version,
                 request_id: id(),
                 refresh_rate: 1,
+            },
+            StatusRequest::ApplyOneShotLaptopControl {
+                version,
+                request_id: id(),
+                value: crate::service_status::OneShotLaptopControl {
+                    control: 0,
+                    enabled: Some(true),
+                    function_key_mode: None,
+                },
             },
         ]
     }

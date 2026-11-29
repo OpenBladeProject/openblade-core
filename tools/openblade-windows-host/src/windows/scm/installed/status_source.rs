@@ -722,7 +722,8 @@ fn publish_preview(
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
     feature = "service-hyperboost-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1"
 ))]
 fn publish_next(
     publisher: &watch::Sender<Arc<Publication>>,
@@ -741,6 +742,21 @@ fn publish_next(
         active: status.clone(),
     }));
     Ok(status)
+}
+/// Publishes the latest status, joined to what the one-shot reconciliation
+/// read (`ReadSource::current_policy`), with a laptop-recovery `message`.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+fn publish_recovery(
+    publisher: &watch::Sender<Arc<Publication>>,
+    mailbox: &super::mailbox_read::MailboxSource,
+    message: &str,
+) -> io::Result<()> {
+    let mut status = publisher.borrow().active.clone();
+    if let super::mailbox_read::MailboxSource::Reader(reader) = mailbox {
+        status = reader.current_policy(status)?;
+    }
+    publish_next(publisher, status.with_one_shot_message(message))?;
+    Ok(())
 }
 impl StatusSource for GuardedStatus {
     #[cfg(feature = "service-lifecycle-shutdown-v1")]
@@ -813,6 +829,61 @@ impl StatusSource for GuardedStatus {
             Ok(())
         }))
     }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn reconcile_laptop_controls(
+        &mut self,
+        caller: Caller,
+        sid: String,
+        deadline: Instant,
+    ) -> Option<super::Recovering> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            let Some(recovery) = runtime
+                .reconcile_observed(&mailbox, caller, &sid, deadline)
+                .await?
+            else {
+                return Ok(false);
+            };
+            // Managed publishes what it read with its message
+            // (`PublishLaptopControlReadback`), as a one-shot request's
+            // reconciliation does; the observation's final message follows
+            // its read (`finish_laptop_recovery`).
+            if let Some(message) = recovery.read_message() {
+                publish_recovery(&publisher, &mailbox, message)?;
+            }
+            Ok(true)
+        }))
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn finish_laptop_recovery(&mut self, status: Snapshot) -> io::Result<Snapshot> {
+        let (Some(runtime), Some(publisher)) = (&self.mutation, &self.inner.publisher) else {
+            return Ok(status);
+        };
+        let message = runtime.recovery_message(&self.mailbox);
+        publish_recovery(publisher, &self.mailbox, &message)?;
+        Ok(status.with_one_shot_message(&message))
+    }
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    fn reconcile_paused_laptop_controls(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            let Some(recovery) = runtime.reconcile_paused(&mailbox).await? else {
+                return Ok(());
+            };
+            // No observation follows, so the reconciliation publishes what
+            // it read with the recovery's final message, and a record it
+            // left as it was publishes nothing new.
+            if recovery.changed() {
+                let message = runtime.recovery_message(&mailbox);
+                publish_recovery(&publisher, &mailbox, &message)?;
+            }
+            Ok(())
+        }))
+    }
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn low_power_wake(&self) -> Option<Arc<tokio::sync::Notify>> {
         self.origin.low_power_wake()
@@ -855,7 +926,7 @@ impl StatusSource for GuardedStatus {
             let mut observed = false;
             #[cfg(feature = "service-temporary-charge-v1")]
             if let (Some(runtime), Some(epoch)) = (&self.mutation, epoch) {
-                let needed = match runtime.temporary_event_needed(epoch) {
+                let needed = match runtime.temporary_event_needed(&self.mailbox, epoch) {
                     Ok(needed) => needed,
                     Err(error) if super::thermal_storage::is_release_deferred(&error) => false,
                     Err(error) => return Err(error),
@@ -1296,6 +1367,41 @@ impl StatusSource for GuardedStatus {
                     }
                     let status = publish_next(&publisher, status)?;
                     Ok((lit.outcome, Some(status)))
+                }
+                // Managed `ApplyOneShotLaptopControlAsync`
+                // (`Runtime::apply_one_shot`). Its reply carries no status;
+                // what it read and managed's message are published with the
+                // next revision.
+                #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+                crate::service_status::StatusRequest::ApplyOneShotLaptopControl {
+                    value, ..
+                } => {
+                    // Validated well formed at decode (`StatusRequest::validate`).
+                    let setting = value
+                        .setting()
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+                    let latest = publisher.clone();
+                    let reply = runtime
+                        .apply_one_shot(
+                            mailbox.clone(),
+                            super::thermal_mutation::OneShotRequest {
+                                caller,
+                                sid,
+                                setting,
+                                deadline,
+                                current: Box::new(move || latest.borrow().active.clone()),
+                            },
+                        )
+                        .await?;
+                    let Some(message) = reply.published else {
+                        return Ok((reply.outcome, None));
+                    };
+                    let mut status = publisher.borrow().active.clone();
+                    if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                        status = reader.current_policy(status)?;
+                    }
+                    let status = publish_next(&publisher, status.with_one_shot_message(&message))?;
+                    Ok((reply.outcome, Some(status)))
                 }
                 crate::service_status::StatusRequest::SetPerformanceOverride {
                     request_id,

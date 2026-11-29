@@ -978,6 +978,51 @@ mod controls {
         rig.port.state.lock().unwrap().lighting[0]
     }
 
+    /// A pending one-shot record refuses a brightness step with managed's
+    /// pending message (ServiceControlRuntime.cs 15176), nothing sent; once
+    /// the record is read, the step goes.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    #[tokio::test]
+    async fn a_pending_one_shot_record_pauses_brightness_steps_until_read() {
+        use super::super::one_shot::{PAUSED, pend, reconcile};
+        let rig = Rig::new(MemoryFiles::default());
+        lit(&rig, [0x40, 1, 0]);
+        assert_eq!(set(&rig, 1, STATIC).await, (1, RENDERED.into()));
+        pend(&rig).await;
+        let reports = sent(&rig).len();
+        assert_eq!(step(&rig, 2, true, 1).await, (2, PAUSED.into()));
+        assert_eq!((sent(&rig).len(), brightness(&rig)), (reports, 0x1a));
+        reconcile(&rig).await;
+        assert_eq!(
+            step(&rig, 3, true, 1).await,
+            (1, "Keyboard brightness changed to 16%.".into())
+        );
+        assert_eq!(brightness(&rig), 0x2a);
+        rig.stop().await;
+    }
+
+    /// A pending one-shot record refuses a refresh-rate change with
+    /// managed's `WritesBlocked` reply (ServiceControlRuntime.cs 4764-4778),
+    /// the rate unchanged; once the record is read, the change goes.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    #[tokio::test]
+    async fn a_pending_one_shot_record_pauses_refresh_rate_changes_until_read() {
+        use super::super::one_shot::{pend, reconcile};
+        const UNAVAILABLE: &str =
+            "The lighting refresh rate cannot change while laptop controls are unavailable.";
+        let rig = Rig::new(MemoryFiles::default());
+        pend(&rig).await;
+        assert_eq!(rate(&rig, 1, 1).await, (2, UNAVAILABLE.into()));
+        assert_eq!(rig.runtime.lighting_rate_for_tests(), RefreshRate::ThirtyHz);
+        reconcile(&rig).await;
+        assert_eq!(
+            rate(&rig, 2, 1).await,
+            (1, "Keyboard lighting is running at 60 Hz.".into())
+        );
+        assert_eq!(rig.runtime.lighting_rate_for_tests(), RefreshRate::SixtyHz);
+        rig.stop().await;
+    }
+
     /// Managed's ±0x10 raw step on a lit keyboard: the 03/03 fast setter with
     /// no readback, the first step reading 03/83 and the next reusing the
     /// raw it set. Each step saves the override with the request's lifetime
@@ -1238,4 +1283,33 @@ mod controls {
             rig.stop().await;
         }
     }
+}
+
+/// A pending one-shot record withdraws the animated stream's clean reading,
+/// and an origin tick confirms none while it pauses (ServiceControlRuntime.cs
+/// 14432): no frame goes until the record is read and a tick confirms one.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_pauses_the_stream_until_read() {
+    use super::one_shot::{pend, reconcile};
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, SPECTRUM).await.0, 1);
+    pend(&rig).await;
+    let count = frames(&rig).len();
+    let (next, _, _) = due(&rig);
+    rig.runtime.stream_frame(next).await.unwrap();
+    assert_eq!(frames(&rig).len(), count, "the clean reading was withdrawn");
+    let at = Instant::now();
+    tick(&rig, at).await;
+    let (next, _, _) = due(&rig);
+    rig.runtime.stream_frame(next.max(at)).await.unwrap();
+    assert_eq!(frames(&rig).len(), count, "a paused tick confirms nothing");
+    reconcile(&rig).await;
+    let at = Instant::now();
+    tick(&rig, at).await;
+    let (next, _, _) = due(&rig);
+    rig.runtime.stream_frame(next.max(at)).await.unwrap();
+    assert_eq!(frames(&rig).len(), count + 1);
+    rig.stop().await;
 }

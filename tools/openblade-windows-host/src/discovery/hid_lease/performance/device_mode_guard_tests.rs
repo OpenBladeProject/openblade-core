@@ -37,6 +37,10 @@ const CONSTRUCTIONS: &[(&str, usize)] = &[
     // 03/0A:0500 transition handshake setter. The 03/0B matrix frame is a
     // feature report, not a mailbox report.
     ("rust/crates/openblade-protocol/src/lighting/matrix.rs", 2),
+    // The 0F/98, 02/86 and 00/88 queries and, behind
+    // `laptop-control-setters`, the eight one-shot setters, each through one
+    // fixed-table builder.
+    ("rust/crates/openblade-protocol/src/laptop_control.rs", 2),
     // The 00/87 MCU version query alone.
     ("rust/crates/openblade-protocol/src/mcu_version.rs", 1),
     // The definition of `encode_report`.

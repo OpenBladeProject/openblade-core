@@ -1524,6 +1524,74 @@ and has not been run on a laptop. See
 [native keyboard lighting](windows-native-lighting.md) for the order, the
 interim divergences and the differences from managed.
 
+#### One-shot laptop controls
+
+A Service built with `service-one-shot-laptop-controls-v1` serves
+`applyOneShotLaptopControl` on exact RZ09-0581: the startup animation, the
+function-key mode, Gaming Mode and the write-only microphone mute indicator,
+through the reviewed 0F/18, 02/06, 00/08 and 18/04 setters and their getters.
+It follows managed's executor: it saves managed's pending record before the
+setter, reads each readable control back, and stops on an unconfirmed
+submission until a read-only reconciliation. As managed's, an observation runs
+it and then reports whether the record was resolved; with no client
+observing, the Service runs it for the console user at its first tick and
+after a lifecycle notice, at most every 15 seconds and never in low power,
+each run bounded by an observation's budget. A client that disconnects
+does not cancel its request, so the request saves its own completion, which
+the write-only indicator, with no getter, needs. A Stop ends a running
+request with the Service, and its entry stays pending for the next start,
+where an indicator whose claim was saved restarts unconfirmed. An
+unconfirmed microphone indicator stays paused, as managed's does. While the
+record requires
+reconciliation, every native counterpart of a managed
+`RequiresReconciliation` or `WritesBlocked` site
+pauses with managed's reply: thermal, HyperBoost, fan, battery and lighting
+requests, refresh-rate changes, display-brightness presses, the profile
+triggers, the temporary-charge cancel on Battery, the lighting keepalive and
+frame stream, and the keyboard Driver-mode owner's maintenance and release.
+A paused lifecycle cause runs once the pause clears, and a paused report's
+reconciliation stays owed for the next report. The fan
+handback at Stop and HyperBoost's lifecycle cleanup still run, unlike
+managed's: native reaches those firmware handoffs directly, and their writes
+touch none of the one-shot controls.
+
+The feature adds the capability marker `service-one-shot-laptop-controls-v1`
+after keyboard lighting's. Both package readers refuse the feature and the
+marker by name ("One-shot laptop controls are not admitted for packaging.").
+Admission is blocked by the handback: native keeps its record in its own
+custody store, the native handback document has no one-shot family
+(`WindowsNativeHandback.cs` admits performance, HyperBoost, fan, battery and
+temporary charge), and managed does not read native's record, so a pending
+entry would be lost when managed takes over. Admitting the feature needs that
+family in managed first. The feature is source-reviewed and has not been run
+on a laptop; its attended RZ09-0581 validation is a separate step.
+
+Follow-up, shared with every writer: a client that disconnects drops every
+other mutation request, where managed finishes it. The requests are the
+thermal, fan and battery requests; `SetHyperBoost` and
+`RecoverHyperBoostRestore`; the four Fan Stop requests;
+`SetDisplayBrightnessHidUsage`; `ReportApplicationContext`, `UpdateProfiles`
+and `ReapplyChangedSettings`, which bound themselves past their deadline but
+not past a disconnect; the two thermal-policy requests; the performance
+shortcut requests; and keyboard lighting. What a drop costs, most severe
+first:
+
+- Thermal, fan, battery and HyperBoost recipes record each journal stage on
+  the job thread, which the reader keeps until it retires, so a job that
+  finishes loses no completion record. A drop cancels a job still waiting on
+  its setter, though, which can leave its row unsettled and fence that store
+  where managed's request would have finished.
+- A dropped profile report or update leaves its debt owed for the next
+  report. A dropped keyboard lighting request loses the work it does after
+  its job, saving the profile lighting intent and starting an animated
+  renderer, and its dropped claim latches the lighting doubt, which the next
+  lighting request resolves read-only. A dropped thermal reapply has already
+  published its rearm.
+- A dropped display-brightness press, thermal-policy request or performance
+  shortcut request costs the least.
+
+Whether to let those requests finish too is open.
+
 #### Lifecycle operations
 
 Two features serve the lifecycle requests other processes send the Service.

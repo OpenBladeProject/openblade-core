@@ -30,7 +30,8 @@ public sealed partial class ServiceControlRuntimeTests
         + "Blade 16 - RZ09-0581 host over the production fixture restricted to its groups' actions "
         + "(thermal: performance and custom-performance; fans: fan-maximum; battery: battery-limit and "
         + "battery-protection-off; temporaryCharge: charge-to-100, the exact model's temporary full "
-        + "charge evidence; no group: the one-shot controls), with the factory's identity members: "
+        + "charge evidence; oneShot: startup-animation, function-key-primary, gaming-mode and "
+        + "microphone-mute-indicator, the one-shot controls), with the factory's identity members: "
         + "HyperBoost from GetRz090581HyperBoostCapabilities with reversible writes when hyperBoost is "
         + "a group and its pad-less gates' WriteAdmitted, the GPU overclock with gpuClockTuning, THX, "
         + "ObservedOnly local dimming, direct manual fans, ordinary thermal control on unclassified "
@@ -49,7 +50,7 @@ public sealed partial class ServiceControlRuntimeTests
     private static readonly string[] NativeCapabilityRecordGroups =
     [
         "thermal", "fans", "battery", "temporaryCharge", "profiles", "lighting", "hyperBoost",
-        "gpuClockTuning", "fanStop",
+        "gpuClockTuning", "fanStop", "oneShot",
     ];
 
     private static readonly JsonSerializerOptions NativeCapabilityFixtureOptions =
@@ -141,6 +142,9 @@ public sealed partial class ServiceControlRuntimeTests
             .. Has("thermal") ? new[] { "performance-", "custom-performance-" } : Array.Empty<string>(),
             .. Has("fans") ? new[] { "fan-maximum-" } : Array.Empty<string>(),
             .. Has("battery") ? new[] { "battery-limit-", "battery-protection-off" } : Array.Empty<string>(),
+            .. Has("oneShot")
+                ? new[] { "startup-animation-", "function-key-primary-", "gaming-mode-", "microphone-mute-indicator-" }
+                : Array.Empty<string>(),
         ];
         DeviceCommandCatalog catalog = DeviceCommandCatalog.Create(
             CapturedFixtureFile.TargetDevice,
