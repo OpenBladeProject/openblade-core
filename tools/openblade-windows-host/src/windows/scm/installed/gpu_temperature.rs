@@ -584,13 +584,20 @@ pub(super) struct Host {
     stopped: Arc<AtomicBool>,
 }
 
-/// A requested sample, published only if it arrives in time.
+/// A requested sample, published only if it arrives in time. The CPU
+/// temperature worker's samples are awaited the same way
+/// (`cpu_temperature`).
 pub(super) struct Pending {
     reply: oneshot::Receiver<Option<i32>>,
     until: tokio::time::Instant,
 }
 
 impl Pending {
+    /// A sample answered on `reply` for a request whose time ends at `until`.
+    pub(super) fn new(reply: oneshot::Receiver<Option<i32>>, until: tokio::time::Instant) -> Self {
+        Self { reply, until }
+    }
+
     /// The temperature to publish, asked for once the observation's reading
     /// has arrived: None when the sample read none or did not arrive within
     /// `AFTER_READING`, or by its deadline. Dropping the reply cancels the
@@ -645,10 +652,7 @@ impl Host {
             reply,
             until: until.into_std(),
         }) {
-            Ok(()) => Some(Pending {
-                reply: receiver,
-                until,
-            }),
+            Ok(()) => Some(Pending::new(receiver, until)),
             Err(TrySendError::Full(_)) => None,
             Err(TrySendError::Disconnected(_)) => {
                 *state = State::Absent;

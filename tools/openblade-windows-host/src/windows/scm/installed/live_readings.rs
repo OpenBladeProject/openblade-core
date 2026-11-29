@@ -37,9 +37,9 @@
 //!
 //! GPU temperature is managed live readings' NVML read behind its D0 gate,
 //! with its workload, idle reuse and dwell (`gpu_temperature`), on a worker
-//! of its own beside the job. CPU
-//! temperature is not read here: the CPU temperature worker is unchanged, so
-//! it stays null.
+//! of its own beside the job. CPU temperature is managed's installed
+//! helper behind the PawnIO admission (`cpu_temperature`), on a task of its
+//! own beside the job.
 use super::RETENTION_WINDOW;
 use crate::discovery::performance::{FanPairSends, FanRpmRead, ReadAdmission};
 use std::{
