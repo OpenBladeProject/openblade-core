@@ -2145,9 +2145,13 @@ impl ReadSource {
     /// pending record requires reconciliation. It is the one predicate each
     /// native writer consults (`one_shot_mutation`). The record is read
     /// once, again after each one-shot job (`drain_mutation`), and again at
-    /// the next check while it cannot be read, which pauses. A one-shot job
-    /// whose worker has not stopped may still save its claim, so it pauses
-    /// too. Without the feature no native writer keeps the record, and
+    /// the next check while it cannot be read, which pauses, until a
+    /// reconciliation publishes its verdict (`update_one_shot`), as managed
+    /// refreshes its load at each reconciliation. The reread is a local file
+    /// read with no device I/O, and the origin tick's reconciliation reads
+    /// the record only at its pace (`Runtime::reconcile_paused`). A one-shot
+    /// job whose worker has not stopped may still save its claim, so it
+    /// pauses too. Without the feature no native writer keeps the record, and
     /// nothing pauses.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     pub(super) fn laptop_control_pause(&self) -> Option<String> {

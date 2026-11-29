@@ -1079,7 +1079,7 @@ async fn a_job_whose_worker_is_not_confirmed_stopped_replies_pending() {
 enum Ends {
     /// The client closes the connection; the request runs on.
     Disconnect,
-    /// The request itself is dropped, as at a Stop or past its deadline.
+    /// The request itself is dropped, as past its deadline.
     Drop,
 }
 
@@ -1190,7 +1190,7 @@ fn hold_after_the_job(
 }
 
 /// A microphone-indicator request dropped after its job was acknowledged,
-/// as a Stop can drop it while the worker retires: once it retires, the
+/// as its deadline can drop it while the worker retires: once it retires, the
 /// next observation saves the completion the request's reply would have,
 /// since the write-only indicator has no getter to read back. Nothing is
 /// replayed, and writes go.
@@ -1245,7 +1245,7 @@ async fn a_dropped_request_that_read_its_value_back_completes_from_that_reading(
 }
 
 /// A readable control's request dropped while its setter was in flight,
-/// as at a Stop or past its deadline, cancels its job, so the setter may
+/// as past its deadline, cancels its job, so the setter may
 /// have been applied: the next observation reads it back with one getter,
 /// the entry resolves, the member is published, and writes go.
 #[tokio::test]
@@ -1274,8 +1274,8 @@ async fn a_request_dropped_after_its_setter_is_read_back() {
     rig.stop().await;
 }
 
-/// A request dropped while its job's worker is inside its claim, as at a
-/// Stop or past its deadline: no reply restores the record. A writer that
+/// A request dropped while its job's worker is inside its claim, as past
+/// its deadline: no reply restores the record. A writer that
 /// drains the retired worker first reads the saved claim afresh and pauses
 /// (the drain forgets the cached pause). The next observation then reads
 /// the dropped job: its claim never reached the setter, so the prior record
@@ -1346,18 +1346,26 @@ async fn a_recovery_observation_ends_with_the_recovery_message() {
 }
 
 /// Wires the console user and the lifecycle's write epoch in, as
-/// `Runtime::native` does.
-fn consoled(rig: &Rig) {
+/// `Runtime::native` does: whether a user is at the console, and how often
+/// the console was read.
+fn consoled(rig: &Rig) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
+    let present = Arc::new(AtomicBool::new(true));
+    let reads = Arc::new(AtomicUsize::new(0));
     let custody = rig.custody.clone();
+    let (at_console, counted) = (present.clone(), reads.clone());
     rig.runtime.read_console(move || {
-        Some((
-            custody.current_sid.lock().unwrap().clone(),
-            custody.current_session.load(Ordering::Acquire) as u32,
-        ))
+        counted.fetch_add(1, Ordering::AcqRel);
+        at_console.load(Ordering::Acquire).then(|| {
+            (
+                custody.current_sid.lock().unwrap().clone(),
+                custody.current_session.load(Ordering::Acquire) as u32,
+            )
+        })
     });
     let custody = rig.custody.clone();
     rig.runtime
         .read_admission_epoch(move || custody.lifecycle.active());
+    (present, reads)
 }
 
 /// The origin tick's pace between two reconciliations of a paused record.
@@ -1461,5 +1469,195 @@ async fn an_observation_reads_a_pending_record_back() {
     assert_eq!(sent(&rig).len(), reads + 1, "one read, then nothing pends");
     let thermal = rig.set(1, value(1, 1)).await;
     assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// How long a reconciling tick may take past its observation budget
+/// (`FRAME_TIMEOUT`) on a loaded host.
+const TICK_BOUND: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// A dropped request's worker that has not retired holds the origin tick's
+/// reconciliation, and the operation gate with it, only for an observation's
+/// budget, as every other tick step bounds its waits: the tick then
+/// returns, and once the worker retires the next paced tick settles the
+/// dropped job without an epoch move or an observation.
+#[tokio::test]
+async fn the_tick_is_bounded_while_a_dropped_request_has_not_retired() {
+    let rig = observed_thermal().await;
+    consoled(&rig);
+    let (reached, release) = hold_after_the_job(&rig);
+    serve_until(
+        &rig,
+        &request(1, 3, Some(true), None),
+        async move { reached.await.unwrap() },
+        || {},
+        Ends::Drop,
+    )
+    .await;
+    let begun = std::time::Instant::now();
+    tokio::time::timeout(std::time::Duration::from_secs(10), tick(&rig))
+        .await
+        .expect("the tick returned");
+    assert!(begun.elapsed() < TICK_BOUND, "{:?}", begun.elapsed());
+    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, true)]);
+    release.send(()).unwrap();
+    rig.runtime.age_one_shot_tick(pace());
+    tick(&rig).await;
+    assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
+    assert_eq!(sent(&rig), [(0x18, 0x04, true)], "nothing replayed");
+    let thermal = rig.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// The tick's own getter, held by a driver that ignores cancellation, holds
+/// the tick only for its budget, leaving the getter's job in flight; once
+/// it returns, the next paced tick retires it with no dropped
+/// request to read (`settle_orphan`), reads the record back, and writes go
+/// with no observation.
+#[tokio::test]
+async fn the_tick_is_bounded_while_its_own_getter_has_not_returned() {
+    let rig = observed_thermal().await;
+    pend(&rig).await;
+    consoled(&rig);
+    let (_holding, release) = hold_next_frame(&rig);
+    let begun = std::time::Instant::now();
+    tokio::time::timeout(std::time::Duration::from_secs(10), tick(&rig))
+        .await
+        .expect("the tick returned");
+    assert!(begun.elapsed() < TICK_BOUND, "{:?}", begun.elapsed());
+    release.store(true, Ordering::Release);
+    rig.runtime.age_one_shot_tick(pace());
+    tick(&rig).await;
+    assert!(entries(&rig).iter().all(|e| !e.3), "{:?}", entries(&rig));
+    assert_eq!(setters(&rig), 1, "nothing replayed");
+    let thermal = rig.set(3, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
+}
+
+/// In confirmed low power the tick takes nothing, reads neither the console
+/// nor the firmware and spends no pace, so the first tick after a resume
+/// reconciles at once.
+#[tokio::test]
+async fn the_tick_takes_nothing_in_low_power_and_reconciles_at_resume() {
+    let rig = observed_thermal().await;
+    pend(&rig).await;
+    let (_, reads) = consoled(&rig);
+    let power = windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
+    let frames = sent(&rig).len();
+    let captures = rig.factory_calls.load(Ordering::Acquire);
+    rig.custody.lifecycle.ingress(power, 4);
+    assert_eq!(rig.custody.lifecycle.active(), None);
+    tick(&rig).await;
+    tick(&rig).await;
+    assert_eq!(sent(&rig).len(), frames, "no frame in low power");
+    assert_eq!(rig.factory_calls.load(Ordering::Acquire), captures);
+    assert_eq!(reads.load(Ordering::Acquire), 0, "no console read");
+    rig.custody.lifecycle.ingress(power, 18);
+    tick(&rig).await;
+    assert_eq!(sent(&rig).len(), frames + 1, "one getter at resume");
+    assert!(entries(&rig).iter().all(|e| !e.3), "{:?}", entries(&rig));
+    rig.stop().await;
+}
+
+/// A pause the tick cleared itself leaves the next pause to the next tick,
+/// with no epoch move or pace to wait for.
+#[tokio::test]
+async fn a_pause_after_a_tick_cleared_one_is_read_at_the_next_tick() {
+    let rig = observed_thermal().await;
+    pend(&rig).await;
+    consoled(&rig);
+    tick(&rig).await;
+    assert!(entries(&rig).iter().all(|e| !e.3), "{:?}", entries(&rig));
+    fault(&rig, OneShotFault::Timeout);
+    assert_eq!(
+        apply(&rig, 2, 2, Some(true), None).await,
+        (3, INDETERMINATE.into())
+    );
+    let frames = sent(&rig).len();
+    tick(&rig).await;
+    assert_eq!(sent(&rig).len(), frames + 1, "the next tick reads it");
+    assert!(entries(&rig).iter().all(|e| !e.3), "{:?}", entries(&rig));
+    rig.stop().await;
+}
+
+/// A pause an observation cleared leaves the next pause to the next tick
+/// too (`publish_one_shot`), though the tick before it found no user at the
+/// console and spent its pace.
+#[tokio::test]
+async fn a_pause_after_an_observation_cleared_one_is_read_at_the_next_tick() {
+    let rig = observed_thermal().await;
+    let (present, reads) = consoled(&rig);
+    present.store(false, Ordering::Release);
+    pend(&rig).await;
+    tick(&rig).await;
+    assert_eq!(reads.load(Ordering::Acquire), 1);
+    status(&rig).await;
+    assert!(entries(&rig).iter().all(|e| !e.3), "{:?}", entries(&rig));
+    present.store(true, Ordering::Release);
+    fault(&rig, OneShotFault::Timeout);
+    assert_eq!(
+        apply(&rig, 2, 2, Some(true), None).await,
+        (3, INDETERMINATE.into())
+    );
+    let frames = sent(&rig).len();
+    tick(&rig).await;
+    assert_eq!(sent(&rig).len(), frames + 1, "the next tick reads it");
+    assert!(entries(&rig).iter().all(|e| !e.3), "{:?}", entries(&rig));
+    rig.stop().await;
+}
+
+/// A one-shot job whose worker is not confirmed stopped is retried at the
+/// pace without an epoch move, and nothing is read meanwhile.
+#[tokio::test]
+async fn an_in_flight_job_is_retried_at_the_pace_without_an_epoch_move() {
+    let rig = observed_thermal().await;
+    let (_, reads) = consoled(&rig);
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        state.mutation_open_fails = 1;
+        state.mutation_worker_error = Some(Arc::new(|| io::Error::other("injected")));
+    }
+    assert_eq!(
+        apply(&rig, 1, 2, Some(true), None).await,
+        (3, PENDING.into())
+    );
+    let epoch = rig.custody.lifecycle.active();
+    tick(&rig).await;
+    assert_eq!(reads.load(Ordering::Acquire), 1);
+    for _ in 0..5 {
+        tick(&rig).await;
+    }
+    assert_eq!(reads.load(Ordering::Acquire), 1, "within the pace");
+    rig.runtime.age_one_shot_tick(pace());
+    tick(&rig).await;
+    assert_eq!(rig.custody.lifecycle.active(), epoch);
+    assert_eq!(reads.load(Ordering::Acquire), 2, "retried past the pace");
+    assert!(sent(&rig).is_empty());
+}
+
+/// A readable control's request dropped after its setter was acknowledged
+/// but its readback failed has no evidence of what applied: the next
+/// observation reads it back with one getter, rather than saving the
+/// completion an acknowledged write-only indicator would.
+#[tokio::test]
+async fn a_dropped_acknowledged_readable_request_is_read_back() {
+    let rig = observed_thermal().await;
+    rig.port.state.lock().unwrap().one_shot_query_timeout = true;
+    let (reached, release) = hold_after_the_job(&rig);
+    serve_until(
+        &rig,
+        &request(1, 2, Some(true), None),
+        async move { reached.await.unwrap() },
+        move || release.send(()).unwrap(),
+        Ends::Drop,
+    )
+    .await;
+    assert_eq!(entries(&rig), [(2, json!(true), Value::Null, true)]);
+    let frames = sent(&rig).len();
+    status(&rig).await;
+    assert_eq!(sent(&rig).len(), frames + 1, "one getter reads it back");
+    assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
     rig.stop().await;
 }

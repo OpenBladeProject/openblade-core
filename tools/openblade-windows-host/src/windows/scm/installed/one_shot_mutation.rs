@@ -32,13 +32,16 @@
 //! worker is not confirmed stopped at its deadline may still save its claim
 //! and send its setter: the reply is Failed with the pending message, and
 //! every write pauses until the record is read again. A request dropped
-//! while its job runs, past its deadline or at a Stop, leaves its job
-//! (`State::orphan`) to be read once its worker retires, saving what its
-//! reply would have: a claim that never reached the setter restores the
-//! prior record, and an acknowledged indicator or a value the job read back
-//! saves the completion. A drop cancels the job, so a setter still in
-//! flight stays unconfirmed: a readable control is then read back, and the
-//! indicator stays pending, as managed's unconfirmed indicator does.
+//! past its deadline while its job runs leaves its job (`State::orphan`) to
+//! be read once its worker retires, saving what its reply would have: a
+//! claim that never reached the setter restores the prior record, and an
+//! acknowledged indicator or a value the job read back saves the
+//! completion. A drop cancels the job, so a setter still in flight stays
+//! unconfirmed: a readable control is then read back, and the indicator
+//! stays pending, as managed's unconfirmed indicator does. A Stop aborts a
+//! running request with the Service and nothing reads its job, so its entry
+//! stays pending for the next start: the first origin tick reads a readable
+//! control back, and an acknowledged indicator restarts unconfirmed.
 //!
 //! While the record requires reconciliation, every native counterpart of a
 //! managed `RequiresReconciliation` or `WritesBlocked` site refuses or
@@ -106,7 +109,9 @@
 //! - The recovery message omits managed's note that a new power profile is
 //!   waiting to apply (ServiceControlRuntime.cs 17943-17946); with profile
 //!   triggers, the lifecycle tick applies a power change the pause parked
-//!   once it clears (`Pending::paused`).
+//!   once it clears (`Pending::paused`). A pause that cannot clear, as an
+//!   unconfirmed microphone indicator's, leaves that power change parked,
+//!   and no message says so.
 //! - Native observation reads none of the three getters outside its
 //!   reconciliation of a pending record, so their status members are what
 //!   one-shot requests and reconciliations read.
@@ -871,12 +876,16 @@ impl Runtime {
     /// attempt reconciles for when no report names it. It runs at the first
     /// tick, and then once the lifecycle's write epoch has moved, as a
     /// resume, a power change, a logon or an unlock moves it, at most every
-    /// `TICK_PACE`; a job whose worker was not confirmed stopped is retried
-    /// at that pace without a move. A tick that finds the operation gate
-    /// held takes nothing: the request holding it reconciles first. Its
-    /// capture refuses in low power and checks the console session afresh,
-    /// so the tick reads no firmware there. Only fatal admission evidence is
-    /// an error.
+    /// `TICK_PACE`; a job whose worker was not confirmed stopped, or a
+    /// reconciliation that ran out of its budget, is retried at that pace
+    /// without a move. A reconciliation that clears the pause leaves the next
+    /// pause to the next tick. In low power the tick takes nothing and spends
+    /// no pace, so the first tick after a resume reconciles. The pace is
+    /// checked before the record, so a record that cannot be read is read
+    /// again only at the pace. A tick that finds the operation gate held
+    /// takes nothing: the request holding it reconciles first. Its capture
+    /// checks the console session afresh. Only fatal admission evidence is an
+    /// error.
     pub(in super::super) async fn reconcile_paused(
         &self,
         mailbox: &MailboxSource,
@@ -884,11 +893,13 @@ impl Runtime {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(None);
         };
-        if !self.recovery_owed(reader) {
-            self.one_shot.ticked.set(None);
-            return Ok(None);
-        }
-        let epoch = self.admission_epoch.get().and_then(|read| read());
+        let epoch = match self.admission_epoch.get() {
+            Some(read) => match read() {
+                None => return Ok(None),
+                epoch => epoch,
+            },
+            None => None,
+        };
         let now = Instant::now();
         if self.one_shot.ticked.get().is_some_and(|ticked| {
             now.saturating_duration_since(ticked.at) < TICK_PACE
@@ -896,23 +907,44 @@ impl Runtime {
         }) {
             return Ok(None);
         }
+        if !self.recovery_owed(reader) {
+            self.one_shot.ticked.set(None);
+            return Ok(None);
+        }
         let Ok(_serial) = self.gate.try_lock() else {
             return Ok(None);
         };
         let recovery = match self.console.get().and_then(|read| read()) {
+            // As every other tick step bounds its waits, the whole
+            // reconciliation, its operation-gate and worker-drain waits
+            // included (`settle_orphan`), is bounded by an observation's
+            // budget, which its getters share: a worker that has not retired
+            // holds neither the tick nor the gate past it. A reconciliation
+            // dropped there leaves its job in flight, which pauses, and the
+            // next paced tick retires it first.
             Some((sid, session)) => {
-                // An observation's budget, which its reconciliation shares.
                 let deadline = now + crate::service_frame::FRAME_TIMEOUT;
-                self.reconcile_paused_locked(reader, &sid, session, deadline)
-                    .await?
+                let reconciling = self.reconcile_paused_locked(reader, &sid, session, deadline);
+                match tokio::time::timeout_at(deadline, reconciling).await {
+                    Ok(recovery) => recovery?,
+                    Err(_) => Some(Recovery {
+                        read: false,
+                        in_flight: true,
+                        settled: false,
+                    }),
+                }
             }
             None => None,
         };
-        self.one_shot.ticked.set(Some(Ticked {
-            epoch,
-            at: Instant::now(),
-            retry: recovery.as_ref().is_some_and(|r| r.in_flight),
-        }));
+        let ticked = match &recovery {
+            Some(recovery) if recovery.settled => None,
+            recovery => Some(Ticked {
+                epoch,
+                at: Instant::now(),
+                retry: recovery.as_ref().is_some_and(|r| r.in_flight),
+            }),
+        };
+        self.one_shot.ticked.set(ticked);
         Ok(recovery)
     }
 
@@ -1013,22 +1045,20 @@ impl Runtime {
         }
     }
 
-    /// Reads the job of a request dropped while it ran (`State::orphan`),
-    /// as at a Stop or past its deadline, once its worker retires, and saves
-    /// what the request's own reply would have (`execute`): a claim that
-    /// never reached the setter is a known non-submission, which restores
-    /// the prior record; an acknowledged write-only indicator, or a readback
-    /// the job read itself, saves the completion. A job that may have sent
-    /// its setter without either leaves the record to the reconciliation. A
+    /// Retires a one-shot job left in flight, a dropped request's or a
+    /// dropped reconciliation's getter, and then reads the job of a request
+    /// dropped past its deadline while it ran (`State::orphan`), saving what
+    /// the request's own reply would have (`execute`): a claim that never
+    /// reached the setter is a known non-submission, which restores the
+    /// prior record; an acknowledged write-only indicator, or a readback the
+    /// job read itself, saves the completion. A job that may have sent its
+    /// setter without either leaves the record to the reconciliation. A
     /// worker that cannot be confirmed stopped keeps the job for a later
     /// reading.
     async fn settle_orphan(
         &self,
         reader: &super::super::mailbox_read::ReadSource,
     ) -> io::Result<()> {
-        if self.one_shot.orphan.borrow().is_none() {
-            return Ok(());
-        }
         match reader.settle_one_shot().await {
             Ok(()) => {}
             Err(error) if is_fatal_admission(&error) => return Err(error),
