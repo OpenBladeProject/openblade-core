@@ -1017,6 +1017,21 @@ impl Runtime {
         };
         #[cfg(feature = "service-diagnostics-export-v1")]
         let diagnostic_history = Arc::new(crate::diagnostic_export::History::service());
+        // A refused nvml.dll is recorded with its stage and reason
+        // (`nvml_library::record_refusals`).
+        #[cfg(all(
+            feature = "service-diagnostics-export-v1",
+            any(
+                feature = "service-live-readings-v1",
+                feature = "service-gpu-clock-tuning-v1"
+            )
+        ))]
+        {
+            let history = Arc::clone(&diagnostic_history);
+            super::nvml_library::record_refusals(Box::new(move |category, message| {
+                history.record_log("Warning", category, message);
+            }));
+        }
         // A press is admitted by the device capture alone: it selects no
         // profile root, so it needs no store (`brightness::Guard`).
         #[cfg(feature = "service-brightness-hid-usage-v1")]

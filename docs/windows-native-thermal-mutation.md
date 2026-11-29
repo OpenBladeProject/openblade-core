@@ -1557,9 +1557,14 @@ The feature composes the RZ09-0581 NVML writer (`thermal_gpu.rs` over
 `setPerformanceOverride` and the performance shortcut. A profile save
 (`updateProfiles`) is a reconciliation, so it keeps the GPU refusal with the
 other reconciliation paths below. Its image carries the `service-gpu-clock-tuning-v1`
-marker, and both package readers refuse the feature and the marker by name: a
-WinVerifyTrust and catalog check of the loaded `nvml.dll` path is still
-required before packaging. NVML loads from System32 only. There is no durable
+marker, and both package readers refuse the feature and the marker by name
+until a packaging stage admits it. NVML is the display driver package's
+`nvml.dll`, never the System32 loader stub, loaded only after the gate
+checks its service and adapter driver-store binding, its NVIDIA signer, the
+held file's catalog membership and any module already mapped from its path
+(see
+[the development Service](windows-rust-development-service.md)); a refused
+library leaves every GPU call unavailable. There is no durable
 journal for GPU offsets (parity with managed). Stop, shutdown and low power
 restore nothing, as in managed.
 

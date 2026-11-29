@@ -46,8 +46,9 @@
 use openblade_domain::profile_set::model::GpuClockOffsets;
 use std::{ops::RangeInclusive, time::Duration};
 
-#[cfg(windows)]
-// Only `service-gpu-clock-tuning-v1` composes the writer (`production`).
+// Only `service-gpu-clock-tuning-v1` composes the writer (`production`), so
+// only it compiles the NVML loader and its driver-trust gate.
+#[cfg(all(windows, feature = "service-gpu-clock-tuning-v1"))]
 #[allow(dead_code)]
 #[path = "gpu_clock_offsets_windows.rs"]
 mod windows;
@@ -926,9 +927,10 @@ impl<N: Nvml + 'static> Worker<N> {
     }
 }
 
-/// The production worker: System32 NVML and the WDDM activity counters on
-/// exact RZ09-0581's envelope, both built on the worker thread.
-#[cfg(all(windows, not(test)))]
+/// The production worker: the display driver package's NVML (`nvml_library`)
+/// and the WDDM activity counters on exact RZ09-0581's envelope, both built
+/// on the worker thread.
+#[cfg(all(windows, not(test), feature = "service-gpu-clock-tuning-v1"))]
 pub(super) fn production() -> std::io::Result<Worker<Box<dyn Nvml>>> {
     Worker::spawn(|| {
         Management::new(

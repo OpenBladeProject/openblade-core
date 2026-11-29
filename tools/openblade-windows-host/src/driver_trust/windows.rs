@@ -56,8 +56,8 @@ use windows_sys::{
 use super::package::{MAXIMUM_PACKAGE_FILE, Machine as PackageMachine, Opened, Registry};
 use super::paths::{self, eq_ci, full_path};
 use super::{
-    Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, matches_publisher, reject,
-    validate_publishers, verify_member_algorithms,
+    Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher,
+    reject, validate_publishers, verify_member_algorithms,
 };
 
 const MAXIMUM_MEMBERS: usize = 128;
@@ -343,18 +343,92 @@ pub(crate) fn verify_catalog_members(
     content_identity(&files)
 }
 
-/// Managed `VerifyAuthenticodeFile`: one file's embedded Authenticode trust
-/// under one of `publishers`. Returns the observed content identity.
-#[allow(dead_code)] // The NVML loader's module check is its consumer.
-pub(crate) fn verify_authenticode_file(path: &str, publishers: &[&str]) -> io::Result<String> {
-    let path = normalize(path)?;
+/// A file whose embedded Authenticode trust Windows verified, still open for
+/// reading and sharing only reads, so nothing can write, rename or delete it
+/// until this is dropped. A loader that maps its path meanwhile maps the
+/// verified bytes, as managed's THX adapter keeps its verified file open
+/// across `LoadLibraryExW`.
+#[cfg_attr(
+    not(any(
+        feature = "service-live-readings-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    )),
+    allow(dead_code)
+)]
+pub(crate) struct HeldFile {
+    hold: LockedFile,
+}
+
+/// Managed `VerifyAuthenticodeFile`, held: one file's embedded Authenticode
+/// trust, and the subject of the signer in the successful provider state,
+/// for the caller's publisher decision. The file stays held (`HeldFile`)
+/// instead of being closed once verified. A refusal carries its reason:
+/// `FileMissing`, `FileUntrusted` or `FileInspectionFailed`.
+#[cfg_attr(
+    not(any(
+        feature = "service-live-readings-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn hold_signed_file(path: &str) -> Result<(HeldFile, String), Reject> {
+    let inspection = |error: io::Error| reject("FileInspectionFailed", error_message(&error));
+    let path = normalize(path).map_err(inspection)?;
+    let file = open_locked(&path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            reject("FileMissing", error_message(&error))
+        } else {
+            inspection(error)
+        }
+    })?;
+    let subject = verify_signed_file(&file, "driver API file")
+        .map_err(|error| reject("FileUntrusted", error_message(&error)))?;
+    Ok((HeldFile { hold: file }, subject))
+}
+
+/// `verify_catalog_members` of one held file: the catalog's Authenticode
+/// trust under one of `publishers`, then the membership of the hash Windows
+/// computes from the held handle itself, so the bytes checked are the bytes
+/// the caller holds. It computes no content identity.
+#[cfg_attr(
+    not(any(
+        feature = "service-live-readings-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn verify_held_catalog_member(
+    catalog: &str,
+    member: &HeldFile,
+    publishers: &[&str],
+) -> io::Result<()> {
     let publishers = validate_publishers(publishers)?;
-    let file = open_locked(&path)?;
-    verify_file_trust(&file, &publishers, "driver API file")?;
-    content_identity(std::slice::from_ref(&file))
+    let catalog = normalize(catalog)?;
+    if eq_ci(&catalog, &member.hold.path) {
+        return Err(other(
+            "A catalog or member path was supplied more than once.",
+        ));
+    }
+    let catalog = open_locked(&catalog)?;
+    verify_file_trust(&catalog, &publishers, "driver catalog")?;
+    verify_member_algorithms(|algorithm| {
+        verify_catalog_member(&catalog.path, &member.hold, algorithm)
+    })
 }
 
 fn verify_file_trust(file: &LockedFile, publishers: &[&str], description: &str) -> io::Result<()> {
+    if matches_publisher(&verify_signed_file(file, description)?, publishers) {
+        Ok(())
+    } else {
+        Err(other(format!(
+            "The verified {description} publisher is not allowed."
+        )))
+    }
+}
+
+/// One file's embedded Authenticode trust: the subject of the signer in the
+/// successful provider state, read before the state is closed.
+fn verify_signed_file(file: &LockedFile, description: &str) -> io::Result<String> {
     let path = wide(&file.path);
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -362,20 +436,20 @@ fn verify_file_trust(file: &LockedFile, publishers: &[&str], description: &str) 
         hFile: file.file.as_raw_handle(),
         pgKnownSubject: null_mut(),
     };
-    let status = verify_object(
+    let (status, subject) = verify_object(
         WTD_CHOICE_FILE,
         WINTRUST_DATA_0 { pFile: &mut info },
         WINTRUST_ACTION_GENERIC_VERIFY_V2,
-        Some(publishers),
+        true,
         description,
     )?;
-    if status != 0 {
-        return Err(other(format!(
+    match subject {
+        Some(subject) if status == 0 => Ok(subject),
+        _ => Err(other(format!(
             "Windows rejected {description} trust (0x{:08X}).",
             status as u32
-        )));
+        ))),
     }
-    Ok(())
 }
 
 struct CatalogAdmin(isize);
@@ -444,21 +518,23 @@ fn verify_catalog_member(catalog: &str, member: &LockedFile, algorithm: &str) ->
             pCatalog: &mut info,
         },
         DRIVER_ACTION_VERIFY,
-        None,
+        false,
         "driver catalog member",
     )
+    .map(|(status, _)| status)
 }
 
-/// Managed `VerifyObjectStatus`: WinVerifyTrust with no UI, whole-chain
-/// revocation from the cache only, and the verified signer's subject checked
-/// against `publishers` before the state is closed.
+/// Managed `VerifyObjectStatus`: WinVerifyTrust with no UI and whole-chain
+/// revocation from the cache only. With `signer`, a successful status
+/// carries the verified signer's subject, read before the state is closed,
+/// for its caller's publisher check.
 fn verify_object(
     choice: u32,
     object: WINTRUST_DATA_0,
     action: GUID,
-    publishers: Option<&[&str]>,
+    signer: bool,
     description: &str,
-) -> io::Result<i32> {
+) -> io::Result<(i32, Option<String>)> {
     let mut action = action;
     let mut data = WINTRUST_DATA {
         cbStruct: size_of::<WINTRUST_DATA>() as u32,
@@ -475,20 +551,10 @@ fn verify_object(
     let window = INVALID_HANDLE_VALUE as HWND;
     // SAFETY: The data and the object it points to outlive the call.
     let status = unsafe { WinVerifyTrust(window, &mut action, (&raw mut data).cast::<c_void>()) };
-    let checked = if status == 0
-        && let Some(publishers) = publishers
-    {
-        verified_publisher(&data, description).and_then(|subject| {
-            if matches_publisher(&subject, publishers) {
-                Ok(status)
-            } else {
-                Err(other(format!(
-                    "The verified {description} publisher is not allowed."
-                )))
-            }
-        })
+    let checked = if status == 0 && signer {
+        verified_publisher(&data, description).map(|subject| (status, Some(subject)))
     } else {
-        Ok(status)
+        Ok((status, None))
     };
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     // SAFETY: Closes the state the verify call above opened.

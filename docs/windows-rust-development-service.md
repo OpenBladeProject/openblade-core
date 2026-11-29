@@ -979,12 +979,80 @@ marker by name. A build without the feature still refuses the request with
   library, a failed call and a value outside 10..=125 C are null, as in
   managed. A value above the codec's 115 C bound is null where managed would
   refuse the reply. No failure status is kept: a failed NVML, PDH or
-  SetupAPI call publishes null, and no diagnostics producer records why.
-  `nvml.dll` is loaded with `LOAD_LIBRARY_SEARCH_SYSTEM32`, so neither the
-  search path nor the current directory is searched for it or its
-  dependencies, and it stays loaded for the process. Like managed's
-  `[DllImport]`, the load checks no signature. A signer check is queued with
-  the package import-allowlist review of `pdh.dll` and `dxgi.dll` below.
+  SetupAPI call publishes null, and no diagnostics producer records why,
+  except for a refused `nvml.dll` (below).
+  `%windir%\System32\nvml.dll` is not NVML. It is the display driver
+  package's `nvml_loader.dll`, a stub whose `nvmlInit_v2` loads
+  `<package>\nvml.dll` by path and forwards every export to it: from
+  `NVML_LOADER_ALT_PATH` verbatim when that variable is set, else from the
+  package the NVIDIA adapter's D3DKMT `DRIVERSTOREPATH` names, else from the
+  `nvlddmkm` ImagePath's package. Managed's `[DllImport("nvml.dll")]` loads
+  the stub and lets it choose. The Service's one NVML loader
+  (`nvml_library.rs`) never opens or loads the stub. It admits the package's
+  implementation itself (the module `nvidia-smi` loads) through
+  `driver_trust`, and resolves the exports from it:
+  - The `nvlddmkm` kernel service must run `nvlddmkm.sys` directly in one
+    DriverStore package directory, and that directory must hold
+    `nvml.dll` and exactly one catalog.
+  - Every display adapter with NVIDIA's vendor ID must report that package
+    as its D3DKMT driver store (a read-only `D3DKMTQueryAdapterInfo`). Any
+    other package is refused as `PackageMismatch`; with no NVIDIA adapter
+    the ImagePath's package stands, as in the stub.
+  - The library's embedded Authenticode signature must be trusted under
+    current Windows policy, and its signer, read from the successful
+    provider state, must be NVIDIA's identity (`CN`, `O`, `L`, `S` and `C`
+    exact; an `OU`, which is not validated identity and can change at a
+    certificate renewal, is ignored).
+  - The hash Windows computes from the held file's own handle must be a
+    member of that package catalog, which must be trusted under the
+    Microsoft Windows Hardware Compatibility Publisher. This is the binding
+    that applies to NVIDIA: `package::capture` binds a Razer endpoint whose
+    service image is in `System32\drivers`, while a DCH display service runs
+    from the DriverStore and NVIDIA's INF exceeds the INF contract's bound.
+  - The verified file stays open, sharing only reads, until the loader has
+    mapped it, so it cannot be written, renamed or deleted between the check
+    and the load, as managed's THX adapter holds its verified file. While it
+    is held, a module already mapped from the same path
+    (`GetModuleHandleExW`) is refused unless this gate admitted it, because
+    the loader would return that module without mapping the held file. The
+    file is then mapped by its full path with `LOAD_LIBRARY_SEARCH_SYSTEM32`,
+    so neither the search path nor the current directory is searched for its
+    static imports (all System32). Modules NVML loads itself at run time (such
+    as `nvapi64`, `nvcuda` or `nvldumd`) are NVIDIA's choice and are not
+    verified by the gate; the process-wide
+    `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` (`loaded_origin.rs`)
+    keeps such a load by bare name in System32, while a load by full path goes
+    where NVML names. The loaded module's own path
+    (`GetModuleFileNameW`) must be the verified file's, or it is freed
+    again; that check only detects, since the module's `DllMain` has run.
+
+  The native gate differs from managed's import on purpose: it ignores
+  `NVML_LOADER_ALT_PATH`, it refuses an adapter driver store that is not
+  the service's package where the stub would follow the adapter, and it
+  neither needs nor opens the System32 copy.
+
+  Nothing is allowlisted by hash, build, version or thumbprint. A refusal at
+  any step loads nothing and falls back to nothing: the reader publishes null
+  and the clock-offset backend sees NVML status 12, as for a missing library.
+  The refusal's stage, reason and message are recorded once, until they
+  change or a load is admitted, under `OpenBlade.DiagnosticTrace` in the
+  diagnostic history whenever the export is composed: the thermal runtime's
+  history, or, in a live-readings build without it, a history `readiness`
+  composes at startup, which the gate records into and the export reads. A build without the export has
+  no history to record into. A refusal of an unchanged library and service
+  image is reused for 60 s rather than verified again at every sample, and so
+  is a library that lacks a function one caller needs, for that caller only.
+  An admitted library is verified once per load, never per read.
+  Verification, loading and resolution are serialized, and run inside the
+  sample's NVML step on the sampler's own thread, so a slow first check only
+  drops that sample past the 250 ms wait. `pdh.dll` and `dxgi.dll` are not
+  loaded through this site: they are Windows components the image imports,
+  resolved by the Windows loader at process start, so the same gate does not
+  apply, and they stay with the package import-allowlist review below. The
+  gate has not run against a real driver; `signtool verify /pa` and
+  `/c NV_DISP.CAT` accept this host's driver 621.24 package `nvml.dll`, and
+  a read-only D3DKMT query reports the adapter's driver store as that
+  package, but that is not a run of the gate.
 
   The sample runs on its own worker thread, started by the first request,
   never on the read job. It starts beside the job, and the observation waits
@@ -1048,14 +1116,20 @@ marker by name. A build without the feature still refuses the request with
   managed's hardware-operation gate does, so a resume or relinquish cannot
   land between them. The submission itself rechecks the envelope and the
   reset rule, and reusing a confirmed reset is refused once a resume has
-  withdrawn it. `nvml.dll` is loaded through the same System32-only loader as
-  the temperature reader (`nvml_library.rs`) and, like it, checks no
-  signature: a Windows trust and catalog-membership check in that loader is a
-  tracked gate before any GPU clock-offset writer is packaged. Because a
-  bare-name load returns an `nvml.dll` already loaded from anywhere, that
-  check must verify the loaded module's path. All seven functions are
-  resolved at load, where managed binds each on first use: a missing library
-  or function reports NVML status 12 where managed reports the .NET load
+  withdrawn it. NVML is loaded through the same loader as the temperature
+  reader (`nvml_library.rs`): the display driver package's `nvml.dll`, never
+  the System32 stub, behind the same service, adapter driver-store, signer,
+  held-catalog-membership and mapped-module gate (see **Temperatures**
+  above), which the feature therefore implies (`driver-api-trust`). A
+  refused library reports NVML status 12, so no query or write starts. Only
+  `service-gpu-clock-tuning-v1` compiles the Windows writer, and the loader
+  where the live readings do not;
+  thermal-mutation builds without it compile the backend's scripted parts
+  alone. The gate is not the last packaging blocker: both package readers
+  still refuse the feature and marker by name until a packaging stage admits
+  it, with the profile triggers it extends, and `setGpuClockTuning` is not
+  served. All seven functions are resolved at load, where managed binds each
+  on first use: a missing library or function reports NVML status 12 where managed reports the .NET load
   exception, and a driver without the setter refuses a write as Unavailable
   where managed fails the set as not applied. `gpu-clock-offset-vectors.json`
   pins the controller's calls, messages and driver state against managed

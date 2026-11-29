@@ -5,11 +5,12 @@
 //! The counters and the power property are read-only Windows queries that
 //! open no GPU device and call no NVIDIA API. NVML is NVIDIA's user-mode
 //! driver library, loaded through the Service's one NVML loader
-//! (`nvml_library`, System32 only, its dependencies included) and only once
-//! the gates have passed, where managed's first `[DllImport("nvml.dll")]`
-//! call loads it. Once loaded it stays loaded for the process, as managed's
-//! import does: a worker that Stop no longer waits for may still be inside a
-//! call, so the module is never unloaded under it.
+//! (`nvml_library`: the display driver package's implementation, its static
+//! imports from System32 only) and only once the gates have passed,
+//! where managed's first `[DllImport("nvml.dll")]` call loads it. Once
+//! loaded it stays loaded for the process, as managed's import does: a
+//! worker that Stop no longer waits for may still be inside a call, so the
+//! module is never unloaded under it.
 #![allow(unsafe_code)]
 
 use super::super::super::nvml_library::{self, LIBRARY_NOT_FOUND};
@@ -210,9 +211,9 @@ impl Nvml for WindowsNvml {
     }
 }
 
-/// nvml.dll from System32 with all four functions, or None.
+/// The display driver package's nvml.dll with all four functions, or None.
 fn load() -> Option<Library> {
-    nvml_library::load(resolve)
+    nvml_library::load("GPU temperature reader", resolve)
 }
 
 fn resolve(module: &nvml_library::Module) -> Option<Library> {

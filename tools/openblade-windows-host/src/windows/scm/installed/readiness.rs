@@ -43,16 +43,17 @@ mod mailbox_read;
 #[allow(dead_code)]
 #[path = "ownership.rs"]
 pub(super) mod ownership;
-
-// NVIDIA's NVML: one System32-only loader for the GPU temperature reader and
-// the clock-offset backend, and that backend, which only
-// `service-gpu-clock-tuning-v1` composes (`thermal_gpu`).
+// NVIDIA's NVML: one loader that admits the display driver package's
+// implementation (never the System32 stub) behind its driver-trust gate, for
+// the GPU temperature reader and the clock-offset backend, and that backend,
+// whose Windows writer only `service-gpu-clock-tuning-v1` composes
+// (`thermal_gpu`).
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "gpu_clock_offsets.rs"]
 mod gpu_clock_offsets;
 #[cfg(any(
     feature = "service-live-readings-v1",
-    feature = "service-thermal-mutation-v1"
+    feature = "service-gpu-clock-tuning-v1"
 ))]
 #[path = "nvml_library.rs"]
 mod nvml_library;
@@ -363,10 +364,22 @@ trait StatusSource {
         Rc::new(|| Ok(()))
     }
     // The history and host metadata an export reads. A composition with a
-    // history producer supplies its own history; any other has none.
+    // history producer supplies its own history. Without the thermal
+    // runtime, the live readings' NVML gate is the only producer
+    // (`gate_history`); any other composition has none.
     #[cfg(feature = "service-diagnostics-export-v1")]
     fn diagnostics(&self) -> crate::diagnostic_export::Sources {
-        crate::diagnostic_export::Sources::service()
+        #[allow(unused_mut)]
+        let mut sources = crate::diagnostic_export::Sources::service();
+        #[cfg(all(
+            not(test),
+            feature = "service-live-readings-v1",
+            not(feature = "service-thermal-mutation-v1")
+        ))]
+        {
+            sources.history = gate_history();
+        }
+        sources
     }
     fn drain(&mut self) -> Pending<'_, ()>;
     /// `drain` under `deadline`, the bound `Ports::retire` puts on it, so
@@ -381,6 +394,31 @@ struct Ports {
     source: Rc<Mutex<Box<dyn StatusSource>>>,
 }
 
+/// The Service's diagnostic history in a composition without the thermal
+/// runtime, which owns it otherwise: the NVML gate records its refusals
+/// into it (`nvml_library::record_refusals`) and the export reads it.
+/// Composed before the status source, so before the first sample.
+#[cfg(all(
+    not(test),
+    feature = "service-diagnostics-export-v1",
+    feature = "service-live-readings-v1",
+    not(feature = "service-thermal-mutation-v1")
+))]
+fn gate_history() -> std::sync::Arc<crate::diagnostic_export::History> {
+    use std::sync::{Arc, OnceLock};
+    static HISTORY: OnceLock<Arc<crate::diagnostic_export::History>> = OnceLock::new();
+    HISTORY
+        .get_or_init(|| {
+            let history = Arc::new(crate::diagnostic_export::History::service());
+            let sink = Arc::clone(&history);
+            nvml_library::record_refusals(Box::new(move |category, message| {
+                sink.record_log("Warning", category, message);
+            }));
+            history
+        })
+        .clone()
+}
+
 #[cfg(not(test))]
 pub(super) async fn prepare_installed_endpoint(
     launch: &super::LaunchIdentity,
@@ -389,6 +427,12 @@ pub(super) async fn prepare_installed_endpoint(
     failed: oneshot::Sender<()>,
 ) -> io::Result<(Readiness, impl Future<Output = io::Result<()>> + use<>)> {
     let origin = admission.verify_launch(launch)?;
+    #[cfg(all(
+        feature = "service-diagnostics-export-v1",
+        feature = "service-live-readings-v1",
+        not(feature = "service-thermal-mutation-v1")
+    ))]
+    let _ = gate_history();
     let source = status_source::native_status_source(origin)?;
     let endpoint = windows::NativeEndpoint::open_managed(
         &production_path(),

@@ -17,7 +17,8 @@ use super::paths::{
 };
 use super::{
     MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, inf,
-    matches_publisher, reject, validate_publishers, verify_member_algorithms,
+    matches_publisher, matches_publisher_identity, reject, validate_publishers,
+    verify_member_algorithms,
 };
 
 const WINDOWS: &str = r"C:\Windows";
@@ -321,6 +322,46 @@ fn publishers_are_bounded_unique_full_subjects_matched_exactly() {
         "CN=Microsoft Windows Hardware Compatibility Publisher",
         &[microsoft]
     ));
+    // Exact: an organizational unit is part of the subject for these callers.
+    assert!(!matches_publisher(
+        "CN=Microsoft Windows Hardware Compatibility Publisher, OU=x, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+        &[microsoft]
+    ));
+}
+
+#[test]
+fn a_publisher_identity_ignores_only_organizational_units() {
+    let expected = "CN=NVIDIA Corporation, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US";
+    for admitted in [
+        expected,
+        "CN=NVIDIA Corporation, OU=1004yx4, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+        "CN=NVIDIA Corporation,OU=a,OU=b,O=NVIDIA Corporation,L=Santa Clara,S=California,C=US",
+    ] {
+        assert!(matches_publisher_identity(admitted, expected), "{admitted}");
+    }
+    for refused in [
+        "",
+        "CN=NVIDIA Corporation",
+        "cn=NVIDIA Corporation, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+        "CN=NVIDIA Corporation, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US, E=a@b",
+        "O=NVIDIA Corporation, CN=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+        "CN=NVIDIA Corporation + OU=a, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+        "CN=NVIDIA Corporation, OU=a + C=CN, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+        "CN=\"NVIDIA Corporation, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+        "CN=NVIDIA Corporation, NVIDIA, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+        "CN=NVIDIA Corporation, =x, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+    ] {
+        assert!(!matches_publisher_identity(refused, expected), "{refused}");
+    }
+    // A quoted comma is part of its value, and an expectation with no
+    // attribute other than an OU matches nothing.
+    let quoted = "CN=\"NVIDIA, Inc.\", O=NVIDIA";
+    assert!(matches_publisher_identity(quoted, quoted));
+    assert!(!matches_publisher_identity(
+        "CN=\"NVIDIA, Inc.\", O=NVIDIA",
+        "CN=\"NVIDIA, O=NVIDIA"
+    ));
+    assert!(!matches_publisher_identity("OU=a", "OU=a"));
 }
 
 /// A machine with the trusted RzCommon package installed.
