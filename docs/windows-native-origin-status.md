@@ -124,13 +124,27 @@ other exception fails startup without a fence, and SCM restarts the Service. A
 release build installed on a PC with retained LocalDev native or transfer
 history therefore stays stopped until a LocalDev build resolves that history.
 
-A sharing or lock violation that reaches admission, such as a stopping Service
-that still owns its handoff exclusion, is not a fence. Startup retries it for
-about six seconds, logging each wait, then logs one critical entry with the
-held path and Win32 error and fails, so Setup's restart actions start the
-Service again. Optional mailbox storage and the legacy exclusion currently
-treat contention as absent storage instead, tracked in
-[#1021](https://github.com/OpenBladeProject/openblade-core/issues/1021).
+A sharing (Win32 error 32) or lock (33) violation is not a fence, at any depth
+of the failure, including inside a `NativeRecoveryException`. Startup retries
+it for about six seconds, logging each wait, then logs one critical entry with
+the held path and Win32 error and fails, so Setup's restart actions start the
+Service again. No admission path treats such a violation as absent storage, so
+startup retries each of these opens while another process holds it:
+
+- the native root's `writer.lock` and `owner\writer.lock`;
+- the handoff exclusion, `exclusion.lock`, for example while a stopping
+  Service still owns it;
+- the optional handoff storage: `%ProgramData%\OpenBlade`, its `writer.lock`,
+  the `ManagedHandoff` child and that child's records and locks;
+- the legacy `%ProgramData%\OpenBlade.ManagedHandoff` root, and its
+  `exclusion.lock`;
+- in a LocalDev build, the storage an enrolled run opens.
+
+Optional storage that is missing or untrusted (Win32 errors 2, 3 or 5, or an
+ownership, protection, creation or record refusal) stays optional: startup
+continues without it on the first attempt and creates nothing in it. Access
+denied (5) is never retried, because it cannot be told apart from a DACL or
+ownership refusal.
 
 During a managed upgrade the LocalDev Service authenticates the broker's original signed package,
 verifies its actual resolved Service dependency closure and loaded module IDs,

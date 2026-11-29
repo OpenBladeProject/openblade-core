@@ -200,6 +200,177 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Equal(1, attempts);
     }
 
+    // Optional storage that another process holds is contention, not absent
+    // storage: admission retries it and admits once it is released.
+    [Theory]
+    [InlineData("managed")]
+    [InlineData("legacy")]
+    public void HeldOptionalStorageIsRetriedAndAFreshAttemptAdmitsOnceReleased(string name)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var store = HeldOptionalStore.Create(name, files);
+        IDisposable held = store.Hold();
+        var waits = new List<TimeSpan>();
+        int attempts = 0;
+        using (var startup = ReleaseAdmit(() => { attempts++; return OptionalAdmission(epochs, store.Storage); },
+            wait => { waits.Add(wait); if (waits.Count == 2) { held.Dispose(); } }))
+        {
+            Assert.Equal(3, attempts);
+            Assert.Equal(NativeCustodyAdmission.ContentionWaits.Take(2), waits);
+            // The admitted startup owns the optional store's exclusion.
+            Assert.Equal(Failure.Contention, ReleaseClassify(Assert.ThrowsAny<IOException>(() => store.AcquireExclusion())));
+        }
+        store.AcquireExclusion().Dispose();
+    }
+
+    [Theory]
+    [InlineData("managed")]
+    [InlineData("legacy")]
+    public void OptionalStorageHeldThroughTheBoundFailsWithoutAFence(string name)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var store = HeldOptionalStore.Create(name, files);
+        var before = Snapshot(store.Root, unlockedOnly: true);
+        var waits = new List<TimeSpan>();
+        int attempts = 0;
+        NativeCustodyContentionException error;
+        using (store.Hold())
+        {
+            error = Assert.Throws<NativeCustodyContentionException>(
+                () => ReleaseAdmit(() => { attempts++; return OptionalAdmission(epochs, store.Storage); }, waits.Add));
+        }
+        Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
+        Assert.Equal(waits.Count + 1, attempts);
+        Assert.Contains(store.HeldPath, error.Message, StringComparison.Ordinal);
+        Assert.EndsWith("(Win32 error 32)", error.Message, StringComparison.Ordinal);
+        // Nothing was created or adopted in the held store.
+        Preserved(store.Root, before, unlockedOnly: true);
+    }
+
+    // A missing or untrusted optional store is still unavailable storage:
+    // admission proceeds on its first attempt without it and creates nothing.
+    [Theory]
+    [InlineData("managed", "missing")]
+    [InlineData("managed", "untrusted")]
+    [InlineData("legacy", "missing")]
+    [InlineData("legacy", "untrusted")]
+    public void MissingOrUntrustedOptionalStorageStaysOptional(string name, string fault)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var scratch = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = Path.Combine(scratch.Root, fault);
+        // Owned by the token user, so it is not a protected root.
+        if (fault == "untrusted") { Directory.CreateDirectory(root); }
+        var refusal = Assert.ThrowsAny<Exception>(() => WindowsNativeEpochFiles.OpenProtected(root).Dispose());
+        if (fault == "missing")
+        { Assert.Contains(Assert.IsType<Win32Exception>(Assert.IsType<IOException>(refusal).InnerException).NativeErrorCode, new[] { 2, 3 }); }
+        else { Assert.IsType<UnauthorizedAccessException>(refusal); }
+        var storage = name == "managed"
+            // The product shape: a protected anchor, then its handoff child.
+            ? new ManagedMailboxStorage(() => false, () => throw new InvalidOperationException("No legacy root"), () =>
+            {
+                using var anchor = WindowsNativeEpochFiles.OpenProtected(root);
+                return anchor.CreateOrOpenManagedHandoffChild();
+            })
+            // A missing legacy root was observed present, then went away.
+            : new ManagedMailboxStorage(() => true, () => WindowsNativeEpochFiles.OpenProtected(root), () => files.RetainFixtureView());
+        var waits = new List<TimeSpan>();
+        int attempts = 0;
+        using (ReleaseAdmit(() => { attempts++; return OptionalAdmission(epochs, storage); }, waits.Add))
+        {
+            Assert.Equal(1, attempts);
+            Assert.Empty(waits);
+            // Without a legacy root the managed exclusion is still taken.
+            if (name == "legacy")
+            { Assert.ThrowsAny<IOException>(() => files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock"))); }
+        }
+        Assert.Equal(fault == "untrusted", Directory.Exists(root));
+        if (fault == "untrusted") { Assert.Empty(Directory.EnumerateFileSystemEntries(root)); }
+    }
+
+    // An enrolled image's handoff storage that another process holds is
+    // retried, never taken as unavailable enrollment that starts unenrolled.
+    [Fact]
+    public void HeldEnrollmentStorageIsRetriedInsteadOfStartingUnenrolled()
+    {
+        using var files = Handoff(); using var epochs = Bootstrap();
+        var before = Snapshot(files.Root, unlockedOnly: true);
+        var waits = new List<TimeSpan>();
+        int ordinary = 0;
+        NativeCustodyContentionException error;
+        using (files.AcquireServiceCustody(Path.Combine(files.Root, "exclusion.lock")))
+        {
+            error = Assert.Throws<NativeCustodyContentionException>(() => NativeCustodyAdmission.Admit(() => ManagedMailboxStartup.Open(
+                () => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()), _ => null,
+                native =>
+                {
+                    var view = files.RetainFixtureView();
+                    try { return WindowsManagedMailboxRun.StartForTests(view, Run(), native: native); }
+                    catch { view.Dispose(); throw; }
+                },
+                _ => { ordinary++; return null; }), LocalDevNativePackageTrust.Default, waits.Add));
+        }
+        Assert.Equal(0, ordinary);
+        Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
+        Assert.Contains("exclusion.lock", error.Message, StringComparison.Ordinal);
+        Preserved(files.Root, before, unlockedOnly: true);
+    }
+
+    // The release Service admission with injected optional storage: the legacy
+    // exclusion and the unenrolled exclusion both open it.
+    private static ManagedMailboxStartup.Admission OptionalAdmission(WindowsNativeEpochFiles epochs, ManagedMailboxStorage storage) =>
+        ManagedMailboxStartup.Open(
+            () => ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()),
+            native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, storage), _ => null,
+            native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, storage));
+
+    // Optional storage another process can hold. The managed store is held as
+    // Setup holds it, by its anchor's writer lock around handoff creation. The
+    // legacy root is held open for deletion, as a rename or removal holds it.
+    // Either way the store's open fails with a sharing violation.
+    private sealed class HeldOptionalStore : IDisposable
+    {
+        private readonly WindowsNativeEpochFiles store;
+        private readonly bool legacy;
+        private HeldOptionalStore(WindowsNativeEpochFiles store, bool legacy, ManagedMailboxStorage storage)
+        { this.store = store; this.legacy = legacy; Storage = storage; }
+        internal ManagedMailboxStorage Storage { get; }
+        // The held store, whose bytes a refused admission must preserve.
+        internal string Root => store.Root;
+        internal string HeldPath => legacy ? store.Root : Path.Combine(store.Root, "writer.lock");
+
+        internal static HeldOptionalStore Create(string name, WindowsNativeEpochFiles managed)
+        {
+            if (name == "managed")
+            {
+                var anchor = WindowsNativeEpochFiles.CreatePrivateFixture();
+                return new(anchor, false, new(() => false, () => throw new InvalidOperationException("No legacy root"), anchor.CreateOrOpenManagedHandoffChild));
+            }
+            // Release the fixture's own pin; every later open pins it afresh.
+            var root = Handoff(); root.Dispose();
+            return new(root, true, new(() => WindowsNativeEpochFiles.IsPresentDirectory(root.Root), root.RetainFixtureView, managed.RetainFixtureView));
+        }
+
+        internal IDisposable Hold() => legacy ? HoldForDeletion(store.Root) : store.AcquireWriter();
+
+        internal FileStream AcquireExclusion()
+        {
+            using var view = legacy ? store.RetainFixtureView() : store.CreateOrOpenManagedHandoffChild();
+            return view.AcquireServiceCustody(Path.Combine(view.Root, "exclusion.lock"));
+        }
+
+        public void Dispose() => store.Dispose();
+
+        private static Microsoft.Win32.SafeHandles.SafeFileHandle HoldForDeletion(string directory)
+        {
+            const uint delete = 0x00010000, shareAll = 7, openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
+            var handle = CreateFileW(directory, delete, shareAll, 0, openExisting, openReparsePoint | backupSemantics, 0);
+            if (handle.IsInvalid) { throw new IOException("The directory could not be held.", new Win32Exception()); }
+            return handle;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share,
+            nint security, uint creation, uint flags, nint template);
+    }
+
     // The release Service admission over private storage: no enrollment, so
     // the unenrolled exclusion resolves the handoff root.
     private static ManagedMailboxStartup.Admission ReleaseAdmission(WindowsNativeEpochFiles files, WindowsNativeEpochFiles epochs) =>

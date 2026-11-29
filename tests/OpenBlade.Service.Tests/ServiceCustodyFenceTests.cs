@@ -81,6 +81,41 @@ public sealed class ServiceCustodyFenceTests
         Assert.Contains("exclusion.lock (Win32 error 32)", critical.Message, StringComparison.Ordinal);
     }
 
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+    // Optional mailbox storage that another process holds, here by its anchor's
+    // writer lock, is the same contention: retried, then startup fails with
+    // one critical reason. It is never adopted as absent storage.
+    [Fact]
+    public void HeldOptionalMailboxStorageIsRetriedThenFailsStartupWithItsReason()
+    {
+        using var epochs = WindowsNativeEpochFiles.CreatePrivateFixture();
+        epochs.Publish(Path.Combine(epochs.Root, "root.bin"), NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
+        epochs.EnsureOwnerStore();
+        using var anchor = WindowsNativeEpochFiles.CreatePrivateFixture();
+        var storage = new ManagedMailboxStorage(() => false, () => throw new InvalidOperationException("No legacy root"),
+            anchor.CreateOrOpenManagedHandoffChild);
+        var events = new List<string>();
+        var waits = new List<TimeSpan>();
+        var logs = new RecordingLoggerProvider();
+        NativeCustodyContentionException error;
+        using (anchor.AcquireWriter())
+        {
+            using IHost host = Build(events, () => ManagedMailboxStartup.Open(
+                () => ManagedMailboxNativeCustody.AcquireForTests(RefusingNativePackageAuthenticator.Instance, epochs.RetainFixtureView()),
+                native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, storage), _ => null,
+                native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, storage)), waits.Add, logs);
+            error = Assert.Throws<NativeCustodyContentionException>(() => ServiceHostRun.Run(host, _ => events.Add("report")));
+        }
+
+        Assert.Equal(NativeCustodyAdmission.ContentionWaits, waits);
+        Assert.Equal(["start"], events);
+        var critical = Assert.Single(logs.Entries, entry => entry.Level == LogLevel.Critical);
+        Assert.Equal(error.Message, critical.Message);
+        Assert.Contains("writer.lock (Win32 error 32)", critical.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(anchor.Root, "ManagedHandoff")));
+    }
+#endif
+
     private static IHost Build(List<string> events, Exception admission) => Build(events, () => throw admission);
 
     private static IHost Build(List<string> events, Func<ManagedMailboxStartup.Admission> admit, Action<TimeSpan>? contentionWait = null,

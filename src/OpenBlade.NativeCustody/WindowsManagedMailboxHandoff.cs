@@ -68,11 +68,12 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
     // Development/custom-location managed builds retain their existing behavior.
     // If installed migration custody already exists, they must respect it too,
     // but they cannot publish an authenticated installed-run receipt.
-    internal static WindowsNativeEpochFiles? OpenOptionalStorage(ManagedMailboxNativeCustody native)
+    internal static WindowsNativeEpochFiles? OpenOptionalStorage(ManagedMailboxNativeCustody native) => OpenOptionalStorage(native, null);
+    internal static WindowsNativeEpochFiles? OpenOptionalStorage(ManagedMailboxNativeCustody native, ManagedMailboxStorage? storage)
     {
-        try { return WindowsNativeEpochFiles.CreateOrOpenManagedHandoff(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
-            || error is System.ComponentModel.Win32Exception { NativeErrorCode: 2 or 3 or 5 or 32 or 33 })
+        storage = ManagedMailboxStorage.Resolve(native, storage);
+        try { return storage.OpenManaged(); }
+        catch (Exception error) when (IsUnavailableStorage(error))
         {
             // Storage that cannot satisfy the creation protocol is unavailable,
             // never adopted. Independent native custody must still be safe.
@@ -81,9 +82,17 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
             return null;
         }
     }
-    internal static IDisposable? AcquireUnenrolledExclusion(ManagedMailboxNativeCustody native)
+    // Optional storage that is absent (2, 3), refused (5) or fails its
+    // protection, creation or record checks is unavailable. Storage that
+    // another process holds is not absent: a sharing or lock violation, as
+    // NativeCustodyAdmission classifies it, propagates so admission retries.
+    private static bool IsUnavailableStorage(Exception error) => !NativeCustodyAdmission.IsContention(error)
+        && (error is IOException or UnauthorizedAccessException or InvalidDataException
+            || error is System.ComponentModel.Win32Exception { NativeErrorCode: 2 or 3 or 5 });
+    internal static IDisposable? AcquireUnenrolledExclusion(ManagedMailboxNativeCustody native) => AcquireUnenrolledExclusion(native, null);
+    internal static IDisposable? AcquireUnenrolledExclusion(ManagedMailboxNativeCustody native, ManagedMailboxStorage? storage)
     {
-        var files = OpenOptionalStorage(native);
+        var files = OpenOptionalStorage(native, storage);
         if (files is null) { native.RequireSafe(); return null; }
         return AcquireUnenrolledExclusion(files, native);
     }
@@ -108,8 +117,7 @@ internal sealed class WindowsManagedMailboxRun : IManagedMailboxRun
             if (!storage.LegacyPresent()) { return null; }
             files = storage.OpenLegacy();
         }
-        catch (Exception error) when (error is UnauthorizedAccessException or IOException or InvalidDataException
-            || error is System.ComponentModel.Win32Exception { NativeErrorCode: 2 or 3 or 5 or 32 or 33 })
+        catch (Exception error) when (IsUnavailableStorage(error))
         { return null; } // An untrusted leaf cannot admit the old native reader.
         return AcquireLegacyExclusion(files, native);
     }
