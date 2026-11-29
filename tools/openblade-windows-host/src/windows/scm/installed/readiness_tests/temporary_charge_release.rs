@@ -1072,7 +1072,10 @@ async fn tfc_release_a_suspend_at_each_authorization_of_the_tick_writes_the_canc
 async fn tfc_release_a_notice_on_every_tick_defers_the_cancel_until_a_quiet_tick_writes_it_once() {
     // Each deferral needs a strictly newer epoch, and only an SCM notice
     // advances one, so retries are bounded by notices: there is no loop.
-    let r = scoped_rig();
+    // The jobs run on paused time: on a real clock the worker authorizes once
+    // per poll after the first request, so the position of a notice counted
+    // from the tick's start would vary with the host's load.
+    let r = scoped_rig_with(MemoryFiles::default()).with_paused_jobs();
     policy_and_enable(&r, 984).await;
     let before = writes(&r);
     source_battery(&r);

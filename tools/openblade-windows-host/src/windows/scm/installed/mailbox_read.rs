@@ -2350,6 +2350,11 @@ mod tests {
     };
     use tokio::time::timeout;
 
+    /// The deadline a test gives an observation whose own bound is not its
+    /// subject, and how long it waits for a retirement it expects: far past any
+    /// host stall, so only a hang reaches it.
+    const HANG_GUARD: Duration = Duration::from_secs(120);
+
     /// The acquired source seeds the pool its native workers reserve from.
     #[cfg(feature = "service-thermal-mutation-v1")]
     #[test]
@@ -2448,11 +2453,7 @@ mod tests {
         held.release.send(()).unwrap();
         let publisher = publisher();
         let observed = source
-            .observe(
-                status(0),
-                Instant::now() + Duration::from_secs(2),
-                publisher.clone(),
-            )
+            .observe(status(0), Instant::now() + HANG_GUARD, publisher.clone())
             .await
             .unwrap()
             .unwrap();
@@ -2488,11 +2489,8 @@ mod tests {
         let (source, custody, held) = compose(BlockAt::Retire);
         let publisher = publisher();
         {
-            let observed = source.observe(
-                status(0),
-                Instant::now() + Duration::from_secs(2),
-                publisher.clone(),
-            );
+            let observed =
+                source.observe(status(0), Instant::now() + HANG_GUARD, publisher.clone());
             tokio::pin!(observed);
             tokio::select! {
                 reached = held.entered => reached.unwrap(),
@@ -2507,10 +2505,7 @@ mod tests {
         assert_eq!(custody.releases.load(Ordering::Acquire), 0);
         assert!(source.confirm_drained().is_err());
         held.release.send(()).unwrap();
-        timeout(Duration::from_secs(2), source.stop())
-            .await
-            .unwrap()
-            .unwrap();
+        timeout(HANG_GUARD, source.stop()).await.unwrap().unwrap();
         assert_eq!(custody.releases.load(Ordering::Acquire), 1);
         assert!(!publisher.borrow().active.has_fresh_mailbox_read());
         assert!(
@@ -2523,11 +2518,7 @@ mod tests {
     async fn owner_loss_before_publication_discards_late_success_without_replay() {
         let (source, custody, held) = compose(BlockAt::Retire);
         let publisher = publisher();
-        let observed = source.observe(
-            status(0),
-            Instant::now() + Duration::from_secs(2),
-            publisher.clone(),
-        );
+        let observed = source.observe(status(0), Instant::now() + HANG_GUARD, publisher.clone());
         tokio::pin!(observed);
         tokio::select! {
             reached = held.entered => reached.unwrap(),
@@ -2538,11 +2529,7 @@ mod tests {
         assert!(observed.await.unwrap().is_none());
         assert!(
             source
-                .observe(
-                    status(0),
-                    Instant::now() + Duration::from_secs(2),
-                    publisher.clone()
-                )
+                .observe(status(0), Instant::now() + HANG_GUARD, publisher.clone())
                 .await
                 .unwrap()
                 .is_none()
@@ -2643,11 +2630,7 @@ mod tests {
     async fn native_completion_merges_current_metadata_before_assigning_its_publication_revision() {
         let (source, _, held) = compose(BlockAt::Retire);
         let publisher = publisher();
-        let observed = source.observe(
-            status(0),
-            Instant::now() + Duration::from_secs(2),
-            publisher.clone(),
-        );
+        let observed = source.observe(status(0), Instant::now() + HANG_GUARD, publisher.clone());
         tokio::pin!(observed);
         tokio::select! {
             reached = held.entered => reached.unwrap(),
@@ -2761,11 +2744,7 @@ mod tests {
         let publisher = publisher();
         assert!(
             source
-                .observe(
-                    status(0),
-                    Instant::now() + Duration::from_secs(2),
-                    publisher.clone()
-                )
+                .observe(status(0), Instant::now() + HANG_GUARD, publisher.clone())
                 .await
                 .unwrap()
                 .is_none()
@@ -2799,11 +2778,7 @@ mod tests {
         // Four IDs a read: the unreclaimed pool refused the 64th read's levels.
         for _ in 0..70 {
             let observed = source
-                .observe(
-                    status(0),
-                    Instant::now() + Duration::from_secs(2),
-                    publisher.clone(),
-                )
+                .observe(status(0), Instant::now() + HANG_GUARD, publisher.clone())
                 .await
                 .unwrap()
                 .unwrap();
@@ -2822,11 +2797,7 @@ mod tests {
         for _ in 0..2 {
             assert!(
                 source
-                    .observe(
-                        status(0),
-                        Instant::now() + Duration::from_secs(2),
-                        publisher.clone()
-                    )
+                    .observe(status(0), Instant::now() + HANG_GUARD, publisher.clone())
                     .await
                     .unwrap()
                     .is_none()
@@ -2869,7 +2840,7 @@ mod tests {
             custom_io_worker(io.clone(), move || lease.authorize())
         });
         let publisher = publisher();
-        let deadline = || Instant::now() + Duration::from_secs(2);
+        let deadline = || Instant::now() + HANG_GUARD;
         assert!(
             source
                 .observe(status(0), deadline(), publisher.clone())
@@ -2930,11 +2901,8 @@ mod tests {
         let held = held.unwrap();
         let publisher = publisher();
         {
-            let observed = source.observe(
-                status(0),
-                Instant::now() + Duration::from_secs(2),
-                publisher.clone(),
-            );
+            let observed =
+                source.observe(status(0), Instant::now() + HANG_GUARD, publisher.clone());
             tokio::pin!(observed);
             tokio::select! {entered=held.entered=>entered.unwrap(),_=&mut observed=>panic!("escaped pending GPU submit")}
             assert_eq!(held.submitted.load(Ordering::Acquire), 7); // CPU succeeded; GPU SET may have submitted.
@@ -2965,10 +2933,7 @@ mod tests {
         assert!(publisher.borrow().active.metadata_only());
         assert!(source.last.borrow().is_none());
         held.release.send(()).unwrap();
-        timeout(Duration::from_secs(2), source.stop())
-            .await
-            .unwrap()
-            .unwrap();
+        timeout(HANG_GUARD, source.stop()).await.unwrap().unwrap();
         assert!(held.cancelled.load(Ordering::Acquire));
         assert_eq!(held.submitted.load(Ordering::Acquire), 7);
         assert_eq!(custody.releases.load(Ordering::Acquire), 1);
