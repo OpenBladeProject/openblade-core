@@ -1017,7 +1017,12 @@ marker by name. A build without the feature still refuses the request with
     the loader would return that module without mapping the held file. The
     file is then mapped by its full path with `LOAD_LIBRARY_SEARCH_SYSTEM32`,
     so neither the search path nor the current directory is searched for its
-    dependencies (all System32). The loaded module's own path
+    static imports (all System32). Modules NVML loads itself at run time (such
+    as `nvapi64`, `nvcuda` or `nvldumd`) are NVIDIA's choice and are not
+    verified by the gate; the process-wide
+    `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` (`loaded_origin.rs`)
+    keeps such a load by bare name in System32, while a load by full path goes
+    where NVML names. The loaded module's own path
     (`GetModuleFileNameW`) must be the verified file's, or it is freed
     again; that check only detects, since the module's `DllMain` has run.
 
@@ -1032,8 +1037,8 @@ marker by name. A build without the feature still refuses the request with
   The refusal's stage, reason and message are recorded once, until they
   change or a load is admitted, under `OpenBlade.DiagnosticTrace` in the
   diagnostic history whenever the export is composed: the thermal runtime's
-  history, or, in a live-readings build without it, a history the gate
-  composes for itself and the export reads. A build without the export has
+  history, or, in a live-readings build without it, a history `readiness`
+  composes at startup, which the gate records into and the export reads. A build without the export has
   no history to record into. A refusal of an unchanged library and service
   image is reused for 60 s rather than verified again at every sample, and so
   is a library that lacks a function one caller needs, for that caller only.

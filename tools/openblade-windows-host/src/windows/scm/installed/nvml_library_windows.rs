@@ -7,7 +7,7 @@ use super::{Machine, Stamp};
 use crate::driver_trust::{
     MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject,
     package::{Machine as _, Registry},
-    paths::ends_with_ci,
+    paths::{MAXIMUM_PATH, ends_with_ci},
     windows::{self as trust, HeldFile},
 };
 use std::{
@@ -40,8 +40,13 @@ const MAXIMUM_ENTRIES: usize = 16_384;
 const MODULE_PATH: usize = 32_768;
 /// The most adapters an enumeration reads.
 const MAXIMUM_ADAPTERS: u32 = 256;
-/// A driver store path's bound, in UTF-16 units.
-const STORE_PATH: usize = 32_768;
+/// A driver store path's bound, in UTF-16 units with its terminator. The
+/// gate refuses any longer path (`paths::MAXIMUM_PATH`), so a store that
+/// does not fit reports `BUFFER_OVERFLOW` and is refused here instead. One
+/// fixed-size query keeps the call to the shape observed on this host;
+/// sizing it from a header-only query first would add a second call whose
+/// overflow reply has never been exercised.
+const STORE_PATH: usize = MAXIMUM_PATH + 1;
 /// The PCI vendor ID of NVIDIA's display adapters.
 const NVIDIA_VENDOR: u32 = 0x10DE;
 
@@ -165,6 +170,10 @@ impl Machine for Windows {
         let adapters = Adapters(adapters);
         let mut packages = Vec::new();
         for adapter in &adapters.0 {
+            // An adapter whose vendor cannot be read may be NVIDIA's, so it
+            // refuses the load rather than being skipped: skipping it could
+            // hide an NVIDIA adapter that runs another package. The refusal
+            // is visible (`DisplayAdapter`) and reused only for its lifetime.
             let mut ids = D3DKMT_QUERY_DEVICE_IDS::default();
             query(
                 adapter.hAdapter,
@@ -282,7 +291,8 @@ impl Machine for Windows {
     }
 
     fn free(&self, library: HMODULE) {
-        // SAFETY: The load took this reference and nothing in the module ran.
+        // SAFETY: The load took this reference. Only the module's DllMain
+        // has run; no function a caller resolved has been called.
         unsafe { FreeLibrary(library) };
     }
 }

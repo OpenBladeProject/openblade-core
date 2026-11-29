@@ -78,6 +78,8 @@ struct Fake {
     mapped_fails: Cell<bool>,
     /// The references loads took and frees have not released.
     references: Cell<usize>,
+    /// A module a free leaves mapped, as a pinned one is.
+    pinned: Cell<bool>,
     live: Rc<Cell<usize>>,
     holds: Cell<usize>,
     /// Every path a stamp, hold, membership, mapping or load named.
@@ -103,6 +105,7 @@ impl Fake {
             foreign: Cell::new(None),
             mapped_fails: Cell::new(false),
             references: Cell::new(0),
+            pinned: Cell::new(false),
             live: Rc::default(),
             holds: Cell::new(0),
             touched: RefCell::default(),
@@ -261,7 +264,9 @@ impl Machine for Fake {
 
     fn free(&self, library: u32) {
         assert_eq!(library, MODULE);
-        self.references.set(self.references.get() - 1);
+        if !self.pinned.get() {
+            self.references.set(self.references.get() - 1);
+        }
         self.freed.set(self.freed.get() + 1);
     }
 }
@@ -320,6 +325,17 @@ fn the_adapter_driver_store_must_be_the_display_service_package() {
     assert_eq!(case(Some(&[ADAPTER_STORE])), Ok(MODULE));
     assert_eq!(case(Some(&[PACKAGE.to_lowercase().as_str()])), Ok(MODULE));
     assert_eq!(case(Some(&[ADAPTER_STORE, ADAPTER_STORE])), Ok(MODULE));
+    // A trailing separator and the NT `\??\` form name the same package.
+    for store in [
+        format!(r"{ADAPTER_STORE}\"),
+        format!(r"{ADAPTER_STORE}\\"),
+        format!(r"\??\{PACKAGE}"),
+        format!(r"\??\{PACKAGE}\"),
+    ] {
+        assert_eq!(case(Some(&[store.as_str()])), Ok(MODULE), "{store}");
+    }
+    assert_eq!(case(Some(&[r"\??\C:\"])), mismatch);
+    assert_eq!(case(Some(&[r"\SystemRoot\"])), mismatch);
     // No NVIDIA adapter: the stub falls back to the ImagePath, as the gate.
     assert_eq!(case(Some(&[])), Ok(MODULE));
     assert_eq!(case(Some(&[other_store])), mismatch);
@@ -687,4 +703,27 @@ fn a_library_that_lacks_a_function_is_freed_and_not_verified_again_for_that_call
         Ok(MODULE)
     );
     assert_eq!(fake.holds.get(), 4);
+}
+
+#[test]
+fn a_module_left_mapped_after_a_failed_resolution_is_still_the_gates_own() {
+    let (fake, gate, now) = (Fake::installed(), Gate::new(), Instant::now());
+    fake.pinned.set(true);
+    assert_eq!(
+        refused(fake.open_for(&gate, now, OFFSETS, false)),
+        ("Resolve", "ExportMissing")
+    );
+    assert_eq!((fake.freed.get(), fake.references.get()), (1, 1));
+    // The pinned module is the file this gate verified and mapped, so the
+    // next caller reuses it instead of refusing it as unverified.
+    assert_eq!(fake.open_for(&gate, now, TEMPERATURE, true), Ok(MODULE));
+    assert_eq!(fake.loads(), 2);
+    // A module a free released is not remembered.
+    let (fake, gate) = (Fake::installed(), Gate::new());
+    assert!(fake.open_for(&gate, now, OFFSETS, false).is_err());
+    fake.foreign.set(Some(MODULE as usize));
+    assert_eq!(
+        refused(fake.open_for(&gate, now, TEMPERATURE, true)),
+        ("Load", "ModuleAlreadyLoaded")
+    );
 }

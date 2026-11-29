@@ -5,8 +5,8 @@
 //! The counters and the power property are read-only Windows queries that
 //! open no GPU device and call no NVIDIA API. NVML is NVIDIA's user-mode
 //! driver library, loaded through the Service's one NVML loader
-//! (`nvml_library`: the display driver package's implementation, its
-//! dependencies from System32 only) and only once the gates have passed,
+//! (`nvml_library`: the display driver package's implementation, its static
+//! imports from System32 only) and only once the gates have passed,
 //! where managed's first `[DllImport("nvml.dll")]` call loads it. Once
 //! loaded it stays loaded for the process, as managed's import does: a
 //! worker that Stop no longer waits for may still be inside a call, so the

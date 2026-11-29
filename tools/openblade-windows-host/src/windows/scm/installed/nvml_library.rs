@@ -32,8 +32,13 @@
 //! 7. `Load`: no module is already mapped from that path unless this gate
 //!    admitted it (`GetModuleHandleExW`), since the loader would return such
 //!    a module without mapping the held file. The held path is then mapped
-//!    by its full path with `LOAD_LIBRARY_SEARCH_SYSTEM32`, which applies to
-//!    its dependencies (all System32). The module's own path
+//!    by its full path with `LOAD_LIBRARY_SEARCH_SYSTEM32`, which resolves
+//!    its static imports (all System32). The modules NVML loads itself at
+//!    run time (such as `nvapi64`, `nvcuda` or `nvldumd`) are NVIDIA's
+//!    choice and are not verified here; the process-wide
+//!    `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`
+//!    (`loaded_origin.rs`) restricts such a load by bare name to System32,
+//!    while a load by full path goes where NVML names. The module's own path
 //!    (`GetModuleFileNameW`) must be the held file's, which detects only:
 //!    the module's `DllMain` has run by then.
 //! 8. `Resolve`: the caller's exports resolve from the admitted module.
@@ -57,9 +62,9 @@
 //! (`LIBRARY_NOT_FOUND`), so GPU temperature is null and clock offsets are
 //! unavailable, as for a missing library. Nothing falls back to an unverified
 //! load. A refusal is recorded once, with its stage and reason, into the
-//! Service's diagnostic history (`record_refusals`, or `history` where the
-//! thermal runtime is not composed), until it changes or a load is
-//! admitted.
+//! sink the composition gives it (`record_refusals`): the Service's
+//! diagnostic history, owned by the thermal runtime or, without it, by
+//! `readiness`. It is recorded once until it changes or a load is admitted.
 //!
 //! Verification runs once per load, never per read: a resolved library stays
 //! loaded for its caller. A refusal of an unchanged library and service image
@@ -142,13 +147,6 @@ pub(super) fn load<T>(
     caller: &'static str,
     resolve: impl FnOnce(&Module) -> Option<T>,
 ) -> Option<T> {
-    // A composition without the thermal runtime records into the gate's own
-    // history, composed before the first refusal it could miss.
-    #[cfg(all(
-        feature = "service-diagnostics-export-v1",
-        not(feature = "service-thermal-mutation-v1")
-    ))]
-    let _ = history();
     GATE.open(&windows::Windows, Instant::now(), caller, |module| {
         resolve(&Module(*module))
     })
@@ -166,30 +164,6 @@ pub(super) fn load<T>(_: &'static str, _: impl FnOnce(&Module) -> Option<T>) -> 
 #[cfg(all(not(test), feature = "service-diagnostics-export-v1"))]
 pub(super) fn record_refusals(sink: Sink) {
     GATE.record_into(sink);
-}
-
-/// The diagnostic history of a composition without the thermal runtime,
-/// whose only producer is this gate: composed by the first load or export,
-/// whichever comes first, and read by the export
-/// (`readiness::StatusSource::diagnostics`).
-#[cfg(all(
-    not(test),
-    feature = "service-diagnostics-export-v1",
-    not(feature = "service-thermal-mutation-v1")
-))]
-pub(super) fn history() -> std::sync::Arc<crate::diagnostic_export::History> {
-    use std::sync::{Arc, OnceLock};
-    static HISTORY: OnceLock<Arc<crate::diagnostic_export::History>> = OnceLock::new();
-    HISTORY
-        .get_or_init(|| {
-            let history = Arc::new(crate::diagnostic_export::History::service());
-            let sink = Arc::clone(&history);
-            record_refusals(Box::new(move |category, message| {
-                sink.record_log("Warning", category, message);
-            }));
-            history
-        })
-        .clone()
 }
 
 /// The Service's one gate.
@@ -302,9 +276,9 @@ pub(super) struct Gate {
     /// At most one admission refusal and one resolution refusal per caller,
     /// all for one key.
     refused: Mutex<Vec<Refused>>,
-    /// The addresses of the modules this gate admitted and a caller kept,
-    /// which stay loaded for the process. Its lock serializes verification,
-    /// loading and resolution.
+    /// The addresses of the modules this gate mapped that stay loaded: kept
+    /// by a caller for the process, or still mapped after a free. Its lock
+    /// serializes verification, loading and resolution.
     admitted: Mutex<Vec<usize>>,
     trace: Mutex<Trace>,
 }
@@ -444,15 +418,26 @@ impl Gate {
         };
         self.forget(&key, caller);
         let address = machine.address(&module);
+        let mut remember = |address| {
+            if !admitted.contains(&address) {
+                admitted.push(address);
+            }
+        };
         match resolve(&module) {
             Some(resolved) => {
-                if !admitted.contains(&address) {
-                    admitted.push(address);
-                }
+                remember(address);
                 Ok(resolved)
             }
             None => {
                 machine.free(module);
+                // A module that stays mapped after the free (pinned, or
+                // referenced elsewhere) is still the file this gate mapped,
+                // so a later load must not refuse it as unverified.
+                if let Ok(Some(mapped)) = machine.mapped(&library)
+                    && mapped == address
+                {
+                    remember(address);
+                }
                 let refused = Refusal {
                     stage: "Resolve",
                     reason: "ExportMissing",
@@ -569,7 +554,9 @@ fn verify_and_load<M: Machine>(
         .map_err(failed("DisplayAdapter"))?
     {
         let store = resolve_image(value.trim(), windows, false).map_err(|_| mismatch())?;
-        if !full_path(&store).is_some_and(|store| eq_ci(&store, package)) {
+        // A directory path may end in a separator; the package does not.
+        let store = store.trim_end_matches(['\\', '/']);
+        if !full_path(store).is_some_and(|store| eq_ci(&store, package)) {
             return Err(mismatch());
         }
     }

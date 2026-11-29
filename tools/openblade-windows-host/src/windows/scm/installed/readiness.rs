@@ -366,7 +366,7 @@ trait StatusSource {
     // The history and host metadata an export reads. A composition with a
     // history producer supplies its own history. Without the thermal
     // runtime, the live readings' NVML gate is the only producer
-    // (`nvml_library::history`); any other composition has none.
+    // (`gate_history`); any other composition has none.
     #[cfg(feature = "service-diagnostics-export-v1")]
     fn diagnostics(&self) -> crate::diagnostic_export::Sources {
         #[allow(unused_mut)]
@@ -377,7 +377,7 @@ trait StatusSource {
             not(feature = "service-thermal-mutation-v1")
         ))]
         {
-            sources.history = nvml_library::history();
+            sources.history = gate_history();
         }
         sources
     }
@@ -394,6 +394,31 @@ struct Ports {
     source: Rc<Mutex<Box<dyn StatusSource>>>,
 }
 
+/// The Service's diagnostic history in a composition without the thermal
+/// runtime, which owns it otherwise: the NVML gate records its refusals
+/// into it (`nvml_library::record_refusals`) and the export reads it.
+/// Composed before the status source, so before the first sample.
+#[cfg(all(
+    not(test),
+    feature = "service-diagnostics-export-v1",
+    feature = "service-live-readings-v1",
+    not(feature = "service-thermal-mutation-v1")
+))]
+fn gate_history() -> std::sync::Arc<crate::diagnostic_export::History> {
+    use std::sync::{Arc, OnceLock};
+    static HISTORY: OnceLock<Arc<crate::diagnostic_export::History>> = OnceLock::new();
+    HISTORY
+        .get_or_init(|| {
+            let history = Arc::new(crate::diagnostic_export::History::service());
+            let sink = Arc::clone(&history);
+            nvml_library::record_refusals(Box::new(move |category, message| {
+                sink.record_log("Warning", category, message);
+            }));
+            history
+        })
+        .clone()
+}
+
 #[cfg(not(test))]
 pub(super) async fn prepare_installed_endpoint(
     launch: &super::LaunchIdentity,
@@ -402,6 +427,12 @@ pub(super) async fn prepare_installed_endpoint(
     failed: oneshot::Sender<()>,
 ) -> io::Result<(Readiness, impl Future<Output = io::Result<()>> + use<>)> {
     let origin = admission.verify_launch(launch)?;
+    #[cfg(all(
+        feature = "service-diagnostics-export-v1",
+        feature = "service-live-readings-v1",
+        not(feature = "service-thermal-mutation-v1")
+    ))]
+    let _ = gate_history();
     let source = status_source::native_status_source(origin)?;
     let endpoint = windows::NativeEndpoint::open_managed(
         &production_path(),

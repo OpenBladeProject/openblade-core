@@ -927,8 +927,9 @@ impl<N: Nvml + 'static> Worker<N> {
     }
 }
 
-/// The production worker: System32 NVML and the WDDM activity counters on
-/// exact RZ09-0581's envelope, both built on the worker thread.
+/// The production worker: the display driver package's NVML (`nvml_library`)
+/// and the WDDM activity counters on exact RZ09-0581's envelope, both built
+/// on the worker thread.
 #[cfg(all(windows, not(test), feature = "service-gpu-clock-tuning-v1"))]
 pub(super) fn production() -> std::io::Result<Worker<Box<dyn Nvml>>> {
     Worker::spawn(|| {

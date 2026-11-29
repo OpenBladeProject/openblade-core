@@ -146,8 +146,8 @@ impl History {
     /// The Service's history: default bounds, the host's redaction tokens and
     /// the system clock. Test builds read no host identity.
     ///
-    /// The live readings compose it for their NVML gate where the thermal
-    /// runtime does not (`nvml_library::history`).
+    /// Without the thermal runtime, `readiness` composes it for the live
+    /// readings' NVML gate (`gate_history`).
     #[cfg(all(
         windows,
         any(
