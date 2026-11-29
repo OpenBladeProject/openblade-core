@@ -2342,18 +2342,13 @@ impl ReadSource {
 mod tests {
     use super::*;
     use crate::discovery::performance::worker_tests::{
-        BlockAt, Held, blocking_worker_with_authority,
+        BlockAt, HANG_GUARD, Held, blocking_worker_with_authority,
     };
     use std::{
         sync::atomic::{AtomicBool, AtomicUsize},
         time::Duration,
     };
     use tokio::time::timeout;
-
-    /// The deadline a test gives an observation whose own bound is not its
-    /// subject, and how long it waits for a retirement it expects: far past any
-    /// host stall, so only a hang reaches it.
-    const HANG_GUARD: Duration = Duration::from_secs(120);
 
     /// The acquired source seeds the pool its native workers reserve from.
     #[cfg(feature = "service-thermal-mutation-v1")]

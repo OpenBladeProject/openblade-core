@@ -43,7 +43,9 @@ mod tfc_release;
 mod thermal_presets;
 #[path = "unclassified_external.rs"]
 mod unclassified_external;
-use crate::discovery::performance::{ReadAdmission, mutation_fixture::Fixture};
+use crate::discovery::performance::{
+    ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
+};
 #[cfg(feature = "service-fan-mutation-v2")]
 use crate::installed::readiness::thermal_mutation::Cleanup;
 #[cfg(feature = "service-hyperboost-v1")]
@@ -1283,10 +1285,6 @@ impl Drop for RetirementGate {
         self.open();
     }
 }
-/// Bounds only waits that explicit sequencing already orders, so it turns a
-/// hang into a failure and never decides the race. A wait whose bound is the
-/// property under test keeps its own.
-const HANG_GUARD: Duration = Duration::from_secs(120);
 /// What a held exchange leaves of the test clock (`Rig::held`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HeldClock {
@@ -1826,8 +1824,7 @@ impl Rig {
                 return true;
             };
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
-            let real_time =
-                state.device_mode_real_clock || state.device_mode_retire_delay.is_some();
+            let real_time = state.device_mode_real_clock;
             #[cfg(not(feature = "service-keyboard-driver-mode-v1"))]
             let real_time = false;
             #[cfg(feature = "service-lighting-v1")]

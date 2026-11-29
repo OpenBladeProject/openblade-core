@@ -1,6 +1,7 @@
 //! Explicit in-memory native-port inputs. No Windows constructor, path or token.
 use super::mutation::Permit;
 use super::worker::Reading;
+use super::worker_tests::HANG_GUARD;
 use super::*;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 /// Edits one raw 07/8C reply frame in place.
@@ -125,11 +126,6 @@ pub(crate) struct State {
     // takes real time (`delay_at`), and so has to spend the job's budget there.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     pub(crate) device_mode_real_clock: bool,
-    // A keyboard Driver-mode write job's worker retires this long after its
-    // port does, on the real clock, as a cancelled exchange that is slow to
-    // retire would.
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    pub(crate) device_mode_retire_delay: Option<Duration>,
     // A keyboard Driver-mode write job's worker retires once the Service's
     // clock has moved this far past its port's retirement, as a cancelled
     // exchange that is slow to retire would. The worker spends no real time of
@@ -369,7 +365,6 @@ impl Fixture {
         delay: Duration,
         arrival: Option<Instant>,
     ) {
-        const HANG_GUARD: Duration = Duration::from_secs(60);
         struct Waiting<'a>(&'a Threads);
         impl Drop for Waiting<'_> {
             fn drop(&mut self) {
@@ -381,7 +376,10 @@ impl Fixture {
         let until = arrival.unwrap_or_else(Instant::now) + delay;
         let began = std::time::Instant::now();
         *self.threads.clock_until.lock().unwrap() = Some(until);
-        self.threads.clocked.fetch_add(1, Ordering::AcqRel);
+        // One slot holds the instant, so a second waiter on a port would be
+        // paced to the wrong one: fail instead.
+        let others = self.threads.clocked.fetch_add(1, Ordering::AcqRel);
+        assert_eq!(others, 0, "one worker at a time retires on the clock");
         let _waiting = Waiting(&self.threads);
         while Instant::now() < until {
             assert!(
@@ -528,10 +526,6 @@ impl Fixture {
                         reader.retire(None).await?;
                         #[cfg(feature = "service-keyboard-driver-mode-v1")]
                         if permit.as_ref().is_some_and(|p| p.device_mode().is_some()) {
-                            let delay = fixture.state.lock().unwrap().device_mode_retire_delay;
-                            if let Some(delay) = delay {
-                                std::thread::sleep(delay);
-                            }
                             let after = fixture.state.lock().unwrap().device_mode_retire_after;
                             if let (Some(after), Some(clock)) = (after, &service_clock) {
                                 fixture.retire_after(clock, after, arrival);

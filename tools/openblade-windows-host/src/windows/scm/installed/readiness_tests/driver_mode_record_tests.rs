@@ -744,7 +744,10 @@ async fn a_dropped_low_power_release_leaves_its_intent_for_a_read() {
         () = async { tick(&rig).await } => false,
         () = retiring(&rig) => true,
     };
-    assert!(running, "the release was still running");
+    assert!(
+        running,
+        "the release finished before its worker was left retiring"
+    );
     rig.custody.lifecycle.ingress(POWER, RESUME);
     // The dropped job's worker retires once the clock, running again, has
     // passed its instant; the test waits for that, not for a time it guessed.
