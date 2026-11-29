@@ -322,6 +322,11 @@ fn publishers_are_bounded_unique_full_subjects_matched_exactly() {
         "CN=Microsoft Windows Hardware Compatibility Publisher",
         &[microsoft]
     ));
+    // Exact: an organizational unit is part of the subject for these callers.
+    assert!(!matches_publisher(
+        "CN=Microsoft Windows Hardware Compatibility Publisher, OU=x, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+        &[microsoft]
+    ));
 }
 
 #[test]
@@ -341,6 +346,7 @@ fn a_publisher_identity_ignores_only_organizational_units() {
         "CN=NVIDIA Corporation, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US, E=a@b",
         "O=NVIDIA Corporation, CN=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
         "CN=NVIDIA Corporation + OU=a, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
+        "CN=NVIDIA Corporation, OU=a + C=CN, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
         "CN=\"NVIDIA Corporation, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
         "CN=NVIDIA Corporation, NVIDIA, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",
         "CN=NVIDIA Corporation, =x, O=NVIDIA Corporation, L=Santa Clara, S=California, C=US",

@@ -13,10 +13,11 @@
 //! policy and the trust cache) are tested here; the Windows calls are in
 //! `windows` and are reached only through the `Machine` boundary.
 //!
-//! The Service's NVML loader (`nvml_library`) holds `nvml.dll` through
-//! `windows::hold_authenticode_file` under NVIDIA's publisher identity
-//! (`matches_publisher_identity`) and checks its membership in the display
-//! driver package's catalog with `verify_catalog_members`.
+//! The Service's NVML loader (`nvml_library`) holds the display driver
+//! package's `nvml.dll` through `windows::hold_signed_file`, matches its
+//! signer to NVIDIA's publisher identity (`matches_publisher_identity`) and
+//! checks the held handle's membership in the package catalog with
+//! `windows::verify_held_catalog_member`.
 
 pub(crate) mod inf;
 pub(crate) mod package;

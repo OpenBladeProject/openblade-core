@@ -145,7 +145,16 @@ impl History {
 
     /// The Service's history: default bounds, the host's redaction tokens and
     /// the system clock. Test builds read no host identity.
-    #[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
+    ///
+    /// The live readings compose it for their NVML gate where the thermal
+    /// runtime does not (`nvml_library::history`).
+    #[cfg(all(
+        windows,
+        any(
+            feature = "service-thermal-mutation-v1",
+            all(not(test), feature = "service-live-readings-v1")
+        )
+    ))]
     pub(crate) fn service() -> Self {
         #[cfg(not(test))]
         let tokens = super::host::default_tokens();

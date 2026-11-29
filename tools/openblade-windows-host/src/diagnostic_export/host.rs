@@ -127,7 +127,10 @@ fn folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
 
 /// Managed `DiagnosticText.DefaultSensitiveTokens`.
 // Read only for the history a composition records into.
-#[cfg(feature = "service-thermal-mutation-v1")]
+#[cfg(any(
+    feature = "service-thermal-mutation-v1",
+    all(not(test), feature = "service-live-readings-v1")
+))]
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn default_tokens() -> Vec<String> {
     let mut tokens = Vec::new();

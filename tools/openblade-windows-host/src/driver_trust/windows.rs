@@ -356,15 +356,14 @@ pub(crate) fn verify_catalog_members(
     allow(dead_code)
 )]
 pub(crate) struct HeldFile {
-    #[allow(dead_code)] // Held, not read: it keeps the verified file unchanged.
     hold: LockedFile,
 }
 
 /// Managed `VerifyAuthenticodeFile`, held: one file's embedded Authenticode
-/// trust, with the subject of the signer in the successful provider state
-/// accepted by `publisher`. The file stays held (`HeldFile`) instead of
-/// being closed once verified. A refusal carries its reason: `FileMissing`,
-/// `FileUntrusted`, `PublisherMismatch` or `FileInspectionFailed`.
+/// trust, and the subject of the signer in the successful provider state,
+/// for the caller's publisher decision. The file stays held (`HeldFile`)
+/// instead of being closed once verified. A refusal carries its reason:
+/// `FileMissing`, `FileUntrusted` or `FileInspectionFailed`.
 #[cfg_attr(
     not(any(
         feature = "service-live-readings-v1",
@@ -372,10 +371,7 @@ pub(crate) struct HeldFile {
     )),
     allow(dead_code)
 )]
-pub(crate) fn hold_authenticode_file(
-    path: &str,
-    publisher: &dyn Fn(&str) -> bool,
-) -> Result<HeldFile, Reject> {
+pub(crate) fn hold_signed_file(path: &str) -> Result<(HeldFile, String), Reject> {
     let inspection = |error: io::Error| reject("FileInspectionFailed", error_message(&error));
     let path = normalize(path).map_err(inspection)?;
     let file = open_locked(&path).map_err(|error| {
@@ -387,13 +383,37 @@ pub(crate) fn hold_authenticode_file(
     })?;
     let subject = verify_signed_file(&file, "driver API file")
         .map_err(|error| reject("FileUntrusted", error_message(&error)))?;
-    if !publisher(&subject) {
-        return Err(reject(
-            "PublisherMismatch",
-            "The verified driver API file publisher is not allowed.",
+    Ok((HeldFile { hold: file }, subject))
+}
+
+/// `verify_catalog_members` of one held file: the catalog's Authenticode
+/// trust under one of `publishers`, then the membership of the hash Windows
+/// computes from the held handle itself, so the bytes checked are the bytes
+/// the caller holds. It computes no content identity.
+#[cfg_attr(
+    not(any(
+        feature = "service-live-readings-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn verify_held_catalog_member(
+    catalog: &str,
+    member: &HeldFile,
+    publishers: &[&str],
+) -> io::Result<()> {
+    let publishers = validate_publishers(publishers)?;
+    let catalog = normalize(catalog)?;
+    if eq_ci(&catalog, &member.hold.path) {
+        return Err(other(
+            "A catalog or member path was supplied more than once.",
         ));
     }
-    Ok(HeldFile { hold: file })
+    let catalog = open_locked(&catalog)?;
+    verify_file_trust(&catalog, &publishers, "driver catalog")?;
+    verify_member_algorithms(|algorithm| {
+        verify_catalog_member(&catalog.path, &member.hold, algorithm)
+    })
 }
 
 fn verify_file_trust(file: &LockedFile, publishers: &[&str], description: &str) -> io::Result<()> {

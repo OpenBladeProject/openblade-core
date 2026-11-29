@@ -1,6 +1,7 @@
 //! The seven NVML functions managed `NvidiaNvmlClockOffsetApi` imports,
-//! loaded through the Service's one NVML loader (`nvml_library`, System32
-//! only). Nothing here runs in tests: every write test scripts [`Nvml`].
+//! loaded through the Service's one NVML loader (`nvml_library`, the display
+//! driver package's implementation, never the System32 stub). Nothing here
+//! runs in tests: every write test scripts [`Nvml`].
 //!
 //! All seven are resolved when the library loads, where managed's
 //! `DllImport` binds each on its first call. A missing library or function
@@ -10,8 +11,9 @@
 //! setter makes every query fail, so a write is Unavailable at its
 //! preflight; managed queries and then fails the set KnownNotApplied.
 //! Neither submits anything. A failed load is retried by the next `init`, so
-//! a driver installed while the Service runs is found; that costs one
-//! `LoadLibraryExW` per attempt only while NVML is missing or incomplete.
+//! a driver installed while the Service runs is found. An unchanged library
+//! that was refused or lacks a function is not verified or loaded again
+//! until its refusal lifetime ends (`nvml_library::REFUSAL_LIFETIME`).
 #![allow(unsafe_code)]
 
 use super::super::nvml_library::{self, LIBRARY_NOT_FOUND};
@@ -125,9 +127,9 @@ impl Nvml for WindowsNvml {
     }
 }
 
-/// nvml.dll from System32 with all seven functions, or None.
+/// The display driver package's nvml.dll with all seven functions, or None.
 fn load() -> Option<Library> {
-    nvml_library::load(|module| {
+    nvml_library::load("GPU clock-offset backend", |module| {
         let (init, shutdown, count, device, name, get, set) = (
             module.symbol(c"nvmlInit_v2")?,
             module.symbol(c"nvmlShutdown")?,

@@ -43,8 +43,8 @@ mod mailbox_read;
 #[allow(dead_code)]
 #[path = "ownership.rs"]
 pub(super) mod ownership;
-
-// NVIDIA's NVML: one System32-only loader, behind its driver-trust gate, for
+// NVIDIA's NVML: one loader that admits the display driver package's
+// implementation (never the System32 stub) behind its driver-trust gate, for
 // the GPU temperature reader and the clock-offset backend, and that backend,
 // whose Windows writer only `service-gpu-clock-tuning-v1` composes
 // (`thermal_gpu`).
@@ -364,10 +364,22 @@ trait StatusSource {
         Rc::new(|| Ok(()))
     }
     // The history and host metadata an export reads. A composition with a
-    // history producer supplies its own history; any other has none.
+    // history producer supplies its own history. Without the thermal
+    // runtime, the live readings' NVML gate is the only producer
+    // (`nvml_library::history`); any other composition has none.
     #[cfg(feature = "service-diagnostics-export-v1")]
     fn diagnostics(&self) -> crate::diagnostic_export::Sources {
-        crate::diagnostic_export::Sources::service()
+        #[allow(unused_mut)]
+        let mut sources = crate::diagnostic_export::Sources::service();
+        #[cfg(all(
+            not(test),
+            feature = "service-live-readings-v1",
+            not(feature = "service-thermal-mutation-v1")
+        ))]
+        {
+            sources.history = nvml_library::history();
+        }
+        sources
     }
     fn drain(&mut self) -> Pending<'_, ()>;
     /// `drain` under `deadline`, the bound `Ports::retire` puts on it, so
