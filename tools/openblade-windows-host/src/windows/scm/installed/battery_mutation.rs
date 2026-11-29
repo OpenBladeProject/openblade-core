@@ -752,9 +752,26 @@ impl Runtime {
             .as_ref()
             .is_some_and(|p| p.abandoned.load(Ordering::Acquire))
     }
+    /// Whether the tick observes Windows power for a temporary-charge
+    /// source cancel at `epoch` (`battery_source_event`). While the pending
+    /// laptop-control record pauses `mailbox`'s writers nothing is needed:
+    /// the cancel would claim nothing (managed keeps the destination
+    /// unconsumed, ServiceControlRuntime.cs 18709), so the tick spends no
+    /// observation and drains no worker for it. The coalescing mark is left
+    /// as it was, so the cancel is retried on the first tick after the pause
+    /// clears, which moves no epoch.
     #[cfg(feature = "service-temporary-charge-v1")]
-    pub(in super::super) fn temporary_event_needed(&self, epoch: u64) -> io::Result<bool> {
+    pub(in super::super) fn temporary_event_needed(
+        &self,
+        mailbox: &MailboxSource,
+        epoch: u64,
+    ) -> io::Result<bool> {
         self.reconcile_temporary_owner()?;
+        if let MailboxSource::Reader(reader) = mailbox
+            && reader.laptop_control_pause().is_some()
+        {
+            return Ok(false);
+        }
         // A current-epoch prospective request cannot hide an older confirmed
         // obligation. Selection is deferred until the real Reader has drained.
         Ok(self
@@ -806,6 +823,15 @@ impl Runtime {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(None);
         };
+        // Managed `RequiresReconciliation` keeps a power-source destination
+        // unconsumed (ServiceControlRuntime.cs 18709): nothing is claimed or
+        // drained, and the tick's coalescing mark is cleared, so the first
+        // tick after the record is read retries the cancel
+        // (`temporary_event_needed`).
+        if reader.laptop_control_pause().is_some() {
+            self.temporary_event.set(None);
+            return Ok(None);
+        }
         reader.drain_active().await?;
         self.reconcile_temporary_owner()?;
         // Every guard pins the epoch it captured and refuses once it moves, so
@@ -822,14 +848,6 @@ impl Runtime {
         let Some(original) = original else {
             return Ok(None);
         };
-        // Managed `RequiresReconciliation` keeps a power-source destination
-        // unconsumed (ServiceControlRuntime.cs 18709): nothing is claimed,
-        // and the tick's coalescing mark is cleared, so a later tick retries
-        // the cancel once the record is read.
-        if reader.laptop_control_pause().is_some() {
-            self.temporary_event.set(None);
-            return Ok(None);
-        }
         let admission = if unresolved.is_none()
             && !original.storage.pending()
             && original.confirmed.load(Ordering::Acquire)

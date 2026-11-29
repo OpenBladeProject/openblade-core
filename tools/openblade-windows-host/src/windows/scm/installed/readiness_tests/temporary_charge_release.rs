@@ -1850,3 +1850,32 @@ async fn tfc_release_a_cancel_whose_port_keeps_failing_to_open_pauses_after_two_
     assert_paused_once(&r, before).await;
     r.stop().await;
 }
+
+/// While the pending laptop-control record pauses control writers, a Battery
+/// tick needs no source cancel, so it observes no Windows power and drains
+/// no worker for it, and nothing is claimed or written (managed keeps the
+/// destination unconsumed, ServiceControlRuntime.cs 18709). The first tick
+/// after a read-only reconciliation clears the pause cancels once, at an
+/// unmoved epoch.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn tfc_release_a_pending_one_shot_record_defers_the_source_cancel_until_read() {
+    use super::one_shot::{pend, reconcile};
+    let r = Rig::new(MemoryFiles::default());
+    policy_and_enable(&r, 960).await;
+    pend(&r).await;
+    let mailbox = MailboxSource::Reader(r.reader.clone());
+    let before = writes(&r);
+    source_battery(&r);
+    let epoch = r.custody.lifecycle.active().unwrap();
+    for _ in 0..3 {
+        assert!(!r.runtime.temporary_event_needed(&mailbox, epoch).unwrap());
+        origin_tick(&r).await;
+    }
+    assert_eq!(writes(&r), before);
+    assert!(r.runtime.temporary_owned_for_tests());
+    reconcile(&r).await;
+    assert!(r.runtime.temporary_event_needed(&mailbox, epoch).unwrap());
+    assert_canceled_once(&r, before).await;
+    r.stop().await;
+}

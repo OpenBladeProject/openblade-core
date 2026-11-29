@@ -175,7 +175,7 @@ mod cases {
                     power_event(&r);
                 }
                 // Eligibility is checked before another request can repair the state.
-                assert!(r.runtime.temporary_event_needed(epoch(&r)).unwrap());
+                assert!(r.runtime.temporary_event_needed(&MailboxSource::Reader(r.reader.clone()), epoch(&r)).unwrap());
                 r.source.lock().await.process_power_source().await.unwrap();
                 let cancel = fan_rows(&r).last().unwrap().clone();
                 assert_eq!(cancel["progress"], 72);
@@ -302,7 +302,11 @@ mod cases {
             ))
             .await;
         assert_eq!(response["result"]["status"], 1, "{response}");
-        assert!(!r.runtime.temporary_event_needed(epoch(&r) + 1).unwrap());
+        assert!(
+            !r.runtime
+                .temporary_event_needed(&MailboxSource::Reader(r.reader.clone()), epoch(&r) + 1)
+                .unwrap()
+        );
         assert_eq!(r.storage.temporary_capacity_for_tests(), (0, None));
         r.stop().await;
     }
@@ -426,7 +430,11 @@ mod cases {
                 assert_ne!(cancel["tfc"]["ids"], a["tfc"]["cancel_ids"]);
                 assert_eq!(cancel["progress"], if already_false { 73 } else { 72 });
                 assert_eq!(r.storage.temporary_capacity_for_tests(), (0, None));
-                assert!(!r.runtime.temporary_event_needed(epoch(&r)).unwrap());
+                assert!(
+                    !r.runtime
+                        .temporary_event_needed(&MailboxSource::Reader(r.reader.clone()), epoch(&r))
+                        .unwrap()
+                );
                 assert_eq!(
                     r.port.state.lock().unwrap().writes,
                     if already_false { 1 } else { 2 }

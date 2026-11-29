@@ -856,7 +856,7 @@ impl StatusSource for GuardedStatus {
             let mut observed = false;
             #[cfg(feature = "service-temporary-charge-v1")]
             if let (Some(runtime), Some(epoch)) = (&self.mutation, epoch) {
-                let needed = match runtime.temporary_event_needed(epoch) {
+                let needed = match runtime.temporary_event_needed(&self.mailbox, epoch) {
                     Ok(needed) => needed,
                     Err(error) if super::thermal_storage::is_release_deferred(&error) => false,
                     Err(error) => return Err(error),

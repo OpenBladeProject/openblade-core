@@ -122,6 +122,9 @@ struct Pending {
     /// The last attempt was refused by a pending GPU clock confirmation
     /// (`Attempt::GpuPending`): a retry also runs once that fence clears.
     gpu_pending: bool,
+    /// The last attempt was refused by the pending laptop-control record's
+    /// pause (`Attempt::Paused`): a retry also runs once that pause clears.
+    paused: bool,
     /// When the last attempt whose steps ran left the debt owed. A retry
     /// waits `PACE` after it.
     stepped: Option<Instant>,
@@ -144,6 +147,7 @@ impl Pending {
             owe,
             tried: None,
             gpu_pending: false,
+            paused: false,
             stepped: None,
             mode: thermal_drift::Mode::WithPrior,
             power: false,
@@ -151,7 +155,7 @@ impl Pending {
         }
     }
     /// Whether an attempt runs at write epoch `epoch` at `now`, the GPU
-    /// fence aside (`gpu_pending`).
+    /// fence and the record's pause aside (`gpu_pending`, `paused`).
     fn due(&self, epoch: Option<u64>, now: Instant) -> bool {
         let moved = match self.tried {
             None => true,
@@ -169,6 +173,7 @@ impl Pending {
         Self {
             tried: Some(epoch),
             gpu_pending: false,
+            paused: false,
             ..self
         }
     }
@@ -178,6 +183,16 @@ impl Pending {
     fn gpu_pending(self, epoch: Option<u64>) -> Self {
         Self {
             gpu_pending: true,
+            ..self.wait(epoch)
+        }
+    }
+    /// The cause after an attempt at `epoch` refused by the pending
+    /// laptop-control record's pause: it also runs once that pause clears,
+    /// which moves no epoch (a reconciliation that reads the record settled,
+    /// or a confirmed one-shot write).
+    fn paused(self, epoch: Option<u64>) -> Self {
+        Self {
+            paused: true,
             ..self.wait(epoch)
         }
     }
@@ -209,6 +224,14 @@ impl Causes {
         }
     }
 }
+/// Whether the pending laptop-control record pauses `mailbox`'s writers.
+/// A source without the reader runs no attempt to retry.
+fn record_paused(mailbox: &MailboxSource) -> bool {
+    match mailbox {
+        MailboxSource::Reader(reader) => reader.laptop_control_pause().is_some(),
+        _ => true,
+    }
+}
 /// The pair one attempt reconciles, and the process its steps record.
 pub(super) struct Pair {
     pub(super) sid: String,
@@ -222,6 +245,10 @@ enum Attempt {
     Done(Option<Snapshot>),
     /// Refused before any step: retried once the write epoch has moved.
     Refused,
+    /// Refused before any step by the pending laptop-control record's pause
+    /// (`ReadSource::laptop_control_pause`): retried once the write epoch has
+    /// moved or the pause has cleared.
+    Paused,
     /// Refused before any step by a pending GPU clock confirmation
     /// (`TriggerAdmission::ThermalPending`): retried once the write epoch has
     /// moved or the fence has cleared.
@@ -328,10 +355,17 @@ impl Runtime {
         // unmoved epoch too; the fence reads only while a submission is
         // uncertain, and only once the epoch has not already made it due.
         // The refused attempt itself ran only after `PACE`, so no pace is
-        // left to wait here.
+        // left to wait here. A cause the record's pause parked is due once
+        // that pause clears, as managed keeps a blocked power destination
+        // unconsumed and applies it at the next observation
+        // (ServiceControlRuntime.cs 18709-18715). The pause is read as a
+        // level, not as an edge, so no clear between two ticks is missed;
+        // it is the cached record verdict, so a parked tick reads no file
+        // while that verdict is known.
         let due = match pending {
             Some(p) if !low => {
                 p.due(epoch, now)
+                    || (p.paused && !record_paused(mailbox))
                     || (p.gpu_pending
                         && !self
                             .gpu_fenced(Instant::now() + crate::service_frame::RECONCILE_BUDGET)
@@ -357,6 +391,7 @@ impl Runtime {
         let (pending, snapshot) = match attempt {
             Attempt::Done(snapshot) => (None, snapshot),
             Attempt::Refused => (Some(cause.wait(epoch)), None),
+            Attempt::Paused => (Some(cause.paused(epoch)), None),
             Attempt::GpuPending => (Some(cause.gpu_pending(epoch)), None),
             Attempt::Owed(snapshot) => (Some(cause.stepped(epoch, Instant::now())), snapshot),
         };
@@ -481,14 +516,17 @@ impl Runtime {
         // settles it, so a possibly submitted step never runs again
         // (`admit_trigger`). A pending one-shot record fences it the same way
         // (managed `RequiresReconciliation`, ServiceControlRuntime.cs 16870).
-        // A GPU fence clears without moving the epoch, so that refusal is
-        // retried once the fence clears (`Pending::gpu_pending`).
+        // A GPU fence or the record's pause clears without moving the epoch,
+        // so either refusal is retried once it clears (`Pending::gpu_pending`,
+        // `Pending::paused`).
         let deadline = Instant::now() + crate::service_frame::RECONCILE_BUDGET;
+        let paused = reader.laptop_control_pause().is_some();
         let pause = write_pause(reader, &storage)?;
         let classes =
             match admit_trigger(pause, fresh.as_ref(), owed, self.gpu_fenced(deadline)).await? {
                 TriggerAdmission::Admitted(classes) => classes,
                 TriggerAdmission::ThermalPending => return Ok(Attempt::GpuPending),
+                _ if paused => return Ok(Attempt::Paused),
                 _ => return Ok(Attempt::Refused),
             };
         let reconciled = self
