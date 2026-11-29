@@ -147,3 +147,80 @@ async fn lost_launch_result_does_not_certify_no_child() {
     assert_eq!(*seen.borrow(), Exit::Unobservable);
     assert_eq!(log.lock().unwrap().transport, Some(fault));
 }
+
+/// A refused admission launches nothing: the generation reports no child,
+/// with the refusal's stage and code, and its exit is certain.
+#[tokio::test]
+async fn a_refused_admission_launches_nothing() {
+    let admitted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = admitted.clone();
+    let launcher = Launcher {
+        image: Image {
+            // Never reached: the admission refuses first.
+            directory: PathBuf::from(r"C:\OpenBlade-admission-test-absent"),
+            name: "OpenBlade.CpuTemperature.exe",
+            arguments: "--worker",
+            inherit_environment: true,
+            pipes: "OpenBlade-AdmissionTest",
+        },
+        admission: Some(Arc::new(move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::from_raw_os_error(1060))
+        })),
+        faults: FaultLog::default(),
+    };
+    let mut child = launcher.attach().unwrap();
+    let exit = *child
+        .exit
+        .wait_for(|exit| *exit != Exit::Pending)
+        .await
+        .unwrap();
+    assert_eq!(exit, Exit::Confirmed);
+    assert_eq!(admitted.load(Ordering::SeqCst), 1);
+    let fault = launcher.diagnostics().transport.unwrap();
+    assert_eq!((fault.stage, fault.win32), (Stage::Admission, Some(1060)));
+    let mut byte = [0; 1];
+    assert!(
+        tokio::io::AsyncReadExt::read(&mut child.io, &mut byte)
+            .await
+            .is_err()
+    );
+}
+
+/// The command line is the fixed image name and its fixed arguments.
+#[test]
+fn the_command_line_is_the_image_and_its_fixed_arguments() {
+    let image = |arguments| Image {
+        directory: PathBuf::from(r"C:\Program Files\OpenBlade"),
+        name: "OpenBlade.CpuTemperature.exe",
+        arguments,
+        inherit_environment: true,
+        pipes: "OpenBlade-CpuTemperature",
+    };
+    assert_eq!(
+        image("--worker").command_line(),
+        "OpenBlade.CpuTemperature.exe --worker"
+    );
+    assert_eq!(image("").command_line(), "OpenBlade.CpuTemperature.exe");
+}
+
+/// Only a verbatim drive prefix is removed from the launched path.
+#[test]
+fn a_verbatim_drive_prefix_is_removed() {
+    for (path, plain) in [
+        (
+            r"\\?\C:\Program Files\OpenBlade\x.exe",
+            r"C:\Program Files\OpenBlade\x.exe",
+        ),
+        (
+            r"C:\Program Files\OpenBlade\x.exe",
+            r"C:\Program Files\OpenBlade\x.exe",
+        ),
+        (r"\\?\UNC\server\share\x.exe", r"\\?\UNC\server\share\x.exe"),
+        (r"\\?\Volume{0}\x.exe", r"\\?\Volume{0}\x.exe"),
+        (r"\\?\C:", r"\\?\C:"),
+    ] {
+        let path = std::path::Path::new(path);
+        assert_eq!(native::plain(path), std::path::Path::new(plain), "{path:?}");
+    }
+}

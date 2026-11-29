@@ -1,5 +1,8 @@
-//! Private development supervisor. The adapter owns child creation and process exit observation.
-//! No product worker or native sensor is launched by this module.
+//! The managed CPU temperature reader (`WindowsCpuTemperatureReader`) over a
+//! private worker stream. The adapter owns child creation and process exit
+//! observation: the development fixture and the installed helper
+//! (`windows`).
+//! This module launches no process and calls no sensor itself.
 
 use std::{io, time::Duration};
 
@@ -11,11 +14,16 @@ use tokio::{
 };
 
 pub mod protocol;
-#[cfg(all(windows, feature = "cpu-worker-fixture"))]
+#[cfg(all(
+    windows,
+    any(feature = "cpu-worker-fixture", feature = "service-live-readings-v1")
+))]
 pub mod windows;
 use protocol::{REPLY_LENGTH, Reply, Sequence, decode_reply};
 
-const READ_TIMEOUT: Duration = Duration::from_secs(1);
+/// Managed `WindowsCpuTemperatureReader`'s read timeout: one sample's whole
+/// budget, and so the oldest a sample may be when it is used.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(1);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_millis(250);
 

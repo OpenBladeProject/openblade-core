@@ -2,15 +2,15 @@
 #![allow(unsafe_code)]
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::{self, File},
     io,
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::OpenOptionsExt,
         io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle},
     },
-    path::Path,
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
 };
 
@@ -48,7 +48,7 @@ use windows_sys::{
     core::GUID,
 };
 
-use super::{FIXTURE_NAME, Fault, Pipes, ProcessOwner, Stage};
+use super::{Fault, Image, Pipes, ProcessOwner, Stage};
 
 const PIPE_BUFFER: u32 = 4096;
 
@@ -93,15 +93,15 @@ impl ParentPipes {
     }
 }
 
-pub(super) fn launch(directory: &Path) -> Result<(Process, ParentPipes), Fault> {
+pub(super) fn launch(spec: &Image) -> Result<(Process, ParentPipes), Fault> {
     let image_error = |err| Fault::new(Stage::Image, err);
-    let directory = fs::canonicalize(directory).map_err(image_error)?;
-    let image_path = directory.join(FIXTURE_NAME);
+    let directory = fs::canonicalize(&spec.directory).map_err(image_error)?;
+    let image_path = directory.join(spec.name);
     let image = fs::canonicalize(&image_path).map_err(image_error)?;
     if image != image_path {
         return Err(image_error(io::ErrorKind::InvalidInput.into()));
     }
-    // Pin the fixture file against ordinary write/delete sharing during launch.
+    // Pin the image file against ordinary write/delete sharing during launch.
     let pinned_image = File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ)
@@ -110,16 +110,25 @@ pub(super) fn launch(directory: &Path) -> Result<(Process, ParentPipes), Fault> 
     if !pinned_image.metadata().map_err(image_error)?.is_file() {
         return Err(image_error(io::ErrorKind::InvalidInput.into()));
     }
-    let application = wide(image.as_os_str())?;
-    let cwd = wide(directory.as_os_str())?;
+    let application = wide(plain(&image).as_os_str())?;
+    let cwd = wide(plain(&directory).as_os_str())?;
     // CreateProcessW is given an explicit application path, so this string only
-    // supplies a fixed argv[0]. There are no other arguments.
-    let mut command = wide(OsStr::new(FIXTURE_NAME))?;
+    // supplies a fixed argv[0] and the image's fixed arguments.
+    let mut command = wide(OsStr::new(&spec.command_line()))?;
     let empty_environment = [0_u16; 2];
+    // A null block inherits this process's environment.
+    let (environment, unicode) = if spec.inherit_environment {
+        (null(), 0)
+    } else {
+        (
+            empty_environment.as_ptr().cast(),
+            CREATE_UNICODE_ENVIRONMENT,
+        )
+    };
 
     let job = kill_job()?;
-    let (stdin, child_in) = pipe(PIPE_ACCESS_OUTBOUND, GENERIC_READ)?;
-    let (stdout, child_out) = pipe(PIPE_ACCESS_INBOUND, GENERIC_WRITE)?;
+    let (stdin, child_in) = pipe(spec.pipes, PIPE_ACCESS_OUTBOUND, GENERIC_READ)?;
+    let (stdout, child_out) = pipe(spec.pipes, PIPE_ACCESS_INBOUND, GENERIC_WRITE)?;
     let stderr = File::options()
         .write(true)
         .open("NUL")
@@ -160,8 +169,8 @@ pub(super) fn launch(directory: &Path) -> Result<(Process, ParentPipes), Fault> 
                 null(),
                 null(),
                 1,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                empty_environment.as_ptr().cast(),
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | unicode,
+                environment,
                 cwd.as_ptr(),
                 &info.StartupInfo,
                 &mut created,
@@ -205,7 +214,11 @@ fn kill_job() -> Result<OwnedHandle, Fault> {
     Ok(job)
 }
 
-fn pipe(server_access: u32, client_access: u32) -> Result<(OwnedHandle, OwnedHandle), Fault> {
+fn pipe(
+    prefix: &str,
+    server_access: u32,
+    client_access: u32,
+) -> Result<(OwnedHandle, OwnedHandle), Fault> {
     let mut nonce = GUID::default();
     // SAFETY: writable GUID storage.
     let result = unsafe { CoCreateGuid(&mut nonce) };
@@ -216,7 +229,7 @@ fn pipe(server_access: u32, client_access: u32) -> Result<(OwnedHandle, OwnedHan
         ));
     }
     let name = format!(
-        r"\\.\pipe\OpenBlade-CpuFixture-{:08x}{:04x}{:04x}{:016x}",
+        r"\\.\pipe\{prefix}-{:08x}{:04x}{:04x}{:016x}",
         nonce.data1,
         nonce.data2,
         nonce.data3,
@@ -326,6 +339,21 @@ impl Drop for Attributes {
     fn drop(&mut self) {
         // SAFETY: constructed only after a successful initialization.
         unsafe { DeleteProcThreadAttributeList(self.raw()) };
+    }
+}
+
+/// A canonical drive path without the verbatim `\\?\` prefix
+/// `fs::canonicalize` adds, as managed passes the helper's path. Any other
+/// form, such as a verbatim UNC path, is kept.
+pub(super) fn plain(path: &Path) -> PathBuf {
+    let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+    match units.as_slice() {
+        [0x5C, 0x5C, 0x3F, 0x5C, drive, 0x3A, 0x5C, ..]
+            if u8::try_from(*drive).is_ok_and(|drive| drive.is_ascii_alphabetic()) =>
+        {
+            PathBuf::from(OsString::from_wide(&units[4..]))
+        }
+        _ => path.to_owned(),
     }
 }
 
