@@ -2162,6 +2162,8 @@ supervises the installed helper with the same supervisor and transport
   --worker`, created inside its kill-on-close job, with the Service's
   environment as managed `Process.Start` gives it. Standard error goes to
   `NUL`; managed leaves it inherited. The launch path has no `\\?\` prefix.
+  The directory is resolved for each launch, so a failure there is a failed
+  start, retried after the back-off.
 - **PawnIO admission.** Before every launch the Service runs a port of
   managed `PawnIoRuntimeAdmission.VerifyAvailable` (`installed/pawnio.rs`):
   SCM Connect and service QueryConfig/QueryStatus, a demand-start kernel
@@ -2175,7 +2177,9 @@ supervises the installed helper with the same supervisor and transport
 - **Reads.** The reader runs on a task of its own, never on the HID read job.
   An observation's sample starts beside the job, and the observation waits
   for it as for the GPU's: at most 250 ms after its own reading and never
-  later than 500 ms before its deadline. One sample runs and one request may
+  later than 500 ms before its deadline. Managed waits for its sample up to
+  the 1 s read timeout, so a reply slower than 250 ms after the HID reading
+  is published there and is null here. One sample runs and one request may
   wait; any further one gets null, where managed waits up to 1 s for its
   semaphore. A started sample is not cancelled when its observation stops
   waiting, so a slow reply does not retire a healthy helper; managed retires

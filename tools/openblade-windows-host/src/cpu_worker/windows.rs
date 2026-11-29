@@ -89,11 +89,35 @@ type FaultLog = Arc<Mutex<NativeDiagnostics>>;
 /// handle for a generation. A refusal launches nothing.
 pub type Admission = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
 
+/// Where an image is launched from.
+#[derive(Clone)]
+enum Directory {
+    /// A fixed directory: the fixture's, or a test's.
+    #[cfg(any(test, feature = "cpu-worker-fixture"))]
+    Fixed(PathBuf),
+    /// `%ProgramFiles%\OpenBlade`, resolved again for every launch, so a
+    /// failure is a launch fault that is retried, not a lasting absence.
+    #[cfg(feature = "service-live-readings-v1")]
+    Installed,
+}
+
+impl Directory {
+    fn resolve(&self) -> io::Result<PathBuf> {
+        match self {
+            #[cfg(any(test, feature = "cpu-worker-fixture"))]
+            Self::Fixed(directory) => Ok(directory.clone()),
+            #[cfg(feature = "service-live-readings-v1")]
+            Self::Installed => Ok(crate::service_install_identity::program_files()?
+                .join(crate::service_install_identity::INSTALL_DIRECTORY)),
+        }
+    }
+}
+
 /// What one generation launches. The image name is fixed by its launcher
 /// and there is no argument or environment override.
 #[derive(Clone)]
 struct Image {
-    directory: PathBuf,
+    directory: Directory,
     name: &'static str,
     /// The command line after the image name, or empty.
     arguments: &'static str,
@@ -185,13 +209,12 @@ impl InstalledLauncher {
     pub const ARGUMENTS: &'static str = "--worker";
 
     /// The helper in `%ProgramFiles%\OpenBlade`, the directory the installed
-    /// Service runs from. `admission` runs before every launch.
-    pub fn new(admission: Admission) -> io::Result<Self> {
-        let directory = crate::service_install_identity::program_files()?
-            .join(crate::service_install_identity::INSTALL_DIRECTORY);
-        Ok(Self(Launcher {
+    /// Service runs from, resolved for each launch. `admission` runs before
+    /// every launch.
+    pub fn new(admission: Admission) -> Self {
+        Self(Launcher {
             image: Image {
-                directory,
+                directory: Directory::Installed,
                 name: Self::IMAGE,
                 arguments: Self::ARGUMENTS,
                 inherit_environment: true,
@@ -199,7 +222,7 @@ impl InstalledLauncher {
             },
             admission: Some(admission),
             faults: FaultLog::default(),
-        }))
+        })
     }
 
     /// One generation: the admission, then the job-owned launch, both on a
@@ -234,7 +257,7 @@ impl FixtureSupervisor {
         Ok(Self {
             launcher: Launcher {
                 image: Image {
-                    directory: directory.into(),
+                    directory: Directory::Fixed(directory.into()),
                     name: FIXTURE_NAME,
                     arguments: "",
                     inherit_environment: false,

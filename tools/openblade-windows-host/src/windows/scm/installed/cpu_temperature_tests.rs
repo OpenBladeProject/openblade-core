@@ -273,3 +273,71 @@ async fn a_reading_above_the_codec_bound_is_null() {
 async fn no_source_reads_nothing() {
     assert!(Host::none().request(deadline()).is_none());
 }
+
+/// The installed reader's launcher is given the PawnIO admission over the
+/// machine, run afresh for each launch: an absent PawnIO refuses it.
+#[cfg(windows)]
+#[test]
+fn the_installed_reader_is_admitted_by_pawnio() {
+    use super::pawnio::{Binding, Configuration, Machine, Service};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct NoService;
+    impl Service for NoService {
+        fn configuration(&self) -> io::Result<Configuration> {
+            unreachable!("no service")
+        }
+        fn state(&self) -> io::Result<u32> {
+            unreachable!("no service")
+        }
+    }
+    /// No PawnIO service, registration or device.
+    struct Absent(Arc<AtomicUsize>);
+    impl Machine for Absent {
+        type Service = NoService;
+        fn windows(&self) -> io::Result<String> {
+            Ok(r"C:\Windows".into())
+        }
+        fn service(&self) -> io::Result<Option<NoService>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }
+        fn uninstall_registered(&self) -> io::Result<bool> {
+            Ok(false)
+        }
+        fn instances(&self) -> io::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn locate(&self, _: &str) -> (u32, u32) {
+            (0x0D, 0)
+        }
+        fn binding(&self, _: &str) -> io::Result<Option<Binding>> {
+            Ok(None)
+        }
+        fn device_status(&self, _: u32) -> u32 {
+            0
+        }
+        fn verify_catalog(&self, _: &str, _: &str) -> io::Result<String> {
+            unreachable!("no service")
+        }
+    }
+
+    let inspected = Arc::new(AtomicUsize::new(0));
+    let mut given = None;
+    let host = Host::admitted_by(Absent(inspected.clone()), |admission| {
+        given = Some(admission);
+        Host::none()
+    });
+    let admission = given.expect("the launcher was given no admission");
+    for launches in 1..=2 {
+        assert_eq!(
+            admission().unwrap_err().to_string(),
+            "PawnIO is not installed."
+        );
+        assert_eq!(inspected.load(Ordering::SeqCst), launches);
+    }
+    drop(host);
+}

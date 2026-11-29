@@ -336,7 +336,7 @@ async fn a_refused_admission_launches_nothing() {
     let launcher = Launcher {
         image: Image {
             // Never reached: the admission refuses first.
-            directory: PathBuf::from(r"C:\OpenBlade-admission-test-absent"),
+            directory: Directory::Fixed(PathBuf::from(r"C:\OpenBlade-admission-test-absent")),
             name: "OpenBlade.CpuTemperature.exe",
             arguments: "--worker",
             inherit_environment: true,
@@ -370,7 +370,7 @@ async fn a_refused_admission_launches_nothing() {
 #[test]
 fn the_command_line_is_the_image_and_its_fixed_arguments() {
     let image = |arguments| Image {
-        directory: PathBuf::from(r"C:\Program Files\OpenBlade"),
+        directory: Directory::Fixed(PathBuf::from(r"C:\Program Files\OpenBlade")),
         name: "OpenBlade.CpuTemperature.exe",
         arguments,
         inherit_environment: true,

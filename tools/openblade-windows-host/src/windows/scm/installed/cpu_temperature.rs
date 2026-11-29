@@ -24,13 +24,17 @@
 //! An observation's request starts beside the job, and the observation
 //! waits for its sample as for the GPU's (`gpu_temperature::Pending`): at
 //! most 250 ms after its own reading and never later than 500 ms before its
-//! deadline. One sample runs at a time and one request may wait for it; any
-//! further request gets none, and a waiting request whose observation went
-//! or whose time ran out is skipped. A started sample is not cancelled when
-//! its observation stops waiting, so a slow reply does not kill a healthy
-//! helper; its value is dropped unpublished. A sample older than the 1 s
-//! read budget when it completes is unavailable. No value is ever cached
-//! or reused.
+//! deadline. Managed waits for its sample for up to the 1 s read timeout, so
+//! a reply that takes longer than 250 ms after the HID reading is published
+//! there and is null here. One sample runs at a time and one request may
+//! wait for it; any further request gets none, and a waiting request whose
+//! observation went or whose time ran out is skipped. A started sample is
+//! not cancelled when its observation stops waiting, so a slow reply does
+//! not kill a healthy helper; its value is dropped unpublished. The sample's
+//! own 1 s exchange budget is its freshness bound: its value is read through
+//! `Sample::celsius_for` with that budget, which adds only a refusal of a
+//! reply whose task resumed after the budget. No value is ever cached or
+//! reused.
 //!
 //! Stop cancels without waiting: a running sample is dropped, which retires
 //! its helper (the job closes, so Windows ends the process), and the task
@@ -43,6 +47,8 @@
 //! all publish null, as managed does. A value the managed codec refuses
 //! (above 115 C) is published as null rather than refusing the whole reply.
 use super::gpu_temperature::{Pending, RESERVE};
+#[cfg(windows)]
+use openblade_windows_host::cpu_worker::windows::Admission;
 use openblade_windows_host::cpu_worker::{PrivateChild, READ_TIMEOUT, Supervisor};
 use std::{cell::RefCell, io};
 use tokio::{
@@ -105,17 +111,27 @@ impl Host {
         })))
     }
 
-    /// The installed helper behind the PawnIO admission, or no source when
-    /// the installation directory cannot be resolved.
+    /// The installed helper behind the PawnIO admission. Its directory is
+    /// resolved for each launch, so a failure there is a failed start that
+    /// the launcher records and the back-off retries.
     #[cfg(windows)]
     pub(super) fn installed() -> Self {
         use openblade_windows_host::cpu_worker::windows::InstalledLauncher;
-        let admission =
-            std::sync::Arc::new(|| pawnio::verify_available(&pawnio::Windows).map(drop));
-        match InstalledLauncher::new(admission) {
-            Ok(launcher) => Self::new(move || launcher.attach()),
-            Err(_) => Self::none(),
-        }
+        Self::admitted_by(pawnio::Windows, |admission| {
+            let launcher = InstalledLauncher::new(admission);
+            Self::new(move || launcher.attach())
+        })
+    }
+
+    /// The reader `launch` builds over the PawnIO admission of `machine`.
+    #[cfg(windows)]
+    fn admitted_by<M>(machine: M, launch: impl FnOnce(Admission) -> Self) -> Self
+    where
+        M: pawnio::Machine + Send + Sync + 'static,
+    {
+        launch(std::sync::Arc::new(move || {
+            pawnio::verify_available(&machine).map(drop)
+        }))
     }
 
     fn with_state(state: State) -> Self {

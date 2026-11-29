@@ -174,7 +174,8 @@ impl ParentPipes {
 
 pub(super) fn launch(spec: &Image) -> Result<(Process, ParentPipes), Fault> {
     let image_error = |err| Fault::new(Stage::Image, err);
-    let directory = fs::canonicalize(&spec.directory).map_err(image_error)?;
+    let directory = spec.directory.resolve().map_err(image_error)?;
+    let directory = fs::canonicalize(&directory).map_err(image_error)?;
     let image_path = directory.join(spec.name);
     let image = fs::canonicalize(&image_path).map_err(image_error)?;
     if image != image_path {
