@@ -3,6 +3,7 @@
 use std::{
     env, fs, io,
     path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -15,12 +16,16 @@ struct FixtureDirectory(PathBuf);
 
 impl FixtureDirectory {
     fn empty() -> io::Result<Self> {
+        // The tests run in parallel and can read the same clock value, so
+        // each directory also takes a sequence number unique to this process.
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let path = env::temp_dir().join(format!(
-            "openblade-cpu-fixture-{}-{nonce}",
+            "openblade-cpu-fixture-{}-{nonce}-{sequence}",
             std::process::id()
         ));
         fs::create_dir(&path)?;
