@@ -251,6 +251,16 @@ public sealed class ProductionBatteryFactory : IProductionBatteryPortFactory
     internal static IProductionBatteryPortFactory CreateWindows(Func<PowerSource>? capturePowerSource) =>
         CreateWindowsCore(null, false, capturePowerSource: capturePowerSource);
 
+    // Shared-vector tests pin the exact RZ09-0581 composition on any host. The
+    // supplied identity selects only construction-time capability composition;
+    // every session open and Fan Stop submission still admits the live host.
+    internal static IProductionBatteryPortFactory CreateWindowsComposedFor(
+        HostIdentityReadResult exactIdentity) =>
+        CreateWindowsCore(
+            compatibilityPolicy: null,
+            allowPadlessHyperBoostLifecycleValidation: false,
+            composedIdentity: exactIdentity);
+
     internal static IProductionBatteryPortFactory
         CreateWindowsForPadlessHyperBoostLifecycleValidation(
             Func<PowerSource>? capturePowerSource = null, MailboxLifetime? lifetime = null) =>
@@ -275,7 +285,7 @@ public sealed class ProductionBatteryFactory : IProductionBatteryPortFactory
         bool allowPadlessHyperBoostLifecycleValidation,
         ControllerExclusivityPolicy exclusivityPolicy =
             ControllerExclusivityPolicy.Advisory, Func<PowerSource>? capturePowerSource = null,
-        MailboxLifetime? lifetime = null)
+        MailboxLifetime? lifetime = null, HostIdentityReadResult? composedIdentity = null)
     {
         ReadOnlyMemory<byte>? fixtureBytes = ProductionFixtureSource.Read();
         if (fixtureBytes is null)
@@ -306,7 +316,8 @@ public sealed class ProductionBatteryFactory : IProductionBatteryPortFactory
             admitGpuOverclock: true,
             allowPadlessHyperBoostLifecycleValidation,
             directManualFanTransitionEvidenceAdmitted: true,
-            exclusivityPolicy: exclusivityPolicy, capturePowerSource: capturePowerSource, lifetime: lifetime);
+            exclusivityPolicy: exclusivityPolicy, capturePowerSource: capturePowerSource, lifetime: lifetime,
+            composedIdentity: composedIdentity);
     }
 
     public static IProductionBatteryPortFactory CreateWindowsReadOnly() =>
@@ -430,7 +441,7 @@ public sealed class ProductionBatteryFactory : IProductionBatteryPortFactory
         bool directManualFanTransitionEvidenceAdmitted = false,
         ControllerExclusivityPolicy exclusivityPolicy =
             ControllerExclusivityPolicy.Advisory, Func<PowerSource>? capturePowerSource = null,
-        MailboxLifetime? lifetime = null)
+        MailboxLifetime? lifetime = null, HostIdentityReadResult? composedIdentity = null)
     {
         var native = new WindowsHidNative(lifetime);
         var registry = new WindowsRegistryValueSource();
@@ -450,7 +461,7 @@ public sealed class ProductionBatteryFactory : IProductionBatteryPortFactory
             hardwareAccessGuard,
             native,
             exclusivityPolicy);
-        HostIdentityReadResult exactIdentity = hostIdentity.ReadExactIdentity();
+        HostIdentityReadResult exactIdentity = composedIdentity ?? hostIdentity.ReadExactIdentity();
         ProductionBatteryReadEvidence admittedReadEvidence =
             readEvidence == ProductionBatteryReadEvidence.Production
                 ? GetRz090581ProductionBatteryReadEvidence(exactIdentity)

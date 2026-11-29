@@ -91,7 +91,7 @@ public sealed partial class ServiceControlRuntimeTests
     // which is also how the injected production validator reads them.
     private static DeviceCapabilities NativeProfileDeviceCapabilities(out ProfileSetValidator validator)
     {
-        IProductionBatteryPortFactory battery = ProductionBatteryFactory.CreateWindows();
+        IProductionBatteryPortFactory battery = ExactRz090581BatteryFactory();
         IProductionLightingPortFactory lighting = ProductionLightingFactory.CreateWindows();
         validator = ServiceComposition.CreateProfileSetValidator(battery, lighting);
         DeviceCapabilities light = lighting.Capabilities;
@@ -109,6 +109,22 @@ public sealed partial class ServiceControlRuntimeTests
             LogoLightingModes = light.LogoLightingModes,
             SupportedLightingRefreshRates = light.SupportedLightingRefreshRates,
         };
+    }
+
+    // The production RZ09-0581 battery factory composed for an exact RZ09-0581
+    // identity rather than the identity of the host running the tests.
+    private static IProductionBatteryPortFactory ExactRz090581BatteryFactory()
+    {
+        var identity = new HostIdentityReadResult(
+            new HostIdentityEvidence(
+                "Razer",
+                WindowsHostIdentitySource.ProductionIdentity.ProductName,
+                Sku: null,
+                BiosVersion: null),
+            Failure: null,
+            HostFirmwareCompatibility.ModelScoped);
+        Assert.True(ProductionBatteryFactory.IsExactModelScopedRz090581Identity(identity));
+        return ProductionBatteryFactory.CreateWindowsComposedFor(identity);
     }
 
     private static JsonObject ProjectNativeProfileCapabilities(DeviceCapabilities capabilities)

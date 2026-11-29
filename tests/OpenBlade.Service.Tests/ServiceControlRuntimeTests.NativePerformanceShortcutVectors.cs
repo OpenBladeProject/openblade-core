@@ -28,7 +28,7 @@ public sealed partial class ServiceControlRuntimeTests
     {
         string? output = Environment.GetEnvironmentVariable(RegenerateNativePerformanceShortcutVectors);
         IReadOnlySet<PerformancePreset> rz09_0581 =
-            ProductionBatteryFactory.CreateWindows().Capabilities.PerformancePresets;
+            ExactRz090581BatteryFactory().Capabilities.PerformancePresets;
         var sets = new (string Name, IReadOnlySet<PerformancePreset>? Presets)[]
         {
             ("rz09-0581", rz09_0581),
