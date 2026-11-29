@@ -28,10 +28,14 @@ internal static class ManagedMailboxStartup
         try
         {
             legacy = acquireLegacy(native);
+            // Contention is not unavailability: enrollment storage another
+            // process holds propagates for admission to retry, rather than
+            // starting this run unenrolled.
             try { run = enroll(native); }
-            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            catch (Exception error) when (!NativeCustodyAdmission.IsContention(error)
+                && (error is IOException or InvalidDataException or UnauthorizedAccessException
                 or System.Security.Cryptography.CryptographicException
-                or System.Text.Json.JsonException or FormatException || native.PackageTrust.IsAuthenticationFailure(error))
+                or System.Text.Json.JsonException or FormatException || native.PackageTrust.IsAuthenticationFailure(error)))
             { System.Diagnostics.Trace.TraceWarning("Optional managed mailbox enrollment unavailable: {0}", error.Message); }
             if (run is null) { ordinary = unenrolled(native); }
             native.RequireSafe();

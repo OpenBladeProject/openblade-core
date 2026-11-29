@@ -124,13 +124,38 @@ other exception fails startup without a fence, and SCM restarts the Service. A
 release build installed on a PC with retained LocalDev native or transfer
 history therefore stays stopped until a LocalDev build resolves that history.
 
-A sharing or lock violation that reaches admission, such as a stopping Service
-that still owns its handoff exclusion, is not a fence. Startup retries it for
-about six seconds, logging each wait, then logs one critical entry with the
-held path and Win32 error and fails, so Setup's restart actions start the
-Service again. Optional mailbox storage and the legacy exclusion currently
-treat contention as absent storage instead, tracked in
-[#1021](https://github.com/OpenBladeProject/openblade-core/issues/1021).
+A sharing (Win32 error 32) or lock (33) violation is not a fence, at any depth
+of the failure, including inside a `NativeRecoveryException`. Startup retries
+it for about six seconds, logging each wait, then logs one critical entry with
+the held path and Win32 error and fails, so Setup's restart actions start the
+Service again. Every admission open, whether a directory, a lock or a record,
+is retried this way when the held entry itself, not a reparse target, passes
+the same owner and DACL check as a successful open; no admission path treats
+it as absent storage. For example:
+
+- the native root's `writer.lock`, `owner\writer.lock` and each retained
+  epoch's `attempts\custody.lock`;
+- the handoff exclusion, `exclusion.lock`, for example while a stopping
+  Service still owns it;
+- the optional handoff storage: `%ProgramData%\OpenBlade`, its `writer.lock`,
+  the `ManagedHandoff` child and that child's records and locks;
+- the legacy `%ProgramData%\OpenBlade.ManagedHandoff` root, its
+  `exclusion.lock` and its records;
+- in a LocalDev build, the storage an enrolled run opens.
+
+A held entry that fails that check, or whose descriptor cannot be read,
+refuses as untrusted instead, naming the path, so its owner cannot turn a
+refusal into a retry by holding it open. Optional storage that is missing or untrusted
+(Win32 errors 2, 3 or 5, or an ownership, protection, creation or record
+refusal) stays optional, even while another process holds it: startup
+continues without it on the first attempt and creates nothing in it. Required
+custody that is untrusted fences, held or not. Access denied (5) is never
+retried, because it cannot be told apart from a DACL or ownership refusal.
+
+Setup's native epoch admission and LocalDev enrollment changes take the same
+custody without this retry. A held lock fails the operation; after Setup has
+changed a native predecessor, it then requires explicit native recovery
+(`PreStartTransitionInterrupted`) instead of replaying the transition.
 
 During a managed upgrade the LocalDev Service authenticates the broker's original signed package,
 verifies its actual resolved Service dependency closure and loaded module IDs,

@@ -21,7 +21,9 @@ internal static class NativeCustodyAdmission
 {
     internal enum Failure { Contention, Fence, Unclassified }
 
-    private const int SharingViolation = 32, LockViolation = 33;
+    // The Win32 errors admission retries. WindowsNativeEpochFiles checks a held
+    // entry's trust on exactly these before they can reach this classifier.
+    internal const int SharingViolation = 32, LockViolation = 33;
     private const int SharingViolationHResult = unchecked((int)0x80070020), LockViolationHResult = unchecked((int)0x80070021);
 
     // Six attempts over about six seconds: long enough for a stopping Service
@@ -49,8 +51,10 @@ internal static class NativeCustodyAdmission
     // denied (5) is fenced, not retried: these custody files are opened
     // existing and never deleted, and records are replaced only under the
     // writer lock, so a delete-pending open is not expected here and cannot be
-    // told apart from a DACL or ownership refusal.
-    private static bool IsContention(Exception error)
+    // told apart from a DACL or ownership refusal. Optional storage and
+    // enrollment filters use this same predicate, so contention they meet
+    // reaches Admit instead of being adopted as absent storage.
+    internal static bool IsContention(Exception error)
     {
         for (Exception? current = error; current is not null; current = current.InnerException)
         {
