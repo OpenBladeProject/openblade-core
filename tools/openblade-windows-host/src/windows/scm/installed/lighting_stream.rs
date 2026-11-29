@@ -187,9 +187,13 @@ impl Runtime {
         verify_retained_failure(&self.fatal)?;
         reader.custody().verify_integrity()?;
         let clean = match self.capture(sid, session, reader.custody()) {
+            // Managed `RequiresReconciliation` (ServiceControlRuntime.cs
+            // 14432): a paused record confirms no clean reading, so the
+            // stream writes no frame.
             Ok((_, fresh)) => {
                 fresh.verify_health()?;
-                fresh.admitted_at_capture().then(|| Clean::new(fresh, now))
+                (fresh.admitted_at_capture() && reader.laptop_control_pause().is_none())
+                    .then(|| Clean::new(fresh, now))
             }
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) if is_competing_controller(&error) => {
@@ -212,6 +216,22 @@ impl Runtime {
             self.lighting.wake.notify_one();
         }
         Ok(())
+    }
+
+    /// Withdraws the stream's clean reading, so no frame is written until an
+    /// origin tick confirms one (`confirm_stream_clean`): a one-shot record
+    /// that has begun to require reconciliation pauses frames at once.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    pub(in super::super) fn withdraw_stream_clean(&self) {
+        if let Some(stream) = self
+            .lighting
+            .owner
+            .borrow_mut()
+            .as_mut()
+            .and_then(|owner| owner.stream.as_mut())
+        {
+            stream.clean = None;
+        }
     }
 
     /// One frame of the animated renderer at `now`, from the stream loop

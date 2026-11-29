@@ -9,18 +9,38 @@
 //! |---|---|
 //! | codec `IsWellFormed` | decode error (`StatusRequest::validate`) |
 //! | operation gate | `Runtime::gate` |
-//! | `RequiresReconciliation` | Blocked, the pending message, after a read-only reconciliation (see below) |
-//! | `DeviceVerified`, `WritesBlocked`, `Capabilities` | Blocked, `UNAVAILABLE` |
+//! | `RequiresReconciliation` | Blocked, after a read-only reconciliation (see below), with the pending message the record then holds, or `UNAVAILABLE` once it holds none |
+//! | `DeviceVerified`, `Capabilities` | Blocked, `UNAVAILABLE` |
+//! | `WritesBlocked`: an unsettled journal row | Blocked, its reason (`write_pause`) |
+//! | `WritesBlocked`: an unsettled fan write | Blocked, `UNAVAILABLE` |
 //! | `HasFreshDirectControlPowerContext` | Blocked, `UNAVAILABLE`: a fresh write capture and its admission |
 //! | executor: identity binding | Blocked, `IDENTITY_MISMATCH` |
-//! | executor: first `writeAllowed` | Blocked, `AUTHORITY_CHANGED`: the job's first checkpoint |
-//! | executor: pending save | Blocked, the pending message: the job's claim |
+//! | executor: first `writeAllowed` | Blocked, `AUTHORITY_CHANGED`: the Reader's authorization or the job's first checkpoint; `UNAVAILABLE` when the Reader fails otherwise before the job |
+//! | executor: pending save returns false | Blocked, the pending message: the job's claim found the record changed |
+//! | executor: pending save fails | Blocked, why the record could not be saved |
 //! | executor: second `writeAllowed` | Blocked, `AUTHORITY_CHANGED`: the checkpoint before the setter |
 //! | setter `KnownNotApplied` | Blocked, `NOT_APPLIED`: a correlated FAILED or NOT_SUPPORTED reply |
 //! | setter indeterminate | Failed, `UNCONFIRMED` and its reason; the entry stays pending |
 //! | readback unknown | Failed, the pending message; the entry stays pending |
 //! | readback differs | Failed, `MISMATCH`; a tombstone is kept |
 //! | readback matches, or the write-only indicator acknowledged | Applied, managed `CreateOneShotLaptopControlResult` |
+//!
+//! A job whose worker is not confirmed stopped at its deadline may still
+//! save its claim and send its setter: the reply is Failed with the pending
+//! message, and every write pauses until the record is read again.
+//!
+//! While the record requires reconciliation, every native counterpart of a
+//! managed `RequiresReconciliation` site refuses or waits, through one
+//! predicate (`ReadSource::laptop_control_pause`), each citing its managed
+//! line: thermal, HyperBoost, fan and battery requests and the profile
+//! triggers (`write_pause`), keyboard lighting requests and brightness
+//! steps, the lighting keepalive and stream frames, the keyboard
+//! Driver-mode owner's maintenance and its release at shutdown and low
+//! power, and the temporary-charge cancel on Battery. Read-only
+//! reconciliations, the lighting doubt's resolution among them, are not
+//! paused; neither are the owned-Stop fan handback and HyperBoost's
+//! lifecycle cleanup, which managed does not pause. Managed's reactive-key
+//! pulse and lighting recovery writes have no native counterpart.
 //!
 //! A known non-submission restores the prior record (managed
 //! `RememberNonSubmissionAsync`), bound to the exact intent bytes; if the
@@ -33,7 +53,9 @@
 //!   native mutation requires (`ACTIVE_USER`).
 //! - The record is the owner custody's `laptop-control-pending.json`
 //!   (`laptop_pending_store`), not managed's `ProgramData\OpenBlade` file, in
-//!   managed's document format. Managed does not read it at handback.
+//!   managed's document format. Managed does not read it at handback, and
+//!   the native handback document has no family for it, so packaging refuses
+//!   the feature (`native_package`).
 //! - Managed reconciles pending controls on each observation; native
 //!   reconciles them read-only on the next one-shot request, which replies
 //!   managed's pending refusal, as the lighting doubt latch does.
@@ -41,8 +63,10 @@
 //!   session may map to `KnownNotApplied`, is unconfirmed here.
 //! - Native observation reads none of the three getters, so their status
 //!   members are what one-shot requests and reconciliation read.
-//! - Other native writers do not consult this record; the published
-//!   `writesBlocked` is the only cross-subsystem pause.
+//! - A paused write is refused before its intent is stored. Managed stores
+//!   it before its apply refuses (ServiceControlRuntime.cs 15176) and a
+//!   later recovery observation applies it; native reconciles only on the
+//!   next one-shot request, so a stored intent would wait for nothing.
 use super::{
     Caller, Fresh, Logon, MailboxSource, Outcome, Runtime, is_fatal_admission, remember_failure,
     verify_retained_failure,
@@ -52,7 +76,7 @@ use crate::{
         ObservedPerformance, OneShotJob, OneShotStep, ReadAdmission,
         mutation::{Permit, Settlement},
     },
-    service_status::{OneShotStatus, Snapshot},
+    service_status::Snapshot,
 };
 use openblade_domain::thermal_mutation::{Destination, Progress};
 use openblade_protocol::laptop_control::{FunctionKeyMode, Readable, Setting};
@@ -82,7 +106,7 @@ const INDETERMINATE: &str = "The battery write outcome is indeterminate.";
 const MISACKNOWLEDGED: &str =
     "The acknowledged payload did not match the admitted command response.";
 const MISMATCH: &str = "The laptop control did not match the requested setting.";
-const PENDING: &str =
+pub(in super::super) const PENDING: &str =
     "OpenBlade must read the pending laptop-control state before further control writes.";
 const MICROPHONE_PENDING: &str = "The microphone indicator write is unconfirmed. Its firmware state cannot be read; control writes remain paused.";
 /// Managed `ReconcilePendingLaptopControlsAsync`'s published message.
@@ -258,11 +282,17 @@ fn parse(bytes: &[u8]) -> Option<Document> {
     .then_some(document)
 }
 
-/// Whether the record `read` returned requires reconciliation, for the
-/// status projection (`ReadSource::current_policy`): a paused record does,
-/// and so does fatal evidence.
-pub(in super::super) fn reconciliation_required(read: io::Result<Option<Vec<u8>>>) -> bool {
-    Load::from(read).map_or(true, |load| load.requires_reconciliation())
+/// Why the record `read` returned pauses control writes: managed
+/// `PendingMessage` while `RequiresReconciliation` holds, for every writer
+/// and the status projection (`ReadSource::laptop_control_pause`). A paused
+/// record pauses, and so does fatal evidence.
+pub(in super::super) fn pause(read: io::Result<Option<Vec<u8>>>) -> Option<String> {
+    match Load::from(read) {
+        Ok(load) => load
+            .requires_reconciliation()
+            .then(|| load.pending_message()),
+        Err(error) => Load::paused(&error.to_string()).failure,
+    }
 }
 
 /// Managed `knownNonSubmission`: the exact intent bytes this process saved
@@ -433,7 +463,8 @@ impl Runtime {
         custody.verify_integrity()?;
         let load = Load::from(custody.laptop_pending_read())?;
         if load.requires_reconciliation() || self.one_shot.known.borrow().is_some() {
-            let message = load.pending_message();
+            // The reconciliation only reads, so the write fences below do
+            // not hold it back.
             let readings = match self.capture(&sid, caller.session, custody.clone()) {
                 Ok((_, fresh)) if fresh.authorize().is_some() => {
                     fresh.verify_health()?;
@@ -443,12 +474,14 @@ impl Runtime {
                 Err(error) if is_fatal_admission(&error) => return Err(error),
                 Err(_) => Vec::new(),
             };
-            self.publish_one_shot(&reader, &readings)?;
+            let pause = self.publish_one_shot(&reader, &readings)?;
             // A record that no longer requires reconciliation once the known
-            // non-submission is restored admits this request.
+            // non-submission is restored admits this request. Otherwise the
+            // request is refused with the record as the reconciliation left
+            // it: its pending message, or none once nothing is pending.
             if load.requires_reconciliation() || !readings.is_empty() {
                 return Ok(OneShotReply {
-                    outcome: Outcome::blocked(message),
+                    outcome: Outcome::blocked(pause.unwrap_or_else(|| UNAVAILABLE.into())),
                     published: (!readings.is_empty()).then(|| RECONCILED.into()),
                 });
             }
@@ -457,12 +490,26 @@ impl Runtime {
         if !status.one_shot_admitted(setting) {
             return Ok(OneShotReply::refused(UNAVAILABLE));
         }
-        let fresh = match self.capture(&sid, caller.session, custody.clone()) {
-            Ok((_, fresh)) => fresh,
+        let (storage, fresh) = match self.capture(&sid, caller.session, custody.clone()) {
+            Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(_) => return Ok(OneShotReply::refused(UNAVAILABLE)),
         };
         fresh.verify_health()?;
+        // Managed `WritesBlocked` (ServiceControlRuntime.cs 5713-5721, and
+        // `LaptopControlWriteAllowed`, 11008-11011, before the setter): an
+        // unsettled journal row, HyperBoost's included, refuses with its
+        // reason, as each sibling writer's does (`write_pause`), and an
+        // unsettled fan write (managed `FanStopController
+        // .BlocksOrdinaryHardware`, which `GetStatus` projects into
+        // `WritesBlocked`) with managed's reply. Native enters no Fan Stop,
+        // so nothing else blocks.
+        if let Some(pause) = super::write_pause(&reader, &storage)? {
+            return Ok(OneShotReply::refused(&pause));
+        }
+        if self.fan_unsettled() {
+            return Ok(OneShotReply::refused(UNAVAILABLE));
+        }
         if fresh.authorize().is_none() {
             return Ok(OneShotReply::refused(UNAVAILABLE));
         }
@@ -547,25 +594,48 @@ impl Runtime {
         });
         let result = reader.mutate(permit.clone(), deadline).await;
         verify_retained_failure(&self.fatal)?;
-        if let Err(error) = result
-            && is_fatal_admission(&error)
-        {
-            return Err(error);
-        }
+        // The Reader's refusal before the job: its authorization's denial
+        // (`ErrorKind::PermissionDenied`), or another failure.
+        let refused = match result {
+            Ok(_) => None,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) => Some(error.kind()),
+        };
         let step = permit.job.step();
         let known = || Known {
             intent: intent.clone(),
             prior: prior.clone(),
         };
         Ok(match step {
-            OneShotStep::Pending => Executed::blocked(AUTHORITY_CHANGED),
+            // A worker not confirmed stopped may still save the claim and
+            // send the setter: writes pause until the record is read again
+            // (`ReadSource::laptop_control_pause`).
+            OneShotStep::Pending if reader.one_shot_in_flight() => Executed::failed(PENDING, None),
+            // Nothing was recorded or sent. An authorization refused the
+            // job, the Reader's or the first checkpoint's (managed's first
+            // `writeAllowed`), or the Reader failed before the job ran.
+            OneShotStep::Pending
+                if refused.is_none_or(|kind| kind == io::ErrorKind::PermissionDenied) =>
+            {
+                Executed::blocked(AUTHORITY_CHANGED)
+            }
+            OneShotStep::Pending => Executed::blocked(UNAVAILABLE),
             OneShotStep::Unrecorded => {
-                let reason = saved
-                    .lock()
-                    .ok()
-                    .and_then(|slot| slot.clone())
-                    .unwrap_or_else(|| INDETERMINATE.into());
-                let message = format!("Laptop-control recovery could not be saved: {reason}");
+                // Managed `TrySaveAsync` returns false when the record no
+                // longer holds what this request read, and its reply is then
+                // the record's pending message; any other failure is the
+                // reason it could not be saved.
+                let now = Load::from(custody.laptop_pending_read())?;
+                let message = if now.failure.is_some() || now.bytes != load.bytes {
+                    now.pending_message()
+                } else {
+                    let reason = saved
+                        .lock()
+                        .ok()
+                        .and_then(|slot| slot.clone())
+                        .unwrap_or_else(|| INDETERMINATE.into());
+                    format!("Laptop-control recovery could not be saved: {reason}")
+                };
                 self.remember_non_submission(&custody, known())?;
                 Executed::blocked(message)
             }
@@ -601,7 +671,24 @@ impl Runtime {
                     });
                 }
                 let next = Document::new(completed).bytes()?;
-                match custody.laptop_pending_replace(Some(&intent), &next) {
+                let saved = match custody.laptop_pending_replace(Some(&intent), &next) {
+                    Ok(()) => Ok(()),
+                    Err(error) if is_fatal_admission(&error) => return Err(error),
+                    // A replace that failed after publishing `next` saved the
+                    // completion (`Store::laptop_pending_replace`).
+                    Err(error) => {
+                        let load = Load::from(custody.laptop_pending_read())?;
+                        match load.failure {
+                            Some(failure) => Err(failure),
+                            None if load.bytes.as_deref() == Some(next.as_slice()) => Ok(()),
+                            None if load.requires_reconciliation() => Err(load.pending_message()),
+                            None => Err(format!(
+                                "Laptop-control recovery could not be saved: {error}"
+                            )),
+                        }
+                    }
+                };
+                match saved {
                     Ok(()) if matches => Executed {
                         outcome: Outcome {
                             status: APPLIED,
@@ -610,16 +697,7 @@ impl Runtime {
                         readback,
                     },
                     Ok(()) => Executed::failed(MISMATCH, readback),
-                    Err(error) if is_fatal_admission(&error) => return Err(error),
-                    Err(error) => {
-                        let load = Load::from(custody.laptop_pending_read())?;
-                        let failure = match load.failure {
-                            Some(failure) => failure,
-                            None if load.requires_reconciliation() => load.pending_message(),
-                            None => format!("Laptop-control recovery could not be saved: {error}"),
-                        };
-                        Executed::failed(failure, readback)
-                    }
+                    Err(failure) => Executed::failed(failure, readback),
                 }
             }
         })
@@ -741,22 +819,33 @@ impl Runtime {
         Ok(readings)
     }
 
-    /// Joins what this request read and whether the record now requires
-    /// reconciliation to every later status (`ReadSource::current_policy`).
+    /// Joins what this request read to every later status
+    /// (`ReadSource::current_policy`), and the record's pause as it now
+    /// stands to every later status and writer
+    /// (`ReadSource::laptop_control_pause`), which it returns. A pause
+    /// withdraws an animated renderer's clean reading, so no frame follows
+    /// before an origin tick reads the record again.
     fn publish_one_shot(
         &self,
         reader: &super::super::mailbox_read::ReadSource,
         readings: &[Setting],
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<String>> {
         let pending = Load::from(reader.custody().laptop_pending_read())?;
-        reader.update_one_shot(|status: &mut OneShotStatus| {
-            for reading in readings {
-                status.confirm(*reading);
-            }
-            status.reconciliation_required =
-                pending.requires_reconciliation() || self.one_shot.known.borrow().is_some();
-        });
-        Ok(())
+        let pause = if pending.requires_reconciliation() {
+            Some(pending.pending_message())
+        } else {
+            self.one_shot
+                .known
+                .borrow()
+                .is_some()
+                .then(|| PENDING.into())
+        };
+        reader.update_one_shot(readings, pause.clone());
+        #[cfg(feature = "service-lighting-v1")]
+        if pause.is_some() {
+            self.withdraw_stream_clean();
+        }
+        Ok(pause)
     }
 }
 

@@ -984,6 +984,29 @@ mod controls {
     /// and replies the rounded percent. At zero the keyboard is Off with its
     /// logo; a decrease from Off replies managed's minimum and an increase
     /// draws managed's visible baseline at 6%.
+    /// A pending one-shot record refuses a brightness step with managed's
+    /// pending message (ServiceControlRuntime.cs 15176), nothing sent; once
+    /// the record is read, the step goes.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    #[tokio::test]
+    async fn a_pending_one_shot_record_pauses_brightness_steps_until_read() {
+        use super::super::one_shot::{PAUSED, pend, reconcile};
+        let rig = Rig::new(MemoryFiles::default());
+        lit(&rig, [0x40, 1, 0]);
+        assert_eq!(set(&rig, 1, STATIC).await, (1, RENDERED.into()));
+        pend(&rig).await;
+        let reports = sent(&rig).len();
+        assert_eq!(step(&rig, 2, true, 1).await, (2, PAUSED.into()));
+        assert_eq!((sent(&rig).len(), brightness(&rig)), (reports, 0x1a));
+        reconcile(&rig).await;
+        assert_eq!(
+            step(&rig, 3, true, 1).await,
+            (1, "Keyboard brightness changed to 16%.".into())
+        );
+        assert_eq!(brightness(&rig), 0x2a);
+        rig.stop().await;
+    }
+
     #[tokio::test]
     async fn steps_saturate_save_and_wake_from_off() {
         let rig = Rig::new(MemoryFiles::default());
@@ -1238,4 +1261,33 @@ mod controls {
             rig.stop().await;
         }
     }
+}
+
+/// A pending one-shot record withdraws the animated stream's clean reading,
+/// and an origin tick confirms none while it pauses (ServiceControlRuntime.cs
+/// 14432): no frame goes until the record is read and a tick confirms one.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_pauses_the_stream_until_read() {
+    use super::one_shot::{pend, reconcile};
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, SPECTRUM).await.0, 1);
+    pend(&rig).await;
+    let count = frames(&rig).len();
+    let (next, _, _) = due(&rig);
+    rig.runtime.stream_frame(next).await.unwrap();
+    assert_eq!(frames(&rig).len(), count, "the clean reading was withdrawn");
+    let at = Instant::now();
+    tick(&rig, at).await;
+    let (next, _, _) = due(&rig);
+    rig.runtime.stream_frame(next.max(at)).await.unwrap();
+    assert_eq!(frames(&rig).len(), count, "a paused tick confirms nothing");
+    reconcile(&rig).await;
+    let at = Instant::now();
+    tick(&rig, at).await;
+    let (next, _, _) = due(&rig);
+    rig.runtime.stream_frame(next.max(at)).await.unwrap();
+    assert_eq!(frames(&rig).len(), count + 1);
+    rig.stop().await;
 }

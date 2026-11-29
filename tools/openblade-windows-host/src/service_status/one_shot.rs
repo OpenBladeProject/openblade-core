@@ -62,17 +62,13 @@ pub(crate) fn function_key_wire(mode: FunctionKeyMode) -> i32 {
 }
 
 /// What this process has confirmed of the three readable controls (managed
-/// `LaptopControlReadback`, retained as managed's status retains it), and
-/// whether the pending record requires reconciliation, which managed
-/// publishes as `WritesBlocked` (`GetStatus`, ServiceControlRuntime.cs
-/// 1252-1272).
+/// `LaptopControlReadback`, retained as managed's status retains it).
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OneShotStatus {
     pub(crate) startup_animation: Option<bool>,
     pub(crate) function_key_primary: Option<FunctionKeyMode>,
     pub(crate) gaming_mode: Option<bool>,
-    pub(crate) reconciliation_required: bool,
 }
 
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -92,9 +88,10 @@ impl OneShotStatus {
 impl super::Snapshot {
     /// Managed's `StartupAnimationEnabled`, `FunctionKeyPrimary` and
     /// `GamingModeEnabled` members once a readback confirmed them, and
-    /// `WritesBlocked` while the pending record requires reconciliation.
+    /// `WritesBlocked` while the pending record requires reconciliation
+    /// (`paused`; managed `GetStatus`, ServiceControlRuntime.cs 1252-1272).
     /// An unread member stays absent, which managed decodes as null.
-    pub(crate) fn with_one_shot(mut self, status: &OneShotStatus) -> Self {
+    pub(crate) fn with_one_shot(mut self, status: &OneShotStatus, paused: bool) -> Self {
         use serde_json::Value;
         if let Some(enabled) = status.startup_animation {
             self.feature_fields
@@ -110,7 +107,7 @@ impl super::Snapshot {
             self.feature_fields
                 .insert("gamingModeEnabled".into(), Value::Bool(enabled));
         }
-        if status.reconciliation_required {
+        if paused {
             self.writes_blocked = true;
         }
         self

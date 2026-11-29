@@ -822,6 +822,14 @@ impl Runtime {
         let Some(original) = original else {
             return Ok(None);
         };
+        // Managed `RequiresReconciliation` keeps a power-source destination
+        // unconsumed (ServiceControlRuntime.cs 18709): nothing is claimed,
+        // and the tick's coalescing mark is cleared, so a later tick retries
+        // the cancel once the record is read.
+        if reader.laptop_control_pause().is_some() {
+            self.temporary_event.set(None);
+            return Ok(None);
+        }
         let admission = if unresolved.is_none()
             && !original.storage.pending()
             && original.confirmed.load(Ordering::Acquire)
@@ -1102,8 +1110,10 @@ impl Runtime {
                 ));
             }
         };
-        if storage.pending() {
-            return Ok((Outcome::blocked(storage.pending_reason()?), None));
+        // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176),
+        // then the unsettled journal.
+        if let Some(pause) = super::write_pause(&reader, &storage)? {
+            return Ok((Outcome::blocked(pause), None));
         }
         fresh.verify_health()?;
         let Some(proof) = fresh.authorize() else {

@@ -479,11 +479,14 @@ impl Runtime {
         // or OpenBlade's own uncertain GPU submission, not another
         // controller, and it stays fenced until a read-only reconciliation
         // settles it, so a possibly submitted step never runs again
-        // (`admit_trigger`). A GPU fence clears without moving the epoch, so
-        // that refusal is retried once the fence clears (`Pending::gpu_pending`).
+        // (`admit_trigger`). A pending one-shot record fences it the same way
+        // (managed `RequiresReconciliation`, ServiceControlRuntime.cs 16870).
+        // A GPU fence clears without moving the epoch, so that refusal is
+        // retried once the fence clears (`Pending::gpu_pending`).
         let deadline = Instant::now() + crate::service_frame::RECONCILE_BUDGET;
+        let pause = write_pause(reader, &storage)?;
         let classes =
-            match admit_trigger(&storage, fresh.as_ref(), owed, self.gpu_fenced(deadline)).await? {
+            match admit_trigger(pause, fresh.as_ref(), owed, self.gpu_fenced(deadline)).await? {
                 TriggerAdmission::Admitted(classes) => classes,
                 TriggerAdmission::ThermalPending => return Ok(Attempt::GpuPending),
                 _ => return Ok(Attempt::Refused),

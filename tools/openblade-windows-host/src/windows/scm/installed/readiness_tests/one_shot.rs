@@ -35,6 +35,8 @@ pub(super) struct LaptopRecord {
     files: StdMutex<Option<MemoryFiles>>,
     /// The replace attempt (1-based) that fails; 0 never.
     fail_at: AtomicUsize,
+    /// The failing attempt publishes its bytes before it fails.
+    published_failure: AtomicBool,
     attempts: AtomicUsize,
     /// Every read fails with an ordinary error.
     unreadable: AtomicBool,
@@ -70,7 +72,8 @@ impl LaptopRecord {
         if let Some(before) = self.before.lock().unwrap().take() {
             before();
         }
-        if self.fail_at.load(Ordering::Acquire) == attempt {
+        let failing = self.fail_at.load(Ordering::Acquire) == attempt;
+        if failing && !self.published_failure.load(Ordering::Acquire) {
             return Err(io::Error::other("injected laptop record failure"));
         }
         if !writable || self.read()?.as_deref() != expected {
@@ -81,6 +84,9 @@ impl LaptopRecord {
             .lock()
             .unwrap()
             .insert(RECORD.into(), next.to_vec());
+        if failing {
+            return Err(io::Error::other("injected failure after publishing"));
+        }
         Ok(())
     }
     /// Fails the `nth` replace attempt from now.
@@ -89,6 +95,12 @@ impl LaptopRecord {
             self.attempts.load(Ordering::Acquire) + nth,
             Ordering::Release,
         );
+    }
+    /// Fails the `nth` replace attempt from now after it published its
+    /// bytes, as a flush or rename confirmation that fails.
+    fn fail_published(&self, nth: usize) {
+        self.published_failure.store(true, Ordering::Release);
+        self.fail(nth);
     }
 }
 
@@ -644,10 +656,11 @@ async fn an_ambiguous_submission_stops_further_writes_until_read() {
         status(&rig).await;
         assert_eq!(entries(&rig), [(0, json!(false), Value::Null, true)]);
         // Another control is refused too, and reconciles the pending one
-        // read-only.
+        // read-only. The reading resolves the entry, so the refusal names
+        // no pending state.
         assert_eq!(
             apply(&rig, 2, 2, Some(true), None).await,
-            (2, PENDING.into()),
+            (2, UNAVAILABLE.into()),
             "{fault_kind:?}"
         );
         assert_eq!(setters(&rig), 1, "{fault_kind:?}: nothing replayed");
@@ -739,11 +752,13 @@ async fn a_restart_reconciles_the_pending_record_before_any_write() {
     let files = rig.files.clone();
     rig.stop().await;
     let restarted = Rig::restarted(files);
-    // The restarted firmware never applied it.
+    // The restarted firmware never applied it. The reading leaves a
+    // tombstone that requires nothing, so the refusal names no pending
+    // state.
     status(&restarted).await;
     assert_eq!(
         apply(&restarted, 2, 0, Some(false), None).await,
-        (2, PENDING.into())
+        (2, UNAVAILABLE.into())
     );
     assert_eq!(sent(&restarted), [(0, 0x88, false)]);
     assert_eq!(entries(&restarted), [(2, json!(true), Value::Null, false)]);
@@ -855,6 +870,173 @@ async fn each_executed_request_is_recorded_in_the_history() {
             row("Applied", "Gaming Mode is on."),
             row("Failed", INDETERMINATE)
         ]
+    );
+    rig.stop().await;
+}
+
+/// Leaves the record requiring reconciliation, as a sibling writer's test
+/// sets it up: an admitted one-shot setter whose reply times out, so the
+/// entry stays pending (the fixture applied it).
+pub(super) async fn pend(rig: &Rig) {
+    status(rig).await;
+    fault(rig, OneShotFault::Timeout);
+    assert_eq!(
+        apply(rig, 200, 0, Some(false), None).await,
+        (3, INDETERMINATE.into())
+    );
+    assert_eq!(entries(rig), [(0, json!(false), Value::Null, true)]);
+}
+
+/// Reads the pending entry back: another control's request reconciles it
+/// read-only and is refused, and the record then requires nothing.
+pub(super) async fn reconcile(rig: &Rig) {
+    let setters_before = setters(rig);
+    assert_eq!(
+        apply(rig, 201, 2, Some(true), None).await,
+        (2, UNAVAILABLE.into())
+    );
+    assert_eq!(setters(rig), setters_before, "nothing replayed");
+    assert!(
+        entries(rig).iter().all(|entry| !entry.3),
+        "{:?}",
+        entries(rig)
+    );
+}
+
+/// The pending record's pause, as every sibling writer replies it.
+pub(super) const PAUSED: &str = PENDING;
+
+/// An unsettled thermal journal row (a setter whose acknowledgement is
+/// corrupt) refuses a one-shot write with its reason, as managed
+/// `WritesBlocked` does (`pendingWriteConfirmations`): nothing is saved or
+/// sent.
+#[tokio::test]
+async fn an_unsettled_thermal_journal_refuses_a_one_shot_write() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    status(&rig).await;
+    rig.port.state.lock().unwrap().corrupt_ack = Some(1);
+    let thermal = rig.set(1, value(1, 1)).await;
+    assert_ne!(thermal["result"]["status"], 1, "{thermal}");
+    assert!(
+        Storage::open(Box::new(rig.files.clone()), SID)
+            .unwrap()
+            .pending()
+    );
+    assert_eq!(
+        apply(&rig, 2, 2, Some(true), None).await,
+        (
+            2,
+            "A thermal command may have been submitted. Read-only reconciliation is required and no mutation will be replayed.".into()
+        )
+    );
+    assert!(sent(&rig).is_empty());
+    assert_eq!(firmware(&rig), [0; 4]);
+    assert!(record(&rig).is_none());
+    rig.stop().await;
+}
+
+/// A pending record pauses a thermal write with managed's pending message,
+/// nothing sent, until a read clears it; the write then goes.
+#[tokio::test]
+async fn a_pending_record_pauses_thermal_writes_until_read() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    pend(&rig).await;
+    let writes = rig.port.state.lock().unwrap().writes;
+    let thermal = rig.set(1, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 2, "{thermal}");
+    assert_eq!(thermal["result"]["message"], PAUSED);
+    assert_eq!(rig.port.state.lock().unwrap().writes, writes);
+    reconcile(&rig).await;
+    let thermal = rig.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    assert!(rig.port.state.lock().unwrap().writes > writes);
+    rig.stop().await;
+}
+
+/// A pending record pauses a fan write the same way.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn a_pending_record_pauses_fan_writes_until_read() {
+    let rig = fan_rig_with(0, 0, 2);
+    pend(&rig).await;
+    let writes = rig.port.state.lock().unwrap().writes;
+    let fan = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(fan["result"]["status"], 2, "{fan}");
+    assert_eq!(fan["result"]["message"], PAUSED);
+    assert_eq!(rig.port.state.lock().unwrap().writes, writes);
+    reconcile(&rig).await;
+    let fan = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(fan["result"]["status"], 1, "{fan}");
+    assert!(rig.port.state.lock().unwrap().writes > writes);
+    rig.stop().await;
+}
+
+/// A pending record pauses a battery write the same way.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_pending_record_pauses_battery_writes_until_read() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    pend(&rig).await;
+    let raw = rig.port.state.lock().unwrap().battery_raw;
+    let request = || battery_request(1, "setBatteryPolicy", json!({"chargeLimitPercent":70}));
+    let battery = rig.request(request()).await;
+    assert_eq!(battery["result"]["status"], 2, "{battery}");
+    assert_eq!(battery["result"]["message"], PAUSED);
+    assert_eq!(rig.port.state.lock().unwrap().battery_raw, raw);
+    reconcile(&rig).await;
+    let mut again = request();
+    again["requestId"] = json!("aaaaaaaa-bbbb-cccc-dddd-000000000002");
+    let battery = rig.request(again).await;
+    assert_eq!(battery["result"]["status"], 1, "{battery}");
+    assert_eq!(rig.port.state.lock().unwrap().battery_raw, 0xc6);
+    rig.stop().await;
+}
+
+/// The claim finds the record changed since the request read it (managed
+/// `TrySaveAsync` returns false): the reply is the record's pending message,
+/// and nothing is sent.
+#[tokio::test]
+async fn a_claim_that_finds_the_record_changed_replies_its_pending_message() {
+    // A record another request left pending.
+    let other = admitted().await;
+    pend(&other).await;
+    let pending = other.files.read(RECORD).unwrap().unwrap();
+    other.stop().await;
+    let rig = admitted().await;
+    let files = rig.files.clone();
+    *rig.custody.laptop.before.lock().unwrap() = Some(Box::new(move || {
+        files.bytes.lock().unwrap().insert(RECORD.into(), pending);
+    }));
+    assert_eq!(
+        apply(&rig, 1, 2, Some(true), None).await,
+        (2, PENDING.into())
+    );
+    assert!(sent(&rig).is_empty());
+    assert_eq!(entries(&rig), [(0, json!(false), Value::Null, true)]);
+    rig.stop().await;
+}
+
+/// A completion save that published its bytes before failing saved the
+/// completion: the reply is managed's applied one and nothing pauses.
+#[tokio::test]
+async fn a_completion_save_that_published_before_failing_is_applied() {
+    let rig = admitted().await;
+    rig.custody.laptop.fail_published(2);
+    assert_eq!(
+        apply(&rig, 1, 2, Some(true), None).await,
+        (1, "Gaming Mode is on.".into())
+    );
+    assert!(entries(&rig).is_empty());
+    status(&rig).await;
+    assert_eq!(
+        apply(&rig, 2, 2, Some(false), None).await,
+        (1, "Gaming Mode is off.".into())
     );
     rig.stop().await;
 }

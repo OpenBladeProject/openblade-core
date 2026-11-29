@@ -1509,3 +1509,36 @@ async fn a_thermal_read_publishes_no_lighting_members_interim_divergence() {
     assert_eq!(state["logoLighting"], Value::Null);
     rig.stop().await;
 }
+
+/// A pending one-shot record refuses a lighting request with managed's
+/// pending message before its intent is stored (ServiceControlRuntime.cs
+/// 15176) and holds the owned renderer's keepalive (14432), sending nothing;
+/// once the record is read, both write again.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_pauses_lighting_until_read() {
+    use super::one_shot::{PAUSED, pend, reconcile};
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, Some(STATIC), 1).await.0, 1);
+    pend(&rig).await;
+    let before = sent(&rig).len();
+    assert_eq!(
+        set(&rig, 2, Some(STATIC_GREEN), 1).await,
+        (2, PAUSED.into())
+    );
+    assert_eq!(saved(&rig), STATIC);
+    let at = due(&rig);
+    keepalive(&rig, at).await;
+    assert_eq!((sent(&rig).len(), frames(&rig)), (before, 1));
+    reconcile(&rig).await;
+    let at = due(&rig);
+    keepalive(&rig, at).await;
+    assert_eq!(frames(&rig), 2);
+    assert_eq!(
+        set(&rig, 3, Some(STATIC_GREEN), 1).await,
+        (1, RENDERED.into())
+    );
+    assert_eq!(saved(&rig), STATIC_GREEN);
+    rig.stop().await;
+}

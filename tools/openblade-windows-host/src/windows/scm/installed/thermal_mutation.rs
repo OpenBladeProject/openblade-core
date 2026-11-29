@@ -97,6 +97,26 @@ pub(super) fn verify_retained_failure(fatal: &Mutex<Option<&'static str>>) -> io
     }
 }
 
+/// Why a laptop-control write pauses before its fresh admission: the fence
+/// each native writer takes once its capture is held. The one-shot pending
+/// record requiring reconciliation pauses every control write with managed's
+/// `PendingMessage` (managed `RequiresReconciliation`, checked first, as
+/// ServiceControlRuntime.cs 15176 does), and an unsettled journal row,
+/// HyperBoost's and the fans' included, with its own reason
+/// (`Storage::pending_reason`). Read-only reconciliations take neither.
+pub(super) fn write_pause(
+    reader: &super::mailbox_read::ReadSource,
+    storage: &Storage,
+) -> io::Result<Option<String>> {
+    if let Some(pause) = reader.laptop_control_pause() {
+        return Ok(Some(pause));
+    }
+    if storage.pending() {
+        return Ok(Some(storage.pending_reason()?.into()));
+    }
+    Ok(None)
+}
+
 pub(super) fn remember_failure(fatal: &Mutex<Option<&'static str>>, error: &io::Error) {
     if let Some(cause) = error
         .get_ref()
@@ -164,9 +184,7 @@ pub(super) use lighting::{StepRequest, step_lifetime};
 #[path = "one_shot_mutation.rs"]
 mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-pub(super) use one_shot::{
-    OneShotRequest, reconciliation_required as one_shot_reconciliation_required,
-};
+pub(super) use one_shot::{OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause};
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "low_power_cleanup.rs"]
 mod low_power;
@@ -1486,11 +1504,11 @@ impl Runtime {
             }
         };
         fresh.verify_health()?;
-        if storage.pending() {
-            return Ok(Stepped::new(
-                Outcome::blocked(storage.pending_reason()?),
-                None,
-            ));
+        // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176 for
+        // a scoped intent, 6921 for HyperBoost, 16870 for a transition), then
+        // the unsettled journal.
+        if let Some(pause) = write_pause(&reader, &storage)? {
+            return Ok(Stepped::new(Outcome::blocked(pause), None));
         }
         let proof = fresh.authorize();
         fresh.verify_health()?;
