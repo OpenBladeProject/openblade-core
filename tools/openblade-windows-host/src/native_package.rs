@@ -714,10 +714,10 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
-    // GPU clock tuning writes NVIDIA driver state through an NVML module
-    // loaded from System32. Refuse its feature and its capability marker by
-    // name, before the triggers it extends, until a WinVerifyTrust and
-    // catalog gate checks the loaded module path and a packaging stage admits
+    // GPU clock tuning writes NVIDIA driver state through NVML, the display
+    // driver package's implementation admitted by the Service's driver-trust
+    // gate (`nvml_library`). Refuse its feature and its capability marker by
+    // name, before the triggers it extends, until a packaging stage admits
     // it (docs/windows-native-thermal-mutation.md).
     const GPU_CLOCK_TUNING: &str = "service-gpu-clock-tuning-v1";
     if has(GPU_CLOCK_TUNING)
