@@ -10,6 +10,11 @@ use std::sync::{
 };
 use tokio::{sync::oneshot, time::timeout};
 
+/// Bounds only waits that explicit sequencing already orders, so it turns a
+/// hang into a failure and never decides the race. A wait whose bound is the
+/// property under test keeps its own.
+pub(crate) const HANG_GUARD: Duration = Duration::from_secs(120);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlockAt {
     Verify,

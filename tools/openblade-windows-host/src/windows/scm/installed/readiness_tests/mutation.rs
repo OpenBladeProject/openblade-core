@@ -43,7 +43,9 @@ mod tfc_release;
 mod thermal_presets;
 #[path = "unclassified_external.rs"]
 mod unclassified_external;
-use crate::discovery::performance::{ReadAdmission, mutation_fixture::Fixture};
+use crate::discovery::performance::{
+    ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
+};
 #[cfg(feature = "service-fan-mutation-v2")]
 use crate::installed::readiness::thermal_mutation::Cleanup;
 #[cfg(feature = "service-hyperboost-v1")]
@@ -1283,10 +1285,6 @@ impl Drop for RetirementGate {
         self.open();
     }
 }
-/// Bounds only waits that explicit sequencing already orders, so it turns a
-/// hang into a failure and never decides the race. A wait whose bound is the
-/// property under test keeps its own.
-const HANG_GUARD: Duration = Duration::from_secs(120);
 /// What a held exchange leaves of the test clock (`Rig::held`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HeldClock {
@@ -1826,8 +1824,7 @@ impl Rig {
                 return true;
             };
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
-            let real_time =
-                state.device_mode_latency.is_some() || state.device_mode_retire_delay.is_some();
+            let real_time = state.device_mode_real_clock;
             #[cfg(not(feature = "service-keyboard-driver-mode-v1"))]
             let real_time = false;
             #[cfg(feature = "service-lighting-v1")]
@@ -5609,7 +5606,7 @@ async fn fan_v2_owned_stop_cleanup_without_a_console_user_hands_fans_back() {
         }
         r.custody.current_console.store(false, Ordering::Release);
         r.origin.stop();
-        let stopped = r.source.lock().await.drain().await;
+        let stopped = r.drain().await;
         assert_eq!(stopped.is_ok(), composed, "{composed}");
         let fans = r.port.state.lock().unwrap().fans;
         assert_eq!(fans, if composed { [0, 0] } else { [1, 1] }, "{composed}");
@@ -5668,7 +5665,7 @@ async fn fan_v2_owned_stop_cleanup_after_one_stall_hands_fans_back() {
     r.origin.stop();
     let sent = r.port.state.lock().unwrap().sent.len();
     r.port.state.lock().unwrap().exchange_stall = vec![(sent + 1, Duration::from_millis(400))];
-    assert!(r.source.lock().await.drain().await.is_ok());
+    assert!(r.drain().await.is_ok());
     let state = r.port.state.lock().unwrap();
     assert_ne!(state.sent[sent].0, 0, "the stall is a fan exchange");
     assert_eq!(state.fans, [0, 0]);
@@ -5741,6 +5738,9 @@ async fn fan_v2_owned_stop_cleanup_gets_the_drain_bound() {
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_actual_read_stop_race_retains_only_expected_cleanup_custody() {
+    // The observation outlives the whole race, and the drain runs on a held
+    // test clock (`Rig::drain`), so a loaded host spends neither bound; a read
+    // that never finishes fails at `HANG_GUARD`.
     for expected in [true, false] {
         let r = fan_rig(2, 0);
         r.get().await;
@@ -5753,7 +5753,7 @@ async fn fan_v2_actual_read_stop_race_retains_only_expected_cleanup_custody() {
             .source
             .lock()
             .await
-            .observe_performance(USER, Instant::now() + Duration::from_secs(3));
+            .observe_performance(USER, Instant::now() + HANG_GUARD);
         let stopping = async {
             let end = Instant::now() + HANG_GUARD;
             while r.port.state.lock().unwrap().opened == opened {
@@ -5773,8 +5773,11 @@ async fn fan_v2_actual_read_stop_race_retains_only_expected_cleanup_custody() {
             // Keep the original native callback retained through the Stop request.
             assert_eq!(r.port.state.lock().unwrap().writes, 4);
             held.store(true, Ordering::Release);
-            let drained = r.source.lock().await.drain().await;
-            assert_eq!(drained.is_ok(), expected);
+            // A job takes the real clock while a read is held, so the hold goes
+            // with its release: the cleanup then runs on paused time.
+            r.port.state.lock().unwrap().held_read = None;
+            let drained = r.drain().await;
+            assert_eq!(drained.is_ok(), expected, "{drained:?}");
         };
         let (read, ()) = tokio::join!(observation, stopping);
         assert!(read.unwrap().is_none());
@@ -5903,7 +5906,7 @@ async fn fan_v2_known_capacity_refusal_preserves_owner_but_uncertain_reservation
         assert_eq!(r.files.read("thermal-mutation.journal").unwrap(), before);
         assert_eq!(r.port.state.lock().unwrap().writes, 4);
         r.origin.stop();
-        let drained = r.source.lock().await.drain().await;
+        let drained = r.drain().await;
         assert_eq!(drained.is_err(), uncertain);
         assert_eq!(
             r.port.state.lock().unwrap().writes,
@@ -6019,7 +6022,7 @@ async fn fan_v2_ac_manual_deferral_is_stored_but_cleared_fan_handback_blocks() {
     );
     r.port.state.lock().unwrap().selectors = [0, 0];
     r.origin.stop();
-    assert!(r.source.lock().await.drain().await.is_ok());
+    assert!(r.drain().await.is_ok());
 }
 
 // Apply-on-handback. Managed leaves manual fans through the saved preset's own
@@ -8739,7 +8742,16 @@ async fn battery_correction_pending_history_expires_without_hiding_shared_fence(
     );
     assert_eq!(r.port.state.lock().unwrap().writes, writes);
     assert!(r.storage.pending());
-    assert!(r.source.lock().await.drain().await.is_err());
+    // The drain refuses for the fan row the shared fence keeps. It runs on a
+    // running clock (`Rig::drain`), since on the paused one the Service's wait
+    // for the status observer's thread skips to the drain deadline, and the
+    // drain can fail with "did not stop" instead.
+    let drained = r.drain().await.unwrap_err();
+    assert_eq!(
+        drained.to_string(),
+        "Fan submission remains unresolved at Stop.",
+        "{drained:?}"
+    );
 }
 
 #[cfg(feature = "service-battery-policy-v1")]
@@ -9226,9 +9238,19 @@ async fn battery_publication_policy_confirmation_does_not_renew_temporary_age() 
         .await["result"]["status"],
         1
     );
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_millis(3200)).await;
-    let status = r.get().await;
+    // The status request ages the policy by 3.2 s inside a held exchange, so the
+    // observation it starts always finishes: on a clock the test paused, the
+    // observer would race the request's refresh budget, which skips to its
+    // deadline as soon as the Service waits on the observer's thread.
+    let status = r
+        .held(
+            HeldClock::CatchUp,
+            Box::pin(async {
+                tokio::time::advance(Duration::from_millis(3200)).await;
+                r.get().await
+            }),
+        )
+        .await;
     assert_eq!(
         status["status"]["confirmedState"]["battery"]["chargeLimitPercent"], 70,
         "{status}"
@@ -10212,12 +10234,27 @@ impl HeldClocks {
                     held.debt += now - seen;
                     // A wait the test chose ends at a bound the Service keeps on
                     // the real clock, so it bills all of it.
-                    let step = if waiting {
+                    let mut step = if waiting {
                         held.debt
                     } else {
                         held.debt.min(MAX_STEP)
                     };
-                    if step < Duration::from_millis(1) {
+                    // A job thread waiting for the clock to reach an instant
+                    // (`Fixture::retire_after`) must find it there, not past
+                    // it by what the host kept that thread waiting: the
+                    // clock stops at that instant and moves on once the
+                    // thread has gone.
+                    let room = held
+                        .holders
+                        .iter()
+                        .filter_map(|holder| holder.port.clock_wait_until())
+                        .map(|until| until.saturating_duration_since(tokio::time::Instant::now()))
+                        .min();
+                    if let Some(room) = room {
+                        step = step.min(room);
+                    }
+                    let reaches = room.is_some_and(|room| step == room);
+                    if step.is_zero() || (step < Duration::from_millis(1) && !reaches) {
                         return None;
                     }
                     held.debt -= step;

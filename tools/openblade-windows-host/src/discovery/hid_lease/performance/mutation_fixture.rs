@@ -1,6 +1,7 @@
 //! Explicit in-memory native-port inputs. No Windows constructor, path or token.
 use super::mutation::Permit;
 use super::worker::Reading;
+use super::worker_tests::HANG_GUARD;
 use super::*;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 /// Edits one raw 07/8C reply frame in place.
@@ -116,14 +117,23 @@ pub(crate) struct State {
     // Every 00/84 reply times out.
     pub(crate) device_mode_mute: bool,
     // Each keyboard 00/04 or 00/84 exchange completes this long after it is
-    // sent, on the real clock, so a job that stalls costs real time.
+    // sent, on the job's paused clock (see `Fixture::worker`), so a job that
+    // stalls spends its own budget exactly and no host load can change it.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     pub(crate) device_mode_latency: Option<Duration>,
-    // A keyboard Driver-mode write job's worker retires this long after its
-    // port does, on the real clock, as a cancelled exchange that is slow to
-    // retire would.
+    // Keeps a keyboard Driver-mode job on the real clock, for a test whose
+    // subject is a delay that is itself real time, such as a record write that
+    // takes real time (`delay_at`), and so has to spend the job's budget there.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    pub(crate) device_mode_retire_delay: Option<Duration>,
+    pub(crate) device_mode_real_clock: bool,
+    // A keyboard Driver-mode write job's worker retires once the Service's
+    // clock has moved this far past its port's retirement, as a cancelled
+    // exchange that is slow to retire would. The worker spends no real time of
+    // its own: it follows the Service's clock, which a held exchange paces
+    // while the worker waits (`Threads::clocked`), so the Service's bounds and
+    // the retirement order by one clock whatever the host load.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    pub(crate) device_mode_retire_after: Option<Duration>,
     /// The keyboard lighting the 03/83, 03/80 and 03/82 queries report: the
     /// raw brightness, the logo state (0 off, 1 on) and the logo effect.
     /// An accepted 03/03, 03/00 or 03/02 setter changes its byte.
@@ -260,6 +270,12 @@ struct Threads {
     started: std::sync::atomic::AtomicUsize,
     exited: std::sync::atomic::AtomicUsize,
     hooked: std::sync::atomic::AtomicUsize,
+    /// Started threads that are waiting on the Service's clock and do nothing
+    /// until it moves (`Fixture::retire_after`), so a held clock may move for
+    /// them.
+    clocked: std::sync::atomic::AtomicUsize,
+    /// The Service-clock instant the thread counted in `clocked` waits for.
+    clock_until: Mutex<Option<Instant>>,
 }
 struct Exited(Arc<Threads>);
 impl Drop for Exited {
@@ -334,6 +350,53 @@ impl Fixture {
         let _running = Running(&self.threads);
         hook()
     }
+    /// Parks the calling job thread until the Service's `clock` has moved by
+    /// `delay` past the arrival of the request the job serves, or past now
+    /// when it serves none (`State::device_mode_retire_after`), so the host's
+    /// time before the job starts does not move the instant. The thread is not
+    /// counted as busy meanwhile, so a held clock moves for it in the Service's
+    /// own poll steps, but never past the instant it waits for
+    /// (`clock_wait_until`): the Service sees the worker retire with its clock
+    /// at that instant, however late the host ran the thread. The bound only
+    /// turns a clock that never moves into a failure.
+    fn retire_after(
+        &self,
+        clock: &tokio::runtime::Handle,
+        delay: Duration,
+        arrival: Option<Instant>,
+    ) {
+        struct Waiting<'a>(&'a Threads);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.clocked.fetch_sub(1, Ordering::AcqRel);
+                *self.0.clock_until.lock().unwrap() = None;
+            }
+        }
+        let _clock = clock.enter();
+        let until = arrival.unwrap_or_else(Instant::now) + delay;
+        let began = std::time::Instant::now();
+        *self.threads.clock_until.lock().unwrap() = Some(until);
+        // One slot holds the instant, so a second waiter on a port would be
+        // paced to the wrong one: fail instead.
+        let others = self.threads.clocked.fetch_add(1, Ordering::AcqRel);
+        assert_eq!(others, 0, "one worker at a time retires on the clock");
+        let _waiting = Waiting(&self.threads);
+        while Instant::now() < until {
+            assert!(
+                began.elapsed() < HANG_GUARD,
+                "the Service's clock did not move for a worker retiring after {delay:?}"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    /// The Service-clock instant a worker of this port waits for, while one
+    /// does (`retire_after`): a held clock moves no further until it has.
+    pub(crate) fn clock_wait_until(&self) -> Option<Instant> {
+        if self.threads.clocked.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        *self.threads.clock_until.lock().unwrap()
+    }
     /// Sets the arrivals of the request the next jobs serve (see `Arrivals`).
     pub(crate) fn arrive(&self, recipe: Option<Instant>, observation: Option<Instant>) {
         let mut arrivals = self.arrivals.lock().unwrap();
@@ -347,7 +410,8 @@ impl Fixture {
     /// Counted threads that have started and not exited.
     pub(crate) fn running_threads(&self) -> usize {
         let exited = self.exited_threads();
-        self.threads.started.load(Ordering::Acquire) - exited
+        let clocked = self.threads.clocked.load(Ordering::Acquire);
+        self.threads.started.load(Ordering::Acquire) - exited - clocked
     }
     pub(crate) fn read(
         &self,
@@ -395,7 +459,7 @@ impl Fixture {
                         || !s.exchange_stall.is_empty()
                         || s.setter_latency.is_some();
                     #[cfg(feature = "service-keyboard-driver-mode-v1")]
-                    let real = s.device_mode_latency.is_some();
+                    let real = s.device_mode_real_clock;
                     #[cfg(not(feature = "service-keyboard-driver-mode-v1"))]
                     let real = false;
                     #[cfg(feature = "service-lighting-v1")]
@@ -462,9 +526,9 @@ impl Fixture {
                         reader.retire(None).await?;
                         #[cfg(feature = "service-keyboard-driver-mode-v1")]
                         if permit.as_ref().is_some_and(|p| p.device_mode().is_some()) {
-                            let delay = fixture.state.lock().unwrap().device_mode_retire_delay;
-                            if let Some(delay) = delay {
-                                std::thread::sleep(delay);
+                            let after = fixture.state.lock().unwrap().device_mode_retire_after;
+                            if let (Some(after), Some(clock)) = (after, &service_clock) {
+                                fixture.retire_after(clock, after, arrival);
                             }
                         }
                         if permit.is_some() {

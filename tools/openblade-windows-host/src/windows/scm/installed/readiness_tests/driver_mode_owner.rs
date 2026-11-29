@@ -182,6 +182,109 @@ async fn release(rig: &Rig) -> Option<Release> {
     .await;
     rig.runtime.driver_mode_release()
 }
+/// `release`, and how long the Service's clock says it took, read inside its
+/// exchange: the exchange then ends by bringing the held clock level with the
+/// real one, which adds the time the host spent in its job threads.
+async fn release_timed(rig: &Rig) -> (Option<Release>, Duration) {
+    let spent = rig
+        .held(
+            HeldClock::Keep,
+            Box::pin(async {
+                let began = Instant::now();
+                rig.runtime
+                    .release_driver_mode(&mailbox(rig))
+                    .await
+                    .unwrap();
+                began.elapsed()
+            }),
+        )
+        .await;
+    (rig.runtime.driver_mode_release(), spent)
+}
+/// `release` whose job takes its budget from the share's deadline, as it
+/// does in production, less the `stall` the Service spends in admissions
+/// before the job starts. The share's deadline is absolute on the Service's
+/// clock, so the stall leaves the job exactly the rest of it. The test says so
+/// itself: a held clock bills the real time a host takes before the job
+/// starts as well, and the job would lose that to a loaded host.
+async fn release_after_stall(rig: &Rig, stall: Duration) -> Option<Release> {
+    rig.held(
+        HeldClock::CatchUp,
+        Box::pin(async {
+            rig.port.arrive(Some(Instant::now() + stall), None);
+            rig.runtime
+                .release_driver_mode(&mailbox(rig))
+                .await
+                .unwrap();
+        }),
+    )
+    .await;
+    rig.runtime.driver_mode_release()
+}
+/// A release that must fail, on a held clock as `release` runs.
+async fn release_fails(rig: &Rig) -> bool {
+    rig.held(
+        HeldClock::CatchUp,
+        Box::pin(async {
+            rig.runtime
+                .release_driver_mode(&mailbox(rig))
+                .await
+                .is_err()
+        }),
+    )
+    .await
+}
+/// `release` on a test clock that skips to its next timer whenever the Service
+/// has nothing to run, and how long it took on that clock. For a release that
+/// ends at a bound the Service keeps on its own clock while a job the test
+/// parked holds the lane: with nothing else able to run, the clock reaches
+/// that bound, however the host schedules meanwhile. A release that hangs
+/// reaches `HANG_GUARD` the same way and fails.
+async fn release_on_skipping_clock(rig: &Rig) -> (Option<Release>, Duration) {
+    tokio::time::pause();
+    let began = Instant::now();
+    let released =
+        tokio::time::timeout(HANG_GUARD, rig.runtime.release_driver_mode(&mailbox(rig))).await;
+    let spent = began.elapsed();
+    tokio::time::resume();
+    released.expect("the release hung").unwrap();
+    (rig.runtime.driver_mode_release(), spent)
+}
+/// The release's entry bound (`ENTRY_BUDGET`, private to the module) on the
+/// skipping clock: reached exactly, give or take the Service's 5 ms polls, and
+/// far short of the share.
+fn assert_entry_bound(spent: Duration) {
+    let entry = Duration::from_millis(150);
+    assert!(
+        spent >= entry && spent < entry + Duration::from_millis(25),
+        "{spent:?}"
+    );
+}
+/// Waits until the hook the test installed has parked its job, which it
+/// says by setting `reached`, so a boundary the test then moves finds the job
+/// at that point however slowly the host ran it. Any other hook run, such as
+/// an earlier query's, does not count. A job that never parks fails at
+/// `HANG_GUARD`.
+async fn parked(reached: &AtomicBool) {
+    tokio::time::timeout(HANG_GUARD, async {
+        while !reached.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the job parked in the held query's hook");
+}
+/// Completes once a job thread of the rig has done its work and waits only for
+/// the Service's clock to retire (`device_mode_retire_after`), so a test that
+/// drops the release then drops it with its job finished, however slowly the
+/// host got there. A job that never gets there fails at `HANG_GUARD`.
+async fn retiring(rig: &Rig) {
+    let began = std::time::Instant::now();
+    while rig.port.clock_wait_until().is_none() {
+        assert!(began.elapsed() < HANG_GUARD, "no worker retiring");
+        tokio::task::yield_now().await;
+    }
+}
 /// Arms a competing controller from the `nth` fresh authorization after
 /// the first 00/84 query of the next job is sent.
 fn refuse_after_first_query(rig: &Rig, nth: usize) {
@@ -1351,8 +1454,8 @@ async fn a_held_suspend_callback_ends_when_the_preparation_records_it() {
     let dispatcher = std::thread::spawn(move || {
         assert_ne!(std::thread::current().id(), runtime_thread);
         let hold = custody.lifecycle.notice(POWER, SUSPEND, None).unwrap();
-        accepted.send(()).unwrap();
         let at = Instant::now();
+        accepted.send(()).unwrap();
         (hold.wait(), at.elapsed())
     });
     delivered.recv().unwrap();
@@ -1361,6 +1464,9 @@ async fn a_held_suspend_callback_ends_when_the_preparation_records_it() {
     tick(&rig).await;
     let (recorded, waited) = dispatcher.join().unwrap();
     assert!(recorded);
+    // A hold that timed out reports it, so `recorded` says the preparation
+    // ended it; the bounds are the 50 ms the test kept it for and, loosely,
+    // the age the callback may be held for.
     assert!(
         waited >= Duration::from_millis(50)
             && waited < crate::installed::readiness::thermal_mutation::LOW_POWER_MAXIMUM_AGE,
@@ -1384,8 +1490,12 @@ async fn a_held_suspend_callback_ends_when_the_preparation_records_it() {
 /// release, fatal admission evidence and a preparation dropped mid-release.
 #[tokio::test]
 async fn every_exit_of_the_preparation_ends_the_hold() {
-    let fast =
-        |(recorded, waited): (bool, Duration)| recorded && waited < Duration::from_millis(100);
+    // A hold that is not recorded ends by its own timeout and reports it, so
+    // `recorded` says the exit ended it. The age is a loose bound on "at
+    // once": the timeout, not a loaded host, is what would reach it.
+    let fast = |(recorded, waited): (bool, Duration)| {
+        recorded && waited < crate::installed::readiness::thermal_mutation::LOW_POWER_MAXIMUM_AGE
+    };
     // Aged out.
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
@@ -1424,12 +1534,20 @@ async fn every_exit_of_the_preparation_ends_the_hold() {
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
     rig.runtime.hold_suspend_for_tests(&rig.custody.lifecycle);
-    rig.port.state.lock().unwrap().device_mode_retire_delay = Some(Duration::from_millis(300));
+    // The preparation is dropped once the release's job is done and only its
+    // worker's retirement, 300 ms of the Service's clock, is left.
+    rig.port.state.lock().unwrap().device_mode_retire_after = Some(Duration::from_millis(300));
     let hold = held_suspend(&rig);
-    let dropped = tokio::time::timeout(Duration::from_millis(100), tick(&rig)).await;
-    assert!(dropped.is_err(), "the release was still running");
+    let running = tokio::select! {
+        () = async { tick(&rig).await } => false,
+        () = retiring(&rig) => true,
+    };
+    assert!(
+        running,
+        "the release finished before its worker was left retiring"
+    );
     assert!(fast(wait_elsewhere(hold)), "dropped");
-    rig.port.state.lock().unwrap().device_mode_retire_delay = None;
+    rig.port.state.lock().unwrap().device_mode_retire_after = None;
 }
 
 /// WTSSESSION_NOTIFICATION codes Windows sends as it logs every user off
@@ -1965,17 +2083,28 @@ async fn a_stop_during_the_low_power_release_reads_the_dropped_job() {
         tick(&rig).await;
         let gate = Arc::new(AtomicBool::new(false));
         let hold = gate.clone();
+        let reached = Arc::new(AtomicBool::new(false));
+        let arrived = reached.clone();
         let blocked = rig.port.state.lock().unwrap().device_mode_queries + 1 + held_query;
         rig.port.state.lock().unwrap().device_mode_on_query = Some(Arc::new(move |query| {
+            if query == blocked {
+                arrived.store(true, Ordering::Release);
+            }
             while query == blocked && !hold.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }));
         suspend(&rig);
-        let dropped = tokio::time::timeout(Duration::from_millis(100), tick(&rig)).await;
+        // The release is dropped once its job is parked at the held query, so
+        // that is the point the boundary finds it at, however loaded the host:
+        // a release dropped earlier would cancel a job that never got there.
+        let running = tokio::select! {
+            () = async { tick(&rig).await } => false,
+            () = parked(&reached) => true,
+        };
         assert!(
-            dropped.is_err(),
-            "{ambiguous}: the release was still running"
+            running,
+            "{ambiguous}: the release finished before it parked"
         );
         // The generation ends before the held reply, so the dropped job
         // stops at its next authorization.
@@ -2161,7 +2290,11 @@ async fn a_stalled_keyboard_release_leaves_the_fans_their_drain_time() {
     let (mut ports, _tx) = ports(Fault::None, &events);
     ports.source = rig.source.clone();
     rig.origin.stop();
-    ports.retire().await.unwrap();
+    rig.held(
+        HeldClock::CatchUp,
+        Box::pin(async { ports.retire().await.unwrap() }),
+    )
+    .await;
     let state = rig.port.state.lock().unwrap();
     // The acquire set it; the stalled release sent no setter.
     assert_eq!(
@@ -2230,16 +2363,19 @@ async fn drop_held_fan_request(rig: &Rig) -> Arc<AtomicBool> {
 /// The gate wait and the join of active work have their own bound inside
 /// the share: a write job still holding the HID lane exhausts it, with
 /// nothing sent, well before the share ends.
+///
+/// The bound is the Service's, on its own clock, so the release runs on a
+/// clock that skips to it (`release_on_skipping_clock`) and `spent` is exactly
+/// the length of that bound: a host that is slow to run the parked job's
+/// thread cannot add to it.
 #[tokio::test]
 async fn a_held_write_job_exhausts_the_release_entry() {
-    use crate::installed::readiness::thermal_mutation::KEYBOARD_SHUTDOWN_BUDGET;
     let rig = fan_owner_rig().await;
     let held = drop_held_fan_request(&rig).await;
     let sent = keyboard(&rig).len();
-    let started = Instant::now();
-    assert_eq!(release(&rig).await, Some(Release::Exhausted));
-    let spent = started.elapsed();
-    assert!(spent < KEYBOARD_SHUTDOWN_BUDGET / 2, "{spent:?}");
+    let (released, spent) = release_on_skipping_clock(&rig).await;
+    assert_eq!(released, Some(Release::Exhausted));
+    assert_entry_bound(spent);
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
     held.store(true, Ordering::Release);
     rig.port.state.lock().unwrap().held_read = None;
@@ -2267,18 +2403,22 @@ async fn the_release_checks_the_fans_after_joining_active_work() {
 /// confirmed result. With the share over, nothing is recorded after the
 /// job: the record keeps the release's intent, owned before it, for a later
 /// read to resolve.
+///
+/// The worker retires 2.4 s after the Service's clock says its port did, and
+/// the share is read on that same held clock, so the order of the two does
+/// not depend on how the host schedules either.
 #[tokio::test]
 async fn a_worker_slow_to_retire_ends_the_release_at_its_share() {
     use crate::installed::readiness::thermal_mutation::KEYBOARD_SHUTDOWN_BUDGET;
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
-    rig.port.state.lock().unwrap().device_mode_retire_delay = Some(Duration::from_millis(2400));
-    let started = Instant::now();
-    assert_eq!(release(&rig).await, Some(Release::Restored));
-    let spent = started.elapsed();
+    rig.port.state.lock().unwrap().device_mode_retire_after = Some(Duration::from_millis(2400));
+    let (released, spent) = release_timed(&rig).await;
+    assert_eq!(released, Some(Release::Restored));
     assert!(spent >= KEYBOARD_SHUTDOWN_BUDGET, "{spent:?}");
+    // The share ends the release: the Service's poll step is all it may add.
     assert!(
-        spent < KEYBOARD_SHUTDOWN_BUDGET + Duration::from_millis(400),
+        spent < KEYBOARD_SHUTDOWN_BUDGET + Duration::from_millis(50),
         "{spent:?}"
     );
     assert_eq!((sets(&rig), mode(&rig)), (2, NORMAL));
@@ -2297,12 +2437,16 @@ async fn a_worker_slow_to_retire_ends_the_release_at_its_share() {
 #[tokio::test]
 async fn the_fans_join_a_keyboard_worker_slow_to_retire_within_their_drain_time() {
     let rig = fan_owner_rig().await;
-    rig.port.state.lock().unwrap().device_mode_retire_delay = Some(Duration::from_millis(2050));
+    rig.port.state.lock().unwrap().device_mode_retire_after = Some(Duration::from_millis(2050));
     let events = Events::default();
     let (mut ports, _tx) = ports(Fault::None, &events);
     ports.source = rig.source.clone();
     rig.origin.stop();
-    ports.retire().await.unwrap();
+    rig.held(
+        HeldClock::CatchUp,
+        Box::pin(async { ports.retire().await.unwrap() }),
+    )
+    .await;
     let state = rig.port.state.lock().unwrap();
     assert_eq!((state.device_mode, state.fans), (NORMAL, [0, 0]));
     drop(state);
@@ -2312,18 +2456,48 @@ async fn the_fans_join_a_keyboard_worker_slow_to_retire_within_their_drain_time(
 /// The release job has its own budget from its start, inside the share: a
 /// baseline read that never replies ends at that budget, well before the
 /// share would.
+///
+/// The job runs on paused time, so its budget is measured on its own clock,
+/// from its first query to its retirement, and is exact however loaded the
+/// host is. That clock says nothing of the Service's own work after the job,
+/// so the whole release is also bounded in real time: the job spends none on
+/// paused time, and what the Service adds must leave the rest of the share
+/// (`RELEASE_JOB_BUDGET` is 700 ms of it). A loaded host can only add real
+/// time, so the least of three releases is bounded; work the Service adds to
+/// every release (a sleep after the job, say) is in all three.
 #[tokio::test]
 async fn a_stalled_release_job_ends_at_its_own_budget() {
-    let (rig, _) = owner_rig(NORMAL).await;
-    tick(&rig).await;
-    rig.port.state.lock().unwrap().device_mode_latency = Some(Duration::from_secs(5));
-    let started = Instant::now();
-    assert_eq!(release(&rig).await, Some(Release::Unconfirmed));
-    let spent = started.elapsed();
-    assert!(spent >= Duration::from_millis(700), "{spent:?}");
-    assert!(spent < Duration::from_millis(800), "{spent:?}");
-    assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
-    rig.port.state.lock().unwrap().device_mode_latency = None;
+    use crate::installed::readiness::thermal_mutation::KEYBOARD_SHUTDOWN_BUDGET;
+    let mut walls = Vec::new();
+    for _ in 0..3 {
+        let (rig, _) = owner_rig(NORMAL).await;
+        tick(&rig).await;
+        let retired = Arc::new(std::sync::Mutex::new(None));
+        {
+            let retired = retired.clone();
+            let mut port = rig.port.state.lock().unwrap();
+            port.device_mode_latency = Some(Duration::from_secs(5));
+            port.on_mutation_retired = Some(Arc::new(move || {
+                *retired.lock().unwrap() = Some(Instant::now());
+            }));
+        }
+        let sent = rig.port.state.lock().unwrap().sent_at.len();
+        let wall = std::time::Instant::now();
+        assert_eq!(release(&rig).await, Some(Release::Unconfirmed));
+        walls.push(wall.elapsed());
+        let queried = rig.port.state.lock().unwrap().sent_at[sent];
+        let spent = retired.lock().unwrap().expect("the job retired") - queried;
+        assert!(spent >= Duration::from_millis(700), "{spent:?}");
+        assert!(spent < Duration::from_millis(800), "{spent:?}");
+        rig.port.state.lock().unwrap().on_mutation_retired = None;
+        assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
+        rig.port.state.lock().unwrap().device_mode_latency = None;
+    }
+    let least = walls.iter().min().unwrap();
+    assert!(
+        *least < KEYBOARD_SHUTDOWN_BUDGET - Duration::from_millis(700),
+        "{walls:?}"
+    );
 }
 
 /// A release whose measured pace cannot fit the setter, its acknowledgement
@@ -2400,10 +2574,10 @@ async fn fatal_evidence_from_the_lane_fails_the_release() {
 }
 
 /// A request holding the mutation gate exhausts the release's entry, with
-/// nothing sent, well before the share ends.
+/// nothing sent, well before the share ends, measured as
+/// `a_held_write_job_exhausts_the_release_entry` does.
 #[tokio::test]
 async fn a_request_holding_the_gate_exhausts_the_release_entry() {
-    use crate::installed::readiness::thermal_mutation::KEYBOARD_SHUTDOWN_BUDGET;
     let rig = fan_owner_rig().await;
     let held = Arc::new(AtomicBool::new(false));
     let sent = rig.port.state.lock().unwrap().sent.len();
@@ -2427,16 +2601,14 @@ async fn a_request_holding_the_gate_exhausts_the_release_entry() {
         {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        let started = Instant::now();
-        let outcome = release(&rig).await;
-        let spent = started.elapsed();
+        let (outcome, spent) = release_on_skipping_clock(&rig).await;
         held.store(true, Ordering::Release);
         rig.port.state.lock().unwrap().held_read = None;
         (outcome, spent)
     };
     let (_, (outcome, spent)) = tokio::join!(mutation, releasing);
     assert_eq!(outcome, Some(Release::Exhausted));
-    assert!(spent < KEYBOARD_SHUTDOWN_BUDGET / 2, "{spent:?}");
+    assert_entry_bound(spent);
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (keys, DRIVER));
     rig.stop().await;
 }
@@ -2450,8 +2622,12 @@ async fn slow_admissions_leave_the_release_job_only_the_rest_of_the_share() {
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
     rig.port.state.lock().unwrap().device_mode_latency = Some(Duration::from_millis(100));
-    *rig.custody.owned_stop_stall.lock().unwrap() = Some((1, Duration::from_millis(600)));
-    assert_eq!(release(&rig).await, Some(Release::Exhausted));
+    let stall = Duration::from_millis(600);
+    *rig.custody.owned_stop_stall.lock().unwrap() = Some((1, stall));
+    assert_eq!(
+        release_after_stall(&rig, stall).await,
+        Some(Release::Exhausted)
+    );
     assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
     rig.port.state.lock().unwrap().device_mode_latency = None;
     rig.stop().await;
@@ -2501,12 +2677,7 @@ async fn each_release_fatal_backstop_holds_on_its_own() {
                 .store(true, Ordering::Release);
         }
     }));
-    assert!(
-        rig.runtime
-            .release_driver_mode(&mailbox(&rig))
-            .await
-            .is_err()
-    );
+    assert!(release_fails(&rig).await);
     rig.custody.fatal_health.store(false, Ordering::Release);
 
     // Fatal evidence another holder of the custody retained while the job
@@ -2522,25 +2693,15 @@ async fn each_release_fatal_backstop_holds_on_its_own() {
             *retained.lock().unwrap() = Some("injected retained evidence");
         }
     }));
-    rig.port.state.lock().unwrap().device_mode_retire_delay = Some(Duration::from_millis(2400));
-    assert!(
-        rig.runtime
-            .release_driver_mode(&mailbox(&rig))
-            .await
-            .is_err()
-    );
+    rig.port.state.lock().unwrap().device_mode_retire_after = Some(Duration::from_millis(2400));
+    assert!(release_fails(&rig).await);
     assert_eq!(mode(&rig), NORMAL);
 
     // A fatal worker error is retained, so later steps fail too.
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
     rig.port.state.lock().unwrap().mutation_worker_error = Some(fatal());
-    assert!(
-        rig.runtime
-            .release_driver_mode(&mailbox(&rig))
-            .await
-            .is_err()
-    );
+    assert!(release_fails(&rig).await);
     rig.port.state.lock().unwrap().mutation_worker_error = None;
     rig.runtime.driver_mode_due_for_tests();
     assert!(try_tick(&rig).await.is_err());
