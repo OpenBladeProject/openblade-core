@@ -139,7 +139,11 @@ async fn stop_ends_a_disconnected_request_within_its_budget() {
             for _ in 0..100 {
                 tokio::task::yield_now().await;
             }
-            assert_eq!(connections.len(), 1, "the request outlives its client");
+            // `len` also counts a finished task not yet joined.
+            assert!(
+                connections.try_join_next().is_none(),
+                "the request outlives its client"
+            );
             let began = std::time::Instant::now();
             rig.origin.stop();
             connections.shutdown().await;

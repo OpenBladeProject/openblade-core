@@ -23,9 +23,11 @@
 //!
 //! After a rearm is attempted, whether or not it persisted, the status is
 //! republished at once, before any step runs, as managed publishes
-//! AwaitingObservation right after its rearm. A request a client disconnect
-//! drops after that point leaves the rearmed status published. Native
-//! derives the convergence member from the ledger at each publication.
+//! AwaitingObservation right after its rearm. A request Stop aborts, or a
+//! step dropped past `RECONCILE_MARGIN`, after that point leaves the
+//! rearmed status published; a client disconnect drops nothing
+//! (`readiness::serve_mutation`). Native derives the convergence member
+//! from the ledger at each publication.
 //!
 //! Deviations, each because native holds no managed state for them: the
 //! request capture (`capture_intent`) precedes the pending and ledger checks,

@@ -1589,8 +1589,9 @@ for the three requests that reconcile saved intent their own pace and
 margin. Stop still aborts every connection task with its request in it, so
 the drain's budget is unchanged, nothing a request does outlives the
 Service, and an aborted request leaves its journal or record as it does when
-its client is still connected. A fatal admission failure a request returns
-stops the Service whether or not its client is still connected.
+its client is still connected. A runtime failure a request returns, from its
+snapshot or its runtime, stops the Service whether or not its client is still
+connected.
 
 Two requests still end at a disconnect, where managed's run on: an
 observation, after any laptop-control reconciliation it ran, and the

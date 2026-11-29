@@ -1272,8 +1272,9 @@ fn reconciles(request: &StatusRequest) -> bool {
 /// The request stays bounded as a connected one is: by `mutation_budget`,
 /// or for `reconciles` by its own runtime, and by Stop, which aborts the
 /// connection task with the request in it (`serve_connections`), so nothing
-/// it does outlives the Service. A fatal admission failure it returns stops
-/// the Service whether or not its client is still there.
+/// it does outlives the Service. A runtime failure it returns, from its
+/// snapshot or its runtime, stops the Service whether or not its client is
+/// still there.
 #[cfg(feature = "service-thermal-mutation-v1")]
 async fn serve_mutation(
     stream: &mut dyn Stream,
