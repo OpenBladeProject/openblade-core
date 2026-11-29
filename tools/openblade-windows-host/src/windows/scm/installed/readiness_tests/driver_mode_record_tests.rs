@@ -809,15 +809,15 @@ async fn a_release_claim_slower_than_its_allowance_sends_no_setter() {
     let (rig, _) = owner_rig(NORMAL).await;
     tick(&rig).await;
     let acquired = rig.custody.driver_mode.writes().len();
-    // A zero latency keeps the job on the real clock the claim's delay
-    // spends, with no exchange slower than the fixture's own.
-    rig.port.state.lock().unwrap().device_mode_latency = Some(Duration::ZERO);
+    // The claim's delay is real time, so the job stays on the real clock that
+    // delay spends, with no exchange slower than the fixture's own.
+    rig.port.state.lock().unwrap().device_mode_real_clock = true;
     rig.custody
         .driver_mode
         .delay_at(1, Duration::from_millis(640));
     let sent = keyboard(&rig).len();
     assert_eq!(release(&rig).await, Some(Release::Exhausted));
-    rig.port.state.lock().unwrap().device_mode_latency = None;
+    rig.port.state.lock().unwrap().device_mode_real_clock = false;
     assert_eq!(sent_from(&rig, sent), [0x84]);
     assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
     let writes = rig.custody.driver_mode.writes();

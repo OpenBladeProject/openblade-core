@@ -1827,7 +1827,7 @@ impl Rig {
             };
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             let real_time =
-                state.device_mode_latency.is_some() || state.device_mode_retire_delay.is_some();
+                state.device_mode_real_clock || state.device_mode_retire_delay.is_some();
             #[cfg(not(feature = "service-keyboard-driver-mode-v1"))]
             let real_time = false;
             #[cfg(feature = "service-lighting-v1")]
@@ -10212,12 +10212,27 @@ impl HeldClocks {
                     held.debt += now - seen;
                     // A wait the test chose ends at a bound the Service keeps on
                     // the real clock, so it bills all of it.
-                    let step = if waiting {
+                    let mut step = if waiting {
                         held.debt
                     } else {
                         held.debt.min(MAX_STEP)
                     };
-                    if step < Duration::from_millis(1) {
+                    // A job thread waiting for the clock to reach an instant
+                    // (`Fixture::retire_after`) must find it there, not past
+                    // it by what the host kept that thread waiting: the
+                    // clock stops at that instant and moves on once the
+                    // thread has gone.
+                    let room = held
+                        .holders
+                        .iter()
+                        .filter_map(|holder| holder.port.clock_wait_until())
+                        .map(|until| until.saturating_duration_since(tokio::time::Instant::now()))
+                        .min();
+                    if let Some(room) = room {
+                        step = step.min(room);
+                    }
+                    let reaches = room.is_some_and(|room| step == room);
+                    if step.is_zero() || (step < Duration::from_millis(1) && !reaches) {
                         return None;
                     }
                     held.debt -= step;
