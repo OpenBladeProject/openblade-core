@@ -304,7 +304,10 @@ async fn the_native_exit_wait_signals_once_its_handle_does() {
     let unset = event();
     let (wait, signal) = native::ExitWait::register(unset.as_raw_handle()).unwrap();
     drop(wait);
-    assert!(signal.await.is_err());
+    let dropped = tokio::time::timeout(Duration::from_secs(5), signal)
+        .await
+        .expect("dropping the wait never released its sender");
+    assert!(dropped.is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -364,6 +367,22 @@ async fn a_refused_admission_launches_nothing() {
             .await
             .is_err()
     );
+}
+
+/// The installed launcher keeps the admission it is given, so every launch
+/// of the installed helper runs it first. Checked without launching: a lost
+/// admission would otherwise start the real installed image.
+#[cfg(feature = "service-live-readings-v1")]
+#[test]
+fn the_installed_launcher_keeps_its_admission() {
+    let launcher = InstalledLauncher::new(Arc::new(|| Err(io::Error::from_raw_os_error(1060))));
+    assert!(matches!(launcher.0.image.directory, Directory::Installed));
+    let admit = launcher
+        .0
+        .admission
+        .as_ref()
+        .expect("the admission was dropped");
+    assert_eq!(admit().unwrap_err().raw_os_error(), Some(1060));
 }
 
 /// The command line is the fixed image name and its fixed arguments.

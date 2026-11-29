@@ -318,6 +318,9 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-live-readings-v1 -- cpu_worker
+          # The inert fixture smoke is the only test of the real process exit
+          # signal and pipe ownership. It launches only the test fixture.
+          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --features cpu-worker-fixture --test cpu_worker_windows -- --include-ignored
 
       # The default test run builds neither candidate. Run the shared-fixture
       # IPC decoder tests in the Service build that admits every request and
