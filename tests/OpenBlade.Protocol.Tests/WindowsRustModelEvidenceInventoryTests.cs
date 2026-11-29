@@ -9,6 +9,7 @@ namespace OpenBlade.Protocol.Tests;
 public sealed class WindowsRustModelEvidenceInventoryTests
 {
     private const string FixturePath = "tests/OpenBlade.Protocol.Tests/Fixtures/windows-rust-model-evidence-inventory.json";
+    private const string Regenerate = "OPENBLADE_REGENERATE_MODEL_EVIDENCE_INVENTORY";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     // These are pointers to the typed backend admission evidence for the two
@@ -39,8 +40,17 @@ public sealed class WindowsRustModelEvidenceInventoryTests
         string repository = FindRepositoryRoot();
         InventorySnapshot snapshot = ProjectInventory();
         ValidatePhysicalEvidencePointers(repository, snapshot);
-        using JsonDocument expected = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(repository, FixturePath)));
         JsonElement actual = JsonSerializer.SerializeToElement(snapshot, JsonOptions);
+        // Set this variable to rewrite the baseline after a reviewed catalog
+        // change, then review the fixture diff before committing it.
+        if (Environment.GetEnvironmentVariable(Regenerate) == "1")
+        {
+            File.WriteAllText(Path.Combine(repository, FixturePath),
+                JsonSerializer.Serialize(actual, new JsonSerializerOptions { WriteIndented = true }) + "\n",
+                new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            return;
+        }
+        using JsonDocument expected = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(repository, FixturePath)));
         Assert.True(JsonElement.DeepEquals(expected.RootElement, actual),
             "The frozen Windows model and feature evidence inventory differs from the production catalog.");
     }
