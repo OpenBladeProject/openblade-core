@@ -403,3 +403,68 @@ fn a_verbatim_drive_prefix_is_removed() {
         assert_eq!(native::plain(path), std::path::Path::new(plain), "{path:?}");
     }
 }
+
+/// The private pipes carry the protected DACL: no access for Everyone,
+/// Anonymous or other users, as the default pipe DACL would give.
+#[allow(unsafe_code)]
+#[test]
+fn the_private_pipes_admit_only_system_and_their_owner() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_WRITE, LocalFree},
+        Security::{
+            Authorization::{
+                ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo,
+                SDDL_REVISION_1, SE_KERNEL_OBJECT,
+            },
+            DACL_SECURITY_INFORMATION,
+        },
+        Storage::FileSystem::PIPE_ACCESS_INBOUND,
+    };
+    let (_server, client) = native::pipe(
+        "OpenBlade-PipeSecurityTest",
+        PIPE_ACCESS_INBOUND,
+        GENERIC_WRITE,
+    )
+    .unwrap();
+    let mut descriptor = std::ptr::null_mut();
+    // SAFETY: a live handle with READ_CONTROL and writable outputs; the
+    // descriptor is freed below.
+    let result = unsafe {
+        GetSecurityInfo(
+            client.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    assert_eq!(result, 0);
+    let mut text = std::ptr::null_mut();
+    let mut length = 0;
+    // SAFETY: the descriptor read above and writable outputs.
+    let converted = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut text,
+            &mut length,
+        )
+    };
+    assert_ne!(converted, 0);
+    // SAFETY: the conversion returned `length` units, terminator included.
+    let sddl = String::from_utf16(unsafe { std::slice::from_raw_parts(text, length as usize - 1) })
+        .unwrap();
+    // SAFETY: both were allocated with LocalAlloc by the calls above.
+    unsafe {
+        LocalFree(text.cast());
+        LocalFree(descriptor);
+    }
+    assert!(sddl.starts_with("D:P"), "{sddl}");
+    assert_eq!(sddl.matches("(A;").count(), 2, "{sddl}");
+    assert!(sddl.contains(";;;SY)") && sddl.contains(";;;OW)"), "{sddl}");
+}

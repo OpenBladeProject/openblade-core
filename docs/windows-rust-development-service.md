@@ -2123,7 +2123,8 @@ The fixture launcher supplies the absolute image path and an explicit stdio
 handle list to `CreateProcessW`. Windows assigns the child to the unnamed,
 non-inheritable kill-on-close job as part of creation. The launcher releases the
 private pipe stream to the supervisor after creation and pipe registration
-succeed. The parent uses overlapped I/O and the child writes only two typed
+succeed. Each pipe is a first instance with a protected DACL for LocalSystem
+and its creating owner alone, and its client must be this process. The parent uses overlapped I/O and the child writes only two typed
 replies. Standard error goes to `NUL`. The original process handle must signal
 before replacement. The stop deadline bounds the caller's wait, while the
 observer retains the handle and keeps checking after a timeout or a failed

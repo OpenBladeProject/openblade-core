@@ -20,9 +20,15 @@ use windows_sys::{
     Win32::{
         Foundation::{
             ERROR_INSUFFICIENT_BUFFER, GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT,
-            INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            INVALID_HANDLE_VALUE, LocalFree, SetHandleInformation, WAIT_FAILED, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
         },
-        Security::SECURITY_ATTRIBUTES,
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
+            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+        },
         Storage::FileSystem::{
             CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ,
             OPEN_EXISTING, PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND, SECURITY_IDENTIFICATION,
@@ -288,7 +294,44 @@ fn kill_job() -> Result<OwnedHandle, Fault> {
     Ok(job)
 }
 
-fn pipe(
+/// The private pipes' protected DACL: full access for LocalSystem and the
+/// creating token's owner, and none for anyone else. The default named-pipe
+/// DACL also gives Everyone and Anonymous read access, which would let
+/// another local user open the single instance first.
+const PIPE_SECURITY: &str = "D:P(A;;GA;;;SY)(A;;GA;;;OW)";
+
+/// A self-relative security descriptor from `PIPE_SECURITY`.
+struct PipeSecurity(PSECURITY_DESCRIPTOR);
+
+impl PipeSecurity {
+    fn new() -> Result<Self, Fault> {
+        let sddl: Vec<u16> = PIPE_SECURITY.encode_utf16().chain([0]).collect();
+        let mut descriptor = null_mut();
+        // SAFETY: a terminated SDDL string and writable descriptor storage;
+        // the size output is optional.
+        check(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    null_mut(),
+                )
+            },
+            Stage::Pipe,
+        )?;
+        Ok(Self(descriptor))
+    }
+}
+
+impl Drop for PipeSecurity {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor was allocated by LocalAlloc in the conversion.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
+pub(super) fn pipe(
     prefix: &str,
     server_access: u32,
     client_access: u32,
@@ -310,7 +353,14 @@ fn pipe(
         u64::from_be_bytes(nonce.data4),
     );
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    // SAFETY: the name is terminated, with default security and one local instance.
+    let descriptor = PipeSecurity::new()?;
+    let server_security = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
+    };
+    // SAFETY: the name is terminated, the descriptor outlives the call, and
+    // the first-instance flag refuses a name another process created first.
     let server = owned(
         unsafe {
             CreateNamedPipeW(
@@ -321,7 +371,7 @@ fn pipe(
                 PIPE_BUFFER,
                 PIPE_BUFFER,
                 0,
-                null(),
+                &server_security,
             )
         },
         Stage::Pipe,
