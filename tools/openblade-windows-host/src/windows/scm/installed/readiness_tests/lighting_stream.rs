@@ -978,12 +978,6 @@ mod controls {
         rig.port.state.lock().unwrap().lighting[0]
     }
 
-    /// Managed's ±0x10 raw step on a lit keyboard: the 03/03 fast setter with
-    /// no readback, the first step reading 03/83 and the next reusing the
-    /// raw it set. Each step saves the override with the request's lifetime
-    /// and replies the rounded percent. At zero the keyboard is Off with its
-    /// logo; a decrease from Off replies managed's minimum and an increase
-    /// draws managed's visible baseline at 6%.
     /// A pending one-shot record refuses a brightness step with managed's
     /// pending message (ServiceControlRuntime.cs 15176), nothing sent; once
     /// the record is read, the step goes.
@@ -1007,6 +1001,34 @@ mod controls {
         rig.stop().await;
     }
 
+    /// A pending one-shot record refuses a refresh-rate change with
+    /// managed's `WritesBlocked` reply (ServiceControlRuntime.cs 4764-4778),
+    /// the rate unchanged; once the record is read, the change goes.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    #[tokio::test]
+    async fn a_pending_one_shot_record_pauses_refresh_rate_changes_until_read() {
+        use super::super::one_shot::{pend, reconcile};
+        const UNAVAILABLE: &str =
+            "The lighting refresh rate cannot change while laptop controls are unavailable.";
+        let rig = Rig::new(MemoryFiles::default());
+        pend(&rig).await;
+        assert_eq!(rate(&rig, 1, 1).await, (2, UNAVAILABLE.into()));
+        assert_eq!(rig.runtime.lighting_rate_for_tests(), RefreshRate::ThirtyHz);
+        reconcile(&rig).await;
+        assert_eq!(
+            rate(&rig, 2, 1).await,
+            (1, "Keyboard lighting is running at 60 Hz.".into())
+        );
+        assert_eq!(rig.runtime.lighting_rate_for_tests(), RefreshRate::SixtyHz);
+        rig.stop().await;
+    }
+
+    /// Managed's ±0x10 raw step on a lit keyboard: the 03/03 fast setter with
+    /// no readback, the first step reading 03/83 and the next reusing the
+    /// raw it set. Each step saves the override with the request's lifetime
+    /// and replies the rounded percent. At zero the keyboard is Off with its
+    /// logo; a decrease from Off replies managed's minimum and an increase
+    /// draws managed's visible baseline at 6%.
     #[tokio::test]
     async fn steps_saturate_save_and_wake_from_off() {
         let rig = Rig::new(MemoryFiles::default());

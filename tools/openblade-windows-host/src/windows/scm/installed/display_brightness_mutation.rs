@@ -232,6 +232,13 @@ impl Runtime {
                 .custody()
                 .verify_integrity()
                 .inspect_err(|error| remember_failure(&self.fatal, error))?;
+            // Managed refuses a press while `WritesBlocked`, the pending
+            // laptop-control record's pause included, with its device reply
+            // (ServiceControlRuntime.cs 3451-3459), after any owed release,
+            // as `set_usage` releases before it admits.
+            if reader.laptop_control_pause().is_some() {
+                return Ok(None);
+            }
             match self.admit_display_brightness(&sid, caller.session, reader.custody()) {
                 Ok(fresh) if fresh.authorize().is_some() => {
                     Ok(Some(Box::new(move || fresh.authorize().is_some())))

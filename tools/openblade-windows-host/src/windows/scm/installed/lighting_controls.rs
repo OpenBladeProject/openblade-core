@@ -403,7 +403,10 @@ impl Runtime {
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(_) => return refused(RATE_UNAVAILABLE),
         }
-        if fresh.authorize().is_none() {
+        // Managed refuses the change while `WritesBlocked`, the pending
+        // laptop-control record's pause included, after the delegation
+        // check (ServiceControlRuntime.cs 4764-4778).
+        if reader.laptop_control_pause().is_some() || fresh.authorize().is_none() {
             return refused(RATE_UNAVAILABLE);
         }
         // Managed refuses the change on an unclassified adapter that fresh

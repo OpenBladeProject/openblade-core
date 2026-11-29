@@ -448,3 +448,32 @@ async fn a_caller_without_access_is_refused_as_a_client_fault() {
     rig.get().await;
     rig.stop().await;
 }
+
+/// A pending one-shot record refuses a press with managed's device reply,
+/// as its `WritesBlocked` does (ServiceControlRuntime.cs 3451-3459): nothing
+/// reaches the lane. A release still goes, as managed releases before that
+/// check, and once the record is read the press goes.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_refuses_a_press_until_read() {
+    use super::one_shot::{pend, reconcile};
+    let rig = Rig::new(MemoryFiles::default());
+    pend(&rig).await;
+    assert_eq!(
+        rig.request(usage(1, 0x70)).await["result"],
+        result(2, DEVICE_REQUIRED)
+    );
+    assert!(usages(&rig).is_empty());
+    assert_eq!(
+        rig.request(usage(2, 0)).await["result"],
+        result(1, SUBMITTED)
+    );
+    assert_eq!(usages(&rig), [0]);
+    reconcile(&rig).await;
+    assert_eq!(
+        rig.request(usage(3, 0x70)).await["result"],
+        result(1, SUBMITTED)
+    );
+    assert_eq!(usages(&rig), [0, 0x70]);
+    rig.stop().await;
+}
