@@ -44,15 +44,16 @@ mod mailbox_read;
 #[path = "ownership.rs"]
 pub(super) mod ownership;
 
-// NVIDIA's NVML: one System32-only loader for the GPU temperature reader and
-// the clock-offset backend, and that backend, which only
-// `service-gpu-clock-tuning-v1` composes (`thermal_gpu`).
+// NVIDIA's NVML: one System32-only loader, behind its driver-trust gate, for
+// the GPU temperature reader and the clock-offset backend, and that backend,
+// whose Windows writer only `service-gpu-clock-tuning-v1` composes
+// (`thermal_gpu`).
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "gpu_clock_offsets.rs"]
 mod gpu_clock_offsets;
 #[cfg(any(
     feature = "service-live-readings-v1",
-    feature = "service-thermal-mutation-v1"
+    feature = "service-gpu-clock-tuning-v1"
 ))]
 #[path = "nvml_library.rs"]
 mod nvml_library;

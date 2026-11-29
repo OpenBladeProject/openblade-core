@@ -979,12 +979,53 @@ marker by name. A build without the feature still refuses the request with
   library, a failed call and a value outside 10..=125 C are null, as in
   managed. A value above the codec's 115 C bound is null where managed would
   refuse the reply. No failure status is kept: a failed NVML, PDH or
-  SetupAPI call publishes null, and no diagnostics producer records why.
-  `nvml.dll` is loaded with `LOAD_LIBRARY_SEARCH_SYSTEM32`, so neither the
-  search path nor the current directory is searched for it or its
-  dependencies, and it stays loaded for the process. Like managed's
-  `[DllImport]`, the load checks no signature. A signer check is queued with
-  the package import-allowlist review of `pdh.dll` and `dxgi.dll` below.
+  SetupAPI call publishes null, and no diagnostics producer records why,
+  except for a refused `nvml.dll` (below).
+  `nvml.dll` is loaded from System32 by its full path with
+  `LOAD_LIBRARY_SEARCH_SYSTEM32`, so neither the search path nor the current
+  directory is searched for it or its dependencies, and it stays loaded for
+  the process. Unlike managed's `[DllImport]`, the Service's one NVML loader
+  (`nvml_library.rs`) admits the file first, through `driver_trust`:
+  - The `nvlddmkm` kernel service must run `nvlddmkm.sys` directly in one
+    DriverStore package directory, and that directory must hold exactly one
+    catalog.
+  - The library's embedded Authenticode signature must be trusted under
+    current Windows policy, and its signer, read from the successful
+    provider state, must be NVIDIA's identity (`CN`, `O`, `L`, `S` and `C`
+    exact; an `OU`, which is not validated identity and can change at a
+    certificate renewal, is ignored).
+  - The library must be a member of that package catalog, which must be
+    trusted under the Microsoft Windows Hardware Compatibility Publisher.
+    This is the binding that applies to NVIDIA: `package::capture` binds a
+    Razer endpoint whose service image is in `System32\drivers`, while a DCH
+    display service runs from the DriverStore, the System32 `nvml.dll` is
+    the package's renamed `nvml_loader.dll`, and NVIDIA's INF exceeds the INF
+    contract's bound.
+  - The verified file stays open, sharing only reads, until the loader has
+    mapped it, so it cannot be written, renamed or deleted between the check
+    and the load, as managed's THX adapter holds its verified file. The
+    loaded module's own path (`GetModuleFileNameW`) must be the verified
+    file's; any other module is freed again.
+
+  Nothing is allowlisted by hash, build, version or thumbprint. A refusal at
+  any step loads nothing and falls back to nothing: the reader publishes null
+  and the clock-offset backend sees NVML status 12, as for a missing library.
+  The refusal's stage, reason and message are recorded once, until they
+  change or a load is admitted, under `OpenBlade.DiagnosticTrace` in the
+  diagnostic history when the export is composed; a live-readings build
+  without the thermal runtime has no history to record into. A refusal of an
+  unchanged library and service image is reused for 60 s rather than
+  verified again at every sample, and an admitted library is verified once
+  per load, never per read. Verification runs inside the sample's NVML step on
+  the sampler's own thread, so a slow first check only drops that sample past
+  the 250 ms wait. The System32 library is NVIDIA's loader, which loads its
+  implementation from the same package itself; that load is NVIDIA code and
+  is not checked separately. `pdh.dll` and `dxgi.dll` are not loaded through
+  this site: they are Windows components the image imports, resolved by the
+  Windows loader at process start, so the same gate does not apply, and they
+  stay with the package import-allowlist review below. The gate has not run
+  against a real driver; `signtool verify /pa` and `/c NV_DISP.CAT` accept
+  this host's driver 621.24 `nvml.dll`, but that is not a run of the gate.
 
   The sample runs on its own worker thread, started by the first request,
   never on the read job. It starts beside the job, and the observation waits
@@ -1049,13 +1090,17 @@ marker by name. A build without the feature still refuses the request with
   land between them. The submission itself rechecks the envelope and the
   reset rule, and reusing a confirmed reset is refused once a resume has
   withdrawn it. `nvml.dll` is loaded through the same System32-only loader as
-  the temperature reader (`nvml_library.rs`) and, like it, checks no
-  signature: a Windows trust and catalog-membership check in that loader is a
-  tracked gate before any GPU clock-offset writer is packaged. Because a
-  bare-name load returns an `nvml.dll` already loaded from anywhere, that
-  check must verify the loaded module's path. All seven functions are
-  resolved at load, where managed binds each on first use: a missing library
-  or function reports NVML status 12 where managed reports the .NET load
+  the temperature reader (`nvml_library.rs`), behind the same signer,
+  display-package catalog and loaded-path gate (see **Temperatures** above),
+  which the feature therefore implies (`driver-api-trust`). A refused library
+  reports NVML status 12, so no query or write starts. Only
+  `service-gpu-clock-tuning-v1` compiles the Windows writer and the loader;
+  thermal-mutation builds without it compile the backend's scripted parts
+  alone. The gate is not the last packaging blocker: both package readers
+  still refuse the feature and marker by name until a packaging stage admits
+  it, with the profile triggers it extends, and `setGpuClockTuning` is not
+  served. All seven functions are resolved at load, where managed binds each
+  on first use: a missing library or function reports NVML status 12 where managed reports the .NET load
   exception, and a driver without the setter refuses a write as Unavailable
   where managed fails the set as not applied. `gpu-clock-offset-vectors.json`
   pins the controller's calls, messages and driver state against managed

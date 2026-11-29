@@ -13,8 +13,10 @@
 //! policy and the trust cache) are tested here; the Windows calls are in
 //! `windows` and are reached only through the `Machine` boundary.
 //!
-//! The NVML loader is the next consumer of `verify_authenticode_file` and
-//! `verify_catalog_members`; it does not call them yet.
+//! The Service's NVML loader (`nvml_library`) holds `nvml.dll` through
+//! `windows::hold_authenticode_file` under NVIDIA's publisher identity
+//! (`matches_publisher_identity`) and checks its membership in the display
+//! driver package's catalog with `verify_catalog_members`.
 
 pub(crate) mod inf;
 pub(crate) mod package;
@@ -114,6 +116,70 @@ pub(crate) fn validate_publishers<'a>(publishers: &[&'a str]) -> std::io::Result
 /// Managed `MatchesExpectedPublisher`: an exact, ordinal subject match.
 pub(crate) fn matches_publisher(subject: &str, expected: &[&str]) -> bool {
     expected.contains(&subject)
+}
+
+/// A publisher identity match for a vendor whose code-signing subject
+/// carries an organizational unit: every other attribute of the verified
+/// subject, in order, must equal `expected`'s exactly, and `OU` attributes
+/// are ignored. An organizational unit is not part of the organization
+/// identity a CA validates and can change when a certificate is renewed, so
+/// ignoring it keeps a compatible driver update signed under a renewed
+/// certificate admitted. A subject that does not split into attributes, a
+/// multi-valued name or an unbalanced quote matches nothing.
+#[cfg_attr(
+    not(any(
+        feature = "service-live-readings-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn matches_publisher_identity(subject: &str, expected: &str) -> bool {
+    match (identity_attributes(subject), identity_attributes(expected)) {
+        (Some(subject), Some(expected)) => !expected.is_empty() && subject == expected,
+        _ => false,
+    }
+}
+
+/// The trimmed attributes of an X.500 name string as `CertNameToStrW`
+/// writes it (`windows::verified_publisher`), other than `OU`, split at the
+/// commas outside quotes. None when an attribute has no type, is
+/// multi-valued (`+` outside quotes) or a quote is unbalanced.
+#[cfg_attr(
+    not(any(
+        feature = "service-live-readings-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    )),
+    allow(dead_code)
+)]
+fn identity_attributes(subject: &str) -> Option<Vec<&str>> {
+    let mut pieces = Vec::new();
+    let (mut start, mut quoted) = (0, false);
+    for (index, character) in subject.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            '+' if !quoted => return None,
+            ',' if !quoted => {
+                pieces.push(&subject[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if quoted {
+        return None;
+    }
+    pieces.push(&subject[start..]);
+    let mut attributes = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        let piece = piece.trim();
+        let (kind, _) = piece.split_once('=')?;
+        match kind.trim() {
+            "" => return None,
+            "OU" => {}
+            _ => attributes.push(piece),
+        }
+    }
+    Some(attributes)
 }
 
 /// One verified file as the content identity reads it: its path, length

@@ -86,11 +86,12 @@ service-profile-triggers-v1 = ["service-profiles-v1"]
 # RZ09-0581: managed ApplyPerformanceOutcomeAsync's NVML preflight, its
 # submission after the confirmed firmware write, the GPU-only setter, the
 # relinquish of unconfigured tuning, and the read-only resolution of an
-# uncertain submission, through the System32-only NVML loader. It writes
-# NVIDIA driver state, so no packaged composition implies it, and both package
-# readers refuse it by name until a WinVerifyTrust and catalog gate checks the
-# loaded module path.
-service-gpu-clock-tuning-v1 = ["service-profile-triggers-v1"]
+# uncertain submission, through the System32-only NVML loader, which admits
+# nvml.dll only after its signer and display-driver catalog trust pass
+# (`driver-api-trust`). It writes NVIDIA driver state, so no packaged
+# composition implies it, and both package readers refuse it by name until a
+# packaging stage admits it.
+service-gpu-clock-tuning-v1 = ["service-profile-triggers-v1", "driver-api-trust"]
 # Fan Stop requests served as managed serves them while its guardian is
 # unavailable: Stop and Resume are refused, Fan Stop settings and the
 # Battery Saver preference are stored in the configuration aggregate, and
@@ -188,8 +189,9 @@ service-keyboard-driver-mode-v1 = ["service-keyboard-driver-mode-read-v1", "serv
 # without one once D0 has lasted 3 s, reusing a valid reading for 10 s. The
 # CPU temperature is read from the installed OpenBlade.CpuTemperature helper,
 # launched inside a kill-on-close job after the read-only PawnIO admission,
-# whose catalog check needs the installed-driver trust. It sends no setter.
-# Packaging refuses an image that carries it.
+# whose catalog check needs the installed-driver trust, as does the NVML
+# loader's signer and catalog gate. It sends no setter. Packaging refuses an
+# image that carries it.
 service-live-readings-v1 = ["service-mailbox-observation-v1", "driver-api-trust"]
 # Read-only exportDiagnostics: the managed diagnostic archive over the status
 # the Service already publishes and the bounded in-memory managed history,
