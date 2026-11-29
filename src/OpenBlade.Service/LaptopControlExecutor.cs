@@ -45,10 +45,7 @@ internal sealed class LaptopControlExecutor
 
     internal bool RequiresReconciliation => loaded.RequiresReconciliation;
     internal string PendingMessage => loaded.Failure
-        ?? (loaded.Document?.Entries.Any(entry => entry.ReconciliationRequired
-            && entry.Requested.Control == OneShotLaptopControl.MicrophoneMuteIndicator) == true
-            ? "The microphone indicator write is unconfirmed. Its firmware state cannot be read; control writes remain paused."
-            : "OpenBlade must read the pending laptop-control state before further control writes.");
+        ?? "OpenBlade must read the pending laptop-control state before further control writes.";
 
     internal void Refresh() => loaded = store?.Load() ?? loaded;
 
@@ -70,10 +67,10 @@ internal sealed class LaptopControlExecutor
             return observed;
         }
         var entries = document.Entries.ToList();
-        foreach (LaptopControlPendingEntry pending in document.Entries.Where(entry => entry.ReconciliationRequired))
+        // Write-only entries have no getter to read. They stay as advisory
+        // diagnostics until a newer request for the same control replaces them.
+        foreach (LaptopControlPendingEntry pending in document.Entries.Where(entry => entry.BlocksWrites))
         {
-            // The microphone indicator is deliberately write-only. No getter or
-            // process restart can establish its outcome after possible submission.
             LaptopControlReadback readback = await ReadAsync(device, pending.Requested.Control, token).ConfigureAwait(false);
             if (!readback.IsKnown(pending.Requested.Control))
             {
@@ -115,15 +112,18 @@ internal sealed class LaptopControlExecutor
         {
             return new(new(ControlOperationStatus.Blocked, "The previous laptop-control request was not confirmed and will not be reapplied automatically. Use the explicit laptop control to request it again."), Unknown, false);
         }
-        bool writeOnly = requested.Control == OneShotLaptopControl.MicrophoneMuteIndicator;
+        bool writeOnly = LaptopControlPendingEntry.IsWriteOnly(requested.Control);
         if (!writeAllowed())
         {
             return Blocked("Laptop-control write authority changed before submission.");
         }
         LaptopControlPendingEntry[] retained = [.. document.Entries.Where(entry => entry.Requested.Control != requested.Control)];
         LaptopControlPendingDocument priorDocument = document;
+        // A write-only indicator is journaled as advisory: its uncertainty stays
+        // visible, but no readback can ever resolve it, so it must not pause
+        // other controls. Sending the current indicator state again supersedes it.
         document = new(1, Environment.MachineName, identity,
-            [.. retained, new(requested, ReconciliationRequired: true)]);
+            [.. retained, new(requested, ReconciliationRequired: !writeOnly)]);
         try
         {
             if (!await SaveAsync(document, token).ConfigureAwait(false))
@@ -162,6 +162,10 @@ internal sealed class LaptopControlExecutor
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Exception exception) when (writeOnly)
+        {
+            return new(new(ControlOperationStatus.Failed, $"The microphone mute indicator update is unconfirmed: {exception.Message}"), Unknown, false, true);
         }
         catch (Exception exception)
         {

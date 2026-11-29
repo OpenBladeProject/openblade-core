@@ -212,28 +212,99 @@ public sealed partial class ServiceControlRuntimeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task LaptopRecovery_WriteOnlyMicrophoneJournalsBeforeSubmission(bool uncertain)
+    public async Task LaptopRecovery_WriteOnlyMicrophoneUncertaintyIsAdvisory(bool uncertain)
     {
         var store = new LaptopControlPendingStore(Path.Combine(directory, "microphone-pending.json"));
-        var device = new CountingBladeDevice();
-        device.AfterOneShotSet = _ => Assert.True(store.Load().RequiresReconciliation);
+        var device = new CountingBladeDevice { FunctionKeyPrimary = FunctionKeyPrimaryMode.MultimediaKeys };
+        var muted = new ApplyOneShotLaptopControl(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true);
+        device.AfterOneShotSet = value =>
+        {
+            if (value == muted)
+            {
+                LaptopControlPendingLoad journal = store.Load();
+                Assert.Equal(muted, Assert.Single(journal.Document!.Entries).Requested);
+                Assert.False(journal.RequiresReconciliation);
+            }
+        };
         if (uncertain)
         {
             device.OneShotFailure = new BladeWriteException(WriteSubmissionState.Indeterminate, "Unknown completion");
         }
         var executor = new LaptopControlExecutor(store);
+
         LaptopControlApplyOutcome result = await executor.ExecuteAsync(device, LaptopIdentity,
-            new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true), true, static () => true, CancellationToken.None);
+            muted, true, static () => true, CancellationToken.None);
+
         Assert.Equal(uncertain ? ControlOperationStatus.Failed : ControlOperationStatus.Applied, result.Result.Status);
-        Assert.Equal(uncertain, executor.RequiresReconciliation);
+        Assert.False(result.StopFurtherWrites);
+        Assert.False(executor.RequiresReconciliation);
+        // The uncertain submission stays visible, without pausing other writes.
+        Assert.Equal(uncertain ? 1 : 0, store.Load().Document!.Entries.Length);
         var restarted = new LaptopControlExecutor(store);
         await restarted.ReconcileAsync(device, LaptopIdentity, CancellationToken.None);
-        Assert.Equal(uncertain, restarted.RequiresReconciliation);
-        if (uncertain)
-        {
-            Assert.Contains("cannot be read", restarted.PendingMessage, StringComparison.Ordinal);
-        }
+        Assert.False(restarted.RequiresReconciliation);
         Assert.Equal(1, device.OneShotSetCalls);
+
+        device.OneShotFailure = null;
+        LaptopControlApplyOutcome again = await restarted.ExecuteAsync(device, LaptopIdentity,
+            muted, true, static () => true, CancellationToken.None);
+        LaptopControlApplyOutcome functionKeys = await restarted.ExecuteAsync(device, LaptopIdentity,
+            FunctionKeysRequest, true, static () => true, CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Applied, again.Result.Status);
+        Assert.Equal(ControlOperationStatus.Applied, functionKeys.Result.Status);
+        Assert.Empty(store.Load().Document!.Entries);
+        Assert.Equal(3, device.OneShotSetCalls);
+    }
+
+    [Fact]
+    public async Task LaptopRecovery_LegacyBlockingMicrophoneEntryNoLongerPausesWrites()
+    {
+        var store = new LaptopControlPendingStore(Path.Combine(directory, "legacy-microphone-pending.json"));
+        var legacy = new ApplyOneShotLaptopControl(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true);
+        Assert.True(await store.TrySaveAsync(null, new(1, "computer", LaptopIdentity,
+            [new(legacy, ReconciliationRequired: true)]), CancellationToken.None));
+        var device = new CountingBladeDevice { FunctionKeyPrimary = FunctionKeyPrimaryMode.MultimediaKeys };
+
+        Assert.False(store.Load().RequiresReconciliation);
+        var executor = new LaptopControlExecutor(store);
+        Assert.False(executor.RequiresReconciliation);
+        await executor.ReconcileAsync(device, LaptopIdentity, CancellationToken.None);
+        Assert.Equal(0, device.TotalCalls);
+        LaptopControlApplyOutcome functionKeys = await executor.ExecuteAsync(device, LaptopIdentity,
+            FunctionKeysRequest, true, static () => true, CancellationToken.None);
+        Assert.Equal(ControlOperationStatus.Applied, functionKeys.Result.Status);
+        Assert.Equal(legacy, Assert.Single(store.Load().Document!.Entries).Requested);
+
+        LaptopControlApplyOutcome indicator = await executor.ExecuteAsync(device, LaptopIdentity,
+            legacy with { Enabled = false }, true, static () => true, CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Applied, indicator.Result.Status);
+        Assert.Empty(store.Load().Document!.Entries);
+        Assert.Equal(2, device.OneShotSetCalls);
+    }
+
+    [Fact]
+    public async Task LaptopRecovery_LegacyBlockingMicrophoneEntryDoesNotBlockServiceWrites()
+    {
+        Directory.CreateDirectory(directory);
+        var store = new LaptopControlPendingStore(Path.Combine(directory, "laptop-control-pending.json"));
+        Assert.True(await store.TrySaveAsync(null, new(1, "computer", LaptopIdentity,
+            [new(new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true), ReconciliationRequired: true)]),
+            CancellationToken.None));
+        TestContext context = await CreateLaptopBehaviorTransitionContextAsync();
+        using ServiceControlRuntime runtime = context.Runtime;
+
+        await runtime.ObserveAsync(CancellationToken.None);
+        Assert.False(runtime.GetStatus().WritesBlocked);
+
+        ControlOperationResult result = await runtime.ApplyOneShotLaptopControlAsync(
+            new ApplyOneShotLaptopControl(OneShotLaptopControl.FunctionKeyPrimary,
+                FunctionKeyMode: FunctionKeyPrimaryMode.MultimediaKeys),
+            CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Applied, result.Status);
+        Assert.False(runtime.GetStatus().WritesBlocked);
     }
 
     [Fact]
