@@ -8,6 +8,7 @@
 //! `FanStopController.GetStatus` publishes Unavailable with the controller's
 //! `UnavailableMessage` on a device with reviewed evidence, and the
 //! no-evidence status on any other. Neither allows Stop or Auto.
+use openblade_domain::fan_stop::eligibility::{AutomationState, Eligibility, PauseReason};
 use openblade_domain::profile_set::preferences::FanStopSettings;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,20 +26,6 @@ const NO_EVIDENCE: &str = "Fan stop has no reviewed evidence for this device.";
 /// Managed `FanStopUnavailableReason`.
 const UNSUPPORTED_DEVICE: i32 = 1;
 const GUARDIAN_UNAVAILABLE: i32 = 3;
-
-/// Managed `FanStopAutomationState`.
-pub(crate) mod automation {
-    pub(crate) const DISABLED: i32 = 0;
-    pub(crate) const WAITING: i32 = 1;
-    pub(crate) const PAUSED: i32 = 2;
-}
-
-/// Managed `FanStopAutomationPauseReason`.
-pub(crate) mod pause {
-    pub(crate) const NONE: i32 = 0;
-    pub(crate) const MANUAL_AUTO: i32 = 1;
-    pub(crate) const SESSION_CHANGED: i32 = 3;
-}
 
 /// The request member as the managed codec reads `FanStopSettings`: every
 /// member is optional and takes managed's initialiser, and unmapped members
@@ -127,8 +114,8 @@ pub(crate) fn public_status() -> Value {
         "normalFanControl": null,
         "message": NO_EVIDENCE,
         "settings": settings_json(&FanStopSettings::default()),
-        "automationState": automation::DISABLED,
-        "automationPauseReason": pause::NONE,
+        "automationState": AutomationState::Disabled.wire(),
+        "automationPauseReason": PauseReason::None.wire(),
     })
 }
 
@@ -157,25 +144,19 @@ impl Snapshot {
             .as_str()
     }
 
-    /// Managed `ProjectAutomaticFanStop` over an Unavailable status: the
-    /// saved settings, and the automation state of `eligibility` (managed
-    /// `AutomaticFanStopEligibility`) as the state and pause reason the
-    /// settings let it show.
+    /// Managed `ProjectAutomaticFanStop` over a status that holds no Stop:
+    /// the saved settings, and the automation state and pause reason
+    /// `eligibility` shows for them.
     pub(crate) fn with_fan_stop_automation(
         mut self,
         settings: &FanStopSettings,
-        armed: bool,
-        reason: i32,
+        eligibility: &Eligibility,
     ) -> Self {
-        let (state, reason) = match (settings.automatic_enabled, armed) {
-            (false, _) => (automation::DISABLED, pause::NONE),
-            (true, true) => (automation::WAITING, reason),
-            (true, false) => (automation::PAUSED, reason),
-        };
+        let (state, reason) = eligibility.project(settings, false);
         let status = self.fan_stop_mut();
         status["settings"] = settings_json(settings);
-        status["automationState"] = state.into();
-        status["automationPauseReason"] = reason.into();
+        status["automationState"] = state.wire().into();
+        status["automationPauseReason"] = reason.wire().into();
         self
     }
 
@@ -232,13 +213,19 @@ mod tests {
             automatic_enabled: true,
             ..FanStopSettings::default()
         };
-        for (settings, armed, reason, state, shown) in [
-            (FanStopSettings::default(), true, pause::NONE, 0, 0),
-            (FanStopSettings::default(), false, pause::MANUAL_AUTO, 0, 0),
-            (enabled, true, pause::NONE, 1, 0),
-            (enabled, false, pause::SESSION_CHANGED, 2, 3),
+        let mut armed = Eligibility::default();
+        assert!(armed.arm(armed));
+        let mut manual = Eligibility::default();
+        manual.pause(PauseReason::ManualAuto);
+        let mut session = Eligibility::default();
+        session.pause(PauseReason::SessionChanged);
+        for (settings, eligibility, state, shown) in [
+            (FanStopSettings::default(), armed, 0, 0),
+            (FanStopSettings::default(), manual, 0, 0),
+            (enabled, armed, 1, 0),
+            (enabled, session, 2, 3),
         ] {
-            let status = base().with_fan_stop_automation(&settings, armed, reason);
+            let status = base().with_fan_stop_automation(&settings, &eligibility);
             let fan_stop = &status.feature_fields["fanStopStatus"];
             assert_eq!(fan_stop["automationState"], state);
             assert_eq!(fan_stop["automationPauseReason"], shown);

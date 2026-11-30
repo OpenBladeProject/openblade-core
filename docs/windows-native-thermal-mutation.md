@@ -3267,6 +3267,14 @@ production factory's own predicates. The native readiness tests replay every
 row through the framed dispatcher (`readiness_tests/fan_stop.rs`) and the
 capability tests compare the record in every lane.
 
+The automation eligibility the requests change is the domain's
+`fan_stop::eligibility` (managed `AutomaticFanStopEligibility`, its
+generation, unconditional and if-armed pauses, compare-and-swap arm and
+projection), and `fan_stop::thermal` ports `FanStopThermalPolicy` for the
+guardian (the `fan-stop` domain feature). `FanStopDomainNativeVectorsTests`
+records both through managed into `tests/data/fan-stop-domain-vectors.json`,
+and `openblade-domain/tests/fan_stop_vectors.rs` replays every row.
+
 Deviations from managed:
 
 - Native never reads the `FanStopGuardian` store. Managed computes
