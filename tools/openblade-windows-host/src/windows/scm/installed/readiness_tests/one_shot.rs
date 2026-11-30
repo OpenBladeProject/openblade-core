@@ -1809,3 +1809,24 @@ async fn fatal_admission_evidence_while_retiring_a_job_fails_the_tick() {
     );
     assert!(sent(&rig).is_empty());
 }
+
+/// The guardian fence (`fan_stop_startup`) refuses a one-shot write with
+/// the recovery message, before the pending record (managed checks
+/// `BlocksOrdinaryHardware` first, ServiceControlRuntime.cs 13854): nothing
+/// is claimed or sent.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_refuses_a_one_shot_write() {
+    use crate::service_status::fan_stop::RECOVERY;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = admitted().await;
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let before = sent(&rig);
+    assert_eq!(
+        apply(&rig, 1, 2, Some(true), None).await,
+        (2, RECOVERY.into())
+    );
+    assert_eq!(sent(&rig), before);
+    assert!(record(&rig).is_none());
+    rig.stop().await;
+}

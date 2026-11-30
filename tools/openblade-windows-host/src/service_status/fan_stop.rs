@@ -23,9 +23,16 @@ pub(crate) const UNAVAILABLE: &str =
 /// Managed `FanStopController.GetStatus` for a device without reviewed evidence.
 const NO_EVIDENCE: &str = "Fan stop has no reviewed evidence for this device.";
 
+/// Managed `FanStopController`'s status message while startup ownership is
+/// unresolved.
+pub(crate) const RECOVERY: &str =
+    "Fan-stop startup ownership is unresolved; commands remain fenced.";
+
 /// Managed `FanStopUnavailableReason`.
 const UNSUPPORTED_DEVICE: i32 = 1;
 const GUARDIAN_UNAVAILABLE: i32 = 3;
+/// Managed `FanStopState.RecoveryRequired`.
+const RECOVERY_REQUIRED: i32 = 4;
 
 /// The request member as the managed codec reads `FanStopSettings`: every
 /// member is optional and takes managed's initialiser, and unmapped members
@@ -132,6 +139,30 @@ impl Snapshot {
         let status = self.fan_stop_mut();
         status["unavailableReason"] = GUARDIAN_UNAVAILABLE.into();
         status["message"] = UNAVAILABLE.into();
+        self
+    }
+
+    /// Managed `FanStopController.GetStatus` in `RecoveryRequired`, which it
+    /// publishes on any device while the guardian reservation read at start
+    /// is not Clear (`recovery`), with managed's `WritesBlocked`.
+    pub(crate) fn with_fan_stop_recovery(mut self, recovery: bool) -> Self {
+        if recovery {
+            let status = self.fan_stop_mut();
+            status["requestedMode"] = 0.into();
+            status["state"] = RECOVERY_REQUIRED.into();
+            status["unavailableReason"] = 0.into();
+            status["canStop"] = false.into();
+            status["canReturnToAutomatic"] = false.into();
+            status["normalFanControl"] = Value::Null;
+            status["message"] = RECOVERY.into();
+        }
+        self.with_fan_stop_writes_blocked(recovery)
+    }
+
+    /// Managed `ProjectFanStopStatus`'s `WritesBlocked`, which recovery
+    /// sets whatever every other projection decided.
+    pub(crate) fn with_fan_stop_writes_blocked(mut self, recovery: bool) -> Self {
+        self.writes_blocked |= recovery;
         self
     }
 

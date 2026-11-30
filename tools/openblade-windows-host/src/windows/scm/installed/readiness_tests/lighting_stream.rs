@@ -1283,6 +1283,38 @@ mod controls {
             rig.stop().await;
         }
     }
+
+    /// The guardian fence (`fan_stop_startup`) refuses a brightness step
+    /// (`lighting_controls`) with the recovery message, nothing sent.
+    #[cfg(feature = "service-fan-stop-v1")]
+    #[tokio::test]
+    async fn a_fenced_startup_refuses_brightness_steps() {
+        use crate::service_status::fan_stop::RECOVERY;
+        use openblade_domain::fan_stop::reservation::StartupDisposition;
+        let rig = Rig::new(MemoryFiles::default());
+        lit(&rig, [0x40, 1, 0]);
+        assert_eq!(set(&rig, 1, STATIC).await, (1, RENDERED.into()));
+        super::super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+        let reports = sent(&rig).len();
+        assert_eq!(step(&rig, 2, true, 1).await, (2, RECOVERY.into()));
+        assert_eq!((sent(&rig).len(), brightness(&rig)), (reports, 0x1a));
+        rig.stop().await;
+    }
+
+    /// The guardian fence refuses a refresh-rate change (`lighting_controls`)
+    /// with managed's `WritesBlocked` reply, the rate unchanged.
+    #[cfg(feature = "service-fan-stop-v1")]
+    #[tokio::test]
+    async fn a_fenced_startup_refuses_refresh_rate_changes() {
+        use openblade_domain::fan_stop::reservation::StartupDisposition;
+        const UNAVAILABLE: &str =
+            "The lighting refresh rate cannot change while laptop controls are unavailable.";
+        let rig = Rig::new(MemoryFiles::default());
+        super::super::fan_stop::fence(&rig, StartupDisposition::Unknown);
+        assert_eq!(rate(&rig, 1, 1).await, (2, UNAVAILABLE.into()));
+        assert_eq!(rig.runtime.lighting_rate_for_tests(), RefreshRate::ThirtyHz);
+        rig.stop().await;
+    }
 }
 
 /// A pending one-shot record withdraws the animated stream's clean reading,
@@ -1311,5 +1343,27 @@ async fn a_pending_one_shot_record_pauses_the_stream_until_read() {
     let (next, _, _) = due(&rig);
     rig.runtime.stream_frame(next.max(at)).await.unwrap();
     assert_eq!(frames(&rig).len(), count + 1);
+    rig.stop().await;
+}
+
+/// Under the guardian fence (`fan_stop_startup`) an origin tick confirms no
+/// clean reading for the animated stream (`lighting_stream`), so no frame
+/// goes. The fence is set before the Service serves anything, so no clean
+/// reading from before it exists; this rig sets it after a request only to
+/// own a stream.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_pauses_the_stream() {
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, SPECTRUM).await.0, 1);
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let count = frames(&rig).len();
+    let at = Instant::now();
+    tick(&rig, at).await;
+    let (next, _, _) = due(&rig);
+    rig.runtime.stream_frame(next.max(at)).await.unwrap();
+    assert_eq!(frames(&rig).len(), count, "a fenced tick confirms nothing");
     rig.stop().await;
 }

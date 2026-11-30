@@ -221,6 +221,16 @@ impl Runtime {
         // One mutation at a time, as managed's operation gate allows.
         let _serial = self.gate.lock().await;
         verify_retained_failure(&self.fatal)?;
+        // Managed refuses every usage, a release included, while its guardian
+        // blocks ordinary hardware, with the recovery status message
+        // (ServiceControlRuntime.cs 3422-3426), before the pending record's
+        // device reply below.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if let MailboxSource::Reader(reader) = &mailbox
+            && let Some(pause) = reader.fan_stop_startup().pause()
+        {
+            return Ok(Outcome::blocked(pause));
+        }
         let lane = self.brightness.lane.get().map(Arc::as_ref);
         // A fatal admission is retained, as every other mutation retains it,
         // so later requests refuse before reaching the lane.

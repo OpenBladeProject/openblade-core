@@ -981,7 +981,7 @@ impl Runtime {
     /// pause is the cached record verdict, so this reads no file while that
     /// verdict is known.
     fn recovery_owed(&self, reader: &super::super::mailbox_read::ReadSource) -> bool {
-        self.one_shot.orphan.borrow().is_some() || reader.laptop_control_pause().is_some()
+        self.one_shot.orphan.borrow().is_some() || reader.one_shot_control_pause().is_some()
     }
 
     /// The reconciliation an observation and the origin tick run under the
@@ -1030,7 +1030,7 @@ impl Runtime {
     /// reconciled without writes.
     pub(in super::super) fn recovery_message(&self, mailbox: &MailboxSource) -> String {
         match mailbox {
-            MailboxSource::Reader(reader) => reader.laptop_control_pause(),
+            MailboxSource::Reader(reader) => reader.one_shot_control_pause(),
             _ => None,
         }
         .unwrap_or_else(|| RECOVERED.into())

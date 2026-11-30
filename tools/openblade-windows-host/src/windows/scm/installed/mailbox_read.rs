@@ -1179,6 +1179,15 @@ pub(super) enum MailboxSource {
     },
 }
 impl MailboxSource {
+    /// The reader's guardian reservation handle, which the status projection
+    /// shares; without a reader nothing writes, and status takes its own.
+    #[cfg(feature = "service-fan-stop-v1")]
+    pub(super) fn fan_stop_startup(&self) -> super::fan_stop_startup::Startup {
+        match self {
+            Self::Reader(reader) => reader.fan_stop_startup().clone(),
+            Self::NoReader { .. } => Default::default(),
+        }
+    }
     /// Whether the last thermal observation confirmed manual fans
     /// (`ReadSource::confirmed_manual_fans`); without a reader, none did.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1364,6 +1373,10 @@ pub(super) struct ReadSource {
     // `None` until the record was read, and again once a one-shot job drained.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     one_shot_pause: Rc<RefCell<Option<Option<String>>>>,
+    // The guardian reservation read at start (`laptop_control_pause`,
+    // `observe_at`), shared with the status projection.
+    #[cfg(feature = "service-fan-stop-v1")]
+    fan_stop_startup: super::fan_stop_startup::Startup,
     last: Rc<RefCell<Option<(Snapshot, Instant)>>>,
     /// When the job behind `last` started. Observations finish out of job
     /// order while one waits for its GPU sample, so a reading from an
@@ -1484,6 +1497,8 @@ impl ReadSource {
             one_shot: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
             one_shot_pause: Rc::default(),
+            #[cfg(feature = "service-fan-stop-v1")]
+            fan_stop_startup: Default::default(),
             last: Rc::default(),
             newest_job: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
@@ -1685,6 +1700,13 @@ impl ReadSource {
         let live = live_readings::requested();
         Box::pin(async move {
             if source.lease.authorize().is_none() {
+                source.decorate(&publisher, None)?;
+                return Ok(None);
+            }
+            // Managed `ObserveAsync` returns without observing while its
+            // guardian blocks ordinary hardware (`fan_stop_startup`).
+            #[cfg(feature = "service-fan-stop-v1")]
+            if source.fan_stop_startup.fenced() {
                 source.decorate(&publisher, None)?;
                 return Ok(None);
             }
@@ -2172,13 +2194,29 @@ impl ReadSource {
     /// while the pending record requires reconciliation (`GetStatus`).
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn with_one_shot(&self, value: Snapshot) -> Snapshot {
-        let paused = self.laptop_control_pause().is_some();
+        let paused = self.one_shot_control_pause().is_some();
         value.with_one_shot(&self.one_shot.borrow(), paused)
+    }
+    /// Why every native writer pauses: managed `BlocksOrdinaryHardware`
+    /// while the guardian reservation read at start is not Clear, with the
+    /// published recovery message (`fan_stop_startup`), and then the one-shot
+    /// pending record (`one_shot_control_pause`), in managed's order.
+    pub(super) fn laptop_control_pause(&self) -> Option<String> {
+        #[cfg(feature = "service-fan-stop-v1")]
+        if let Some(pause) = self.fan_stop_startup.pause() {
+            return Some(pause);
+        }
+        self.one_shot_control_pause()
+    }
+    /// The guardian reservation read at start.
+    #[cfg(feature = "service-fan-stop-v1")]
+    pub(super) fn fan_stop_startup(&self) -> &super::fan_stop_startup::Startup {
+        &self.fan_stop_startup
     }
     /// Managed `LaptopControlExecutor.RequiresReconciliation` and its
     /// `PendingMessage`: why every control write pauses while the one-shot
-    /// pending record requires reconciliation. It is the one predicate each
-    /// native writer consults (`one_shot_mutation`). The record is read
+    /// pending record requires reconciliation. Each native writer consults it
+    /// after the guardian fence (`laptop_control_pause`). The record is read
     /// once, again after each one-shot job (`drain_mutation`), and again at
     /// the next check while it cannot be read, which pauses, until a
     /// reconciliation publishes its verdict (`update_one_shot`), as managed
@@ -2189,7 +2227,7 @@ impl ReadSource {
     /// pauses too. Without the feature no native writer keeps the record, and
     /// nothing pauses.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
-    pub(super) fn laptop_control_pause(&self) -> Option<String> {
+    pub(super) fn one_shot_control_pause(&self) -> Option<String> {
         if self.one_shot_in_flight() {
             return Some(super::thermal_mutation::ONE_SHOT_PENDING.into());
         }
@@ -2206,7 +2244,7 @@ impl ReadSource {
         pause
     }
     #[cfg(not(feature = "service-one-shot-laptop-controls-v1"))]
-    pub(super) fn laptop_control_pause(&self) -> Option<String> {
+    pub(super) fn one_shot_control_pause(&self) -> Option<String> {
         None
     }
     /// Whether a one-shot job's worker has not been confirmed stopped
@@ -2272,6 +2310,10 @@ impl ReadSource {
         let value = value.with_shortcut_preview(self.shortcut_preview.borrow().as_ref());
         #[cfg(feature = "service-one-shot-laptop-controls-v1")]
         let value = self.with_one_shot(value);
+        // Managed `ProjectFanStopStatus` ORs `RequiresRecovery` into
+        // `WritesBlocked` over every other projection.
+        #[cfg(feature = "service-fan-stop-v1")]
+        let value = value.with_fan_stop_writes_blocked(self.fan_stop_startup.fenced());
         Ok(value)
     }
     /// Managed `SetPerformanceShortcutPreviewAsync` over the held preview:

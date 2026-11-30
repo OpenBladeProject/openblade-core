@@ -93,6 +93,9 @@ struct StatusFields {
     unsupported_laptop: bool,
     // The host matched the model with reviewed Fan Stop evidence.
     fan_stop_evidence: bool,
+    // The guardian reservation read at start was not Clear.
+    #[cfg(feature = "service-fan-stop-v1")]
+    fan_stop_recovery: bool,
     controllers: Vec<String>,
     controller_warning: Option<&'static str>,
     #[cfg(feature = "service-hyperboost-v1")]
@@ -135,6 +138,10 @@ struct ObservedStatus {
     /// managed `displayBrightnessHidAvailability` (`brightness_status`).
     #[cfg(feature = "service-brightness-hid-usage-v1")]
     brightness: Option<Arc<super::thermal_mutation::brightness_hid::Lane>>,
+    /// The guardian reservation read at start, shared with the mailbox
+    /// reader (`fan_stop_startup`).
+    #[cfg(feature = "service-fan-stop-v1")]
+    fan_stop_startup: super::fan_stop_startup::Startup,
 }
 
 impl ObservedStatus {
@@ -150,6 +157,8 @@ impl ObservedStatus {
             metadata: None,
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             brightness: None,
+            #[cfg(feature = "service-fan-stop-v1")]
+            fan_stop_startup: Default::default(),
         }
     }
 
@@ -317,6 +326,8 @@ impl ObservedStatus {
             on_battery: power == Power::Battery,
             unsupported_laptop,
             fan_stop_evidence,
+            #[cfg(feature = "service-fan-stop-v1")]
+            fan_stop_recovery: self.fan_stop_startup.fenced(),
             controllers,
             controller_warning,
             #[cfg(feature = "service-hyperboost-v1")]
@@ -350,6 +361,8 @@ impl ObservedStatus {
                 message,
             )
             .with_fan_stop_evidence(fields.fan_stop_evidence);
+            #[cfg(feature = "service-fan-stop-v1")]
+            let status = status.with_fan_stop_recovery(fields.fan_stop_recovery);
             #[cfg(feature = "service-hyperboost-v1")]
             let status = status.with_hyperboost(&fields.hyperboost);
             #[cfg(feature = "service-brightness-hid-usage-v1")]
@@ -504,6 +517,13 @@ pub(super) fn native_status_source(
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         {
             inner.brightness = runtime.brightness_lane();
+        }
+        // Managed's guardian client inspects its store once, as it is
+        // constructed; the status and every writer share what it read.
+        #[cfg(feature = "service-fan-stop-v1")]
+        {
+            inner.fan_stop_startup = mailbox.fan_stop_startup();
+            inner.fan_stop_startup.load_windows();
         }
         GuardedStatus {
             inner,
@@ -2053,6 +2073,11 @@ pub(super) fn injected_mutation_source(
             .mutation
             .as_ref()
             .and_then(|runtime| runtime.brightness_lane());
+    }
+    // A test sets the reader's handle; status shares it, as in production.
+    #[cfg(feature = "service-fan-stop-v1")]
+    {
+        source.inner.fan_stop_startup = source.mailbox.fan_stop_startup();
     }
     Box::new(source)
 }

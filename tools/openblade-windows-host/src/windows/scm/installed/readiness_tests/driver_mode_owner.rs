@@ -3078,3 +3078,32 @@ async fn a_pending_one_shot_record_holds_the_owner_until_read() {
     assert_eq!(release(&rig).await, Some(Release::Restored));
     assert_eq!(mode(&rig), NORMAL);
 }
+
+/// The guardian fence (`fan_stop_startup`) holds the owner's acquire
+/// (managed `MaintainDriverModeAsync`, ServiceControlRuntime.cs 13019) and
+/// refuses its release (13854), sending nothing.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_holds_the_owner() {
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    // The acquire.
+    let (rig, _) = owner_rig(NORMAL).await;
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let sent = keyboard(&rig).len();
+    tick(&rig).await;
+    later(&rig).await;
+    assert_eq!(
+        (keyboard(&rig).len(), sets(&rig), mode(&rig)),
+        (sent, 0, NORMAL)
+    );
+    rig.stop().await;
+
+    // The release.
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!(mode(&rig), DRIVER);
+    super::fan_stop::fence(&rig, StartupDisposition::Unknown);
+    let sent = keyboard(&rig).len();
+    assert_eq!(release(&rig).await, Some(Release::Unsettled));
+    assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
+}

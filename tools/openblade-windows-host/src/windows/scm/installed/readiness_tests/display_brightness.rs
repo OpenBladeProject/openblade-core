@@ -477,3 +477,23 @@ async fn a_pending_one_shot_record_refuses_a_press_until_read() {
     assert_eq!(usages(&rig), [0, 0x70]);
     rig.stop().await;
 }
+
+/// The guardian fence (`fan_stop_startup`) refuses every usage, a release
+/// included, with the recovery message (managed `BlocksOrdinaryHardware`,
+/// ServiceControlRuntime.cs 3422-3426): nothing reaches the lane.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_refuses_every_usage() {
+    use crate::service_status::fan_stop::RECOVERY;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = Rig::new(MemoryFiles::default());
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    for (n, value) in [(1, 0x70), (2, 0)] {
+        assert_eq!(
+            rig.request(usage(n, value)).await["result"],
+            result(2, RECOVERY)
+        );
+    }
+    assert!(usages(&rig).is_empty());
+    rig.stop().await;
+}

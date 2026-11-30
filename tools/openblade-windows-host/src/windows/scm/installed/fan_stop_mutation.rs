@@ -7,7 +7,10 @@
 //!
 //! No request touches hardware. Managed's guardian backend refuses both
 //! modes while it is unavailable, and never resumes automatic Stop; this
-//! composition has no guardian, so it replies the same. Fan Stop settings and
+//! composition has no guardian, so it replies the same. While the guardian
+//! reservation read at start is not Clear (`fan_stop_startup`), a mode
+//! request replies with the published recovery message and a settings
+//! change is refused. Fan Stop settings and
 //! the Battery Saver preference are stored in the user's configuration
 //! aggregate through the profile store's transaction. Battery Saver fan stop
 //! is not admitted on RZ09-0581, so only turning it off is stored.
@@ -27,6 +30,8 @@ use openblade_domain::profile_set::preferences::FanStopSettings;
 const MODE_SESSION: &str = "The active Windows session changed before fan-stop dispatch.";
 const SETTINGS_UNAVAILABLE: &str =
     "Fan Stop settings require the active Windows session and an available configuration.";
+const SETTINGS_RECOVERY: &str =
+    "Fan Stop recovery must be resolved before its settings can change.";
 const SETTINGS_ALREADY: &str = "Fan Stop settings are already saved.";
 const SETTINGS_SAVED: &str = "Fan Stop settings saved.";
 const RESUME_BLOCKED: &str =
@@ -167,6 +172,15 @@ impl Runtime {
                     automation.activate(&sid, caller.session);
                     automation.eligibility
                 };
+                // Managed refuses an inadmissible configuration, then
+                // recovery (`RequiresRecovery`), before it compares.
+                if mailbox.fan_stop_startup().fenced() {
+                    return blocked(if storage.configuration_admitted()? {
+                        SETTINGS_RECOVERY
+                    } else {
+                        SETTINGS_UNAVAILABLE
+                    });
+                }
                 let previous = storage.fan_stop_settings()?;
                 let saved = match storage.save_fan_stop_settings(settings) {
                     Ok(saved) => saved,

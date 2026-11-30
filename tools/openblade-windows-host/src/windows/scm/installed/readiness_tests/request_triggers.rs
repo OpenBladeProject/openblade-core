@@ -1818,3 +1818,22 @@ async fn a_report_the_one_shot_record_paused_is_applied_by_the_next_report() {
     );
     rig.stop().await;
 }
+
+/// A report the guardian fence (`fan_stop_startup`) refuses writes nothing,
+/// with the recovery message (`request_triggers`, through `write_pause`).
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_report_the_fenced_startup_refuses_writes_nothing() {
+    use crate::service_status::fan_stop::RECOVERY;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = rig_at(files_with_game(json!({"pluggedIn":{"performance":2}})), 0);
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let before = writes(&rig);
+    let paused = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!(
+        paused["result"],
+        json!({"status":2,"message":format!("{RECORDED} {RECOVERY}")})
+    );
+    assert_eq!(writes(&rig), before);
+    rig.stop().await;
+}
