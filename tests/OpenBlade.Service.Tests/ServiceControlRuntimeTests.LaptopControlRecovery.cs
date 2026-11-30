@@ -26,9 +26,14 @@ public sealed partial class ServiceControlRuntimeTests
             : null;
         var device = new CountingBladeDevice { FunctionKeyPrimary = readback };
         string? action = input.GetProperty("action").GetString();
+        // The intent saved before submission: blocking for a readable control,
+        // advisory for the write-only indicator, which no readback can resolve.
+        var writeAhead = new LaptopControlPendingEntry(request,
+            ReconciliationRequired: !LaptopControlPendingEntry.IsWriteOnly(request.Control));
         if (action == "Restart")
         {
-            // A different machine name is provenance only.
+            // A different machine name is provenance only. A restart finds the
+            // blocking form earlier releases also saved for the indicator.
             Assert.True(await store.TrySaveAsync(null, new(1, "prior-name", identity,
                 [new(request, true)]), CancellationToken.None));
             var restarted = new LaptopControlExecutor(store);
@@ -39,12 +44,16 @@ public sealed partial class ServiceControlRuntimeTests
             var executor = new LaptopControlExecutor(store);
             using var cancellation = new CancellationTokenSource();
             int authorityChecks = 0;
+            // Captured in the callbacks and asserted after ExecuteAsync: the
+            // executor's broad handler would turn a failed assertion inside the
+            // setter into an unconfirmed-write outcome.
+            LaptopControlPendingEntry[]? journaledAtSubmission = null;
             bool WriteAllowed()
             {
                 if (++authorityChecks == 2 && action == "CanceledBefore")
                 {
                     LaptopControlPendingLoad pending = store.Load();
-                    Assert.True(pending.RequiresReconciliation);
+                    journaledAtSubmission = pending.Document?.Entries;
                     if (input.GetProperty("cleanupRevision").GetString() == "Replacement")
                     {
                         var replacement = pending.Document! with
@@ -61,7 +70,7 @@ public sealed partial class ServiceControlRuntimeTests
 
             device.AfterOneShotSet = _ =>
             {
-                Assert.True(store.Load().RequiresReconciliation);
+                journaledAtSubmission ??= store.Load().Document?.Entries;
                 device.FunctionKeyPrimary = readback;
                 if (action == "CanceledDuring")
                 {
@@ -82,12 +91,18 @@ public sealed partial class ServiceControlRuntimeTests
             }
             else
             {
-                await apply;
+                // A completed attempt stops further writes exactly when what it
+                // leaves blocks them; an unconfirmed indicator stops nothing.
+                LaptopControlApplyOutcome outcome = await apply;
+                Assert.Equal(expected.GetProperty("blocksWrites").GetBoolean(), outcome.StopFurtherWrites);
             }
+            Assert.Equal(writeAhead, Assert.Single(journaledAtSubmission!));
         }
 
         LaptopControlPendingLoad load = store.Load();
         Assert.Null(load.Failure);
+        // Whether the record left behind pauses every other control write.
+        Assert.Equal(expected.GetProperty("blocksWrites").GetBoolean(), load.RequiresReconciliation);
         switch (expected.GetProperty("journal").GetString())
         {
             case "Removed":
@@ -95,6 +110,14 @@ public sealed partial class ServiceControlRuntimeTests
                 break;
             case "Pending":
                 Assert.Equal(new LaptopControlPendingEntry(request, true), Assert.Single(load.Document!.Entries));
+                break;
+            case "Advisory":
+                // The write-only entry stays visible as saved, the advisory
+                // write-ahead form or a restart's legacy blocking form, and
+                // never blocks writes: the next indicator request supersedes it.
+                LaptopControlPendingEntry advisory = Assert.Single(load.Document!.Entries);
+                Assert.Equal(action == "Restart" ? new(request, true) : writeAhead, advisory);
+                Assert.False(advisory.BlocksWrites);
                 break;
             case "Replacement":
                 Assert.Equal(new LaptopControlPendingEntry(
