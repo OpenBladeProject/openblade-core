@@ -25,9 +25,10 @@ use windows_sys::{
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, FILE_ADD_SUBDIRECTORY, FILE_ALL_ACCESS,
             FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_SHARE_READ,
-            FILE_SHARE_WRITE, FILE_TYPE_DISK, GetDriveTypeW, GetFileInformationByHandle,
-            GetFileType, GetFinalPathNameByHandleW,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            FILE_TYPE_DISK, GetDriveTypeW, GetFileInformationByHandle, GetFileType,
+            GetFinalPathNameByHandleW, READ_CONTROL, SYNCHRONIZE,
         },
         System::WindowsProgramming::DRIVE_FIXED,
     },
@@ -155,7 +156,38 @@ pub(crate) fn file_identity(info: &BY_HANDLE_FILE_INFORMATION) -> FileIdentity {
     }
 }
 
+/// Metadata-only access for a pinned ancestor. An open that requests no read,
+/// write, append, execute or delete access is neither checked against nor
+/// recorded in a file's share access, so no other handle, whatever its share
+/// mode, can make it fail with a sharing violation. It still reads the owner,
+/// DACL, attributes and reparse state, file information, volume information
+/// and final path, and it can be the parent of a relative open.
+const ANCESTOR_ACCESS: u32 = READ_CONTROL | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+
+/// Pins `root` from its drive down. Returns the leaf, its ancestors (the drive
+/// first) and the leaf's information.
+///
+/// The drive and every ancestor are held with [`ANCESTOR_ACCESS`], so a
+/// standard user who holds `C:\` or ProgramData sharing nothing cannot fail or
+/// delay a pin (#1022). Only the leaf takes part in share accounting, through
+/// [`open_directory`], which denies delete sharing: nobody can rename or delete
+/// it while it is held. NTFS refuses to rename a directory while any handle
+/// below it is open, whatever that handle's access, and refuses to delete a
+/// directory that is not empty, so the held leaf protects every ancestor.
+/// Until the leaf is open, the newest ancestor can still be renamed by a
+/// principal with DELETE on it or DELETE_CHILD on its parent. Callers' ancestor
+/// policies admit only trusted principals with those rights, and the leaf's
+/// final-path check refuses a pin whose ancestry moved before the leaf froze it.
 pub(crate) fn pin_root(root: &Path) -> io::Result<(File, Vec<File>, BY_HANDLE_FILE_INFORMATION)> {
+    pin_root_observed(root, |_| {})
+}
+
+/// [`pin_root`], calling `opened` with the number of retained ancestors after
+/// each one is open. Tests use it to move an ancestor before the leaf opens.
+fn pin_root_observed(
+    root: &Path,
+    mut opened: impl FnMut(usize),
+) -> io::Result<(File, Vec<File>, BY_HANDLE_FILE_INFORMATION)> {
     let (drive, names) = split_path(root)?;
     let wide: Vec<u16> = drive.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: wide is a NUL-terminated local drive root.
@@ -163,28 +195,54 @@ pub(crate) fn pin_root(root: &Path) -> io::Result<(File, Vec<File>, BY_HANDLE_FI
         return Err(denied("configuration drive is not fixed"));
     }
     let drive_handle = OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .access_mode(ANCESTOR_ACCESS)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(&drive)?;
-    check_drive(&drive_handle, &drive)?;
+    require_final_path(&drive_handle, &drive, "configuration drive is redirected")?;
     let volume = directory_info(&drive_handle)?.dwVolumeSerialNumber;
     let mut ancestors = vec![drive_handle];
+    opened(ancestors.len());
     let mut names = names.into_iter().peekable();
     while let Some(name) = names.next() {
         let parent = ancestors.last().expect("the drive is pinned");
         let is_leaf = names.peek().is_none();
-        let file = open_directory(parent, name)?;
+        let file = if is_leaf {
+            open_directory(parent, name)?
+        } else {
+            open_ancestor(parent, name)?
+        };
         let info = directory_info(&file)?;
         if info.dwVolumeSerialNumber != volume {
             return Err(denied("configuration directory changed volumes"));
         }
         if is_leaf {
+            // The held leaf now freezes its ancestry, so its final path is
+            // the location every ancestor keeps while the pin is held.
+            require_final_path(
+                &file,
+                root,
+                "configuration path does not name the pinned directory",
+            )?;
             return Ok((file, ancestors, info));
         }
         ancestors.push(file);
+        opened(ancestors.len());
     }
     unreachable!("split_path requires a directory below the drive")
+}
+
+fn open_ancestor(parent: &File, name: &OsStr) -> io::Result<File> {
+    // The share mode is not recorded for this access; it states that the
+    // ancestor handle restricts nobody. The held leaf protects it instead.
+    open_relative(
+        parent,
+        name,
+        ANCESTOR_ACCESS,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        FILE_OPEN,
+        FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+    )
 }
 
 pub(crate) fn require_ntfs(volume: &File) -> io::Result<()> {
@@ -283,8 +341,18 @@ pub(crate) fn reserved_device(name: &str) -> bool {
         })
 }
 
-fn check_drive(file: &File, drive: &Path) -> io::Result<()> {
-    let mut actual = [0u16; 16];
+/// Refuses `file` unless Windows reports `path` as its normalized final path.
+/// The report is the held object's current location, so it refuses a
+/// component moved after its handle was opened, a SUBST drive, and a short or
+/// otherwise aliased spelling. ASCII letters compare without case.
+fn require_final_path(file: &File, path: &Path, redirected: &'static str) -> io::Result<()> {
+    let expected: Vec<_> = OsStr::new(r"\\?\")
+        .encode_wide()
+        .chain(path.as_os_str().encode_wide())
+        .collect();
+    // One spare unit for the terminator. A longer final path does not fit, so
+    // Windows returns the larger size it needs, which cannot match.
+    let mut actual = vec![0u16; expected.len() + 1];
     // SAFETY: The file owns a live handle and actual is writable UTF-16 storage.
     let len = unsafe {
         GetFinalPathNameByHandleW(
@@ -297,10 +365,6 @@ fn check_drive(file: &File, drive: &Path) -> io::Result<()> {
     if len == 0 {
         return Err(io::Error::last_os_error());
     }
-    let expected: Vec<_> = OsStr::new(r"\\?\")
-        .encode_wide()
-        .chain(drive.as_os_str().encode_wide())
-        .collect();
     let matches = actual.get(..len).is_some_and(|actual| {
         actual.len() == expected.len()
             && actual.iter().zip(expected).all(|(&left, right)| {
@@ -311,7 +375,7 @@ fn check_drive(file: &File, drive: &Path) -> io::Result<()> {
             })
     });
     if !matches {
-        return Err(denied("configuration drive is redirected"));
+        return Err(denied(redirected));
     }
     Ok(())
 }
@@ -319,6 +383,8 @@ fn check_drive(file: &File, drive: &Path) -> io::Result<()> {
 pub(crate) fn open_directory(parent: &File, name: &OsStr) -> io::Result<File> {
     // Allow same-directory replacement after admission. Withholding delete
     // sharing pins this directory without interfering with child renames.
+    // This is the share-accounted pin: a holder that shares nothing makes it
+    // fail with a sharing violation, which callers treat as contention.
     open_relative(
         parent,
         name,
@@ -693,6 +759,24 @@ pub(crate) fn retain_descriptor(file: &File) -> io::Result<LocalDescriptor> {
     let descriptor = LocalDescriptor(descriptor);
     Ok(descriptor)
 }
+
+/// The temporary directory in its long final-path spelling. `pin_root`
+/// refuses a short alias such as `RUNNER~1`, which `std::env::temp_dir`
+/// returns on some hosts, so fixtures that it pins start from this.
+#[cfg(test)]
+pub(crate) fn long_temp_dir() -> PathBuf {
+    let canonical = std::fs::canonicalize(std::env::temp_dir()).expect("temporary directory");
+    canonical
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .map(PathBuf::from)
+        .expect("a local temporary directory")
+}
+
+// Explicit, because test crates also include this file through #[path].
+#[cfg(test)]
+#[path = "windows_protected_path/pin_tests.rs"]
+mod pin_tests;
 
 #[cfg(test)]
 mod native_root_path_tests {

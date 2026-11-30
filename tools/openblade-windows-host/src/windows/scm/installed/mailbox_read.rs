@@ -638,6 +638,9 @@ impl ReadLease {
             "OpenBlade.ManagedMailboxBootstrap.v2",
             &["protected-installer-anchor", "ManagedHandoff"],
         );
+        // The anchor is held attribute-only (pin_root). A relative open needs
+        // no access on its parent handle, and the held root below keeps the
+        // anchor from being renamed, so its records resolve as checked.
         let anchor = ancestors.last().ok_or_else(deny)?;
         if record(anchor, "managed-handoff-bootstrap-v2.bin", &mut held)? != creation
             || record(anchor, "managed-handoff-complete-v2.bin", &mut held)?

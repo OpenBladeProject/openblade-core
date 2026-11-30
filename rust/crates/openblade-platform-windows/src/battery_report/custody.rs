@@ -300,26 +300,34 @@ pub(crate) fn pin_directories(path: &Path) -> io::Result<Vec<File>> {
     if unsafe { GetDriveTypeW(drive.as_ptr()) } != 3 {
         return Err(invalid());
     }
+    let mut names = Vec::new();
+    for component in components {
+        let Component::Normal(name) = component else {
+            return Err(invalid());
+        };
+        let text = name.to_str().ok_or_else(invalid)?;
+        if text.ends_with([' ', '.'])
+            || text.chars().any(|ch| ch < ' ' || r#"<>:"|?*"#.contains(ch))
+        {
+            return Err(invalid());
+        }
+        names.push(name);
+    }
+    if names.is_empty() {
+        return Err(invalid());
+    }
+    // The drive and every ancestor are held for attributes only. Such an open
+    // is neither checked against nor recorded in share access, so another
+    // user holding C:\ or C:\Users sharing nothing cannot fail the pin. The
+    // held leaf protects them: NTFS refuses to rename a directory while any
+    // handle below it is open, and the leaf's final path is checked below.
     let root = File::options()
-        .access_mode(FILE_READ_DATA | FILE_READ_ATTRIBUTES)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .access_mode(FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .share_mode(ALL_SHARES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(&exact)?;
-    let mut actual = [0u16; 16];
-    // SAFETY: live root and valid UTF-16 output buffer. Refuse SUBST roots.
-    let n = unsafe {
-        GetFinalPathNameByHandleW(
-            root.as_raw_handle(),
-            actual.as_mut_ptr(),
-            actual.len() as u32,
-            0,
-        )
-    } as usize;
-    if !actual
-        .get(..n)
-        .and_then(|a| String::from_utf16(a).ok())
-        .is_some_and(|a| a.eq_ignore_ascii_case(&format!(r"\\?\{}", exact.display())))
-    {
+    // Refuse SUBST roots.
+    if !final_path_is(&root, &exact) {
         return Err(invalid());
     }
     let mut flags = 0;
@@ -341,24 +349,24 @@ pub(crate) fn pin_directories(path: &Path) -> io::Result<Vec<File>> {
         return Err(invalid()); // FILE_PERSISTENT_ACLS is required for the attempt DACL.
     }
     let mut held = vec![root];
-    for component in components {
-        let Component::Normal(name) = component else {
-            return Err(invalid());
-        };
-        let text = name.to_str().ok_or_else(invalid)?;
-        if text.ends_with([' ', '.'])
-            || text.chars().any(|ch| ch < ' ' || r#"<>:"|?*"#.contains(ch))
-        {
-            return Err(invalid());
-        }
+    let leaf = names.len() - 1;
+    for (index, name) in names.into_iter().enumerate() {
         exact.push(name);
-        // These shared directories can have legitimate ADD_FILE writers. Hold
-        // a share-participating data handle and exclude deletion/rename.
+        // The leaf can have legitimate ADD_FILE writers. Hold a
+        // share-participating data handle and exclude deletion/rename.
+        let (access, share) = if index == leaf {
+            (
+                FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+            )
+        } else {
+            (FILE_READ_ATTRIBUTES, ALL_SHARES)
+        };
         let dir = relative(
             held.last().expect("retained parent"),
             name,
-            FILE_READ_DATA | FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            access,
+            share,
             FILE_OPEN,
             FILE_DIRECTORY_FILE,
             None,
@@ -369,10 +377,37 @@ pub(crate) fn pin_directories(path: &Path) -> io::Result<Vec<File>> {
         }
         held.push(dir);
     }
-    if exact.as_os_str() != path.as_os_str() {
+    // The held leaf now freezes its ancestry. An ancestor moved before that,
+    // or a short-name spelling, leaves a final path other than the request.
+    if exact.as_os_str() != path.as_os_str()
+        || !final_path_is(held.last().expect("pinned leaf"), &exact)
+    {
         return Err(invalid());
     }
     Ok(held)
+}
+
+/// Whether Windows reports `path` as the held object's normalized final path.
+/// ASCII letters compare without case.
+fn final_path_is(file: &File, path: &Path) -> bool {
+    let expected = format!(r"\\?\{}", path.display());
+    // One spare unit for the terminator. A longer final path does not fit, so
+    // Windows returns the larger size it needs, which cannot match.
+    let mut actual = vec![0u16; expected.encode_utf16().count() + 1];
+    // SAFETY: live handle and valid UTF-16 output buffer of the stated length.
+    let n = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            actual.as_mut_ptr(),
+            actual.len() as u32,
+            0,
+        )
+    } as usize;
+    actual
+        .get(..n)
+        .filter(|_| n != 0)
+        .and_then(|a| String::from_utf16(a).ok())
+        .is_some_and(|a| a.eq_ignore_ascii_case(&expected))
 }
 
 fn invalid() -> io::Error {
@@ -470,12 +505,106 @@ pub(crate) fn private_descriptor() -> io::Result<Allocation> {
     Ok(Allocation(sd))
 }
 
+/// The temporary directory in its long final-path spelling. `pin_directories`
+/// refuses a short alias such as `RUNNER~1`, which `std::env::temp_dir`
+/// returns on some hosts.
+#[cfg(test)]
+pub(crate) fn long_temp_dir() -> PathBuf {
+    let canonical = std::fs::canonicalize(std::env::temp_dir()).expect("temporary directory");
+    canonical
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .map(PathBuf::from)
+        .expect("a local temporary directory")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, time::Duration};
     fn test_root() -> PathBuf {
-        std::env::temp_dir().components().collect()
+        long_temp_dir()
+    }
+
+    /// A fresh `<temp>\OpenBlade.BatteryPinTest.*\a\b`, removed on drop.
+    struct Tree(PathBuf);
+    impl Tree {
+        fn new() -> Self {
+            let mut id = GUID::default();
+            assert!(unsafe { CoCreateGuid(&mut id) } >= 0);
+            let tree = Self(test_root().join(format!(
+                "OpenBlade.BatteryPinTest.{:08x}{:04x}{:04x}{:016x}",
+                id.data1,
+                id.data2,
+                id.data3,
+                u64::from_be_bytes(id.data4)
+            )));
+            fs::create_dir_all(tree.0.join(r"a\b")).unwrap();
+            tree
+        }
+    }
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn hold_sharing_nothing(path: &Path) -> File {
+        File::options()
+            .read(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap()
+    }
+
+    #[test]
+    fn held_ancestors_do_not_fail_the_pin_but_a_held_leaf_does() {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+
+        let tree = Tree::new();
+        let leaf = tree.0.join(r"a\b");
+        let holds = [
+            hold_sharing_nothing(&tree.0),
+            hold_sharing_nothing(&tree.0.join("a")),
+        ];
+        let pins = pin_directories(&leaf).unwrap();
+        // Without the holds, which deny the rename's delete open themselves,
+        // the held leaf alone keeps every ancestor in place.
+        drop(holds);
+        assert_eq!(
+            fs::rename(tree.0.join("a"), tree.0.join("moved"))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(ERROR_ACCESS_DENIED as i32)
+        );
+        drop(pins);
+        let hold = hold_sharing_nothing(&leaf);
+        assert_eq!(
+            pin_directories(&leaf).unwrap_err().raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION as i32)
+        );
+        drop(hold);
+        pin_directories(&leaf).unwrap();
+    }
+
+    #[test]
+    fn a_short_name_alias_is_refused() {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+        let tree = Tree::new();
+        let long: Vec<u16> = tree.0.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = [0u16; 1024];
+        // SAFETY: long is NUL-terminated and short is writable for its length.
+        let n = unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) }
+            as usize;
+        assert!(n > 0 && n < short.len());
+        let short = PathBuf::from(String::from_utf16(&short[..n]).unwrap()).join(r"a\b");
+        // The fixture's name has an 8.3 alias only where the volume creates them.
+        if short != tree.0.join(r"a\b") {
+            assert!(pin_directories(&short).is_err());
+        }
+        pin_directories(&tree.0.join(r"A\B")).unwrap();
     }
 
     #[test]

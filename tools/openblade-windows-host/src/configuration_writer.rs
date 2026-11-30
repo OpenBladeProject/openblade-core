@@ -107,7 +107,8 @@ struct TestStore {
 impl TestStore {
     #[cfg(test)]
     fn new() -> io::Result<Self> {
-        let (temp, pins) = Self::pin_temp(&std::env::temp_dir())?;
+        // Protected admission's pin refuses a short temporary-path alias.
+        let (temp, pins) = Self::pin_temp(&crate::windows_protected_path::long_temp_dir())?;
         let root = temp.join(format!("openblade-config-writer-{}", transaction_id()?));
         fs::create_dir(&root)?;
         Self::initialize(root, pins, None)
