@@ -195,26 +195,66 @@ fn an_ancestor_moved_before_the_leaf_opens_is_refused() {
 }
 
 #[test]
+fn a_held_ancestor_replaced_before_the_leaf_opens_is_refused() {
+    // <fixture>\p\n\b. Once n is open, move n out of p, move p aside, put a
+    // new p in its place and n back into it. The leaf opened through n then
+    // has the requested final path, but the held p handle is p.old.
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.path(r"p\n\b")).unwrap();
+    let leaf = fixture.path(r"p\n\b");
+    let through_n = leaf.components().count() - 2;
+    let mut swapped = false;
+    let error = pin_root_observed(&leaf, |count| {
+        if count == through_n {
+            fs::rename(fixture.path(r"p\n"), fixture.path("n.out")).unwrap();
+            fs::rename(fixture.path("p"), fixture.path("p.old")).unwrap();
+            fs::create_dir(fixture.path("p")).unwrap();
+            fs::rename(fixture.path("n.out"), fixture.path(r"p\n")).unwrap();
+            swapped = true;
+        }
+    })
+    .err()
+    .unwrap();
+    assert!(swapped);
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        error.to_string(),
+        "a pinned configuration ancestor is not on the configuration path"
+    );
+    // The rebuilt chain itself is ordinary: a fresh pin admits it.
+    pin_root(&leaf).unwrap();
+}
+
+#[test]
 fn a_short_name_alias_is_refused_and_ascii_case_is_not_an_alias() {
     use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
 
     let fixture = Fixture::new();
     let upper = PathBuf::from(fixture.leaf().to_str().unwrap().replace(r"\a\b", r"\A\B"));
     pin_root(&upper).unwrap();
-    // The fixture's own name has an 8.3 alias only where the volume creates them.
-    let long: Vec<u16> = fixture.0.as_os_str().encode_wide().chain([0]).collect();
+    // Long names have 8.3 aliases only where the volume creates them.
+    let leaf = fixture.path(r"a\long-leaf-directory");
+    fs::create_dir(&leaf).unwrap();
+    let long: Vec<u16> = leaf.as_os_str().encode_wide().chain([0]).collect();
     let mut short = [0u16; 1024];
     // SAFETY: long is NUL-terminated and short is writable for its length.
     let len = unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) }
         as usize;
     assert!(len > 0 && len < short.len());
-    let short = PathBuf::from(String::from_utf16(&short[..len]).unwrap()).join(r"a\b");
-    if short != fixture.leaf() {
-        assert_eq!(
-            pin_root(&short).err().unwrap().to_string(),
-            "configuration path does not name the pinned directory"
-        );
+    let short = PathBuf::from(String::from_utf16(&short[..len]).unwrap());
+    // The whole path aliased, and the leaf's own name alone, which only the
+    // leaf's final-path check can see: its parent is on the requested path.
+    let leaf_alone = fixture.path("a").join(short.file_name().unwrap());
+    for alias in [short.clone(), leaf_alone] {
+        if alias != leaf {
+            assert_eq!(
+                pin_root(&alias).err().unwrap().to_string(),
+                "configuration path does not name the pinned directory",
+                "{alias:?}"
+            );
+        }
     }
+    pin_root(&leaf).unwrap();
 }
 
 #[test]

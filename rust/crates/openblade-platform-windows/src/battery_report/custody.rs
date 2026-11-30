@@ -285,6 +285,13 @@ pub(crate) fn relative(
 }
 
 pub(crate) fn pin_directories(path: &Path) -> io::Result<Vec<File>> {
+    pin_directories_observed(path, |_| {})
+}
+
+/// [`pin_directories`], calling `opened` with the number of held handles after
+/// the drive and each ancestor open. Tests use it to move ancestors before the
+/// leaf opens.
+fn pin_directories_observed(path: &Path, mut opened: impl FnMut(usize)) -> io::Result<Vec<File>> {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(invalid());
@@ -319,8 +326,9 @@ pub(crate) fn pin_directories(path: &Path) -> io::Result<Vec<File>> {
     // The drive and every ancestor are held for attributes only. Such an open
     // is neither checked against nor recorded in share access, so another
     // user holding C:\ or C:\Users sharing nothing cannot fail the pin. The
-    // held leaf protects them: NTFS refuses to rename a directory while any
-    // handle below it is open, and the leaf's final path is checked below.
+    // held leaf protects its real ancestors: NTFS refuses to rename a
+    // directory while any handle below it is open. Every held handle's final
+    // path is checked once the leaf is open, below.
     let root = File::options()
         .access_mode(FILE_READ_ATTRIBUTES | SYNCHRONIZE)
         .share_mode(ALL_SHARES)
@@ -349,6 +357,7 @@ pub(crate) fn pin_directories(path: &Path) -> io::Result<Vec<File>> {
         return Err(invalid()); // FILE_PERSISTENT_ACLS is required for the attempt DACL.
     }
     let mut held = vec![root];
+    opened(held.len());
     let leaf = names.len() - 1;
     for (index, name) in names.into_iter().enumerate() {
         exact.push(name);
@@ -376,11 +385,20 @@ pub(crate) fn pin_directories(path: &Path) -> io::Result<Vec<File>> {
             return Err(invalid());
         }
         held.push(dir);
+        if index != leaf {
+            opened(held.len());
+        }
     }
-    // The held leaf now freezes its ancestry. An ancestor moved before that,
-    // or a short-name spelling, leaves a final path other than the request.
+    // The held leaf now freezes its real ancestry. Its final path proves only
+    // its own location, so each held ancestor must also sit at its prefix: an
+    // ancestor moved, or moved aside and replaced, before the leaf opened, or
+    // a short-name spelling, leaves a final path other than the request.
     if exact.as_os_str() != path.as_os_str()
-        || !final_path_is(held.last().expect("pinned leaf"), &exact)
+        || !held
+            .iter()
+            .rev()
+            .zip(path.ancestors())
+            .all(|(file, prefix)| final_path_is(file, prefix))
     {
         return Err(invalid());
     }
@@ -589,21 +607,73 @@ mod tests {
     }
 
     #[test]
+    fn an_ancestor_moved_before_the_leaf_opens_is_refused() {
+        let tree = Tree::new();
+        let leaf = tree.0.join(r"a\b");
+        // The drive, then every component down to a.
+        let through_a = leaf.components().count() - 2;
+        let mut moved = false;
+        let error = pin_directories_observed(&leaf, |count| {
+            if count == through_a {
+                fs::rename(tree.0.join("a"), tree.0.join("a.moved")).unwrap();
+                moved = true;
+            }
+        })
+        .unwrap_err();
+        assert!(moved);
+        assert_eq!(error.to_string(), invalid().to_string());
+    }
+
+    #[test]
+    fn a_held_ancestor_replaced_before_the_leaf_opens_is_refused() {
+        // Once n is open, move n out of p, move p aside, put a new p in its
+        // place and n back into it. The leaf opened through n then has the
+        // requested final path, but the held p handle is p.old.
+        let tree = Tree::new();
+        fs::create_dir_all(tree.0.join(r"p\n\b")).unwrap();
+        let leaf = tree.0.join(r"p\n\b");
+        let through_n = leaf.components().count() - 2;
+        let mut swapped = false;
+        let error = pin_directories_observed(&leaf, |count| {
+            if count == through_n {
+                fs::rename(tree.0.join(r"p\n"), tree.0.join("n.out")).unwrap();
+                fs::rename(tree.0.join("p"), tree.0.join("p.old")).unwrap();
+                fs::create_dir(tree.0.join("p")).unwrap();
+                fs::rename(tree.0.join("n.out"), tree.0.join(r"p\n")).unwrap();
+                swapped = true;
+            }
+        })
+        .unwrap_err();
+        assert!(swapped);
+        assert_eq!(error.to_string(), invalid().to_string());
+        // The rebuilt chain itself is ordinary: a fresh pin admits it.
+        pin_directories(&leaf).unwrap();
+    }
+
+    #[test]
     fn a_short_name_alias_is_refused() {
         use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
 
         let tree = Tree::new();
-        let long: Vec<u16> = tree.0.as_os_str().encode_wide().chain([0]).collect();
+        // Long names have 8.3 aliases only where the volume creates them.
+        let leaf = tree.0.join(r"a\long-leaf-directory");
+        fs::create_dir(&leaf).unwrap();
+        let long: Vec<u16> = leaf.as_os_str().encode_wide().chain([0]).collect();
         let mut short = [0u16; 1024];
         // SAFETY: long is NUL-terminated and short is writable for its length.
         let n = unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) }
             as usize;
         assert!(n > 0 && n < short.len());
-        let short = PathBuf::from(String::from_utf16(&short[..n]).unwrap()).join(r"a\b");
-        // The fixture's name has an 8.3 alias only where the volume creates them.
-        if short != tree.0.join(r"a\b") {
-            assert!(pin_directories(&short).is_err());
+        let short = PathBuf::from(String::from_utf16(&short[..n]).unwrap());
+        // The whole path aliased, and the leaf's own name alone, which only the
+        // leaf's final-path check can see: its parent is on the requested path.
+        let leaf_alone = tree.0.join("a").join(short.file_name().unwrap());
+        for alias in [short.clone(), leaf_alone] {
+            if alias != leaf {
+                assert!(pin_directories(&alias).is_err(), "{alias:?}");
+            }
         }
+        pin_directories(&leaf).unwrap();
         pin_directories(&tree.0.join(r"A\B")).unwrap();
     }
 

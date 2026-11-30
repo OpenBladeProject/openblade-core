@@ -173,11 +173,14 @@ const ANCESTOR_ACCESS: u32 = READ_CONTROL | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 /// [`open_directory`], which denies delete sharing: nobody can rename or delete
 /// it while it is held. NTFS refuses to rename a directory while any handle
 /// below it is open, whatever that handle's access, and refuses to delete a
-/// directory that is not empty, so the held leaf protects every ancestor.
-/// Until the leaf is open, the newest ancestor can still be renamed by a
-/// principal with DELETE on it or DELETE_CHILD on its parent. Callers' ancestor
-/// policies admit only trusted principals with those rights, and the leaf's
-/// final-path check refuses a pin whose ancestry moved before the leaf froze it.
+/// directory that is not empty, so the held leaf protects its real ancestors.
+/// Until the leaf is open, any attribute-only ancestor can still be moved by a
+/// principal with DELETE on it or DELETE_CHILD on its parent, and the chain can
+/// be rebuilt so that a held ancestor handle is no longer the leaf's real
+/// ancestor. Callers' ancestor policies admit only trusted principals with
+/// those rights. After the leaf opens, the leaf's final path and every
+/// retained ancestor's final path must equal the requested path and its
+/// prefixes, which refuses either case.
 pub(crate) fn pin_root(root: &Path) -> io::Result<(File, Vec<File>, BY_HANDLE_FILE_INFORMATION)> {
     pin_root_observed(root, |_| {})
 }
@@ -217,13 +220,22 @@ fn pin_root_observed(
             return Err(denied("configuration directory changed volumes"));
         }
         if is_leaf {
-            // The held leaf now freezes its ancestry, so its final path is
-            // the location every ancestor keeps while the pin is held.
+            // The held leaf now freezes its real ancestry. Its final path
+            // proves only its own location: a held ancestor could have been
+            // moved aside and replaced before the leaf opened. A retained
+            // handle at its expected prefix is that frozen real ancestor.
             require_final_path(
                 &file,
                 root,
                 "configuration path does not name the pinned directory",
             )?;
+            for (ancestor, prefix) in ancestors.iter().rev().zip(root.ancestors().skip(1)) {
+                require_final_path(
+                    ancestor,
+                    prefix,
+                    "a pinned configuration ancestor is not on the configuration path",
+                )?;
+            }
             return Ok((file, ancestors, info));
         }
         ancestors.push(file);
@@ -345,7 +357,7 @@ pub(crate) fn reserved_device(name: &str) -> bool {
 /// The report is the held object's current location, so it refuses a
 /// component moved after its handle was opened, a SUBST drive, and a short or
 /// otherwise aliased spelling. ASCII letters compare without case.
-fn require_final_path(file: &File, path: &Path, redirected: &'static str) -> io::Result<()> {
+fn require_final_path(file: &File, path: &Path, mismatch: &'static str) -> io::Result<()> {
     let expected: Vec<_> = OsStr::new(r"\\?\")
         .encode_wide()
         .chain(path.as_os_str().encode_wide())
@@ -375,7 +387,7 @@ fn require_final_path(file: &File, path: &Path, redirected: &'static str) -> io:
             })
     });
     if !matches {
-        return Err(denied(redirected));
+        return Err(denied(mismatch));
     }
     Ok(())
 }

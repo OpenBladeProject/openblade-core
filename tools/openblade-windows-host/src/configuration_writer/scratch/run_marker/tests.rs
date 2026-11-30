@@ -27,7 +27,8 @@ struct Scratch {
 
 impl Scratch {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
+        // The scratch lease's pin refuses a short temporary-path alias.
+        let path = crate::windows_protected_path::long_temp_dir().join(format!(
             "openblade-writer-fence-{}",
             transaction_id().unwrap()
         ));
