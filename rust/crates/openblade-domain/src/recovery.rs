@@ -31,12 +31,36 @@ impl LaptopValue {
             Self::MicrophoneMuteIndicator(_) => None,
         }
     }
+
+    /// Managed `LaptopControlPendingEntry.IsWriteOnly`: no getter can ever
+    /// read this control back, so no readback can resolve its uncertainty.
+    pub fn is_write_only(self) -> bool {
+        self.getter().is_none()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PendingEntry {
     pub requested: LaptopValue,
     pub reconciliation_required: bool,
+}
+
+impl PendingEntry {
+    /// The intent saved before the setter. A write-only control's is
+    /// advisory: its uncertainty stays visible, and sending its current
+    /// value again supersedes it.
+    pub fn write_ahead(requested: LaptopValue) -> Self {
+        Self {
+            requested,
+            reconciliation_required: !requested.is_write_only(),
+        }
+    }
+
+    /// Managed `BlocksWrites`. A write-only entry never pauses other writes,
+    /// including the blocking form earlier releases saved for it.
+    pub fn blocks_writes(self) -> bool {
+        self.reconciliation_required && !self.requested.is_write_only()
+    }
 }
 
 /// SHA-256 of the exact loaded bytes, compared again by the host at commit.
@@ -82,7 +106,6 @@ pub enum PauseReason {
     JournalUnavailable,
     ExactIdentityUnavailable,
     ReadbackUnavailable,
-    WriteOnly,
     PossibleSubmission,
 }
 
@@ -145,12 +168,10 @@ pub struct LaptopReadPlan<'a> {
 
 impl LaptopReadPlan<'_> {
     fn readable_entries(&self) -> impl Iterator<Item = (LaptopValue, LaptopGetter)> + '_ {
-        self.entries.iter().filter_map(|entry| {
-            if !entry.reconciliation_required {
-                return None;
-            }
-            Some((entry.requested, entry.requested.getter()?))
-        })
+        self.entries
+            .iter()
+            .filter(|entry| entry.blocks_writes())
+            .filter_map(|entry| Some((entry.requested, entry.requested.getter()?)))
     }
 
     pub fn getters(&self) -> impl Iterator<Item = LaptopGetter> + '_ {
@@ -158,7 +179,7 @@ impl LaptopReadPlan<'_> {
     }
 
     /// Use only readings produced by this plan on the freshly verified device.
-    /// Unavailable values and write-only entries remain pending.
+    /// Unavailable values remain pending, and write-only entries advisory.
     pub fn finish(self, readback: LaptopReadback) -> Option<LaptopSettlement> {
         let mut changes = [None; MAX_ENTRIES];
         let confirmed = self.readable_entries().filter_map(|(request, getter)| {
@@ -207,17 +228,15 @@ pub fn plan_laptop_recovery<'a>(
     if entries.len() > MAX_ENTRIES {
         return LaptopRecoveryPlan::Pause(PauseReason::JournalUnavailable);
     }
-    if !entries.iter().any(|entry| entry.reconciliation_required) {
+    // Advisory write-only entries have nothing to read and pause nothing.
+    if !entries.iter().any(|entry| entry.blocks_writes()) {
         return LaptopRecoveryPlan::NoPendingEntries;
     }
     if fresh_identity != Some(identity) {
         return LaptopRecoveryPlan::Pause(PauseReason::ExactIdentityUnavailable);
     }
-    let plan = LaptopReadPlan { revision, entries };
-    if plan.getters().next().is_none() {
-        return LaptopRecoveryPlan::Pause(PauseReason::WriteOnly);
-    }
-    LaptopRecoveryPlan::ReadOnly(plan)
+    // Every blocking entry has a getter, so the plan reads at least one.
+    LaptopRecoveryPlan::ReadOnly(LaptopReadPlan { revision, entries })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -228,19 +247,33 @@ pub enum JournalWriteBlock {
     AutomaticReplay,
 }
 
+/// How an admitted write builds its write-ahead record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JournalWriteBase {
+    /// Keep the loaded entries beside the new intent.
+    Loaded,
+    /// The loaded record holds only advisory write-only entries for another
+    /// identity. They carry no recovery or replay meaning, so the intent
+    /// starts from an empty record for the fresh identity instead of locking
+    /// that laptop out. The loaded document is still the prior one a known
+    /// non-submission restores.
+    Rebound,
+}
+
 /// Evaluate the journal part of write admission. Successful evaluation still
-/// requires protected storage, ordinary host checks and a new write-ahead save.
+/// requires protected storage, ordinary host checks and a new write-ahead save
+/// (`PendingEntry::write_ahead`).
 pub fn check_laptop_journal_for_write(
     journal: LaptopJournal<'_>,
     fresh_identity: Option<&str>,
     requested: LaptopValue,
     explicit_request: bool,
-) -> Result<(), JournalWriteBlock> {
+) -> Result<JournalWriteBase, JournalWriteBlock> {
     let fresh_identity = fresh_identity
         .filter(|identity| !identity.trim().is_empty())
         .ok_or(JournalWriteBlock::ExactIdentityUnavailable)?;
     let (identity, entries) = match journal {
-        LaptopJournal::Missing => return Ok(()),
+        LaptopJournal::Missing => return Ok(JournalWriteBase::Loaded),
         LaptopJournal::Paused => return Err(JournalWriteBlock::JournalUnavailable),
         LaptopJournal::Valid {
             identity, entries, ..
@@ -249,16 +282,20 @@ pub fn check_laptop_journal_for_write(
     if entries.len() > MAX_ENTRIES {
         return Err(JournalWriteBlock::JournalUnavailable);
     }
-    if entries.iter().any(|entry| entry.reconciliation_required) {
+    if entries.iter().any(|entry| entry.blocks_writes()) {
         return Err(JournalWriteBlock::ReconciliationRequired);
     }
     if !entries.is_empty() && identity != fresh_identity {
-        return Err(JournalWriteBlock::ExactIdentityUnavailable);
+        if !entries.iter().all(|entry| entry.requested.is_write_only()) {
+            return Err(JournalWriteBlock::ExactIdentityUnavailable);
+        }
+        // No entry survives a rebind, so none can be an automatic replay.
+        return Ok(JournalWriteBase::Rebound);
     }
     if !explicit_request && entries.iter().any(|entry| entry.requested == requested) {
         return Err(JournalWriteBlock::AutomaticReplay);
     }
-    Ok(())
+    Ok(JournalWriteBase::Loaded)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -267,30 +304,43 @@ pub enum LiveCompletion {
     MayHaveSubmitted,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IntentCompletion {
+    /// Save the settlement under the intent's revision.
+    Settle(LaptopSettlement),
+    /// Keep the blocking intent: writes pause until a later read-only pass
+    /// settles it.
+    Pending(PauseReason),
+    /// Keep the write-only intent as its advisory entry. Nothing pauses, the
+    /// attempt reports itself unconfirmed, and the next request for the same
+    /// control supersedes the entry.
+    Advisory,
+}
+
 /// The acknowledgement and any readback must belong to the live executor's
-/// persisted intent. A possible submission remains pending for another pass.
+/// persisted intent (`PendingEntry::write_ahead`). A possible submission of
+/// a readable control remains pending for another pass.
 pub fn complete_laptop_intent(
     intent_revision: JournalRevision,
     requested: LaptopValue,
     completion: LiveCompletion,
-) -> Result<LaptopSettlement, PauseReason> {
-    let LiveCompletion::Acknowledged(readback) = completion else {
-        return Err(PauseReason::PossibleSubmission);
-    };
-    let settlement = match requested.getter() {
-        None => EntrySettlement {
+) -> IntentCompletion {
+    let settlement = match (completion, requested.getter()) {
+        (LiveCompletion::MayHaveSubmitted, None) => return IntentCompletion::Advisory,
+        (LiveCompletion::MayHaveSubmitted, Some(_)) => {
+            return IntentCompletion::Pending(PauseReason::PossibleSubmission);
+        }
+        (LiveCompletion::Acknowledged(_), None) => EntrySettlement {
             requested,
             observed: None,
             change: EntryChange::Remove,
         },
-        Some(getter) => {
-            let observed = readback
-                .value(getter)
-                .ok_or(PauseReason::ReadbackUnavailable)?;
-            EntrySettlement::observed(requested, observed)
-        }
+        (LiveCompletion::Acknowledged(readback), Some(getter)) => match readback.value(getter) {
+            Some(observed) => EntrySettlement::observed(requested, observed),
+            None => return IntentCompletion::Pending(PauseReason::ReadbackUnavailable),
+        },
     };
-    Ok(LaptopSettlement {
+    IntentCompletion::Settle(LaptopSettlement {
         expected_revision: intent_revision,
         changes: [Some(settlement), None, None, None],
     })
