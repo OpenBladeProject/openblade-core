@@ -89,12 +89,13 @@ try {
         # power_setting_vectors the managed power-setting notice vectors.
         # thermal_convergence_vectors reads the managed convergence ledger vectors;
         # it compiles only with the thermal-convergence feature. fan_stop_vectors
-        # reads the managed Fan Stop thermal and eligibility vectors; it compiles
+        # reads the managed Fan Stop thermal and eligibility vectors and
+        # fan_stop_reservation_vectors the guardian reservation store vectors; both compile
         # only with the fan-stop feature.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
-            'fan_stop_vectors')
+            'fan_stop_vectors', 'fan_stop_reservation_vectors')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1

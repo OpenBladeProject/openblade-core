@@ -1,9 +1,12 @@
 //! The pure Fan Stop domain shared by the native Service and its future
 //! guardian: managed `FanStopSettings`, the automatic-Stop eligibility and,
-//! with the `fan-stop` feature, `FanStopThermalPolicy`. Nothing here
+//! with the `fan-stop` feature, `FanStopThermalPolicy` and the guardian
+//! reservation store (`FanStopGuardianStore`). Nothing here
 //! performs I/O; the host injects every clock.
 
 pub mod eligibility;
+#[cfg(feature = "fan-stop")]
+pub mod reservation;
 mod settings;
 #[cfg(feature = "fan-stop")]
 pub mod thermal;
