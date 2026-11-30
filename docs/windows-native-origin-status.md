@@ -152,6 +152,53 @@ continues without it on the first attempt and creates nothing in it. Required
 custody that is untrusted fences, held or not. Access denied (5) is never
 retried, because it cannot be told apart from a DACL or ownership refusal.
 
+A trusted entry that a standard user can open could be held by that user, so
+admission avoids depending on such an open (#1022):
+
+- Directory ancestors, including `C:\` and `%ProgramData%`, which grant Users
+  read, are held with only `READ_CONTROL`, `READ_ATTRIBUTES` and `SYNCHRONIZE`.
+  Such an open takes no part in share accounting, so no hold can refuse it. Only
+  the innermost directory of each pin requests list access and denies delete
+  sharing. No rename or delete protection is lost against untrusted
+  principals. Once the innermost pin is open, nobody can rename or delete an
+  ancestor: NTFS refuses to rename a directory while any handle below it is
+  open, whatever that handle's access, and a directory with an open entry below
+  it cannot be deleted. Before then, the checked ancestors grant `DELETE` and
+  `DELETE_CHILD` to trusted principals only, and each open checks its final
+  path. Install's own pin on `%ProgramData%` has no handle below it at first;
+  Setup checks the ancestors again once the native root is pinned, including
+  that each held ancestor still has its own path.
+- The admission locks, `writer.lock`, `owner\writer.lock` and
+  `exclusion.lock`, are created with a protected DACL that grants full control
+  to SYSTEM and Administrators only, so a standard user cannot open them. Earlier
+  builds created the native root's `writer.lock` with the root's inherited
+  DACL, which grants Users read. Setup replaces exactly that inherited
+  descriptor with the private one before it takes the lock. It opens the lock
+  without data access, so no share mode refuses it, and with
+  `FILE_COMPLETE_IF_OPLOCKED`, so it does not wait for a user's oplock break. A
+  rerun leaves a private lock unchanged, and any other descriptor refuses and is
+  preserved. A user's handle opened before the change keeps its access until it
+  is closed, and an oplock it holds still makes later opens of the lock wait
+  for it.
+  `owner\writer.lock` inherits the private owner directory's DACL, so existing
+  ones are not changed.
+
+The public native root itself and the records the native Session Agent reads
+as the signed-in user, such as `root.bin`, `current.bin`, the selection
+frontier and each epoch's package and `app` files, stay Users-readable. A
+standard user who holds one of them sharing nothing, or takes a byte-range lock
+on a record, still makes admission retry and then fail until the hold ends. An
+oplock the user takes on the root or a record and never acknowledges makes
+admission's open wait instead, with no bound. The Service's `AcquireWriter`
+waits the same way on a `writer.lock` that Setup has not yet made private, or
+on one a user opened before the change. This needs a native store on the PC.
+The native Rust Service's directory pins still share-account every ancestor;
+that is tracked separately. Making the records private would stop the
+native Session Agent verifying its package, and reading past a blocked record
+would admit custody on evidence nobody checked, so both are refused here.
+Closing this needs a native Session Agent that does not read Users-readable
+store files. Legacy handoff storage keeps its original descriptors.
+
 Setup's native epoch admission and LocalDev enrollment changes take the same
 custody without this retry. A held lock fails the operation; after Setup has
 changed a native predecessor, it then requires explicit native recovery
