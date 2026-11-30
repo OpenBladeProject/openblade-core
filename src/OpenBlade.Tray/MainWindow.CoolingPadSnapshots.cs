@@ -95,11 +95,7 @@ public sealed partial class MainWindow
         {
             throw new InvalidOperationException("Cooling-pad responsive selectors must retain their typed editor selections.");
         }
-        CoolingPadSection.StartBringIntoView(new BringIntoViewOptions
-        {
-            AnimationDesired = false,
-            VerticalAlignmentRatio = 0,
-        });
+        BringLocalizationSnapshotSectionIntoView(CoolingPadSection);
     }
 }
 #endif
