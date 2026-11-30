@@ -137,8 +137,13 @@ impl std::error::Error for ReleaseReadUnavailable {
         Some(&self.0)
     }
 }
+/// An open of a release record that another handle holds: a sharing
+/// violation, or an oplock break the holder has not acknowledged, which the
+/// shared relative open reports instead of waiting for (#1028).
 pub(super) fn release_open_error(error: io::Error) -> io::Error {
-    if error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32)
+    use windows_sys::Win32::Foundation::{ERROR_OPLOCK_BREAK_IN_PROGRESS, ERROR_SHARING_VIOLATION};
+    if matches!(error.raw_os_error(), Some(code)
+        if code == ERROR_SHARING_VIOLATION as i32 || code == ERROR_OPLOCK_BREAK_IN_PROGRESS as i32)
     {
         io::Error::new(io::ErrorKind::WouldBlock, ReleaseReadUnavailable(error))
     } else {
@@ -2391,10 +2396,13 @@ mod release_read_tests {
     use super::*;
     #[test]
     fn tfc_release_only_exact_read_operations_tag_retryable_errors() {
-        for code in [2, 5, 32, 33, 995, 1117] {
+        for code in [2, 5, 32, 33, 742, 995, 1117] {
             let open = release_open_error(io::Error::from_raw_os_error(code));
             let read = release_bytes_error(io::Error::from_raw_os_error(code));
-            assert_eq!(is_release_read_unavailable(&open), code == 32);
+            assert_eq!(
+                is_release_read_unavailable(&open),
+                code == 32 || code == 742
+            );
             assert_eq!(is_release_read_unavailable(&read), code == 33);
             assert!(
                 !is_release_read_unavailable(&io::Error::from_raw_os_error(code)),

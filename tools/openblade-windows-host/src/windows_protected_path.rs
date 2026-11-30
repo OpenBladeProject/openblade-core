@@ -16,7 +16,10 @@ use std::{
 use windows_sys::{
     Wdk::Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT},
     Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, GENERIC_EXECUTE, GENERIC_READ, HLOCAL, LocalFree},
+        Foundation::{
+            ERROR_FILE_NOT_FOUND, ERROR_OPLOCK_BREAK_IN_PROGRESS, GENERIC_EXECUTE, GENERIC_READ,
+            HLOCAL, LocalFree,
+        },
         Security::{
             Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
             DACL_SECURITY_INFORMATION, GetSecurityDescriptorLength, OWNER_SECURITY_INFORMATION,
@@ -27,8 +30,9 @@ use windows_sys::{
             FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
             FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
             FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FILE_TYPE_DISK, GetDriveTypeW, GetFileInformationByHandle, GetFileType,
-            GetFinalPathNameByHandleW, READ_CONTROL, SYNCHRONIZE,
+            FILE_TYPE_DISK, FILE_WRITE_ATTRIBUTES, GetDriveTypeW, GetFileInformationByHandle,
+            GetFileType, GetFinalPathNameByHandleW, READ_CONTROL, SYNCHRONIZE, WRITE_DAC,
+            WRITE_OWNER,
         },
         System::WindowsProgramming::DRIVE_FIXED,
     },
@@ -59,12 +63,14 @@ pub(crate) fn open_relative_with_security(
         Wdk::{
             Foundation::OBJECT_ATTRIBUTES,
             Storage::FileSystem::{
-                FILE_DIRECTORY_FILE, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+                FILE_COMPLETE_IF_OPLOCKED, FILE_DIRECTORY_FILE, FILE_SYNCHRONOUS_IO_NONALERT,
+                NtCreateFile,
             },
         },
         Win32::{
             Foundation::{
-                OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError, UNICODE_STRING,
+                OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
+                STATUS_OPLOCK_BREAK_IN_PROGRESS, UNICODE_STRING,
             },
             System::IO::IO_STATUS_BLOCK,
         },
@@ -104,7 +110,7 @@ pub(crate) fn open_relative_with_security(
             file_attributes,
             share,
             disposition,
-            options | FILE_SYNCHRONOUS_IO_NONALERT,
+            options | FILE_SYNCHRONOUS_IO_NONALERT | FILE_COMPLETE_IF_OPLOCKED,
             ptr::null(),
             0,
         )
@@ -119,7 +125,41 @@ pub(crate) fn open_relative_with_security(
         return Err(io::Error::other("relative open returned no handle"));
     }
     // SAFETY: A successful synchronous open transferred ownership of the handle.
-    Ok(unsafe { File::from_raw_handle(handle) })
+    let file = unsafe { File::from_raw_handle(handle) };
+    if status == STATUS_OPLOCK_BREAK_IN_PROGRESS && !usable_during_oplock_break(access) {
+        // Dropping the handle closes it; the holder's break stays pending.
+        return Err(io::Error::from_raw_os_error(
+            ERROR_OPLOCK_BREAK_IN_PROGRESS as i32,
+        ));
+    }
+    Ok(file)
+}
+
+/// Rights a handle can use while another handle's oplock break is still
+/// unacknowledged: its descriptor, attributes and identity. Reading, writing,
+/// executing or deleting through it waits for the holder.
+const OPLOCK_INDEPENDENT_ACCESS: u32 = READ_CONTROL
+    | WRITE_DAC
+    | WRITE_OWNER
+    | FILE_READ_ATTRIBUTES
+    | FILE_WRITE_ATTRIBUTES
+    | SYNCHRONIZE;
+
+/// Whether an open that started an oplock break can keep its handle.
+///
+/// Every relative open passes `FILE_COMPLETE_IF_OPLOCKED`, so none waits for
+/// another handle's oplock break (#1028). A standard user who can open an
+/// entry can take a batch oplock on it, or a handle-caching oplock on a
+/// directory it holds sharing nothing, and never acknowledge the break; an
+/// open that waited for it would wait without a bound. With the flag, an open
+/// that conflicts with the holder's share mode fails at once as a sharing
+/// violation, and one that only starts a break succeeds with
+/// `STATUS_OPLOCK_BREAK_IN_PROGRESS`. An attribute-only handle is usable
+/// then. Any other handle would wait at its first read, write or delete, so
+/// the open closes it and reports `ERROR_OPLOCK_BREAK_IN_PROGRESS`: the entry
+/// is held, like a sharing violation, and callers bound any retry.
+fn usable_during_oplock_break(access: u32) -> bool {
+    access & !OPLOCK_INDEPENDENT_ACCESS == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -789,6 +829,10 @@ pub(crate) fn long_temp_dir() -> PathBuf {
 #[cfg(test)]
 #[path = "windows_protected_path/pin_tests.rs"]
 mod pin_tests;
+
+#[cfg(test)]
+#[path = "windows_protected_path/oplock_tests.rs"]
+mod oplock_tests;
 
 #[cfg(test)]
 mod native_root_path_tests {
