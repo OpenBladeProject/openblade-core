@@ -1537,11 +1537,20 @@ it and then reports whether the record was resolved; with no client
 observing, the Service runs it for the console user at its first tick and
 after a lifecycle notice, at most every 15 seconds and never in low power,
 each run bounded by an observation's budget. A client that disconnects
-does not cancel its request, so the request saves its own completion, which
-the write-only indicator, with no getter, needs. A Stop ends a running
-request with the Service, and its entry stays pending for the next start,
-where an indicator whose claim was saved restarts unconfirmed. An
-unconfirmed microphone indicator stays paused, as managed's does. While the
+does not cancel its request, so the request saves its own completion. A Stop
+ends a running request with the Service, and its entry stays for the next
+start. The write-only indicator has no getter, so, as managed's, its entry is
+advisory: an unconfirmed indicator replies that its update is unconfirmed,
+pauses no write, is never read back, and is replaced by the next indicator
+request. An indicator entry that an earlier release saved as blocking is read
+the same way, and a record for another laptop that holds only indicator
+entries does not lock this laptop out. When an indicator claim that never
+reached the firmware cannot be restored at once, observations and the
+Service's own tick retry the restore without pausing writes, not even
+briefly, as managed's do. The retry restores only a record whose bytes
+still equal the claim, so a record rewritten to those same bytes in between
+is restored too; as in managed's, that touches only the indicator's
+advisory entry. While the
 record requires
 reconciliation, every native counterpart of a managed
 `RequiresReconciliation` or `WritesBlocked` site

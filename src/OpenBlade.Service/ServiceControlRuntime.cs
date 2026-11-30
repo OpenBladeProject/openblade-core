@@ -11274,7 +11274,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 LiveReadingSensors.BatteryPower)
                 ? powerStateProvider.CaptureBatteryPowerFlowMilliwatts()
                 : null;
-            laptopControlExecutor.Refresh();
+            await laptopControlExecutor.RetryAdvisoryCleanupAsync(cancellationToken).ConfigureAwait(false);
             if (laptopControlExecutor.RequiresReconciliation)
             {
                 // A recovery observation is read-only for its entire operation,

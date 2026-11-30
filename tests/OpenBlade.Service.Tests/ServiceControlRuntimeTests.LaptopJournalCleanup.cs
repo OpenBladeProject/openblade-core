@@ -52,13 +52,14 @@ public sealed partial class ServiceControlRuntimeTests
         device.AfterOneShotSet = _ =>
         {
             journalLock = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            device.StartupAnimationEnabled = null; // Keep the outcome unreadable.
             device.OneShotFailure = refusal == "capability"
                 ? new CapabilityUnavailableException("Refused before submission")
                 : new BladeWriteException(WriteSubmissionState.KnownNotApplied, "Refused before submission");
         };
         try
         {
-            var request = new ApplyOneShotLaptopControl(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true);
+            var request = new ApplyOneShotLaptopControl(OneShotLaptopControl.StartupAnimation, Enabled: true);
             if (refusal == "cancellation")
             {
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => executor.ExecuteAsync(
@@ -102,12 +103,13 @@ public sealed partial class ServiceControlRuntimeTests
         device.AfterOneShotSet = _ =>
         {
             journalLock = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            device.StartupAnimationEnabled = null; // Keep the outcome unreadable.
             device.OneShotFailure = new BladeWriteException(WriteSubmissionState.KnownNotApplied, "Refused");
         };
         try
         {
             await executor.ExecuteAsync(device, LaptopIdentity,
-                new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true),
+                new(OneShotLaptopControl.StartupAnimation, Enabled: true),
                 true, static () => true, CancellationToken.None);
         }
         finally
@@ -117,7 +119,7 @@ public sealed partial class ServiceControlRuntimeTests
         LaptopControlPendingLoad pending = store.Load();
         var replacement = pending.Document! with
         {
-            Entries = [new(new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: false), true)],
+            Entries = [new(new(OneShotLaptopControl.StartupAnimation, Enabled: false), true)],
         };
         Assert.True(await store.TrySaveAsync(pending.Sha256, replacement, CancellationToken.None));
 

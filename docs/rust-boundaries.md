@@ -545,9 +545,13 @@ platform I/O, retry executor, or new ABI.
   observation. A match proposes removing the entry, a different value proposes
   a tombstone, and an unavailable observation keeps the entry pending. A
   tombstone suppresses the same automatic intent. The microphone indicator
-  has no getter. Only an acknowledgement from the live attempt can propose
-  removing its entry. A possible submission, including cancellation after
-  submission may have begun, leaves recovery pending.
+  has no getter, so its write-ahead entry is advisory, and a blocking entry
+  that an earlier release saved for it reads as advisory too. An advisory
+  entry plans no read and pauses no write. An acknowledgement from the live
+  attempt proposes removing it, and the next indicator request replaces it.
+  A possible submission of a readable control, including cancellation after
+  submission may have begun, leaves recovery pending. The same uncertainty
+  for the indicator keeps only its advisory entry.
 - **Storage-only cleanup.** Pre-submission cancellation and other proof of
   non-submission can restore the prior document only while the loaded bytes
   match the exact write-ahead revision. A failed load keeps that in-memory
@@ -570,8 +574,10 @@ record handling. Rust consumes the validated disposition and returns one
 batch for one revision. The host preserves the order of untouched entries,
 appends new tombstones in observation order, and compares the revision in one
 atomic save. It can publish readback independently of the save. The journal
-write gate separately blocks all mutations while any entry is pending and
-blocks foreign non-empty journals even when their entries are settled.
+write gate separately blocks all mutations while any readable entry is
+pending. It blocks a foreign non-empty journal even when its entries are
+settled, unless the journal holds only write-only entries. The write then
+starts from an empty journal for the fresh identity.
 
 The thermal replay checks base classification after a scoped attempt. Runner
 overrides for refused retry admission and unavailable continuations belong to

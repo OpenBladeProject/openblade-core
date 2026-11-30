@@ -14,34 +14,42 @@
 //! | `DeviceVerified`, `Capabilities` | Blocked, `UNAVAILABLE` |
 //! | `WritesBlocked`: an unsettled journal row or fan write | Blocked, `UNAVAILABLE` |
 //! | `HasFreshDirectControlPowerContext` | Blocked, `UNAVAILABLE`: a fresh write capture and its admission |
-//! | executor: identity binding | Blocked, `IDENTITY_MISMATCH` |
+//! | executor: identity binding | Blocked, `IDENTITY_MISMATCH`, unless the record holds only write-only entries, which are dropped |
 //! | executor: first `writeAllowed` | Blocked, `AUTHORITY_CHANGED`: the Reader's authorization or the job's first checkpoint; `UNAVAILABLE` when the Reader fails otherwise before the job |
 //! | executor: pending save returns false | Blocked, the pending message: the job's claim found the record changed |
 //! | executor: pending save fails | Blocked, why the record could not be saved |
 //! | executor: second `writeAllowed` | Blocked, `AUTHORITY_CHANGED`: the checkpoint before the setter |
 //! | setter `KnownNotApplied` | Blocked, `NOT_APPLIED`: a correlated FAILED or NOT_SUPPORTED reply |
-//! | setter indeterminate | Failed, `UNCONFIRMED` and its reason; the entry stays pending |
+//! | setter indeterminate | Failed, `UNCONFIRMED` and its reason; the entry stays pending, or advisory for the indicator (`MICROPHONE_UNCONFIRMED`) |
 //! | readback unknown | Failed, the pending message; the entry stays pending |
 //! | readback differs | Failed, `MISMATCH`; a tombstone is kept |
 //! | readback matches, or the write-only indicator acknowledged | Applied, managed `CreateOneShotLaptopControlResult` |
 //!
+//! The write-only microphone indicator has no getter, so no readback can
+//! resolve an uncertain submission of it. As managed's, its intent is saved
+//! as an advisory entry (`ReconciliationRequired` false), and an entry
+//! earlier releases saved as blocking for it is read the same way
+//! (`Entry::blocks_writes`): it stays visible but pauses no write, is never
+//! read back, and the next indicator request supersedes it. Its setter is
+//! idempotent, and every job takes fresh exact-device admission before each
+//! exchange (`OneShotPermit`).
+//!
 //! A client that disconnects does not cancel its request, as it cancels no
 //! mutation request (`readiness::serve_mutation`): the request saves its
-//! completion itself, which the write-only microphone indicator, with no
-//! getter, needs. A job whose worker is not confirmed stopped at its
-//! deadline may still save its claim and send its setter: the reply is
-//! Failed with the pending message, and every write pauses until the
-//! record is read again. A request dropped past its deadline while its job
-//! runs leaves its job (`State::orphan`) to be read once its worker
-//! retires, saving what its reply would have: a claim that never reached
-//! the setter restores the prior record, and an acknowledged indicator or
-//! a value the job read back saves the completion. A drop cancels the job,
-//! so a setter still in flight stays unconfirmed: a readable control is
-//! then read back, and the indicator stays pending, as managed's
-//! unconfirmed indicator does. A Stop aborts a running request with the
-//! Service and nothing reads its job, so its entry stays pending for the
-//! next start: the first origin tick reads a readable control back, and an
-//! indicator whose claim was saved restarts unconfirmed.
+//! completion itself, so an acknowledged indicator leaves no entry. A job
+//! whose worker is not confirmed stopped at its deadline may still save its
+//! claim and send its setter: the reply is Failed with the pending message,
+//! and every write pauses until the worker retires and the record is read
+//! again. A request dropped past its deadline while its job runs leaves its
+//! job (`State::orphan`) to be read once its worker retires, saving what its
+//! reply would have: a claim that never reached the setter restores the
+//! prior record, and an acknowledged indicator or a value the job read back
+//! saves the completion. A drop cancels the job, so a setter still in
+//! flight stays unconfirmed: a readable control is then read back, and the
+//! indicator keeps its advisory entry. A Stop aborts a running request with
+//! the Service and nothing reads its job, so its entry stays for the next
+//! start: the first origin tick reads a readable control back, and an
+//! indicator's advisory entry pauses nothing.
 //!
 //! While the record requires reconciliation, every native counterpart of a
 //! managed `RequiresReconciliation` or `WritesBlocked` site refuses or
@@ -73,13 +81,16 @@
 //! at its first tick and after a lifecycle notice moves the write epoch, at
 //! most every `TICK_PACE` (`Runtime::reconcile_paused`). A readable control
 //! left pending therefore pauses control writers only until it is read
-//! back, also after a restart and with the tray closed; an unconfirmed
-//! microphone indicator stays paused, as managed's does.
+//! back, also after a restart and with the tray closed.
 //!
 //! A known non-submission restores the prior record (managed
 //! `RememberNonSubmissionAsync`), bound to the exact intent bytes; if the
 //! restore fails, a later request retries it before anything else, storage
-//! only, as managed's `ReconcileAsync` does first.
+//! only, as managed's `ReconcileAsync` does first. A blocking intent pauses
+//! writes until then. An advisory one pauses nothing and so owes no
+//! recovery: ordinary observation and the origin tick retry its restore
+//! instead, storage only (managed `RetryAdvisoryCleanupAsync`,
+//! `Runtime::retry_advisory_cleanup`).
 //!
 //! Declared differences:
 //!
@@ -109,9 +120,7 @@
 //! - The recovery message omits managed's note that a new power profile is
 //!   waiting to apply (ServiceControlRuntime.cs 17943-17946); with profile
 //!   triggers, the lifecycle tick applies a power change the pause parked
-//!   once it clears (`Pending::paused`). A pause that cannot clear, as an
-//!   unconfirmed microphone indicator's, leaves that power change parked,
-//!   and no message says so.
+//!   once it clears (`Pending::paused`).
 //! - Native observation reads none of the three getters outside its
 //!   reconciliation of a pending record, so their status members are what
 //!   one-shot requests and reconciliations read.
@@ -153,6 +162,9 @@ const AUTHORITY_CHANGED: &str = "Laptop-control write authority changed before s
 /// Managed `ProductionBatteryPort.MapWriteFailure`'s `KnownNotApplied`.
 const NOT_APPLIED: &str = "The battery write was definitively not applied.";
 const UNCONFIRMED: &str = "The laptop-control write is unconfirmed: ";
+/// Managed `ExecuteAsync`'s reply to an uncertain write-only indicator
+/// submission, which pauses nothing.
+const MICROPHONE_UNCONFIRMED: &str = "The microphone mute indicator update is unconfirmed: ";
 /// Managed `MapWriteFailure`'s indeterminate reason.
 const INDETERMINATE: &str = "The battery write outcome is indeterminate.";
 /// Managed `ExecuteSetterAsync`'s reason for a differing acknowledgement.
@@ -161,7 +173,6 @@ const MISACKNOWLEDGED: &str =
 const MISMATCH: &str = "The laptop control did not match the requested setting.";
 pub(in super::super) const PENDING: &str =
     "OpenBlade must read the pending laptop-control state before further control writes.";
-const MICROPHONE_PENDING: &str = "The microphone indicator write is unconfirmed. Its firmware state cannot be read; control writes remain paused.";
 /// Managed `ReconcilePendingLaptopControlsAsync`'s published message.
 const RECONCILED: &str = "Laptop-control state was read. An unconfirmed request will not be replayed automatically; use its explicit control to request it again.";
 /// Managed's final message of a laptop-recovery observation that leaves
@@ -214,6 +225,27 @@ struct Entry {
     requested: Requested,
     #[serde(default)]
     reconciliation_required: bool,
+}
+
+impl Entry {
+    /// The intent saved before the setter. Managed saves a write-only
+    /// control's as advisory: no readback can ever resolve it.
+    fn write_ahead(setting: Setting) -> Self {
+        Self {
+            requested: Requested::of(setting),
+            reconciliation_required: setting.readable().is_some(),
+        }
+    }
+    /// Managed `LaptopControlPendingEntry.IsWriteOnly`: no getter reads the
+    /// control back. `parse` admits only well-formed requests.
+    fn write_only(&self) -> bool {
+        readable_of(self).is_none()
+    }
+    /// Managed `BlocksWrites`: a write-only entry never pauses writes,
+    /// including the blocking form earlier releases saved for it.
+    fn blocks_writes(&self) -> bool {
+        self.reconciliation_required && !self.write_only()
+    }
 }
 
 /// Managed `LaptopControlPendingDocument`.
@@ -291,25 +323,11 @@ impl Load {
             || self
                 .document
                 .as_ref()
-                .is_some_and(|document| document.entries.iter().any(|e| e.reconciliation_required))
+                .is_some_and(|document| document.entries.iter().any(Entry::blocks_writes))
     }
     /// Managed `PendingMessage`.
     fn pending_message(&self) -> String {
-        if let Some(failure) = &self.failure {
-            return failure.clone();
-        }
-        let microphone = self.document.as_ref().is_some_and(|document| {
-            document
-                .entries
-                .iter()
-                .any(|e| e.reconciliation_required && e.requested.control == 3)
-        });
-        if microphone {
-            MICROPHONE_PENDING
-        } else {
-            PENDING
-        }
-        .into()
+        self.failure.clone().unwrap_or_else(|| PENDING.into())
     }
 }
 
@@ -352,11 +370,13 @@ pub(in super::super) fn pause(read: io::Result<Option<Vec<u8>>>) -> Option<Strin
 }
 
 /// Managed `knownNonSubmission`: the exact intent bytes this process saved
-/// and the prior document they replaced.
+/// and the prior document they replaced, and whether the intent blocks
+/// writes until its restore commits; an advisory one does not.
 #[derive(Clone)]
 struct Known {
     intent: Vec<u8>,
     prior: Vec<u8>,
+    blocks_writes: bool,
 }
 
 /// The job of a request dropped while it ran, with what its reply would
@@ -378,6 +398,9 @@ pub(super) struct State {
     /// The origin tick's last reconciliation while the record paused
     /// (`Runtime::reconcile_paused`).
     ticked: std::cell::Cell<Option<Ticked>>,
+    /// When the origin tick last retried an advisory restore that left it
+    /// owed (`Runtime::retry_advisory_cleanup`).
+    advisory_retried: std::cell::Cell<Option<Instant>>,
 }
 
 /// When the origin tick last reconciled a paused record, at which write
@@ -581,6 +604,18 @@ fn complete(
     })
 }
 
+/// Managed `ExecuteAsync`'s reply to a setter that may have been applied.
+/// A write-only control's names the indicator: its entry is advisory, so
+/// the reply is the only trace and nothing pauses.
+fn unconfirmed(setting: Setting, reason: &str) -> String {
+    let prefix = if setting.readable().is_some() {
+        UNCONFIRMED
+    } else {
+        MICROPHONE_UNCONFIRMED
+    };
+    format!("{prefix}{reason}")
+}
+
 /// The managed `ControlOperationStatus` name history records.
 fn status_name(status: u8) -> &'static str {
     match status {
@@ -698,26 +733,33 @@ impl Runtime {
         if load.requires_reconciliation() {
             return Ok(Executed::blocked(load.pending_message()));
         }
-        let document = load
+        let loaded = load
             .document
             .clone()
             .unwrap_or_else(|| Document::new(Vec::new()));
-        if !document.entries.is_empty() && document.identity != IDENTITY {
-            return Ok(Executed::blocked(IDENTITY_MISMATCH));
-        }
-        let requested = Requested::of(setting);
+        // A known non-submission restores the record as it was loaded.
+        let prior = loaded.bytes()?;
+        let document = if !loaded.entries.is_empty() && loaded.identity != IDENTITY {
+            if !loaded.entries.iter().all(Entry::write_only) {
+                return Ok(Executed::blocked(IDENTITY_MISMATCH));
+            }
+            // Advisory write-only entries carry no recovery or replay
+            // meaning, so they must not lock out this laptop: the intent
+            // starts from an empty record for it.
+            Document::new(Vec::new())
+        } else {
+            loaded
+        };
+        let claim = Entry::write_ahead(setting);
         let retained: Vec<Entry> = document
             .entries
             .iter()
-            .filter(|e| e.requested.control != requested.control)
+            .filter(|e| e.requested.control != claim.requested.control)
             .cloned()
             .collect();
-        let prior = document.bytes()?;
+        let blocks_writes = claim.blocks_writes();
         let mut entries = retained.clone();
-        entries.push(Entry {
-            requested,
-            reconciliation_required: true,
-        });
+        entries.push(claim);
         let intent = Document::new(entries).bytes()?;
         if intent.len() > MAX_BYTES {
             return Ok(Executed::blocked(load.pending_message()));
@@ -748,11 +790,13 @@ impl Runtime {
         // A request dropped while its job runs leaves the job to be read
         // once its worker retires, so a claim that never reached the setter
         // is still a known non-submission (`settle_orphan`).
+        let known = Known {
+            intent: intent.clone(),
+            prior,
+            blocks_writes,
+        };
         *self.one_shot.orphan.borrow_mut() = Some(Orphan {
-            known: Known {
-                intent: intent.clone(),
-                prior: prior.clone(),
-            },
+            known: known.clone(),
             permit: permit.clone(),
             setting,
             retained: retained.clone(),
@@ -771,10 +815,6 @@ impl Runtime {
             Err(error) => Some(error.kind()),
         };
         let step = permit.job.step();
-        let known = || Known {
-            intent: intent.clone(),
-            prior: prior.clone(),
-        };
         Ok(match step {
             // A worker not confirmed stopped may still save the claim and
             // send the setter: writes pause until the record is read again
@@ -805,22 +845,20 @@ impl Runtime {
                         .unwrap_or_else(|| INDETERMINATE.into());
                     format!("Laptop-control recovery could not be saved: {reason}")
                 };
-                self.remember_non_submission(&custody, known())?;
+                self.remember_non_submission(&custody, known)?;
                 Executed::blocked(message)
             }
             OneShotStep::Claimed => {
-                self.remember_non_submission(&custody, known())?;
+                self.remember_non_submission(&custody, known)?;
                 Executed::blocked(AUTHORITY_CHANGED)
             }
             OneShotStep::Rejected => {
-                self.remember_non_submission(&custody, known())?;
+                self.remember_non_submission(&custody, known)?;
                 Executed::blocked(NOT_APPLIED)
             }
-            OneShotStep::Submitted => {
-                Executed::failed(format!("{UNCONFIRMED}{INDETERMINATE}"), None)
-            }
+            OneShotStep::Submitted => Executed::failed(unconfirmed(setting, INDETERMINATE), None),
             OneShotStep::Misacknowledged => {
-                Executed::failed(format!("{UNCONFIRMED}{MISACKNOWLEDGED}"), None)
+                Executed::failed(unconfirmed(setting, MISACKNOWLEDGED), None)
             }
             OneShotStep::Acknowledged if setting.readable().is_some() => {
                 let load = Load::from(custody.laptop_pending_read())?;
@@ -867,6 +905,12 @@ impl Runtime {
             return Ok(None);
         };
         if !self.recovery_owed(reader) {
+            // Not a recovery observation, but managed's ordinary
+            // observation still retries an advisory restore.
+            if self.one_shot.known.borrow().is_some() {
+                let _serial = self.gate.lock().await;
+                self.retry_advisory_cleanup(reader)?;
+            }
             return Ok(None);
         }
         if caller.logon != Logon::Interactive || caller.control_session != Some(caller.session) {
@@ -875,6 +919,26 @@ impl Runtime {
         let _serial = self.gate.lock().await;
         self.reconcile_paused_locked(reader, sid, caller.session, deadline)
             .await
+    }
+
+    /// Managed `RetryAdvisoryCleanupAsync`: with nothing pausing writes and
+    /// no dropped job to read, a known non-submission whose restore failed
+    /// is retried, storage only, under the operation gate. It reads no
+    /// device, so it needs no caller or device admission, and it is no
+    /// recovery observation. Only fatal admission evidence is an error.
+    fn retry_advisory_cleanup(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+    ) -> io::Result<()> {
+        if self.one_shot.known.borrow().is_none() || self.recovery_owed(reader) {
+            return Ok(());
+        }
+        verify_retained_failure(&self.fatal)?;
+        let custody = reader.custody();
+        custody.verify_integrity()?;
+        self.clear_known_non_submission(&custody)?;
+        self.publish_one_shot(reader, &[])?;
+        Ok(())
     }
 
     /// Managed's reconciliation at startup (ServiceStartupCoordinator.cs 85)
@@ -921,6 +985,17 @@ impl Runtime {
         }
         if !self.recovery_owed(reader) {
             self.one_shot.ticked.set(None);
+            // As managed's periodic observation retries an advisory restore,
+            // at most every `TICK_PACE` while it keeps failing.
+            let retried = self.one_shot.advisory_retried.get();
+            if self.one_shot.known.borrow().is_some()
+                && retried.is_none_or(|at| now.saturating_duration_since(at) >= TICK_PACE)
+                && let Ok(_serial) = self.gate.try_lock()
+            {
+                self.retry_advisory_cleanup(reader)?;
+                let pending = self.one_shot.known.borrow().is_some();
+                self.one_shot.advisory_retried.set(pending.then_some(now));
+            }
             return Ok(None);
         }
         let Ok(_serial) = self.gate.try_lock() else {
@@ -960,8 +1035,8 @@ impl Runtime {
         Ok(recovery)
     }
 
-    /// Moves the origin tick's last reconciliation `by` into the past
-    /// (`Runtime::reconcile_paused`).
+    /// Moves the origin tick's last reconciliation, and its last advisory
+    /// restore retry, `by` into the past (`Runtime::reconcile_paused`).
     #[cfg(test)]
     pub(in super::super) fn age_one_shot_tick(&self, by: std::time::Duration) {
         if let Some(ticked) = self.one_shot.ticked.get() {
@@ -969,6 +1044,11 @@ impl Runtime {
                 at: ticked.at.checked_sub(by).expect("an aged tick"),
                 ..ticked
             }));
+        }
+        if let Some(at) = self.one_shot.advisory_retried.get() {
+            self.one_shot
+                .advisory_retried
+                .set(Some(at.checked_sub(by).expect("an aged retry")));
         }
     }
     #[cfg(test)]
@@ -1064,9 +1144,9 @@ impl Runtime {
     /// reached the setter is a known non-submission, which restores the
     /// prior record; an acknowledged write-only indicator, or a readback the
     /// job read itself, saves the completion. A job that may have sent its
-    /// setter without either leaves the record to the reconciliation. A
-    /// worker that cannot be confirmed stopped keeps the job for a later
-    /// reading.
+    /// setter without either leaves the record to the reconciliation, or an
+    /// indicator's advisory entry in place. A worker that cannot be
+    /// confirmed stopped keeps the job for a later reading.
     async fn settle_orphan(
         &self,
         reader: &super::super::mailbox_read::ReadSource,
@@ -1146,8 +1226,8 @@ impl Runtime {
     /// Managed `ReconcileAsync`: a known non-submission is cleaned up,
     /// storage only, and nothing else runs; otherwise each pending readable
     /// control is read once, a definite value resolves its entry, and a
-    /// differing one leaves a tombstone so it is never replayed. The
-    /// microphone indicator has no getter and stays pending.
+    /// differing one leaves a tombstone so it is never replayed. A
+    /// write-only entry has no getter: it is advisory and never read.
     async fn reconcile(
         &self,
         reader: &super::super::mailbox_read::ReadSource,
@@ -1170,7 +1250,7 @@ impl Runtime {
         let readables: Vec<Readable> = document
             .entries
             .iter()
-            .filter(|e| e.reconciliation_required)
+            .filter(|e| e.blocks_writes())
             .filter_map(readable_of)
             .collect();
         if readables.is_empty() {
@@ -1191,11 +1271,7 @@ impl Runtime {
         }
         let readings = permit.job.readings();
         let mut entries = document.entries.clone();
-        for pending in document
-            .entries
-            .iter()
-            .filter(|e| e.reconciliation_required)
-        {
+        for pending in document.entries.iter().filter(|e| e.blocks_writes()) {
             let Some(readable) = readable_of(pending) else {
                 continue;
             };
@@ -1238,13 +1314,16 @@ impl Runtime {
         readings: &[Setting],
     ) -> io::Result<Option<String>> {
         let pending = Load::from(reader.custody().laptop_pending_read())?;
+        // A blocking intent known unsubmitted pauses until its restore
+        // commits; an advisory one never pauses (`retry_advisory_cleanup`).
         let pause = if pending.requires_reconciliation() {
             Some(pending.pending_message())
         } else {
             self.one_shot
                 .known
                 .borrow()
-                .is_some()
+                .as_ref()
+                .is_some_and(|known| known.blocks_writes)
                 .then(|| PENDING.into())
         };
         reader.update_one_shot(readings, pause.clone());
@@ -1318,16 +1397,21 @@ mod tests {
             empty.failure.as_deref(),
             Some(format!("Laptop-control recovery is paused: {INVALID_SIZE}").as_str())
         );
-        let microphone = Load::from(Ok(Some(
-            Document {
-                entries: vec![entry(3, Some(true), None, true)],
-                ..Document::new(Vec::new())
-            }
-            .bytes()
-            .unwrap(),
-        )))
-        .unwrap();
-        assert_eq!(microphone.pending_message(), MICROPHONE_PENDING);
+        // A write-only indicator entry is advisory, in its saved form and in
+        // the blocking form earlier releases saved, also beside a tombstone.
+        for legacy in [false, true] {
+            let microphone = Load::from(Ok(Some(
+                Document::new(vec![
+                    entry(3, Some(true), None, legacy),
+                    entry(2, Some(true), None, false),
+                ])
+                .bytes()
+                .unwrap(),
+            )))
+            .unwrap();
+            assert!(!microphone.requires_reconciliation(), "{legacy}");
+            assert_eq!(microphone.pending_message(), PENDING);
+        }
         // A tombstone alone requires nothing.
         let tombstone = Load::from(Ok(Some(
             Document::new(vec![entry(2, Some(true), None, false)])
@@ -1337,6 +1421,36 @@ mod tests {
         .unwrap();
         assert!(!tombstone.requires_reconciliation());
         assert!(!Load::default().requires_reconciliation());
+    }
+
+    /// Managed `ExecuteAsync`'s write-ahead entry: blocking for each readable
+    /// control, advisory for the write-only indicator; and the reply to an
+    /// uncertain submission, which names the indicator.
+    #[test]
+    fn the_write_ahead_entry_is_advisory_only_for_the_indicator() {
+        for (setting, blocking) in [
+            (Setting::StartupAnimation(true), true),
+            (
+                Setting::FunctionKeyPrimary(FunctionKeyMode::MultimediaKeys),
+                true,
+            ),
+            (Setting::GamingMode(false), true),
+            (Setting::MicrophoneMuteIndicator(true), false),
+        ] {
+            let claim = Entry::write_ahead(setting);
+            assert_eq!(claim.requested, Requested::of(setting));
+            assert_eq!(claim.reconciliation_required, blocking, "{setting:?}");
+            assert_eq!(claim.blocks_writes(), blocking, "{setting:?}");
+            assert_eq!(claim.write_only(), !blocking, "{setting:?}");
+        }
+        assert_eq!(
+            unconfirmed(Setting::MicrophoneMuteIndicator(false), INDETERMINATE),
+            "The microphone mute indicator update is unconfirmed: The battery write outcome is indeterminate."
+        );
+        assert_eq!(
+            unconfirmed(Setting::GamingMode(true), INDETERMINATE),
+            "The laptop-control write is unconfirmed: The battery write outcome is indeterminate."
+        );
     }
 
     /// Managed `CreateOneShotLaptopControlResult`'s messages.

@@ -19,7 +19,8 @@ const MISACKNOWLEDGED: &str = "The laptop-control write is unconfirmed: The ackn
 const MISMATCH: &str = "The laptop control did not match the requested setting.";
 const PENDING: &str =
     "OpenBlade must read the pending laptop-control state before further control writes.";
-const MICROPHONE_PENDING: &str = "The microphone indicator write is unconfirmed. Its firmware state cannot be read; control writes remain paused.";
+const MICROPHONE_INDETERMINATE: &str = "The microphone mute indicator update is unconfirmed: The battery write outcome is indeterminate.";
+const MICROPHONE_MISACKNOWLEDGED: &str = "The microphone mute indicator update is unconfirmed: The acknowledged payload did not match the admitted command response.";
 const RECONCILED: &str = "Laptop-control state was read. An unconfirmed request will not be replayed automatically; use its explicit control to request it again.";
 const RECOVERED: &str = "Laptop-control recovery was read and reconciled without writes. Unconfirmed intent will not be replayed automatically; use the explicit laptop control to request it again.";
 const IDENTITY_MISMATCH: &str =
@@ -469,19 +470,57 @@ async fn each_gate_before_the_record_refuses_without_effect() {
 }
 
 /// A record for another laptop identity refuses before anything is saved
-/// or sent, and is kept.
+/// or sent, and is kept, while it holds any readable entry, a tombstone
+/// included, beside the indicator's.
 #[tokio::test]
 async fn a_record_of_another_identity_refuses_and_is_kept() {
     let rig = admitted().await;
-    let other = json!({"Version":1,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":[{"Requested":{"Control":2,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":false}]});
-    rig.files.put(RECORD, other.clone());
-    assert_eq!(
-        apply(&rig, 1, 0, Some(false), None).await,
-        (2, IDENTITY_MISMATCH.into())
-    );
-    assert!(sent(&rig).is_empty());
-    assert_eq!(record(&rig).unwrap(), other);
+    let tombstone = json!({"Requested":{"Control":2,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":false});
+    let indicator = json!({"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":false});
+    for (n, entries) in [
+        (1, json!([tombstone.clone()])),
+        (2, json!([indicator, tombstone])),
+    ] {
+        let other =
+            json!({"Version":1,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":entries});
+        rig.files.put(RECORD, other.clone());
+        assert_eq!(
+            apply(&rig, n, 3, Some(false), None).await,
+            (2, IDENTITY_MISMATCH.into())
+        );
+        assert!(sent(&rig).is_empty());
+        assert_eq!(record(&rig).unwrap(), other);
+    }
     rig.stop().await;
+}
+
+/// A record for another laptop identity that holds only the indicator's
+/// entries, advisory or in the blocking form earlier releases saved, has no
+/// recovery or replay meaning: it does not lock this laptop out, and the
+/// write rebinds the record to it. A known non-submission restores the
+/// record as it was loaded, the other identity's included.
+#[tokio::test]
+async fn an_indicator_only_record_of_another_identity_yields_to_this_laptop() {
+    for (n, legacy) in [(1, false), (2, true)] {
+        let files = MemoryFiles::default();
+        let other = json!({"Version":1,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":[{"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":legacy}]});
+        files.put(RECORD, other.clone());
+        let rig = Rig::new(files);
+        status(&rig).await;
+        fault(&rig, OneShotFault::Reject(3));
+        assert_eq!(
+            apply(&rig, n + 10, 2, Some(true), None).await,
+            (2, NOT_APPLIED.into())
+        );
+        assert_eq!(record(&rig).unwrap(), other, "the prior record, as loaded");
+        assert_eq!(
+            apply(&rig, n, 2, Some(true), None).await,
+            (1, "Gaming Mode is on.".into())
+        );
+        // `entries` asserts this laptop's identity.
+        assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
+        rig.stop().await;
+    }
 }
 
 /// The pending record cannot be saved: nothing is sent, the reply carries
@@ -764,33 +803,221 @@ async fn a_restart_reconciles_the_pending_record_before_any_write() {
     restarted.stop().await;
 }
 
-/// A pending microphone indicator has no getter, so it stays paused with
-/// managed's message, across a restart.
+/// An uncertain microphone indicator submission has no getter to resolve
+/// it, so, as managed's (#1025), it replies Failed with managed's indicator
+/// message and keeps an advisory entry that pauses nothing, also across a
+/// restart: no observation reads it, other controls apply beside it, and the
+/// next indicator request supersedes it.
 #[tokio::test]
-async fn a_pending_microphone_indicator_stays_paused() {
-    let rig = admitted().await;
-    fault(&rig, OneShotFault::Timeout);
+async fn an_unconfirmed_microphone_indicator_is_advisory() {
+    for (fault_kind, message) in [
+        (OneShotFault::Timeout, MICROPHONE_INDETERMINATE),
+        (OneShotFault::Fail, MICROPHONE_INDETERMINATE),
+        (OneShotFault::BadAck, MICROPHONE_MISACKNOWLEDGED),
+    ] {
+        let rig = observed_thermal().await;
+        fault(&rig, fault_kind);
+        assert_eq!(
+            apply(&rig, 1, 3, Some(true), None).await,
+            (3, message.into()),
+            "{fault_kind:?}"
+        );
+        let advisory = (3, json!(true), Value::Null, false);
+        assert_eq!(
+            entries(&rig),
+            std::slice::from_ref(&advisory),
+            "{fault_kind:?}"
+        );
+        let latest = status(&rig).await;
+        assert_ne!(latest["message"], RECOVERED, "no recovery observation");
+        let thermal = rig.set(2, value(1, 1)).await;
+        assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+        assert_eq!(
+            apply(&rig, 3, 2, Some(true), None).await,
+            (1, "Gaming Mode is on.".into())
+        );
+        assert_eq!(
+            entries(&rig),
+            std::slice::from_ref(&advisory),
+            "{fault_kind:?}"
+        );
+        assert_eq!(
+            sent(&rig),
+            [(0x18, 0x04, true), (0, 0x08, true), (0, 0x88, false)],
+            "the indicator is never read or replayed"
+        );
+        let files = rig.files.clone();
+        rig.stop().await;
+        let restarted = Rig::restarted(files);
+        let latest = status(&restarted).await;
+        assert_ne!(latest["message"], RECOVERED, "no recovery observation");
+        assert!(sent(&restarted).is_empty(), "nothing is read at restart");
+        assert_eq!(
+            apply(&restarted, 4, 3, Some(false), None).await,
+            (1, MICROPHONE_APPLIED.into())
+        );
+        assert!(entries(&restarted).is_empty(), "superseded");
+        restarted.stop().await;
+    }
+}
+
+/// An indicator entry earlier releases saved as blocking is read as
+/// advisory after an upgrade: no write pauses, nothing is read for it, a
+/// readable control applies beside it, and the next indicator request
+/// supersedes it.
+#[tokio::test]
+async fn a_legacy_blocking_microphone_entry_pauses_nothing() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    files.put(
+        RECORD,
+        json!({"Version":1,"Machine":"PC","Identity":IDENTITY,"Entries":[{"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":true}]}),
+    );
+    let rig = Rig::new(files);
+    consoled(&rig);
+    let latest = status(&rig).await;
+    assert_ne!(latest["message"], RECOVERED, "no recovery observation");
+    tick(&rig).await;
+    assert!(sent(&rig).is_empty(), "nothing is read for it");
+    let thermal = rig.set(1, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    assert_eq!(
+        apply(&rig, 2, 1, None, Some(1)).await,
+        (1, "Function key behavior is Media keys.".into())
+    );
+    let legacy = (3, json!(true), Value::Null, true);
+    assert_eq!(entries(&rig), [legacy], "kept as saved");
+    assert_eq!(
+        apply(&rig, 3, 3, Some(true), None).await,
+        (1, MICROPHONE_APPLIED.into())
+    );
+    assert!(entries(&rig).is_empty(), "superseded");
+    assert_eq!(setters(&rig), 2);
+    rig.stop().await;
+}
+
+/// An indicator request the firmware refused never reached it, so its
+/// claim restores the prior record. When that restore fails, the advisory
+/// claim pauses nothing, and the next ordinary observation, or the origin
+/// tick with no client observing, retries the restore storage only, as
+/// managed's `RetryAdvisoryCleanupAsync` does, without a recovery
+/// observation or a replay.
+#[tokio::test]
+async fn an_unsubmitted_indicator_claim_is_restored_by_ordinary_observation() {
+    for by_tick in [false, true] {
+        let rig = observed_thermal().await;
+        fault(&rig, OneShotFault::Timeout);
+        assert_eq!(
+            apply(&rig, 1, 3, Some(true), None).await,
+            (3, MICROPHONE_INDETERMINATE.into())
+        );
+        let earlier = (3, json!(true), Value::Null, false);
+        assert_eq!(entries(&rig), std::slice::from_ref(&earlier));
+        // The claim saves, the setter is refused, and the restore fails.
+        fault(&rig, OneShotFault::Reject(3));
+        rig.custody.laptop.fail(2);
+        assert_eq!(
+            apply(&rig, 2, 3, Some(false), None).await,
+            (2, NOT_APPLIED.into())
+        );
+        assert_eq!(entries(&rig), [(3, json!(false), Value::Null, false)]);
+        let thermal = rig.set(3, value(1, 1)).await;
+        assert_eq!(thermal["result"]["status"], 1, "nothing pauses: {thermal}");
+        if by_tick {
+            tick(&rig).await;
+        } else {
+            let latest = status(&rig).await;
+            assert_ne!(latest["message"], RECOVERED, "no recovery observation");
+        }
+        assert_eq!(entries(&rig), [earlier], "by tick: {by_tick}");
+        assert_eq!(setters(&rig), 2, "nothing replayed");
+        // Restored, the next observation and tick have nothing to retry.
+        let attempts = rig.custody.laptop.attempts.load(Ordering::Acquire);
+        status(&rig).await;
+        tick(&rig).await;
+        assert_eq!(
+            rig.custody.laptop.attempts.load(Ordering::Acquire),
+            attempts
+        );
+        rig.stop().await;
+    }
+}
+
+/// An indicator claim's restore that keeps failing is retried by the origin
+/// tick at most every pace, not at every tick.
+#[tokio::test]
+async fn a_failing_advisory_restore_is_retried_by_the_tick_once_per_pace() {
+    let rig = observed_thermal().await;
+    fault(&rig, OneShotFault::Reject(3));
+    rig.custody.laptop.fail(2);
     assert_eq!(
         apply(&rig, 1, 3, Some(true), None).await,
-        (3, INDETERMINATE.into())
+        (2, NOT_APPLIED.into())
     );
-    for n in 2..4 {
-        assert_eq!(
-            apply(&rig, n, 2, Some(true), None).await,
-            (2, MICROPHONE_PENDING.into())
-        );
+    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, false)]);
+    let attempts = || rig.custody.laptop.attempts.load(Ordering::Acquire);
+    let before = attempts();
+    rig.custody.laptop.fail(1);
+    tick(&rig).await;
+    assert_eq!(attempts(), before + 1, "the first tick retries");
+    for _ in 0..3 {
+        rig.custody.laptop.fail(1);
+        tick(&rig).await;
     }
-    assert_eq!(sent(&rig), [(0x18, 0x04, true)]);
-    let files = rig.files.clone();
+    assert_eq!(attempts(), before + 1, "within the pace");
+    rig.custody.laptop.fail_at.store(0, Ordering::Release);
+    rig.runtime.age_one_shot_tick(pace());
+    tick(&rig).await;
+    assert_eq!(attempts(), before + 2, "once past the pace");
+    assert!(record(&rig).is_some() && entries(&rig).is_empty());
+    assert_eq!(setters(&rig), 1, "nothing replayed");
     rig.stop().await;
-    let restarted = Rig::restarted(files);
-    status(&restarted).await;
-    assert_eq!(
-        apply(&restarted, 4, 0, Some(true), None).await,
-        (2, MICROPHONE_PENDING.into())
-    );
-    assert!(sent(&restarted).is_empty());
-    restarted.stop().await;
+}
+
+/// A claim known unsubmitted whose restore published but reported failure:
+/// the record no longer holds the claim, yet a readable control's claim
+/// pauses writes until a read finds the restore, while the indicator's
+/// advisory claim pauses nothing.
+#[tokio::test]
+async fn a_blocking_claim_known_unsubmitted_pauses_until_its_restore_is_read() {
+    for (control, blocks) in [(2, true), (3, false)] {
+        let rig = observed_thermal().await;
+        fault(&rig, OneShotFault::Reject(3));
+        rig.custody.laptop.fail_published(2);
+        assert_eq!(apply(&rig, 1, control, Some(true), None).await.0, 2);
+        assert!(entries(&rig).is_empty(), "the restore published");
+        let thermal = rig.set(3, value(1, 1)).await;
+        let expected = if blocks { 2 } else { 1 };
+        assert_eq!(thermal["result"]["status"], expected, "{thermal}");
+        status(&rig).await;
+        let thermal = rig.set(4, value(1, 1)).await;
+        assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+        assert_eq!(setters(&rig), 1, "nothing replayed");
+        rig.stop().await;
+    }
+}
+
+/// A microphone-indicator request dropped while its setter was in flight,
+/// as past its deadline, may have been applied: once its job is read, its
+/// advisory claim stays without a getter or a replay, and writes go.
+#[tokio::test]
+async fn a_microphone_request_dropped_after_its_setter_stays_advisory() {
+    let rig = observed_thermal().await;
+    let (holding, release) = hold_next_frame(&rig);
+    serve_until(
+        &rig,
+        &request(1, 3, Some(true), None),
+        async move { holding.notified().await },
+        move || release.store(true, Ordering::Release),
+        Ends::Drop,
+    )
+    .await;
+    status(&rig).await;
+    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, false)]);
+    assert_eq!(sent(&rig), [(0x18, 0x04, true)], "no getter, no replay");
+    let thermal = rig.set(2, value(1, 1)).await;
+    assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+    rig.stop().await;
 }
 
 /// An unreadable or invalid record pauses every one-shot write with
@@ -1209,7 +1436,7 @@ async fn a_dropped_acknowledged_microphone_request_saves_its_completion_when_rea
         Ends::Drop,
     )
     .await;
-    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, true)]);
+    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, false)]);
     status(&rig).await;
     assert!(entries(&rig).is_empty(), "{:?}", entries(&rig));
     assert_eq!(sent(&rig), [(0x18, 0x04, true)], "nothing replayed");
@@ -1337,14 +1564,22 @@ async fn a_recovery_observation_ends_with_the_recovery_message() {
     assert_eq!(published_status(&rig).await["message"], RECOVERED);
     let ordinary = status(&rig).await;
     assert_ne!(ordinary["message"], RECOVERED, "{ordinary}");
+    // An unconfirmed indicator owes no recovery.
     fault(&rig, OneShotFault::Timeout);
     assert_eq!(
         apply(&rig, 1, 3, Some(true), None).await,
-        (3, INDETERMINATE.into())
+        (3, MICROPHONE_INDETERMINATE.into())
     );
+    let ordinary = status(&rig).await;
+    assert_ne!(ordinary["message"], RECOVERED, "{ordinary}");
+    assert_ne!(ordinary["message"], PENDING, "{ordinary}");
+    // A readable control that cannot be read back stays unresolved.
+    rig.port.state.lock().unwrap().one_shot_query_timeout = true;
+    assert_eq!(apply(&rig, 2, 1, None, Some(1)).await, (3, PENDING.into()));
+    rig.port.state.lock().unwrap().one_shot_query_timeout = true;
     let unresolved = status(&rig).await;
-    assert_eq!(unresolved["message"], MICROPHONE_PENDING, "{unresolved}");
-    assert_eq!(published_status(&rig).await["message"], MICROPHONE_PENDING);
+    assert_eq!(unresolved["message"], PENDING, "{unresolved}");
+    assert_eq!(published_status(&rig).await["message"], PENDING);
     rig.stop().await;
 }
 
@@ -1416,6 +1651,12 @@ async fn the_first_origin_tick_reconciles_a_paused_record_at_startup() {
     restarted.stop().await;
 }
 
+/// One origin tick whose one-shot query, if it sends one, is not answered.
+async fn unanswered_tick(rig: &Rig) {
+    rig.port.state.lock().unwrap().one_shot_query_timeout = true;
+    tick(rig).await;
+}
+
 /// While a paused record stays unresolved, the origin tick reconciles once
 /// per write epoch, at most every pace: an unmoved epoch or a burst of
 /// notices captures nothing more, and a lifecycle notice past the pace
@@ -1424,18 +1665,16 @@ async fn the_first_origin_tick_reconciles_a_paused_record_at_startup() {
 async fn the_origin_tick_reconciles_a_paused_record_once_per_epoch_and_pace() {
     let rig = observed_thermal().await;
     consoled(&rig);
-    fault(&rig, OneShotFault::Timeout);
-    assert_eq!(
-        apply(&rig, 1, 3, Some(true), None).await,
-        (3, INDETERMINATE.into())
-    );
+    // A readback that never answers keeps the record paused (`unanswered_tick`).
+    rig.port.state.lock().unwrap().one_shot_query_timeout = true;
+    assert_eq!(apply(&rig, 1, 1, None, Some(1)).await, (3, PENDING.into()));
     let captures = || rig.factory_calls.load(Ordering::Acquire);
     let before = captures();
-    tick(&rig).await;
+    unanswered_tick(&rig).await;
     let first = captures();
     assert_eq!(first, before + 1, "the first tick reconciles");
     for _ in 0..3 {
-        tick(&rig).await;
+        unanswered_tick(&rig).await;
     }
     let epoch = rig.custody.lifecycle.active();
     rig.custody.lifecycle.ingress(
@@ -1443,18 +1682,18 @@ async fn the_origin_tick_reconciles_a_paused_record_once_per_epoch_and_pace() {
         10,
     );
     assert_ne!(rig.custody.lifecycle.active(), epoch);
-    tick(&rig).await;
+    unanswered_tick(&rig).await;
     assert_eq!(captures(), first, "the epoch moved within the pace");
     rig.runtime.age_one_shot_tick(pace());
     for _ in 0..3 {
-        tick(&rig).await;
+        unanswered_tick(&rig).await;
     }
     assert_eq!(captures(), first + 1, "once past the pace at a moved epoch");
     rig.runtime.age_one_shot_tick(pace());
-    tick(&rig).await;
+    unanswered_tick(&rig).await;
     assert_eq!(captures(), first + 1, "an unmoved epoch past the pace");
-    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, true)]);
-    assert_eq!(sent(&rig), [(0x18, 0x04, true)], "nothing replayed");
+    assert_eq!(entries(&rig), [(1, Value::Null, json!(1), true)]);
+    assert_eq!(setters(&rig), 1, "nothing replayed");
     rig.stop().await;
 }
 
@@ -1502,7 +1741,7 @@ async fn the_tick_is_bounded_while_a_dropped_request_has_not_retired() {
         .await
         .expect("the tick returned");
     assert!(begun.elapsed() < TICK_BOUND, "{:?}", begun.elapsed());
-    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, true)]);
+    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, false)]);
     release.send(()).unwrap();
     rig.runtime.age_one_shot_tick(pace());
     tick(&rig).await;

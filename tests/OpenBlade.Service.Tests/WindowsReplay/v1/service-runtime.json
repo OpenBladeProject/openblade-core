@@ -480,6 +480,7 @@
       },
       "expected": {
         "journal": "Removed",
+        "blocksWrites": false,
         "setters": 0
       }
     },
@@ -494,6 +495,7 @@
       },
       "expected": {
         "journal": "Replacement",
+        "blocksWrites": true,
         "setters": 0
       }
     },
@@ -507,6 +509,7 @@
       },
       "expected": {
         "journal": "Pending",
+        "blocksWrites": true,
         "setters": 1
       }
     },
@@ -520,6 +523,7 @@
       },
       "expected": {
         "journal": "Removed",
+        "blocksWrites": false,
         "setters": 1
       }
     },
@@ -533,6 +537,7 @@
       },
       "expected": {
         "journal": "Tombstone",
+        "blocksWrites": false,
         "setters": 1
       }
     },
@@ -546,6 +551,7 @@
       },
       "expected": {
         "journal": "Pending",
+        "blocksWrites": true,
         "setters": 1
       }
     },
@@ -559,6 +565,7 @@
       },
       "expected": {
         "journal": "Removed",
+        "blocksWrites": false,
         "setters": 1
       }
     },
@@ -571,7 +578,8 @@
         "identity": "synthetic-device"
       },
       "expected": {
-        "journal": "Pending",
+        "journal": "Advisory",
+        "blocksWrites": false,
         "setters": 1
       }
     },
@@ -584,7 +592,8 @@
         "identity": "synthetic-device"
       },
       "expected": {
-        "journal": "Pending",
+        "journal": "Advisory",
+        "blocksWrites": false,
         "setters": 0
       }
     },
@@ -598,6 +607,7 @@
       },
       "expected": {
         "journal": "Pending",
+        "blocksWrites": true,
         "setters": 0
       }
     },
@@ -611,6 +621,7 @@
       },
       "expected": {
         "journal": "Pending",
+        "blocksWrites": true,
         "setters": 0
       }
     },
@@ -624,6 +635,7 @@
       },
       "expected": {
         "journal": "Pending",
+        "blocksWrites": true,
         "setters": 0
       }
     },
@@ -637,6 +649,7 @@
       },
       "expected": {
         "journal": "Removed",
+        "blocksWrites": false,
         "setters": 0
       }
     },
@@ -650,6 +663,7 @@
       },
       "expected": {
         "journal": "Tombstone",
+        "blocksWrites": false,
         "setters": 0
       }
     }
