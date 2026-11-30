@@ -63,26 +63,35 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // an installer operation; this reader never creates an unprotected product root.
     internal static string ProductRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade.NativeEpochs");
     internal static string LegacyProductRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade", "NativeEpochs");
-    internal static WindowsNativeEpochFiles OpenProduct() => OpenProduct(protectLegacyWriterLock: false);
+    internal static WindowsNativeEpochFiles OpenProduct() => OpenProduct(OpenProtected(ProductRoot), protectLegacyWriterLock: false);
 
     // Setup's open of the product store: it also moves a legacy public writer
     // lock to the private recipe (ProtectLegacyWriterLock) before anything
     // takes that lock. The Service's admission open never changes a DACL.
-    internal static WindowsNativeEpochFiles OpenProductForSetup() => OpenProduct(protectLegacyWriterLock: true);
+    internal static WindowsNativeEpochFiles OpenProductForSetup() => OpenProduct(OpenProtected(ProductRoot), protectLegacyWriterLock: true);
 
-    private static WindowsNativeEpochFiles OpenProduct(bool protectLegacyWriterLock)
+    // Opens the store whose root files pins, and owns files: it is returned,
+    // or disposed on failure. Product callers pass the product root. A private
+    // fixture root has its own root recipe, which VerifyAccess checks whenever
+    // the root is pinned.
+    internal static WindowsNativeEpochFiles OpenProduct(WindowsNativeEpochFiles files, bool protectLegacyWriterLock)
     {
-        var files = OpenProtected(ProductRoot);
         try
         {
             using var lease = files.RetainDirectory(files.Root);
-            var descriptor = new RawSecurityDescriptor(new HandleSecurity(lease.Handles[^1], true).GetSecurityDescriptorBinaryForm(), 0);
-            if (!AcceptsPublicRoot(descriptor)) { throw new UnauthorizedAccessException("Native public root DACL differs."); }
+            files.RequirePublicRoot(lease, "Native public root DACL differs.");
             if (protectLegacyWriterLock) { files.ProtectLegacyWriterLock(); }
             files.RepairInterruptedOwnerBootstrap();
             return files;
         }
         catch { files.Dispose(); throw; }
+    }
+
+    private void RequirePublicRoot(DirectoryLease rootLease, string refusal)
+    {
+        if (owner is not null) { return; }
+        var descriptor = new RawSecurityDescriptor(new HandleSecurity(rootLease.Handles[^1], true).GetSecurityDescriptorBinaryForm(), 0);
+        if (!AcceptsPublicRoot(descriptor)) { throw new UnauthorizedAccessException(refusal); }
     }
 
     internal static WindowsNativeEpochFiles OpenProtected(string root)
@@ -192,7 +201,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string parent = Path.GetDirectoryName(ProductRoot)!;
         // ProgramData is a shared creation ancestor, not a private product root.
         using var ancestors = PinUnscoped(parent);
-        VerifySharedAncestors(ancestors, ancestors.Handles.Count);
+        VerifySharedAncestors(ancestors, parent, ancestors.Handles.Count);
         // Pin a present legacy private parent before deciding the old child is
         // absent. A redirected/unreadable old ancestor is not transition evidence.
         RequireLegacyStoreAbsent();
@@ -212,17 +221,22 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
             new DirectoryInfo(ProductRoot).Create(security);
         }
-        var files = OpenProduct(protectLegacyWriterLock: true);
+        return CompleteInstallOpen(OpenProduct(OpenProtected(ProductRoot), protectLegacyWriterLock: true));
+    }
+
+    // The rest of install's open, after Setup's OpenProduct. It owns files:
+    // they are returned, or disposed on failure.
+    internal static WindowsNativeEpochFiles CompleteInstallOpen(WindowsNativeEpochFiles files)
+    {
         try
         {
             using (var rootLease = files.RetainDirectory(files.Root))
             {
-                var descriptor = new RawSecurityDescriptor(new HandleSecurity(rootLease.Handles[^1], true).GetSecurityDescriptorBinaryForm(), 0);
-                if (!AcceptsPublicRoot(descriptor)) { throw new UnauthorizedAccessException("Native public root DACL differs from its exact installer recipe."); }
-                // The unscoped lease above holds ProgramData attribute-only, so
+                files.RequirePublicRoot(rootLease, "Native public root DACL differs from its exact installer recipe.");
+                // Install's unscoped lease holds ProgramData attribute-only, so
                 // it does not stop a rename. Check the same ancestors again
                 // through this lease, whose root pin NTFS-protects them.
-                VerifySharedAncestors(rootLease, rootLease.Handles.Count - 1);
+                VerifySharedAncestors(rootLease, Path.GetDirectoryName(files.Root)!, rootLease.Handles.Count - 1);
             }
             string transition = Path.Combine(files.Root, "root.bin");
             byte[] expected = NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent");
@@ -372,15 +386,34 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
         return true;
     }
-    // Checks the lease's first count handles, C:\ through ProgramData, the
-    // last of them as the ProgramData creation ancestor.
-    private static void VerifySharedAncestors(DirectoryLease lease, int count)
+    // Checks the lease's first count handles, C:\ through ProgramData (last),
+    // the last of them as the ProgramData creation ancestor. Each handle was
+    // opened by path, and an ancestor can be renamed until a pin below it is
+    // open, so each must still name its own path; checked under the root pin,
+    // that proves they are the root's actual ancestors.
+    internal static void VerifySharedAncestors(DirectoryLease lease, string last, int count)
     {
+        var paths = AncestorPaths(last);
+        if (paths.Count != count) { throw new IOException("Native root ancestry differs from its lease: " + last); }
+        for (int i = 0; i < count; i++)
+        {
+            if (!string.Equals(FinalPath(lease.Handles[i]), @"\\?\" + paths[i], StringComparison.OrdinalIgnoreCase))
+            { throw new IOException("A native root ancestor moved while it was checked: " + paths[i]); }
+        }
         for (int i = 0; i < count; i++)
         {
             var descriptor = new RawSecurityDescriptor(new HandleSecurity(lease.Handles[i], true).GetSecurityDescriptorBinaryForm(), 0);
             RequireSharedAncestor(descriptor, programData: i + 1 == count);
         }
+    }
+
+    // path and each of its ancestors, the volume root first.
+    private static List<string> AncestorPaths(string path)
+    {
+        var paths = new List<string>();
+        for (string? current = path; current is not null; current = Path.GetDirectoryName(current)) { paths.Add(current); }
+        paths.Reverse();
+        return paths;
     }
     internal static void RequireSharedAncestor(RawSecurityDescriptor descriptor, bool programData)
     {
@@ -568,10 +601,14 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // ancestors, and an unscoped leaf, are held with AttributeAccess, so a
     // standard user holding C:\, ProgramData or a Users-readable ancestor with
     // FILE_SHARE_NONE cannot make the pin fail and so cannot delay admission.
-    // No ancestor loses rename or delete protection against any principal. NTFS
-    // refuses to rename a directory while any handle below it is open, whatever
-    // that handle's access, and a directory with an open entry below it is not
-    // empty, so it cannot be deleted; the leaf's handle protects every ancestor.
+    // No ancestor loses rename or delete protection against untrusted
+    // principals. Once the leaf is pinned, nobody can rename or delete one:
+    // NTFS refuses to rename a directory while any handle below it is open,
+    // whatever that handle's access, and a directory with an open entry below
+    // it is not empty, so it cannot be deleted. Until then, the ancestors that
+    // VerifyAccess (in scope) and RequireSharedAncestor (install) check admit
+    // DELETE and DELETE_CHILD for trusted principals only, and each open checks
+    // its final path, so an earlier move cannot redirect the leaf.
     // The leaf keeps its pin, which denies delete sharing, so nobody with DELETE
     // on it or DELETE_CHILD on its parent can rename it while it is held. The
     // only unscoped leaf is install's ProgramData, whose rename needs DELETE
@@ -581,16 +618,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // docs/windows-native-origin-status.md.
     private static void PinAncestors(string path, DirectoryLease lease, WindowsNativeEpochFiles? scope)
     {
-        var ancestors = new Stack<string>();
-        for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
+        var paths = AncestorPaths(path);
+        for (int i = 0; i < paths.Count; i++)
         {
-            ancestors.Push(current);
-        }
-        while (ancestors.TryPop(out string? current))
-        {
-            bool inScope = scope is not null && scope.IsInRoot(current);
-            bool sharedLeaf = inScope && ancestors.Count == 0;
-            lease.Handles.Add(OpenChecked(current, directory: true, inScope ? scope : null,
+            bool inScope = scope is not null && scope.IsInRoot(paths[i]);
+            bool sharedLeaf = inScope && i == paths.Count - 1;
+            lease.Handles.Add(OpenChecked(paths[i], directory: true, inScope ? scope : null,
                 metadataAccess: sharedLeaf ? 0 : AttributeAccess));
         }
     }
@@ -739,20 +772,21 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // metadataAccess, when set, replaces the data access with exactly those
     // rights, which must not include data or delete access: the open then
     // takes no part in share accounting, so it shares everything.
+    // completeIfOplocked opens without waiting for an oplock break the open
+    // causes: see CreateFile.
     private static SafeFileHandle OpenChecked(string path, bool directory, WindowsNativeEpochFiles? scope,
         bool delete = false, bool mutable = false, bool exclusive = false, bool privateCustody = false, bool legacyCustody = false,
-        uint metadataAccess = 0)
+        uint metadataAccess = 0, bool completeIfOplocked = false)
     {
+        if (completeIfOplocked && (metadataAccess == 0 || delete)) { throw new ArgumentException("Only an attribute-only open may skip an oplock break.", nameof(completeIfOplocked)); }
         uint access = metadataAccess != 0 ? metadataAccess : directory ? ListDirectory | ReadControl : GenericRead;
         FileShare share = metadataAccess != 0 ? FileShare.ReadWrite | FileShare.Delete
             : exclusive ? FileShare.None : directory ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read;
-        SafeFileHandle handle = CreateFileW(path, delete ? access | DeleteAccess : access, share, 0, OpenExisting,
-            OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
+        SafeFileHandle handle = CreateFile(path, delete ? access | DeleteAccess : access, share, directory, completeIfOplocked, out int error);
         try
         {
             if (handle.IsInvalid)
             {
-                int error = Marshal.GetLastPInvokeError();
                 // Admission retries a sharing or lock violation. Only an entry
                 // this scope trusts may be retried, so an untrusted owner
                 // cannot turn its refusal into contention by holding it open.
@@ -761,13 +795,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 throw new IOException("The native epoch path could not be retained: " + path, new Win32Exception(error));
             }
             const FileAttributes types = FileAttributes.Directory | FileAttributes.ReparsePoint;
-            var finalPath = new StringBuilder(PathCapacity);
-            uint length = GetFinalPathNameByHandleW(handle, finalPath, (uint)finalPath.Capacity, 0);
             if (!GetFileInformationByHandle(handle, out FileInformation info)
                 || (info.Attributes & types) != (directory ? FileAttributes.Directory : 0)
                 || (!directory && info.Links != 1) || (info.IndexHigh | info.IndexLow) == 0
-                || length == 0 || length >= finalPath.Capacity
-                || !string.Equals(finalPath.ToString(), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
+                || !string.Equals(FinalPath(handle), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
             {
                 throw new IOException("Native epoch storage requires its exact non-reparse path and a single-link file.");
             }
@@ -779,6 +810,58 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             handle.Dispose();
             throw;
         }
+    }
+
+    // The handle's current normalized path, or null when it cannot be read.
+    private static string? FinalPath(SafeFileHandle handle)
+    {
+        var finalPath = new StringBuilder(PathCapacity);
+        uint length = GetFinalPathNameByHandleW(handle, finalPath, (uint)finalPath.Capacity, 0);
+        return length == 0 || length >= finalPath.Capacity ? null : finalPath.ToString();
+    }
+
+    // Opens an existing entry, returning the Win32 error for an invalid handle.
+    // An open that conflicts with another handle's oplock normally waits until
+    // its holder acknowledges the break, which a holder can refuse to do;
+    // attribute access does not avoid this, because READ_CONTROL and WRITE_DAC
+    // break a batch oplock. completeIfOplocked opens through NtCreateFile with
+    // FILE_COMPLETE_IF_OPLOCKED instead, which returns at once (as
+    // STATUS_OPLOCK_BREAK_IN_PROGRESS when it starts a break) and gives the
+    // same entry and access as CreateFileW. Only attribute-only opens use it:
+    // they take no part in share accounting, so not waiting for the holder to
+    // close cannot turn into a sharing violation.
+    private static SafeFileHandle CreateFile(string path, uint access, FileShare share, bool directory, bool completeIfOplocked, out int error)
+    {
+        if (!completeIfOplocked)
+        {
+            var created = CreateFileW(path, access, share, 0, OpenExisting, OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
+            error = created.IsInvalid ? Marshal.GetLastPInvokeError() : 0;
+            return created;
+        }
+        const uint caseInsensitive = 0x40, fileOpen = 1;
+        const uint directoryFile = 0x1, nonDirectoryFile = 0x40, synchronousNonAlert = 0x20, completeIfOplockedOption = 0x100;
+        const uint backupIntent = 0x4000, reparsePoint = 0x200000;
+        string name = @"\??\" + path;
+        nint buffer = Marshal.StringToHGlobalUni(name);
+        try
+        {
+            var unicode = new UnicodeString { Length = checked((ushort)(name.Length * sizeof(char))), MaximumLength = checked((ushort)(name.Length * sizeof(char))), Buffer = buffer };
+            nint objectName = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
+            try
+            {
+                Marshal.StructureToPtr(unicode, objectName, false);
+                var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), ObjectName = objectName, Attributes = caseInsensitive };
+                // CreateFileW adds SYNCHRONIZE itself; synchronous NT I/O requires it.
+                int status = NtCreateFile(out SafeFileHandle handle, access | Synchronize, ref attributes, out _, 0, 0, share, fileOpen,
+                    synchronousNonAlert | reparsePoint | completeIfOplockedOption | (directory ? directoryFile | backupIntent : nonDirectoryFile), 0, 0);
+                if (status >= 0) { error = 0; return handle; }
+                handle.Dispose();
+                error = RtlNtStatusToDosError(status);
+                return new SafeFileHandle(0, ownsHandle: false);
+            }
+            finally { Marshal.FreeHGlobal(objectName); }
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     // Reads a held entry's own descriptor (a reparse point's, never its
@@ -852,9 +935,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     }
 
     // Setup moves a legacy writer.lock to the private recipe in place, keeping
-    // its owner. The handle requests no data access, so a user who already
-    // holds the lock cannot stop this; that user's open handle keeps working
-    // until it is closed, but no new one can be opened. One DACL write is the
+    // its owner. The handle requests no data access, so no share mode a user
+    // holds the lock with can refuse it, and it is opened without waiting for
+    // an oplock break, so a user's unacknowledged oplock cannot stall it. A
+    // handle the user opened earlier keeps its access until it is closed, and
+    // its oplock still stalls later opens of the lock; no new user open
+    // succeeds after the move. One DACL write is the
     // whole change, so an interruption leaves either descriptor and a rerun
     // finishes or skips it; no journal is needed, and every build admits both
     // descriptors, so a rolled-back Setup leaves nothing to undo. A lock with
@@ -864,7 +950,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string path = Path.Combine(Root, "writer.lock");
         if (!Present(path)) { return; }
         using var lease = PinDirectory(Root);
-        using SafeFileHandle handle = OpenChecked(path, directory: false, this, metadataAccess: AttributeAccess | WriteDac);
+        using SafeFileHandle handle = OpenChecked(path, directory: false, this, metadataAccess: AttributeAccess | WriteDac, completeIfOplocked: true);
         var security = new HandleSecurity(handle, false);
         switch (ClassifyAdmissionLock(new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0), owner))
         {
@@ -1010,6 +1096,35 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         internal uint FileNameLength;
         internal char FileName;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeString
+    {
+        internal ushort Length, MaximumLength;
+        internal nint Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectAttributes
+    {
+        internal int Length;
+        internal nint RootDirectory, ObjectName;
+        internal uint Attributes;
+        internal nint SecurityDescriptor, SecurityQualityOfService;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatusBlock
+    {
+        internal nint Status, Information;
+    }
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attributes, out IoStatusBlock status,
+        nint allocationSize, uint fileAttributes, FileShare share, uint disposition, uint options, nint extendedAttributes, uint extendedAttributesLength);
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int RtlNtStatusToDosError(int status);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(

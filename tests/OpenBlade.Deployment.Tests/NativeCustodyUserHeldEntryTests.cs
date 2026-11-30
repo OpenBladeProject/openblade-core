@@ -83,6 +83,20 @@ public sealed partial class ManagedMailboxCorrectionTests
         using (HoldDirectory(shared, "share-none")) { WindowsNativeEpochFiles.PinUnscoped(shared).Dispose(); }
     }
 
+    // An attribute-only ancestor handle does not stop its own rename, so the
+    // ancestor check refuses a held ancestor that no longer has its path.
+    [Fact]
+    public void SharedAncestorCheckRefusesAnAncestorThatMovedAfterItWasOpened()
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string shared = Path.Combine(files.Root, "shared");
+        Directory.CreateDirectory(shared);
+        using var lease = WindowsNativeEpochFiles.PinUnscoped(shared);
+        Assert.Equal(0, MoveError(shared, shared + "-moved"));
+        var moved = Assert.Throws<IOException>(() => WindowsNativeEpochFiles.VerifySharedAncestors(lease, shared, lease.Handles.Count));
+        Assert.Equal("A native root ancestor moved while it was checked: " + shared, moved.Message);
+    }
+
     // A bootstrapped native store whose root sits below the given directory,
     // which is then an ancestor outside its custody scope.
     private static WindowsNativeEpochFiles NestedBootstrap(string parent)
