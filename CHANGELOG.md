@@ -5,6 +5,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.78.1-nightly.119] - 2026-11-30
+
 ### Added
 
 - Support Blade 15 Base (Early 2021, RZ09-0369) with temperatures, fan speeds, Balanced, Gaming and Creator modes, Automatic, fixed fans and fan curves from 4200 to 5400 RPM, and keyboard brightness. Synapse has no Silent mode for this laptop. Physical validation is pending. ([#1026](https://github.com/OpenBladeProject/openblade-core/pull/1026))
@@ -1336,7 +1338,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.77.1...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...HEAD
+[0.78.1-nightly.119]: https://github.com/OpenBladeProject/openblade-core/compare/v0.77.1...v0.78.1-nightly.119
 [0.77.1]: https://github.com/OpenBladeProject/openblade-core/compare/v0.65.1-nightly.117...v0.77.1
 [0.65.1-nightly.117]: https://github.com/OSSBlade/openblade-core/compare/v0.64.2-nightly.116...v0.65.1-nightly.117
 [0.64.2-nightly.116]: https://github.com/OSSBlade/openblade-core/compare/v0.63.2-nightly.115...v0.64.2-nightly.116
