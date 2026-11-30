@@ -1546,7 +1546,11 @@ request. An indicator entry that an earlier release saved as blocking is read
 the same way, and a record for another laptop that holds only indicator
 entries does not lock this laptop out. When an indicator claim that never
 reached the firmware cannot be restored at once, observations and the
-Service's own tick retry the restore without pausing writes. While the
+Service's own tick retry the restore without pausing writes, not even
+briefly, as managed's do. The retry restores only a record whose bytes
+still equal the claim, so a record rewritten to those same bytes in between
+is restored too; as in managed's, that touches only the indicator's
+advisory entry. While the
 record requires
 reconciliation, every native counterpart of a managed
 `RequiresReconciliation` or `WritesBlocked` site
