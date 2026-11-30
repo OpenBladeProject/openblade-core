@@ -91,10 +91,15 @@ public sealed partial class ServiceControlRuntimeTests
             }
             else
             {
-                // A completed attempt stops further writes exactly when what it
-                // leaves blocks them; an unconfirmed indicator stops nothing.
+                // StopFurtherWrites ends the remaining writes of this request.
+                // Here only a readable control left unconfirmed, by a possible
+                // submission or a missing readback, stops them; the write-only
+                // indicator never does. Whether the saved record pauses later
+                // writes is the separate blocksWrites check below.
                 LaptopControlApplyOutcome outcome = await apply;
-                Assert.Equal(expected.GetProperty("blocksWrites").GetBoolean(), outcome.StopFurtherWrites);
+                bool unconfirmedReadable = !LaptopControlPendingEntry.IsWriteOnly(request.Control)
+                    && (action == "Indeterminate" || readback is null);
+                Assert.Equal(unconfirmedReadable, outcome.StopFurtherWrites);
             }
             Assert.Equal(writeAhead, Assert.Single(journaledAtSubmission!));
         }
