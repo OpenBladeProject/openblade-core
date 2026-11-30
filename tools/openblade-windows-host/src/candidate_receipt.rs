@@ -416,7 +416,9 @@ fn read_record(
             ));
         }
         // Scratch layout is <scratch>/program-files/OpenBlade. The retained
-        // scratch ancestor already passed the same owner and DACL checks.
+        // scratch ancestor already passed the same owner and DACL checks. It
+        // is held attribute-only (pin_root); relative opens need no access on
+        // it, and the held install directory below keeps it from moving.
         let scratch = ancestors
             .iter()
             .rev()

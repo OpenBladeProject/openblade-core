@@ -323,7 +323,7 @@ mod tests {
     fn typed_native_events_are_exportable_bounded_and_reject_foreign_hardlinks() {
         let mut id = GUID::default();
         assert!(unsafe { CoCreateGuid(&mut id) } >= 0);
-        let root = std::env::temp_dir().join(format!(
+        let root = custody::long_temp_dir().join(format!(
             "OpenBlade.AgentDiagnostics.{:08x}{:04x}{:04x}{:016x}",
             id.data1,
             id.data2,
