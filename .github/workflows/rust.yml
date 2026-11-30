@@ -767,6 +767,28 @@ jobs:
           if ($ran -eq 0) { throw "Candidate slice $env:CANDIDATE_SLICE ran no lanes." }
           "Candidate slice $env:CANDIDATE_SLICE ran $ran lanes in $(@($builds.Values | Where-Object { $_ % $slices -eq $slice }).Count) of $($builds.Count) builds."
 
+      # The Fan Stop startup fence over every writer it holds. Each fenced
+      # test outside the fan_stop module compiles only beside its writer's
+      # feature, so one lane composes them all. The decoders slices are near
+      # their timeout, so it runs in the entry without a part.
+      - name: Test the Fan Stop startup fence beside every writer
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = '../tools/openblade-windows-host/Cargo.toml'
+          $features = 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'
+          # Capture the exit code instead of throwing, so the output is printed first.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-service-candidate --features $features -- fenced_startup
+          $exit = $LASTEXITCODE
+          $output
+          if ($exit -ne 0) {
+            throw "fenced_startup failed (exit $exit)."
+          }
+          if (-not ($output -match '^test result: ok\. [1-9]')) {
+            throw "No fenced_startup tests ran."
+          }
+
       # Tests compile the installed Agent's endpoints but not its monitor
       # wiring, which only a non-test build selects. Check that build with
       # the GPU endpoint alone and beside Battery and every Display write.
@@ -848,6 +870,8 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1'),
               @('openblade-windows-service-candidate', 'service-session-power-relay-v1'),
               @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1,service-session-power-relay-v1'),
+              # The Fan Stop startup fence beside every writer it holds.
+              @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'),
               @('openblade-windows-agent-candidate', 'agent-display-brightness-write-v1'),
               @('openblade-windows-agent-candidate', 'agent-display-profile-apply-v1'),
               @('openblade-windows-agent-candidate', 'agent-battery-report-v1'),

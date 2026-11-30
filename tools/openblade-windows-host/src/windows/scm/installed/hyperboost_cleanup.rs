@@ -66,8 +66,8 @@ pub(in super::super::super) enum CleanupExit {
     Settled,
     /// The time ran out before ownership could be read. Nothing was sent.
     Exhausted,
-    /// Native owns HyperBoost and no setter was submitted: the cleanup
-    /// admission, managed's journal, an owned fan change, the GPU fence, the
+    /// Native owns HyperBoost and no setter was submitted: the guardian
+    /// startup fence, the cleanup admission, managed's journal, an owned fan change, the GPU fence, the
     /// power class, the journal's capacity or the recipe's pace refused it,
     /// or the entry is another user's. Ownership stays in the journal.
     Refused,
@@ -283,6 +283,14 @@ impl Runtime {
         };
         if !storage.owns_hyperboost() {
             return Ok(CleanupExit::NotOwned);
+        }
+        // Managed exits through `SetHyperBoostCoreAsync(enabled: false)`,
+        // which returns Blocked while the guardian startup requires recovery
+        // (ServiceControlRuntime.cs 6909), before it reads or writes: at Stop
+        // (13294) and at a low-power boundary alike. Nothing is read or
+        // sent, and the journal keeps the ownership for the next start.
+        if reader.fan_stop_fenced() {
+            return Ok(CleanupExit::Refused);
         }
         // A reading since the entry showed firmware out of HyperBoost
         // (`Tracker::left_hyperboost`), so nothing is owned whatever

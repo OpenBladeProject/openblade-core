@@ -3219,7 +3219,7 @@ Managed's production composition wires `GuardianFanStopBackend` over
 `WindowsFanStopGuardianClient`. When that client cannot verify the guardian it
 reports `GuardianUnavailable` with no message of its own, so
 `FanStopController` publishes Unavailable and refuses Stop and Automatic when
-its startup disposition is Clear (see the first deviation below). The
+its startup disposition is Clear (see the startup fence below). The
 `service-fan-stop-v1` feature serves the four Fan Stop requests as managed
 does in that state. It implies `service-profiles-v1`, adds the
 `service-fan-stop-v1` capability marker, and both package readers refuse it
@@ -3267,22 +3267,92 @@ production factory's own predicates. The native readiness tests replay every
 row through the framed dispatcher (`readiness_tests/fan_stop.rs`) and the
 capability tests compare the record in every lane.
 
-Deviations from managed:
+The automation eligibility the requests change is the domain's
+`fan_stop::eligibility` (managed `AutomaticFanStopEligibility`, its
+generation, unconditional and if-armed pauses, compare-and-swap arm and
+projection), and `fan_stop::thermal` ports `FanStopThermalPolicy` for the
+guardian (the `fan-stop` domain feature). `FanStopDomainNativeVectorsTests`
+records both through managed into `tests/data/fan-stop-domain-vectors.json`,
+and `openblade-domain/tests/fan_stop_vectors.rs` replays every row.
 
-- Native never reads the `FanStopGuardian` store. Managed computes
-  `StartupDisposition = store.InspectStartup()` even when the guardian is
-  unavailable (`WindowsFanStopGuardianClient.cs`): a
-  `<machineData>\FanStopGuardian\pending.json` makes it Unresolved, and an
-  inspection that throws makes it Unknown (`FanStopGuardianTransport.cs`). A
-  non-Clear disposition makes managed publish RecoveryRequired ("Fan-stop
-  startup ownership is unresolved; commands remain fenced."), reply Blocked
-  to `setFanStopMode`, and fence ordinary hardware writes
-  (`GuardianFanStopBackend.cs`; `ServiceControlRuntime.FanStop.cs`). Native
-  replies as for a Clear startup in every case. This is latent while both
-  package readers refuse the feature. The reservation read, the
-  RecoveryRequired publication and the write fence belong to the Rust
-  guardian work (option A) and must land before `service-fan-stop-v1` can
-  ship.
+### Startup fence
+
+Managed computes `StartupDisposition = store.InspectStartup()` even when the
+guardian is unavailable (`WindowsFanStopGuardianClient.cs`): any
+`<machineData>\FanStopGuardian` entry named `pending.json` in any case, a
+directory included, makes it Unresolved, and an inspection that throws makes
+it Unknown (`FanStopGuardianTransport.cs`). The domain's
+`fan_stop::reservation` ports that store: the inspection, the reservation's
+exact bytes and strict decode, and the reserve, read, finish and abandon
+transitions over an injected file store. `FanStopReservationNativeVectorsTests`
+records managed's store into `tests/data/fan-stop-reservation-vectors.json`,
+and `openblade-domain/tests/fan_stop_reservation_vectors.rs` replays every row
+over a memory store, with the crash points between the durable steps.
+
+The native Service reads the store once, read-only, when it starts
+(`fan_stop_startup.rs`): it pins `<ProgramData>\OpenBlade` and verifies it
+and its ancestors as every installed record under it is verified, opens
+`FanStopGuardian` relative to that root without following a reparse point,
+verifies it with the plain directory policy and managed's rights check (no
+Allow rule, inherited or inherit-only, grants a principal other than SYSTEM,
+Administrators or TrustedInstaller a mutation right), and enumerates its
+entries. While
+the disposition is not Clear, as managed's `RequiresRecovery` and
+`BlocksOrdinaryHardware`:
+
+- status publishes managed's RecoveryRequired `fanStopStatus` ("Fan-stop
+  startup ownership is unresolved; commands remain fenced.", state 4, neither
+  Stop nor Automatic allowed) on every device, and `writesBlocked`;
+- `setFanStopMode` replies Blocked with that message for both modes,
+  `setFanStopSettings` replies managed's recovery refusal after its
+  configuration check, and `resumeAutomaticFanStop` its usual refusal;
+  `setBatterySaverFanStop` is unchanged, as in managed;
+- every native writer pauses with that message before the one-shot pending
+  record: `ReadSource::laptop_control_pause` and `write_pause` over it cover
+  the thermal, fan, battery, display-brightness, keyboard owner, lighting,
+  lighting stream, one-shot, temporary-charge and profile-trigger writers,
+  the lifecycle triggers included. Display brightness refuses a release
+  too, as managed does;
+- a one-shot request replies before it reconciles anything, as managed does:
+  the record's pending message while it requires reconciliation, otherwise
+  "This laptop control is unavailable right now.";
+- mailbox observation reads nothing, as managed `ObserveAsync` returns while
+  its guardian blocks ordinary hardware, and the origin tick owes no one-shot
+  reconciliation, so the record's getters send nothing;
+- the keyboard maintenance step returns before it neutralizes the
+  display-brightness usage or reads the keyboard, as managed
+  `MaintainDriverModeAsync` does;
+- the owned HyperBoost exit at Stop and at a low-power boundary is refused
+  before it reads, as managed `SetHyperBoostCoreAsync` is Blocked: nothing is
+  sent and the journal keeps the ownership for the next start. Once a
+  capture in this process has loaded that ownership, Stop reports the exit
+  as not made. The owned cleanup lane refuses every other
+  cleanup but the fan handback as well (`ReadSource::mutate_cleanup_in`);
+  managed's fan handback has no such check, and no fan is owned while fenced.
+
+A Clear startup changes nothing. The one-shot record's own reconciliation
+and status keep the one-shot pause alone. The readiness tests pin the replies
+through the recorded Fan Stop vectors (`startup` rows) and one test per
+writer (`a_fenced_startup_*`).
+
+### Deviations from managed
+
+- Nothing reconciles the store in this composition, so the fence lasts for
+  the process; managed clears it only through the guardian, which is not run
+  here.
+- The store directory must pass the plain directory policy; managed accepts
+  any directory whose owner and mutation rights are trusted. An inherit-only
+  grant of GENERIC_ALL or GENERIC_WRITE counts as a mutation right, which
+  managed's `FileSystemRights` mask does not name. A stricter refusal gives
+  Unknown, which fences, so it can only fence more.
+- Native knows owned HyperBoost only from a capture of the owner's store in
+  this process. Until a request captures that store, a fenced Stop finds
+  nothing owned, exits nothing and succeeds, where managed reports its exit
+  Blocked. Nothing is sent either way and the journal keeps the ownership;
+  only the Stop's reported outcome differs.
+- At stop, managed refuses the mailbox handoff while the fence holds
+  (`RequireMailboxGuardianQuiescent`); native's transport retirement is
+  unchanged.
 - A caller without the control session while the configuration is
   quarantined: managed checks `ConfigurationIsAdmitted` first
   (`ServiceControlRuntime.cs`) and native checks the session first

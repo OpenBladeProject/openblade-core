@@ -17,62 +17,8 @@ use super::{ProfileSet, StoredProfiles};
 use std::string::String;
 use std::vec::Vec;
 
-/// Managed `FanStopSettings`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FanStopSettings {
-    pub end_mode: i32,
-    pub cpu_limit_celsius: i32,
-    pub gpu_limit_celsius: i32,
-    pub cpu_immediate_cutoff_celsius: i32,
-    pub gpu_immediate_cutoff_celsius: i32,
-    pub seconds_above_limit: i32,
-    pub automatic_enabled: bool,
-    pub automatic_cpu_below_celsius: i32,
-    pub automatic_gpu_below_celsius: i32,
-    pub seconds_below_limits: i32,
-}
-
-impl Default for FanStopSettings {
-    fn default() -> Self {
-        Self {
-            end_mode: 0,
-            cpu_limit_celsius: 55,
-            gpu_limit_celsius: 55,
-            cpu_immediate_cutoff_celsius: 65,
-            gpu_immediate_cutoff_celsius: 65,
-            seconds_above_limit: 5,
-            automatic_enabled: false,
-            automatic_cpu_below_celsius: 50,
-            automatic_gpu_below_celsius: 50,
-            seconds_below_limits: 30,
-        }
-    }
-}
-
-impl FanStopSettings {
-    const MAXIMUM_TEMPERATURE_CELSIUS: i32 = 100;
-
-    /// Managed `FanStopSettings.IsWellFormed`.
-    pub fn is_well_formed(&self) -> bool {
-        let temperature = |value: i32| (10..=Self::MAXIMUM_TEMPERATURE_CELSIUS).contains(&value);
-        let custom = self.end_mode == 1;
-        matches!(self.end_mode, 0 | 1)
-            && temperature(self.cpu_limit_celsius)
-            && temperature(self.gpu_limit_celsius)
-            && temperature(self.cpu_immediate_cutoff_celsius)
-            && temperature(self.gpu_immediate_cutoff_celsius)
-            && self.cpu_immediate_cutoff_celsius >= self.cpu_limit_celsius
-            && self.gpu_immediate_cutoff_celsius >= self.gpu_limit_celsius
-            && temperature(self.automatic_cpu_below_celsius)
-            && temperature(self.automatic_gpu_below_celsius)
-            && (1..=300).contains(&self.seconds_above_limit)
-            && (1..=3600).contains(&self.seconds_below_limits)
-            && (!self.automatic_enabled
-                || self.automatic_cpu_below_celsius
-                    < if custom { self.cpu_limit_celsius } else { 55 }
-                    && (!custom || self.automatic_gpu_below_celsius < self.gpu_limit_celsius))
-    }
-}
+/// Managed `FanStopSettings`, owned by the Fan Stop domain.
+pub use crate::fan_stop::FanStopSettings;
 
 /// Managed `BatteryAutomationPreferences`; the enums keep their wire value.
 #[derive(Clone, Debug, PartialEq)]

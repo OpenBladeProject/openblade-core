@@ -38,6 +38,11 @@ pub(super) use firmware_source::FirmwareSource;
 #[cfg_attr(test, allow(dead_code))] // Test builds exclude the native acquisition path.
 #[path = "mailbox_read.rs"]
 mod mailbox_read;
+// The guardian reservation the Service reads at start, which fences the Fan
+// Stop requests, every writer and observation while it is not Clear.
+#[cfg(feature = "service-fan-stop-v1")]
+#[path = "fan_stop_startup.rs"]
+mod fan_stop_startup;
 #[cfg(any(test, feature = "service-hardware-compile-check"))]
 // Native acquisition is compile-checked only; no admitted runtime acquires an owner yet.
 #[allow(dead_code)]

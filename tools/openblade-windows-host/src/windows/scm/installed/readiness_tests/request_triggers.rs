@@ -1818,3 +1818,36 @@ async fn a_report_the_one_shot_record_paused_is_applied_by_the_next_report() {
     );
     rig.stop().await;
 }
+
+/// A report the guardian fence (`fan_stop_startup`) refuses writes nothing,
+/// with the recovery message, and keeps the reconciliation owed: the
+/// trigger's own admission refuses it (`request_triggers`, through
+/// `write_pause`) before the reconciliation runs. Were only the thermal
+/// writers' fence left, the reconciliation would run, be refused by it and
+/// settle the debt, so the next report would renew the lease unapplied
+/// instead of naming the fence.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_report_the_fenced_startup_refuses_writes_nothing() {
+    use crate::service_status::fan_stop::RECOVERY;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    const RENEWED: &str = "The active application profile lease was renewed.";
+    let rig = rig_at(files_with_game(json!({"pluggedIn":{"performance":2}})), 0);
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let before = (writes(&rig), rig.port.state.lock().unwrap().sent.len());
+    let paused = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!(
+        paused["result"],
+        json!({"status":2,"message":format!("{RECORDED} {RECOVERY}")})
+    );
+    let again = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!(
+        again["result"],
+        json!({"status":2,"message":format!("{RENEWED} {RECOVERY}")})
+    );
+    assert_eq!(
+        (writes(&rig), rig.port.state.lock().unwrap().sent.len()),
+        before
+    );
+    rig.stop().await;
+}

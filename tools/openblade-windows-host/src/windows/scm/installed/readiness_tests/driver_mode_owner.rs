@@ -3041,6 +3041,27 @@ mod display_brightness {
         rig.stop().await;
         assert_eq!(usages(&rig).len(), 2, "nothing held, nothing owed");
     }
+
+    /// The guardian fence returns the maintenance step before it
+    /// neutralizes the brightness usage (managed `MaintainDriverModeAsync`,
+    /// ServiceControlRuntime.cs 13020): no usage is released and no
+    /// keyboard frame is sent, however many steps fall due.
+    #[cfg(feature = "service-fan-stop-v1")]
+    #[tokio::test]
+    async fn a_fenced_startup_neutralizes_nothing() {
+        use openblade_domain::fan_stop::reservation::StartupDisposition;
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        let (rig, _) = wired(Rig::new(files), NORMAL).await;
+        super::super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+        let sent = keyboard(&rig).len();
+        tick(&rig).await;
+        step(&rig).await;
+        later(&rig).await;
+        assert!(usages(&rig).is_empty());
+        assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, NORMAL));
+        rig.stop().await;
+    }
 }
 
 /// A pending one-shot record holds the owner's acquire (managed
@@ -3077,4 +3098,33 @@ async fn a_pending_one_shot_record_holds_the_owner_until_read() {
     reconcile(&rig).await;
     assert_eq!(release(&rig).await, Some(Release::Restored));
     assert_eq!(mode(&rig), NORMAL);
+}
+
+/// The guardian fence (`fan_stop_startup`) holds the owner's acquire
+/// (managed `MaintainDriverModeAsync`, ServiceControlRuntime.cs 13019) and
+/// refuses its release (13854), sending nothing.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_holds_the_owner() {
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    // The acquire.
+    let (rig, _) = owner_rig(NORMAL).await;
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let sent = keyboard(&rig).len();
+    tick(&rig).await;
+    later(&rig).await;
+    assert_eq!(
+        (keyboard(&rig).len(), sets(&rig), mode(&rig)),
+        (sent, 0, NORMAL)
+    );
+    rig.stop().await;
+
+    // The release.
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!(mode(&rig), DRIVER);
+    super::fan_stop::fence(&rig, StartupDisposition::Unknown);
+    let sent = keyboard(&rig).len();
+    assert_eq!(release(&rig).await, Some(Release::Unsettled));
+    assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
 }

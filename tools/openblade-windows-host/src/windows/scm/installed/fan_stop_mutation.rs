@@ -7,7 +7,10 @@
 //!
 //! No request touches hardware. Managed's guardian backend refuses both
 //! modes while it is unavailable, and never resumes automatic Stop; this
-//! composition has no guardian, so it replies the same. Fan Stop settings and
+//! composition has no guardian, so it replies the same. While the guardian
+//! reservation read at start is not Clear (`fan_stop_startup`), a mode
+//! request replies with the published recovery message and a settings
+//! change is refused. Fan Stop settings and
 //! the Battery Saver preference are stored in the user's configuration
 //! aggregate through the profile store's transaction. Battery Saver fan stop
 //! is not admitted on RZ09-0581, so only turning it off is stored.
@@ -19,13 +22,16 @@
 //! requests do; see `policy`).
 use super::*;
 use crate::installed::readiness::thermal_storage::PreferencesSave;
-use crate::service_status::fan_stop::{UNAVAILABLE, pause};
+use crate::service_status::fan_stop::UNAVAILABLE;
+use openblade_domain::fan_stop::eligibility::{Boundary, Eligibility};
 use openblade_domain::profile_set::preferences::FanStopSettings;
 
 /// Managed reply texts.
 const MODE_SESSION: &str = "The active Windows session changed before fan-stop dispatch.";
 const SETTINGS_UNAVAILABLE: &str =
     "Fan Stop settings require the active Windows session and an available configuration.";
+const SETTINGS_RECOVERY: &str =
+    "Fan Stop recovery must be resolved before its settings can change.";
 const SETTINGS_ALREADY: &str = "Fan Stop settings are already saved.";
 const SETTINGS_SAVED: &str = "Fan Stop settings saved.";
 const RESUME_BLOCKED: &str =
@@ -56,20 +62,20 @@ pub(in super::super) enum FanStopRequest {
     BatterySaver(bool),
 }
 
-/// Managed `AutomaticFanStopEligibility`: whether automatic Stop is armed,
-/// and the reason it last paused. Managed keeps one for the process and
-/// pauses it with `SessionChanged` at every user activation, so the pair
-/// that last acted owns it and any other pair sees that pause.
+/// Managed `AutomaticFanStopEligibility` (the domain `Eligibility`) and the
+/// pair it belongs to. Managed keeps one for the process and pauses it with
+/// `SessionChanged` at every user activation, so the pair that last acted
+/// owns it and any other pair sees that pause.
 ///
 /// Managed also pauses an armed eligibility at mode changes, power changes
-/// and lifecycle boundaries. Here nothing can arm Stop entry, so those
-/// pauses change no behaviour and are not tracked; they would change only
-/// the published pause reason (see the guide's deviations).
+/// and lifecycle boundaries (`Boundary`). Here nothing can arm Stop entry,
+/// so those pauses change no behaviour and are not applied; they would
+/// change only the published state and pause reason (see the guide's
+/// deviations).
 #[derive(Debug, Default)]
 pub(super) struct Automation {
     owner: Option<(String, u32)>,
-    armed: bool,
-    reason: i32,
+    eligibility: Eligibility,
 }
 
 impl Automation {
@@ -78,38 +84,27 @@ impl Automation {
             .as_ref()
             .is_some_and(|(owner, owned)| owner == sid && *owned == session)
     }
-    /// Whether the eligibility is armed for `sid` in `session`, and its
-    /// pause reason.
-    fn view(&self, sid: &str, session: u32) -> (bool, i32) {
-        if self.owns(sid, session) {
-            (self.armed, self.reason)
-        } else {
-            (false, pause::SESSION_CHANGED)
+    /// The eligibility `sid` in `session` sees: its own, or the activation
+    /// pause it would take.
+    fn view(&self, sid: &str, session: u32) -> Eligibility {
+        let mut eligibility = self.eligibility;
+        if !self.owns(sid, session) {
+            eligibility.at(Boundary::Activation);
         }
+        eligibility
     }
     /// Managed's activation pause, when `sid` in `session` did not act last.
     fn activate(&mut self, sid: &str, session: u32) {
         if !self.owns(sid, session) {
-            *self = Self {
-                owner: Some((sid.to_owned(), session)),
-                armed: false,
-                reason: pause::SESSION_CHANGED,
-            };
+            self.owner = Some((sid.to_owned(), session));
+            self.eligibility.at(Boundary::Activation);
         }
     }
-    /// Managed `PauseAutomaticFanStop`, and `DisableAutomaticFanStop` with
-    /// no reason; true when it changed anything.
-    fn pause(&mut self, reason: i32) -> bool {
-        let changed = self.armed || self.reason != reason;
-        self.armed = false;
-        self.reason = reason;
-        changed
-    }
-    /// Managed `ArmAutomaticFanStop`, which cannot race here: the operation
-    /// gate is held.
-    fn arm(&mut self) {
-        self.armed = true;
-        self.reason = pause::NONE;
+    /// Applies `change`; true when the published mode or reason changed.
+    fn change(&mut self, change: impl FnOnce(&mut Eligibility)) -> bool {
+        let before = (self.eligibility.mode(), self.eligibility.reason());
+        change(&mut self.eligibility);
+        before != (self.eligibility.mode(), self.eligibility.reason())
     }
 }
 
@@ -147,7 +142,7 @@ impl Runtime {
                 let changed = mode == AUTOMATIC && {
                     let mut automation = self.fan_stop.borrow_mut();
                     automation.activate(&sid, caller.session);
-                    automation.pause(pause::MANUAL_AUTO)
+                    automation.change(|eligibility| eligibility.at(Boundary::ManualAuto))
                 };
                 // The pause shows in this caller's projection, as managed
                 // publishes it. A refused capture leaves managed's reply;
@@ -170,7 +165,22 @@ impl Runtime {
                     Ok(storage) => storage,
                     Err(refusal) => return Ok((refusal, false)),
                 };
-                self.fan_stop.borrow_mut().activate(&sid, caller.session);
+                // Managed captures the eligibility before the operation gate,
+                // after the activation that admitted this caller.
+                let expected = {
+                    let mut automation = self.fan_stop.borrow_mut();
+                    automation.activate(&sid, caller.session);
+                    automation.eligibility
+                };
+                // Managed refuses an inadmissible configuration, then
+                // recovery (`RequiresRecovery`), before it compares.
+                if mailbox.fan_stop_startup().fenced() {
+                    return blocked(if storage.configuration_admitted()? {
+                        SETTINGS_RECOVERY
+                    } else {
+                        SETTINGS_UNAVAILABLE
+                    });
+                }
                 let previous = storage.fan_stop_settings()?;
                 let saved = match storage.save_fan_stop_settings(settings) {
                     Ok(saved) => saved,
@@ -182,9 +192,11 @@ impl Runtime {
                     PreferencesSave::Stored(_) => {
                         let mut automation = self.fan_stop.borrow_mut();
                         if !settings.automatic_enabled {
-                            automation.pause(pause::NONE);
+                            automation.eligibility.disable();
                         } else if !previous.automatic_enabled {
-                            automation.arm();
+                            // Nothing can intervene: the operation gate is held.
+                            let armed = automation.eligibility.arm(expected);
+                            debug_assert!(armed);
                         }
                         (stored(SETTINGS_SAVED), true)
                     }
@@ -267,8 +279,8 @@ impl Runtime {
         session: u32,
     ) -> io::Result<Snapshot> {
         let settings = store.fan_stop_settings()?;
-        let (armed, reason) = self.fan_stop.borrow().view(sid, session);
-        Ok(projected.with_fan_stop_automation(&settings, armed, reason))
+        let eligibility = self.fan_stop.borrow().view(sid, session);
+        Ok(projected.with_fan_stop_automation(&settings, &eligibility))
     }
 }
 
@@ -297,30 +309,48 @@ fn unreadable(error: &io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openblade_domain::fan_stop::eligibility::{Mode, PauseReason};
+
+    fn shown(automation: &Automation, sid: &str, session: u32) -> (Mode, PauseReason) {
+        let eligibility = automation.view(sid, session);
+        (eligibility.mode(), eligibility.reason())
+    }
 
     #[test]
     fn automation_follows_managed_eligibility() {
+        let session_changed = (Mode::Paused, PauseReason::SessionChanged);
+        let armed = (Mode::Armed, PauseReason::None);
         let mut automation = Automation::default();
         // Nothing has acted: every pair sees the activation pause.
-        assert_eq!(automation.view("S-1", 1), (false, pause::SESSION_CHANGED));
+        assert_eq!(shown(&automation, "S-1", 1), session_changed);
         automation.activate("S-1", 1);
-        assert_eq!(automation.view("S-1", 1), (false, pause::SESSION_CHANGED));
-        automation.arm();
-        assert_eq!(automation.view("S-1", 1), (true, pause::NONE));
+        assert_eq!(shown(&automation, "S-1", 1), session_changed);
+        let expected = automation.eligibility;
+        assert!(automation.change(|eligibility| assert!(eligibility.arm(expected))));
+        assert_eq!(shown(&automation, "S-1", 1), armed);
         // Another session, or another user, sees its own activation pause,
         // and acting pauses the owner's arming.
-        assert_eq!(automation.view("S-1", 2), (false, pause::SESSION_CHANGED));
-        assert_eq!(automation.view("S-2", 1), (false, pause::SESSION_CHANGED));
+        assert_eq!(shown(&automation, "S-1", 2), session_changed);
+        assert_eq!(shown(&automation, "S-2", 1), session_changed);
         automation.activate("S-1", 1);
-        assert_eq!(automation.view("S-1", 1), (true, pause::NONE));
+        assert_eq!(shown(&automation, "S-1", 1), armed);
         automation.activate("S-2", 1);
         automation.activate("S-1", 1);
-        assert_eq!(automation.view("S-1", 1), (false, pause::SESSION_CHANGED));
-        assert!(automation.pause(pause::MANUAL_AUTO));
-        assert!(!automation.pause(pause::MANUAL_AUTO));
-        assert_eq!(automation.view("S-1", 1), (false, pause::MANUAL_AUTO));
-        automation.arm();
-        assert!(automation.pause(pause::NONE));
-        assert_eq!(automation.view("S-1", 1), (false, pause::NONE));
+        assert_eq!(shown(&automation, "S-1", 1), session_changed);
+        // Every change advances the generation, so an arm captured before
+        // it fails, as managed's compare-and-exchange does.
+        assert!(!automation.eligibility.arm(expected));
+        let manual = |eligibility: &mut Eligibility| eligibility.at(Boundary::ManualAuto);
+        assert!(automation.change(manual));
+        assert!(!automation.change(manual));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Paused, PauseReason::ManualAuto)
+        );
+        assert!(automation.change(Eligibility::disable));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Disabled, PauseReason::None)
+        );
     }
 }

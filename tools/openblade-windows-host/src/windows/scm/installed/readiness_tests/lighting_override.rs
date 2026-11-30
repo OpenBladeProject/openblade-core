@@ -1597,3 +1597,27 @@ async fn a_pending_one_shot_record_pauses_lighting_until_read() {
     assert_eq!(saved(&rig), STATIC_GREEN);
     rig.stop().await;
 }
+
+/// The guardian fence (`fan_stop_startup`) refuses a lighting request
+/// (`lighting_mutation`) with the recovery message before its intent is
+/// stored, and holds the owned renderer's keepalive, sending nothing.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_refuses_lighting_and_holds_the_keepalive() {
+    use crate::service_status::fan_stop::RECOVERY;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, Some(STATIC), 1).await.0, 1);
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let before = sent(&rig).len();
+    assert_eq!(
+        set(&rig, 2, Some(STATIC_GREEN), 1).await,
+        (2, RECOVERY.into())
+    );
+    assert_eq!(saved(&rig), STATIC);
+    let at = due(&rig);
+    keepalive(&rig, at).await;
+    assert_eq!((sent(&rig).len(), frames(&rig)), (before, 1));
+    rig.stop().await;
+}

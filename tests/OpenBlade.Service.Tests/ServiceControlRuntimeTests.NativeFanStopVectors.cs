@@ -11,7 +11,9 @@ namespace OpenBlade.Service.Tests;
 // same inputs. Each sequence row saves its settings and Battery profile flag, runs
 // its requests in order through one runtime and records each result with the
 // fanStopStatus member the v91 status codec then writes, and the stored settings,
-// flag and whether any configuration document changed. The capability rows record
+// flag and whether any configuration document changed. A row's startup
+// disposition stands for what the guardian reservation store inspected; one
+// that is not Clear makes managed publish RecoveryRequired. The capability rows record
 // the exact RZ09-0581 evidence; capability-record-vectors.json pins the record. The
 // Rust tests replay all three sections.
 public sealed partial class ServiceControlRuntimeTests
@@ -23,10 +25,9 @@ public sealed partial class ServiceControlRuntimeTests
         "Recorded by ServiceControlRuntimeTests.NativeFanStopVectors; regenerate with "
         + "OPENBLADE_REGENERATE_NATIVE_FAN_STOP_VECTORS set to this directory. The runtime uses "
         + "GuardianFanStopBackend over a guardian client that reports GuardianUnavailable with no "
-        + "message and a Clear startup disposition, as WindowsFanStopGuardianClient does when it "
-        + "cannot verify the guardian and its FanStopGuardian store inspects Clear (a pending record "
-        + "or a failed inspection makes managed publish RecoveryRequired, which native does not "
-        + "model). Device capabilities carry the Fan Stop evidence the production factory "
+        + "message, as WindowsFanStopGuardianClient does when it cannot verify the guardian, and the "
+        + "row's startup disposition (Unknown 0, Clear 1 when absent, Unresolved 2), as its "
+        + "FanStopGuardian store inspects it. Device capabilities carry the Fan Stop evidence the production factory "
         + "admits for the row's host (exact RZ09-0581 when evidence is true, none otherwise). A "
         + "sequence row saves its settings (merged over the defaults) and Battery stopFansInBatterySaver, "
         + "optionally appends a space to profiles.json before activation (quarantined), activates the "
@@ -136,6 +137,7 @@ public sealed partial class ServiceControlRuntimeTests
         var client = new GuardianFanStopBackendTests.Client
         {
             FirmwareAvailability = static () => new(FanStopUnavailableReason.GuardianUnavailable),
+            StartupDisposition = (FanStopStartupDisposition)((int?)row["startup"] ?? (int)FanStopStartupDisposition.Clear),
         };
         ThermalConvergenceTestContext thermal = await CreateThermalConvergenceContextAsync(
             root,

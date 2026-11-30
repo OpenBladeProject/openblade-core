@@ -88,10 +88,14 @@ try {
         # low_power_gate_vectors reads the managed LowPowerGate vectors and
         # power_setting_vectors the managed power-setting notice vectors.
         # thermal_convergence_vectors reads the managed convergence ledger vectors;
-        # it compiles only with the thermal-convergence feature.
+        # it compiles only with the thermal-convergence feature. fan_stop_vectors
+        # reads the managed Fan Stop thermal and eligibility vectors and
+        # fan_stop_reservation_vectors the guardian reservation store vectors; both compile
+        # only with the fan-stop feature.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
-            'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors')
+            'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
+            'fan_stop_vectors', 'fan_stop_reservation_vectors')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
@@ -265,8 +269,9 @@ try {
             # profile-set, driver-mode-history, hyperboost-exit and hyperboost are pure
             # std code with no dependency of their own, and
             # thermal-convergence adds only pure ledger rules over
-            # thermal-history.
-            if ($domainFeatures -cne 'driver-mode-history=,hyperboost=hyperboost-exit,hyperboost-exit=,profile-set=,thermal-convergence=thermal-history,thermal-history=dep:serde+dep:serde_json+dep:sha2') {
+            # thermal-history. fan-stop uses the same three reviewed roots as
+            # thermal-history for its reservation and journal codecs.
+            if ($domainFeatures -cne 'driver-mode-history=,fan-stop=dep:serde+dep:serde_json+dep:sha2,hyperboost=hyperboost-exit,hyperboost-exit=,profile-set=,thermal-convergence=thermal-history,thermal-history=dep:serde+dep:serde_json+dep:sha2') {
                 throw "Unreviewed openblade-domain features: $domainFeatures"
             }
         }

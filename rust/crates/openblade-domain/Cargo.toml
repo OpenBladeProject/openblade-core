@@ -30,6 +30,10 @@ hyperboost-exit = []
 # destination, its enable pair and its row destination in the shared thermal
 # grammar. Readers built without it refuse those rows.
 hyperboost = ["hyperboost-exit"]
+# The Fan Stop thermal policy and the guardian reservation store: pure
+# schemas and transitions over an injected file store. The host owns
+# every file, clock and admission check.
+fan-stop = ["dep:serde", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
 openblade-types.workspace = true

@@ -5,7 +5,8 @@
 //! case asserts that no mailbox command was written. Managed's replies and
 //! statuses are replayed from `tests/data/fan-stop-vectors.json`.
 use super::*;
-use crate::service_status::fan_stop::{UNAVAILABLE, public_status};
+use crate::service_status::fan_stop::{RECOVERY, UNAVAILABLE, public_status};
+use openblade_domain::fan_stop::reservation::StartupDisposition;
 
 const VECTORS: &str = include_str!("../../../../../tests/data/fan-stop-vectors.json");
 const PROFILES: &str = "profiles.json";
@@ -145,6 +146,10 @@ async fn managed_vectors_replay_through_the_dispatcher() {
             // Without matched host metadata there is no reviewed evidence.
             rig.metadata.store(3, Ordering::Release);
         }
+        if let Some(startup) = row.get("startup") {
+            // What the guardian store inspected when the Service started.
+            rig.reader.fan_stop_startup().set(disposition(startup));
+        }
         assert_eq!(fan_stop(&rig).await, unprojected(&row["initial"]), "{name}");
         if row["quarantined"] == true {
             // Managed appends a space to profiles.json before activation.
@@ -204,7 +209,7 @@ async fn managed_vectors_replay_through_the_dispatcher() {
         replayed += 1;
         rig.stop().await;
     }
-    assert_eq!(replayed, 19);
+    assert_eq!(replayed, 25);
 }
 
 /// Saved settings and the Battery Saver flag survive a restart, and the
@@ -460,5 +465,197 @@ async fn a_fan_request_status_carries_the_saved_fan_stop_members() {
     let after = fan_stop(&rig).await;
     assert_eq!(after["settings"], settings_over_defaults(&saved), "{after}");
     assert_ne!(after, unprojected(&after), "{after}");
+    rig.stop().await;
+}
+
+/// A row's recorded startup disposition (managed's wire value).
+fn disposition(value: &Value) -> StartupDisposition {
+    match value.as_i64() {
+        Some(1) => StartupDisposition::Clear,
+        Some(2) => StartupDisposition::Unresolved,
+        Some(0) => StartupDisposition::Unknown,
+        _ => panic!("startup disposition {value}"),
+    }
+}
+
+/// `rig` as a Service whose guardian reservation was not Clear at start.
+pub(super) fn fence(rig: &Rig, disposition: StartupDisposition) {
+    rig.reader.fan_stop_startup().set(disposition);
+}
+
+/// The reply every fenced writer gives (managed `BlocksOrdinaryHardware`
+/// with `RequiresRecovery`: the published status message).
+pub(super) fn fenced_reply() -> Value {
+    json!({"status": 2, "message": RECOVERY})
+}
+
+/// While the reservation is unresolved or unknown, status publishes
+/// managed's recovery and an observation reads nothing, as managed
+/// `ObserveAsync` returns while its guardian blocks ordinary hardware.
+#[tokio::test]
+async fn a_fenced_startup_publishes_recovery_and_observes_nothing() {
+    for startup in [StartupDisposition::Unresolved, StartupDisposition::Unknown] {
+        let rig = Rig::new(files_with(&json!({})));
+        fence(&rig, startup);
+        let status = rig.get().await["status"].clone();
+        assert_eq!(status["fanStopStatus"]["state"], 4, "{status}");
+        assert_eq!(status["fanStopStatus"]["message"], RECOVERY);
+        assert_eq!(status["writesBlocked"], true);
+        let observed = fresh_observe(&rig).await;
+        assert!(observed["status"]["confirmedState"].is_null(), "{observed}");
+        assert!(rig.port.state.lock().unwrap().sent.is_empty());
+        no_hardware(&rig);
+        rig.stop().await;
+    }
+}
+
+/// A Clear startup keeps today's status and observation.
+#[tokio::test]
+async fn a_clear_startup_changes_nothing() {
+    let rig = Rig::new(files_with(&json!({})));
+    fence(&rig, StartupDisposition::Clear);
+    assert_eq!(fan_stop(&rig).await["message"], UNAVAILABLE);
+    let observed = fresh_observe(&rig).await;
+    assert!(
+        !observed["status"]["confirmedState"].is_null(),
+        "{observed}"
+    );
+    rig.stop().await;
+}
+
+/// The thermal writer (`thermal_mutation`) refuses with the recovery
+/// message and sends nothing.
+#[tokio::test]
+async fn a_fenced_startup_refuses_thermal_writes() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    fence(&rig, StartupDisposition::Unresolved);
+    assert_eq!(rig.set(1, value(1, 1)).await["result"], fenced_reply());
+    no_hardware(&rig);
+    rig.stop().await;
+}
+
+/// The fan writer (`fan_mutation`) refuses the same way.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn a_fenced_startup_refuses_fan_writes() {
+    let rig = fan_rig_with(0, 0, 2);
+    let writes = rig.port.state.lock().unwrap().writes;
+    fence(&rig, StartupDisposition::Unresolved);
+    let fan = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(fan["result"], fenced_reply(), "{fan}");
+    assert_eq!(rig.port.state.lock().unwrap().writes, writes);
+    rig.stop().await;
+}
+
+/// The battery writer (`battery_mutation`) refuses the same way.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_fenced_startup_refuses_battery_writes() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    let raw = rig.port.state.lock().unwrap().battery_raw;
+    fence(&rig, StartupDisposition::Unknown);
+    let battery = rig
+        .request(battery_request(
+            1,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent":70}),
+        ))
+        .await;
+    assert_eq!(battery["result"], fenced_reply(), "{battery}");
+    assert_eq!(rig.port.state.lock().unwrap().battery_raw, raw);
+    no_hardware(&rig);
+    rig.stop().await;
+}
+
+/// The two predicates every native writer consults: `laptop_control_pause`
+/// (battery, display brightness, keyboard owner, lifecycle triggers,
+/// lighting, one-shot) and `write_pause` over it (battery, keyboard owner,
+/// fans, lifecycle and request triggers, one-shot, thermal) give the
+/// recovery message while fenced, and nothing when Clear. The one-shot
+/// record's own pause, which its reconciliation and status keep, is not
+/// the guardian's.
+#[tokio::test]
+async fn every_writer_predicate_pauses_with_the_recovery_message() {
+    use crate::installed::readiness::thermal_mutation::write_pause;
+    let rig = Rig::new(files_with(&json!({})));
+    assert_eq!(rig.reader.laptop_control_pause(), None);
+    assert_eq!(write_pause(&rig.reader, &rig.storage).unwrap(), None);
+    fence(&rig, StartupDisposition::Unknown);
+    assert_eq!(rig.reader.laptop_control_pause().as_deref(), Some(RECOVERY));
+    assert_eq!(
+        write_pause(&rig.reader, &rig.storage).unwrap().as_deref(),
+        Some(RECOVERY)
+    );
+    assert_eq!(rig.reader.one_shot_control_pause(), None);
+    rig.stop().await;
+}
+
+/// The owned cleanup lane's own fence (`ReadSource::mutate_cleanup_in`), on
+/// its own: while fenced it refuses a non-fan permit before reading its
+/// cleanup admission, as managed blocks the HyperBoost exit and the
+/// driver-mode release, and lets a fan permit through to that admission,
+/// as managed's owned fan handback has no recovery check. Neither sends.
+#[tokio::test]
+async fn a_fenced_startup_refuses_non_fan_cleanup_and_admits_the_fan_handback() {
+    use crate::discovery::performance::mutation::Permit;
+    use crate::installed::readiness::mailbox_read::CleanupScope;
+    /// A cleanup permit that counts how often the lane reads its cleanup
+    /// admission and authorizes nothing.
+    struct Probe {
+        fan: bool,
+        reached: AtomicUsize,
+    }
+    impl Permit for Probe {
+        fn authorize(&self) -> Option<ReadAdmission> {
+            None
+        }
+        fn is_fan(&self) -> bool {
+            self.fan
+        }
+        fn cleanup(&self) -> bool {
+            self.reached.fetch_add(1, Ordering::AcqRel);
+            true
+        }
+        fn resolve(
+            &self,
+            _: i32,
+            _: crate::discovery::performance::ObservedPerformance,
+            _: &AtomicBool,
+        ) -> io::Result<Option<openblade_domain::thermal_mutation::Destination>> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+        fn record(&self, _: openblade_domain::thermal_mutation::Progress) -> io::Result<()> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+    let rig = fan_rig_with(0, 0, 2);
+    // A write activates the lane, so the fan permit reaches its admission;
+    // an inactive lane would refuse it there too, and count nothing.
+    let fan = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(fan["result"]["status"], 1, "{fan}");
+    fence(&rig, StartupDisposition::Unresolved);
+    let sent = rig.port.state.lock().unwrap().sent.len();
+    for fan in [false, true] {
+        let probe = Arc::new(Probe {
+            fan,
+            reached: AtomicUsize::new(0),
+        });
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        let result = rig
+            .reader
+            .mutate_cleanup_in(probe.clone(), CleanupScope::OwnedStop, deadline)
+            .await;
+        assert!(result.is_err(), "{fan}");
+        assert_eq!(
+            probe.reached.load(Ordering::Acquire),
+            usize::from(fan),
+            "{fan}"
+        );
+    }
+    assert_eq!(rig.port.state.lock().unwrap().sent.len(), sent);
     rig.stop().await;
 }

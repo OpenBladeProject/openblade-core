@@ -462,6 +462,13 @@ impl Runtime {
             return Ok(());
         };
         verify_retained_failure(&self.fatal)?;
+        // Managed returns under its gate while the guardian startup requires
+        // recovery (`BlocksOrdinaryHardware`, ServiceControlRuntime.cs
+        // 13020), before it verifies the device, neutralizes the brightness
+        // usage or reads the keyboard: nothing is read, sent or published.
+        if reader.fan_stop_fenced() {
+            return Ok(());
+        }
         // Managed neutralizes a display-brightness usage a previous process
         // may have left held on this step, under its gate, once the device is
         // verified (`MaintainDriverModeAsync`), whatever the keyboard's own

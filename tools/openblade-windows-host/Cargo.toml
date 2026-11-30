@@ -95,10 +95,12 @@ service-profile-triggers-v1 = ["service-profiles-v1"]
 service-gpu-clock-tuning-v1 = ["service-profile-triggers-v1", "driver-api-trust", "windows-sys/Wdk_Graphics_Direct3D"]
 # Fan Stop requests served as managed serves them while its guardian is
 # unavailable: Stop and Resume are refused, Fan Stop settings and the
-# Battery Saver preference are stored in the configuration aggregate, and
-# no hardware is touched. No packaged composition implies it, and both
+# Battery Saver preference are stored in the configuration aggregate,
+# and no hardware is touched. The guardian reservation is read once at
+# start; while it is not Clear, Fan Stop commands, every writer and
+# observation are fenced. No packaged composition implies it, and both
 # package readers refuse it by name.
-service-fan-stop-v1 = ["service-profiles-v1"]
+service-fan-stop-v1 = ["service-profiles-v1", "openblade-domain/fan-stop"]
 # updateProfiles: the typed managed ProfileSet, validated for exact RZ09-0581
 # and committed as the managed aggregate. Saving profiles applies no hardware.
 service-profiles-v1 = ["service-temporary-charge-v1", "openblade-domain/profile-set"]
