@@ -20,6 +20,46 @@ public sealed partial class MainWindow
     private static readonly DateTimeOffset FeatureSnapshotTime =
         new(2026, 10, 21, 12, 0, 0, TimeSpan.Zero);
 
+    private FrameworkElement? localizationSnapshotScrollTarget;
+
+    // A scroll requested in the same pass that expands or fills a section is resolved
+    // against whatever extent the page has when the request is processed, which varies
+    // between processes. The capture re-requests it after layout and verifies the result.
+    private void BringLocalizationSnapshotSectionIntoView(FrameworkElement target)
+    {
+        localizationSnapshotScrollTarget = target;
+        target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+    }
+
+    internal FrameworkElement? ReapplyLocalizationSnapshotScroll()
+    {
+        FrameworkElement? target = localizationSnapshotScrollTarget;
+        localizationSnapshotScrollTarget = null;
+        target?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+        return target;
+    }
+
+    internal static void VerifyLocalizationSnapshotScroll(FrameworkElement target)
+    {
+        DependencyObject? current = target;
+        while (current is not null and not ScrollViewer)
+        {
+            current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current);
+        }
+        if (current is not ScrollViewer viewer)
+        {
+            throw new InvalidOperationException($"Snapshot section {target.Name} has no scrolling page.");
+        }
+        double top = target.TransformToVisual(viewer).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        bool aligned = Math.Abs(top) <= 1;
+        bool atEnd = top > 0 && viewer.VerticalOffset >= viewer.ScrollableHeight - 1;
+        if (!aligned && !atEnd)
+        {
+            throw new InvalidOperationException(
+                $"Snapshot section {target.Name} is not scrolled into view: top {top:0.#}, offset {viewer.VerticalOffset:0.#} of {viewer.ScrollableHeight:0.#}.");
+        }
+    }
+
     internal void ShowRz090529LightingZonesSnapshot()
     {
         if (!localizationSnapshotMode)
@@ -101,11 +141,11 @@ public sealed partial class MainWindow
         {
             case "profiles-applications":
                 ApplyApplicationProfileFixture(populated: true);
-                ApplicationProfilesSection.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+                BringLocalizationSnapshotSectionIntoView(ApplicationProfilesSection);
                 break;
             case "profiles-applications-empty":
                 ApplyApplicationProfileFixture(populated: false);
-                ApplicationProfilesSection.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+                BringLocalizationSnapshotSectionIntoView(ApplicationProfilesSection);
                 break;
             case "profiles-application-editor":
             case "profiles-application-editor-controls":
@@ -165,7 +205,7 @@ public sealed partial class MainWindow
                 RefreshBatteryHistoryPresentation();
                 BatteryHistorySection.IsExpanded = true;
                 BatteryHistoryDetails.IsExpanded = destination is "telemetry-battery-report-details" or "telemetry-battery-report-gaps";
-                BatteryHistorySection.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+                BringLocalizationSnapshotSectionIntoView(BatteryHistorySection);
                 break;
             case "display-brightness-known":
                 ApplyDisplayFixture(brightnessAvailable: true);

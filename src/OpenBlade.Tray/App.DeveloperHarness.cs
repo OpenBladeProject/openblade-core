@@ -1068,6 +1068,11 @@ public partial class App
                         }
                         else
                         {
+                            if (snapshotMainWindow.ReapplyLocalizationSnapshotScroll() is FrameworkElement scrollTarget)
+                            {
+                                await WaitForSnapshotLayoutAsync();
+                                MainWindow.VerifyLocalizationSnapshotScroll(scrollTarget);
+                            }
                             await SaveSnapshotAsync(
                                 snapshotMainWindow.Content,
                                 Path.Combine(resolvedDirectory, $"main-{destination}.png"));

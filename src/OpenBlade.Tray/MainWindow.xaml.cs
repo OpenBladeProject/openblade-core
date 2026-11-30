@@ -3761,12 +3761,14 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
     {
 #if OPENBLADE_DEVELOPER_HARNESS
         SetLocalizationSnapshotKeyboardBackends();
-#endif
+        BringLocalizationSnapshotSectionIntoView(KeyboardSection);
+#else
         KeyboardSection.StartBringIntoView(new BringIntoViewOptions
         {
             AnimationDesired = false,
             VerticalAlignmentRatio = 0,
         });
+#endif
     }
 
     internal void ShowLocalizationSnapshotSettingsAppearance()
