@@ -497,17 +497,22 @@ async fn a_record_of_another_identity_refuses_and_is_kept() {
 /// A record for another laptop identity that holds only the indicator's
 /// entries, advisory or in the blocking form earlier releases saved, has no
 /// recovery or replay meaning: it does not lock this laptop out, and the
-/// write rebinds the record to it.
+/// write rebinds the record to it. A known non-submission restores the
+/// record as it was loaded, the other identity's included.
 #[tokio::test]
 async fn an_indicator_only_record_of_another_identity_yields_to_this_laptop() {
     for (n, legacy) in [(1, false), (2, true)] {
         let files = MemoryFiles::default();
-        files.put(
-            RECORD,
-            json!({"Version":1,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":[{"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":legacy}]}),
-        );
+        let other = json!({"Version":1,"Machine":"PC","Identity":"RZ09-0528|1532:02C6","Entries":[{"Requested":{"Control":3,"Enabled":true,"FunctionKeyMode":null},"ReconciliationRequired":legacy}]});
+        files.put(RECORD, other.clone());
         let rig = Rig::new(files);
         status(&rig).await;
+        fault(&rig, OneShotFault::Reject(3));
+        assert_eq!(
+            apply(&rig, n + 10, 2, Some(true), None).await,
+            (2, NOT_APPLIED.into())
+        );
+        assert_eq!(record(&rig).unwrap(), other, "the prior record, as loaded");
         assert_eq!(
             apply(&rig, n, 2, Some(true), None).await,
             (1, "Gaming Mode is on.".into())
@@ -934,6 +939,60 @@ async fn an_unsubmitted_indicator_claim_is_restored_by_ordinary_observation() {
             rig.custody.laptop.attempts.load(Ordering::Acquire),
             attempts
         );
+        rig.stop().await;
+    }
+}
+
+/// An indicator claim's restore that keeps failing is retried by the origin
+/// tick at most every pace, not at every tick.
+#[tokio::test]
+async fn a_failing_advisory_restore_is_retried_by_the_tick_once_per_pace() {
+    let rig = observed_thermal().await;
+    fault(&rig, OneShotFault::Reject(3));
+    rig.custody.laptop.fail(2);
+    assert_eq!(
+        apply(&rig, 1, 3, Some(true), None).await,
+        (2, NOT_APPLIED.into())
+    );
+    assert_eq!(entries(&rig), [(3, json!(true), Value::Null, false)]);
+    let attempts = || rig.custody.laptop.attempts.load(Ordering::Acquire);
+    let before = attempts();
+    rig.custody.laptop.fail(1);
+    tick(&rig).await;
+    assert_eq!(attempts(), before + 1, "the first tick retries");
+    for _ in 0..3 {
+        rig.custody.laptop.fail(1);
+        tick(&rig).await;
+    }
+    assert_eq!(attempts(), before + 1, "within the pace");
+    rig.custody.laptop.fail_at.store(0, Ordering::Release);
+    rig.runtime.age_one_shot_tick(pace());
+    tick(&rig).await;
+    assert_eq!(attempts(), before + 2, "once past the pace");
+    assert!(record(&rig).is_some() && entries(&rig).is_empty());
+    assert_eq!(setters(&rig), 1, "nothing replayed");
+    rig.stop().await;
+}
+
+/// A claim known unsubmitted whose restore published but reported failure:
+/// the record no longer holds the claim, yet a readable control's claim
+/// pauses writes until a read finds the restore, while the indicator's
+/// advisory claim pauses nothing.
+#[tokio::test]
+async fn a_blocking_claim_known_unsubmitted_pauses_until_its_restore_is_read() {
+    for (control, blocks) in [(2, true), (3, false)] {
+        let rig = observed_thermal().await;
+        fault(&rig, OneShotFault::Reject(3));
+        rig.custody.laptop.fail_published(2);
+        assert_eq!(apply(&rig, 1, control, Some(true), None).await.0, 2);
+        assert!(entries(&rig).is_empty(), "the restore published");
+        let thermal = rig.set(3, value(1, 1)).await;
+        let expected = if blocks { 2 } else { 1 };
+        assert_eq!(thermal["result"]["status"], expected, "{thermal}");
+        status(&rig).await;
+        let thermal = rig.set(4, value(1, 1)).await;
+        assert_eq!(thermal["result"]["status"], 1, "{thermal}");
+        assert_eq!(setters(&rig), 1, "nothing replayed");
         rig.stop().await;
     }
 }

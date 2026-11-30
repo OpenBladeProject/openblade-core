@@ -1035,8 +1035,8 @@ impl Runtime {
         Ok(recovery)
     }
 
-    /// Moves the origin tick's last reconciliation `by` into the past
-    /// (`Runtime::reconcile_paused`).
+    /// Moves the origin tick's last reconciliation, and its last advisory
+    /// restore retry, `by` into the past (`Runtime::reconcile_paused`).
     #[cfg(test)]
     pub(in super::super) fn age_one_shot_tick(&self, by: std::time::Duration) {
         if let Some(ticked) = self.one_shot.ticked.get() {
@@ -1044,6 +1044,11 @@ impl Runtime {
                 at: ticked.at.checked_sub(by).expect("an aged tick"),
                 ..ticked
             }));
+        }
+        if let Some(at) = self.one_shot.advisory_retried.get() {
+            self.one_shot
+                .advisory_retried
+                .set(Some(at.checked_sub(by).expect("an aged retry")));
         }
     }
     #[cfg(test)]
