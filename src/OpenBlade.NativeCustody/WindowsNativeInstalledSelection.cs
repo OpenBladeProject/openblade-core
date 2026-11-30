@@ -23,7 +23,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     internal static async Task<WindowsNativeInstalledSelection?> OpenProductAsync(INativePackageAuthenticator trust, CancellationToken token, IAuthenticatedNativePackage? incoming = null)
     {
         if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return null; }
-        var files = WindowsNativeEpochFiles.OpenProduct();
+        var files = WindowsNativeEpochFiles.OpenProductForSetup();
         try { return await OpenForSetupAsync(trust, files, token, incoming: incoming); }
         catch { files.Dispose(); throw; }
     }

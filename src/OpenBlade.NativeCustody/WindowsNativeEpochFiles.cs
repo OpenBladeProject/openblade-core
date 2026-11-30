@@ -23,7 +23,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private const int MaximumRecordBytes = 16384;
     // CreateFileW access rights, disposition and flags shared by every open.
     private const uint ReadControl = 0x00020000, ListDirectory = 0x00000001, GenericRead = 0x80000000, DeleteAccess = 0x00010000;
-    private const uint ReadAttributes = 0x00000080, Synchronize = 0x00100000;
+    private const uint ReadAttributes = 0x00000080, Synchronize = 0x00100000, WriteDac = 0x00040000;
     // An open that requests none of read, write, append, execute or delete
     // access neither checks nor records share access, so no other open, held
     // with any share mode, can make it fail with a sharing violation.
@@ -63,7 +63,14 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // an installer operation; this reader never creates an unprotected product root.
     internal static string ProductRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade.NativeEpochs");
     internal static string LegacyProductRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade", "NativeEpochs");
-    internal static WindowsNativeEpochFiles OpenProduct()
+    internal static WindowsNativeEpochFiles OpenProduct() => OpenProduct(protectLegacyWriterLock: false);
+
+    // Setup's open of the product store: it also moves a legacy public writer
+    // lock to the private recipe (ProtectLegacyWriterLock) before anything
+    // takes that lock. The Service's admission open never changes a DACL.
+    internal static WindowsNativeEpochFiles OpenProductForSetup() => OpenProduct(protectLegacyWriterLock: true);
+
+    private static WindowsNativeEpochFiles OpenProduct(bool protectLegacyWriterLock)
     {
         var files = OpenProtected(ProductRoot);
         try
@@ -71,6 +78,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             using var lease = files.RetainDirectory(files.Root);
             var descriptor = new RawSecurityDescriptor(new HandleSecurity(lease.Handles[^1], true).GetSecurityDescriptorBinaryForm(), 0);
             if (!AcceptsPublicRoot(descriptor)) { throw new UnauthorizedAccessException("Native public root DACL differs."); }
+            if (protectLegacyWriterLock) { files.ProtectLegacyWriterLock(); }
             files.RepairInterruptedOwnerBootstrap();
             return files;
         }
@@ -204,7 +212,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
             new DirectoryInfo(ProductRoot).Create(security);
         }
-        var files = OpenProduct();
+        var files = OpenProduct(protectLegacyWriterLock: true);
         try
         {
             using (var rootLease = files.RetainDirectory(files.Root))
@@ -435,7 +443,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             || Directory.EnumerateFileSystemEntries(ownerPath).Any())
         { throw new IOException("Interrupted native bootstrap has unknown history; no owner lock was created."); }
         string path = Path.Combine(ownerPath, "writer.lock");
-        using (var created = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { created.Flush(true); }
+        using (var created = CreatePublicationFile(path, privateCustody: true)) { created.Flush(true); }
         // Validate the original lock and complete bootstrap under both boundaries.
         // AcquireRetiredOwner accepts known-empty history without fabricating a record.
         using var original = NativeOwnerCustody.AcquireRetiredOwner(this);
@@ -487,7 +495,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string path = Path.Combine(Root, "writer.lock");
         if (!File.Exists(path))
         {
-            using var created = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            // Whoever can open an admission lock can hold admission, so it gets
+            // the private recipe rather than its directory's inherited DACL,
+            // which on the public native root grants Users read.
+            using var created = CreatePublicationFile(path, privateCustody: true);
             created.Flush(true);
         }
         // Native lifecycle authority is not inferred from this filesystem lock.
@@ -794,13 +805,78 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private FileStream CreatePublicationFile(string path, bool privateCustody)
     {
         if (!privateCustody) { return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough); }
+        return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.None, 4096, FileOptions.WriteThrough,
+            PrivateFileSecurity(owner));
+    }
+
+    // The private custody recipe AcceptsPrivateCustody admits: a protected DACL
+    // granting full control to exactly SYSTEM and Administrators (a fixture's
+    // owner alone), and nothing to anyone else, so no other principal can open
+    // the file at all.
+    internal static FileSecurity PrivateFileSecurity(SecurityIdentifier? fixtureOwner)
+    {
         var security = new FileSecurity();
-        security.SetOwner(owner ?? new SecurityIdentifier("S-1-5-32-544"));
+        security.SetOwner(fixtureOwner ?? new SecurityIdentifier("S-1-5-32-544"));
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        foreach (var principal in owner is null
-            ? new[] { new SecurityIdentifier("S-1-5-18"), new SecurityIdentifier("S-1-5-32-544") } : new[] { owner })
+        foreach (var principal in fixtureOwner is null
+            ? new[] { new SecurityIdentifier("S-1-5-18"), new SecurityIdentifier("S-1-5-32-544") } : new[] { fixtureOwner })
         { security.AddAccessRule(new FileSystemAccessRule(principal, FileSystemRights.FullControl, AccessControlType.Allow)); }
-        return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.None, 4096, FileOptions.WriteThrough, security);
+        return security;
+    }
+
+    internal enum AdmissionLockDescriptor { Private, LegacyInherited, Unexpected }
+
+    // Builds before #1022 created the native root's writer.lock with the root's
+    // inherited DACL, whose Users read grant lets a standard user hold the lock
+    // open and so hold admission. Only that exact inherited descriptor is
+    // legacy: SYSTEM or Administrators owner, unprotected, and only the root's
+    // three grants (a fixture root's owner grant), each inherited. Anything
+    // else that is not the private recipe is unexpected.
+    internal static AdmissionLockDescriptor ClassifyAdmissionLock(RawSecurityDescriptor descriptor, SecurityIdentifier? fixtureOwner = null)
+    {
+        if (AcceptsPrivateCustody(descriptor, fixtureOwner)) { return AdmissionLockDescriptor.Private; }
+        const int usersReadExecute = (int)(FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize);
+        var expected = fixtureOwner is null
+            ? new Dictionary<string, int>(StringComparer.Ordinal)
+            { ["S-1-5-18"] = (int)FileSystemRights.FullControl, ["S-1-5-32-544"] = (int)FileSystemRights.FullControl, ["S-1-5-32-545"] = usersReadExecute }
+            : new Dictionary<string, int>(StringComparer.Ordinal) { [fixtureOwner.Value] = (int)FileSystemRights.FullControl };
+        bool trustedOwner = fixtureOwner is null ? descriptor.Owner?.Value is "S-1-5-18" or "S-1-5-32-544" : descriptor.Owner == fixtureOwner;
+        if (!trustedOwner || descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclProtected)
+            || descriptor.DiscretionaryAcl is not { } acl || acl.Count != expected.Count) { return AdmissionLockDescriptor.Unexpected; }
+        foreach (GenericAce entry in acl)
+        {
+            if (entry is not CommonAce ace || ace.IsCallback || ace.AceQualifier != AceQualifier.AccessAllowed || ace.AceFlags != AceFlags.Inherited
+                || !expected.Remove(ace.SecurityIdentifier.Value, out int mask) || ace.AccessMask != mask) { return AdmissionLockDescriptor.Unexpected; }
+        }
+        return AdmissionLockDescriptor.LegacyInherited;
+    }
+
+    // Setup moves a legacy writer.lock to the private recipe in place, keeping
+    // its owner. The handle requests no data access, so a user who already
+    // holds the lock cannot stop this; that user's open handle keeps working
+    // until it is closed, but no new one can be opened. One DACL write is the
+    // whole change, so an interruption leaves either descriptor and a rerun
+    // finishes or skips it; no journal is needed, and every build admits both
+    // descriptors, so a rolled-back Setup leaves nothing to undo. A lock with
+    // any other descriptor refuses and is preserved.
+    internal void ProtectLegacyWriterLock()
+    {
+        string path = Path.Combine(Root, "writer.lock");
+        if (!Present(path)) { return; }
+        using var lease = PinDirectory(Root);
+        using SafeFileHandle handle = OpenChecked(path, directory: false, this, metadataAccess: AttributeAccess | WriteDac);
+        var security = new HandleSecurity(handle, false);
+        switch (ClassifyAdmissionLock(new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0), owner))
+        {
+            case AdmissionLockDescriptor.Private: return;
+            case AdmissionLockDescriptor.Unexpected:
+                throw new UnauthorizedAccessException("The native writer lock has an unexpected owner or DACL; it was preserved: " + path);
+        }
+        security.SetSecurityDescriptorBinaryForm(PrivateFileSecurity(owner).GetSecurityDescriptorBinaryForm(), AccessControlSections.Access);
+        security.WriteAccess(handle);
+        if (ClassifyAdmissionLock(new RawSecurityDescriptor(new HandleSecurity(handle, false).GetSecurityDescriptorBinaryForm(), 0), owner)
+            != AdmissionLockDescriptor.Private)
+        { throw new IOException("The native writer lock's private DACL could not be confirmed: " + path); }
     }
 
     // Runtime and v2 cleanup require this exact private promise. Authenticated v1
