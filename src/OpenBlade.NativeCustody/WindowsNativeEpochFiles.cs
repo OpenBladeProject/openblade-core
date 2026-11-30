@@ -23,6 +23,11 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private const int MaximumRecordBytes = 16384;
     // CreateFileW access rights, disposition and flags shared by every open.
     private const uint ReadControl = 0x00020000, ListDirectory = 0x00000001, GenericRead = 0x80000000, DeleteAccess = 0x00010000;
+    private const uint ReadAttributes = 0x00000080, Synchronize = 0x00100000;
+    // An open that requests none of read, write, append, execute or delete
+    // access neither checks nor records share access, so no other open, held
+    // with any share mode, can make it fail with a sharing violation.
+    private const uint AttributeAccess = ReadControl | ReadAttributes | Synchronize;
     private const uint OpenExisting = 3, OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
     private readonly SecurityIdentifier? owner;
     private readonly List<IDisposable> retained = [];
@@ -178,10 +183,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     {
         string parent = Path.GetDirectoryName(ProductRoot)!;
         // ProgramData is a shared creation ancestor, not a private product root.
-        using var ancestors = new DirectoryLease();
-        PinAncestors(parent, ancestors, null);
-        for (int i = 0; i < ancestors.Handles.Count; i++)
-        { VerifySharedAncestor(ancestors.Handles[i], i + 1 == ancestors.Handles.Count); }
+        using var ancestors = PinUnscoped(parent);
+        VerifySharedAncestors(ancestors, ancestors.Handles.Count);
         // Pin a present legacy private parent before deciding the old child is
         // absent. A redirected/unreadable old ancestor is not transition evidence.
         RequireLegacyStoreAbsent();
@@ -208,6 +211,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             {
                 var descriptor = new RawSecurityDescriptor(new HandleSecurity(rootLease.Handles[^1], true).GetSecurityDescriptorBinaryForm(), 0);
                 if (!AcceptsPublicRoot(descriptor)) { throw new UnauthorizedAccessException("Native public root DACL differs from its exact installer recipe."); }
+                // The unscoped lease above holds ProgramData attribute-only, so
+                // it does not stop a rename. Check the same ancestors again
+                // through this lease, whose root pin NTFS-protects them.
+                VerifySharedAncestors(rootLease, rootLease.Handles.Count - 1);
             }
             string transition = Path.Combine(files.Root, "root.bin");
             byte[] expected = NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent");
@@ -357,10 +364,15 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
         return true;
     }
-    private static void VerifySharedAncestor(SafeFileHandle handle, bool programData)
+    // Checks the lease's first count handles, C:\ through ProgramData, the
+    // last of them as the ProgramData creation ancestor.
+    private static void VerifySharedAncestors(DirectoryLease lease, int count)
     {
-        var descriptor = new RawSecurityDescriptor(new HandleSecurity(handle, true).GetSecurityDescriptorBinaryForm(), 0);
-        RequireSharedAncestor(descriptor, programData);
+        for (int i = 0; i < count; i++)
+        {
+            var descriptor = new RawSecurityDescriptor(new HandleSecurity(lease.Handles[i], true).GetSecurityDescriptorBinaryForm(), 0);
+            RequireSharedAncestor(descriptor, programData: i + 1 == count);
+        }
     }
     internal static void RequireSharedAncestor(RawSecurityDescriptor descriptor, bool programData)
     {
@@ -532,6 +544,30 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
+    // Install-time lease on a shared creation ancestor and its own ancestors,
+    // none of them in a custody scope, so every handle is attribute-only.
+    internal static DirectoryLease PinUnscoped(string path)
+    {
+        var lease = new DirectoryLease();
+        try { PinAncestors(path, lease, null); return lease; }
+        catch { lease.Dispose(); throw; }
+    }
+
+    // Only a lease's leaf inside its scope takes part in share accounting. Its
+    // ancestors, and an unscoped leaf, are held with AttributeAccess, so a
+    // standard user holding C:\, ProgramData or a Users-readable ancestor with
+    // FILE_SHARE_NONE cannot make the pin fail and so cannot delay admission.
+    // No ancestor loses rename or delete protection against any principal. NTFS
+    // refuses to rename a directory while any handle below it is open, whatever
+    // that handle's access, and a directory with an open entry below it is not
+    // empty, so it cannot be deleted; the leaf's handle protects every ancestor.
+    // The leaf keeps its pin, which denies delete sharing, so nobody with DELETE
+    // on it or DELETE_CHILD on its parent can rename it while it is held. The
+    // only unscoped leaf is install's ProgramData, whose rename needs DELETE
+    // or DELETE_CHILD that RequireSharedAncestor proves only trusted principals
+    // hold; install checks it again under the root pin. A Users-readable leaf,
+    // such as the public native root, can still be held: see
+    // docs/windows-native-origin-status.md.
     private static void PinAncestors(string path, DirectoryLease lease, WindowsNativeEpochFiles? scope)
     {
         var ancestors = new Stack<string>();
@@ -539,10 +575,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         {
             ancestors.Push(current);
         }
-        foreach (string current in ancestors)
+        while (ancestors.TryPop(out string? current))
         {
             bool inScope = scope is not null && scope.IsInRoot(current);
-            lease.Handles.Add(OpenChecked(current, directory: true, inScope ? scope : null));
+            bool sharedLeaf = inScope && ancestors.Count == 0;
+            lease.Handles.Add(OpenChecked(current, directory: true, inScope ? scope : null,
+                metadataAccess: sharedLeaf ? 0 : AttributeAccess));
         }
     }
 
@@ -687,12 +725,17 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
+    // metadataAccess, when set, replaces the data access with exactly those
+    // rights, which must not include data or delete access: the open then
+    // takes no part in share accounting, so it shares everything.
     private static SafeFileHandle OpenChecked(string path, bool directory, WindowsNativeEpochFiles? scope,
-        bool delete = false, bool mutable = false, bool exclusive = false, bool privateCustody = false, bool legacyCustody = false)
+        bool delete = false, bool mutable = false, bool exclusive = false, bool privateCustody = false, bool legacyCustody = false,
+        uint metadataAccess = 0)
     {
-        uint access = directory ? ListDirectory | ReadControl : GenericRead;
-        SafeFileHandle handle = CreateFileW(path, delete ? access | DeleteAccess : access,
-            exclusive ? FileShare.None : directory ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read, 0, OpenExisting,
+        uint access = metadataAccess != 0 ? metadataAccess : directory ? ListDirectory | ReadControl : GenericRead;
+        FileShare share = metadataAccess != 0 ? FileShare.ReadWrite | FileShare.Delete
+            : exclusive ? FileShare.None : directory ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read;
+        SafeFileHandle handle = CreateFileW(path, delete ? access | DeleteAccess : access, share, 0, OpenExisting,
             OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
         try
         {
