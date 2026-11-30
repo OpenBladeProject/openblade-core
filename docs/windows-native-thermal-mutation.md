@@ -3324,8 +3324,9 @@ the disposition is not Clear, as managed's `RequiresRecovery` and
   `MaintainDriverModeAsync` does;
 - the owned HyperBoost exit at Stop and at a low-power boundary is refused
   before it reads, as managed `SetHyperBoostCoreAsync` is Blocked: nothing is
-  sent and the journal keeps the ownership for the next start, and Stop
-  reports the exit as not made. The owned cleanup lane refuses every other
+  sent and the journal keeps the ownership for the next start. Once a
+  capture in this process has loaded that ownership, Stop reports the exit
+  as not made. The owned cleanup lane refuses every other
   cleanup but the fan handback as well (`ReadSource::mutate_cleanup_in`);
   managed's fan handback has no such check, and no fan is owned while fenced.
 
@@ -3344,6 +3345,11 @@ writer (`a_fenced_startup_*`).
   grant of GENERIC_ALL or GENERIC_WRITE counts as a mutation right, which
   managed's `FileSystemRights` mask does not name. A stricter refusal gives
   Unknown, which fences, so it can only fence more.
+- Native knows owned HyperBoost only from a capture of the owner's store in
+  this process. Until a request captures that store, a fenced Stop finds
+  nothing owned, exits nothing and succeeds, where managed reports its exit
+  Blocked. Nothing is sent either way and the journal keeps the ownership;
+  only the Stop's reported outcome differs.
 - At stop, managed refuses the mailbox handoff while the fence holds
   (`RequireMailboxGuardianQuiescent`); native's transport retirement is
   unchanged.

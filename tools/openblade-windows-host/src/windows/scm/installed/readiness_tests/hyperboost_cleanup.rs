@@ -223,14 +223,23 @@ async fn a_refused_stop_exit_writes_nothing_and_is_reported() {
 /// which returns Blocked while the guardian startup requires recovery
 /// (ServiceControlRuntime.cs 6909). Under the fence native exits nothing:
 /// no frame is sent, no row is written, HyperBoost stays on and the journal
-/// keeps it owned for the next start, and the Stop reports it.
+/// keeps it owned for the next start, and the Stop reports it. The exit
+/// refuses before it captures the Service's cleanup admission
+/// (`exit_owned_hyperboost_for`), so the cleanup lane's own fence
+/// (`mutate_cleanup_in`) is never what stops it.
 #[cfg(feature = "service-fan-stop-v1")]
 #[tokio::test]
 async fn a_fenced_startup_exits_nothing_at_stop() {
     use crate::installed::readiness::tests::mutation::fan_stop::fence;
     use openblade_domain::fan_stop::reservation::StartupDisposition;
     for disposition in [StartupDisposition::Unresolved, StartupDisposition::Unknown] {
-        let rig = owned_with_cleanup().await;
+        let rig = owned().await;
+        let (custody, captures) = (rig.custody.clone(), Arc::new(AtomicUsize::new(0)));
+        let counted = captures.clone();
+        rig.runtime.read_cleanup(move |passed, scope| {
+            counted.fetch_add(1, Ordering::AcqRel);
+            CleanupFresh::capture(custody.clone(), passed, scope)
+        });
         fence(&rig, disposition);
         let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
         let error = stop(&rig).await.unwrap_err().to_string();
@@ -238,6 +247,7 @@ async fn a_fenced_startup_exits_nothing_at_stop() {
         assert!(!error.contains("unresolved"), "{disposition:?}: {error}");
         assert_eq!(sent(&rig), from, "{disposition:?}");
         assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
+        assert_eq!(captures.load(Ordering::Acquire), 0, "{disposition:?}");
         assert_left_owned(&rig, before, rows);
     }
 }

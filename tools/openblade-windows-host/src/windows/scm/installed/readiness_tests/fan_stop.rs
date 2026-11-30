@@ -593,3 +593,69 @@ async fn every_writer_predicate_pauses_with_the_recovery_message() {
     assert_eq!(rig.reader.one_shot_control_pause(), None);
     rig.stop().await;
 }
+
+/// The owned cleanup lane's own fence (`ReadSource::mutate_cleanup_in`), on
+/// its own: while fenced it refuses a non-fan permit before reading its
+/// cleanup admission, as managed blocks the HyperBoost exit and the
+/// driver-mode release, and lets a fan permit through to that admission,
+/// as managed's owned fan handback has no recovery check. Neither sends.
+#[tokio::test]
+async fn a_fenced_startup_refuses_non_fan_cleanup_and_admits_the_fan_handback() {
+    use crate::discovery::performance::mutation::Permit;
+    use crate::installed::readiness::mailbox_read::CleanupScope;
+    /// A cleanup permit that counts how often the lane reads its cleanup
+    /// admission and authorizes nothing.
+    struct Probe {
+        fan: bool,
+        reached: AtomicUsize,
+    }
+    impl Permit for Probe {
+        fn authorize(&self) -> Option<ReadAdmission> {
+            None
+        }
+        fn is_fan(&self) -> bool {
+            self.fan
+        }
+        fn cleanup(&self) -> bool {
+            self.reached.fetch_add(1, Ordering::AcqRel);
+            true
+        }
+        fn resolve(
+            &self,
+            _: i32,
+            _: crate::discovery::performance::ObservedPerformance,
+            _: &AtomicBool,
+        ) -> io::Result<Option<openblade_domain::thermal_mutation::Destination>> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+        fn record(&self, _: openblade_domain::thermal_mutation::Progress) -> io::Result<()> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+    let rig = fan_rig_with(0, 0, 2);
+    // A write activates the lane, so the fan permit reaches its admission;
+    // an inactive lane would refuse it there too, and count nothing.
+    let fan = rig.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(fan["result"]["status"], 1, "{fan}");
+    fence(&rig, StartupDisposition::Unresolved);
+    let sent = rig.port.state.lock().unwrap().sent.len();
+    for fan in [false, true] {
+        let probe = Arc::new(Probe {
+            fan,
+            reached: AtomicUsize::new(0),
+        });
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        let result = rig
+            .reader
+            .mutate_cleanup_in(probe.clone(), CleanupScope::OwnedStop, deadline)
+            .await;
+        assert!(result.is_err(), "{fan}");
+        assert_eq!(
+            probe.reached.load(Ordering::Acquire),
+            usize::from(fan),
+            "{fan}"
+        );
+    }
+    assert_eq!(rig.port.state.lock().unwrap().sent.len(), sent);
+    rig.stop().await;
+}
