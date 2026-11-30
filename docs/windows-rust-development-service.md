@@ -1945,14 +1945,18 @@ Each pin protects something different (#1022):
 - The leaf is held for reading and denies delete sharing, so nobody can rename
   or delete it while it is held. A holder of the leaf that shares nothing makes
   the pin fail with a sharing violation, which stays contention.
-- The held leaf also protects every ancestor. NTFS refuses to rename a
+- The held leaf also protects its real ancestors. NTFS refuses to rename a
   directory while any handle below it is open, whatever that handle's access,
   and refuses to delete a directory that is not empty.
-- Until the leaf is open, the newest ancestor can still be renamed by anyone
-  with DELETE on it or DELETE_CHILD on its parent. The ancestor policies admit
-  only trusted principals with those rights. After the leaf opens, `pin_root`
-  requires its final path to equal the requested path, so an ancestor moved in
-  that window refuses the pin, as does a short-name spelling of the path.
+- Until the leaf is open, any held ancestor can still be moved by anyone with
+  DELETE on it or DELETE_CHILD on its parent. The chain can even be rebuilt so
+  that the leaf's path is right but a held ancestor handle is a directory that
+  was moved aside. The ancestor policies admit only trusted principals with
+  those rights. After the leaf opens, `pin_root` requires the leaf's final path
+  to equal the requested path and every held ancestor's final path to equal
+  its prefix, so either change refuses the pin, as does a short-name spelling.
+  Only ASCII letters compare without case, so a path whose other letters
+  differ in case from the disk is refused.
 
 The current-user battery report and Agent diagnostics pin their Local AppData
 and System32 paths the same way in `openblade-platform-windows`
