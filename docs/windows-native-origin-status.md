@@ -124,8 +124,8 @@ other exception fails startup without a fence, and SCM restarts the Service. A
 release build installed on a PC with retained LocalDev native or transfer
 history therefore stays stopped until a LocalDev build resolves that history.
 
-A sharing (Win32 error 32) or lock (33) violation is not a fence, at any depth
-of the failure, including inside a `NativeRecoveryException`. Startup retries
+A sharing (Win32 error 32) or lock (33) violation, or an oplock break the
+open did not wait for (742, below), is not a fence, at any depth of the failure, including inside a `NativeRecoveryException`. Startup retries
 it for about six seconds, logging each wait, then logs one critical entry with
 the held path and Win32 error and fails, so Setup's restart actions start the
 Service again. Every admission open, whether a directory, a lock or a record,
@@ -178,26 +178,97 @@ admission avoids depending on such an open (#1022):
   `FILE_COMPLETE_IF_OPLOCKED`, so it does not wait for a user's oplock break. A
   rerun leaves a private lock unchanged, and any other descriptor refuses and is
   preserved. A user's handle opened before the change keeps its access until it
-  is closed, and an oplock it holds still makes later opens of the lock wait
-  for it.
+  is closed; an oplock break it does not acknowledge makes a later
+  `AcquireWriter` report contention instead of waiting (see below).
   `owner\writer.lock` inherits the private owner directory's DACL, so existing
   ones are not changed.
 
-The public native root itself and the records the native Session Agent reads
-as the signed-in user, such as `root.bin`, `current.bin`, the selection
-frontier and each epoch's package and `app` files, stay Users-readable. A
-standard user who holds one of them sharing nothing, or takes a byte-range lock
-on a record, still makes admission retry and then fail until the hold ends. An
-oplock the user takes on the root or a record and never acknowledges makes
-admission's open wait instead, with no bound. The Service's `AcquireWriter`
-waits the same way on a `writer.lock` that Setup has not yet made private, or
-on one a user opened before the change. This needs a native store on the PC.
-The native Rust Service's directory pins still share-account every ancestor;
-that is tracked separately. Making the records private would stop the
-native Session Agent verifying its package, and reading past a blocked record
-would admit custody on evidence nobody checked, so both are refused here.
-Closing this needs a native Session Agent that does not read Users-readable
-store files. Legacy handoff storage keeps its original descriptors.
+No admission open waits for an oplock break (#1028). A standard user who can
+open an entry can take a batch oplock on a file, or a read and handle-caching
+oplock on a directory it holds sharing nothing, and never acknowledge the
+break; an open that waited for it would wait with no bound. Every custody open
+in C# (`WindowsNativeEpochFiles.OpenChecked` and its held-entry probe) and in
+Rust (`windows_protected_path::open_relative`, which every native package,
+owner and store open uses) passes `FILE_COMPLETE_IF_OPLOCKED`:
+
+- an open that conflicts with the holder's share mode fails at once as a
+  sharing violation (32);
+- an open that only starts a break succeeds with
+  `STATUS_OPLOCK_BREAK_IN_PROGRESS`. An attribute-only handle, such as an
+  ancestor pin, the held-entry probe or Setup's `writer.lock` migration, keeps
+  working. Any other handle would wait at its first read or delete, so the
+  open checks the entry's owner and DACL through it, closes it and reports
+  `ERROR_OPLOCK_BREAK_IN_PROGRESS` (742).
+
+Admission treats 742 like 32 and 33: trusted contention is retried within
+the six-second bound and then fails without a fence; an untrusted held entry
+fences on the first attempt, naming the path. The Rust native Service and
+Session Agent fail their admission at once on any of them; SCM restarts the
+Service. A byte-range lock fails the read with 33,
+never the open. Directory enumerations follow a successful share-accounted
+pin of the same directory, so no share-none holder can be present to make
+them wait. Each of these is covered on private fixtures with real,
+unacknowledged oplocks.
+
+### Admission opens and who can hold them
+
+R = read data (`GENERIC_READ` or `FILE_GENERIC_READ`), L = list and
+`READ_CONTROL`, A = attribute-only (`READ_CONTROL`, `READ_ATTRIBUTES`,
+`SYNCHRONIZE`). Share is the open's own share mode. "Users" says whether a
+standard user can open the entry with data access today, which is what any of
+the three holds needs.
+
+| Entry | Opened by | Access, share | Users |
+| --- | --- | --- | --- |
+| `C:\`, `%ProgramData%` (and fixture ancestors) | all | A, all | yes; no effect |
+| `OpenBlade.NativeEpochs` root | MS, SE, NS, NA | L, read+write (Rust R) | yes |
+| `root.bin`, the `selection-*` frontier | MS, SE, NS, NA | R, read | yes |
+| `current.bin` | MS, SE, NS, NA | R, read+delete | yes |
+| `<epoch>`, `<epoch>\app` | MS, SE, NS, NA | L, read+write (Rust R) | yes |
+| `<epoch>\{phase,origin,package,release,verification,roles}` records | MS, SE, NS, NA | R, read | yes |
+| `<epoch>.reserved` | MS, SE | R, read | yes |
+| `<epoch>\package.exe` | MS, SE, NS, NA | R, read | yes |
+| `<epoch>\app\OpenBlade.Service.exe` | MS, SE, NS, NA | R, read | yes |
+| `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
+| `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
+| `<epoch>\attempts` and its launch/drain records | MS, SE, NS | L / R, read | yes |
+| `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | no (private) |
+| `writer.lock` | MS, SE | R, none | no; yes while legacy, until Setup migrates it |
+| `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |
+| `%ProgramData%\OpenBlade\ManagedHandoff` records and locks | MS, SE | R | no (private) |
+| legacy `%ProgramData%\OpenBlade.ManagedHandoff` | MS, SE | R | its original descriptors |
+
+MS = managed Service (LocalSystem, startup admission, retried for about six
+seconds); SE = Setup (elevated; a held lock fails the operation); NS = native
+Rust Service (LocalSystem, `read_package` at origin acquisition and in each
+`require_current`); NA = native Session Agent (the signed-in user,
+`read_installed_package` at origin acquisition, per Service generation and in
+each `require_current`). The per-user battery report store under
+`%LOCALAPPDATA%` is outside custody; only its own user can hold it.
+
+### What a standard user can still delay
+
+Every "yes" row above is still Users-readable, because the native Session
+Agent verifies its package by reading them as the signed-in user. A standard
+user holding one of them, by any of the three holds, makes the managed Service
+retry and then fail within its bound, and makes the native Service or Agent
+fail its admission at once; SCM then restarts the Service. Nothing waits
+without a bound any more, and reading past a blocked record would admit
+custody on evidence nobody checked, so a blocked read stays fatal.
+
+Removing the delay needs the records and the public root to become
+unreadable by Users, which needs a native Session Agent that does not read
+them. That is not yet decided, because the Agent image itself cannot become
+private: the sign-in task, a Windows Error Reporting restart and a Restart
+Manager launch all run `<epoch>\app\OpenBlade.SessionAgent.exe` as the user,
+which needs read and execute access to it. Both Services and Setup hash that
+image during admission, so even with every other record private a user could
+still hold it. Closing this needs one of two layout decisions: the Services
+stop reading the Agent image at admission and the Agent's own verification
+moves elsewhere, or the Agent is launched from a separate copy outside the
+verified epoch. Either changes the epoch recipe, the sign-in task path and
+the Agent's trust bootstrap, and needs an ACL migration for existing stores.
+Legacy handoff storage keeps its original descriptors.
 
 Setup's native epoch admission and LocalDev enrollment changes take the same
 custody without this retry. A held lock fails the operation; after Setup has
