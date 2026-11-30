@@ -219,6 +219,29 @@ async fn a_refused_stop_exit_writes_nothing_and_is_reported() {
     }
 }
 
+/// Managed exits at Stop through `SetHyperBoostCoreAsync(enabled: false)`,
+/// which returns Blocked while the guardian startup requires recovery
+/// (ServiceControlRuntime.cs 6909). Under the fence native exits nothing:
+/// no frame is sent, no row is written, HyperBoost stays on and the journal
+/// keeps it owned for the next start, and the Stop reports it.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_exits_nothing_at_stop() {
+    use crate::installed::readiness::tests::mutation::fan_stop::fence;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    for disposition in [StartupDisposition::Unresolved, StartupDisposition::Unknown] {
+        let rig = owned_with_cleanup().await;
+        fence(&rig, disposition);
+        let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
+        let error = stop(&rig).await.unwrap_err().to_string();
+        assert!(error.contains(NOT_EXITED), "{disposition:?}: {error}");
+        assert!(!error.contains("unresolved"), "{disposition:?}: {error}");
+        assert_eq!(sent(&rig), from, "{disposition:?}");
+        assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
+        assert_left_owned(&rig, before, rows);
+    }
+}
+
 /// A competing controller that appears once the exit's job is running ends
 /// it at its next authorization: every row and exchange is admitted afresh
 /// under the cleanup admission, so nothing follows the lost admission. At
@@ -803,6 +826,30 @@ mod beside_the_keyboard {
             assert_eq!(writes(&rig) - before, 1, "{case}");
             assert_eq!(rows_after(&rig, rows), [(BALANCED, 0), (BALANCED, 1)]);
         }
+    }
+
+    /// A low-power boundary exits through the same managed setter, which is
+    /// Blocked while the guardian startup requires recovery
+    /// (ServiceControlRuntime.cs 6909), as the keyboard release is (13854):
+    /// the preparation refuses both, sends nothing and leaves HyperBoost on,
+    /// owned in the journal, and the keyboard in Driver mode.
+    #[cfg(feature = "service-fan-stop-v1")]
+    #[tokio::test]
+    async fn a_fenced_startup_exits_nothing_at_a_suspend() {
+        use crate::installed::readiness::tests::mutation::fan_stop::fence;
+        use openblade_domain::fan_stop::reservation::StartupDisposition;
+        let rig = owned_with_keyboard().await;
+        fence(&rig, StartupDisposition::Unresolved);
+        let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
+        suspend(&rig);
+        keyboard_tick(&rig).await;
+        assert_eq!(prepared(&rig).1, Some(Exit::Refused));
+        assert_eq!(sent(&rig), from);
+        assert_eq!(
+            (keyboard(&rig), selectors(&rig)),
+            (DRIVER, [SELECTOR_HYPERBOOST; 2])
+        );
+        assert_left_owned(&rig, before, rows);
     }
 
     /// A HyperBoost entered after a reading showed firmware out of the

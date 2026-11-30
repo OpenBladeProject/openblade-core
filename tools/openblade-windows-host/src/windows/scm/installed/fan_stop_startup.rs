@@ -12,9 +12,20 @@
 //!   `setFanStopSettings` with managed's recovery reply (`fan_stop_mutation`);
 //! - every native writer pauses with the status message, before the one-shot
 //!   pending record (`ReadSource::laptop_control_pause`; managed
-//!   `BlocksOrdinaryHardware`, checked first);
+//!   `BlocksOrdinaryHardware`, checked first). A one-shot request replies
+//!   as managed does, with the record's pending message or the unavailable
+//!   reply, before it reconciles anything (`one_shot_mutation`);
 //! - mailbox observation stops, as managed `ObserveAsync` returns while its
-//!   guardian blocks ordinary hardware (`ReadSource::observe_at`).
+//!   guardian blocks ordinary hardware (`ReadSource::observe_at`), and with
+//!   it the origin tick's one-shot reconciliation (`recovery_owed`);
+//! - the keyboard maintenance step returns before it neutralizes the
+//!   brightness usage or reads the keyboard (`maintain_driver_mode`);
+//! - the owned HyperBoost exit at Stop and at a low-power boundary is
+//!   refused before it reads, as managed's `SetHyperBoostCoreAsync` is, and
+//!   the journal keeps the ownership (`exit_owned_hyperboost_for`); every
+//!   other owned cleanup but the fan handback is refused as well
+//!   (`ReadSource::mutate_cleanup_in`). The fan handback has no fence in
+//!   managed, and no fan is owned while fenced.
 //!
 //! Nothing here reconciles the store: managed clears the fence only through
 //! the guardian, which this composition does not run, so it lasts for the
@@ -74,6 +85,63 @@ impl Startup {
     }
 }
 
+/// Managed `VerifyProtectedPath`'s rule check (FanStopGuardianTransport.cs
+/// 106-113): the rights no Allow rule of an untrusted principal may grant,
+/// `Write | Delete | DeleteSubdirectoriesAndFiles | ChangePermissions |
+/// TakeOwnership`, and the generic rights an inherit-only grant carries
+/// unmapped, which map to them on the child they apply to.
+const MUTATION: u32 = 0x0000_0116 // Write: WriteData, AppendData, WriteEA, WriteAttributes.
+    | 0x0000_0040 // DeleteSubdirectoriesAndFiles.
+    | 0x0001_0000 // Delete.
+    | 0x0004_0000 // ChangePermissions.
+    | 0x0008_0000 // TakeOwnership.
+    | 0x1000_0000 // GENERIC_ALL.
+    | 0x4000_0000; // GENERIC_WRITE.
+/// Managed's trusted principals: SYSTEM, Administrators, TrustedInstaller.
+const TRUSTED: [&[u8]; 3] = [
+    &[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0],
+    &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0],
+    &[
+        1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35,
+        109, 87, 0, 119, 110, 192, 2, 100, 135,
+    ],
+];
+
+/// Whether the self-relative `descriptor`'s DACL grants no untrusted
+/// principal a mutation right (`MUTATION`), as managed's
+/// `GetAccessRules(true, true)` reads it: explicit, inherited and
+/// inherit-only Allow rules alike. The directory policy leaves an
+/// inherit-only grant to the child that inherits it; this refuses it on the
+/// store itself. `None`, which refuses too, for a descriptor it cannot parse.
+pub(super) fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
+    fn word(bytes: &[u8], at: usize) -> Option<u16> {
+        Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+    }
+    fn dword(bytes: &[u8], at: usize) -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    }
+    // SE_SELF_RELATIVE and SE_DACL_PRESENT.
+    if word(descriptor, 2)? & 0x8004 != 0x8004 {
+        return None;
+    }
+    let acl = descriptor.get(usize::try_from(dword(descriptor, 16)?).ok()?..)?;
+    let acl = acl.get(..usize::from(word(acl, 2)?))?;
+    let mut aces = acl.get(8..)?;
+    for _ in 0..word(acl, 4)? {
+        let length = usize::from(word(aces, 2)?);
+        let ace = aces.get(..length)?;
+        let trustee = ace.get(8..)?;
+        let trustee = trustee.get(..8 + 4 * usize::from(*trustee.get(1)?))?;
+        // ACCESS_ALLOWED_ACE_TYPE; the directory policy refuses every other
+        // kind but a deny.
+        if *ace.first()? == 0 && dword(ace, 4)? & MUTATION != 0 && !TRUSTED.contains(&trustee) {
+            return Some(false);
+        }
+        aces = aces.get(length..)?;
+    }
+    Some(true)
+}
+
 /// `<ProgramData>\OpenBlade\FanStopGuardian` through the protected-path
 /// helpers. Managed `VerifyProtectedPath` refuses a reparse point on the
 /// path, an untrusted owner and an untrusted principal's mutation right; the
@@ -126,14 +194,16 @@ mod windows {
             };
             paths::directory_info(&directory)?;
             paths::verify_security(&directory, Policy::Directory { extra_rights: 0 })?;
+            paths::verify_descriptor(&directory, super::grants_no_untrusted_mutation)?;
             *self.directory.borrow_mut() = Some(directory);
             Ok(true)
         }
 
         /// Managed enumerates every entry and compares names ignoring case;
-        /// opening the name would follow the directory's own case rule. For an
-        /// ASCII name, `OrdinalIgnoreCase` is ASCII case folding: it maps no
-        /// character outside ASCII to an ASCII one (`text::same_ordinal_ignoring_case`).
+        /// opening the name would follow the directory's own case rule. The
+        /// name looked up is ASCII, and against an ASCII name
+        /// `OrdinalIgnoreCase` is ASCII case folding, since it maps no
+        /// character outside ASCII to an ASCII one: `eq_ignore_ascii_case`.
         fn contains(&self, name: &str) -> io::Result<bool> {
             let held = self.directory.borrow();
             let directory = held
@@ -218,6 +288,87 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const USERS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0, 0];
+    const INHERIT_ONLY: u8 = 0x0b; // Object, container and inherit-only.
+    /// One ACE: its kind, flags, mask and trustee.
+    type Ace = (u8, u8, u32, &'static [u8]);
+
+    /// A self-relative descriptor whose DACL holds `aces` of (kind, flags,
+    /// mask, trustee).
+    fn descriptor(aces: &[Ace]) -> Vec<u8> {
+        let mut acl = Vec::new();
+        for (kind, flags, mask, trustee) in aces {
+            acl.extend([*kind, *flags]);
+            acl.extend(u16::try_from(8 + trustee.len()).unwrap().to_le_bytes());
+            acl.extend(mask.to_le_bytes());
+            acl.extend(*trustee);
+        }
+        let mut bytes = vec![1, 0];
+        bytes.extend(0x8004u16.to_le_bytes());
+        bytes.extend([0u8; 12]);
+        bytes.extend(20u32.to_le_bytes());
+        bytes.extend([2, 0]);
+        bytes.extend(u16::try_from(8 + acl.len()).unwrap().to_le_bytes());
+        bytes.extend(u16::try_from(aces.len()).unwrap().to_le_bytes());
+        bytes.extend([0, 0]);
+        bytes.extend(acl);
+        bytes
+    }
+
+    /// Managed `GetAccessRules(true, true)` refuses an untrusted principal's
+    /// mutation right whatever its inheritance, inherit-only included, and
+    /// admits read rights, denies and the trusted principals' grants.
+    #[test]
+    fn the_store_refuses_every_untrusted_mutation_grant() {
+        let read = 0x0012_00a9;
+        let admitted: [&[Ace]; 4] = [
+            &[
+                (0, 0, 0x001f_01ff, TRUSTED[0]),
+                (0, 0, 0x001f_01ff, TRUSTED[1]),
+            ],
+            &[
+                (0, INHERIT_ONLY, 0x1000_0000, TRUSTED[2]),
+                (0, 0x10, read, USERS),
+            ],
+            &[
+                (1, INHERIT_ONLY, 0x001f_01ff, USERS),
+                (0, INHERIT_ONLY, read, USERS),
+            ],
+            &[(0, INHERIT_ONLY, 0x8000_0000 | 0x2000_0000, USERS)],
+        ];
+        for aces in admitted {
+            assert_eq!(
+                grants_no_untrusted_mutation(&descriptor(aces)),
+                Some(true),
+                "{aces:?}"
+            );
+        }
+        for (flags, mask) in [
+            (INHERIT_ONLY, 0x0000_0002),
+            (INHERIT_ONLY, 0x0000_0040),
+            (INHERIT_ONLY, 0x0001_0000),
+            (INHERIT_ONLY, 0x0004_0000),
+            (INHERIT_ONLY, 0x0008_0000),
+            (INHERIT_ONLY, 0x1000_0000),
+            (INHERIT_ONLY, 0x4000_0000),
+            (INHERIT_ONLY | 0x10, 0x0000_0004),
+            (0, 0x0000_0100),
+        ] {
+            let aces: &[Ace] = &[(0, 0, 0x001f_01ff, TRUSTED[0]), (0, flags, mask, USERS)];
+            assert_eq!(
+                grants_no_untrusted_mutation(&descriptor(aces)),
+                Some(false),
+                "{flags:#x} {mask:#x}"
+            );
+        }
+        // Without a present DACL, or truncated, nothing is admitted.
+        let mut absent = descriptor(&[]);
+        absent[2] = 0;
+        assert_eq!(grants_no_untrusted_mutation(&absent), None);
+        let full = descriptor(&[(0, 0, read, USERS)]);
+        assert_eq!(grants_no_untrusted_mutation(&full[..full.len() - 1]), None);
+    }
 
     #[test]
     fn only_a_clear_startup_leaves_commands_unfenced() {

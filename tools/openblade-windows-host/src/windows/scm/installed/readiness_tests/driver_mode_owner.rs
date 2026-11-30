@@ -3041,6 +3041,27 @@ mod display_brightness {
         rig.stop().await;
         assert_eq!(usages(&rig).len(), 2, "nothing held, nothing owed");
     }
+
+    /// The guardian fence returns the maintenance step before it
+    /// neutralizes the brightness usage (managed `MaintainDriverModeAsync`,
+    /// ServiceControlRuntime.cs 13020): no usage is released and no
+    /// keyboard frame is sent, however many steps fall due.
+    #[cfg(feature = "service-fan-stop-v1")]
+    #[tokio::test]
+    async fn a_fenced_startup_neutralizes_nothing() {
+        use openblade_domain::fan_stop::reservation::StartupDisposition;
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        let (rig, _) = wired(Rig::new(files), NORMAL).await;
+        super::super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+        let sent = keyboard(&rig).len();
+        tick(&rig).await;
+        step(&rig).await;
+        later(&rig).await;
+        assert!(usages(&rig).is_empty());
+        assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, NORMAL));
+        rig.stop().await;
+    }
 }
 
 /// A pending one-shot record holds the owner's acquire (managed

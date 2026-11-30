@@ -3293,7 +3293,10 @@ The native Service reads the store once, read-only, when it starts
 (`fan_stop_startup.rs`): it pins `<ProgramData>\OpenBlade` and verifies it
 and its ancestors as every installed record under it is verified, opens
 `FanStopGuardian` relative to that root without following a reparse point,
-verifies it with the plain directory policy, and enumerates its entries. While
+verifies it with the plain directory policy and managed's rights check (no
+Allow rule, inherited or inherit-only, grants a principal other than SYSTEM,
+Administrators or TrustedInstaller a mutation right), and enumerates its
+entries. While
 the disposition is not Clear, as managed's `RequiresRecovery` and
 `BlocksOrdinaryHardware`:
 
@@ -3307,10 +3310,24 @@ the disposition is not Clear, as managed's `RequiresRecovery` and
 - every native writer pauses with that message before the one-shot pending
   record: `ReadSource::laptop_control_pause` and `write_pause` over it cover
   the thermal, fan, battery, display-brightness, keyboard owner, lighting,
-  lighting stream, one-shot and profile-trigger writers. Display brightness
-  refuses a release too, as managed does;
+  lighting stream, one-shot, temporary-charge and profile-trigger writers,
+  the lifecycle triggers included. Display brightness refuses a release
+  too, as managed does;
+- a one-shot request replies before it reconciles anything, as managed does:
+  the record's pending message while it requires reconciliation, otherwise
+  "This laptop control is unavailable right now.";
 - mailbox observation reads nothing, as managed `ObserveAsync` returns while
-  its guardian blocks ordinary hardware.
+  its guardian blocks ordinary hardware, and the origin tick owes no one-shot
+  reconciliation, so the record's getters send nothing;
+- the keyboard maintenance step returns before it neutralizes the
+  display-brightness usage or reads the keyboard, as managed
+  `MaintainDriverModeAsync` does;
+- the owned HyperBoost exit at Stop and at a low-power boundary is refused
+  before it reads, as managed `SetHyperBoostCoreAsync` is Blocked: nothing is
+  sent and the journal keeps the ownership for the next start, and Stop
+  reports the exit as not made. The owned cleanup lane refuses every other
+  cleanup but the fan handback as well (`ReadSource::mutate_cleanup_in`);
+  managed's fan handback has no such check, and no fan is owned while fenced.
 
 A Clear startup changes nothing. The one-shot record's own reconciliation
 and status keep the one-shot pause alone. The readiness tests pin the replies
@@ -3323,8 +3340,10 @@ writer (`a_fenced_startup_*`).
   the process; managed clears it only through the guardian, which is not run
   here.
 - The store directory must pass the plain directory policy; managed accepts
-  any directory whose owner and mutation rights are trusted. A stricter
-  refusal gives Unknown, which fences, so it can only fence more.
+  any directory whose owner and mutation rights are trusted. An inherit-only
+  grant of GENERIC_ALL or GENERIC_WRITE counts as a mutation right, which
+  managed's `FileSystemRights` mask does not name. A stricter refusal gives
+  Unknown, which fences, so it can only fence more.
 - At stop, managed refuses the mailbox handoff while the fence holds
   (`RequireMailboxGuardianQuiescent`); native's transport retirement is
   unchanged.

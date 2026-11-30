@@ -1912,3 +1912,55 @@ async fn tfc_release_a_one_shot_pause_behind_the_gate_claims_nothing() {
     assert_canceled_once(&r, before).await;
     r.stop().await;
 }
+
+/// The guardian fence (`fan_stop_startup`) holds the Battery tick's source
+/// cancel as the pending record does: no tick needs it, so none observes
+/// Windows power or drains a worker for it, and nothing is claimed or
+/// written. The fence lasts for the process, so no later tick cancels.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn tfc_release_a_fenced_startup_defers_the_source_cancel() {
+    use crate::installed::readiness::tests::mutation::fan_stop::fence;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let r = Rig::new(MemoryFiles::default());
+    policy_and_enable(&r, 960).await;
+    fence(&r, StartupDisposition::Unresolved);
+    let mailbox = MailboxSource::Reader(r.reader.clone());
+    let before = writes(&r);
+    source_battery(&r);
+    let epoch = r.custody.lifecycle.active().unwrap();
+    for _ in 0..3 {
+        assert!(!r.runtime.temporary_event_needed(&mailbox, epoch).unwrap());
+        origin_tick(&r).await;
+    }
+    assert_eq!(writes(&r), before);
+    assert!(r.runtime.temporary_owned_for_tests());
+    r.stop().await;
+}
+/// A fence the cancel finds behind the operation gate, after the tick
+/// found it needed, claims and drains nothing either.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn tfc_release_a_fenced_startup_behind_the_gate_claims_nothing() {
+    use crate::installed::readiness::tests::mutation::fan_stop::fence;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let r = Rig::new(MemoryFiles::default());
+    policy_and_enable(&r, 960).await;
+    let mailbox = MailboxSource::Reader(r.reader.clone());
+    source_battery(&r);
+    let epoch = r.custody.lifecycle.active().unwrap();
+    assert!(r.runtime.temporary_event_needed(&mailbox, epoch).unwrap());
+    fence(&r, StartupDisposition::Unknown);
+    let before = writes(&r);
+    let current = || r.custody.lifecycle.active();
+    let event = r
+        .runtime
+        .battery_source_event(mailbox.clone(), epoch, &current)
+        .await
+        .unwrap();
+    assert!(event.is_none());
+    assert_eq!(writes(&r), before);
+    assert!(r.runtime.temporary_owned_for_tests());
+    assert!(!r.runtime.temporary_event_needed(&mailbox, epoch).unwrap());
+    r.stop().await;
+}

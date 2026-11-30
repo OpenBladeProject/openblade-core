@@ -1852,3 +1852,26 @@ async fn a_power_change_the_one_shot_record_paused_is_applied_after_the_origin_t
     );
     rig.stop().await;
 }
+
+/// The guardian fence (`fan_stop_startup`) refuses a lifecycle attempt as
+/// the pending record does, before any step (`record_paused` and the
+/// attempt's `laptop_control_pause`): nothing is read or sent, the debt
+/// stays owed, and since the fence lasts for the process no later tick or
+/// pace retries it.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_power_change_under_a_fenced_startup_sends_nothing() {
+    use crate::installed::readiness::tests::mutation::fan_stop::fence;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = applied_game().await;
+    fence(&rig, StartupDisposition::Unresolved);
+    let before = sent(&rig);
+    unplug(&rig);
+    for _ in 0..3 {
+        tick(&rig).await;
+        age(&rig, pace());
+    }
+    assert_eq!(sent(&rig), before);
+    assert_eq!(owed(&rig), Some(0));
+    rig.stop().await;
+}

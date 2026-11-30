@@ -616,6 +616,18 @@ impl Runtime {
         };
         let custody = reader.custody();
         custody.verify_integrity()?;
+        // While the guardian startup requires recovery, managed replies
+        // before it reads anything: the record's pending message while it
+        // requires reconciliation (ServiceControlRuntime.cs 5709-5712), else
+        // `WritesBlocked`'s unavailable reply (5713-5721), since `GetStatus`
+        // projects the fence into `WritesBlocked`. Nothing is reconciled, so
+        // no getter reaches the device. The record is a local file read.
+        if reader.fan_stop_fenced() {
+            let pause = reader.one_shot_control_pause();
+            return Ok(OneShotReply::refused(
+                pause.as_deref().unwrap_or(UNAVAILABLE),
+            ));
+        }
         self.settle_orphan(&reader).await?;
         let load = Load::from(custody.laptop_pending_read())?;
         if load.requires_reconciliation() || self.one_shot.known.borrow().is_some() {
@@ -658,8 +670,10 @@ impl Runtime {
         // included (`write_pause`, whose record pause is answered above), and
         // an unsettled fan write (managed
         // `FanStopController.BlocksOrdinaryHardware`, which `GetStatus`
-        // projects into `WritesBlocked`). Native enters no Fan Stop, so
-        // nothing else blocks.
+        // projects into `WritesBlocked`). The guardian startup fence, the
+        // other part of `BlocksOrdinaryHardware`, is answered before the
+        // reconciliation above; native enters no Fan Stop, so nothing else
+        // blocks.
         if super::write_pause(&reader, &storage)?.is_some() || self.fan_unsettled() {
             return Ok(OneShotReply::refused(UNAVAILABLE));
         }
@@ -979,8 +993,15 @@ impl Runtime {
     /// Whether a recovery is owed: the record pauses control writes, or a
     /// dropped request's job is still to be read (`State::orphan`). The
     /// pause is the cached record verdict, so this reads no file while that
-    /// verdict is known.
+    /// verdict is known. None is owed while the guardian startup requires
+    /// recovery: managed reconciles in `ObserveCoreAsync`
+    /// (ServiceControlRuntime.cs 17922), which `ObserveAsync` does not reach
+    /// while the guardian blocks ordinary hardware (11260-11264), so the
+    /// record's getters never reach the device under the fence.
     fn recovery_owed(&self, reader: &super::super::mailbox_read::ReadSource) -> bool {
+        if reader.fan_stop_fenced() {
+            return false;
+        }
         self.one_shot.orphan.borrow().is_some() || reader.one_shot_control_pause().is_some()
     }
 

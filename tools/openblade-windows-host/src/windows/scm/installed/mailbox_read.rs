@@ -2208,6 +2208,15 @@ impl ReadSource {
         }
         self.one_shot_control_pause()
     }
+    /// Managed `RequiresRecovery` from the guardian reservation read at
+    /// start; false in a composition without the guardian store.
+    pub(super) fn fan_stop_fenced(&self) -> bool {
+        #[cfg(feature = "service-fan-stop-v1")]
+        if self.fan_stop_startup.fenced() {
+            return true;
+        }
+        false
+    }
     /// The guardian reservation read at start.
     #[cfg(feature = "service-fan-stop-v1")]
     pub(super) fn fan_stop_startup(&self) -> &super::fan_stop_startup::Startup {
@@ -2444,6 +2453,17 @@ impl ReadSource {
         deadline: Instant,
     ) -> io::Result<Option<crate::discovery::performance::ObservedPerformance>> {
         let _serial = self.operation.lock().await;
+        // Managed blocks the HyperBoost exit (`SetHyperBoostCoreAsync`,
+        // ServiceControlRuntime.cs 6909) and the driver-mode release (13854)
+        // while the guardian startup requires recovery; their callers refuse
+        // first, and this refuses any other non-fan cleanup before it reads.
+        // The owned fan handback (`RestoreOwnedAutomaticFansCoreAsync`,
+        // 14002) has no such check, and it cannot arise while fenced: only a
+        // fan write in this process makes the fans owned, and the fence
+        // refuses that write.
+        if self.fan_stop_fenced() && !permit.is_fan() {
+            return Err(deny());
+        }
         // No retained fan pair outlives a write that may change the fans; a
         // 00/04 keyboard write cannot (`changes_fans`).
         #[cfg(feature = "service-live-readings-v1")]

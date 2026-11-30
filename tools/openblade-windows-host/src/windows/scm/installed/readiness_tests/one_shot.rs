@@ -1810,23 +1810,60 @@ async fn fatal_admission_evidence_while_retiring_a_job_fails_the_tick() {
     assert!(sent(&rig).is_empty());
 }
 
-/// The guardian fence (`fan_stop_startup`) refuses a one-shot write with
-/// the recovery message, before the pending record (managed checks
-/// `BlocksOrdinaryHardware` first, ServiceControlRuntime.cs 13854): nothing
-/// is claimed or sent.
+/// While the guardian startup requires recovery, managed answers a one-shot
+/// write before it reads anything: the record's pending message while it
+/// requires reconciliation (ServiceControlRuntime.cs 5709-5712), else the
+/// `WritesBlocked` reply (5713-5721), into which `GetStatus` projects the
+/// fence. Nothing is reconciled, claimed or sent.
 #[cfg(feature = "service-fan-stop-v1")]
 #[tokio::test]
 async fn a_fenced_startup_refuses_a_one_shot_write() {
-    use crate::service_status::fan_stop::RECOVERY;
     use openblade_domain::fan_stop::reservation::StartupDisposition;
+    // No record: the unavailable reply.
     let rig = admitted().await;
     super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
-    let before = sent(&rig);
     assert_eq!(
         apply(&rig, 1, 2, Some(true), None).await,
-        (2, RECOVERY.into())
+        (2, UNAVAILABLE.into())
+    );
+    assert!(sent(&rig).is_empty());
+    assert!(record(&rig).is_none());
+    rig.stop().await;
+    // A pending record: its pending message, without the reconciliation
+    // the request would otherwise run.
+    let rig = admitted().await;
+    pend(&rig).await;
+    super::fan_stop::fence(&rig, StartupDisposition::Unknown);
+    let (before, captures) = (sent(&rig), rig.factory_calls.load(Ordering::Acquire));
+    assert_eq!(
+        apply(&rig, 1, 2, Some(true), None).await,
+        (2, PENDING.into())
     );
     assert_eq!(sent(&rig), before);
-    assert!(record(&rig).is_none());
+    assert_eq!(rig.factory_calls.load(Ordering::Acquire), captures);
+    assert_eq!(entries(&rig), [(0, json!(false), Value::Null, true)]);
+    rig.stop().await;
+}
+
+/// The origin tick owes no reconciliation under the fence: managed
+/// reconciles in `ObserveCoreAsync` (ServiceControlRuntime.cs 17922), which
+/// `ObserveAsync` does not reach while the guardian blocks ordinary
+/// hardware (11260-11264). A paused record's getter sends no frame, at any
+/// tick, and the record stays pending.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_reconciles_nothing_at_the_origin_tick() {
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = observed_thermal().await;
+    consoled(&rig);
+    pend(&rig).await;
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let (before, captures) = (sent(&rig), rig.factory_calls.load(Ordering::Acquire));
+    for _ in 0..3 {
+        tick(&rig).await;
+    }
+    assert_eq!(sent(&rig), before);
+    assert_eq!(rig.factory_calls.load(Ordering::Acquire), captures);
+    assert_eq!(entries(&rig), [(0, json!(false), Value::Null, true)]);
     rig.stop().await;
 }
