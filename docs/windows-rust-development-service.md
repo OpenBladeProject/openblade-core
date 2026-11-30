@@ -1923,6 +1923,43 @@ the admitted PID. The candidate publishes `SERVICE_RUNNING` only after that
 evidence. Setup's external probe still runs afterward. The fixture endpoints
 and their scripted status have separate roles.
 
+### Protected path pins
+
+The Service opens its ProgramData custody, the native package store, the owner
+store, the mailbox and the configuration roots through
+`windows_protected_path::pin_root`. It retains a handle on the drive, every
+ancestor and the leaf directory, and the caller checks each one's owner and
+DACL against its policy. Every handle also refuses reparse points, a changed
+volume and, at the drive, a SUBST redirection. The caller then requires NTFS
+and checks the records it opens below the leaf.
+
+Each pin protects something different (#1022):
+
+- The drive and every ancestor, including `C:\` and `%ProgramData%`, are held
+  with only `READ_CONTROL`, `FILE_READ_ATTRIBUTES` and `SYNCHRONIZE`. NTFS
+  neither checks nor records sharing for that access, so a standard user who
+  holds one of these directories sharing nothing cannot fail or delay the pin.
+  The handle still reads the owner, DACL, attributes, volume and final path,
+  and it can be the parent of a relative open, as the mailbox anchor and the
+  candidate scratch ancestor are.
+- The leaf is held for reading and denies delete sharing, so nobody can rename
+  or delete it while it is held. A holder of the leaf that shares nothing makes
+  the pin fail with a sharing violation, which stays contention.
+- The held leaf also protects every ancestor. NTFS refuses to rename a
+  directory while any handle below it is open, whatever that handle's access,
+  and refuses to delete a directory that is not empty.
+- Until the leaf is open, the newest ancestor can still be renamed by anyone
+  with DELETE on it or DELETE_CHILD on its parent. The ancestor policies admit
+  only trusted principals with those rights. After the leaf opens, `pin_root`
+  requires its final path to equal the requested path, so an ancestor moved in
+  that window refuses the pin, as does a short-name spelling of the path.
+
+The current-user battery report and Agent diagnostics pin their Local AppData
+and System32 paths the same way in `openblade-platform-windows`
+(`custody::pin_directories`), without owner or DACL checks. A Users-readable
+leaf, such as the public native root, can still be held; see
+[native origin status](windows-native-origin-status.md).
+
 ### Rehearse startup before payload commit
 
 `SetupCommandRunner.RunAsync` activates the payload, starts the Service and
