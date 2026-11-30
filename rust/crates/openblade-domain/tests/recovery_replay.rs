@@ -78,7 +78,15 @@ fn laptop_recovery_matches_managed_executor() {
                     Some(batch) => settle(id, batch, requested),
                     None => Some(saved),
                 },
-                LaptopRecoveryPlan::Pause(_) | LaptopRecoveryPlan::NoPendingEntries => Some(saved),
+                LaptopRecoveryPlan::Pause(reason) => {
+                    assert!(!requested.is_write_only(), "{id}: {reason:?}");
+                    Some(saved)
+                }
+                // Only the write-only indicator has nothing to read.
+                LaptopRecoveryPlan::NoPendingEntries => {
+                    assert!(requested.is_write_only(), "{id}");
+                    Some(saved)
+                }
                 other => panic!("{id}: unexpected plan {other:?}"),
             },
             "Acknowledged" | "CanceledDuring" | "Indeterminate" => {
