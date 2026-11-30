@@ -31,7 +31,9 @@ public sealed class FanStopDomainNativeVectorsTests
         + "An eligibility row drives the runtime's private PauseAutomaticFanStop (pause), "
         + "PauseAutomaticFanStopIfArmed (ifArmed), DisableAutomaticFanStop (disable), "
         + "ArmAutomaticFanStop with the record the last capture step read (arm), "
-        + "PauseAutomaticFanStopForPowerIncrease's FanStopPowerStrength rule (power: from, to) and "
+        + "PauseAutomaticFanStopForPowerIncrease's FanStopPowerStrength rule (power: from, to), "
+        + "the PauseAutomaticFanStopIfArmed call of the session boundaries with SessionChanged (session) "
+        + "and of the desired-mode boundaries with ModeChanged (mode) and "
         + "ProjectAutomaticFanStop for AutomaticEnabled and a FanStopState (project). Each expect row "
         + "holds the eligibility generation, mode (Disabled 0, Paused 1, Armed 2) and pause reason "
         + "after the step, and the arm result or the projected automation state and pause reason.";
@@ -236,6 +238,17 @@ public sealed class FanStopDomainNativeVectorsTests
                     break;
                 case "arm":
                     result = (bool)Invoke("ArmAutomaticFanStop", captured)!;
+                    break;
+                case "session":
+                    // BeginSessionAdmission (ServiceControlRuntime.cs) and
+                    // ReleaseFanStopForLifecycleAsync (ServiceControlRuntime.FanStop.cs)
+                    // pause only an armed record.
+                    Invoke("PauseAutomaticFanStopIfArmed", FanStopAutomationPauseReason.SessionChanged);
+                    break;
+                case "mode":
+                    // Every ModeChanged site, the profile, application-context and
+                    // scoped-mutation boundaries, pauses only an armed record.
+                    Invoke("PauseAutomaticFanStopIfArmed", FanStopAutomationPauseReason.ModeChanged);
                     break;
                 case "power":
                     // PauseAutomaticFanStopForPowerIncrease reads the previous

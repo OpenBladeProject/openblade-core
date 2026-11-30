@@ -212,6 +212,8 @@ fn eligibility_replays_managed_transitions() {
                 "disable" => eligibility.disable(),
                 "capture" => captured = Some(eligibility),
                 "arm" => result = json!(eligibility.arm(captured.expect("capture"))),
+                "session" => eligibility.at(Boundary::Session),
+                "mode" => eligibility.at(Boundary::Mode),
                 "power" => eligibility.at(Boundary::Power {
                     from: int(&value[0]),
                     to: int(&value[1]),
