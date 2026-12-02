@@ -136,17 +136,24 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) { return Stopped; }
         lifetime.Cancel();
-        // Every step runs even after an earlier one fails, so a status observer that
-        // is slow to cancel, as during a display or power transition, cannot skip the
-        // pump's final native-brightness reset.
+        // Every step runs even after an earlier one fails. The pump goes first, so a
+        // status observer that is slow to cancel, as during a display or power
+        // transition, cannot delay or skip its final native-brightness reset. The
+        // observer only reads status; its source's reset edge is release-only and the
+        // stopped pump ignores it.
         var outcome = new FunctionRowDriverStopOutcome(StopStepBound);
-        outcome.Run("Observation", output: false, () => observation,
-            canceled: () => lifetime.IsCancellationRequested);
-        outcome.Run("Observer", output: false, () => observer.DisposeAsync().AsTask());
         // Dispose waits for the pump's final typed native-brightness reset.
         // Errors latch recovery instead of treating queue closure as restoration.
         outcome.Run("Pump", output: true, () => pump.DisposeAsync().AsTask());
-        outcome.Run("ActionClient", output: false, () => actionClient.DisposeAsync().AsTask());
+        bool pumpStopped = outcome.OutputCertain;
+        outcome.Run("Observation", output: false, () => observation,
+            canceled: () => lifetime.IsCancellationRequested);
+        outcome.Run("Observer", output: false, () => observer.DisposeAsync().AsTask());
+        if (pumpStopped)
+        {
+            // A pump still running may yet send its final Released request; keep its client.
+            outcome.Run("ActionClient", output: false, () => actionClient.DisposeAsync().AsTask());
+        }
         outcome.Run("StatusClient", output: false, () => statusClient.DisposeAsync().AsTask());
         if (outcome.Exception is { } exception) { Log(exception); }
         stopOutcome = outcome;

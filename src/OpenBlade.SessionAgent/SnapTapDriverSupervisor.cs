@@ -401,7 +401,8 @@ internal static class SnapTapDriverSupervisor
                             rearming = true;
                             continue;
                         }
-                        observedWorkerFailure = contextFailure;
+                        // Keep an observed stall as the cause; the worker's own reason stays in the context.
+                        observedWorkerFailure ??= contextFailure;
                     }
                     if (cleanPause)
                     {
