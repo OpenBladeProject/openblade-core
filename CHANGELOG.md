@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Remove the incorrect **Incompatible hardware** warning from Dashboard and About on source-reviewed Blade laptops such as the Blade 15 Advanced (Mid 2021, RZ09-0409). ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
+
 ## [0.78.1-nightly.119] - 2026-11-30
 
 ### Added
