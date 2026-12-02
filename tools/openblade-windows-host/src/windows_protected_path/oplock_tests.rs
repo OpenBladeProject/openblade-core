@@ -1,6 +1,7 @@
-//! Relative opens that meet another handle's oplock do not wait for its break
-//! (#1028). Real batch and directory handle-caching oplocks on NTFS fixtures
-//! in a private directory under the temporary directory, never acknowledged.
+//! Relative opens that meet another handle's oplock wait for its break at most
+//! a short bound (#1028). Real batch and directory handle-caching oplocks on
+//! NTFS fixtures in a private directory under the temporary directory, never
+//! acknowledged unless a test says so.
 //! The test token holds them; a standard user who can open an entry can do
 //! the same, and oplock and share rules do not depend on who holds the handle.
 use super::*;
@@ -22,7 +23,8 @@ use windows_sys::{
             ERROR_IO_PENDING, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, WAIT_OBJECT_0,
         },
         Storage::FileSystem::{
-            DELETE, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_READ_DATA, LockFile,
+            DELETE, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_READ_DATA,
+            FILE_WRITE_ATTRIBUTES, LockFile, WRITE_DAC, WRITE_OWNER,
         },
         System::{
             IO::{DeviceIoControl, OVERLAPPED},
@@ -92,6 +94,7 @@ struct Oplock {
     event: OwnedHandle,
     // The kernel writes these until the request completes.
     request: Box<(OVERLAPPED, [u8; 12], [u8; 32])>,
+    acknowledger: Option<thread::JoinHandle<()>>,
 }
 
 impl Oplock {
@@ -163,12 +166,31 @@ impl Oplock {
             file: Some(file),
             event,
             request,
+            acknowledger: None,
         };
         assert!(
             started == 0 && error == Some(ERROR_IO_PENDING as i32),
             "the oplock was not granted: {error:?}"
         );
         oplock
+    }
+
+    /// A holder that acknowledges as an indexer or backup holder does: it
+    /// closes its handle `delay` after the break starts.
+    fn acknowledging_after(mut self, delay: Duration) -> Self {
+        let file = self.file.take();
+        let event = self.event.as_raw_handle() as usize;
+        self.acknowledger = Some(thread::spawn(move || {
+            // SAFETY: The event outlives this thread, which Drop joins first.
+            let broken = unsafe {
+                WaitForSingleObject(event as _, BOUND.as_millis() as u32) == WAIT_OBJECT_0
+            };
+            if broken {
+                thread::sleep(delay);
+            }
+            drop(file);
+        }));
+        self
     }
 
     /// The request completes when its break starts.
@@ -181,6 +203,9 @@ impl Oplock {
 impl Drop for Oplock {
     fn drop(&mut self) {
         drop(self.file.take());
+        if let Some(acknowledger) = self.acknowledger.take() {
+            let _ = acknowledger.join();
+        }
         // SAFETY: The event handle is owned by self.
         let completed = unsafe {
             WaitForSingleObject(self.event.as_raw_handle(), BOUND.as_millis() as u32)
@@ -223,8 +248,11 @@ fn open_record(parent: File, name: &'static str, access: u32) -> io::Result<File
 #[test]
 fn only_attribute_only_access_is_usable_during_an_oplock_break() {
     assert!(usable_during_oplock_break(ANCESTOR_ACCESS));
-    assert!(usable_during_oplock_break(ANCESTOR_ACCESS | WRITE_DAC));
+    assert!(usable_during_oplock_break(READ_CONTROL));
     for access in [
+        WRITE_DAC,
+        WRITE_OWNER,
+        FILE_WRITE_ATTRIBUTES,
         FILE_GENERIC_READ,
         FILE_READ_DATA,
         FILE_LIST_DIRECTORY | READ_CONTROL,
@@ -265,6 +293,48 @@ fn a_record_open_reports_an_unacknowledged_batch_oplock_break_instead_of_waiting
         .read_to_end(&mut bytes)
         .unwrap();
     assert_eq!(bytes, b"record");
+}
+
+/// An indexer, backup or antivirus holder acknowledges the break within
+/// milliseconds: the open waits for that and keeps its handle, so the read
+/// succeeds on the first attempt instead of reporting contention.
+#[test]
+fn a_holder_that_acknowledges_the_break_promptly_is_read_on_the_first_open() {
+    let fixture = Fixture::new();
+    let path = fixture.file("record.bin");
+    let oplock =
+        Oplock::batch(&path, FILE_SHARE_READ).acknowledging_after(Duration::from_millis(20));
+    let parent = fixture.parent();
+    let bytes = bounded(move || {
+        let mut bytes = Vec::new();
+        open_record(parent, "record.bin", FILE_GENERIC_READ)?.read_to_end(&mut bytes)?;
+        io::Result::Ok(bytes)
+    })
+    .expect("the open did not wait for a prompt acknowledgement");
+    assert_eq!(bytes, b"record");
+    assert!(oplock.break_requested());
+}
+
+/// The wait for a holder that never acknowledges ends at its bound, far
+/// sooner than [`BOUND`].
+#[test]
+fn the_wait_for_a_holder_that_never_acknowledges_ends_at_its_bound() {
+    let fixture = Fixture::new();
+    let path = fixture.file("record.bin");
+    let _oplock = Oplock::batch(&path, FILE_SHARE_READ);
+    let parent = fixture.parent();
+    let started = std::time::Instant::now();
+    let error = bounded(move || open_record(parent, "record.bin", FILE_GENERIC_READ)).unwrap_err();
+    let elapsed = started.elapsed();
+    assert_eq!(
+        error.raw_os_error(),
+        Some(ERROR_OPLOCK_BREAK_IN_PROGRESS as i32)
+    );
+    assert!(
+        elapsed >= Duration::from_millis(u64::from(OPLOCK_BREAK_WAIT_MS))
+            && elapsed < Duration::from_secs(2),
+        "{elapsed:?}"
+    );
 }
 
 #[test]
