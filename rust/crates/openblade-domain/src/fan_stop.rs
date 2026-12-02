@@ -1,10 +1,18 @@
 //! The pure Fan Stop domain shared by the native Service and its future
 //! guardian: managed `FanStopSettings`, the automatic-Stop eligibility and,
-//! with the `fan-stop` feature, `FanStopThermalPolicy` and the guardian
-//! reservation store (`FanStopGuardianStore`). Nothing here
-//! performs I/O; the host injects every clock.
+//! with the `fan-stop` feature, `FanStopThermalPolicy`, the guardian
+//! reservation store (`FanStopGuardianStore`), the direct-duty journal
+//! (`So6120DirectDutyJournal`), and the direct-duty operation and its
+//! session rules (`So6120DirectDutyCoordinator`, `So6120DirectDutySession`).
+//! Nothing here performs I/O: storage sits behind traits, controller
+//! effects are typed `duty::Boundary` calls, and the host injects every
+//! clock.
 
+#[cfg(feature = "fan-stop")]
+pub mod duty;
 pub mod eligibility;
+#[cfg(feature = "fan-stop")]
+pub mod journal;
 #[cfg(feature = "fan-stop")]
 pub mod reservation;
 mod settings;
