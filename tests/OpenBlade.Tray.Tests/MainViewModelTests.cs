@@ -9208,6 +9208,31 @@ public sealed partial class MainViewModelTests
         Assert.Equal("Unavailable", viewModel.AboutBatteryHealthStatus);
     }
 
+    [Theory]
+    [InlineData("RZ09-0409")]
+    [InlineData("RZ09-0409CE53")]
+    [InlineData("RZ09-0370")]
+    public async Task TestedPlatformWarning_SkipsPhysicalBaselineForSourceReviewedModels(
+        string modelNumber)
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+
+        client.Publish(CreateStatus(verified: true, blocked: false) with
+        {
+            FirmwareCompatibility = FirmwareCompatibilityStatus.ModelScoped,
+            Firmware = new FirmwareVersions("2.02", "1.02", "Unavailable", "Unavailable", modelNumber),
+            IsExperimentalDevice = true,
+        });
+        await WaitUntilAsync(() => viewModel.IsConnected);
+
+        Assert.False(viewModel.HasUntestedPlatformVersion);
+        Assert.False(viewModel.HasIncompatibleFirmware);
+        Assert.Empty(viewModel.DashboardTestedPlatformWarningMessage);
+        Assert.Empty(viewModel.AboutTestedPlatformWarningMessage);
+    }
+
     [Fact]
     public async Task TestedPlatformWarning_TracksFirmwareAndHardwareMismatches()
     {
