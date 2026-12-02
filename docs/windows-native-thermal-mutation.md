@@ -3528,17 +3528,20 @@ domain, and hold nothing else. Nothing opens `\.\inpoutx64` yet.
   write. The first reason is kept and nothing is submitted afterwards.
   `read_duty` reads the board identifier first where the contract has one,
   then the thirteen fields in managed's order within the 30 s snapshot bound.
-- An unwind out of the transfer also fences the mailbox: `JournalUnresolved`
-  from the ledger's `begin` or `finish`, as their errors do, and
-  `CommandUnresolved` from the port. The transfer stays in flight from its
-  begin record until its result record and fences are applied.
+- An unwind out of the transfer also fences the mailbox. One out of the
+  ledger's `request_id`, `begin` or `finish` around the transaction leaves
+  `JournalUnresolved`, as their errors do. One inside the transaction, from
+  the port, the prerequisites or the pacing, leaves `CommandUnresolved`.
+  The transfer stays in flight from its begin record until its result
+  record and fences are applied.
 - The port is released exactly once, by `close`, which returns the close
   evidence, or by `Drop`, which discards it.
 - The Stop and Auto steps bound which bits change; the other bits of each
   whole byte are preserved only because `DutyOperation` computes the values
   from its confirmed checkpoint, the outer owner's obligation in managed.
-- `BytePort` is a raw mailbox channel by necessity. The InpOut adapter stays
-  private to its crate, and its callers can only build a `Mailbox` from it.
+- `BytePort` is a raw mailbox channel by necessity. The future InpOut
+  adapter must stay private to its crate, and its callers must be able only
+  to build a `Mailbox` from it.
 
 `FanStopMailboxNativeVectorsTests` (`OpenBlade.Capture.Tests`, regenerated
 with `OPENBLADE_REGENERATE_NATIVE_FAN_STOP_MAILBOX_VECTORS`) records the
@@ -3568,17 +3571,24 @@ Deviations from managed:
   `Prepare` and `AdmitPublication` return false. `Prepare` refuses before
   its record; `AdmitPublication`'s second session check refuses after
   `RecordPublication`.
-- `Interrupt::Cancelled` from `prepare` or `admit_publication` ends the
-  transfer as `Cancelled` and known unsubmitted, without a fence. Managed's
-  `FreshAdmission` fences `AdmissionRefused` on any exception, including
-  cancellation.
+- Before any publication, `Interrupt::Cancelled` from `prepare` or
+  `admit_publication` ends the transfer as `Cancelled` and known
+  unsubmitted, without a fence. Managed's `FreshAdmission` fences
+  `AdmissionRefused` on any exception, including cancellation. After a
+  write's command may have been published, a cancelled confirming read is
+  unresolved and fences `CommandUnresolved`; managed fences there too, with
+  its deferred `AdmissionRefused` as the first reason.
 - The mailbox fence holds only the mailbox's own reasons. Session reasons,
   such as that `AdmissionRefused` or managed's `Reassess` refusal, cannot
   be injected into it until the session is wired in (slice 5).
 - Writes are narrowed to the owned Stop and Auto bytes; the transaction
   keeps managed's own allowlist, including Manual, as a second gate.
-- Managed has no unwinding journal; an unwind out of `Ledger` is fenced as
-  managed fences a journal exception.
+- Managed has no unwind; a Rust panic fences the mailbox instead. Around
+  the transaction this matches managed's journal-exception fence. Inside it,
+  an unwind from a prerequisite's journal write is classified
+  `CommandUnresolved`, where managed's `Store` would record
+  `JournalUnresolved` first: the panic cannot say which callback write
+  failed, so the command reason is kept.
 
 Still to do: the InpOut `BytePort` and its handle (slice 3's later edge),
 driver, SMBIOS and host admission (slice 4), the guardian process and the
