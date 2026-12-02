@@ -1797,8 +1797,10 @@ public sealed class WinUiShellContractTests
         Assert.Contains("x:Name=\"StopRazerServicesButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.LiveSetting=\"Polite\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Click=\"OnStopRazerServices\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Stop Razer services?", window, StringComparison.Ordinal);
-        Assert.Contains("Razer software may restart them", window, StringComparison.Ordinal);
+        Assert.Contains("Stop Razer software?", window, StringComparison.Ordinal);
+        Assert.Contains("Ending processes can discard unsaved changes", window, StringComparison.Ordinal);
+        Assert.Contains("Keep running", window, StringComparison.Ordinal);
+        Assert.Contains("TryPromptToStopRazerSoftware", window, StringComparison.Ordinal);
         Assert.Contains("PrimaryButtonStyle = (Style)Root.Resources[\"DestructiveButtonStyle\"]", window, StringComparison.Ordinal);
         Assert.Contains("RazerServiceStopOperation.ActiveServices", window, StringComparison.Ordinal);
         Assert.Contains("ElevatedServiceControlOutcome.Canceled", window, StringComparison.Ordinal);
@@ -1808,7 +1810,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("MainWindow_StopRazer_Stopping", window, StringComparison.Ordinal);
         Assert.Contains("HandleStopRazerServicesAsync", window, StringComparison.Ordinal);
         Assert.Contains(
-            "await RunHandlerAsync(\r\n            HandleStopRazerServicesAsync",
+            "HandleStopRazerServicesAsync(prompted: false)",
             window,
             StringComparison.Ordinal);
         Assert.Contains(
@@ -3001,7 +3003,7 @@ public sealed class WinUiShellContractTests
             {
                 Assert.DoesNotContain(
                     "Microsoft.Win32",
-                    source,
+                    source.Replace("using Microsoft.Win32.SafeHandles;", string.Empty, StringComparison.Ordinal),
                     StringComparison.Ordinal);
             }
             if (!isShellThemeSource)

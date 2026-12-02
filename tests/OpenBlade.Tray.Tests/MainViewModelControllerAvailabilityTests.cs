@@ -37,6 +37,7 @@ public sealed partial class MainViewModelTests
         Assert.False(viewModel.IsReadinessReady);
         Assert.False(viewModel.CanControlHardware);
         Assert.False(viewModel.CanRequestHardwareControl);
+        Assert.True(viewModel.CanOfferRazerControllerStop);
         Assert.True(viewModel.CanCheckCurrentState);
         Assert.True(viewModel.HasAttention);
         Assert.Equal(attentionSummary, viewModel.AttentionSummary);
@@ -60,6 +61,7 @@ public sealed partial class MainViewModelTests
         Assert.True(viewModel.IsReadinessError);
         Assert.False(viewModel.CanControlHardware);
         Assert.False(viewModel.HasAttention);
+        Assert.False(viewModel.CanOfferRazerControllerStop);
         Assert.DoesNotContain("running Razer software", viewModel.HardwareControlUnavailableMessage);
 
         await PushAsync(client, dispatcher,
@@ -70,6 +72,7 @@ public sealed partial class MainViewModelTests
         Assert.False(viewModel.IsReadinessWarning);
         Assert.False(viewModel.IsReadinessError);
         Assert.True(viewModel.CanControlHardware);
+        Assert.False(viewModel.CanOfferRazerControllerStop);
         Assert.Empty(viewModel.HardwareControlUnavailableMessage);
     }
 
@@ -93,6 +96,7 @@ public sealed partial class MainViewModelTests
         Assert.False(viewModel.IsReadinessError);
         Assert.False(viewModel.CanControlHardware);
         Assert.Equal("Controller detection needs attention", viewModel.AttentionSummary);
+        Assert.False(viewModel.CanOfferRazerControllerStop);
         Assert.Contains("Check current state", viewModel.HardwareControlUnavailableMessage);
         Assert.Equal(viewModel.HardwareControlUnavailableMessage, viewModel.LightingControlUnavailableMessage);
 
@@ -140,6 +144,7 @@ public sealed partial class MainViewModelTests
         Assert.DoesNotContain("running Razer software", viewModel.HardwareControlUnavailableMessage);
         Assert.False(viewModel.CanRequestHardwareControl);
         Assert.False(viewModel.CanControlHardware);
+        Assert.False(viewModel.CanOfferRazerControllerStop);
     }
 
     [Theory]
@@ -172,6 +177,7 @@ public sealed partial class MainViewModelTests
         Assert.Equal(expected, viewModel.PerformanceSourceLabel);
         Assert.Equal(warning, viewModel.IsReadinessWarning);
         Assert.False(viewModel.CanControlHardware);
+        Assert.False(viewModel.CanOfferRazerControllerStop);
     }
 
     // An unconfirmed performance change on a laptop with GPU clock tuning may be

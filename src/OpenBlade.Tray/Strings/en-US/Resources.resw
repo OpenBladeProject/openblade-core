@@ -780,9 +780,6 @@ Reported failures:
   <data name="MainWindow_StartupAnimationToggleText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Startup animation</value>
   </data>
-  <data name="MainWindow_StopRazer_AutomationName" xml:space="preserve">
-    <value>Stop Razer services</value>
-  </data>
   <data name="MainWindow_StopRazer_CanceledBody" xml:space="preserve">
     <value>Windows did not grant administrator permission.</value>
   </data>
@@ -792,16 +789,6 @@ Reported failures:
   <data name="MainWindow_StopRazer_Checking" xml:space="preserve">
     <value>Checking…</value>
   </data>
-  <data name="MainWindow_StopRazer_ConfirmBody" xml:space="preserve">
-    <value>These Razer services are running:
-
-{0}
-
-OpenBlade will check this list again and stop services that are still running. Razer software may restart them. Features that use them may be unavailable until they restart.</value>
-  </data>
-  <data name="MainWindow_StopRazer_ConfirmTitle" xml:space="preserve">
-    <value>Stop Razer services?</value>
-  </data>
   <data name="MainWindow_StopRazer_FailedTitle" xml:space="preserve">
     <value>OpenBlade could not stop Razer services</value>
   </data>
@@ -809,12 +796,6 @@ OpenBlade will check this list again and stop services that are still running. R
     <value>
 
 The helper result was indeterminate, but fresh readback confirms the services are stopped or no longer installed.</value>
-  </data>
-  <data name="MainWindow_StopRazer_NoneBody" xml:space="preserve">
-    <value>OpenBlade found no active Synapse or Chroma controller services in its reviewed allowlist.</value>
-  </data>
-  <data name="MainWindow_StopRazer_NoneTitle" xml:space="preserve">
-    <value>No known Razer controller services are running</value>
   </data>
   <data name="MainWindow_StopRazer_NoRetryNote" xml:space="preserve">
     <value>
@@ -827,9 +808,6 @@ OpenBlade did not retry any stop request.</value>
   <data name="MainWindow_StopRazer_RemainingHeading" xml:space="preserve">
     <value>Still active or pending:
 </value>
-  </data>
-  <data name="MainWindow_StopRazer_StopButton" xml:space="preserve">
-    <value>Stop services</value>
   </data>
   <data name="MainWindow_StopRazer_StoppedHeading" xml:space="preserve">
     <value>Stopped or no longer installed:
@@ -850,11 +828,39 @@ OpenBlade did not retry any stop request.</value>
   <data name="MainWindow_StopRazer_WorkingAutomationName" xml:space="preserve">
     <value>Working with Razer services</value>
   </data>
+  <data name="MainWindow_StopRazer_NoTargetsTitle" xml:space="preserve">
+    <value>No Razer software found that OpenBlade can stop</value>
+  </data>
+  <data name="MainWindow_StopRazer_NoTargetsBody" xml:space="preserve">
+    <value>If Razer software is still running, close it and select Check current state.</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareConfirmTitle" xml:space="preserve">
+    <value>Stop Razer software?</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareConfirmBody" xml:space="preserve">
+    <value>Razer software may be blocking laptop controls. Detected software:
+
+{0}
+
+OpenBlade will recheck and stop running Razer controller services and end the listed processes. Windows may ask for administrator permission. Ending processes can discard unsaved changes. Some Razer features may be unavailable until the software restarts.</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareStopButton" xml:space="preserve">
+    <value>Stop Razer software</value>
+  </data>
+  <data name="MainWindow_StopRazer_KeepRunning" xml:space="preserve">
+    <value>Keep running</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareStoppedTitle" xml:space="preserve">
+    <value>Razer software stopped</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareRemainingTitle" xml:space="preserve">
+    <value>Razer software may still be running</value>
+  </data>
   <data name="MainWindow_StopRazerServicesButtonLabelText.Text" xml:space="preserve">
-    <value>Stop services</value>
+    <value>Stop Razer software</value>
   </data>
   <data name="MainWindow_StopRazerServicesButtonText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>Stop Razer services</value>
+    <value>Stop Razer software</value>
   </data>
   <data name="MainWindow_TaskbarHoverLabelExpanderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Taskbar hover label settings</value>
