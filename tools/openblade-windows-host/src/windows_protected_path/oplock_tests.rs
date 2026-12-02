@@ -315,8 +315,13 @@ fn a_holder_that_acknowledges_the_break_promptly_is_read_on_the_first_open() {
     assert!(oplock.break_requested());
 }
 
+/// How much earlier than its timeout a Windows wait may end: about one
+/// 15.6 ms timer tick, with margin. A wait that never ran still fails.
+const TIMER_SLACK_MS: u64 = 50;
+
 /// The wait for a holder that never acknowledges ends at its bound, far
-/// sooner than [`BOUND`].
+/// sooner than [`BOUND`]. A Windows wait can end up to one timer tick
+/// before its timeout, so the lower bound allows [`TIMER_SLACK_MS`].
 #[test]
 fn the_wait_for_a_holder_that_never_acknowledges_ends_at_its_bound() {
     let fixture = Fixture::new();
@@ -331,7 +336,7 @@ fn the_wait_for_a_holder_that_never_acknowledges_ends_at_its_bound() {
         Some(ERROR_OPLOCK_BREAK_IN_PROGRESS as i32)
     );
     assert!(
-        elapsed >= Duration::from_millis(u64::from(OPLOCK_BREAK_WAIT_MS))
+        elapsed >= Duration::from_millis(u64::from(OPLOCK_BREAK_WAIT_MS) - TIMER_SLACK_MS)
             && elapsed < Duration::from_secs(2),
         "{elapsed:?}"
     );

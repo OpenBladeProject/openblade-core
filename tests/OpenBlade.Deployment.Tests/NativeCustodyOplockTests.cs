@@ -197,7 +197,8 @@ public sealed partial class ManagedMailboxCorrectionTests
             using (new UnacknowledgedOplock(path)) { error = HeldOpen(() => ReadHeld(files, path)); }
             TimeSpan elapsed = clock.Elapsed;
             Assert.EndsWith("(Win32 error 742)", NativeCustodyAdmission.Detail(error!), StringComparison.Ordinal);
-            Assert.InRange(elapsed, WindowsNativeEpochFiles.OplockBreakWait, TimeSpan.FromSeconds(2));
+            // A Windows wait can end up to one timer tick before its timeout.
+            Assert.InRange(elapsed, WindowsNativeEpochFiles.OplockBreakWait - TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(2));
         }
         finally { RemoveFixture(files, root); }
     }
