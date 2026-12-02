@@ -137,12 +137,21 @@ impl DutyFailure {
 /// Managed `So6120MailboxFailure` wire values.
 pub mod mailbox_failure {
     pub const NONE: i32 = 0;
+    pub const ALREADY_USED: i32 = 1;
+    pub const INVALID_REQUEST: i32 = 2;
     pub const ADMISSION_REFUSED: i32 = 3;
+    pub const BOUNDARY_FAILURE: i32 = 4;
     pub const PORT_FAILURE: i32 = 5;
+    pub const BUSY: i32 = 6;
+    pub const DESCRIPTOR_CHANGED: i32 = 7;
+    pub const STATUS_REJECTED: i32 = 8;
+    pub const COMMAND_CHANGED: i32 = 9;
+    pub const POLL_LIMIT: i32 = 10;
     pub const DEADLINE: i32 = 11;
     pub const CANCELLED: i32 = 12;
-    /// The last defined value, `ConfirmationMismatch`.
-    pub const LAST: i32 = 13;
+    pub const CONFIRMATION_MISMATCH: i32 = 13;
+    /// The last defined value.
+    pub const LAST: i32 = CONFIRMATION_MISMATCH;
 }
 
 /// Managed `So6120PortOperation` wire values.
