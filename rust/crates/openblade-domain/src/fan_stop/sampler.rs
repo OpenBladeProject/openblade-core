@@ -461,8 +461,9 @@ pub fn continue_stop_admitted(
 }
 
 /// Managed `So6120ServiceOwnedPowerMonitor`: power refreshes between
-/// resolved native operations. A refusal is sticky. A read that raises
-/// ends the monitor too, and the error propagates.
+/// resolved native operations. A refusal is sticky. A power read or an
+/// ownership verification that raises ends the monitor too, and the error
+/// propagates; [`OwnedStopStep`] says what the caller does with it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OwnedPowerMonitor {
     current: i32,
@@ -475,7 +476,32 @@ pub trait PowerHooks {
     type Error;
     fn continuation(&mut self) -> bool;
     fn read_power(&mut self) -> Result<i32, Self::Error>;
-    fn verify_owned_stopped(&mut self) -> bool;
+    /// Reads the owned Stop back. `Ok(false)` is a confirmed read that no
+    /// longer shows it; `Err` is a read that did not confirm anything.
+    fn verify_owned_stopped(&mut self) -> Result<bool, Self::Error>;
+}
+
+/// What the guardian does with one monitor refresh while it owns Stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnedStopStep<E> {
+    /// Keep holding Stop.
+    Hold,
+    /// A confirmed refusal: hand the fans back to Auto.
+    ReturnToAutomatic,
+    /// The refresh raised. An owned Stop has already mutated, so managed
+    /// `Program` reaches its catch and publishes `RecoveryRequired`
+    /// without Auto: the state needs read-only reconciliation first.
+    RecoveryRequired(E),
+}
+
+impl<E> From<Result<bool, E>> for OwnedStopStep<E> {
+    fn from(refresh: Result<bool, E>) -> Self {
+        match refresh {
+            Ok(true) => Self::Hold,
+            Ok(false) => Self::ReturnToAutomatic,
+            Err(error) => Self::RecoveryRequired(error),
+        }
+    }
 }
 
 impl OwnedPowerMonitor {
@@ -548,7 +574,7 @@ impl OwnedPowerMonitor {
         }
         self.current = next;
         if step == PowerTransition::VerifyOwnedStop && !verification_follows {
-            if !hooks.verify_owned_stopped() || !hooks.continuation() {
+            if !hooks.verify_owned_stopped()? || !hooks.continuation() {
                 return Ok(false);
             }
             // The verification can take seconds: recheck before holding

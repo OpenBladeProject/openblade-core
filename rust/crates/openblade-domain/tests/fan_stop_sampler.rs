@@ -10,9 +10,9 @@
 
 use openblade_domain::fan_stop::eligibility::power;
 use openblade_domain::fan_stop::sampler::{
-    self, Cycle, CycleObservation, MAXIMUM_SAMPLE_AGE, OwnedPowerMonitor, POLL_INTERVAL,
-    PowerHooks, PowerTransition, Reading, SafetySampler, SessionMetadata, VolatileAdmission,
-    VolatileMetadata, detail,
+    self, Cycle, CycleObservation, MAXIMUM_SAMPLE_AGE, OwnedPowerMonitor, OwnedStopStep,
+    POLL_INTERVAL, PowerHooks, PowerTransition, Reading, SafetySampler, SessionMetadata,
+    VolatileAdmission, VolatileMetadata, detail,
 };
 use openblade_domain::fan_stop::thermal::Rule;
 use openblade_domain::fan_stop::{EndReason, FanStopSettings, TICKS_PER_SECOND, end_mode};
@@ -720,14 +720,14 @@ fn continuation_needs_an_owned_proof_and_ends_on_power_loss() {
 
 // ------------------------------------------------------- power monitor
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct ReadFailed;
 
 struct Hooks<R: FnMut(usize) -> Result<i32, ReadFailed>> {
     read: R,
     reads: usize,
     verifications: usize,
-    verified: bool,
+    verified: Result<bool, ReadFailed>,
     safe_after_reads: Option<usize>,
 }
 
@@ -736,7 +736,7 @@ fn hooks<R: FnMut(usize) -> Result<i32, ReadFailed>>(read: R) -> Hooks<R> {
         read,
         reads: 0,
         verifications: 0,
-        verified: true,
+        verified: Ok(true),
         safe_after_reads: None,
     }
 }
@@ -750,7 +750,7 @@ impl<R: FnMut(usize) -> Result<i32, ReadFailed>> PowerHooks for Hooks<R> {
         self.reads += 1;
         (self.read)(self.reads)
     }
-    fn verify_owned_stopped(&mut self) -> bool {
+    fn verify_owned_stopped(&mut self) -> Result<bool, ReadFailed> {
         self.verifications += 1;
         self.verified
     }
@@ -805,12 +805,47 @@ fn a_lower_source_before_a_held_stop_needs_readback_then_a_stable_read() {
     }
     let mut monitor = OwnedPowerMonitor::new(power::USB_C);
     let mut unverified = hooks(|_| Ok(power::BATTERY));
-    unverified.verified = false;
+    unverified.verified = Ok(false);
     assert_eq!(monitor.before_held_stop(&mut unverified), Ok(false));
     assert_eq!((unverified.reads, unverified.verifications), (1, 1));
     assert_eq!(monitor.end_reason(), EndReason::None);
     assert_eq!(monitor.before_held_stop(&mut unverified), Ok(false));
     assert_eq!(unverified.reads, 1);
+}
+
+/// Managed `Program`: a verification read that is not `Confirmed` throws
+/// into the catch, which needs read-only reconciliation, never Auto. Only a
+/// confirmed read that no longer shows Stop returns the fans to Auto.
+#[test]
+fn a_failed_ownership_verification_requires_recovery_without_auto() {
+    let mut monitor = OwnedPowerMonitor::new(power::USB_C);
+    let mut failed = hooks(|_| Ok(power::BATTERY));
+    failed.verified = Err(ReadFailed);
+    let refreshed = monitor.before_held_stop(&mut failed);
+    assert_eq!(refreshed, Err(ReadFailed));
+    assert_eq!(
+        OwnedStopStep::from(refreshed),
+        OwnedStopStep::RecoveryRequired(ReadFailed)
+    );
+    assert_eq!((failed.reads, failed.verifications), (1, 1));
+    assert_eq!(monitor.end_reason(), EndReason::None);
+    // The monitor has ended: nothing is read or verified again.
+    assert_eq!(monitor.before_held_stop(&mut failed), Ok(false));
+    assert_eq!((failed.reads, failed.verifications), (1, 1));
+
+    let mut monitor = OwnedPowerMonitor::new(power::USB_C);
+    let mut moved = hooks(|_| Ok(power::BATTERY));
+    moved.verified = Ok(false);
+    assert_eq!(
+        OwnedStopStep::from(monitor.before_held_stop(&mut moved)),
+        OwnedStopStep::ReturnToAutomatic
+    );
+    let mut monitor = OwnedPowerMonitor::new(power::USB_C);
+    let mut held = hooks(|_| Ok(power::BATTERY));
+    assert_eq!(
+        OwnedStopStep::<ReadFailed>::from(monitor.before_held_stop(&mut held)),
+        OwnedStopStep::Hold
+    );
 }
 
 /// `PowerQueryFailureIsNotRetriedOrConvertedIntoCleanupAuthority`.
