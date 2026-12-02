@@ -3393,7 +3393,9 @@ mailbox transport and byte port are planned separately.
   three-fan), the exact frame bytes (little-endian length, body, SHA-256 of
   the previous hash and the body), the 8 MiB, 256 KiB and 4096-record
   bounds, the record bodies byte for byte as managed's `JsonSerializer`
-  writes them, and the strict decode. Every append is checked against
+  writes them, and the strict decode. The decode refuses what STJ refuses even
+  inside a member it skips: a repeated name after unescaping, an undecodable
+  name and nesting deeper than `MaxDepth` 32. Every append is checked against
   managed's transitions before its bytes are written, and a failed append
   faults the journal for good, whatever reached the file. The host supplies
   the file through `Files`.
@@ -3410,6 +3412,8 @@ mailbox transport and byte port are planned separately.
   transaction and a full snapshot; a write known not to have been submitted
   is recorded and stops without a fence; anything unresolved fences, after
   which nothing is submitted; entry and exit are each attempted once.
+  `enter_prepared` takes a planned trial's duties and its two PWM looks
+  from the plan, as managed's `EnterPrepared` does; `enter` takes no plan.
 - The session's pure rules are ported beside it: `known_unsubmitted`,
   `transfer_outcome`, `CommandEvidence`, the owned Stop's 45 s entry and
   60 s Auto budgets, coast observation and owned-Stop verification.
@@ -3463,7 +3467,10 @@ readings, and the sampler decides:
   upgrade or an unknown source requires Auto, a lower source keeps Stop
   only after readback), the two-second reuse of a typed power read, the
   cached entry check, the continuation rule (USB-C or battery) and the owned
-  power monitor between native operations.
+  power monitor between native operations. An ownership verification that
+  does not confirm a read is an error, as managed's throw is:
+  `OwnedStopStep` maps it to `RecoveryRequired` without Auto, and only a
+  confirmed refusal to `ReturnToAutomatic`.
 - The entry power gate admits only a resolved USB-C source, as managed's
   does. That is evidence scope, not a firmware contract: the attended trials
   and the caller-loss validation cover exact RZ09-0581 at USB-C Balanced
