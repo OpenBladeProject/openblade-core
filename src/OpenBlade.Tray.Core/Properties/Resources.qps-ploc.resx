@@ -1539,8 +1539,8 @@
   <data name="OpenBlade could not verify this laptop. Open Troubleshooting in About to check the detected model and connection." xml:space="preserve">
     <value>[!! OpenBlade cóúld nót vérífý thís láptóp. Ópén Tróúbléshóótíng ín Ábóút tó chéck thé détéctéd módél ánd cónnéctíón. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="OpenBlade couldn’t read the laptop’s current settings. Close Synapse if it is running, then select Check current state. If controls stay unavailable, export diagnostics." xml:space="preserve">
-    <value>[!! OpenBlade cóúldn’t réád thé láptóp’s cúrrént séttíngs. Clósé Sýnápsé íf ít ís rúnníng, thén séléct Chéck cúrrént státé. Íf cóntróls stáý únáváíláblé, éxpórt díágnóstícs. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="OpenBlade couldn’t read the laptop’s current settings. In About, open Troubleshooting to check for running Razer software. Close it if possible, then select Check current state. If controls stay unavailable, export diagnostics." xml:space="preserve">
+    <value>[!! OpenBlade cóúldn’t réád thé láptóp’s cúrrént séttíngs. Ín Ábóút, ópén Tróúbléshóótíng tó chéck fór rúnníng Razer sóftwáré. Clósé ít íf póssíblé, thén séléct Chéck cúrrént státé. Íf cóntróls stáý únáváíláblé, éxpórt díágnóstícs. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="OpenBlade is checking the laptop’s current settings. Controls are unavailable while this check runs." xml:space="preserve">
     <value>[!! OpenBlade ís chéckíng thé láptóp’s cúrrént séttíngs. Cóntróls áré únáváíláblé whílé thís chéck rúns. ~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>

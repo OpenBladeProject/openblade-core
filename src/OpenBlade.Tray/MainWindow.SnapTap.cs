@@ -45,11 +45,15 @@ public sealed partial class MainWindow
 #endif
             SnapTapToggle.IsOn = snapTapEnabled;
             RefreshSnapTapStatus();
+#if OPENBLADE_DEVELOPER_HARNESS
+            BringLocalizationSnapshotSectionIntoView(KeyboardSection);
+#else
             KeyboardSection.StartBringIntoView(new BringIntoViewOptions
             {
                 AnimationDesired = false,
                 VerticalAlignmentRatio = 0,
             });
+#endif
         }
     }
 

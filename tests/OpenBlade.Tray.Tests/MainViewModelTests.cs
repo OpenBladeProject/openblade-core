@@ -11924,7 +11924,7 @@ public sealed partial class MainViewModelTests
         };
         await PublishStatusAndWaitAsync(client, dispatcher, viewModel, failed);
         Assert.True(viewModel.HasHardwareControlUnavailableMessage);
-        Assert.Contains("Close Synapse if it is running", viewModel.HardwareControlUnavailableMessage);
+        Assert.Contains("Troubleshooting to check for running Razer software", viewModel.HardwareControlUnavailableMessage);
         Assert.Contains("Check current state", viewModel.HardwareControlUnavailableMessage);
         Assert.Contains("export diagnostics", viewModel.HardwareControlUnavailableMessage);
         Assert.DoesNotContain("PayloadValidator", viewModel.HardwareControlUnavailableMessage);
@@ -11941,7 +11941,7 @@ public sealed partial class MainViewModelTests
             ObservationReason = DeviceObservationReason.RefreshingControls,
         });
         Assert.Contains("checking", viewModel.HardwareControlUnavailableMessage);
-        Assert.DoesNotContain("Synapse", viewModel.HardwareControlUnavailableMessage);
+        Assert.DoesNotContain("Troubleshooting", viewModel.HardwareControlUnavailableMessage);
 
         await PublishStatusAndWaitAsync(client, dispatcher, viewModel, failed with
         {

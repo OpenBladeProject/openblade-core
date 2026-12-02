@@ -108,6 +108,35 @@ public sealed class WinUiShellContractTests
     }
 
     [Fact]
+    public void CaptureSectionScrollsAreReappliedAfterLayoutAndVerified()
+    {
+        // Nightly run 46324155631 captured the battery report details unscrolled in a
+        // fresh process: the scroll was requested before the expanded sections had layout.
+        string app = ReadRepositoryFile("src", "OpenBlade.Tray", "App.DeveloperHarness.cs");
+        string features = ReadRepositoryFile("src", "OpenBlade.Tray", "MainWindow.FeatureSnapshots.cs");
+        string coolingPad = ReadRepositoryFile("src", "OpenBlade.Tray", "MainWindow.CoolingPadSnapshots.cs");
+        string snapTap = ReadRepositoryFile("src", "OpenBlade.Tray", "MainWindow.SnapTap.cs");
+        string shell = ReadRepositoryFile("src", "OpenBlade.Tray", "MainWindow.xaml.cs");
+
+        foreach (string section in new[] { "ApplicationProfilesSection", "BatteryHistorySection" })
+        {
+            Assert.Contains($"BringLocalizationSnapshotSectionIntoView({section});", features, StringComparison.Ordinal);
+            Assert.DoesNotContain($"{section}.StartBringIntoView(", features, StringComparison.Ordinal);
+        }
+        Assert.Contains("BringLocalizationSnapshotSectionIntoView(CoolingPadSection);", coolingPad, StringComparison.Ordinal);
+        Assert.DoesNotContain("StartBringIntoView(", coolingPad, StringComparison.Ordinal);
+        Assert.Contains("BringLocalizationSnapshotSectionIntoView(KeyboardSection);", snapTap, StringComparison.Ordinal);
+        Assert.Contains("BringLocalizationSnapshotSectionIntoView(KeyboardSection);", shell, StringComparison.Ordinal);
+
+        int reapply = app.IndexOf("snapshotMainWindow.ReapplyLocalizationSnapshotScroll()", StringComparison.Ordinal);
+        int verify = app.IndexOf("MainWindow.VerifyLocalizationSnapshotScroll(scrollTarget);", StringComparison.Ordinal);
+        int save = app.IndexOf("$\"main-{destination}.png\"", StringComparison.Ordinal);
+        Assert.True(reapply >= 0 && verify > reapply && save > verify,
+            "The main capture must re-request the section scroll after layout and verify it before saving.");
+        Assert.Contains("localizationSnapshotScrollTarget = null;", features, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TelemetrySourceHeaderUsesContextualStateAndLocalizedIconCommands()
     {
         XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
@@ -1768,8 +1797,15 @@ public sealed class WinUiShellContractTests
         Assert.Contains("x:Name=\"StopRazerServicesButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.LiveSetting=\"Polite\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Click=\"OnStopRazerServices\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Stop Razer services?", window, StringComparison.Ordinal);
-        Assert.Contains("Razer software may restart them", window, StringComparison.Ordinal);
+        Assert.Contains("Stop Razer software?", window, StringComparison.Ordinal);
+        Assert.Contains("Ending processes can discard unsaved changes", window, StringComparison.Ordinal);
+        Assert.Contains("Keep running", window, StringComparison.Ordinal);
+        string stopConfirmation = SliceMethod(
+            window,
+            "internal ContentDialog CreateRazerSoftwareStopConfirmation",
+            "private async Task ShowRazerServiceStopResultAsync");
+        Assert.Contains("DefaultButton = ContentDialogButton.Primary", stopConfirmation, StringComparison.Ordinal);
+        Assert.Contains("TryPromptToStopRazerSoftware", window, StringComparison.Ordinal);
         Assert.Contains("PrimaryButtonStyle = (Style)Root.Resources[\"DestructiveButtonStyle\"]", window, StringComparison.Ordinal);
         Assert.Contains("RazerServiceStopOperation.ActiveServices", window, StringComparison.Ordinal);
         Assert.Contains("ElevatedServiceControlOutcome.Canceled", window, StringComparison.Ordinal);
@@ -1779,7 +1815,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("MainWindow_StopRazer_Stopping", window, StringComparison.Ordinal);
         Assert.Contains("HandleStopRazerServicesAsync", window, StringComparison.Ordinal);
         Assert.Contains(
-            "await RunHandlerAsync(\r\n            HandleStopRazerServicesAsync",
+            "HandleStopRazerServicesAsync(prompted: false)",
             window,
             StringComparison.Ordinal);
         Assert.Contains(
@@ -2972,7 +3008,7 @@ public sealed class WinUiShellContractTests
             {
                 Assert.DoesNotContain(
                     "Microsoft.Win32",
-                    source,
+                    source.Replace("using Microsoft.Win32.SafeHandles;", string.Empty, StringComparison.Ordinal),
                     StringComparison.Ordinal);
             }
             if (!isShellThemeSource)

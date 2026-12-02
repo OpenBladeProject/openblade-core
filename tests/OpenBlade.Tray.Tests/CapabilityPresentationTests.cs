@@ -1971,7 +1971,7 @@ public sealed class CapabilityPresentationTests
             "{StaticResource DestructiveButtonStyle}",
             Attribute(stopRazerServices, "Style"));
         Assert.Equal(
-            "Stop Razer services",
+            "Stop Razer software",
             Attribute(stopRazerServices, "AutomationProperties.Name"));
         XElement razerServicesRow = stopRazerServices.Ancestors().First(element =>
             element.Name.LocalName == "Border"
