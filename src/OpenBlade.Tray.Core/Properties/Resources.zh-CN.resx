@@ -1456,8 +1456,8 @@
   <data name="OpenBlade could not verify this laptop. Open Troubleshooting in About to check the detected model and connection." xml:space="preserve">
     <value>OpenBlade 无法验证此笔记本。打开“关于”中的“故障排除”，查看检测到的型号和连接状态。</value>
   </data>
-  <data name="OpenBlade couldn’t read the laptop’s current settings. Close Synapse if it is running, then select Check current state. If controls stay unavailable, export diagnostics." xml:space="preserve">
-    <value>OpenBlade 无法读取笔记本的当前设置。如果 Synapse 正在运行，请将其关闭，然后选择“检查当前状态”。如果控制仍不可用，请导出诊断信息。</value>
+  <data name="OpenBlade couldn’t read the laptop’s current settings. In About, open Troubleshooting to check for running Razer software. Close it if possible, then select Check current state. If controls stay unavailable, export diagnostics." xml:space="preserve">
+    <value>OpenBlade 无法读取笔记本电脑的当前设置。请在“关于”中打开“故障排除”，查看是否有正在运行的 Razer 软件。如有可能，请关闭这些软件，然后选择“检查当前状态”。如果仍无法使用控制功能，请导出诊断信息。</value>
   </data>
   <data name="OpenBlade is checking the laptop’s current settings. Controls are unavailable while this check runs." xml:space="preserve">
     <value>OpenBlade 正在检查笔记本的当前设置。检查期间控制不可用。</value>

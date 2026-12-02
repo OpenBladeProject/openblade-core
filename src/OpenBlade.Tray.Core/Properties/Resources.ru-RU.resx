@@ -1456,8 +1456,8 @@
   <data name="OpenBlade could not verify this laptop. Open Troubleshooting in About to check the detected model and connection." xml:space="preserve">
     <value>OpenBlade не удалось проверить этот ноутбук. Откройте «Устранение неполадок» в разделе «О программе», чтобы проверить обнаруженную модель и подключение.</value>
   </data>
-  <data name="OpenBlade couldn’t read the laptop’s current settings. Close Synapse if it is running, then select Check current state. If controls stay unavailable, export diagnostics." xml:space="preserve">
-    <value>OpenBlade не удалось прочитать текущие настройки ноутбука. Закройте Synapse, если он запущен, затем выберите «Проверить текущее состояние». Если управление остаётся недоступным, экспортируйте диагностику.</value>
+  <data name="OpenBlade couldn’t read the laptop’s current settings. In About, open Troubleshooting to check for running Razer software. Close it if possible, then select Check current state. If controls stay unavailable, export diagnostics." xml:space="preserve">
+    <value>OpenBlade не удалось прочитать текущие настройки ноутбука. Откройте раздел «Устранение неполадок» на странице «О программе» и проверьте, запущено ли другое ПО Razer. По возможности закройте его и выберите «Проверить текущее состояние». Если управление по-прежнему недоступно, экспортируйте диагностику.</value>
   </data>
   <data name="OpenBlade is checking the laptop’s current settings. Controls are unavailable while this check runs." xml:space="preserve">
     <value>OpenBlade проверяет текущие настройки ноутбука. Во время проверки управление недоступно.</value>

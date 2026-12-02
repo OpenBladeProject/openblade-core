@@ -1456,8 +1456,8 @@
   <data name="OpenBlade could not verify this laptop. Open Troubleshooting in About to check the detected model and connection." xml:space="preserve">
     <value>OpenBlade could not verify this laptop. Open Troubleshooting in About to check the detected model and connection.</value>
   </data>
-  <data name="OpenBlade couldn’t read the laptop’s current settings. Close Synapse if it is running, then select Check current state. If controls stay unavailable, export diagnostics." xml:space="preserve">
-    <value>OpenBlade couldn’t read the laptop’s current settings. Close Synapse if it is running, then select Check current state. If controls stay unavailable, export diagnostics.</value>
+  <data name="OpenBlade couldn’t read the laptop’s current settings. In About, open Troubleshooting to check for running Razer software. Close it if possible, then select Check current state. If controls stay unavailable, export diagnostics." xml:space="preserve">
+    <value>OpenBlade couldn’t read the laptop’s current settings. In About, open Troubleshooting to check for running Razer software. Close it if possible, then select Check current state. If controls stay unavailable, export diagnostics.</value>
   </data>
   <data name="OpenBlade is checking the laptop’s current settings. Controls are unavailable while this check runs." xml:space="preserve">
     <value>OpenBlade is checking the laptop’s current settings. Controls are unavailable while this check runs.</value>

@@ -780,9 +780,6 @@
   <data name="MainWindow_StartupAnimationToggleText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Анимация запуска</value>
   </data>
-  <data name="MainWindow_StopRazer_AutomationName" xml:space="preserve">
-    <value>Остановить службы Razer</value>
-  </data>
   <data name="MainWindow_StopRazer_CanceledBody" xml:space="preserve">
     <value>Windows не предоставила права администратора.</value>
   </data>
@@ -792,16 +789,6 @@
   <data name="MainWindow_StopRazer_Checking" xml:space="preserve">
     <value>Проверка…</value>
   </data>
-  <data name="MainWindow_StopRazer_ConfirmBody" xml:space="preserve">
-    <value>Работают следующие службы Razer:
-
-{0}
-
-OpenBlade повторно проверит этот список и остановит работающие службы. ПО Razer может запустить их снова. До перезапуска служб зависящие от них функции могут быть недоступны.</value>
-  </data>
-  <data name="MainWindow_StopRazer_ConfirmTitle" xml:space="preserve">
-    <value>Остановить службы Razer?</value>
-  </data>
   <data name="MainWindow_StopRazer_FailedTitle" xml:space="preserve">
     <value>Не удалось остановить службы Razer</value>
   </data>
@@ -809,12 +796,6 @@ OpenBlade повторно проверит этот список и остан�
     <value>
 
 Не удалось однозначно определить результат работы вспомогательного процесса, но повторная проверка подтверждает, что службы остановлены или больше не установлены.</value>
-  </data>
-  <data name="MainWindow_StopRazer_NoneBody" xml:space="preserve">
-    <value>Активные службы управления Synapse или Chroma из проверенного списка не обнаружены.</value>
-  </data>
-  <data name="MainWindow_StopRazer_NoneTitle" xml:space="preserve">
-    <value>Известные службы контроллеров Razer не запущены</value>
   </data>
   <data name="MainWindow_StopRazer_NoRetryNote" xml:space="preserve">
     <value>
@@ -828,9 +809,6 @@ OpenBlade повторно проверит этот список и остан�
     <value>Всё ещё активны или ожидают завершения:
 </value>
   </data>
-  <data name="MainWindow_StopRazer_StopButton" xml:space="preserve">
-    <value>Остановить службы</value>
-  </data>
   <data name="MainWindow_StopRazer_StoppedHeading" xml:space="preserve">
     <value>Остановлены или больше не установлены:
 </value>
@@ -842,7 +820,10 @@ OpenBlade повторно проверит этот список и остан�
     <value>Службы Razer остановлены</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedBody" xml:space="preserve">
-    <value>Запрос с повышенными правами завершён, но итоговое состояние служб определить не удалось. {0}</value>
+    <value>OpenBlade не удалось проверить, какие службы Razer ещё работают. {0}</value>
+  </data>
+  <data name="MainWindow_StopRazer_RecheckUnavailable" xml:space="preserve">
+    <value>OpenBlade не удалось проверить доступ к ноутбуку. Выберите «Проверить текущее состояние», чтобы повторить проверку.</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedTitle" xml:space="preserve">
     <value>Состояние служб Razer не подтверждено</value>
@@ -850,11 +831,39 @@ OpenBlade повторно проверит этот список и остан�
   <data name="MainWindow_StopRazer_WorkingAutomationName" xml:space="preserve">
     <value>Работа со службами Razer</value>
   </data>
+  <data name="MainWindow_StopRazer_NoTargetsTitle" xml:space="preserve">
+    <value>OpenBlade не нашёл ПО Razer, которое может остановить</value>
+  </data>
+  <data name="MainWindow_StopRazer_NoTargetsBody" xml:space="preserve">
+    <value>Если ПО Razer ещё работает, закройте его и выберите «Проверить текущее состояние».</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareConfirmTitle" xml:space="preserve">
+    <value>Остановить ПО Razer?</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareConfirmBody" xml:space="preserve">
+    <value>ПО Razer может блокировать управление ноутбуком. Обнаруженное ПО:
+
+{0}
+
+OpenBlade повторно проверит и остановит работающие службы управления Razer и завершит перечисленные процессы. Windows может запросить разрешение администратора. При завершении процессов несохранённые изменения могут быть потеряны. Некоторые функции Razer могут быть недоступны до перезапуска ПО.</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareStopButton" xml:space="preserve">
+    <value>Остановить ПО Razer</value>
+  </data>
+  <data name="MainWindow_StopRazer_KeepRunning" xml:space="preserve">
+    <value>Оставить запущенным</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareStoppedTitle" xml:space="preserve">
+    <value>ПО Razer остановлено</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareRemainingTitle" xml:space="preserve">
+    <value>ПО Razer может всё ещё работать</value>
+  </data>
   <data name="MainWindow_StopRazerServicesButtonLabelText.Text" xml:space="preserve">
-    <value>Остановить службы</value>
+    <value>Остановить ПО Razer</value>
   </data>
   <data name="MainWindow_StopRazerServicesButtonText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>Остановить службы Razer</value>
+    <value>Остановить ПО Razer</value>
   </data>
   <data name="MainWindow_TaskbarHoverLabelExpanderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Параметры подсказки при наведении на панель задач</value>

@@ -713,6 +713,7 @@ public partial class App
                 "labs",
                 "about",
                 "whats-new",
+                "stop-razer-software",
             };
             bool captureNarrowProfiles = string.Equals(
                 requestedPage,
@@ -893,6 +894,7 @@ public partial class App
                             or "profiles-application-discovery-empty" => "profiles",
                         _ when destination.StartsWith("telemetry-", StringComparison.Ordinal) => "telemetry",
                         "whats-new" => "about",
+                        "stop-razer-software" => "home",
                         "fan-stop" => "home",
 
                         "display-brightness-known" or "display-brightness-unavailable" => "display",
@@ -1033,20 +1035,33 @@ public partial class App
                     {
                         snapshotMainWindow.VerifyLocalizationSnapshotBatteryHistory(destination);
                     }
-                    if (destination == "whats-new")
+                    if (destination is "whats-new" or "stop-razer-software")
                     {
-                        XamlContentDialog dialog = snapshotMainWindow.CreateWhatsNewDialog();
+                        var xamlRoot = ((FrameworkElement)snapshotMainWindow.Content).XamlRoot;
+                        XamlContentDialog dialog = destination == "whats-new"
+                            ? snapshotMainWindow.CreateWhatsNewDialog()
+                            : snapshotMainWindow.CreateRazerSoftwareStopConfirmation(
+                                xamlRoot,
+                                "• Razer Chroma SDK Service\n• Razer Gaming Services Updater\n• RazerAppEngine.exe\n• razerwdl.exe");
                         var opened = new TaskCompletionSource(
                             TaskCreationOptions.RunContinuationsAsynchronously);
-                        dialog.XamlRoot = ((FrameworkElement)snapshotMainWindow.Content).XamlRoot;
+                        dialog.XamlRoot = xamlRoot;
                         dialog.Opened += (_, _) => opened.TrySetResult();
                         Task shown = dialog.ShowAsync().AsTask();
                         try
                         {
                             await opened.Task.WaitAsync(TimeSpan.FromSeconds(10));
                             await WaitForSnapshotLayoutAsync();
-                            await SaveSnapshotAsync(
-                                dialog, Path.Combine(resolvedDirectory, "main-whats-new.png"));
+                            if (destination == "whats-new")
+                            {
+                                await SaveSnapshotAsync(
+                                    dialog, Path.Combine(resolvedDirectory, "main-whats-new.png"));
+                            }
+                            else
+                            {
+                                await SaveSnapshotAsync(
+                                    dialog, Path.Combine(resolvedDirectory, "main-stop-razer-software.png"));
+                            }
                         }
                         finally
                         {

@@ -14426,7 +14426,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             || EffectiveControlPowerSource(current) == PowerSource.ExternalUnknown
                 && !FreshUnclassifiedExternalControlIsAdmitted(DeviceSubsystem.Lighting))
         {
-            DeferLightingRestoreUntilDeviceArrival(requested, current);
+            DeferLightingRestore(requested, current);
             return false;
         }
 
@@ -14435,7 +14435,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             if (!deviceProvider.TryGetVerifiedDevice(out device))
             {
-                DeferLightingRestoreUntilDeviceArrival(requested, current);
+                DeferLightingRestore(requested, current);
                 return false;
             }
         }
@@ -14578,13 +14578,13 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         return true;
     }
 
-    private void DeferLightingRestoreUntilDeviceArrival(
+    private void DeferLightingRestore(
         LightingSettings requested,
         ServiceStatusSnapshot current)
     {
         pendingLightingRestore = requested;
         const string message =
-            "OpenBlade is waiting for the laptop to reconnect before restoring lighting.";
+            "OpenBlade is waiting for access to the laptop before restoring lighting.";
         history.RecordSummary(ControlOperationStatus.Stored, message);
         PublishIfChanged(current with { Message = message });
     }

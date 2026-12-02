@@ -7,6 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
+- When Razer software may be blocking laptop controls, OpenBlade lists what it found and asks whether to stop it. After you confirm, OpenBlade checks laptop access again. ([#1034](https://github.com/OpenBladeProject/openblade-core/pull/1034))
 - Choose Off, Static, Breathing, Spectrum, and Wave on the Blade 15 Advanced (Mid 2021, RZ09-0409). OpenBlade sends the chosen effect when you request it. The active effect stays unknown, and profiles leave the effect alone. ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
 
 ### Fixed

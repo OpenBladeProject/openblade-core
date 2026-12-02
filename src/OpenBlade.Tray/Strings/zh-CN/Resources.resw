@@ -769,9 +769,6 @@
   <data name="MainWindow_StartupAnimationToggleText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>启动动画</value>
   </data>
-  <data name="MainWindow_StopRazer_AutomationName" xml:space="preserve">
-    <value>停止 Razer 服务</value>
-  </data>
   <data name="MainWindow_StopRazer_CanceledBody" xml:space="preserve">
     <value>Windows 未授予管理员权限。</value>
   </data>
@@ -781,27 +778,11 @@
   <data name="MainWindow_StopRazer_Checking" xml:space="preserve">
     <value>正在检查…</value>
   </data>
-  <data name="MainWindow_StopRazer_ConfirmBody" xml:space="preserve">
-    <value>以下 Razer 服务正在运行：
-
-{0}
-
-OpenBlade 会再次检查此列表，并停止仍在运行的服务。Razer 软件可能会重新启动这些服务。依赖它们的功能可能在服务重启前无法使用。</value>
-  </data>
-  <data name="MainWindow_StopRazer_ConfirmTitle" xml:space="preserve">
-    <value>停止 Razer 服务？</value>
-  </data>
   <data name="MainWindow_StopRazer_FailedTitle" xml:space="preserve">
     <value>OpenBlade 无法停止 Razer 服务</value>
   </data>
   <data name="MainWindow_StopRazer_IndeterminateNote" xml:space="preserve">
     <value>&#xA;&#xA;辅助程序未返回明确结果，但重新检查后已确认这些服务已停止或已卸载。</value>
-  </data>
-  <data name="MainWindow_StopRazer_NoneBody" xml:space="preserve">
-    <value>OpenBlade 在经审核的允许列表中未发现正在运行的 Synapse 或 Chroma 控制器服务。</value>
-  </data>
-  <data name="MainWindow_StopRazer_NoneTitle" xml:space="preserve">
-    <value>没有正在运行的已知 Razer 控制器服务</value>
   </data>
   <data name="MainWindow_StopRazer_NoRetryNote" xml:space="preserve">
     <value>&#xA;&#xA;OpenBlade 未重试任何停止请求。</value>
@@ -811,9 +792,6 @@ OpenBlade 会再次检查此列表，并停止仍在运行的服务。Razer 软�
   </data>
   <data name="MainWindow_StopRazer_RemainingHeading" xml:space="preserve">
     <value>仍在运行或等待停止：&#xA;</value>
-  </data>
-  <data name="MainWindow_StopRazer_StopButton" xml:space="preserve">
-    <value>停止服务</value>
   </data>
   <data name="MainWindow_StopRazer_StoppedHeading" xml:space="preserve">
     <value>已停止或已卸载：&#xA;</value>
@@ -825,7 +803,10 @@ OpenBlade 会再次检查此列表，并停止仍在运行的服务。Razer 软�
     <value>Razer 服务已停止</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedBody" xml:space="preserve">
-    <value>管理员权限请求已完成，但 OpenBlade 无法读取服务的最终状态。{0}</value>
+    <value>OpenBlade 无法确认哪些 Razer 服务仍在运行。{0}</value>
+  </data>
+  <data name="MainWindow_StopRazer_RecheckUnavailable" xml:space="preserve">
+    <value>OpenBlade 无法检查笔记本电脑的访问状态。请选择“检查当前状态”重试。</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedTitle" xml:space="preserve">
     <value>Razer 服务状态未确认</value>
@@ -833,11 +814,39 @@ OpenBlade 会再次检查此列表，并停止仍在运行的服务。Razer 软�
   <data name="MainWindow_StopRazer_WorkingAutomationName" xml:space="preserve">
     <value>正在处理 Razer 服务</value>
   </data>
+  <data name="MainWindow_StopRazer_NoTargetsTitle" xml:space="preserve">
+    <value>未找到 OpenBlade 可以停止的 Razer 软件</value>
+  </data>
+  <data name="MainWindow_StopRazer_NoTargetsBody" xml:space="preserve">
+    <value>如果 Razer 软件仍在运行，请将其关闭，然后选择“检查当前状态”。</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareConfirmTitle" xml:space="preserve">
+    <value>要停止 Razer 软件吗？</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareConfirmBody" xml:space="preserve">
+    <value>Razer 软件可能会导致笔记本电脑控制功能不可用。检测到的软件：
+
+{0}
+
+OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束上面列出的进程。Windows 可能会请求管理员权限。结束进程可能导致未保存的更改丢失。重新启动软件前，部分 Razer 功能可能无法使用。</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareStopButton" xml:space="preserve">
+    <value>停止 Razer 软件</value>
+  </data>
+  <data name="MainWindow_StopRazer_KeepRunning" xml:space="preserve">
+    <value>继续运行</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareStoppedTitle" xml:space="preserve">
+    <value>Razer 软件已停止</value>
+  </data>
+  <data name="MainWindow_StopRazer_SoftwareRemainingTitle" xml:space="preserve">
+    <value>Razer 软件可能仍在运行</value>
+  </data>
   <data name="MainWindow_StopRazerServicesButtonLabelText.Text" xml:space="preserve">
-    <value>停止服务</value>
+    <value>停止 Razer 软件</value>
   </data>
   <data name="MainWindow_StopRazerServicesButtonText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>停止 Razer 服务</value>
+    <value>停止 Razer 软件</value>
   </data>
   <data name="MainWindow_TaskbarHoverLabelExpanderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>托盘图标悬停信息设置</value>

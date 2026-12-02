@@ -747,6 +747,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         UpdateGpuAppObservationState();
         UpdateDisplayRefreshState();
         AppWindow.Show(true);
+        TryPromptToStopRazerSoftware();
     }
 
     public void StartHiddenObservation()
@@ -1309,6 +1310,11 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         if (Volatile.Read(ref disposed) != 0)
         {
             return;
+        }
+
+        if (args.PropertyName == nameof(MainViewModel.CanOfferRazerControllerStop))
+        {
+            TryPromptToStopRazerSoftware();
         }
 
         if (args.PropertyName == nameof(MainViewModel.HasAppliedServiceState)
@@ -4397,21 +4403,55 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
 
     private async void OnStopRazerServices(object sender, RoutedEventArgs args) =>
         await RunHandlerAsync(
-            HandleStopRazerServicesAsync,
+            () => HandleStopRazerServicesAsync(prompted: false),
             nameof(OnStopRazerServices));
 
-    private async Task HandleStopRazerServicesAsync()
+    private bool controllerStopPromptRequested;
+
+    private bool CanPromptToStopRazerSoftware => !localizationSnapshotMode
+        && IsWindowVisible
+        && Volatile.Read(ref disposed) == 0
+        && ViewModel.CanOfferRazerControllerStop;
+
+    private void TryPromptToStopRazerSoftware()
+    {
+        if (controllerStopPromptRequested || !CanPromptToStopRazerSoftware
+            || !StopRazerServicesButton.IsEnabled)
+        {
+            return;
+        }
+
+        controllerStopPromptRequested = dispatcherQueue.TryEnqueue(async () =>
+            await RunHandlerAsync(
+                () => HandleStopRazerServicesAsync(prompted: true),
+                nameof(TryPromptToStopRazerSoftware)));
+    }
+
+    private async Task HandleStopRazerServicesAsync(bool prompted)
     {
         if (!StopRazerServicesButton.IsEnabled)
         {
             return;
         }
 
+        if (prompted && !CanPromptToStopRazerSoftware)
+        {
+            controllerStopPromptRequested = false;
+            return;
+        }
+
+        controllerStopPromptRequested = true;
+        IReadOnlyList<RazerControllerProcess> processes = [];
         SetStopRazerServicesProgress(
             isBusy: true,
             busyLabel: LocalizedResources.Get("MainWindow_StopRazer_Checking", "Checking…"));
         try
         {
+            if (prompted)
+            {
+                await rootLoaded.Task.WaitAsync(featureLifetime.Token);
+            }
+
             RazerServiceInventory before = await RazerServiceStopOperation.ObserveAsync(
                 CancellationToken.None);
             if (!before.Complete)
@@ -4421,40 +4461,45 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
 
             IReadOnlyList<RazerServiceSnapshot> candidates =
                 RazerServiceStopOperation.ActiveServices(before);
-            if (candidates.Count == 0)
+            IReadOnlyList<string> controllers = ViewModel.ReportedRazerControllers;
+            processes = await Task.Run(() => RazerControllerProcessStopOperation.Observe(controllers));
+            if (prompted && !CanPromptToStopRazerSoftware)
             {
-                await ShowMessageDialogAsync(
-                    LocalizedResources.Get(
-                        "MainWindow_StopRazer_NoneTitle",
-                        "No known Razer controller services are running"),
-                    LocalizedResources.Get(
-                        "MainWindow_StopRazer_NoneBody",
-                        "OpenBlade found no active Synapse or Chroma controller services in its reviewed allowlist."));
+                controllerStopPromptRequested = false;
                 return;
             }
 
-            string serviceList = string.Join(
-                Environment.NewLine,
-                candidates.Select(service => $"• {service.DisplayName}"));
+            if (candidates.Count == 0 && processes.Count == 0)
+            {
+                await ShowMessageDialogAsync(
+                    LocalizedResources.Get(
+                        "MainWindow_StopRazer_NoTargetsTitle",
+                        "No Razer software found that OpenBlade can stop"),
+                    LocalizedResources.Get(
+                        "MainWindow_StopRazer_NoTargetsBody",
+                        "If Razer software is still running, close it and select Check current state."));
+                return;
+            }
+
+            string targets = string.Join(Environment.NewLine, candidates.Select(service => service.DisplayName)
+                .Concat(processes.Select(process => process.Name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(name => $"• {name}"));
             if (Volatile.Read(ref disposed) != 0 || Root.XamlRoot is not { } xamlRoot)
             {
                 return;
             }
 
-            var confirmation = new ContentDialog
+            ContentDialog confirmation = CreateRazerSoftwareStopConfirmation(xamlRoot, targets);
+            ContentDialogResult? answer = await ShowContentDialogAsync(
+                confirmation, prompted ? () => CanPromptToStopRazerSoftware : null);
+            if (prompted && answer is null)
             {
-                XamlRoot = xamlRoot,
-                Title = LocalizedResources.Get("MainWindow_StopRazer_ConfirmTitle", "Stop Razer services?"),
-                Content = LocalizedResources.Format(
-                    "MainWindow_StopRazer_ConfirmBody",
-                    "These Razer services are running:\n\n{0}\n\nOpenBlade will check this list again and stop services that are still running. Razer software may restart them. Features that use them may be unavailable until they restart.",
-                    serviceList),
-                PrimaryButtonText = LocalizedResources.Get("MainWindow_StopRazer_StopButton", "Stop services"),
-                CloseButtonText = LocalizedResources.Get("Common_Cancel", "Cancel"),
-                DefaultButton = ContentDialogButton.Close,
-                PrimaryButtonStyle = (Style)Root.Resources["DestructiveButtonStyle"],
-            };
-            if (await ShowContentDialogAsync(confirmation) != ContentDialogResult.Primary
+                controllerStopPromptRequested = false;
+            }
+
+            if (answer != ContentDialogResult.Primary
+                || (prompted && !CanPromptToStopRazerSoftware)
                 || Volatile.Read(ref disposed) != 0)
             {
                 return;
@@ -4469,7 +4514,9 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                 throw new InvalidOperationException("The OpenBlade application is unavailable.");
             }
 
-            ElevatedServiceControlOutcome outcome = await app.StopRazerServicesAsync();
+            ElevatedServiceControlOutcome outcome = candidates.Count == 0
+                ? ElevatedServiceControlOutcome.Completed
+                : await app.StopRazerServicesAsync();
             if (outcome == ElevatedServiceControlOutcome.Canceled)
             {
                 await ShowMessageDialogAsync(
@@ -4480,10 +4527,66 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                 return;
             }
 
+            if (Volatile.Read(ref disposed) != 0)
+            {
+                return;
+            }
+
+            IReadOnlyList<string> unconfirmed = await Task.Run(() => RazerControllerProcessStopOperation.Stop(processes));
             RazerServiceInventory after = await RazerServiceStopOperation.ObserveAsync(
                 CancellationToken.None);
-            await ShowRazerServiceStopResultAsync(candidates, after, outcome);
+            if (Volatile.Read(ref disposed) != 0)
+            {
+                return;
+            }
+
+            bool stateRead = false;
+            try
+            {
+                stateRead = await ViewModel.CheckCurrentStateAsync(featureLifetime.Token);
+            }
+            catch (Exception exception) when (!featureLifetime.IsCancellationRequested)
+            {
+                DiagnosticTrace.TraceException(
+                    "OpenBlade.Tray.MainWindow", "CheckAfterStoppingRazerSoftware", exception);
+            }
+
+            bool refreshed = stateRead && !ViewModel.HasControllerDetectionWarning;
+            IReadOnlyList<string> runningControllers = stateRead ? ViewModel.ReportedRazerControllers : [];
+            if (processes.Count == 0 && refreshed && runningControllers.Count == 0)
+            {
+                await ShowRazerServiceStopResultAsync(candidates, after, outcome);
+                return;
+            }
+
+            IReadOnlyList<string> remaining = RazerServiceStopOperation.UnconfirmedSoftware(
+                after, unconfirmed, runningControllers);
+            var details = new List<string>();
+            if (remaining.Count > 0)
+            {
+                details.Add(string.Join(Environment.NewLine, remaining.Select(name => $"• {name}")));
+            }
+            if (!after.Complete)
+            {
+                details.Add(LocalizedResources.Format(
+                    "MainWindow_StopRazer_UnconfirmedBody",
+                    "OpenBlade couldn’t check which Razer services are still running. {0}",
+                    after.Error));
+            }
+            if (!refreshed)
+            {
+                details.Add(LocalizedResources.Get(
+                    "MainWindow_StopRazer_RecheckUnavailable",
+                    "OpenBlade couldn’t check laptop access. Select Check current state to try again."));
+            }
+
+            await ShowMessageDialogAsync(
+                after.Complete && refreshed && remaining.Count == 0
+                    ? LocalizedResources.Get("MainWindow_StopRazer_SoftwareStoppedTitle", "Razer software stopped")
+                    : LocalizedResources.Get("MainWindow_StopRazer_SoftwareRemainingTitle", "Razer software may still be running"),
+                string.Join(Environment.NewLine + Environment.NewLine, details));
         }
+        catch (OperationCanceledException) when (featureLifetime.IsCancellationRequested) { }
         catch (Exception exception)
         {
             DiagnosticTrace.TraceException(
@@ -4498,11 +4601,39 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         }
         finally
         {
+            foreach (RazerControllerProcess process in processes)
+            {
+                process.Instance.Dispose();
+            }
+
             if (Volatile.Read(ref disposed) == 0)
             {
                 SetStopRazerServicesProgress(isBusy: false, busyLabel: null);
             }
         }
+    }
+
+    internal ContentDialog CreateRazerSoftwareStopConfirmation(XamlRoot xamlRoot, string targets)
+    {
+        var message = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Text = LocalizedResources.Format(
+                "MainWindow_StopRazer_SoftwareConfirmBody",
+                "Razer software may be blocking laptop controls. Detected software:\n\n{0}\n\nOpenBlade will recheck and stop running Razer controller services and end the listed processes. Windows may ask for administrator permission. Ending processes can discard unsaved changes. Some Razer features may be unavailable until the software restarts.",
+                targets),
+        };
+        AppTypography.Apply(message, AppTypography.Body);
+        return new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            Title = LocalizedResources.Get("MainWindow_StopRazer_SoftwareConfirmTitle", "Stop Razer software?"),
+            Content = new ScrollViewer { Content = message },
+            PrimaryButtonText = LocalizedResources.Get("MainWindow_StopRazer_SoftwareStopButton", "Stop Razer software"),
+            CloseButtonText = LocalizedResources.Get("MainWindow_StopRazer_KeepRunning", "Keep running"),
+            DefaultButton = ContentDialogButton.Primary,
+            PrimaryButtonStyle = (Style)Root.Resources["DestructiveButtonStyle"],
+        };
     }
 
     private async Task ShowRazerServiceStopResultAsync(
@@ -4518,7 +4649,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                     "Razer service status is unconfirmed"),
                 LocalizedResources.Format(
                     "MainWindow_StopRazer_UnconfirmedBody",
-                    "The elevated request finished, but OpenBlade could not read the final service state. {0}",
+                    "OpenBlade couldn’t check which Razer services are still running. {0}",
                     after.Error));
             return;
         }
@@ -4566,7 +4697,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             content);
     }
 
-    private async Task<ContentDialogResult?> ShowContentDialogAsync(ContentDialog dialog)
+    private async Task<ContentDialogResult?> ShowContentDialogAsync(ContentDialog dialog, Func<bool>? canShow = null)
     {
         ArgumentNullException.ThrowIfNull(dialog);
         if (Volatile.Read(ref disposed) != 0)
@@ -4577,7 +4708,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         await contentDialogGate.WaitAsync();
         try
         {
-            if (Volatile.Read(ref disposed) != 0 || Root.XamlRoot is not { } xamlRoot)
+            if (Volatile.Read(ref disposed) != 0 || Root.XamlRoot is not { } xamlRoot || canShow?.Invoke() == false)
             {
                 return null;
             }
@@ -4643,7 +4774,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             : Visibility.Visible;
         StopRazerServicesButtonLabel.Text = isBusy
             ? busyLabel ?? LocalizedResources.Get("Common_Working", "Working…")
-            : LocalizedResources.Get("MainWindow_StopRazer_StopButton", "Stop services");
+            : LocalizedResources.Get("MainWindow_StopRazer_SoftwareStopButton", "Stop Razer software");
         AutomationProperties.SetName(
             StopRazerServicesButton,
             isBusy
@@ -4651,8 +4782,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                     "MainWindow_StopRazer_WorkingAutomationName",
                     "Working with Razer services")
                 : LocalizedResources.Get(
-                    "MainWindow_StopRazer_AutomationName",
-                    "Stop Razer services"));
+                    "MainWindow_StopRazer_SoftwareStopButton",
+                    "Stop Razer software"));
     }
 
     private async void OnShutdownOpenBlade(object sender, RoutedEventArgs args)
