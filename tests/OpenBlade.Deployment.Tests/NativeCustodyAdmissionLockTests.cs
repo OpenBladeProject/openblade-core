@@ -179,8 +179,13 @@ public sealed partial class ManagedMailboxCorrectionTests
         // the request uses until it completes.
         private readonly nint input = Marshal.AllocHGlobal(InputSize), output = Marshal.AllocHGlobal(OutputSize);
         private readonly bool pending;
+        private readonly Task? acknowledger;
+        private bool disposed;
 
-        internal UnacknowledgedOplock(string path, FileShare share = FileShare.Read, bool directory = false)
+        // acknowledgeAfter makes it a holder that does acknowledge, as an
+        // indexer or backup holder does: it closes its handle that long after
+        // the break starts.
+        internal UnacknowledgedOplock(string path, FileShare share = FileShare.Read, bool directory = false, TimeSpan? acknowledgeAfter = null)
         {
             Marshal.StructureToPtr(new NativeOverlapped { EventHandle = completed.SafeWaitHandle.DangerousGetHandle() }, overlapped, false);
             Marshal.Copy(new byte[InputSize], 0, input, InputSize);
@@ -201,6 +206,14 @@ public sealed partial class ManagedMailboxCorrectionTests
                 : DeviceIoControl(handle, RequestBatchOplock, 0, 0, 0, 0, 0, overlapped)) && Marshal.GetLastPInvokeError() == IoPending;
             if (!pending) { Dispose(); }
             Assert.True(pending, "The oplock was not granted.");
+            if (acknowledgeAfter is TimeSpan delay)
+            {
+                acknowledger = Task.Run(() =>
+                {
+                    if (completed.WaitOne(TimeSpan.FromSeconds(10))) { Thread.Sleep(delay); }
+                    handle.Dispose();
+                });
+            }
         }
 
         // The oplock request completes when its break starts.
@@ -208,7 +221,10 @@ public sealed partial class ManagedMailboxCorrectionTests
 
         public void Dispose()
         {
+            if (disposed) { return; }
+            disposed = true;
             handle.Dispose();
+            acknowledger?.Wait();
             // The request completes by the time its handle has closed. Free its
             // buffers only once it has, and otherwise leak them.
             if (!pending || completed.WaitOne(TimeSpan.FromSeconds(10)))

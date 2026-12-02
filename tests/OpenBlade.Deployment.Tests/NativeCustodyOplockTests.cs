@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using OpenBlade.NativeCustody;
@@ -7,8 +8,9 @@ namespace OpenBlade.Deployment.Tests;
 
 // Users-readable entries a standard user can still hold (#1028): read sharing
 // nothing, a byte-range lock, or an oplock it never acknowledges. No admission
-// open waits for the holder: a hold on a trusted entry is contention, which
-// admission retries within its bound, and a hold on an untrusted entry fences.
+// open waits for the holder beyond a short bound: a hold on a trusted entry is
+// contention, which admission retries within its bound, and a hold on an
+// untrusted entry fences. A holder that acknowledges promptly is admitted.
 // The test token holds them; share, lock and oplock rules do not depend on who
 // holds the handle. Each test removes its own fixture.
 public sealed partial class ManagedMailboxCorrectionTests
@@ -124,6 +126,120 @@ public sealed partial class ManagedMailboxCorrectionTests
             Assert.Empty(waits);
         }
         finally { RemoveFixture(epochs, root); }
+    }
+
+    // An indexer, backup or antivirus holder acknowledges a break within
+    // milliseconds. Each record open waits for that and reads the entry on
+    // its first attempt; Setup, which does not retry, admits it too.
+    [Theory]
+    [InlineData("root.bin")]
+    [InlineData("current.bin")]
+    [InlineData("frontier")]
+    [InlineData("epoch-record")]
+    [InlineData("package.exe")]
+    [InlineData("agent.exe")]
+    public void PromptlyAcknowledgedOplockIsReadOnTheFirstOpen(string entry)
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        try
+        {
+            string path = HeldEntry(files, entry);
+            Action admit = AdmissionOpen(files, entry, path);
+            Exception? error;
+            bool broken;
+            using (var holder = new UnacknowledgedOplock(path, acknowledgeAfter: TimeSpan.FromMilliseconds(20)))
+            {
+                error = HeldOpen(admit);
+                broken = holder.BreakRequested;
+            }
+            Assert.Null(error);
+            Assert.True(broken);
+        }
+        finally { RemoveFixture(files, root); }
+    }
+
+    // The release Service's whole admission with a promptly acknowledging
+    // holder on the root marker succeeds on its first attempt, with no wait.
+    [Fact]
+    public void PromptlyAcknowledgedOplockAdmitsWithoutARetry()
+    {
+        using var handoff = Handoff(); var epochs = Bootstrap();
+        string root = epochs.Root;
+        try
+        {
+            var waits = new List<TimeSpan>();
+            int attempts = 0;
+            Exception? error;
+            using (new UnacknowledgedOplock(Path.Combine(root, "root.bin"), acknowledgeAfter: TimeSpan.FromMilliseconds(20)))
+            {
+                error = HeldOpen(() => ReleaseAdmit(() => { attempts++; return ReleaseAdmission(handoff, epochs); }, waits.Add).Dispose());
+            }
+            Assert.Null(error);
+            Assert.Equal(1, attempts);
+            Assert.Empty(waits);
+        }
+        finally { RemoveFixture(epochs, root); }
+    }
+
+    // A holder that never acknowledges costs one open its bounded wait, not
+    // more, and the open then reports the unawaited break.
+    [Fact]
+    public void NeverAcknowledgedOplockEndsItsWaitAtTheBound()
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        try
+        {
+            string path = HeldEntry(files, "root.bin");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Exception? error;
+            using (new UnacknowledgedOplock(path)) { error = HeldOpen(() => ReadHeld(files, path)); }
+            TimeSpan elapsed = clock.Elapsed;
+            Assert.EndsWith("(Win32 error 742)", NativeCustodyAdmission.Detail(error!), StringComparison.Ordinal);
+            Assert.InRange(elapsed, WindowsNativeEpochFiles.OplockBreakWait, TimeSpan.FromSeconds(2));
+        }
+        finally { RemoveFixture(files, root); }
+    }
+
+    // Publish's cleanup of its own unpublished file meets the holder's
+    // break too, and does not wait for it either. A holder that shares
+    // delete lets the cleanup mark the file, which goes when the holder
+    // closes; one that does not refuses the cleanup at once and keeps it,
+    // as a power loss would. A holder that acknowledges lets Publish finish.
+    [Theory]
+    [InlineData(FileShare.Read | FileShare.Delete, false)]
+    [InlineData(FileShare.Read, false)]
+    [InlineData(FileShare.Read | FileShare.Delete, true)]
+    public void PublishDoesNotWaitForAnOplockOnItsUnpublishedFile(FileShare share, bool acknowledges)
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        UnacknowledgedOplock? holder = null;
+        try
+        {
+            string path = Path.Combine(root, "current.bin");
+            byte[] bytes = NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "publication");
+            files.UnpublishedForTests = temporary =>
+                holder = new UnacknowledgedOplock(temporary, share, acknowledgeAfter: acknowledges ? TimeSpan.FromMilliseconds(20) : null);
+            Exception? error = HeldOpen(() => files.Publish(path, bytes, replace: true));
+            files.UnpublishedForTests = null;
+            Assert.True(holder!.BreakRequested);
+            if (acknowledges)
+            {
+                Assert.Null(error);
+                using var published = files.OpenFile(path);
+                Assert.Equal(bytes, WindowsNativeEpochFiles.ReadBounded(published));
+                return;
+            }
+            var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
+            int code = share.HasFlag(FileShare.Delete) ? NativeCustodyAdmission.OplockBreakInProgress : NativeCustodyAdmission.SharingViolation;
+            Assert.All(failures, failure => Assert.Equal(code, Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
+            holder.Dispose();
+            Assert.False(File.Exists(path));
+            Assert.Equal(share.HasFlag(FileShare.Delete) ? 0 : 1, Directory.EnumerateFiles(root, "receipt-*.tmp").Count());
+        }
+        finally { holder?.Dispose(); RemoveFixture(files, root); }
     }
 
     // The entry's path in a private fixture, created as Setup publishes it.
