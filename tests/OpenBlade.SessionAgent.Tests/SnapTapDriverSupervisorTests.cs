@@ -226,11 +226,71 @@ public sealed class SnapTapDriverSupervisorTests
         // A clean pause and a context pause never share an exit.
         Assert.False(SnapTapDriverSupervisor.IsCleanPause(9, status, 123, start));
         Assert.False(SnapTapDriverSupervisor.IsCleanPause(SnapTapDriverLoop.CleanPauseExitCode, status, 123, start));
-        // A context pause after a heartbeat timeout is neither stall kind: it latches.
+        // A context pause after a heartbeat timeout is neither stall kind: it takes the
+        // context-pause branch, which the input-loop heartbeat timeout alone does not bar.
         DiagnosticFailure stall = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
         Assert.False(SnapTapDriverSupervisor.IsCleanStall(stall, 9, status, 123, start));
         Assert.False(SnapTapDriverSupervisor.IsKilledStall(stall, false, 9, null));
         Assert.False(SnapTapDriverSupervisor.IsKilledStall(stall, true, 9, null));
+    }
+
+    [Fact]
+    public void FunctionRowContextPauseAdmitsOnlyNoObservedFailureOrAnInputLoopHeartbeatTimeout()
+    {
+        Assert.True(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(null));
+        Assert.True(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(
+            SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true)));
+        // A startup stall keeps its own budget, and every other observation latches.
+        Assert.False(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(
+            SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: false)));
+        Assert.False(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(
+            SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true) with { Context = "x" }));
+        Assert.False(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(SnapTapDiagnosticFailure.Create(
+            SnapTapDiagnosticFailure.Supervisor, "SuperviseWorker", "WorkerExit", "UnexpectedExit", processExitCode: 1)));
+        Assert.False(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(
+            new DiagnosticFailure("SnapTapWorker", "Run", "InputLoop", "OutputFailed", true)));
+    }
+
+    [Fact]
+    public void FunctionRowStopOutcomeKeepsOutputCertainOnlyForSlowNonOutputSteps()
+    {
+        TimeSpan bound = TimeSpan.FromMilliseconds(20);
+        var never = new TaskCompletionSource();
+
+        // The 2026-12-02 shape: the observer outlives its bound, every later step still runs.
+        var slowObserver = new FunctionRowDriverStopOutcome(bound);
+        bool pumpRan = false;
+        slowObserver.Run("Observer", output: false, () => never.Task);
+        slowObserver.Run("Pump", output: true, () => { pumpRan = true; return Task.CompletedTask; });
+        slowObserver.Run("StatusClient", output: false, () => never.Task);
+        Assert.True(pumpRan);
+        Assert.True(slowObserver.Failed);
+        Assert.True(slowObserver.OutputCertain);
+        Assert.Equal("Condition=StopFailed; Step=Observer; Outcome=TimedOut; FailedSteps=2; "
+            + "ExceptionType=TimeoutException; InnerExceptionType=None", slowObserver.Describe());
+
+        // The pump's final native-brightness reset may still be in flight.
+        var slowPump = new FunctionRowDriverStopOutcome(bound);
+        slowPump.Run("Pump", output: true, () => never.Task);
+        Assert.False(slowPump.OutputCertain);
+
+        // A step's own exception is a fault, even a TimeoutException, and never certain.
+        var faulted = new FunctionRowDriverStopOutcome(bound);
+        faulted.Run("Observer", output: false, () => Task.FromException(new TimeoutException()));
+        Assert.False(faulted.OutputCertain);
+        Assert.StartsWith("Condition=StopFailed; Step=Observer; Outcome=Faulted; FailedSteps=1", faulted.Describe());
+        var thrown = new FunctionRowDriverStopOutcome(bound);
+        thrown.Run("ActionClient", output: false, () => throw new IOException());
+        Assert.False(thrown.OutputCertain);
+
+        // Cancellation of the observation during its own stop is expected, not a failure.
+        var canceled = new FunctionRowDriverStopOutcome(bound);
+        canceled.Run("Observation", output: false, () => Task.FromCanceled(new CancellationToken(true)), () => true);
+        Assert.False(canceled.Failed);
+        Assert.Null(canceled.Describe());
+        var unexpected = new FunctionRowDriverStopOutcome(bound);
+        unexpected.Run("Observation", output: false, () => Task.FromCanceled(new CancellationToken(true)), () => false);
+        Assert.False(unexpected.OutputCertain);
     }
 
     [Fact]

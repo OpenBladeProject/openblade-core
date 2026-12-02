@@ -293,7 +293,7 @@ internal static class SnapTapDriverSupervisor
                         && observedWorkerFailure is null;
                     // Not clean: the journal still latches before cleanup below.
                     bool contextPause = IsFunctionRowContextPause(worker.ExitCode, finalStatus, worker.Id, workerStartedAt)
-                        && observedWorkerFailure is null;
+                        && AdmitsFunctionRowContextPause(observedWorkerFailure);
                     if (worker.ExitCode != 0 && !cleanPause && !contextPause && observedWorkerFailure is null)
                     {
                         observedWorkerFailure = SnapTapDiagnosticFailure.Create(
@@ -518,6 +518,13 @@ internal static class SnapTapDriverSupervisor
             Cause: null,
             Related: null,
         };
+
+    // A late input heartbeat alone proves only a stall (see IsCleanStall), so it does not
+    // bar a context pause: the worker honoured the stop and still proved certain output.
+    // This happens when the system is frozen around a display or power transition and the
+    // context's bounded stop steps time out too. Any other observed failure still latches.
+    internal static bool AdmitsFunctionRowContextPause(DiagnosticFailure? observed) =>
+        observed is null || observed == HeartbeatTimeoutFailure(started: true);
 
     // Stall diagnostics never decide recovery: the failure record stays the exact
     // HeartbeatTimeoutFailure so IsCleanStall and IsKilledStall keep matching it.
