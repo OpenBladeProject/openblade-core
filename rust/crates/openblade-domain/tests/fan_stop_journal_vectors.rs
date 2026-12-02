@@ -648,7 +648,6 @@ fn coordinator_rows_match_the_managed_coordinator() {
                         value[0].as_i64().unwrap() as i32,
                         duties,
                         value[4].as_i64().unwrap() as i32,
-                        None,
                     )
                 }
                 "restore" => operation.restore(),

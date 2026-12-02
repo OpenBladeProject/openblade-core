@@ -114,6 +114,9 @@ impl DutyResult {
     }
 }
 
+/// Managed `EnterPrepared`'s PWM observation budget.
+pub const PREPARED_PWM_OBSERVATIONS: i32 = 2;
+
 /// The requested direct duty: two fans, or three on three-fan firmware.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Duties {
@@ -274,10 +277,36 @@ impl<B: Boundary> DutyOperation<B> {
         }
     }
 
-    /// Managed `Enter`, `EnterThreeChannel` and `EnterPrepared`: claim, read
-    /// the baseline, require it in scope, stage the duties, publish FE last,
-    /// then look for the requested PWM at most `max_pwm_observations` times.
+    /// Managed `Enter` and `EnterThreeChannel`: claim, read the baseline,
+    /// require it in scope, stage the duties, publish FE last, then look for
+    /// the requested PWM at most `max_pwm_observations` times.
     pub fn enter(
+        &mut self,
+        captured_profile: i32,
+        duties: Duties,
+        max_pwm_observations: i32,
+    ) -> DutyResult {
+        self.enter_with(captured_profile, duties, max_pwm_observations, None)
+    }
+
+    /// Managed `EnterPrepared`: a two-fan entry to the approved plan's own
+    /// duties, admitted only if the fresh baseline still matches the plan,
+    /// with [`PREPARED_PWM_OBSERVATIONS`] looks for the requested PWM.
+    pub fn enter_prepared(&mut self, captured_profile: i32, plan: &Plan) -> DutyResult {
+        let duties = Duties {
+            first: plan.requested_duty1,
+            second: plan.requested_duty2,
+            third: None,
+        };
+        self.enter_with(
+            captured_profile,
+            duties,
+            PREPARED_PWM_OBSERVATIONS,
+            Some(plan),
+        )
+    }
+
+    fn enter_with(
         &mut self,
         captured_profile: i32,
         duties: Duties,
