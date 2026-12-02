@@ -46,6 +46,39 @@ NotEstablished decision for each model; keyboard-driver and audio integration
 are not admitted. Software tests cover failure and recovery, while physical
 setting changes, restoration and lifecycle behavior remain untested.
 
+## RZ09-0409 BIOS package review for issue #1032
+
+The [Razer BIOS 2.02 updater](https://mysupport.razer.com/app/answers/detail/a_id/5589)
+is a 9,997,056-byte NSIS carrier named `RazerUpdater_v1.1.1.3_CH570-BIOSv0202.exe`.
+Windows validated its Razer USA Ltd. Authenticode signature. We used
+[7-Zip 26.06](https://github.com/ip7z/7zip/releases/tag/26.06) to list and extract
+the selected members and [UEFIExtract A76](https://github.com/LongSoft/UEFITool/releases/tag/A76)
+to generate a structural report for the BIOS image. Both tools ran offline
+against the downloaded bytes. The updater and its payloads were treated as data.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Razer BIOS carrier | 9,997,056 | `79D1AC3BA8E74F84C5E9AF9CA47865A9BB8B5743C0EE8BE90E5CB33FC7803B09` |
+| `CH570_0202.bin` | 33,554,432 | `2F6053079DD2FAA25AA1354176523215194EDDA1E173BD2B224CCB0BFBCFE510` |
+| `CH570_0202_FWU.bin` | 3,736,960 | `360CE5C334462FBEF17556A43E4E5250999F6CA88C72ED76C3B97243DB5BC3EC` |
+
+`torden.ini` lists RZ09-0409 with subsystem IDs `1A582017`, `1A582018`, and
+`1A58201A`. All three leave `ECVER` and `ECExec` blank. The selected
+`FlashAFUWin.bat` identifies `CH570_0202.bin` as the host BIOS payload and
+`CH570_0202_FWU.bin` as the Intel Management Engine update. The BIOS report
+identifies Intel descriptor, ME, and BIOS regions. Its `HidKeyboardDxe` entry
+is a host UEFI driver. The archive inventory and parsed regions yielded no
+separately attributable keyboard MCU or embedded-controller image. The
+structural report cannot rule out unidentified embedded content.
+
+The [pinned Synapse product 630 manifest review](https://github.com/OpenBladeProject/blade-driver-catalog/blob/7898de4c8e77aeb6481af67505e0b291d4120ae4/evidence/source-reviews/rz09-0409.json#L9-L25)
+lists the Windows driver `NormalDriver_PID0276Drv` and `BladeDLL` as the
+declared resources. Keyboard effects still need exact-model evidence that
+OpenBlade can independently read the active effect and restore its settings.
+The diagnostic export in [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032)
+predates the failed 3700 RPM request. An export immediately after that failure
+would help distinguish a pre-submission rejection from a controller response.
+
 ## Late-2019 identity evidence
 
 The [owner's primary system report](https://forum.manjaro.org/t/login-screen-not-showing-up-50-of-time-nvidia/83863)
