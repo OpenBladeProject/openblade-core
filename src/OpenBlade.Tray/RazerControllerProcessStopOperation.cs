@@ -53,7 +53,7 @@ internal static class RazerControllerProcessStopOperation
                         continue;
                     }
 
-                    _ = WindowsDriverApiTrust.VerifyAuthenticodeFile(image, [RazerPublisher]);
+                    _ = WindowsDriverApiTrust.VerifyAuthenticodeFile(image, new[] { RazerPublisher });
                     retained = !process.HasExited;
                     if (retained)
                     {
