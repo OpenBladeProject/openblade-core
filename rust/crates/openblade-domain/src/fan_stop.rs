@@ -3,18 +3,24 @@
 //! with the `fan-stop` feature, `FanStopThermalPolicy`, the guardian
 //! reservation store (`FanStopGuardianStore`), the direct-duty journal
 //! (`So6120DirectDutyJournal`), the direct-duty operation and its session
-//! rules (`So6120DirectDutyCoordinator`, `So6120DirectDutySession`), and the
+//! rules (`So6120DirectDutyCoordinator`, `So6120DirectDutySession`), the
 //! safety sampler with its admission conditions
-//! (`So6120ServiceSafetySampler`, `So6120ServiceAdmissionPolicies`).
+//! (`So6120ServiceSafetySampler`, `So6120ServiceAdmissionPolicies`), the
+//! reviewed model contracts (`FanStopModelContract`) and the typed EC host
+//! mailbox (`So6120HostMailboxTransaction`).
 //! Nothing here performs I/O: storage sits behind traits, controller
-//! effects are typed `duty::Boundary` calls, and the host injects every
-//! clock.
+//! effects are typed `duty::Boundary` calls, the mailbox drives an injected
+//! one-byte port, and the host injects every clock.
 
+#[cfg(feature = "fan-stop")]
+pub mod contract;
 #[cfg(feature = "fan-stop")]
 pub mod duty;
 pub mod eligibility;
 #[cfg(feature = "fan-stop")]
 pub mod journal;
+#[cfg(feature = "fan-stop")]
+pub mod mailbox;
 #[cfg(feature = "fan-stop")]
 pub mod reservation;
 #[cfg(feature = "fan-stop")]
