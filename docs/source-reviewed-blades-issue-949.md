@@ -73,8 +73,35 @@ structural report cannot rule out unidentified embedded content.
 
 The [pinned Synapse product 630 manifest review](https://github.com/OpenBladeProject/blade-driver-catalog/blob/7898de4c8e77aeb6481af67505e0b291d4120ae4/evidence/source-reviews/rz09-0409.json#L9-L25)
 lists the Windows driver `NormalDriver_PID0276Drv` and `BladeDLL` as the
-declared resources. Keyboard effects still need exact-model evidence that
-OpenBlade can independently read the active effect and restore its settings.
+declared resources. The signed driver archive contains Windows installation
+files and no separately attributable keyboard firmware member. The inspected
+`BladeNative` export table has no keyboard-effect API.
+
+### Exact Synapse keyboard lighting
+
+Razer's [lighting-engine manifest for product 630](https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_630_0.json)
+selects interface 2 and `rzDevice25LedMatrixSkipSetEffect` for the wired
+device. The manifest SHA-256 is
+`BF643510DFD4EDAAAC505FDEB63A3588122F644045DA17D64F4DFE73D48CD808`.
+The pinned middleware selects the legacy `03/0A` effect setter and
+`03/0B` RGB row writer. An [exact-device Synapse capture](https://github.com/openrazer/openrazer/issues/1574#issuecomment-939770310)
+contains eleven sequences of rows 0 through 5 followed by Custom activation.
+The device descriptor identifies `1532:0276`. The capture records outgoing
+reports for those operations. It contains no effect readback or restoration
+round trip. The PCAP SHA-256 is
+`6A9E3DACE703FCD75C2FB2B24CDE4813A8E79AC5050784FA956A1475C550C04F`.
+
+The [shared Synapse library](https://apps.razer.com/synapse/products/630/mw/rzDevice25.7fc62fb8a269279f7b9e.js)
+defines a `0F/82` Chroma getter. The [middleware caller](https://apps.razer.com/synapse/products/630/mw/6737.71d0d0b36aad77ffb446.js)
+uses it on its Bluetooth branch. Its wired branch uses cached profile
+settings. The reviewed RZ09-0421 CH580 image makes `0F/82` a candidate to
+investigate, but the shared library and CH580 use different request
+lengths. Keyboard effects still need exact `0276` evidence of an independent
+active-effect read, including its parameters, and confirmation after restoring
+that state.
+
+### Fixed-speed fan report
+
 The diagnostic export in [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032)
 predates the failed 3700 RPM request. An export immediately after that failure
 would help distinguish a pre-submission rejection from a controller response.
