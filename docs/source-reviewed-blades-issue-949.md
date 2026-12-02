@@ -84,7 +84,15 @@ selects interface 2 and `rzDevice25LedMatrixSkipSetEffect` for the wired
 device. The manifest SHA-256 is
 `BF643510DFD4EDAAAC505FDEB63A3588122F644045DA17D64F4DFE73D48CD808`.
 The pinned middleware selects the legacy `03/0A` effect setter and
-`03/0B` RGB row writer. An [exact-device Synapse capture](https://github.com/openrazer/openrazer/issues/1574#issuecomment-939770310)
+`03/0B` RGB row writer.
+
+| Synapse product 630 resource | SHA-256 |
+| --- | --- |
+| [Product effect options](https://apps.razer.com/synapse/products/630/mw/main.6098ef0f83a9cd1c24a9.js) | `57D83A4D3928BE973205AF873268D65662A1833452165EA8199F816D27BAB51B` |
+| [Wired middleware dispatcher](https://apps.razer.com/synapse/products/630/mw/rzDevice25.7fc62fb8a269279f7b9e.js) | `940EE59B6B034BEE82B77779323617F817D8D400F7BF526058BFD10CDC1568BA` |
+| [Wired matrix effect encoder](https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrix.0bdbcce58345eb489009.js) | `CAFDC975CC5A5E1B69EE0145B84B91B52EF6AFDABE19BF2B481067A58A3B8279` |
+
+An [exact-device Synapse capture](https://github.com/openrazer/openrazer/issues/1574#issuecomment-939770310)
 contains eleven sequences of rows 0 through 5 followed by Custom activation.
 The device descriptor identifies `1532:0276`. The capture records outgoing
 reports for those operations. It contains no effect readback or restoration
@@ -96,9 +104,11 @@ defines a `0F/82` Chroma getter. The [middleware caller](https://apps.razer.com/
 uses it on its Bluetooth branch. Its wired branch uses cached profile
 settings. The reviewed RZ09-0421 CH580 image makes `0F/82` a candidate to
 investigate, but the shared library and CH580 use different request
-lengths. Keyboard effects still need exact `0276` evidence of an independent
-active-effect read, including its parameters, and confirmation after restoring
-that state.
+lengths. On exact `0276`, OpenBlade offers explicit Off, Static, Breathing,
+Spectrum and Wave requests using the pinned Synapse encoder. Command success
+reports submission with the active effect unknown. Brightness has its own
+readback. Effect choices do not become saved or automatic profile actions.
+Host-rendered effects still need exact-model ownership and restoration evidence.
 
 ### Fixed-speed fan report
 

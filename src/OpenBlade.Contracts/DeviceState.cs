@@ -358,6 +358,10 @@ public sealed record DeviceCapabilities(
     // effect or RGB restoration baseline can be read. Older frames default off.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool SupportsIndependentLightingControls { get; init; }
+    // The listed keyboard effects are explicit submissions. Effect state
+    // stays unknown, and these effects are excluded from profile automation.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeyboardEffectsWriteOnly { get; init; }
     public bool SupportsVaporChamberLighting { get; init; }
     public bool SupportsTouchpadStatusIndicator { get; init; }
 

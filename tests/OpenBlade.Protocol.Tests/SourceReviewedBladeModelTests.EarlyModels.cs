@@ -26,7 +26,7 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.NotEmpty(capabilities.FanSpeedRangesByPerformancePreset);
         Assert.False(capabilities.SupportsDirectManualFanTransitions);
         Assert.True(capabilities.ReportsPerformanceWithManualFans);
-        LightingEffect[] expectedLighting = IsEarlyAcOnly(product)
+        LightingEffect[] expectedLighting = product == 0x0270
             ? []
             : product == 0x028A
             ? [LightingEffect.Off, LightingEffect.Breathing, LightingEffect.Spectrum, LightingEffect.Wave]
@@ -37,15 +37,16 @@ public sealed partial class SourceReviewedBladeModelTests
             expectedLighting = [.. expectedLighting, .. ReviewedMcuFrameEffects];
         }
         Assert.Equal(expectedLighting.Order(), capabilities.LightingEffects.Order());
+        Assert.Equal(product == 0x0276, capabilities.KeyboardEffectsWriteOnly);
         LogoLightingMode[] expectedLogo = product == 0x028A
             ? []
             : [LogoLightingMode.Off, LogoLightingMode.Static, LogoLightingMode.Breathing];
         Assert.Equal(expectedLogo.Order(), capabilities.LogoLightingModes.Order());
         Assert.True(capabilities.SupportsIndependentLightingControls);
         Assert.False(capabilities.SupportsBreathingColorSelection);
-        Assert.Equal((IsEarlyAcOnly(product) ? [BreathingColorMode.Random] : Enum.GetValues<BreathingColorMode>()).Order(),
+        Assert.Equal((product == 0x0270 ? [BreathingColorMode.Random] : Enum.GetValues<BreathingColorMode>()).Order(),
             capabilities.SupportedBreathingColorModes!.Order());
-        Assert.Equal(!IsEarlyAcOnly(product), capabilities.SupportsWaveDirectionSelection);
+        Assert.Equal(product != 0x0270, capabilities.SupportsWaveDirectionSelection);
         Assert.Empty(capabilities.OneShotLaptopControls);
         Assert.Empty(capabilities.HostManagedLaptopControls);
         Assert.Null(capabilities.HyperBoostAccess);

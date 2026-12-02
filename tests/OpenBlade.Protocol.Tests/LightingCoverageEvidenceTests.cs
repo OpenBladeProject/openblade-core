@@ -25,10 +25,19 @@ public sealed class LightingCoverageEvidenceTests
         foreach (ExperimentalBladeModel profile in ExperimentalBladeModels.All)
         {
             JsonElement model = Assert.Single(models, model => model.GetProperty("model").GetString() == profile.ModelNumber);
-            Assert.Equal(ExperimentalBladePort.CreateCapabilities(profile, true).LightingEffects.Select(effect => effect.ToString()).Order(StringComparer.Ordinal),
+            DeviceCapabilities capabilities = ExperimentalBladePort.CreateCapabilities(profile, true);
+            Assert.Equal(capabilities.LightingEffects.Select(effect => effect.ToString()).Order(StringComparer.Ordinal),
                 model.GetProperty("writableEffects").EnumerateArray().Select(effect => effect.GetString()!).Order(StringComparer.Ordinal));
             Assert.Equal(model.TryGetProperty("independentFieldControls", out JsonElement fields) && fields.GetBoolean(),
-                ExperimentalBladePort.CreateCapabilities(profile, true).SupportsIndependentLightingControls);
+                capabilities.SupportsIndependentLightingControls);
+            Assert.Equal(model.TryGetProperty("keyboardEffectsWriteOnly", out JsonElement writeOnly) && writeOnly.GetBoolean(),
+                capabilities.KeyboardEffectsWriteOnly);
+            if (capabilities.KeyboardEffectsWriteOnly)
+            {
+                string? proofPath = model.GetProperty("writeOnlyEffectProof").GetString();
+                Assert.Contains(root.GetProperty("proofs").EnumerateArray(),
+                    proof => proof.GetProperty("path").GetString() == proofPath);
+            }
         }
         foreach (JsonElement proof in root.GetProperty("proofs").EnumerateArray())
         {

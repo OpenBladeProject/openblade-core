@@ -155,7 +155,9 @@ internal sealed partial class ExperimentalBladePort
     // The exact inherited numeric LED setters accept a correlated success ACK;
     // only the independent GETs above confirm the requested field. Never replay.
     private Task<ReadOnlyMemory<byte>> WriteIndependentLightingCommandAsync(
-        byte commandId, byte[] arguments, CancellationToken token) =>
+        byte commandId, byte[] arguments, CancellationToken token, Func<bool>? writeAdmission = null) =>
         ExchangeAsync("IndependentLighting", 0x03, commandId, arguments, true, token,
-            variableResponse: true, payloadValidator: value => value.Length <= 3 && value.Span.SequenceEqual(arguments.AsSpan(0, value.Length)), requireEcho: false);
+            variableResponse: true,
+            payloadValidator: value => value.Length <= 3 && value.Span.SequenceEqual(arguments.AsSpan(0, value.Length)),
+            requireEcho: false, writeAdmission: writeAdmission);
 }

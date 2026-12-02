@@ -105,7 +105,8 @@ internal sealed partial class ProductionLightingSession
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(value);
-        if (!LightingSettingsValidation.IsWellFormed(value)
+        if (lightingFactory.Capabilities.KeyboardEffectsWriteOnly
+            || !LightingSettingsValidation.IsWellFormed(value)
             || !lightingFactory.Capabilities.LightingEffects.Contains(value.Effect)
             || value.LogoMode is { } logoMode
                 && !lightingFactory.Capabilities.LogoLightingModes.Contains(logoMode)
@@ -119,6 +120,21 @@ internal sealed partial class ProductionLightingSession
         }
 
         return ExecuteProductionLightingWriteAsync(value, cancellationToken);
+    }
+
+    internal Task SubmitKeyboardEffectAsync(
+        LightingSettings value,
+        Func<bool> writeAllowed,
+        CancellationToken cancellationToken)
+    {
+        if (!lightingFactory.Capabilities.KeyboardEffectsWriteOnly
+            || !value.ControlsKeyboardEffect || value.IndependentControls is not null || value.LogoMode is not null
+            || !LightingSettingsValidation.IsWellFormed(value)
+            || !lightingFactory.Capabilities.LightingEffects.Contains(value.Effect))
+        {
+            return RejectProductionWrite("The requested keyboard effect is not admitted.");
+        }
+        return ExecuteProductionLightingWriteAsync(value, cancellationToken, writeAllowed);
     }
 
     internal void SetDesiredLightingRefreshRate(LightingRefreshRate refreshRate)
@@ -360,7 +376,8 @@ internal sealed partial class ProductionLightingSession
 
     private async Task ExecuteProductionLightingWriteAsync(
         LightingSettings value,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<bool>? writeOnlyEffectAdmission = null)
     {
         IProductionLightingPort? port = null;
         try
@@ -414,7 +431,22 @@ internal sealed partial class ProductionLightingSession
 
             ThrowIfOrdinaryLightingWriteBlocked();
 
-            await port.SetLightingAsync(value, cancellationToken).ConfigureAwait(false);
+            if (writeOnlyEffectAdmission is null && !port.Capabilities.KeyboardEffectsWriteOnly)
+            {
+                await port.SetLightingAsync(value, cancellationToken).ConfigureAwait(false);
+            }
+            else if (writeOnlyEffectAdmission is { } admission
+                && port.Capabilities.KeyboardEffectsWriteOnly && port is IWriteOnlyKeyboardEffectPort writer)
+            {
+                await writer.SubmitKeyboardEffectAsync(value,
+                    () => RecoveryWritesAllowed() && lowPowerGate?.IsActive != true && admission(), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                throw new BladeWriteException(WriteSubmissionState.KnownNotApplied,
+                    "The exact-device lighting session does not support explicit unverified effects.");
+            }
         }
         catch (CapabilityUnavailableException)
         {

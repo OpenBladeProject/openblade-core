@@ -179,13 +179,14 @@ public sealed partial class MainViewModel
                 IndependentControls = zones is { IsWellFormed: true } ? zones : null,
                 ControlsKeyboardEffect = true,
                 Brightness = independentBrightness ?? 50,
-                LogoMode = independentLogo,
+                LogoMode = Capabilities.KeyboardEffectsWriteOnly ? null : independentLogo,
             };
             independentLightingEditorActive = false;
             controlsKeyboardEffect = true;
             independentLightingDelta = null;
             independentLightingCommitGeneration++;
-            lightingEditor.Load(LightingSettingsFactory.NormalizeLegacyOff(baseline));
+            lightingEditor.Load(LightingSettingsFactory.NormalizeLegacyOff(baseline),
+                observedBrightnessForUnconfirmedEffect: Capabilities.KeyboardEffectsWriteOnly ? independentBrightness : null);
             lightingEditor.SetEffectUnconfirmed(true);
             NotifyIndependentLightingPresentation();
         }
@@ -248,6 +249,8 @@ public sealed partial class MainViewModel
         NotifyComputed(nameof(CanControlLighting), CanControlLighting);
         NotifyComputed(nameof(IsKeyboardEffectSelectionVisible), IsKeyboardEffectSelectionVisible);
         NotifyComputed(nameof(ShowLightingEffectLabControls), ShowLightingEffectLabControls);
+        NotifyComputed(nameof(KeyboardEffectDescription), KeyboardEffectDescription);
+        NotifyComputed(nameof(IsLogoLightingVisible), IsLogoLightingVisible);
         NotifyComputed(nameof(LightingBrightnessMinimum), LightingBrightnessMinimum);
         NotifyComputed(nameof(HasLightingBrightnessValue), HasLightingBrightnessValue);
         NotifyComputed(nameof(LightingBrightnessValueText), LightingBrightnessValueText);

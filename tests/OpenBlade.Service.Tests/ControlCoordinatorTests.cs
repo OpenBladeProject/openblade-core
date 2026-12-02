@@ -79,13 +79,16 @@ public sealed class ControlCoordinatorTests
         Assert.Equal(0, device.LightingSetCalls);
     }
 
-    [Fact]
-    public async Task DesiredStateAppliesExplicitKeyboardEffectBeforeIndependentFields()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DesiredStateAppliesIndependentFieldsAndOnlyReadableEffects(bool writeOnly)
     {
         RecordingBladeDevice device = CreateMatchingDevice();
         device.Capabilities = device.Capabilities with
         {
             SupportsIndependentLightingControls = true,
+            KeyboardEffectsWriteOnly = writeOnly,
             SupportsKeyboardBrightness = true,
             SupportsVaporChamberLighting = true,
             LightingEffects = new HashSet<LightingEffect>
@@ -113,10 +116,18 @@ public sealed class ControlCoordinatorTests
             .ApplyDesiredStateOutcomeAsync(desired, default);
 
         Assert.Equal(ControlResultStatus.Applied, outcome.Results.Lighting.Status);
-        Assert.Contains("SetLighting", device.Calls);
         Assert.Contains("SetIndependentLighting", device.Calls);
-        Assert.True(device.Calls.IndexOf("SetLighting") < device.Calls.IndexOf("SetIndependentLighting"));
-        Assert.Equal(requested.Effect, device.State.Lighting!.Effect);
+        if (writeOnly)
+        {
+            Assert.DoesNotContain("SetLighting", device.Calls);
+            Assert.NotEqual(requested.Effect, device.State.Lighting?.Effect);
+        }
+        else
+        {
+            Assert.Contains("SetLighting", device.Calls);
+            Assert.True(device.Calls.IndexOf("SetLighting") < device.Calls.IndexOf("SetIndependentLighting"));
+            Assert.Equal(requested.Effect, device.State.Lighting!.Effect);
+        }
         Assert.Equal<byte?>(65, device.State.IndependentLighting!.Brightness);
         Assert.True(device.State.IndependentLighting.VaporChamberLightingEnabled);
     }

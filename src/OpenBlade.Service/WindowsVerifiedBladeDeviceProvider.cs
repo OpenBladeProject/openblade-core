@@ -443,6 +443,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
 
     private sealed class SerializedBladeDevice :
         IBladeDevice,
+        IWriteOnlyKeyboardEffectPort,
         IDeviceStateReadDiagnostics,
         IGpuClockOffsetManagementDevice,
         ISingleAttemptThermalDevice,
@@ -657,6 +658,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
                             lighting.Capabilities.LampArrayLightingAccess,
                         LogoLightingModes = lighting.Capabilities.LogoLightingModes,
                         SupportsIndependentLightingControls = lighting.Capabilities.SupportsIndependentLightingControls,
+                        KeyboardEffectsWriteOnly = lighting.Capabilities.KeyboardEffectsWriteOnly,
                         SupportsVaporChamberLighting = lighting.Capabilities.SupportsVaporChamberLighting,
                         SupportsTouchpadStatusIndicator = lighting.Capabilities.SupportsTouchpadStatusIndicator,
                         SupportsKeyboardBrightness =
@@ -2677,6 +2679,12 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
             LightingSettings value,
             CancellationToken cancellationToken) =>
             lightingSession.SetLightingAsync(value, cancellationToken);
+
+        public Task SubmitKeyboardEffectAsync(
+            LightingSettings value,
+            Func<bool> writeAllowed,
+            CancellationToken cancellationToken) =>
+            lightingSession.SubmitKeyboardEffectAsync(value, writeAllowed, cancellationToken);
 
         public Task SetIndependentLightingAsync(IndependentLightingSettings value, CancellationToken token) =>
             lightingSession.SetIndependentLightingAsync(value, token);

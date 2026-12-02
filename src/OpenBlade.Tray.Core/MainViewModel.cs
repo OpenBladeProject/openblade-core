@@ -4405,9 +4405,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
     public bool IsKeyboardEffectUnconfirmed => UsesIndependentLightingControls || lightingEditor.IsEffectUnconfirmed;
 
-    public string KeyboardEffectDescription => IsKeyboardEffectUnconfirmed
-        ? TrayText.Get("The active effect was set outside OpenBlade and cannot be read from firmware.")
-        : TrayText.Get("Choose a supported keyboard lighting effect.");
+    public string KeyboardEffectDescription => Capabilities.KeyboardEffectsWriteOnly
+        ? TrayText.Get("OpenBlade can send keyboard effects. The active effect cannot be read.")
+        : IsKeyboardEffectUnconfirmed
+            ? TrayText.Get("The active effect was set outside OpenBlade and cannot be read from firmware.")
+            : TrayText.Get("Choose a supported keyboard lighting effect.");
 
     public int LightingBrightnessEditor
     {
@@ -4640,7 +4642,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
     }
 
-    public bool IsLogoLightingVisible => AvailableLogoLightingModeOptions.Count > 0;
+    public bool IsLogoLightingVisible => AvailableLogoLightingModeOptions.Count > 0
+        && (!Capabilities.KeyboardEffectsWriteOnly || UsesIndependentLightingControls);
 
     public bool ShowObservedTouchpadLighting =>
         Capabilities.ObservedLightingZones.Contains(ObservedLightingZone.Touchpad);
@@ -6467,6 +6470,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 ControlsKeyboardEffect = Capabilities.SupportsIndependentLightingControls || preset.Lighting.ControlsKeyboardEffect,
             }, CommandCapabilities)
             && preset.Lighting.LogoMode is null
+            && (!Capabilities.KeyboardEffectsWriteOnly || preset.Lighting.IndependentControls is null)
             && Capabilities.LightingEffects.Contains(preset.Lighting.Effect)
             && (preset.Lighting.Parameters is not SequenceLightingParameters sequence
                 || string.Equals(
@@ -6487,8 +6491,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         EnsureImportedSequenceOption(preset.Lighting);
         LoadLightingEditor(preset.Lighting with
         {
-            LogoMode = LogoLightingModeEditor,
-            IndependentControls = MergeIndependentLighting(LightingDraft.IndependentControls, preset.Lighting.IndependentControls),
+            LogoMode = Capabilities.KeyboardEffectsWriteOnly ? null : LogoLightingModeEditor,
+            IndependentControls = Capabilities.KeyboardEffectsWriteOnly
+                ? null
+                : MergeIndependentLighting(LightingDraft.IndependentControls, preset.Lighting.IndependentControls),
             ControlsKeyboardEffect = Capabilities.SupportsIndependentLightingControls || preset.Lighting.ControlsKeyboardEffect,
         });
         lightingEditor.SetDirty(true);
@@ -7075,6 +7081,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             await SetIndependentLightingAsync(requested, token);
             return;
         }
+        bool writeOnlyKeyboardEffect = Capabilities.KeyboardEffectsWriteOnly && requested.ControlsKeyboardEffect;
         PowerSource sourceAtStart = ActivePowerSource;
         long revisionAtStart = latestAcceptedRevision;
         long connectionAtStart = connectionGeneration;
@@ -7094,8 +7101,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 result =>
                 {
                     resultStatus = result.Status;
-                    if (result.Status is ControlOperationStatus.Applied
-                            or ControlOperationStatus.Stored
+                    if (!writeOnlyKeyboardEffect
+                        && result.Status is (ControlOperationStatus.Applied or ControlOperationStatus.Stored)
                         && lightingPresentationGeneration == presentationGenerationAtStart)
                     {
                         MarkActiveProfileDraft(sourceAtStart, lighting: requested);
@@ -7115,6 +7122,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 {
                     if (!lightingEditor.ClearDirtyIfUnchanged(requested with { ControlsKeyboardEffect = false }))
                     {
+                        return;
+                    }
+                    if (writeOnlyKeyboardEffect)
+                    {
+                        lightingEditor.SetEffectUnconfirmed(true);
+                        if (latestStatus is { } observedStatus)
+                        {
+                            ApplyLightingPresentation(observedStatus, IsCheckingLaptopConnection(observedStatus));
+                        }
                         return;
                     }
                     if (resultStatus == ControlOperationStatus.Applied
@@ -8787,7 +8803,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         {
             PowerProfile saved = GetProfile(ActivePowerSource);
             LightingSettings current = activeProfileDraft.Lighting ?? LightingDraft;
-            if (UsesIndependentLightingControls)
+            if (UsesIndependentLightingControls || Capabilities.KeyboardEffectsWriteOnly)
             {
                 IndependentLightingSettings? savedControls = saved.Lighting.IndependentControls;
                 IndependentLightingSettings? currentControls = current.IndependentControls;
@@ -8835,7 +8851,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     }
 
     private ActiveProfileDraftValues SaveableProfileValues => new(
-        !UsesIndependentLightingControls && LogoLightingModeEditor is { } logoMode
+        !UsesIndependentLightingControls && !Capabilities.KeyboardEffectsWriteOnly
+            && LogoLightingModeEditor is { } logoMode
             && Capabilities.LogoLightingModes.Contains(logoMode) ? logoMode : null,
         SupportsStartupAnimation ? StartupAnimationEnabled : null,
         SupportsFunctionKeyPrimary

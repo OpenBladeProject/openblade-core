@@ -65,7 +65,23 @@ internal sealed partial class ExperimentalBladePort
         ExperimentalBladeModel model,
         bool enabled)
     {
-        if (!enabled || !SupportsExperimentalLighting(model) || SupportsOnlyIndependentLighting(model))
+        if (!enabled || !SupportsExperimentalLighting(model))
+        {
+            return new HashSet<LightingEffect>();
+        }
+
+        if (UsesSynapseWriteOnlyKeyboardEffects(model))
+        {
+            return new HashSet<LightingEffect>
+            {
+                LightingEffect.Off,
+                LightingEffect.Static,
+                LightingEffect.Breathing,
+                LightingEffect.Spectrum,
+                LightingEffect.Wave,
+            };
+        }
+        if (SupportsOnlyIndependentLighting(model))
         {
             return new HashSet<LightingEffect>();
         }
@@ -181,7 +197,8 @@ internal sealed partial class ExperimentalBladePort
 
     internal static bool SupportsExperimentalWaveDirectionSelection(
         ExperimentalBladeModel model) => model.ProductId == 0x02A0
-            || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model);
+            || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model)
+            || UsesSynapseWriteOnlyKeyboardEffects(model);
 
     internal static bool SupportsExperimentalUniformFrames(
         ExperimentalBladeModel model,
@@ -192,7 +209,8 @@ internal sealed partial class ExperimentalBladePort
         ExperimentalBladeModel model,
         bool enabled) => !enabled
             ? new HashSet<BreathingColorMode>()
-            : model.ProductId == 0x02A0 || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model)
+            : model.ProductId == 0x02A0 || SupportsExperimentalGridAnimation(model)
+                || SupportsReviewedMcuLighting(model) || UsesSynapseWriteOnlyKeyboardEffects(model)
                 ? new HashSet<BreathingColorMode>(Enum.GetValues<BreathingColorMode>())
                 : model.ProductId == 0x0255
                 ? new HashSet<BreathingColorMode>
@@ -564,6 +582,11 @@ internal sealed partial class ExperimentalBladePort
         {
             throw new CapabilityUnavailableException(
                 "The requested lighting setting is not admitted for this experimental model.");
+        }
+
+        if (UsesSynapseWriteOnlyKeyboardEffects(model))
+        {
+            throw new CapabilityUnavailableException("This exact model requires a direct keyboard effect submission.");
         }
 
         ExperimentalGridLightingEffect? gridEffect = IsExperimentalGridRequest(settings)
@@ -1220,7 +1243,7 @@ internal sealed partial class ExperimentalBladePort
                     .Contains(parameters.ColorMode),
             LightingEffect.Wave => settings.Parameters is
                 WaveLightingParameters { Direction: LightingDirection.Rightward }
-                || (model.ProductId == 0x02A0 || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model))
+                || SupportsExperimentalWaveDirectionSelection(model)
                     && settings.Parameters is WaveLightingParameters,
             LightingEffect.Sequence => settings.Parameters is SequenceLightingParameters sequence
                 && (model.ProductId == 0x02A0 && sequence.LayoutId == KeyboardLightingLayoutIds.Rz09_0484

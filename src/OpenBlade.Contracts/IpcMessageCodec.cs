@@ -17,7 +17,8 @@ public static class OpenBladeIpc
     // local dimming capability and state, and the local dimming Clear request.
     // Protocol 89 adds the RZ09-0530 keyboard-MCU edition for regional key maps.
     // Protocol 90 reports cooling-pad lighting left in place while OpenBlade controls the fan.
-    public const int ProtocolVersion = 90;
+    // Protocol 91 identifies keyboards that accept effects without reporting the active effect.
+    public const int ProtocolVersion = 91;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;
@@ -986,9 +987,12 @@ public static class IpcMessageCodec
                 FirmwareGamingGpuOverclockAccess = null,
                 LocalDimming = null,
                 SupportsIndependentLightingControls = false,
+                KeyboardEffectsWriteOnly = false,
                 CustomPerformance = ProjectProtocol51CustomCapabilities(
                     status.Capabilities.CustomPerformance),
-                LightingEffects = IsProtocol51LightingLayout(
+                LightingEffects = status.Capabilities.KeyboardEffectsWriteOnly
+                    ? new HashSet<LightingEffect>()
+                    : IsProtocol51LightingLayout(
                     status.Capabilities.KeyboardLightingLayoutId)
                         ? status.Capabilities.LightingEffects
                         : status.Capabilities.LightingEffects

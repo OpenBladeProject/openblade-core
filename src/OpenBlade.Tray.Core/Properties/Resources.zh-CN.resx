@@ -1149,6 +1149,9 @@
   <data name="Temporary full charge state unavailable" xml:space="preserve">
     <value>临时充满电状态不可用</value>
   </data>
+  <data name="OpenBlade can send keyboard effects. The active effect cannot be read." xml:space="preserve">
+    <value>OpenBlade 可以设置键盘灯效，但无法读取当前灯效。</value>
+  </data>
   <data name="The active effect was set outside OpenBlade and cannot be read from firmware." xml:space="preserve">
     <value>当前效果并非由 OpenBlade 设置，且无法从固件中读取。</value>
   </data>

@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- Choose Off, Static, Breathing, Spectrum, and Wave on the Blade 15 Advanced (Mid 2021, RZ09-0409). OpenBlade sends the chosen effect when you request it. The active effect stays unknown, and profiles leave the effect alone. ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
+
 ### Fixed
 
 - Remove the incorrect **Incompatible hardware** warning from Dashboard and About on source-reviewed Blade laptops such as the Blade 15 Advanced (Mid 2021, RZ09-0409). ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))

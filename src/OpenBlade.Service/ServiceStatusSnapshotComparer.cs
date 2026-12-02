@@ -118,6 +118,7 @@ internal static class ServiceStatusSnapshotComparer
             && left.WritableSpecialKeySlots == right.WritableSpecialKeySlots
             && left.LampArrayLightingAccess == right.LampArrayLightingAccess
             && left.SupportsIndependentLightingControls == right.SupportsIndependentLightingControls
+            && left.KeyboardEffectsWriteOnly == right.KeyboardEffectsWriteOnly
             && left.SupportsVaporChamberLighting == right.SupportsVaporChamberLighting
             && left.SupportsTouchpadStatusIndicator == right.SupportsTouchpadStatusIndicator
             && left.ObservedPowerSourceBehaviors.SequenceEqual(

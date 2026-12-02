@@ -147,6 +147,8 @@ public sealed class ConfirmedStateDriftTracker
         RemoveExternalChange(subsystem);
     }
 
+    internal void InvalidateIndependentBrightnessBaseline() => independentBrightness = null;
+
     private void ObserveValue<T>(
         T? observed,
         ref T? baseline,

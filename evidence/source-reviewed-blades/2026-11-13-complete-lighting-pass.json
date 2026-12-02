@@ -75,6 +75,10 @@
     {
       "path": "2026-11-13-hybrid-lighting-review.json",
       "sha256": "7277d17b85a335e35f05e93bbf295da544e1d745a7b64da8adab29796036f257"
+    },
+    {
+      "path": "2026-12-02-rz09-0409-write-only-keyboard-effects.json",
+      "sha256": "dd46983278b615716846fba37bf532c918cb845dd941b44f8be013fd5ef21978"
     }
   ],
   "models": [
@@ -330,22 +334,24 @@
     {
       "model": "RZ09-0409",
       "pid": "0276",
-      "primaryEvidence": "Exact-model Synapse independent fields; pinned OpenRazer/OpenRGB setter cross-check after MCU inventory",
+      "primaryEvidence": "Exact-model Synapse independent fields and legacy wired built-in effect setter.",
       "mcuAvailabilityRecord": "2026-11-13-mcu-availability.json",
       "upstreamReview": "2026-11-13-upstream-lighting.json",
+      "writeOnlyEffectProof": "2026-12-02-rz09-0409-write-only-keyboard-effects.json",
+      "keyboardEffectsWriteOnly": true,
       "brightness": true,
       "logo": [
         "Off",
         "Static",
         "Breathing"
       ],
-      "writableEffects": [],
+      "writableEffects": ["Off", "Static", "Breathing", "Spectrum", "Wave"],
       "independentFieldControls": true,
-      "frameTransport": "Upstream setters are evidence only; independent firmware effect baseline/restoration is not established.",
+      "frameTransport": "Legacy 03/0B row traffic observed on the exact device. Host framing remains outside the admitted controls.",
       "geometry": "Not admitted by this backend; exact upstream declarations are recorded separately.",
       "keyMap": "No exact physical input-to-light map admitted.",
-      "readback": "Independent brightness and available logo fields; keyboard effect/RGB unavailable.",
-      "restoration": "Field-specific baseline and readback; no effect or pixel write.",
+      "readback": "Independent brightness and available logo fields. Built-in effect writes have acknowledgement only.",
+      "restoration": "Field-specific baseline and readback. Direct effect requests do not restore or replay keyboard effects.",
       "gaps": [
         "No exact-model keyboard MCU located in reviewed sources.",
         "Upstream effect getters use software intent, without an independently confirmed firmware baseline."

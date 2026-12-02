@@ -657,6 +657,8 @@ type interface OpenBlade.Protocol.ITemporaryFullChargeValidationRunFactory
   method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.ITemporaryFullChargeValidationPort>> OpenAsync(System.Threading.CancellationToken cancellationToken)
 type interface OpenBlade.Protocol.IWindowsServiceSource
   method abstract System.Collections.Generic.IReadOnlyList<OpenBlade.Protocol.WindowsServiceSnapshot> GetServices()
+type interface OpenBlade.Protocol.IWriteOnlyKeyboardEffectPort
+  method abstract System.Threading.Tasks.Task SubmitKeyboardEffectAsync(OpenBlade.Contracts.LightingSettings value, System.Func<System.Boolean> writeAllowed, System.Threading.CancellationToken cancellationToken)
 type static class OpenBlade.Protocol.KeyboardLightingFrameStream
   method static OpenBlade.Protocol.CoolingPadMirrorFrame get_Latest()
   property OpenBlade.Protocol.CoolingPadMirrorFrame Latest { get; }

@@ -6888,6 +6888,143 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         Assert.False(context.Provider.TryGetOwnedKeyTriggeredLightingDevice(out _));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteOnlyKeyboardEffect_SubmitsWithoutConfirmationOrOverride(bool turnOff)
+    {
+        TestContext context = await CreateWriteOnlyLightingContextAsync();
+        LightingSettings effect = turnOff
+            ? LightingSettingsFactory.Off()
+            : LightingSettingsFactory.SpectrumCycling(60);
+        LightingSettings requested = effect with { ControlsKeyboardEffect = true };
+        var submission = new ManualOverride<LightingSettings>(requested, OverrideLifetime.Persistent);
+
+        ControlOperationResult result = await context.Runtime.SetLightingOverrideAsync(submission, default);
+
+        Assert.Equal(ControlOperationStatus.Applied, result.Status);
+        Assert.Contains("does not report", result.Message);
+        Assert.Equal(1, context.Device.LightingSetCalls);
+        Assert.Null(context.Runtime.GetStatus().ConfirmedState!.Lighting);
+        Assert.Null(context.Runtime.GetStatus().LightingOverride);
+        Assert.Empty(context.Runtime.GetStatus().UnconfirmedWrites);
+
+        context.Telemetry.Current = CreateTelemetry(PowerSource.Battery);
+        await context.Runtime.HandlePowerSourceChangedAsync(default);
+        Assert.Equal(1, context.Device.LightingSetCalls);
+        Assert.Null(context.Runtime.GetStatus().LightingOverride);
+    }
+
+    [Fact]
+    public async Task WriteOnlyKeyboardEffect_AmbiguousSubmissionBlocksAnotherEffect()
+    {
+        TestContext context = await CreateWriteOnlyLightingContextAsync();
+        context.Device.LightingFailure = new BladeWriteException(
+            WriteSubmissionState.Indeterminate, "The effect may have reached the keyboard.");
+        LightingSettings requested = LightingSettingsFactory.SpectrumCycling(60) with { ControlsKeyboardEffect = true };
+        var submission = new ManualOverride<LightingSettings>(requested, OverrideLifetime.UntilPowerSourceChange);
+
+        ControlOperationResult result = await context.Runtime.SetLightingOverrideAsync(submission, default);
+
+        Assert.Equal(ControlOperationStatus.Failed, result.Status);
+        Assert.Contains(DeviceSubsystem.Lighting, context.Runtime.GetStatus().UnconfirmedWrites);
+        Assert.Null(context.Runtime.GetStatus().LightingOverride);
+        Assert.Null(context.Runtime.GetStatus().ConfirmedState!.Lighting);
+
+        context.Device.LightingFailure = null;
+        Assert.Equal(ControlOperationStatus.Blocked,
+            (await context.Runtime.SetLightingOverrideAsync(submission, default)).Status);
+        Assert.Equal(1, context.Device.LightingSetCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteOnlyKeyboardEffect_RejectsMixedIndependentFields(bool includesLogo)
+    {
+        TestContext context = await CreateWriteOnlyLightingContextAsync();
+        LightingSettings requested = LightingSettingsFactory.SpectrumCycling(60) with
+        {
+            ControlsKeyboardEffect = true,
+            LogoMode = includesLogo ? LogoLightingMode.Static : null,
+            IndependentControls = includesLogo ? null : new(Brightness: 70),
+        };
+        var submission = new ManualOverride<LightingSettings>(requested, OverrideLifetime.Persistent);
+
+        ControlOperationResult result = await context.Runtime.SetLightingOverrideAsync(submission, default);
+
+        Assert.Equal(ControlOperationStatus.Blocked, result.Status);
+        Assert.Equal(0, context.Device.LightingSetCalls);
+        Assert.Null(context.Runtime.GetStatus().LightingOverride);
+    }
+
+    [Fact]
+    public async Task WriteOnlyKeyboardEffect_RejectsControllerThatAppearsAfterInitialRefresh()
+    {
+        TestContext context = await CreateWriteOnlyLightingContextAsync();
+        context.Monitor.AfterObserve = () => context.Monitor.Current = new(["Razer Synapse Service"], null);
+        var submission = new ManualOverride<LightingSettings>(
+            LightingSettingsFactory.Off() with { ControlsKeyboardEffect = true }, OverrideLifetime.UntilPowerSourceChange);
+
+        ControlOperationResult result = await context.Runtime.SetLightingOverrideAsync(submission, default);
+
+        Assert.NotEqual(ControlOperationStatus.Applied, result.Status);
+        Assert.Equal(0, context.Device.LightingSetCalls);
+        Assert.Empty(context.Runtime.GetStatus().UnconfirmedWrites);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteOnlyKeyboardEffect_StopsRemainingWritesWhenFreshAuthorityCloses(bool loseSession)
+    {
+        TestContext context = await CreateWriteOnlyLightingContextAsync();
+        bool stillControlsSession = true;
+        context.Device.AfterSetter = _ =>
+        {
+            if (loseSession)
+            {
+                stillControlsSession = false;
+            }
+            else
+            {
+                context.Monitor.Current = new([], "Controller presence could not be observed.");
+            }
+        };
+        var submission = new ManualOverride<LightingSettings>(
+            LightingSettingsFactory.SpectrumCycling(60) with { ControlsKeyboardEffect = true },
+            OverrideLifetime.UntilPowerSourceChange);
+
+        ControlOperationResult result = await context.Runtime.SetLightingOverrideAsync(
+            submission, () => stillControlsSession, default);
+
+        Assert.Equal(ControlOperationStatus.Failed, result.Status);
+        Assert.Equal(1, context.Device.LightingSetCalls);
+        Assert.Equal(0, context.Device.WriteOnlyBrightnessSubmissions);
+        Assert.Contains(DeviceSubsystem.Lighting, context.Runtime.GetStatus().UnconfirmedWrites);
+    }
+
+    private async Task<TestContext> CreateWriteOnlyLightingContextAsync()
+    {
+        TestContext context = CreateContext(providerAvailable: true);
+        context.Device.Capabilities = DeviceCapabilities.SafeTargetDefaults() with
+        {
+            SupportsIndependentLightingControls = true,
+            SupportsKeyboardBrightness = true,
+            LightingEffects = new HashSet<LightingEffect> { LightingEffect.Off, LightingEffect.Spectrum },
+            KeyboardEffectsWriteOnly = true,
+        };
+        context.Device.ConfirmedState = context.Device.ConfirmedState with
+        {
+            Lighting = null,
+            IndependentLighting = new(Brightness: 50),
+        };
+        context.Device.SuppressConfirmationFor = DeviceSubsystem.Lighting;
+        context.Device.LightingOwnershipAfterSet = LightingRendererOwnershipState.None;
+        await context.Runtime.ObserveAsync(default);
+        return context;
+    }
+
     [Fact]
     public async Task WindowsDynamicLightingMode_PersistsAndBlocksKeyboardWrites()
     {
@@ -32654,6 +32791,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
     private sealed class CountingBladeDevice :
         IBladeDevice,
+        IWriteOnlyKeyboardEffectPort,
         IGpuClockOffsetManagementDevice,
         ISingleAttemptThermalDevice,
         IOwnedBatterySaverFanStopReleaseDevice,
@@ -33649,6 +33787,28 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
             AfterSetter?.Invoke(DeviceSubsystem.Battery);
             return Task.CompletedTask;
+        }
+
+        public int WriteOnlyBrightnessSubmissions { get; private set; }
+
+        public async Task SubmitKeyboardEffectAsync(
+            LightingSettings value,
+            Func<bool> writeAllowed,
+            CancellationToken cancellationToken)
+        {
+            if (!writeAllowed())
+            {
+                throw new BladeWriteException(WriteSubmissionState.KnownNotApplied, "Effect write authority closed.");
+            }
+            await SetLightingAsync(value, cancellationToken);
+            if (value.Effect != LightingEffect.Off)
+            {
+                if (!writeAllowed())
+                {
+                    throw new BladeWriteException(WriteSubmissionState.Indeterminate, "Brightness write authority closed.");
+                }
+                WriteOnlyBrightnessSubmissions++;
+            }
         }
 
         public Task SetLightingAsync(LightingSettings value, CancellationToken cancellationToken)

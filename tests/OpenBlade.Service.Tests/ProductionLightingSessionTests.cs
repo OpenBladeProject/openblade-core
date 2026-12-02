@@ -11,6 +11,29 @@ public sealed class ProductionLightingSessionTests
     private static readonly TimeSpan TestDeadlockGuard = TimeSpan.FromSeconds(5);
 
     [Fact]
+    public async Task WriteOnlyEffect_UsesDedicatedPortAndCarriesAdmissionThroughProvider()
+    {
+        var port = new FakeLightingPort(keyboardEffectsWriteOnly: true);
+        var factory = new FakeLightingFactory(port) { Capabilities = port.Capabilities };
+        using var provider = new WindowsVerifiedBladeDeviceProvider(
+            () => Probe(BatteryValidationProbeClassification.Ready),
+            Adapt(new FakeQueryFactory()), UnavailableFanRpmFactory(), factory);
+        Assert.True(provider.TryGetVerifiedDevice(out IBladeDevice device));
+        var writer = Assert.IsAssignableFrom<IWriteOnlyKeyboardEffectPort>(device);
+        LightingSettings effect = LightingSettingsFactory.Off() with { ControlsKeyboardEffect = true };
+
+        await Assert.ThrowsAsync<CapabilityUnavailableException>(() => device.SetLightingAsync(effect, default));
+        BladeWriteException refusal = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            writer.SubmitKeyboardEffectAsync(effect, static () => false, default));
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, refusal.SubmissionState);
+        Assert.Empty(port.WriteOnlySubmissions);
+
+        await writer.SubmitKeyboardEffectAsync(effect, static () => true, default);
+        Assert.Equal(effect, Assert.Single(port.WriteOnlySubmissions));
+        Assert.Empty(port.Writes);
+    }
+
+    [Fact]
     public async Task RendererRequirement_UsesRetainedBackendWithoutOpeningOrWriting()
     {
         var port = new FakeLightingPort { LightingRequiresRendererOwnership = false };

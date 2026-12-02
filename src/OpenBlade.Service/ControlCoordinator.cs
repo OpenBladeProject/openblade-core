@@ -1605,6 +1605,52 @@ public sealed class ControlCoordinator
             ? outcome with { ConfirmationUnavailable = true, PreWriteState = baseline }
             : outcome;
     }
+
+    internal async Task<ScopedApplyOutcome> SubmitWriteOnlyKeyboardEffectAsync(
+        LightingSettings value,
+        Func<bool> writeAllowed,
+        CancellationToken cancellationToken)
+    {
+        const string name = "Keyboard effect";
+        DeviceCapabilities? capabilities = null;
+        bool writeAttempted = false;
+        try
+        {
+            capabilities = await device.ReadCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!capabilities.KeyboardEffectsWriteOnly || device is not IWriteOnlyKeyboardEffectPort writer
+                || !value.ControlsKeyboardEffect
+                || value.IndependentControls is not null || value.LogoMode is not null
+                || !IsLightingValid(value) || !capabilities.LightingEffects.Contains(value.Effect))
+            {
+                return new(Unsupported(name), null, false, false, capabilities, false);
+            }
+            writeAttempted = true;
+            await writer.SubmitKeyboardEffectAsync(value, writeAllowed, cancellationToken).ConfigureAwait(false);
+            return new(AppliedWithoutReadback(name), null, true, false, capabilities, false);
+        }
+        catch (CapabilityUnavailableException exception)
+        {
+            return new(CapabilityRefused(name, exception), null, false, false, capabilities, false);
+        }
+        catch (BladeWriteException exception) when (
+            exception.SubmissionState == WriteSubmissionState.KnownNotApplied)
+        {
+            return new(WriteRejected(name, exception), null, false, false, capabilities, false,
+                WriteSubmissionState: exception.SubmissionState, WriteFailurePhase: exception.FailurePhase);
+        }
+        catch (OperationCanceledException) when (!writeAttempted && cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            return new(writeAttempted ? Indeterminate(name, exception) : ReadFailure(name, exception),
+                null, writeAttempted, false, capabilities, !writeAttempted || IsTerminalDeviceFailure(exception),
+                ConfirmationUnavailable: writeAttempted,
+                WriteSubmissionState: writeAttempted ? WriteSubmissionState.Indeterminate : null);
+        }
+    }
     internal async Task<FullTransitionApplyOutcome> ApplyDesiredStateOutcomeAsync(
         DesiredDeviceState desired,
         CancellationToken cancellationToken,
@@ -3326,7 +3372,8 @@ public sealed class ControlCoordinator
 
     internal static bool UsesIndependentLighting(DeviceCapabilities? capabilities, LightingSettings value) =>
         capabilities is { SupportsIndependentLightingControls: true }
-        && (!value.ControlsKeyboardEffect || capabilities.LightingEffects.Count == 0);
+        && (!value.ControlsKeyboardEffect || capabilities.LightingEffects.Count == 0
+            || capabilities.KeyboardEffectsWriteOnly);
 
     // Reconciliation must use the same authority as the actual write, even
     // when a stored profile opts into an effect this port cannot offer.

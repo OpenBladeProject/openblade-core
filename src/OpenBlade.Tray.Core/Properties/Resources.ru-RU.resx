@@ -1149,6 +1149,9 @@
   <data name="Temporary full charge state unavailable" xml:space="preserve">
     <value>Состояние временной зарядки до 100% недоступно</value>
   </data>
+  <data name="OpenBlade can send keyboard effects. The active effect cannot be read." xml:space="preserve">
+    <value>OpenBlade может менять эффекты клавиатуры. Текущий эффект недоступен для чтения.</value>
+  </data>
   <data name="The active effect was set outside OpenBlade and cannot be read from firmware." xml:space="preserve">
     <value>Активный эффект был задан вне OpenBlade и не может быть прочитан из прошивки.</value>
   </data>

@@ -198,6 +198,16 @@ public interface IProductionLightingPort : IAsyncDisposable
     }
 }
 
+public interface IWriteOnlyKeyboardEffectPort
+{
+    /// <summary>
+    /// Submits an explicit effect and checks request authority at each native write.
+    /// Success acknowledges submission. The active effect remains unreadable.
+    /// </summary>
+    Task SubmitKeyboardEffectAsync(
+        LightingSettings value, Func<bool> writeAllowed, CancellationToken cancellationToken);
+}
+
 public interface IProductionLightingPortFactory
 {
     DeviceCapabilities Capabilities { get; }

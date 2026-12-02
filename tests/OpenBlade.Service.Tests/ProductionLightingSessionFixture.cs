@@ -108,7 +108,8 @@ internal static class ProductionLightingSessionFixture
             inner.Log(logLevel, eventId, state, exception, formatter);
     }
 
-    internal sealed class FakeLightingPort : IProductionLightingPort, ILightingRecoveryWriteAdmission
+    internal sealed class FakeLightingPort : IProductionLightingPort, ILightingRecoveryWriteAdmission,
+        IWriteOnlyKeyboardEffectPort
     {
         public FakeLightingPort(
             bool supportsKeyboardBrightness = true,
@@ -116,7 +117,8 @@ internal static class ProductionLightingSessionFixture
             IReadOnlySet<LightingRefreshRate>? supportedLightingRefreshRates = null,
             bool supportsUniformLightingFrames = false,
             IReadOnlySet<ObservedLightingZone>? observedLightingZones = null,
-            bool supportsZoneFields = false)
+            bool supportsZoneFields = false,
+            bool keyboardEffectsWriteOnly = false)
         {
             Capabilities = new DeviceCapabilities(
                 new HashSet<PerformancePreset>(),
@@ -127,6 +129,7 @@ internal static class ProductionLightingSessionFixture
                 false)
             {
                 SupportsKeyboardBrightness = supportsKeyboardBrightness,
+                KeyboardEffectsWriteOnly = keyboardEffectsWriteOnly,
                 SupportsPlaybackMuteIndicator = true,
                 SpecialKeyBindingsAccess = DeviceFeatureAccess.ReadWrite,
                 WritableSpecialKeySlots =
@@ -266,6 +269,21 @@ internal static class ProductionLightingSessionFixture
             return LogoReadFailure is null
                 ? Task.FromResult(LogoState)
                 : Task.FromException<LogoLightingMode?>(LogoReadFailure);
+        }
+
+        public List<LightingSettings> WriteOnlySubmissions { get; } = [];
+
+        public Task SubmitKeyboardEffectAsync(
+            LightingSettings value,
+            Func<bool> writeAllowed,
+            CancellationToken cancellationToken)
+        {
+            if (!writeAllowed())
+            {
+                throw new BladeWriteException(WriteSubmissionState.KnownNotApplied, "Effect write authority closed.");
+            }
+            WriteOnlySubmissions.Add(value);
+            return Task.CompletedTask;
         }
 
         public Task SetLightingAsync(

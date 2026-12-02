@@ -18,6 +18,11 @@ internal sealed partial class ExperimentalBladePort
     private static bool SupportsOnlyIndependentLighting(ExperimentalBladeModel model) =>
         SupportsIndependentLighting(model) && !SupportsReviewedMcuLighting(model);
 
+    // Product 630 selects the legacy Synapse matrix setter on exact 0276.
+    // Its wired source does not establish an active-effect reader.
+    private static bool UsesSynapseWriteOnlyKeyboardEffects(ExperimentalBladeModel model) =>
+        model.ProductId == 0x0276;
+
     private static bool UsesLegacyReviewedMcuEffectSetter(ExperimentalBladeModel model) =>
         model.ProductId is 0x0245 or 0x028A or 0x028B or 0x028C;
 

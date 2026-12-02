@@ -25,6 +25,7 @@ public sealed class IpcWireShapeManifestTests
             manifest,
             StringComparison.Ordinal);
         Assert.Contains("property controlsKeyboardEffect:System.Boolean member ignore=WhenWritingDefault", manifest, StringComparison.Ordinal);
+        Assert.Contains("property keyboardEffectsWriteOnly:System.Boolean member ignore=WhenWritingDefault", manifest, StringComparison.Ordinal);
         Assert.Contains("property supportsBreathingColorSelection:System.Boolean member", manifest, StringComparison.Ordinal);
         Assert.Contains("property supportsWaveDirectionSelection:System.Boolean member", manifest, StringComparison.Ordinal);
         Assert.Contains("property blade18KeyboardLayoutId:System.Byte? member", manifest, StringComparison.Ordinal);
@@ -103,6 +104,8 @@ public sealed class IpcWireShapeManifestTests
             89 => "DF84C6FAB3E8A12689F1F0CFC6AFECFC75A1411F8BA10B51757DE3FF5C931DE3",
             // Protocol 90 reports cooling-pad lighting left in place while OpenBlade controls the fan.
             90 => "5272DE3A5FC984CA2D9E78FB756E1667E07D26C7A11B1AAE61794E63E5B87BCE",
+            // Protocol 91 identifies keyboards with write-only effect submission.
+            91 => "27DF674E0CD4C0497997F04D08D788AB33A10F11CE707629F80CEAA36525E345",
             _ => null,
         };
 

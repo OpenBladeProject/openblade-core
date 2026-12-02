@@ -1149,6 +1149,9 @@
   <data name="Temporary full charge state unavailable" xml:space="preserve">
     <value>Temporary full charge state unavailable</value>
   </data>
+  <data name="OpenBlade can send keyboard effects. The active effect cannot be read." xml:space="preserve">
+    <value>OpenBlade can send keyboard effects. The active effect cannot be read.</value>
+  </data>
   <data name="The active effect was set outside OpenBlade and cannot be read from firmware." xml:space="preserve">
     <value>The active effect was set outside OpenBlade and cannot be read from firmware.</value>
   </data>

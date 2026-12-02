@@ -400,7 +400,8 @@ internal sealed class LightingEditorState
 
     public void Load(
         LightingSettings value,
-        bool startUnconfirmedEffectAtDefaultBrightness = false)
+        bool startUnconfirmedEffectAtDefaultBrightness = false,
+        byte? observedBrightnessForUnconfirmedEffect = null)
     {
         independentControls = value.IndependentControls;
         if (value.Parameters is SequenceLightingParameters sequence)
@@ -408,7 +409,7 @@ internal sealed class LightingEditorState
             importedSequenceParameters = sequence;
         }
         int brightness = value.Effect == LightingEffect.Off
-            ? 0
+            ? observedBrightnessForUnconfirmedEffect.GetValueOrDefault()
             : value.Brightness == 0
                 ? DefaultBrightness
                 : value.Brightness;
