@@ -250,6 +250,17 @@ jobs:
           cargo test --locked -p openblade-domain --features hyperboost,thermal-history --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-domain --features hyperboost,thermal-history --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The Fan Stop domain (thermal policy, guardian reservation store, direct-duty
+      # journal and operation, safety sampler) against the vectors the managed
+      # Service and Capture tests record. It is pure: no test runs a real supplier.
+      - name: Test and lint the domain fan-stop feature
+        if: ${{ !matrix.part }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-domain --features fan-stop --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-domain --features fan-stop --all-targets --target ${{ matrix.target }} -- -D warnings
+
       # The workspace build leaves the production Session GPU close backend
       # off. Its tests drive scripted process seams only; none opens, signals
       # or closes a real process.
