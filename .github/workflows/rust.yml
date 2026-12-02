@@ -251,8 +251,9 @@ jobs:
           cargo clippy --locked -p openblade-domain --features hyperboost,thermal-history --all-targets --target ${{ matrix.target }} -- -D warnings
 
       # The Fan Stop domain (thermal policy, guardian reservation store, direct-duty
-      # journal and operation, safety sampler) against the vectors the managed
-      # Service and Capture tests record. It is pure: no test runs a real supplier.
+      # journal and operation, safety sampler, reviewed contracts and the typed EC
+      # mailbox over a scripted byte port) against the vectors the managed Service
+      # and Capture tests record. It is pure: no test runs a real supplier or port.
       - name: Test and lint the domain fan-stop feature
         if: ${{ !matrix.part }}
         run: |

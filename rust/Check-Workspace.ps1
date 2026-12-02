@@ -93,12 +93,14 @@ try {
         # fan_stop_reservation_vectors the guardian reservation store vectors.
         # fan_stop_journal_vectors reads the managed direct-duty journal and coordinator
         # vectors and pins the journal's crash points; fan_stop_sampler pins the safety
-        # sampler and its admission conditions. All four compile only with the fan-stop feature.
+        # sampler and its admission conditions. fan_stop_mailbox pins the reviewed contract
+        # catalog and the direct-duty Stop and Auto through the typed EC mailbox. All five compile
+        # only with the fan-stop feature.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
-            'fan_stop_journal_vectors', 'fan_stop_sampler')
+            'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
