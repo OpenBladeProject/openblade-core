@@ -2213,8 +2213,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         && !IsFirmwareAdmissionBlocked
         && !IsCheckingLaptopConnection(latestStatus);
 
+    public IReadOnlyList<string> ReportedRazerControllers => latestStatus?.PotentialControllers ?? [];
+
+    public bool CanOfferRazerControllerStop => IsConnected
+        && HasUnverifiedControllerAdvisory
+        && latestStatus?.ControlAccess == SessionControlAccess.Active
+        && ReportedRazerControllers.Count != 0
+        && !HasControllerDetectionWarning;
+
     private static string LaptopSettingsReadUnavailableMessage => TrayText.Get(
-        "OpenBlade couldn’t read the laptop’s current settings. Close Synapse if it is running, then select Check current state. If controls stay unavailable, export diagnostics.");
+        "OpenBlade couldn’t read the laptop’s current settings. In About, open Troubleshooting to check for running Razer software. Close it if possible, then select Check current state. If controls stay unavailable, export diagnostics.");
 
     private bool IsFirmwareAdmissionBlocked =>
         latestStatus?.FirmwareCompatibility
@@ -9716,6 +9724,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         NotifyComputed(nameof(TroubleshootingKeyboardDriverModeStatus), TroubleshootingKeyboardDriverModeStatus);
         NotifyComputed(nameof(TroubleshootingUsbDeviceStatus), TroubleshootingUsbDeviceStatus);
         NotifyComputed(nameof(TroubleshootingOtherRazerSoftwareStatus), TroubleshootingOtherRazerSoftwareStatus);
+        NotifyComputed(nameof(CanOfferRazerControllerStop), CanOfferRazerControllerStop);
         NotifyComputed(nameof(AboutServiceVersionStatus), AboutServiceVersionStatus);
         NotifyComputed(nameof(AboutDetectedLaptopStatus), AboutDetectedLaptopStatus);
         NotifyComputed(nameof(DetectedFirmware), DetectedFirmware);

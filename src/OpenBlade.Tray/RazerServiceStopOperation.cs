@@ -155,6 +155,20 @@ internal static class RazerServiceStopOperation
         return new(stoppedOrRemoved, ActiveServices(finalInventory));
     }
 
+    internal static IReadOnlyList<string> UnconfirmedSoftware(
+        RazerServiceInventory finalInventory,
+        IReadOnlyList<string> unconfirmedProcesses,
+        IReadOnlyList<string> runningControllers)
+    {
+        IEnumerable<string> activeServices = finalInventory.Complete
+            ? ActiveServices(finalInventory).Select(service => service.DisplayName)
+            : [];
+
+        return activeServices.Concat(unconfirmedProcesses).Concat(runningControllers)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
     internal static async Task<RazerServiceStopExecutionResult> StopAllAsync(
         CancellationToken cancellationToken)
     {

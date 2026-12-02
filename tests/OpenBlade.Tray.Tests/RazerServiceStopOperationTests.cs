@@ -88,6 +88,25 @@ public sealed class RazerServiceStopOperationTests
     }
 
     [Fact]
+    public void UnconfirmedSoftwareIncludesControllerThatRemainsAfterServiceStops()
+    {
+        RazerServiceInventory final = RazerServiceStopOperation.CreateInventory(
+        [
+            Snapshot("RGS", "Razer Gaming Services Updater") with { Status = ServiceControllerStatus.Stopped },
+        ]);
+
+        Assert.Equal(["RazerAppEngine"], RazerServiceStopOperation.UnconfirmedSoftware(
+            final, [], ["RazerAppEngine"]));
+    }
+
+    [Fact]
+    public void UnconfirmedSoftwarePreservesKnownProcessNamesWhenServiceInventoryFails()
+    {
+        Assert.Equal(["razerwdl.exe", "RazerAppEngine"], RazerServiceStopOperation.UnconfirmedSoftware(
+            new([], "enumeration failed"), ["razerwdl.exe"], ["RazerAppEngine", "RAZERWDL.EXE"]));
+    }
+
+    [Fact]
     public async Task ExecuteFailsClosedWhenEnumerationFails()
     {
         int stopCalls = 0;
