@@ -3528,18 +3528,27 @@ domain, and hold nothing else. Nothing opens `\.\inpoutx64` yet.
   write. The first reason is kept and nothing is submitted afterwards.
   `read_duty` reads the board identifier first where the contract has one,
   then the thirteen fields in managed's order within the 30 s snapshot bound.
+- An unwind out of the transfer also fences the mailbox: `JournalUnresolved`
+  from the ledger's `begin` or `finish`, as their errors do, and
+  `CommandUnresolved` from the port. The transfer stays in flight from its
+  begin record until its result record and fences are applied.
 - The port is released exactly once, by `close`, which returns the close
-  evidence, or by `Drop`. A port call that unwinds leaves the transfer in
-  flight, so the mailbox stays fenced.
+  evidence, or by `Drop`, which discards it.
+- The Stop and Auto steps bound which bits change; the other bits of each
+  whole byte are preserved only because `DutyOperation` computes the values
+  from its confirmed checkpoint, the outer owner's obligation in managed.
+- `BytePort` is a raw mailbox channel by necessity. The InpOut adapter stays
+  private to its crate, and its callers can only build a `Mailbox` from it.
 
 `FanStopMailboxNativeVectorsTests` (`OpenBlade.Capture.Tests`, regenerated
 with `OPENBLADE_REGENERATE_NATIVE_FAN_STOP_MAILBOX_VECTORS`) records the
-managed catalog and 124 managed transactions over a scripted controller into
+managed catalog and 125 managed transactions over a scripted controller into
 `tools/openblade-windows-host/tests/data/fan-stop-mailbox-vectors.json`:
 framing for reads and each owned write, refused fields, busy bytes at each
 check and during polling, replacement commands, the poll limit, each
-deadline point, cancellation at each step, port failures and raised calls
-before, at and after the publish byte, and malformed status and descriptors.
+deadline point, including a poll wait rounded up from a sub-millisecond
+budget, cancellation at each step, port failures and raised calls before, at
+and after the publish byte, and malformed status and descriptors.
 The crate's mailbox tests replay every row through the mailbox's own
 transfer path and check its ledger, fence, command evidence and single
 release. `openblade-domain/tests/fan_stop_mailbox.rs` compares the catalog
@@ -3555,10 +3564,21 @@ Deviations from managed:
 - A raised port call records the type name its adapter reports rather than
   a .NET exception type.
 - Every prerequisite refusal counts as the session's soft refusal. The trait
-  requires that a refusal recorded and submitted nothing, which is when
-  managed's `Prepare` and `AdmitPublication` return false.
+  requires that a refusal submitted nothing, which is when managed's
+  `Prepare` and `AdmitPublication` return false. `Prepare` refuses before
+  its record; `AdmitPublication`'s second session check refuses after
+  `RecordPublication`.
+- `Interrupt::Cancelled` from `prepare` or `admit_publication` ends the
+  transfer as `Cancelled` and known unsubmitted, without a fence. Managed's
+  `FreshAdmission` fences `AdmissionRefused` on any exception, including
+  cancellation.
+- The mailbox fence holds only the mailbox's own reasons. Session reasons,
+  such as that `AdmissionRefused` or managed's `Reassess` refusal, cannot
+  be injected into it until the session is wired in (slice 5).
 - Writes are narrowed to the owned Stop and Auto bytes; the transaction
   keeps managed's own allowlist, including Manual, as a second gate.
+- Managed has no unwinding journal; an unwind out of `Ledger` is fenced as
+  managed fences a journal exception.
 
 Still to do: the InpOut `BytePort` and its handle (slice 3's later edge),
 driver, SMBIOS and host admission (slice 4), the guardian process and the
