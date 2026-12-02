@@ -9045,7 +9045,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
         Assert.Equal(1, context.Device.LightingSetCalls);
         Assert.Contains(
-            "waiting for the laptop to reconnect",
+            "waiting for access to the laptop",
             context.Runtime.GetStatus().Message,
             StringComparison.OrdinalIgnoreCase);
 

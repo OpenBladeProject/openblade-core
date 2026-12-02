@@ -5,20 +5,24 @@ namespace OpenBlade.Tray.Tests;
 
 public sealed partial class MainViewModelTests
 {
-    [Fact]
-    public async Task UnverifiedLaptopWithControllers_ShowsUnavailableControlsAndRecovers()
+    [Theory]
+    [InlineData("RazerAppEngine", "razerwdl", "Razer Synapse is running")]
+    [InlineData("Razer Chroma SDK Server", "Razer Gaming Services Updater", "Other Razer software is running")]
+    public async Task UnverifiedLaptopWithControllers_ShowsUnavailableControlsAndRecovers(
+        string firstController,
+        string secondController,
+        string attentionSummary)
     {
         var client = new FakeServiceClient();
         var dispatcher = new RecordingDispatcher();
         await using var viewModel = new MainViewModel(client, dispatcher);
         await viewModel.StartAsync();
 
-        // Issue #950: Synapse stops the initial probe before HID enumeration.
-        // A detected model is not yet a verified control interface.
+        // A competing controller can stop the initial probe before HID enumeration.
         ServiceStatusSnapshot blocked = CreateStatus(
             verified: false,
             blocked: true,
-            conflicts: ["RazerAppEngine", "razerwdl"]);
+            conflicts: [firstController, secondController]);
         await PushAsync(client, dispatcher, blocked);
 
         Assert.Equal("Controls unavailable", viewModel.ProfileStateLabel);
@@ -35,9 +39,10 @@ public sealed partial class MainViewModelTests
         Assert.False(viewModel.CanRequestHardwareControl);
         Assert.True(viewModel.CanCheckCurrentState);
         Assert.True(viewModel.HasAttention);
-        Assert.Equal("Razer Synapse is running", viewModel.AttentionSummary);
-        Assert.Equal("RazerAppEngine, razerwdl", viewModel.TroubleshootingOtherRazerSoftwareStatus);
-        Assert.Contains("Close Synapse", viewModel.HardwareControlUnavailableMessage);
+        Assert.Equal(attentionSummary, viewModel.AttentionSummary);
+        Assert.Equal($"{firstController}, {secondController}", viewModel.TroubleshootingOtherRazerSoftwareStatus);
+        Assert.Contains("open Troubleshooting", viewModel.HardwareControlUnavailableMessage);
+        Assert.Contains("running Razer software", viewModel.HardwareControlUnavailableMessage);
         Assert.Contains("Check current state", viewModel.HardwareControlUnavailableMessage);
         Assert.False(viewModel.HasLightingCapability);
         Assert.True(viewModel.IsLightingControlUnavailableNoticeVisible);
@@ -55,7 +60,7 @@ public sealed partial class MainViewModelTests
         Assert.True(viewModel.IsReadinessError);
         Assert.False(viewModel.CanControlHardware);
         Assert.False(viewModel.HasAttention);
-        Assert.DoesNotContain("Close Synapse", viewModel.HardwareControlUnavailableMessage);
+        Assert.DoesNotContain("running Razer software", viewModel.HardwareControlUnavailableMessage);
 
         await PushAsync(client, dispatcher,
             CreateStatus(verified: true, blocked: false) with { Revision = 3 });
@@ -101,8 +106,8 @@ public sealed partial class MainViewModelTests
         Assert.Equal("Laptop not found", viewModel.ProfileStateLabel);
         Assert.True(viewModel.IsReadinessError);
         Assert.False(viewModel.IsReadinessWarning);
-        Assert.DoesNotContain("Close Synapse", viewModel.HardwareControlUnavailableMessage);
-        Assert.DoesNotContain("Close Synapse", viewModel.LightingControlUnavailableMessage);
+        Assert.DoesNotContain("running Razer software", viewModel.HardwareControlUnavailableMessage);
+        Assert.DoesNotContain("running Razer software", viewModel.LightingControlUnavailableMessage);
         Assert.Contains(nameof(MainViewModel.ProfileStateLabel), changed);
         Assert.Contains(nameof(MainViewModel.ControlAccessStatus), changed);
         Assert.Contains(nameof(MainViewModel.HardwareControlUnavailableMessage), changed);
@@ -132,7 +137,7 @@ public sealed partial class MainViewModelTests
         Assert.Equal("Controls unavailable", viewModel.ProfileStateLabel);
         Assert.Equal(expectedStatus, viewModel.ControlAccessStatus);
         Assert.Contains(expectedGuidance, viewModel.HardwareControlUnavailableMessage);
-        Assert.DoesNotContain("Close Synapse", viewModel.HardwareControlUnavailableMessage);
+        Assert.DoesNotContain("running Razer software", viewModel.HardwareControlUnavailableMessage);
         Assert.False(viewModel.CanRequestHardwareControl);
         Assert.False(viewModel.CanControlHardware);
     }

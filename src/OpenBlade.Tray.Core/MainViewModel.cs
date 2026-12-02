@@ -2214,7 +2214,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         && !IsCheckingLaptopConnection(latestStatus);
 
     private static string LaptopSettingsReadUnavailableMessage => TrayText.Get(
-        "OpenBlade couldn’t read the laptop’s current settings. Close Synapse if it is running, then select Check current state. If controls stay unavailable, export diagnostics.");
+        "OpenBlade couldn’t read the laptop’s current settings. In About, open Troubleshooting to check for running Razer software. Close it if possible, then select Check current state. If controls stay unavailable, export diagnostics.");
 
     private bool IsFirmwareAdmissionBlocked =>
         latestStatus?.FirmwareCompatibility
