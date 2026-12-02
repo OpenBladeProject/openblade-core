@@ -3439,6 +3439,55 @@ Deviations from managed:
   their results) belongs to the mailbox slice and is not ported here; the
   journal accepts those records.
 
+### Safety sampler and Stop admission (domain only)
+
+`fan_stop::sampler` ports the decisions of `So6120ServiceSafetySampler` and
+the pure conditions of `So6120ServiceAdmissionPolicies`,
+`So6120ServiceDutyPlatform` and `FanStopPowerTransitionPolicy`, without the
+worker, clock or suppliers. The host reports each cycle's timestamps and
+readings, and the sampler decides:
+
+- A cycle is a proof only when its whole duration, from its start to its
+  completion, is within the two-second bound, it was not canceled, volatile
+  admission held, and the entry or continuation thermal rules admitted it.
+  An in-flight entry cycle stays an entry sample after the owned handoff.
+- `read_fresh` returns the current proof only while it is admitted and at
+  most two seconds old, measured from its cycle's start. Anything else ends
+  the sampler with a safety condition, and every end is sticky: a later
+  valid cycle never revives it, and the first end reason wins.
+- Volatile admission needs chronological metadata within the bound, the
+  bound non-interactive console session, a known AC line, no competing
+  controller, and the original Service as the only OpenBlade writer; the
+  process identity check runs last. A session change is its own end reason.
+- Power: managed's adapter classification, the transition policy (an
+  upgrade or an unknown source requires Auto, a lower source keeps Stop
+  only after readback), the two-second reuse of a typed power read, the
+  cached entry check, the continuation rule (USB-C or battery) and the owned
+  power monitor between native operations.
+- The entry power gate admits only a resolved USB-C source, as managed's
+  does. That is evidence scope, not a firmware contract: the attended trials
+  and the caller-loss validation cover exact RZ09-0581 at USB-C Balanced
+  only (`docs/so6120-fan-stop-crash-recovery.md`), and managed's `EnterCore`
+  and `FanStopController` describe the captured selector and adapter as
+  experiment scope. No reviewed source makes the Stop or Auto commands
+  depend on the adapter. The port keeps the gate for parity; widening it is
+  a separate decision.
+
+`openblade-domain/tests/fan_stop_sampler.rs` drives these with explicit
+timestamps against the expectations of managed's
+`FanStopServiceSafetySamplerTests`, `FanStopOwnedPowerMonitorTests`,
+`FanStopPowerTransitionPolicyTests` and `So6120ServiceAdmissionPolicyTests`.
+No real sensor, session, power or process supplier runs. The host adapter
+behind `service-fan-stop-v1` is not added: it needs guardian suppliers
+(sensor, session, power and process reads) that do not exist yet.
+
+Deviations from managed:
+
+- Managed's policy reads its clock inside `Observe`, just after the cycle's
+  completion stamp; the port passes that stamp.
+- A refused volatile admission carries the detail `stage=Volatile` instead
+  of managed's full metadata text.
+
 ## Submission, ambiguity and finite transport lifetime
 
 The portable typed pair resolves both 0D/02 reports before the first mutation.

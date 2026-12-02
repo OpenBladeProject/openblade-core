@@ -2,8 +2,10 @@
 //! guardian: managed `FanStopSettings`, the automatic-Stop eligibility and,
 //! with the `fan-stop` feature, `FanStopThermalPolicy`, the guardian
 //! reservation store (`FanStopGuardianStore`), the direct-duty journal
-//! (`So6120DirectDutyJournal`), and the direct-duty operation and its
-//! session rules (`So6120DirectDutyCoordinator`, `So6120DirectDutySession`).
+//! (`So6120DirectDutyJournal`), the direct-duty operation and its session
+//! rules (`So6120DirectDutyCoordinator`, `So6120DirectDutySession`), and the
+//! safety sampler with its admission conditions
+//! (`So6120ServiceSafetySampler`, `So6120ServiceAdmissionPolicies`).
 //! Nothing here performs I/O: storage sits behind traits, controller
 //! effects are typed `duty::Boundary` calls, and the host injects every
 //! clock.
@@ -15,6 +17,8 @@ pub mod eligibility;
 pub mod journal;
 #[cfg(feature = "fan-stop")]
 pub mod reservation;
+#[cfg(feature = "fan-stop")]
+pub mod sampler;
 mod settings;
 #[cfg(feature = "fan-stop")]
 pub mod thermal;
