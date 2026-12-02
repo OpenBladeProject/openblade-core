@@ -4540,11 +4540,10 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                 return;
             }
 
-            bool refreshed = false;
+            bool stateRead = false;
             try
             {
-                refreshed = await ViewModel.CheckCurrentStateAsync(featureLifetime.Token)
-                    && !ViewModel.HasControllerDetectionWarning;
+                stateRead = await ViewModel.CheckCurrentStateAsync(featureLifetime.Token);
             }
             catch (Exception exception) when (!featureLifetime.IsCancellationRequested)
             {
@@ -4552,23 +4551,40 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                     "OpenBlade.Tray.MainWindow", "CheckAfterStoppingRazerSoftware", exception);
             }
 
-            if (processes.Count == 0 || !after.Complete)
+            bool refreshed = stateRead && !ViewModel.HasControllerDetectionWarning;
+            IReadOnlyList<string> runningControllers = stateRead ? ViewModel.ReportedRazerControllers : [];
+            if (processes.Count == 0 && refreshed && runningControllers.Count == 0)
             {
                 await ShowRazerServiceStopResultAsync(candidates, after, outcome);
                 return;
             }
 
-            string[] remaining = RazerServiceStopOperation.ActiveServices(after)
-                .Select(service => service.DisplayName)
-                .Concat(unconfirmed)
-                .Concat(refreshed ? ViewModel.ReportedRazerControllers : [])
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+            IReadOnlyList<string> remaining = RazerServiceStopOperation.UnconfirmedSoftware(
+                after, unconfirmed, runningControllers);
+            var details = new List<string>();
+            if (remaining.Count > 0)
+            {
+                details.Add(string.Join(Environment.NewLine, remaining.Select(name => $"• {name}")));
+            }
+            if (!after.Complete)
+            {
+                details.Add(LocalizedResources.Format(
+                    "MainWindow_StopRazer_UnconfirmedBody",
+                    "OpenBlade couldn’t check which Razer services are still running. {0}",
+                    after.Error));
+            }
+            if (!refreshed)
+            {
+                details.Add(LocalizedResources.Get(
+                    "MainWindow_StopRazer_RecheckUnavailable",
+                    "OpenBlade couldn’t check laptop access. Select Check current state to try again."));
+            }
+
             await ShowMessageDialogAsync(
-                refreshed && remaining.Length == 0
+                after.Complete && refreshed && remaining.Count == 0
                     ? LocalizedResources.Get("MainWindow_StopRazer_SoftwareStoppedTitle", "Razer software stopped")
                     : LocalizedResources.Get("MainWindow_StopRazer_SoftwareRemainingTitle", "Razer software may still be running"),
-                string.Join(Environment.NewLine, remaining.Select(name => $"• {name}")));
+                string.Join(Environment.NewLine + Environment.NewLine, details));
         }
         catch (OperationCanceledException) when (featureLifetime.IsCancellationRequested) { }
         catch (Exception exception)
@@ -4633,7 +4649,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                     "Razer service status is unconfirmed"),
                 LocalizedResources.Format(
                     "MainWindow_StopRazer_UnconfirmedBody",
-                    "The elevated request finished, but OpenBlade could not read the final service state. {0}",
+                    "OpenBlade couldn’t check which Razer services are still running. {0}",
                     after.Error));
             return;
         }

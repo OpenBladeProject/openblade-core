@@ -820,7 +820,10 @@
     <value>Службы Razer остановлены</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedBody" xml:space="preserve">
-    <value>Запрос с повышенными правами завершён, но итоговое состояние служб определить не удалось. {0}</value>
+    <value>OpenBlade не удалось проверить, какие службы Razer ещё работают. {0}</value>
+  </data>
+  <data name="MainWindow_StopRazer_RecheckUnavailable" xml:space="preserve">
+    <value>OpenBlade не удалось проверить доступ к ноутбуку. Выберите «Проверить текущее состояние», чтобы повторить проверку.</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedTitle" xml:space="preserve">
     <value>Состояние служб Razer не подтверждено</value>

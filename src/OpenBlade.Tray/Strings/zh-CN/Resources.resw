@@ -803,7 +803,10 @@
     <value>Razer 服务已停止</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedBody" xml:space="preserve">
-    <value>管理员权限请求已完成，但 OpenBlade 无法读取服务的最终状态。{0}</value>
+    <value>OpenBlade 无法确认哪些 Razer 服务仍在运行。{0}</value>
+  </data>
+  <data name="MainWindow_StopRazer_RecheckUnavailable" xml:space="preserve">
+    <value>OpenBlade 无法检查笔记本电脑的访问状态。请选择“检查当前状态”重试。</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedTitle" xml:space="preserve">
     <value>Razer 服务状态未确认</value>

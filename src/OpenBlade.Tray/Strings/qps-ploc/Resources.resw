@@ -820,7 +820,10 @@ OpenBlade díd nót rétrý áný stóp réqúést. ~~~~~~~~~ !!]</value>
     <value>[!! Razer sérvícés stóppéd ~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedBody" xml:space="preserve">
-    <value>[!! Thé élévátéd réqúést fíníshéd, bút OpenBlade cóúld nót réád thé fínál sérvícé státé. {0} ~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+    <value>[!! OpenBlade cóúldn’t chéck whích Razer sérvícés áré stíll rúnníng. {0} ~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="MainWindow_StopRazer_RecheckUnavailable" xml:space="preserve">
+    <value>[!! OpenBlade cóúldn’t chéck láptóp áccéss. Séléct Chéck cúrrént státé tó trý ágáín. ~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedTitle" xml:space="preserve">
     <value>[!! Razer sérvícé státús ís úncónfírméd ~~~~~~~~~~ !!]</value>

@@ -820,7 +820,10 @@ OpenBlade did not retry any stop request.</value>
     <value>Razer services stopped</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedBody" xml:space="preserve">
-    <value>The elevated request finished, but OpenBlade could not read the final service state. {0}</value>
+    <value>OpenBlade couldn’t check which Razer services are still running. {0}</value>
+  </data>
+  <data name="MainWindow_StopRazer_RecheckUnavailable" xml:space="preserve">
+    <value>OpenBlade couldn’t check laptop access. Select Check current state to try again.</value>
   </data>
   <data name="MainWindow_StopRazer_UnconfirmedTitle" xml:space="preserve">
     <value>Razer service status is unconfirmed</value>
