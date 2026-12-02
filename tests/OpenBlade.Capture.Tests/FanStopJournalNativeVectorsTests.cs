@@ -138,6 +138,10 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
                                 : coordinator.Enter(profile, first, second, max, boundary.Token);
                             break;
                         }
+                    case "enterPrepared":
+                        result = new So6120DirectDutyCoordinator(operation).EnterPrepared(
+                            (PerformancePreset)(int)value!["profile"]!, boundary.Plan(value.AsObject()));
+                        break;
                     case "restore":
                         result = new So6120DirectDutyAutoExit(operation).Restore(operation.Latest!, boundary.Token);
                         break;
@@ -286,6 +290,8 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
         private int appends;
         private int accepted;
         private int nextId = 0x100;
+        private byte actual1 = 50;
+        private byte actual2 = 60;
 
         public JournalBuilder(JsonObject row, string runRoot)
         {
@@ -354,7 +360,10 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
                 case "restore": Change(Register(args[0]), Byte(args[1]), restoring: true); break;
                 case "observe": Observe(); break;
                 case "replayObservation": Attempt(3, latest!, () => journal!.RecordObservation(latest!)); break;
-                case "beginWrite": BeginWrite(Register(args[0]), Byte(args[1])); break;
+                case "beginWrite":
+                    BeginWrite(Register(args[0]), Byte(args[1]), observeAfterIntent: args.Length > 2 && (bool)args[2]!);
+                    break;
+                case "actual": actual1 = Byte(args[0]); actual2 = Byte(args[1]); break;
                 case "beginRead":
                     {
                         var transfer = new So6120JournalTransfer(Id(nextId++), So6120MailboxRegister.ActualDuty1, null);
@@ -414,6 +423,9 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
                 case "planCheckpoint":
                     Commit(new(identity.Owner, 1, identity.CapturedProfile, baseline, controls, So6120DutyOwnedFields.None, plan!.Baseline));
                     break;
+                case "planCheckpointLive":
+                    Commit(new(identity.Owner, 1, identity.CapturedProfile, baseline, controls, So6120DutyOwnedFields.None, latest!));
+                    break;
                 default: throw new InvalidOperationException($"{row["name"]}: unknown step {kind}");
             }
         }
@@ -428,7 +440,7 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
         private void Observe()
         {
             long sequence = (latest?.Sequence ?? 0) + 1;
-            var snapshot = new So6120DutySnapshot(controls, 50, 60, 20, 20, 0, 1);
+            var snapshot = new So6120DutySnapshot(controls, actual1, actual2, 20, 20, 0, 1);
             if (three) { snapshot = snapshot with { Actual3 = 70, Tach3 = 20 }; }
             latest = new(identity.Owner, sequence, sequence * 10, sequence * 10 + 1, snapshot);
             Attempt(3, latest, () => journal!.RecordObservation(latest));
@@ -446,12 +458,15 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
             Attempt(6, next, () => journal!.PrepareRequest(next));
         }
 
-        private void BeginWrite(So6120MailboxRegister register, byte value)
+        private void BeginWrite(So6120MailboxRegister register, byte value, bool observeAfterIntent = false)
         {
             Observe();
             mutation = new(register, value, controls);
             object intent = Private("Intent", identity.Owner, mutation, latest!);
             Attempt(4, intent, () => journal!.RecordIntent(identity.Owner, mutation, latest!));
+            // A planned trial's drift-tolerant policies need a fresh snapshot
+            // between the intent and the transfer.
+            if (observeAfterIntent) { Observe(); }
             var transfer = new So6120JournalTransfer(Id(nextId++), register, value);
             Attempt(5, transfer, () => journal!.BeginTransfer(transfer));
             Prepare(new(Id(nextId++), register, value));
@@ -486,6 +501,7 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
             "mayHavePerformed" => Unsubmitted(So6120PortEffect.MayHavePerformed),
             "ambiguous" => Unsubmitted(So6120PortEffect.MayHavePerformed) with { CommandsPossiblySubmitted = 1 },
             "readSuccess" => Success(7, request!) with { WriteHandlerCompleted = false },
+            "handlerCompleted" => Unsubmitted(So6120PortEffect.NotPerformed) with { WriteHandlerCompleted = true },
             _ => throw new InvalidOperationException(kind),
         };
 
@@ -613,6 +629,27 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
             return new(So6120DutyIoDisposition.Confirmed, Observation(sequence, active));
         }
 
+        // An approved plan whose baseline is this controller's present state
+        // unless the op overrides its controls, PWM or owner.
+        public So6120SilentTrialPlan Plan(JsonObject op)
+        {
+            JsonArray duties = op["duties"]!.AsArray();
+            JsonArray? planned = op["actual"]?.AsArray();
+            JsonArray? initial = op["controls"]?.AsArray();
+            So6120DutyControls baseline = initial is null ? controls
+                : new((byte)(int)initial[0]!, (byte)(int)initial[1]!, (byte)(int)initial[2]!,
+                    (byte)(int)initial[3]!, (byte)(int)initial[4]!, (byte)(int)initial[5]!, (byte)(int)initial[6]!);
+            var snapshot = new So6120DutySnapshot(baseline,
+                planned is null ? current[0] : (byte)(int)planned[0]!, planned is null ? current[1] : (byte)(int)planned[1]!,
+                tach[0], tach[1], status, active);
+            DirectDutyOwner who = (bool?)op["otherOwner"] == true ? owner with { ControllerSession = Id(9) } : owner;
+            return new(Id(0x900), new(who, 0, 0, 0, snapshot), (byte)(int)duties[0]!, (byte)(int)duties[1]!, 0)
+            {
+                AllowBoundedPwmDrift = (bool?)op["drift"] == true,
+                TargetPolicy = (So6120TrialTargetPolicy)((int?)op["policy"] ?? 0),
+            };
+        }
+
         private So6120DutyObservation Observation(long number, byte activeState)
         {
             long started = clock;
@@ -635,6 +672,9 @@ public sealed class FanStopJournalNativeVectorsTests : IDisposable
                 case "unsubmittedPossible":
                     return new(So6120DutyIoDisposition.DefinitelyUnsubmitted,
                         new(So6120MailboxFailure.Cancelled, null, 1, 0, false, []));
+                case "unsubmittedHandler":
+                    return new(So6120DutyIoDisposition.DefinitelyUnsubmitted,
+                        new(So6120MailboxFailure.Cancelled, null, 0, 0, true, []));
                 case "unresolved": return new(So6120DutyIoDisposition.Unresolved, null);
                 case "mismatch": return new(So6120DutyIoDisposition.Confirmed, confirmed with { Value = (byte)(mutation.Value ^ 1) });
                 case "partial": return new(So6120DutyIoDisposition.Confirmed, confirmed with { CommandsCompleted = 1 });

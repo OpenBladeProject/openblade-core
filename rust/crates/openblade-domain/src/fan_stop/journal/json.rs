@@ -10,6 +10,8 @@ use super::model::{
     Observation, Owner, Plan, PortObservation, PortResult, Register, Snapshot, Transfer,
 };
 use serde::de::{self, Deserialize, Deserializer, IgnoredAny};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::string::String;
 use std::vec::Vec;
@@ -607,7 +609,9 @@ impl From<WireCheckpoint> for Checkpoint {
 /// A member the managed type declares but never reads: a computed
 /// read-only property under `IgnoreReadOnlyProperties`, or a `[JsonIgnore]`
 /// one. STJ maps its name, so the member is not unknown, and skips its value
-/// whatever it is; a duplicate is still refused. Encoding never writes one.
+/// without binding it. A repeated member, a repeated name or too deep a
+/// nesting inside the value is still refused, by [`check_structure`].
+/// Encoding never writes one.
 type Skipped = Option<IgnoredAny>;
 
 /// `So6120JournalTransfer`.
@@ -802,9 +806,86 @@ fn payload<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Malformed> 
         .map_err(|_| Malformed)
 }
 
+/// Managed `MaxDepth`: the record object itself is depth 1.
+const MAXIMUM_DEPTH: usize = 32;
+
+/// What STJ refuses while it reads a record, wherever it is, even inside a
+/// value it then skips: a container nested deeper than [`MAXIMUM_DEPTH`],
+/// or an object that repeats a name after unescaping. Serde checks neither
+/// inside a [`Skipped`] value, so this scans the bytes once. It runs only
+/// after serde parsed them, so it needs no JSON validation of its own.
+fn check_structure(body: &[u8]) -> Result<(), Malformed> {
+    // One entry per open container: an object's names so far, or `None`
+    // for an array.
+    let mut open: Vec<Option<BTreeSet<Cow<'_, str>>>> = Vec::new();
+    let mut expect_name = false;
+    let mut index = 0;
+    while let Some(&byte) = body.get(index) {
+        match byte {
+            b'"' => {
+                let end = string_end(body, index)?;
+                if expect_name {
+                    let name = object_name(body.get(index..end).ok_or(Malformed)?)?;
+                    let names = open.last_mut().and_then(Option::as_mut).ok_or(Malformed)?;
+                    if !names.insert(name) {
+                        return Err(Malformed);
+                    }
+                    expect_name = false;
+                }
+                index = end;
+                continue;
+            }
+            b'{' | b'[' => {
+                if open.len() == MAXIMUM_DEPTH {
+                    return Err(Malformed);
+                }
+                expect_name = byte == b'{';
+                open.push(expect_name.then(BTreeSet::new));
+            }
+            b'}' | b']' => {
+                open.pop();
+            }
+            b',' => expect_name = matches!(open.last(), Some(Some(_))),
+            _ => {}
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+/// The index just past the string that opens at `start`.
+fn string_end(body: &[u8], start: usize) -> Result<usize, Malformed> {
+    let mut index = start + 1;
+    loop {
+        match body.get(index) {
+            Some(b'"') => return Ok(index + 1),
+            Some(b'\\') => index += 2,
+            Some(_) => index += 1,
+            None => return Err(Malformed),
+        }
+    }
+}
+
+/// An object name as STJ compares it: unescaped. A name with an escape that
+/// does not decode, such as a lone surrogate, is refused, as STJ does.
+fn object_name(quoted: &[u8]) -> Result<Cow<'_, str>, Malformed> {
+    if !quoted.contains(&b'\\') {
+        let text = quoted
+            .get(1..quoted.len().saturating_sub(1))
+            .ok_or(Malformed)?;
+        return std::str::from_utf8(text)
+            .map(Cow::Borrowed)
+            .map_err(|_| Malformed);
+    }
+    serde_json::from_slice::<String>(quoted)
+        .map(Cow::Owned)
+        .map_err(|_| Malformed)
+}
+
 /// Managed `Decode` and `Payload<T>`: one record body's sequence and entry.
 pub fn decode(body: &[u8]) -> Result<(i64, Entry), Malformed> {
     let record: Head = serde_json::from_slice(body).map_err(|_| Malformed)?;
+    check_structure(body)?;
     let data = body;
     let entry = match record.kind {
         0 => Entry::Binding(payload::<WireIdentity>(data)?.into()),

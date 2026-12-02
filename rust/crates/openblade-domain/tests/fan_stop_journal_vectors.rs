@@ -14,8 +14,8 @@ use openblade_domain::fan_stop::duty::{
 };
 use openblade_domain::fan_stop::journal::{
     self, Checkpoint, Controls, DutyFailure, Entry, Files, Identity, Inspection, Journal,
-    MailboxResult, Mutation, Observation, Owner, PortObservation, PortResult, Recovery, Register,
-    Snapshot, json as wire, mailbox_failure, port_effect, port_operation,
+    MailboxResult, Mutation, Observation, Owner, Plan, PortObservation, PortResult, Recovery,
+    Register, Snapshot, json as wire, mailbox_failure, port_effect, port_operation,
 };
 use openblade_domain::fan_stop::reservation::OperationId;
 use serde_json::{Map, Value, json};
@@ -422,6 +422,59 @@ impl Scripted {
     }
 }
 
+impl Scripted {
+    /// The recorder's `Plan`: a planned trial approved against this
+    /// controller's current state unless the op moves its baseline.
+    fn plan(&self, op: &Value) -> Plan {
+        let duties = bytes_of(&op["duties"], &[]);
+        let initial = bytes_of(&op["controls"], &[]);
+        let controls = if initial.is_empty() {
+            self.controls
+        } else {
+            Controls {
+                selector: initial[0],
+                manual: initial[1],
+                override_flags: initial[2],
+                staged1: initial[3],
+                staged2: initial[4],
+                cycle: initial[5],
+                policy_command: initial[6],
+                staged3: None,
+            }
+        };
+        let actual = bytes_of(&op["actual"], &self.current[..2]);
+        let mut owner = self.owner.clone();
+        if op["otherOwner"].as_bool() == Some(true) {
+            owner.controller_session = guid(9);
+        }
+        Plan {
+            plan_id: guid(0x900),
+            baseline: Observation {
+                owner,
+                sequence: 0,
+                started_timestamp: 0,
+                completed_timestamp: 0,
+                snapshot: Snapshot {
+                    controls,
+                    actual1: actual[0],
+                    actual2: actual[1],
+                    tach1: self.tach[0],
+                    tach2: self.tach[1],
+                    policy_status: self.status,
+                    active_state: self.active,
+                    actual3: None,
+                    tach3: None,
+                },
+            },
+            requested_duty1: duties[0],
+            requested_duty2: duties[1],
+            prepared_timestamp: 0,
+            allow_bounded_pwm_drift: op["drift"].as_bool() == Some(true),
+            target_policy: op["policy"].as_i64().unwrap_or(0) as i32,
+        }
+    }
+}
+
 fn confirmed(observation: Observation) -> Result<ReadResult, Raised> {
     Ok(ReadResult {
         disposition: Disposition::Confirmed,
@@ -515,6 +568,13 @@ impl Boundary for Scripted {
                     Disposition::DefinitelyUnsubmitted,
                     Some(MailboxResult::unsubmitted(mailbox_failure::CANCELLED)),
                 );
+            }
+            "unsubmittedHandler" => {
+                let completed = MailboxResult {
+                    write_handler_completed: true,
+                    ..MailboxResult::unsubmitted(mailbox_failure::CANCELLED)
+                };
+                return result(Disposition::DefinitelyUnsubmitted, Some(completed));
             }
             "unsubmittedPossible" => {
                 let possible = MailboxResult {
@@ -649,6 +709,10 @@ fn coordinator_rows_match_the_managed_coordinator() {
                         duties,
                         value[4].as_i64().unwrap() as i32,
                     )
+                }
+                "enterPrepared" => {
+                    let plan = operation.boundary().plan(value);
+                    operation.enter_prepared(value["profile"].as_i64().unwrap() as i32, &plan)
                 }
                 "restore" => operation.restore(),
                 other => panic!("{name}: unknown op {other}"),
