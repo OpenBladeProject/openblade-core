@@ -298,6 +298,9 @@ impl BytePort for Port {
 impl Prerequisites for Fake {
     fn request_id(&mut self) -> OperationId {
         let mut state = self.state();
+        if let Some(fault) = state.fault("id") {
+            state.after(&fault);
+        }
         state.next_id += 1;
         OperationId::parse(&format!("00000000-0000-0000-0000-{:012x}", state.next_id)).unwrap()
     }
@@ -1068,22 +1071,50 @@ fn assert_no_further_transfer(mailbox: &mut Mailbox<Port>, fake: &Fake) {
 }
 
 #[test]
-fn an_unwinding_begin_leaves_the_mailbox_fenced() {
-    let fake = Fake::new(&duty_row(
-        json!({"faults": [{"at": ["begin", 1], "panic": true}]}),
-    ));
-    let mut mailbox = open(&fake, rz09_0581(), Options::DEFAULT);
-    let unwound = catch_unwind(AssertUnwindSafe(|| {
-        stop(&mut mailbox, &fake, StopStep::Staged1)
-    }));
-    assert!(unwound.is_err());
-    // Nothing reached the port, but the start record may dangle.
-    assert_eq!(fake.trace_len(), 0);
-    assert_eq!(mailbox.fence(), Some(DutyFailure::JournalUnresolved));
-    assert!(mailbox.evidence().clean_no_mutation());
-    assert_no_further_transfer(&mut mailbox, &fake);
-    drop(mailbox);
-    assert_eq!(fake.0.borrow().releases, 1);
+fn an_unwinding_start_record_leaves_the_mailbox_fenced() {
+    // Managed draws the request identifier inside its start-record store.
+    for (kind, begins) in [("id", 0), ("begin", 1)] {
+        let fake = Fake::new(&duty_row(
+            json!({"faults": [{"at": [kind, 1], "panic": true}]}),
+        ));
+        let mut mailbox = open(&fake, rz09_0581(), Options::DEFAULT);
+        let unwound = catch_unwind(AssertUnwindSafe(|| {
+            stop(&mut mailbox, &fake, StopStep::Staged1)
+        }));
+        assert!(unwound.is_err());
+        // Nothing reached the port, but the start record may dangle.
+        assert_eq!((fake.trace_len(), fake.0.borrow().begins), (0, begins));
+        assert_eq!(mailbox.fence(), Some(DutyFailure::JournalUnresolved));
+        assert!(mailbox.evidence().clean_no_mutation());
+        assert_no_further_transfer(&mut mailbox, &fake);
+        drop(mailbox);
+        assert_eq!(fake.0.borrow().releases, 1);
+    }
+}
+
+#[test]
+fn an_unwind_inside_the_transaction_leaves_the_command_unresolved() {
+    // Prerequisite and pacing callbacks run inside the transaction, so an
+    // unwind there cannot establish whether the command ran.
+    for faults in [
+        json!([{"at": ["prepare", 1], "panic": true}]),
+        json!([{"at": ["admit", 1], "panic": true}]),
+        json!([{"at": ["wait", 1], "panic": true}]),
+    ] {
+        let fake = Fake::new(&duty_row(json!({
+            "publications": [{"n": 1, "busy": 1}],
+            "faults": faults
+        })));
+        let mut mailbox = open(&fake, rz09_0581(), Options::DEFAULT);
+        let unwound = catch_unwind(AssertUnwindSafe(|| {
+            stop(&mut mailbox, &fake, StopStep::Staged1)
+        }));
+        assert!(unwound.is_err());
+        assert_eq!(mailbox.fence(), Some(DutyFailure::CommandUnresolved));
+        assert!(mailbox.evidence().transfer_in_flight);
+        assert!(fake.0.borrow().outcomes.is_empty());
+        assert_no_further_transfer(&mut mailbox, &fake);
+    }
 }
 
 #[test]

@@ -18,7 +18,7 @@
 //! is the session's [`Ledger`]; the mailbox never retries, cleans up or
 //! picks an alternate command.
 //!
-//! An unwind out of the ledger or the port leaves the mailbox fenced. The
+//! An unwind out of any transfer step leaves the mailbox fenced. The
 //! port is released exactly once on every path, including an unwind: by
 //! [`Mailbox::close`], which returns the release evidence, or by `Drop`,
 //! which discards it.
@@ -92,9 +92,9 @@ pub enum Release {
 /// This is a raw byte channel by necessity: the transaction must select,
 /// read and write mailbox fields itself. Its typed fields keep it off EC
 /// registers and other ports, but not off the mailbox's command byte, so an
-/// implementation must not be reachable as a port API. The InpOut adapter
-/// stays private to its crate, and its callers can only construct a
-/// [`Mailbox`] from it.
+/// implementation must not be reachable as a port API. The future InpOut
+/// adapter must stay private to its crate, and its callers must be able
+/// only to construct a [`Mailbox`] from it.
 pub trait BytePort {
     fn select(&mut self, field: MailboxField, budget: Duration) -> Result<PortResult, PortRaised>;
     fn read(&mut self, budget: Duration) -> Result<PortResult, PortRaised>;
@@ -138,9 +138,11 @@ pub trait Pacing {
 /// remaining bits are preserved only because `DutyOperation` computes each
 /// value from its confirmed checkpoint.
 ///
-/// `Err(Interrupt::Cancelled)` ends the transfer as cancelled and known
-/// unsubmitted without fencing the mailbox; managed `FreshAdmission` fences
-/// `AdmissionRefused` instead, a session reason the mailbox cannot hold yet.
+/// `Err(Interrupt::Cancelled)` before any publication ends the transfer as
+/// cancelled and known unsubmitted without fencing the mailbox; managed
+/// `FreshAdmission` fences `AdmissionRefused` instead, a session reason the
+/// mailbox cannot hold yet. Once a write's command may have been published,
+/// a cancelled confirming read is unresolved and fences `CommandUnresolved`.
 pub trait Prerequisites {
     /// A fresh identifier for the next request.
     fn request_id(&mut self) -> OperationId;
@@ -375,8 +377,8 @@ pub struct Mailbox<P: BytePort> {
     evidence: CommandEvidence,
     fence: Option<DutyFailure>,
     /// The fence an unwind out of the running transfer leaves: set before
-    /// each ledger and port step, cleared once the transfer has applied its
-    /// own fences.
+    /// its start record, the transaction and its result record, and cleared
+    /// once the transfer has applied its own fences.
     unwind_fence: Option<DutyFailure>,
 }
 
@@ -406,7 +408,9 @@ impl<P: BytePort> Mailbox<P> {
 
     /// Why no further command is admitted, if any. A transfer that never
     /// returned leaves the mailbox fenced: `JournalUnresolved` for an unwind
-    /// out of the ledger, `CommandUnresolved` for one out of the port.
+    /// out of the ledger's `request_id`, `begin` or `finish` around the
+    /// transaction, and `CommandUnresolved` for one inside it, from the
+    /// port, the prerequisites or the pacing.
     pub fn fence(&self) -> Option<DutyFailure> {
         self.fence.or(self.unwind_fence)
     }
@@ -605,13 +609,15 @@ impl<P: BytePort> Mailbox<P> {
             return None;
         }
         let port = self.port.as_mut()?;
+        // An unwind out of `request_id` or `begin` is a failed start record,
+        // possibly a dangling one: managed draws the identifier inside its
+        // `BeginTransfer` store.
+        self.unwind_fence = Some(DutyFailure::JournalUnresolved);
         let start = MailboxRequest {
             id: ledger.request_id(),
             register,
             write_value: value,
         };
-        // An unwind out of `begin` may leave a dangling start record.
-        self.unwind_fence = Some(DutyFailure::JournalUnresolved);
         match ledger.begin(&start) {
             Ok(true) => {}
             Ok(false) => {
@@ -624,8 +630,9 @@ impl<P: BytePort> Mailbox<P> {
                 return None;
             }
         }
-        // Managed `transferActive`: set until the result is recorded. An
-        // unwind out of the port leaves the command's outcome unknown.
+        // Managed `transferActive`: set until the result is recorded. Any
+        // unwind inside the transaction (port, prerequisites or pacing)
+        // leaves the command's outcome unknown.
         self.unwind_fence = Some(DutyFailure::CommandUnresolved);
         self.evidence.transfer_in_flight = true;
         let result = transaction::run(
