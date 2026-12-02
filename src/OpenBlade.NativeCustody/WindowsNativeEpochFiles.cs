@@ -21,14 +21,24 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private const string RootPrefix = "OpenBlade.NativeEpochFixture-";
     private const int PathCapacity = 512;
     private const int MaximumRecordBytes = 16384;
-    // CreateFileW access rights, disposition and flags shared by every open.
+    // Access rights shared by every open.
     private const uint ReadControl = 0x00020000, ListDirectory = 0x00000001, GenericRead = 0x80000000, DeleteAccess = 0x00010000;
     private const uint ReadAttributes = 0x00000080, Synchronize = 0x00100000, WriteDac = 0x00040000;
     // An open that requests none of read, write, append, execute or delete
     // access neither checks nor records share access, so no other open, held
     // with any share mode, can make it fail with a sharing violation.
     private const uint AttributeAccess = ReadControl | ReadAttributes | Synchronize;
-    private const uint OpenExisting = 3, OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
+    // Rights a handle can use while another handle's oplock break is still
+    // unacknowledged: its descriptor and attributes, which are all that
+    // metadata opens request. Reading or deleting through it waits for the
+    // holder.
+    private const uint OplockIndependentAccess = ReadControl | WriteDac | ReadAttributes | Synchronize;
+    // How long an open that started an oplock break waits for the holder to
+    // acknowledge it. An indexer, backup or antivirus holder acknowledges
+    // within milliseconds; a holder that never does leaves the open contention
+    // after this wait, well inside the Service's first 250 ms retry wait and
+    // its whole retry budget.
+    internal static readonly TimeSpan OplockBreakWait = TimeSpan.FromMilliseconds(250);
     private readonly SecurityIdentifier? owner;
     private readonly List<IDisposable> retained = [];
 
@@ -44,6 +54,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     internal NativeFileBoundary? CrashBoundaryForTests { get; set; }
     internal ManagedBootstrapBoundary? BootstrapCrashForTests { get; set; }
     internal Action<string>? PublishedForTests { get; set; }
+    // Called with Publish's unpublished file once it is written and closed,
+    // before Publish reopens it.
+    internal Action<string>? UnpublishedForTests { get; set; }
 #endif
     private void AtBoundary(NativeFileBoundary boundary)
     {
@@ -667,6 +680,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 stream.Flush(flushToDisk: true);
                 AtBoundary(NativeFileBoundary.Flushed);
             }
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+            UnpublishedForTests?.Invoke(temporary);
+#endif
             using var retained = new FileStream(OpenChecked(temporary, directory: false, this, delete: true, privateCustody: privateCustody),
                 FileAccess.Read);
             RequireExact(retained, bytes);
@@ -686,7 +702,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         {
             if (created)
             {
-                try { File.Delete(temporary); }
+                try { DeleteUnpublished(temporary); }
                 catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
             }
             throw;
@@ -772,17 +788,24 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // metadataAccess, when set, replaces the data access with exactly those
     // rights, which must not include data or delete access: the open then
     // takes no part in share accounting, so it shares everything.
-    // completeIfOplocked opens without waiting for an oplock break the open
-    // causes: see CreateFile.
+    // No open waits without a bound for another handle's oplock break (see
+    // CreateFile). An open whose requested rights are all oplock-independent
+    // keeps a handle that starts a break, since it can use it without the
+    // break. Any other open can read or delete only once the holder
+    // acknowledges, so it waits for that at most OplockBreakWait
+    // (AwaitOplockBreak). A holder that does not acknowledge in time makes
+    // it contention, and like a held entry it is retried only when trusted.
     private static SafeFileHandle OpenChecked(string path, bool directory, WindowsNativeEpochFiles? scope,
         bool delete = false, bool mutable = false, bool exclusive = false, bool privateCustody = false, bool legacyCustody = false,
-        uint metadataAccess = 0, bool completeIfOplocked = false)
+        uint metadataAccess = 0)
     {
-        if (completeIfOplocked && (metadataAccess == 0 || delete)) { throw new ArgumentException("Only an attribute-only open may skip an oplock break.", nameof(completeIfOplocked)); }
+        if ((metadataAccess & ~OplockIndependentAccess) != 0)
+        { throw new ArgumentException("Metadata access may request only descriptor and attribute rights.", nameof(metadataAccess)); }
         uint access = metadataAccess != 0 ? metadataAccess : directory ? ListDirectory | ReadControl : GenericRead;
+        if (delete) { access |= DeleteAccess; }
         FileShare share = metadataAccess != 0 ? FileShare.ReadWrite | FileShare.Delete
             : exclusive ? FileShare.None : directory ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read;
-        SafeFileHandle handle = CreateFile(path, delete ? access | DeleteAccess : access, share, directory, completeIfOplocked, out int error);
+        SafeFileHandle handle = CreateFile(path, access, share, directory, out int error, out bool breaking);
         try
         {
             if (handle.IsInvalid)
@@ -802,6 +825,13 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             {
                 throw new IOException("Native epoch storage requires its exact non-reparse path and a single-link file.");
             }
+            if (breaking && (access & ~OplockIndependentAccess) != 0 && !AwaitOplockBreak(handle, path, directory))
+            {
+                // Reading the descriptor does not wait for the break.
+                scope?.VerifyHeld(handle, directory, path, privateCustody, legacyCustody);
+                throw new IOException("The native epoch path could not be retained: " + path,
+                    new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
+            }
             scope?.VerifyAccess(handle, directory, path, privateCustody, legacyCustody);
             return handle;
         }
@@ -820,27 +850,26 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         return length == 0 || length >= finalPath.Capacity ? null : finalPath.ToString();
     }
 
-    // Opens an existing entry, returning the Win32 error for an invalid handle.
+    // Opens an existing entry as CreateFileW would, returning the Win32 error
+    // for an invalid handle, except that it never waits for an oplock break.
     // An open that conflicts with another handle's oplock normally waits until
-    // its holder acknowledges the break, which a holder can refuse to do;
-    // attribute access does not avoid this, because READ_CONTROL and WRITE_DAC
-    // break a batch oplock. completeIfOplocked opens through NtCreateFile with
-    // FILE_COMPLETE_IF_OPLOCKED instead, which returns at once (as
-    // STATUS_OPLOCK_BREAK_IN_PROGRESS when it starts a break) and gives the
-    // same entry and access as CreateFileW. Only attribute-only opens use it:
-    // they take no part in share accounting, so not waiting for the holder to
-    // close cannot turn into a sharing violation.
-    private static SafeFileHandle CreateFile(string path, uint access, FileShare share, bool directory, bool completeIfOplocked, out int error)
+    // its holder acknowledges the break, and a standard user who can open an
+    // entry can take an oplock on it and never acknowledge. Attribute access
+    // does not avoid this: READ_CONTROL and WRITE_DAC break a batch oplock, and
+    // a directory pin that a share-none holder refuses first breaks the
+    // holder's handle-caching oplock. FILE_COMPLETE_IF_OPLOCKED returns at
+    // once instead: a share conflict fails as a sharing violation, and an open
+    // that starts a break succeeds as STATUS_OPLOCK_BREAK_IN_PROGRESS, which
+    // sets breaking. Reading or deleting through that handle would still wait.
+    // An asynchronous handle (synchronous false) serves AwaitOplockBreak's
+    // bounded request; deleteOnClose serves DeleteUnpublished.
+    private static SafeFileHandle CreateFile(string path, uint access, FileShare share, bool directory, out int error, out bool breaking,
+        bool synchronous = true, bool deleteOnClose = false)
     {
-        if (!completeIfOplocked)
-        {
-            var created = CreateFileW(path, access, share, 0, OpenExisting, OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
-            error = created.IsInvalid ? Marshal.GetLastPInvokeError() : 0;
-            return created;
-        }
         const uint caseInsensitive = 0x40, fileOpen = 1;
-        const uint directoryFile = 0x1, nonDirectoryFile = 0x40, synchronousNonAlert = 0x20, completeIfOplockedOption = 0x100;
+        const uint nonDirectoryFile = 0x40, synchronousNonAlert = 0x20, completeIfOplocked = 0x100, deleteOnCloseOption = 0x1000;
         const uint backupIntent = 0x4000, reparsePoint = 0x200000;
+        const int oplockBreakInProgress = 0x108;
         string name = @"\??\" + path;
         nint buffer = Marshal.StringToHGlobalUni(name);
         try
@@ -851,9 +880,13 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             {
                 Marshal.StructureToPtr(unicode, objectName, false);
                 var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), ObjectName = objectName, Attributes = caseInsensitive };
-                // CreateFileW adds SYNCHRONIZE itself; synchronous NT I/O requires it.
-                int status = NtCreateFile(out SafeFileHandle handle, access | Synchronize, ref attributes, out _, 0, 0, share, fileOpen,
-                    synchronousNonAlert | reparsePoint | completeIfOplockedOption | (directory ? directoryFile | backupIntent : nonDirectoryFile), 0, 0);
+                // CreateFileW adds SYNCHRONIZE and FILE_READ_ATTRIBUTES, and
+                // FILE_FLAG_BACKUP_SEMANTICS opens either kind of entry; the
+                // caller checks which kind it got.
+                int status = NtCreateFile(out SafeFileHandle handle, access | Synchronize | ReadAttributes, ref attributes, out _, 0, 0, share, fileOpen,
+                    (synchronous ? synchronousNonAlert : 0) | (deleteOnClose ? deleteOnCloseOption : 0)
+                    | reparsePoint | completeIfOplocked | (directory ? backupIntent : nonDirectoryFile), 0, 0);
+                breaking = status == oplockBreakInProgress;
                 if (status >= 0) { error = 0; return handle; }
                 handle.Dispose();
                 error = RtlNtStatusToDosError(status);
@@ -864,23 +897,96 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
+    // Waits at most OplockBreakWait for the oplock break that opened started
+    // to complete, and reports whether it did. FSCTL_OPLOCK_BREAK_NOTIFY is
+    // the documented companion of FILE_COMPLETE_IF_OPLOCKED, but opened is
+    // synchronous, so a request on it could not be bounded. The request runs
+    // on an asynchronous probe of the same file instead, opened with only
+    // FILE_READ_ATTRIBUTES and SYNCHRONIZE, which neither breaks an oplock nor
+    // takes part in share accounting, and is cancelled at the bound. A probe
+    // that reaches another file, or any failure, reports an unfinished break.
+    private static bool AwaitOplockBreak(SafeFileHandle opened, string path, bool directory)
+    {
+        const uint oplockBreakNotify = 0x00090014;
+        const int ioPending = 997;
+        using SafeFileHandle probe = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete, directory, out _, out _, synchronous: false);
+        if (probe.IsInvalid || !GetFileInformationByHandle(opened, out FileInformation held) || !GetFileInformationByHandle(probe, out FileInformation probed)
+            || held.Volume != probed.Volume || held.IndexHigh != probed.IndexHigh || held.IndexLow != probed.IndexLow)
+        {
+            return false;
+        }
+        using var completed = new ManualResetEvent(false);
+        nint overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+        bool release = true;
+        try
+        {
+            Marshal.StructureToPtr(new NativeOverlapped { EventHandle = completed.SafeWaitHandle.DangerousGetHandle() }, overlapped, false);
+            if (DeviceIoControl(probe, oplockBreakNotify, 0, 0, 0, 0, 0, overlapped)) { return true; }
+            if (Marshal.GetLastPInvokeError() != ioPending) { return false; }
+            if (completed.WaitOne(OplockBreakWait)) { return GetOverlappedResult(probe, overlapped, out _, false); }
+            CancelIoEx(probe, overlapped);
+            // The kernel writes the request until it completes: if the
+            // cancellation does not complete it in time, never free it.
+            // Closing the event handle is safe, since the request holds the
+            // object.
+            release = completed.WaitOne(OplockBreakWait);
+            return false;
+        }
+        finally
+        {
+            if (release) { Marshal.FreeHGlobal(overlapped); }
+        }
+    }
+
+    // Publish's cleanup of its own unpublished file. File.Delete would wait
+    // without a bound for a holder's oplock break, so this opens the file for
+    // delete-on-close through CreateFile, which does not, and waits for a
+    // break at most OplockBreakWait. Once the handle closes, the file is gone,
+    // or, when another handle still holds it, deleted as that handle closes.
+    // A share conflict fails at once and leaves the file, as a power loss
+    // would; an unpublished staging file grants nothing.
+    private static void DeleteUnpublished(string path)
+    {
+        bool waited;
+        using (SafeFileHandle handle = CreateFile(path, DeleteAccess, FileShare.ReadWrite | FileShare.Delete, directory: false,
+            out int error, out bool breaking, deleteOnClose: true))
+        {
+            if (handle.IsInvalid)
+            {
+                throw new IOException("The unpublished native epoch record could not be removed: " + path, new Win32Exception(error));
+            }
+            waited = !breaking || AwaitOplockBreak(handle, path, directory: false);
+        }
+        if (!waited)
+        {
+            throw new IOException("The unpublished native epoch record is removed only once its holder closes it: " + path,
+                new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
+        }
+    }
+
     // Reads a held entry's own descriptor (a reparse point's, never its
-    // target's) through a READ_CONTROL-only handle, which no share mode
-    // denies, and applies the same owner and DACL check as a successful open.
-    // Returns only for a trusted entry; an untrusted entry, or one whose
-    // descriptor cannot be read, refuses as untrusted, naming the path.
-    // Neither refusal carries the sharing violation, so admission never
-    // retries it.
+    // target's) through an attribute-only handle, which no share mode denies
+    // and which does not wait for an oplock break, and applies the same owner
+    // and DACL check as a successful open. Returns only for a trusted entry;
+    // an untrusted entry, or one whose descriptor cannot be read, refuses as
+    // untrusted, naming the path. Neither refusal carries the sharing
+    // violation, so admission never retries it.
     private void RequireTrustedWhileHeld(string path, bool directory, bool privateCustody, bool legacyCustody)
     {
-        using SafeFileHandle probe = CreateFileW(path, ReadControl, FileShare.ReadWrite | FileShare.Delete, 0, OpenExisting,
-            OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
+        using SafeFileHandle probe = CreateFile(path, AttributeAccess, FileShare.ReadWrite | FileShare.Delete, directory, out int error, out _);
         if (probe.IsInvalid)
         {
             throw new UnauthorizedAccessException("The held native epoch path could not be verified: " + path + " (Win32 error "
-                + Marshal.GetLastPInvokeError().ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
+                + error.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
         }
-        try { VerifyAccess(probe, directory, path, privateCustody, legacyCustody); }
+        VerifyHeld(probe, directory, path, privateCustody, legacyCustody);
+    }
+
+    // The owner and DACL check of a held entry, through a handle that does not
+    // wait for its holder.
+    private void VerifyHeld(SafeFileHandle handle, bool directory, string path, bool privateCustody, bool legacyCustody)
+    {
+        try { VerifyAccess(handle, directory, path, privateCustody, legacyCustody); }
         catch (UnauthorizedAccessException refusal)
         { throw new UnauthorizedAccessException("The held native epoch path is untrusted: " + path, refusal); }
     }
@@ -939,8 +1045,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // holds the lock with can refuse it, and it is opened without waiting for
     // an oplock break, so a user's unacknowledged oplock cannot stall it. A
     // handle the user opened earlier keeps its access until it is closed, and
-    // its oplock still stalls later opens of the lock; no new user open
-    // succeeds after the move. One DACL write is the
+    // while its oplock break is unacknowledged a later AcquireWriter reports
+    // contention instead of waiting; no new user open succeeds after the
+    // move. One DACL write is the
     // whole change, so an interruption leaves either descriptor and a rerun
     // finishes or skips it; no journal is needed, and every build admits both
     // descriptors, so a rolled-back Setup leaves nothing to undo. A lock with
@@ -950,7 +1057,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string path = Path.Combine(Root, "writer.lock");
         if (!Present(path)) { return; }
         using var lease = PinDirectory(Root);
-        using SafeFileHandle handle = OpenChecked(path, directory: false, this, metadataAccess: AttributeAccess | WriteDac, completeIfOplocked: true);
+        using SafeFileHandle handle = OpenChecked(path, directory: false, this, metadataAccess: AttributeAccess | WriteDac);
         var security = new HandleSecurity(handle, false);
         switch (ClassifyAdmissionLock(new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0), owner))
         {
@@ -1126,10 +1233,6 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     [DllImport("ntdll.dll", ExactSpelling = true)]
     private static extern int RtlNtStatusToDosError(int status);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    private static extern SafeFileHandle CreateFileW(
-        string path, uint access, FileShare share, nint security, uint creation, uint flags, nint template);
-
     [DllImport("kernel32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
@@ -1149,6 +1252,20 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern uint GetDriveTypeW(string root);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, nint input, uint inputSize, nint output, uint outputSize,
+        nint returned, nint overlapped);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetOverlappedResult(SafeFileHandle handle, nint overlapped, out uint transferred,
+        [MarshalAs(UnmanagedType.Bool)] bool wait);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CancelIoEx(SafeFileHandle handle, nint overlapped);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

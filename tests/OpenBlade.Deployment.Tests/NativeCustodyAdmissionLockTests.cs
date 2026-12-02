@@ -163,25 +163,57 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Empty(Directory.EnumerateFileSystemEntries(files.Root));
     }
 
-    // A batch oplock that its holder never acknowledges, as a standard user's
-    // could be. Disposing it closes the handle, which ends the break.
+    // An oplock that its holder never acknowledges, as a standard user's could
+    // be: a batch oplock on a file opened for reading with the given sharing,
+    // or a read and handle-caching oplock on a directory listed sharing
+    // nothing. Disposing it closes the handle, which ends the break.
     private sealed class UnacknowledgedOplock : IDisposable
     {
-        private const uint GenericRead = 0x80000000, OpenExisting = 3, Overlapped = 0x40000000, RequestBatchOplock = 0x00090008;
-        private const int IoPending = 997;
+        private const uint GenericRead = 0x80000000, ListDirectory = 0x00000001, OpenExisting = 3, Overlapped = 0x40000000, BackupSemantics = 0x02000000;
+        private const uint RequestBatchOplock = 0x00090008, RequestOplock = 0x00090240;
+        private const int IoPending = 997, InputSize = 12, OutputSize = 32;
         private readonly SafeFileHandle handle;
         private readonly ManualResetEvent completed = new(false);
         private readonly nint overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+        // REQUEST_OPLOCK_INPUT_BUFFER and REQUEST_OPLOCK_OUTPUT_BUFFER, which
+        // the request uses until it completes.
+        private readonly nint input = Marshal.AllocHGlobal(InputSize), output = Marshal.AllocHGlobal(OutputSize);
         private readonly bool pending;
+        private readonly Task? acknowledger;
+        private bool disposed;
 
-        internal UnacknowledgedOplock(string path)
+        // acknowledgeAfter makes it a holder that does acknowledge, as an
+        // indexer or backup holder does: it closes its handle that long after
+        // the break starts.
+        internal UnacknowledgedOplock(string path, FileShare share = FileShare.Read, bool directory = false, TimeSpan? acknowledgeAfter = null)
         {
             Marshal.StructureToPtr(new NativeOverlapped { EventHandle = completed.SafeWaitHandle.DangerousGetHandle() }, overlapped, false);
-            handle = CreateFileW(path, GenericRead, FileShare.Read, 0, OpenExisting, Overlapped, 0);
+            Marshal.Copy(new byte[InputSize], 0, input, InputSize);
+            Marshal.Copy(new byte[OutputSize], 0, output, OutputSize);
+            handle = directory
+                ? CreateFileW(path, ListDirectory, FileShare.None, 0, OpenExisting, Overlapped | BackupSemantics, 0)
+                : CreateFileW(path, GenericRead, share, 0, OpenExisting, Overlapped, 0);
             Assert.False(handle.IsInvalid);
-            pending = !DeviceIoControl(handle, RequestBatchOplock, 0, 0, 0, 0, 0, overlapped) && Marshal.GetLastPInvokeError() == IoPending;
+            if (directory)
+            {
+                const int readAndHandle = 1 | 2, request = 1;
+                Marshal.WriteInt16(input, 0, 1); Marshal.WriteInt16(input, 2, InputSize);
+                Marshal.WriteInt32(input, 4, readAndHandle); Marshal.WriteInt32(input, 8, request);
+                Marshal.WriteInt16(output, 0, 1); Marshal.WriteInt16(output, 2, OutputSize);
+            }
+            pending = !(directory
+                ? DeviceIoControl(handle, RequestOplock, input, InputSize, output, OutputSize, 0, overlapped)
+                : DeviceIoControl(handle, RequestBatchOplock, 0, 0, 0, 0, 0, overlapped)) && Marshal.GetLastPInvokeError() == IoPending;
             if (!pending) { Dispose(); }
-            Assert.True(pending, "The batch oplock was not granted.");
+            Assert.True(pending, "The oplock was not granted.");
+            if (acknowledgeAfter is TimeSpan delay)
+            {
+                acknowledger = Task.Run(() =>
+                {
+                    if (completed.WaitOne(TimeSpan.FromSeconds(10))) { Thread.Sleep(delay); }
+                    handle.Dispose();
+                });
+            }
         }
 
         // The oplock request completes when its break starts.
@@ -189,10 +221,16 @@ public sealed partial class ManagedMailboxCorrectionTests
 
         public void Dispose()
         {
+            if (disposed) { return; }
+            disposed = true;
             handle.Dispose();
+            acknowledger?.Wait();
             // The request completes by the time its handle has closed. Free its
-            // OVERLAPPED only once it has, and otherwise leak it.
-            if (!pending || completed.WaitOne(TimeSpan.FromSeconds(10))) { Marshal.FreeHGlobal(overlapped); }
+            // buffers only once it has, and otherwise leak them.
+            if (!pending || completed.WaitOne(TimeSpan.FromSeconds(10)))
+            {
+                Marshal.FreeHGlobal(overlapped); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(output);
+            }
             completed.Dispose();
         }
 

@@ -16,7 +16,10 @@ use std::{
 use windows_sys::{
     Wdk::Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT},
     Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, GENERIC_EXECUTE, GENERIC_READ, HLOCAL, LocalFree},
+        Foundation::{
+            ERROR_FILE_NOT_FOUND, ERROR_OPLOCK_BREAK_IN_PROGRESS, GENERIC_EXECUTE, GENERIC_READ,
+            HLOCAL, LocalFree,
+        },
         Security::{
             Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
             DACL_SECURITY_INFORMATION, GetSecurityDescriptorLength, OWNER_SECURITY_INFORMATION,
@@ -54,17 +57,53 @@ pub(crate) fn open_relative_with_security(
     options: u32,
     security: Option<&LocalDescriptor>,
 ) -> io::Result<File> {
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_COMPLETE_IF_OPLOCKED, FILE_SYNCHRONOUS_IO_NONALERT,
+    };
+
+    let (file, breaking) = nt_open_relative(
+        parent,
+        name,
+        access,
+        share,
+        disposition,
+        options | FILE_SYNCHRONOUS_IO_NONALERT | FILE_COMPLETE_IF_OPLOCKED,
+        security,
+    )?;
+    if breaking
+        && !usable_during_oplock_break(access)
+        && !await_oplock_break(parent, name, &file, options)
+    {
+        // Dropping the handle closes it; the holder's break stays pending.
+        return Err(io::Error::from_raw_os_error(
+            ERROR_OPLOCK_BREAK_IN_PROGRESS as i32,
+        ));
+    }
+    Ok(file)
+}
+
+/// `NtCreateFile` of one child name below a retained parent, with exactly the
+/// given create options. Returns the handle and whether the open started
+/// another handle's oplock break (`STATUS_OPLOCK_BREAK_IN_PROGRESS`).
+fn nt_open_relative(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    options: u32,
+    security: Option<&LocalDescriptor>,
+) -> io::Result<(File, bool)> {
     use std::{os::windows::io::FromRawHandle, ptr};
     use windows_sys::{
         Wdk::{
             Foundation::OBJECT_ATTRIBUTES,
-            Storage::FileSystem::{
-                FILE_DIRECTORY_FILE, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
-            },
+            Storage::FileSystem::{FILE_DIRECTORY_FILE, NtCreateFile},
         },
         Win32::{
             Foundation::{
-                OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError, UNICODE_STRING,
+                OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
+                STATUS_OPLOCK_BREAK_IN_PROGRESS, UNICODE_STRING,
             },
             System::IO::IO_STATUS_BLOCK,
         },
@@ -104,7 +143,7 @@ pub(crate) fn open_relative_with_security(
             file_attributes,
             share,
             disposition,
-            options | FILE_SYNCHRONOUS_IO_NONALERT,
+            options,
             ptr::null(),
             0,
         )
@@ -118,8 +157,135 @@ pub(crate) fn open_relative_with_security(
     if handle.is_null() || handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
         return Err(io::Error::other("relative open returned no handle"));
     }
-    // SAFETY: A successful synchronous open transferred ownership of the handle.
-    Ok(unsafe { File::from_raw_handle(handle) })
+    // SAFETY: A successful open transferred ownership of the handle.
+    let file = unsafe { File::from_raw_handle(handle) };
+    Ok((file, status == STATUS_OPLOCK_BREAK_IN_PROGRESS))
+}
+
+/// Rights a handle can use while another handle's oplock break is still
+/// unacknowledged: its descriptor and attributes, which are all that relative
+/// callers request without data access. Reading, writing, executing or
+/// deleting through it waits for the holder.
+const OPLOCK_INDEPENDENT_ACCESS: u32 = READ_CONTROL | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+
+/// How long an open that started an oplock break waits for the holder to
+/// acknowledge it. An indexer, backup or antivirus holder acknowledges within
+/// milliseconds; a holder that never does leaves the open contention after
+/// this wait, well inside any caller's retry budget.
+const OPLOCK_BREAK_WAIT_MS: u32 = 250;
+
+/// Waits at most [`OPLOCK_BREAK_WAIT_MS`] for the oplock break `opened`
+/// started to complete, and reports whether it did. `FSCTL_OPLOCK_BREAK_NOTIFY`
+/// is the documented companion of `FILE_COMPLETE_IF_OPLOCKED`, but `opened` is
+/// synchronous, so a request on it could not be bounded. The request runs on
+/// an asynchronous probe of the same file instead, opened with only
+/// `FILE_READ_ATTRIBUTES` and `SYNCHRONIZE`, which neither breaks an oplock
+/// nor takes part in share accounting, and is cancelled at the bound. A probe
+/// that reaches another file, or any failure, reports an unfinished break.
+fn await_oplock_break(parent: &File, name: &OsStr, opened: &File, options: u32) -> bool {
+    use windows_sys::{
+        Wdk::Storage::FileSystem::{
+            FILE_COMPLETE_IF_OPLOCKED, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE,
+            FILE_OPEN_FOR_BACKUP_INTENT,
+        },
+        Win32::{
+            Foundation::{CloseHandle, ERROR_IO_PENDING, WAIT_OBJECT_0},
+            System::{
+                IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
+                Threading::{CreateEventW, WaitForSingleObject},
+            },
+        },
+    };
+    const FSCTL_OPLOCK_BREAK_NOTIFY: u32 = 0x0009_0014;
+
+    let kind = options
+        & (FILE_DIRECTORY_FILE
+            | FILE_NON_DIRECTORY_FILE
+            | FILE_OPEN_REPARSE_POINT
+            | FILE_OPEN_FOR_BACKUP_INTENT);
+    let Ok((probe, _)) = nt_open_relative(
+        parent,
+        name,
+        FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        FILE_OPEN,
+        kind | FILE_COMPLETE_IF_OPLOCKED,
+        None,
+    ) else {
+        return false;
+    };
+    match (handle_information(opened), handle_information(&probe)) {
+        (Ok(opened), Ok(probed)) if file_identity(&opened) == file_identity(&probed) => {}
+        _ => return false,
+    }
+    // SAFETY: Creates a manual-reset event with default security.
+    let event = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+    if event.is_null() {
+        return false;
+    }
+    let mut request = Box::new(OVERLAPPED {
+        hEvent: event,
+        ..Default::default()
+    });
+    // SAFETY: The probe owns a live asynchronous handle. The boxed OVERLAPPED
+    // stays allocated until the request has completed, or is leaked below.
+    let started = unsafe {
+        DeviceIoControl(
+            probe.as_raw_handle(),
+            FSCTL_OPLOCK_BREAK_NOTIFY,
+            ptr::null(),
+            0,
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            &mut *request,
+        )
+    };
+    let completed = if started != 0 {
+        true
+    } else if io::Error::last_os_error().raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+        false
+    // SAFETY: The event is owned here.
+    } else if unsafe { WaitForSingleObject(event, OPLOCK_BREAK_WAIT_MS) } == WAIT_OBJECT_0 {
+        let mut ignored = 0;
+        // SAFETY: The request has completed; its OVERLAPPED is still live.
+        unsafe { GetOverlappedResult(probe.as_raw_handle(), &*request, &mut ignored, 0) != 0 }
+    } else {
+        // SAFETY: Cancels only this request, on the probe that issued it.
+        unsafe { CancelIoEx(probe.as_raw_handle(), &*request) };
+        // SAFETY: The event is owned here.
+        if unsafe { WaitForSingleObject(event, OPLOCK_BREAK_WAIT_MS) } != WAIT_OBJECT_0 {
+            // The kernel may still write the request: never free it. Closing
+            // the event handle is safe, since the request holds the object.
+            Box::leak(request);
+            // SAFETY: The event handle is owned here and closed once.
+            unsafe { CloseHandle(event) };
+            return false;
+        }
+        false
+    };
+    // SAFETY: The event handle is owned here and closed once.
+    unsafe { CloseHandle(event) };
+    completed
+}
+
+/// Whether an open that started an oplock break can keep its handle.
+///
+/// Every relative open passes `FILE_COMPLETE_IF_OPLOCKED`, so none waits for
+/// another handle's oplock break (#1028). A standard user who can open an
+/// entry can take a batch oplock on it, or a handle-caching oplock on a
+/// directory it holds sharing nothing, and never acknowledge the break; an
+/// open that waited for it would wait without a bound. With the flag, an open
+/// that conflicts with the holder's share mode fails at once as a sharing
+/// violation, and one that only starts a break succeeds with
+/// `STATUS_OPLOCK_BREAK_IN_PROGRESS`. An attribute-only handle is usable
+/// then. Any other handle would wait at its first read, write or delete, so
+/// the open waits a short bounded time for the holder to acknowledge (see
+/// [`await_oplock_break`]). If it does not, the open closes the handle and
+/// reports `ERROR_OPLOCK_BREAK_IN_PROGRESS`: the entry is held, like a sharing
+/// violation, and callers bound any retry.
+fn usable_during_oplock_break(access: u32) -> bool {
+    access & !OPLOCK_INDEPENDENT_ACCESS == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -789,6 +955,10 @@ pub(crate) fn long_temp_dir() -> PathBuf {
 #[cfg(test)]
 #[path = "windows_protected_path/pin_tests.rs"]
 mod pin_tests;
+
+#[cfg(test)]
+#[path = "windows_protected_path/oplock_tests.rs"]
+mod oplock_tests;
 
 #[cfg(test)]
 mod native_root_path_tests {
