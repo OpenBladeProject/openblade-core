@@ -386,7 +386,22 @@ See [UI typography](docs/ui-typography.md) for the semantic scale and table use.
    readings remain unavailable and must not delay Stop's Auto restoration.
    This exception admits CPU reads only, not additional laptop control commands,
    live development installs or hardware validation. Retain corresponding source
-   and third-party notices. As an optional integration, the native-brightness path
+   and third-party notices. Fan Stop may use the reviewed InpOut driver
+   (`\\.\inpoutx64`) only when it is already installed; OpenBlade never installs,
+   bundles, updates or removes it. This covers the managed guardian and the native
+   Rust guardian alike. Admit the driver as raw hardware access, not as a
+   compatible API: pin the file the SCM service's `ImagePath` loads by exact size
+   and SHA-256, refuse reparse points, and treat a driver that Windows'
+   vulnerable-driver blocklist refuses as unavailable. Expose only the typed
+   Stop, Auto and read-duty operations of each exact model's reviewed EC mailbox
+   contract; keep no generic port API, even inside the guardian. The guardian is
+   a separate LocalSystem process that holds InpOut and the duty session. It acts
+   under a hardware lease the Service delegates while it owns duty, never opens
+   the laptop control HID handle, and hands back Auto when its caller is lost.
+   Keep durable intent before each submission, readback and stop-on-ambiguity.
+   This exception admits no other port, command or model, and grants no
+   development-time hardware writes, installs or unattended lifecycle tests.
+   As an optional integration, the native-brightness path
    may use each admitted model's own exact, signed Razer driver stack (`02E0`
    for RZ09-0581, `02C6` for RZ09-0528) when that stack is already installed
    or separately provisioned. Keep WMI fallback available, never mix one
