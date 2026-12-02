@@ -1800,6 +1800,11 @@ public sealed class WinUiShellContractTests
         Assert.Contains("Stop Razer software?", window, StringComparison.Ordinal);
         Assert.Contains("Ending processes can discard unsaved changes", window, StringComparison.Ordinal);
         Assert.Contains("Keep running", window, StringComparison.Ordinal);
+        string stopConfirmation = SliceMethod(
+            window,
+            "internal ContentDialog CreateRazerSoftwareStopConfirmation",
+            "private async Task ShowRazerServiceStopResultAsync");
+        Assert.Contains("DefaultButton = ContentDialogButton.Primary", stopConfirmation, StringComparison.Ordinal);
         Assert.Contains("TryPromptToStopRazerSoftware", window, StringComparison.Ordinal);
         Assert.Contains("PrimaryButtonStyle = (Style)Root.Resources[\"DestructiveButtonStyle\"]", window, StringComparison.Ordinal);
         Assert.Contains("RazerServiceStopOperation.ActiveServices", window, StringComparison.Ordinal);

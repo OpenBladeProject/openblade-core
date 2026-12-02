@@ -4615,7 +4615,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             Content = new ScrollViewer { Content = message },
             PrimaryButtonText = LocalizedResources.Get("MainWindow_StopRazer_SoftwareStopButton", "Stop Razer software"),
             CloseButtonText = LocalizedResources.Get("MainWindow_StopRazer_KeepRunning", "Keep running"),
-            DefaultButton = ContentDialogButton.Close,
+            DefaultButton = ContentDialogButton.Primary,
             PrimaryButtonStyle = (Style)Root.Resources["DestructiveButtonStyle"],
         };
     }
