@@ -412,7 +412,7 @@ pub fn entry_needs_power_read(power_fresh: bool, ac_line_status: u8) -> bool {
 /// `EnterCore`); `FanStopController` describes Stop scope as "the reviewed
 /// exact SO6120 USB-C Balanced path". No reviewed source makes the Stop or
 /// Auto commands depend on the adapter. The port keeps managed's gate for
-/// parity; widening it is a separate decision.
+/// parity; widening it needs attended validation and an owner decision.
 pub const fn entry_power_admitted(observed: i32) -> bool {
     observed == power::USB_C
 }

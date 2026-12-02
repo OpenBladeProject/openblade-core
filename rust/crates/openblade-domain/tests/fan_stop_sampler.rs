@@ -591,7 +591,8 @@ fn only_lower_power_can_retain_an_owned_stop_after_readback() {
 /// exact RZ09-0581 at USB-C Balanced only, and managed's `EnterCore` and
 /// `FanStopController` describe the selector and adapter as experiment
 /// scope. No reviewed source makes the Stop or Auto commands depend on the
-/// adapter; widening the gate is a separate decision.
+/// adapter. Widening the gate needs attended validation and an owner
+/// decision.
 #[test]
 fn stop_entry_is_scoped_to_a_resolved_usb_c_source() {
     for (source, admitted) in [

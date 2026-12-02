@@ -3470,8 +3470,8 @@ readings, and the sampler decides:
   only (`docs/so6120-fan-stop-crash-recovery.md`), and managed's `EnterCore`
   and `FanStopController` describe the captured selector and adapter as
   experiment scope. No reviewed source makes the Stop or Auto commands
-  depend on the adapter. The port keeps the gate for parity; widening it is
-  a separate decision.
+  depend on the adapter. The port keeps the gate for parity; widening it
+  needs attended validation and an owner decision.
 
 `openblade-domain/tests/fan_stop_sampler.rs` drives these with explicit
 timestamps against the expectations of managed's
