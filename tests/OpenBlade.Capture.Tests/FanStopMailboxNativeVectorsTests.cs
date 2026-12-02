@@ -26,8 +26,8 @@ public sealed class FanStopMailboxNativeVectorsTests
         + "(the byte 0x93 clears to), corrupt (a mailbox byte incremented after publication) and skipWrite. "
         + "The clock starts at 0 and each poll wait advances it by its milliseconds unless frozenClock "
         + "is set. A fault at [kind, n] (the nth port call, prepare, admit or wait) performs the call "
-        + "unless perform is false, then "
-        + "applies advanceMs, mailbox and cancel, then throws its throw type, returns its result "
+        + "unless perform is false, then applies advanceMs, advanceTicks (100 ns), mailbox and cancel, "
+        + "then throws its throw type, returns its result "
         + "[succeeded, bytesReturned, nativeError, effect] (value from the performed read) or refuses. "
         + "It records the transaction result, its operations with request ordinals, every call in "
         + "order and the elapsed ticks.";
@@ -253,6 +253,7 @@ public sealed class FanStopMailboxNativeVectorsTests
         private void After(JsonObject fault)
         {
             if ((int?)fault["advanceMs"] is int advance) { clock.Ticks += TimeSpan.FromMilliseconds(advance).Ticks; }
+            if ((long?)fault["advanceTicks"] is long ticks) { clock.Ticks += ticks; }
             foreach (JsonNode? pair in fault["mailbox"]?.AsArray() ?? []) { mailbox[(int)pair![0]!] = (byte)(int)pair[1]!; }
             if ((bool?)fault["cancel"] == true) { cancellation.Cancel(); }
         }
