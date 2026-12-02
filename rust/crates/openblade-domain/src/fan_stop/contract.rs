@@ -167,14 +167,16 @@ impl Contract {
     }
 
     /// Managed `ForFirmware`: the one entry for a model's reported EC
-    /// version. Like managed `SingleOrDefault`, more than one match selects
-    /// nothing.
+    /// version. Managed `SingleOrDefault` throws when several entries match;
+    /// this refuses them all and never picks one.
     pub fn for_firmware(model: &str, ec_version: (u16, u16)) -> Option<&'static Contract> {
         let mut matches = Self::ALL
             .iter()
             .filter(|contract| contract.model == model && contract.ec_version == ec_version);
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
+        match (matches.next(), matches.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
     }
 
     pub const fn model(&self) -> &'static str {

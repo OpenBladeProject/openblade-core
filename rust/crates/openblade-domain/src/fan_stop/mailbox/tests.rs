@@ -145,6 +145,9 @@ impl State {
         if let Some(advance) = fault["advanceMs"].as_i64() {
             self.ticks += advance * 10_000;
         }
+        if let Some(advance) = fault["advanceTicks"].as_i64() {
+            self.ticks += advance;
+        }
         for (index, value) in pairs(&fault["mailbox"]) {
             self.mailbox[index] = value;
         }
@@ -1047,6 +1050,94 @@ fn an_unwinding_port_leaves_the_mailbox_fenced_and_still_releases_it() {
     }));
     assert!(unwound.is_err());
     assert_eq!(fake.0.borrow().releases, 1);
+}
+
+/// Every later operation reports `Unresolved` without a ledger or port call.
+fn assert_no_further_transfer(mailbox: &mut Mailbox<Port>, fake: &Fake) {
+    let before = (fake.trace_len(), fake.0.borrow().begins);
+    assert_eq!(
+        stop(mailbox, fake, StopStep::Staged1).disposition,
+        Disposition::Unresolved
+    );
+    assert_eq!(
+        auto(mailbox, fake, AutoStep::Selector(0)).disposition,
+        Disposition::Unresolved
+    );
+    assert_eq!(read(mailbox, fake).disposition, Disposition::Unresolved);
+    assert_eq!((fake.trace_len(), fake.0.borrow().begins), before);
+}
+
+#[test]
+fn an_unwinding_begin_leaves_the_mailbox_fenced() {
+    let fake = Fake::new(&duty_row(
+        json!({"faults": [{"at": ["begin", 1], "panic": true}]}),
+    ));
+    let mut mailbox = open(&fake, rz09_0581(), Options::DEFAULT);
+    let unwound = catch_unwind(AssertUnwindSafe(|| {
+        stop(&mut mailbox, &fake, StopStep::Staged1)
+    }));
+    assert!(unwound.is_err());
+    // Nothing reached the port, but the start record may dangle.
+    assert_eq!(fake.trace_len(), 0);
+    assert_eq!(mailbox.fence(), Some(DutyFailure::JournalUnresolved));
+    assert!(mailbox.evidence().clean_no_mutation());
+    assert_no_further_transfer(&mut mailbox, &fake);
+    drop(mailbox);
+    assert_eq!(fake.0.borrow().releases, 1);
+}
+
+#[test]
+fn an_unwinding_finish_leaves_the_mailbox_fenced() {
+    // After an ambiguous FE publish, and after a confirmed write and its
+    // confirming read (two commands).
+    for (faults, step, outcome, possibly_submitted) in [
+        (
+            json!([
+                {"at": ["call", 36], "perform": false, "result": [false, 0, 1, 1]},
+                {"at": ["finish", 1], "panic": true}
+            ]),
+            StopStep::Selector,
+            TransferOutcome::Unresolved,
+            1,
+        ),
+        (
+            json!([{"at": ["finish", 1], "panic": true}]),
+            StopStep::Staged1,
+            TransferOutcome::Completed,
+            2,
+        ),
+    ] {
+        let fake = Fake::new(&duty_row(json!({ "faults": faults })));
+        let mut mailbox = open(&fake, rz09_0581(), Options::DEFAULT);
+        let unwound = catch_unwind(AssertUnwindSafe(|| stop(&mut mailbox, &fake, step)));
+        assert!(unwound.is_err());
+        assert_eq!(fake.0.borrow().outcomes, [outcome]);
+        // As a failed record: the journal reason first, whatever the outcome.
+        assert_eq!(mailbox.fence(), Some(DutyFailure::JournalUnresolved));
+        let evidence = mailbox.evidence();
+        assert!(evidence.transfer_in_flight);
+        assert_eq!(evidence.mutations_possibly_submitted, possibly_submitted);
+        assert!(!evidence.clean_no_mutation());
+        assert_no_further_transfer(&mut mailbox, &fake);
+        drop(mailbox);
+        assert_eq!(fake.0.borrow().releases, 1);
+    }
+}
+
+#[test]
+fn a_returning_transfer_leaves_no_unwind_fence() {
+    let fake = Fake::new(&duty_row(json!({})));
+    let mut mailbox = open(&fake, rz09_0581(), Options::DEFAULT);
+    assert_eq!(
+        stop(&mut mailbox, &fake, StopStep::Staged1).disposition,
+        Disposition::Confirmed
+    );
+    assert_eq!(
+        read(&mut mailbox, &fake).disposition,
+        Disposition::Confirmed
+    );
+    assert_eq!(mailbox.fence(), None);
+    assert!(!mailbox.evidence().transfer_in_flight);
 }
 
 #[test]

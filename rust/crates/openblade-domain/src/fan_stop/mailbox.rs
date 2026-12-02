@@ -18,13 +18,16 @@
 //! is the session's [`Ledger`]; the mailbox never retries, cleans up or
 //! picks an alternate command.
 //!
-//! The port is released exactly once on every path, including an unwind:
-//! by [`Mailbox::close`], which returns the release evidence, or by `Drop`.
+//! An unwind out of the ledger or the port leaves the mailbox fenced. The
+//! port is released exactly once on every path, including an unwind: by
+//! [`Mailbox::close`], which returns the release evidence, or by `Drop`,
+//! which discards it.
 
 #[cfg(test)]
 mod tests;
 mod transaction;
 
+use super::TICKS_PER_SECOND;
 use super::contract::Contract;
 use super::duty::{self, CommandEvidence, Disposition, Raised, TransferOutcome, WriteResult};
 use super::journal::{
@@ -85,6 +88,13 @@ pub enum Release {
 /// cannot return one raises [`PortRaised`]. `budget` is the transaction's
 /// remaining deadline: a call must return promptly, and one that cannot
 /// finish in time reports `MAY_HAVE_PERFORMED` rather than block.
+///
+/// This is a raw byte channel by necessity: the transaction must select,
+/// read and write mailbox fields itself. Its typed fields keep it off EC
+/// registers and other ports, but not off the mailbox's command byte, so an
+/// implementation must not be reachable as a port API. The InpOut adapter
+/// stays private to its crate, and its callers can only construct a
+/// [`Mailbox`] from it.
 pub trait BytePort {
     fn select(&mut self, field: MailboxField, budget: Duration) -> Result<PortResult, PortRaised>;
     fn read(&mut self, budget: Duration) -> Result<PortResult, PortRaised>;
@@ -119,16 +129,29 @@ pub trait Pacing {
 
 /// The outer owner's admission around each mailbox request (managed
 /// `ISo6120MailboxPrerequisites`). The owner holds the reviewed field
-/// ownership and lifecycle admission across the whole operation.
+/// ownership and lifecycle admission across the whole operation, including
+/// the fresh confirming read.
+///
+/// The owner also admits only bit-preserving, policy-safe values: a mapped
+/// write stores the whole byte, with every side effect of the `F0` override
+/// byte. [`StopStep`] and [`AutoStep`] bound which bits may change, but the
+/// remaining bits are preserved only because `DutyOperation` computes each
+/// value from its confirmed checkpoint.
+///
+/// `Err(Interrupt::Cancelled)` ends the transfer as cancelled and known
+/// unsubmitted without fencing the mailbox; managed `FreshAdmission` fences
+/// `AdmissionRefused` instead, a session reason the mailbox cannot hold yet.
 pub trait Prerequisites {
     /// A fresh identifier for the next request.
     fn request_id(&mut self) -> OperationId;
     /// Durably records this request's intent and checks exact-device,
     /// controller, power, session, ownership and readback admission.
-    /// `Ok(false)` refuses with nothing recorded or submitted.
+    /// `Ok(false)` refuses before recording or submitting anything.
     fn prepare(&mut self, request: &MailboxRequest) -> Result<bool, Interrupt>;
     /// Fresh admission after staging; records publication intent durably
-    /// before returning `true`. `Ok(false)` means nothing was submitted.
+    /// before returning `true`. `Ok(false)` refuses with nothing submitted,
+    /// possibly after recording that intent (managed `AdmitPublication`'s
+    /// second session check follows `RecordPublication`).
     fn admit_publication(&mut self, request: &MailboxRequest) -> Result<bool, Interrupt>;
 }
 
@@ -137,10 +160,11 @@ pub trait Prerequisites {
 pub trait Ledger: Prerequisites {
     /// Admits and durably records the start of one transfer. `Ok(false)`
     /// declines it before any record or I/O (managed
-    /// `SessionTransactionAllowed`); `Err` fences the mailbox.
+    /// `SessionTransactionAllowed`); `Err` or an unwind fences the mailbox.
     fn begin(&mut self, transfer: &MailboxRequest) -> Result<bool, Raised>;
     /// Records the finished transfer as its outcome classifies it. `Err`
-    /// fences the mailbox; the result is still reported.
+    /// fences the mailbox and the result is still reported; an unwind
+    /// fences it too.
     fn finish(&mut self, result: &MailboxResult, outcome: TransferOutcome) -> Result<(), Raised>;
 }
 
@@ -150,8 +174,6 @@ pub struct Options {
     bounds: Bounds,
     snapshot_timeout: i64,
 }
-
-const TICKS_PER_SECOND: i64 = super::TICKS_PER_SECOND;
 
 impl Options {
     /// Managed `So6120SessionOptions.Default`: a 2 s transaction, a 30 s
@@ -352,6 +374,10 @@ pub struct Mailbox<P: BytePort> {
     port: Option<P>,
     evidence: CommandEvidence,
     fence: Option<DutyFailure>,
+    /// The fence an unwind out of the running transfer leaves: set before
+    /// each ledger and port step, cleared once the transfer has applied its
+    /// own fences.
+    unwind_fence: Option<DutyFailure>,
 }
 
 impl<P: BytePort> Mailbox<P> {
@@ -365,6 +391,7 @@ impl<P: BytePort> Mailbox<P> {
             port: Some(port),
             evidence: CommandEvidence::default(),
             fence: None,
+            unwind_fence: None,
         }
     }
 
@@ -378,12 +405,10 @@ impl<P: BytePort> Mailbox<P> {
     }
 
     /// Why no further command is admitted, if any. A transfer that never
-    /// returned (an unwind through the port) leaves the mailbox fenced.
+    /// returned leaves the mailbox fenced: `JournalUnresolved` for an unwind
+    /// out of the ledger, `CommandUnresolved` for one out of the port.
     pub fn fence(&self) -> Option<DutyFailure> {
-        self.fence.or(self
-            .evidence
-            .transfer_in_flight
-            .then_some(DutyFailure::CommandUnresolved))
+        self.fence.or(self.unwind_fence)
     }
 
     /// Managed `ReadSnapshot`: the contract's board identity first when it
@@ -483,7 +508,9 @@ impl<P: BytePort> Mailbox<P> {
         }
     }
 
-    /// One owned write of the Stop entry and its confirming read.
+    /// One owned write of the Stop entry and its confirming read. The step
+    /// bounds the changed bits; the caller computes an override byte from
+    /// its confirmed checkpoint so every other bit is preserved.
     pub fn stop(
         &mut self,
         step: StopStep,
@@ -493,7 +520,9 @@ impl<P: BytePort> Mailbox<P> {
         self.write(step.field(), ledger, pacing)
     }
 
-    /// One owned write of the Auto handback and its confirming read.
+    /// One owned write of the Auto handback and its confirming read. Each
+    /// byte is the caller's confirmed checkpoint value; the step only
+    /// refuses a selector or override that would not hand back to Auto.
     pub fn auto(
         &mut self,
         step: AutoStep,
@@ -503,7 +532,8 @@ impl<P: BytePort> Mailbox<P> {
         self.write(step.field(), ledger, pacing)
     }
 
-    /// Releases the port and returns how its handle closed.
+    /// Releases the port and returns how its handle closed. Dropping the
+    /// mailbox instead releases it and discards that evidence.
     pub fn close(mut self) -> Release {
         match self.port.take() {
             Some(port) => port.release(),
@@ -580,15 +610,23 @@ impl<P: BytePort> Mailbox<P> {
             register,
             write_value: value,
         };
+        // An unwind out of `begin` may leave a dangling start record.
+        self.unwind_fence = Some(DutyFailure::JournalUnresolved);
         match ledger.begin(&start) {
             Ok(true) => {}
-            Ok(false) => return Some(MailboxResult::unsubmitted(mailbox_failure::DEADLINE)),
+            Ok(false) => {
+                self.unwind_fence = None;
+                return Some(MailboxResult::unsubmitted(mailbox_failure::DEADLINE));
+            }
             Err(Raised) => {
                 self.set_fence(DutyFailure::JournalUnresolved);
+                self.unwind_fence = None;
                 return None;
             }
         }
-        // Left set if the port unwinds: the transfer's outcome is unknown.
+        // Managed `transferActive`: set until the result is recorded. An
+        // unwind out of the port leaves the command's outcome unknown.
+        self.unwind_fence = Some(DutyFailure::CommandUnresolved);
         self.evidence.transfer_in_flight = true;
         let result = transaction::run(
             port,
@@ -599,18 +637,23 @@ impl<P: BytePort> Mailbox<P> {
             register,
             value,
         );
-        self.evidence.transfer_in_flight = false;
         self.evidence.record(&result, value.is_some());
-        // Prerequisites refuse only with nothing recorded or submitted, so
-        // every admission refusal is the session's soft refusal.
+        // Prerequisites refuse only with nothing submitted, so every
+        // admission refusal is the session's soft refusal.
         let soft_refusal = result.failure == mailbox_failure::ADMISSION_REFUSED;
         let outcome = duty::transfer_outcome(&result, false, soft_refusal);
+        // A failed result record is the first reason whatever the outcome,
+        // as managed's `Store` fences before the deferred command fence; an
+        // unwind out of `finish` is the same failure.
+        self.unwind_fence = Some(DutyFailure::JournalUnresolved);
         if ledger.finish(&result, outcome).is_err() {
             self.set_fence(DutyFailure::JournalUnresolved);
         }
         if outcome == TransferOutcome::Unresolved {
             self.set_fence(DutyFailure::CommandUnresolved);
         }
+        self.evidence.transfer_in_flight = false;
+        self.unwind_fence = None;
         Some(result)
     }
 
@@ -623,7 +666,7 @@ impl<P: BytePort> Mailbox<P> {
 impl<P: BytePort> Drop for Mailbox<P> {
     fn drop(&mut self) {
         if let Some(port) = self.port.take() {
-            // Implicit release: the evidence is dropped with the mailbox.
+            // Implicit release discards the close evidence; `close` returns it.
             let _ = port.release();
         }
     }

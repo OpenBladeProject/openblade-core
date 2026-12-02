@@ -16,12 +16,13 @@ use crate::fan_stop::journal::{
     mailbox_failure as failure, port_effect, port_operation,
 };
 use core::time::Duration;
+use std::string::String;
 use std::vec::Vec;
 
 /// .NET `TimeSpan.TicksPerMillisecond`.
-pub(super) const TICKS_PER_MILLISECOND: i64 = 10_000;
+const TICKS_PER_MILLISECOND: i64 = 10_000;
 /// The transaction's managed upper bound on its timeout: five seconds.
-pub(super) const MAX_TIMEOUT: i64 = 5_000 * TICKS_PER_MILLISECOND;
+const MAX_TIMEOUT: i64 = 5_000 * TICKS_PER_MILLISECOND;
 /// The command byte's success status after completion.
 const COMPLETED: u8 = 0x80;
 
@@ -259,7 +260,7 @@ impl<P: BytePort, Q: Prerequisites, T: Pacing> Transaction<'_, P, Q, T> {
         operation: i32,
         argument: Option<u8>,
         result: Option<PortResult>,
-        exception_type: Option<std::string::String>,
+        exception_type: Option<String>,
     ) {
         self.observations.push(PortObservation {
             request_id: self.request.id,
