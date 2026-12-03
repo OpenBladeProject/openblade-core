@@ -57,6 +57,19 @@ pub struct OpenRefused {
 pub struct PowerQueryFailed {
     /// The failure's type name, for diagnostics.
     pub error: String,
+    /// What the channel established before it failed, such as which open
+    /// of the control collection it held, when it reports that.
+    pub detail: Option<String>,
+}
+
+impl PowerQueryFailed {
+    /// The type name, then the channel's detail when it has one.
+    pub fn describe(&self) -> String {
+        match &self.detail {
+            Some(detail) => format!("{}: {detail}", self.error),
+            None => self.error.clone(),
+        }
+    }
 }
 
 /// What a sampler cycle's volatile admission is bound to: the console

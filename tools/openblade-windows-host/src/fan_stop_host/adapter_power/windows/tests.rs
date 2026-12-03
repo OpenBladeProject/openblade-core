@@ -2,6 +2,7 @@
 //! opens a HID device.
 use super::*;
 use openblade_domain::fan_stop::admission::{SourceError, hid::HidProbe};
+use openblade_platform_windows::control_hid::AccessFallbackFailed;
 use std::cell::RefCell;
 
 fn contract() -> &'static Contract {
@@ -174,7 +175,7 @@ fn a_failed_or_late_report_names_its_failure() {
             set: Err(fault),
             ..Scripted::new()
         };
-        assert_eq!(run(&mut collection, true), Err(failure));
+        assert_eq!(run(&mut collection, true), Err(failure.clone()));
         assert!(!collection.got());
 
         let mut collection = Scripted {
@@ -360,15 +361,20 @@ fn the_exchange_opens_only_the_one_admitted_control_collection() {
 /// Opens one scripted collection, recording each request; closing keeps
 /// the collection's events.
 struct Opens {
-    collection: Option<io::Result<Scripted>>,
+    collection: Option<io::Result<(Scripted, HidOpened)>>,
     requests: Vec<(String, HidAccess)>,
     closed: Vec<Vec<Event>>,
 }
 
 impl Opens {
+    /// A read/write open of `collection`.
     fn returning(collection: io::Result<Scripted>) -> Self {
+        Self::opened_as(collection, HidOpened::ReadWrite)
+    }
+
+    fn opened_as(collection: io::Result<Scripted>, opened: HidOpened) -> Self {
         Self {
-            collection: Some(collection),
+            collection: Some(collection.map(|collection| (collection, opened))),
             requests: Vec::new(),
             closed: Vec::new(),
         }
@@ -378,7 +384,7 @@ impl Opens {
 impl Opener for Opens {
     type Opened = Scripted;
 
-    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<Scripted> {
+    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<(Scripted, HidOpened)> {
         self.requests.push((path.to_owned(), access));
         self.collection.take().expect("one open per exchange")
     }
@@ -409,45 +415,73 @@ fn exchange(opens: &mut Opens, admit: bool) -> Result<[u8; REPORT_LENGTH], Chann
 
 #[test]
 fn the_exchange_asks_for_managed_control_access_and_admits_what_it_opens() {
-    // The opener stands for either outcome of the access-fallback open: a
-    // zero-access handle after a denied read/write open is described,
+    // A zero-access handle after a denied read/write open is described,
     // admitted and closed exactly as a read/write one.
-    let mut opens = Opens::returning(Ok(Scripted::new()));
-    assert_eq!(exchange(&mut opens, true), Ok([7; REPORT_LENGTH]));
-    assert_eq!(
-        opens.requests,
-        [(path("mi_02&col01"), HidAccess::ReadWriteOrMetadata)]
-    );
-    assert_eq!(
-        opens.closed,
-        [vec![
-            Event::Describe,
-            Event::Set(query().feature_report()),
-            Event::Describe,
-            Event::Get,
-        ]]
-    );
+    for (opened, classification) in [
+        (HidOpened::ReadWrite, "Ready"),
+        (HidOpened::AccessFallback, "ReadyWithAccessFallback"),
+    ] {
+        let mut opens = Opens::opened_as(Ok(Scripted::new()), opened);
+        assert_eq!(exchange(&mut opens, true), Ok([7; REPORT_LENGTH]));
+        assert_eq!(
+            opens.requests,
+            [(path("mi_02&col01"), HidAccess::ReadWriteOrMetadata)]
+        );
+        assert_eq!(
+            opens.closed,
+            [vec![
+                Event::Describe,
+                Event::Set(query().feature_report()),
+                Event::Describe,
+                Event::Get,
+            ]]
+        );
 
-    // A refused admission or a foreign collection sends nothing and is
-    // closed all the same.
-    let mut opens = Opens::returning(Ok(Scripted::new()));
-    assert_eq!(exchange(&mut opens, false), Err(OPEN_FAILED));
-    assert_eq!(opens.closed, [vec![Event::Describe]]);
+        // A refused admission or a foreign collection sends nothing, is
+        // closed all the same, and names the open it held (managed's
+        // probe classification).
+        let refused = ChannelFailure {
+            detail: Some(format!("control HID opened as {classification}")),
+            ..OPEN_FAILED
+        };
+        let mut opens = Opens::opened_as(Ok(Scripted::new()), opened);
+        assert_eq!(exchange(&mut opens, false), Err(refused.clone()));
+        assert_eq!(opens.closed, [vec![Event::Describe]]);
 
-    let foreign = Scripted::new();
-    foreign.descriptors.borrow_mut().push(Ok(HidDescriptor {
-        usage: 6,
-        ..control()
-    }));
-    let mut opens = Opens::returning(Ok(foreign));
-    assert_eq!(exchange(&mut opens, true), Err(OPEN_FAILED));
-    assert_eq!(opens.closed, [vec![Event::Describe]]);
+        let foreign = Scripted::new();
+        foreign.descriptors.borrow_mut().push(Ok(HidDescriptor {
+            usage: 6,
+            ..control()
+        }));
+        let mut opens = Opens::opened_as(Ok(foreign), opened);
+        assert_eq!(exchange(&mut opens, true), Err(refused));
+        assert_eq!(opens.closed, [vec![Event::Describe]]);
+    }
 }
 
 #[test]
 fn a_failed_open_or_selection_sends_nothing() {
-    let mut opens = Opens::returning(Err(io::Error::other("both opens failed")));
-    assert_eq!(exchange(&mut opens, true), Err(OPEN_FAILED));
+    // A failed open names its error: after a denied read/write open, both.
+    let both = AccessFallbackFailed {
+        read_write: io::Error::from_raw_os_error(5),
+        metadata: io::Error::from_raw_os_error(2),
+    };
+    let detail = format!("control HID open failed: {both}");
+    let mut opens = Opens::returning(Err(io::Error::new(io::ErrorKind::NotFound, both)));
+    let failure = exchange(&mut opens, true).unwrap_err();
+    assert_eq!(
+        failure,
+        ChannelFailure {
+            detail: Some(detail.clone()),
+            ..OPEN_FAILED
+        }
+    );
+    for error in [5, 2] {
+        assert!(
+            detail.contains(&io::Error::from_raw_os_error(error).to_string()),
+            "{detail}"
+        );
+    }
     assert_eq!(opens.requests.len(), 1);
     assert!(opens.closed.is_empty());
 

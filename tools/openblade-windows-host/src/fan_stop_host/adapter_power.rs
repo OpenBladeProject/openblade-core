@@ -67,10 +67,13 @@ impl QueryReport {
     }
 }
 
-/// Why an exchange returned no reply: managed's exception type name.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Why an exchange returned no reply: managed's exception type name and,
+/// when the channel has it, what the control collection's open
+/// established (managed `BatteryValidationProbeClassification`).
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChannelFailure {
     pub error: &'static str,
+    pub detail: Option<String>,
 }
 
 /// The exact control HID collection of the admitted model (managed
@@ -92,6 +95,7 @@ pub trait AdapterChannel {
 fn failed(error: &str) -> PowerQueryFailed {
     PowerQueryFailed {
         error: error.to_owned(),
+        detail: None,
     }
 }
 
@@ -127,7 +131,10 @@ pub fn read(
     let report = QueryReport(query.encode());
     let reply = channel
         .exchange(contract, &report, deadline, &mut || exclusive(controllers))
-        .map_err(|failure| failed(failure.error))?;
+        .map_err(|failure| PowerQueryFailed {
+            error: failure.error.to_owned(),
+            detail: failure.detail,
+        })?;
     let state = query
         .decode(&reply)
         .map_err(|_| failed("RazerProtocolException"))?;
@@ -207,6 +214,7 @@ mod tests {
                 self.refused.set(self.refused.get() + 1);
                 return Err(ChannelFailure {
                     error: "NativeDeviceReadException",
+                    detail: None,
                 });
             }
             self.sent.push(*query.bytes());
@@ -331,6 +339,7 @@ mod tests {
                 Box::new(|_| {
                     Err(ChannelFailure {
                         error: "NativeDeviceReadTimeoutException",
+                        detail: None,
                     })
                 }),
                 "NativeDeviceReadTimeoutException",
@@ -344,6 +353,22 @@ mod tests {
             );
             assert_eq!(channel.sent.len(), 1);
         }
+    }
+
+    #[test]
+    fn a_channel_failure_keeps_its_detail() {
+        let mut channel = Channel::replying(|_| {
+            Err(ChannelFailure {
+                error: "NativeDeviceReadException",
+                detail: Some("control HID opened as ReadyWithAccessFallback".into()),
+            })
+        });
+        let failure = read(contract("RZ09-0330"), &mut channel, &Competitors::none()).unwrap_err();
+        assert_eq!(
+            failure.describe(),
+            "NativeDeviceReadException: control HID opened as ReadyWithAccessFallback"
+        );
+        assert_eq!(failed("IOException").describe(), "IOException");
     }
 
     #[test]

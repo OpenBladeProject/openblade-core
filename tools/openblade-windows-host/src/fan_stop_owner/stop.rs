@@ -324,7 +324,7 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
                 "So6120ServicePowerReadException",
                 format!(
                     "The adapter read did not establish a resolved native operation ({}).",
-                    query.error
+                    query.describe()
                 ),
             );
             return Started::Ended(fail(
@@ -661,7 +661,7 @@ impl<H: Host, C: Clock> PowerHooks for Hooks<'_, H, C> {
             .session()
             .platform
             .read_power_source()
-            .map_err(|query| Failure::new("So6120ServicePowerReadException", query.error))
+            .map_err(|query| Failure::new("So6120ServicePowerReadException", query.describe()))
     }
 
     /// Managed `ExecuteOwner`'s verification callback.

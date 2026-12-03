@@ -13,6 +13,9 @@
 //! a fresh identity check and a get follow, all within managed's 3 s
 //! exchange timeout and the caller's deadline. The reply must carry report
 //! ID 0 at a length the HID class driver reports for the 91-byte buffer.
+//! A failure after selection names, for diagnostics, the open's errors
+//! (both, when the zero-access retry failed too) or the open it held, as
+//! managed's probe classifies it (`Ready` or `ReadyWithAccessFallback`).
 //!
 //! A report still pending at its deadline is cancelled and drained for
 //! managed's 5 s cleanup window. One that does not drain keeps its storage
@@ -25,7 +28,7 @@ use openblade_domain::fan_stop::admission::hid::{
 };
 use openblade_domain::fan_stop::contract::Contract;
 use openblade_platform_windows::control_hid::{
-    FeatureOperation, FeatureReport, HidAccess, HidDescriptor, HidHandle,
+    FeatureOperation, FeatureReport, HidAccess, HidDescriptor, HidHandle, HidOpened,
 };
 use openblade_platform_windows::fan_stop_admission::WindowsAdmissionReaders;
 use openblade_protocol::REPORT_LENGTH;
@@ -42,12 +45,15 @@ const CLEANUP_DRAIN: Duration = Duration::from_secs(5);
 
 const OPEN_FAILED: ChannelFailure = ChannelFailure {
     error: "IOException",
+    detail: None,
 };
 const READ_FAILED: ChannelFailure = ChannelFailure {
     error: "NativeDeviceReadException",
+    detail: None,
 };
 const TIMED_OUT: ChannelFailure = ChannelFailure {
     error: "NativeDeviceReadTimeoutException",
+    detail: None,
 };
 
 impl FeatureReport<FRAME> for QueryReport {
@@ -85,7 +91,8 @@ impl AdapterChannel for WindowsAdapterChannel {
 /// How an exchange holds the selected collection.
 trait Opener {
     type Opened: Collection;
-    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<Self::Opened>;
+    /// The opened collection and which open succeeded.
+    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<(Self::Opened, HidOpened)>;
     /// Ends the exchange's hold on `opened`.
     fn close(&mut self, opened: Self::Opened);
 }
@@ -96,11 +103,16 @@ struct Transport;
 impl Opener for Transport {
     type Opened = Opened;
 
-    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<Opened> {
-        Ok(Opened {
-            handle: HidHandle::open(path, access)?,
-            stuck: false,
-        })
+    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<(Opened, HidOpened)> {
+        let handle = HidHandle::open(path, access)?;
+        let opened = handle.opened();
+        Ok((
+            Opened {
+                handle,
+                stuck: false,
+            },
+            opened,
+        ))
     }
 
     /// Retires the removal watch; a stuck report or a failed retirement
@@ -124,12 +136,30 @@ fn exchange_through<O: Opener>(
     admit: &mut dyn FnMut() -> bool,
 ) -> Result<[u8; REPORT_LENGTH], ChannelFailure> {
     let path = select(source, contract).ok_or(OPEN_FAILED)?;
-    let mut opened = opener
-        .open(&path, HidAccess::ReadWriteOrMetadata)
-        .map_err(|_| OPEN_FAILED)?;
-    let reply = transact(&mut opened, contract, query, deadline, admit);
+    let (mut opened, access) =
+        opener
+            .open(&path, HidAccess::ReadWriteOrMetadata)
+            .map_err(|error| ChannelFailure {
+                // An `AccessFallbackFailed` error names both opens' errors.
+                detail: Some(format!("control HID open failed: {error}")),
+                ..OPEN_FAILED
+            })?;
+    let reply =
+        transact(&mut opened, contract, query, deadline, admit).map_err(|failure| ChannelFailure {
+            detail: Some(format!("control HID opened as {}", classification(access))),
+            ..failure
+        });
     opener.close(opened);
     reply
+}
+
+/// Managed's `BatteryValidationProbeClassification` of the held open
+/// (`BatteryValidationProbe.cs` 368-374).
+const fn classification(opened: HidOpened) -> &'static str {
+    match opened {
+        HidOpened::AccessFallback => "ReadyWithAccessFallback",
+        HidOpened::ReadWrite | HidOpened::Metadata => "Ready",
+    }
 }
 
 /// The path of the contract's one control collection, when the present

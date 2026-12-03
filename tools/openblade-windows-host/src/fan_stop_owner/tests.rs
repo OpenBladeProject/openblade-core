@@ -237,6 +237,8 @@ struct World {
     /// The detail of the first `Safety::end`.
     safety_end_detail: Option<String>,
     adapter: Result<i32, ()>,
+    /// The channel's detail of a failed adapter query.
+    adapter_detail: Option<String>,
     ac_line: u8,
     /// The mailbox open refuses: another owner is active in the process.
     owner_active: bool,
@@ -282,6 +284,7 @@ impl World {
             safety_end: None,
             safety_end_detail: None,
             adapter: Ok(ADAPTER_USB_C),
+            adapter_detail: None,
             ac_line: 1,
             owner_active: false,
             pin_held: true,
@@ -848,6 +851,7 @@ impl Host for TestHost {
         world.push("power:query");
         world.adapter.map_err(|()| PowerQueryFailed {
             error: "TimeoutException".into(),
+            detail: world.adapter_detail.clone(),
         })
     }
     fn journal_files(&mut self) -> TestFiles {
@@ -1330,10 +1334,19 @@ fn entry_power_must_be_resolved_usb_c() {
     }
     // An adapter query without a typed reply is unresolved: managed keeps
     // every resource for reconciliation (`NativeOperationUnresolved`).
+    // The channel's open evidence reaches the failure.
     let mut world = World::admitted();
     world.adapter = Err(());
+    world.adapter_detail = Some("control HID opened as ReadyWithAccessFallback".into());
     let (world, started, _) = run(world);
     let end = ended(started);
+    assert!(
+        describe(&end).contains(
+            "native operation (TimeoutException: control HID opened as ReadyWithAccessFallback)."
+        ),
+        "{}",
+        describe(&end)
+    );
     let recovery = recovery(&end);
     assert!(recovery.retains_port() && recovery.retains_pin());
     let world = world.borrow();
