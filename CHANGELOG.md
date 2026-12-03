@@ -7,6 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
+- The Blade 14 (2021, RZ09-0370) now has keyboard effects: Off, Static, Breathing, Spectrum and Wave. The keyboard does not report its current effect, so OpenBlade cannot detect a change made elsewhere. Physical validation is pending. ([#1045](https://github.com/OpenBladeProject/openblade-core/pull/1045))
 - When Razer software may be blocking laptop controls, OpenBlade lists what it found and asks whether to stop it. After you confirm, OpenBlade checks laptop access again. ([#1034](https://github.com/OpenBladeProject/openblade-core/pull/1034))
 
 ### Changed
