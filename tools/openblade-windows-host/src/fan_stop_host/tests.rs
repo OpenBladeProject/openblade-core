@@ -442,7 +442,9 @@ impl Clock for FakeClock {
 #[derive(Clone, Copy)]
 enum Answer {
     Reading(Reading),
-    /// The reading after the clock advanced by this many ticks.
+    /// The reading, the first one after the clock advanced by this many
+    /// ticks. Only the first read moves the clock: a later cycle's read
+    /// would otherwise age the first proof under the owner's own reads.
     Slow(Reading, i64),
     Fail,
     /// Blocks until the cycle is cancelled.
@@ -469,11 +471,17 @@ impl TemperatureSource for Source {
     }
 
     fn read(&mut self, _: bool, cancel: &AtomicBool) -> Result<Reading, String> {
-        self.log.lock().unwrap().reads += 1;
+        let first = {
+            let mut log = self.log.lock().unwrap();
+            log.reads += 1;
+            log.reads == 1
+        };
         match self.answer {
             Answer::Reading(reading) => Ok(reading),
             Answer::Slow(reading, ticks) => {
-                self.clock.0.fetch_add(ticks, Ordering::SeqCst);
+                if first {
+                    self.clock.0.fetch_add(ticks, Ordering::SeqCst);
+                }
                 Ok(reading)
             }
             Answer::Fail => Err("Win32Exception".into()),
