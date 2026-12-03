@@ -47,9 +47,6 @@ pub const OWNER_ACTIVE: &str = "An SO6120 owner is already active.";
 /// managed's exception type name.
 pub const PANIC: &str = "Panic";
 
-/// The refusal while this build composes no Windows host for the owner.
-pub const NO_HOST: &str = "The guardian's Windows host is not composed into this build.";
-
 /// Where the owner publishes its statuses: the Service channel's bounded
 /// writer, which keeps only the newest unsent status (managed's channel of
 /// one with `DropOldest`). It never blocks the hardware worker.
@@ -176,6 +173,9 @@ impl<H: Host, K: Caller, P: Publish> Host for ShellHost<H, K, P> {
     ) -> Result<i32, PowerQueryFailed> {
         self.inner.query_adapter_power(contract)
     }
+    fn run(&self) -> OperationId {
+        self.inner.run()
+    }
     fn journal_files(&mut self) -> Self::Files {
         self.inner.journal_files()
     }
@@ -258,11 +258,12 @@ where
     K: Caller + Clone,
 {
     /// Runs the owned Stop to its end. `make` builds the operating-system
-    /// host and clock only after the exclusion is held; nothing before it
-    /// opens a device, a driver or the journal.
+    /// host and clock for the request `stop` then runs, only after the
+    /// exclusion is held; nothing before it opens a device, a driver or the
+    /// journal.
     pub fn execute<H: Host, C: Clock>(
         self,
-        make: impl FnOnce() -> Result<(H, C), Failure>,
+        make: impl FnOnce(&StopRequest) -> Result<(H, C), Failure>,
     ) -> Exit<S::Exclusion, H, K, P, C> {
         let Self {
             request,
@@ -317,7 +318,7 @@ where
         // used after a panic, and neither is left half-updated.
         let mut exclusion = Some(exclusion);
         let owned = panic::catch_unwind(AssertUnwindSafe(|| {
-            let (host, clock) = match make() {
+            let (host, clock) = match make(&request) {
                 Ok(made) => made,
                 Err(failure) => {
                     return run.conclude(

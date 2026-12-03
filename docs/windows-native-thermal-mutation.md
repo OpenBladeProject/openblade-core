@@ -3591,8 +3591,9 @@ Deviations from managed:
   failed, so the command reason is kept.
 
 The InpOut `BytePort` and its handle are below (guardian port), and so is
-the owner that wires the session's `Ledger` to the journal. Still to do:
-the guardian process shell (slice 5c) and the Service backend (slice 6).
+the owner that wires the session's `Ledger` to the journal, and the
+guardian process that composes them. Still to do: the Service backend
+(slice 6).
 Admission is below.
 
 ### Guardian admission (domain and readers)
@@ -3796,8 +3797,8 @@ publication.
   owner or a recovery, or unwinding through one, leaks them rather than
   closing the port or releasing the pin with FE active.
 - A held owner offers `hold`, `auto` and `caller_lost`. The owned-Stop
-  verification read stays crate-private until slice 5c gives it managed's
-  caller, a power transition.
+  verification read stays crate-private: `hold` already runs managed's
+  power-transition verification, so the process shell has no caller for it.
 - Terminal texts are cut at managed's 1024, 900 and 640 UTF-16 code units.
 
 Deviations from managed:
@@ -3896,11 +3897,6 @@ creates a process, job, pipe or semaphore, or opens InpOut or a HID device.
 
 Deviations from managed:
 
-- Until slice 5c-2's Windows host is composed into the binary, the owner
-  refuses after the exclusion and records that refusal. The shell already
-  builds the three signals that host takes into its `Shell`: the caller's
-  stop, the reservation re-read against the original, and the retained
-  Service's liveness, which the sampler's reader thread may also ask.
 - The proxy writes the identity frame without managed's 5 s deadline on
   standard output. Slice 6 must keep the Service's own bounded read of
   that frame (`WindowsFanStopGuardianClient.cs` 154).
@@ -3946,10 +3942,11 @@ Kept from managed, or more conservative than it:
 `fan_stop_host` in `tools/openblade-windows-host`, behind
 `service-fan-stop-guardian-host-v1` (the owner's feature plus slice 5a's
 `fan-stop-port`), is the guardian process's `Host` and `Clock`. The process
-shell (slice 5c-1) builds one per run from the operation, the clock it also
-gives the owner, and a `Shell` of closures: the stop request, the delegated
-reservation, the original Service's liveness and the `ReturningToAutomatic`
-publication. The host performs no I/O for any of them.
+shell (slice 5c-1) builds one per run from the request's operation, the
+clock it also gives the owner, and a `Shell` of closures: the stop request,
+the delegated reservation and the original Service's liveness. The host
+performs no I/O for any of them. The shell publishes `ReturningToAutomatic`
+itself, through its own wrapper of the host.
 
 - Admission readers, the process facts, the driver pin and the typed
   mailbox are slice 5a's, unchanged. `SharedPin` shares the pin with
@@ -4130,7 +4127,8 @@ feature. `fan_stop_host::temperature`'s tests scan every source file of
 the host crate and pin the exact files that may name each way in and how
 often, that each exclusion above is in place, and that the readers are
 private modules of the two crate roots only. `Temperatures::installed` has
-no caller until the guardian's process shell composes it.
+one caller, the process shell's production composition (below), which no
+test build compiles; the test build's twin of it refuses.
 
 Deviations from managed:
 
@@ -4154,6 +4152,49 @@ the sampler rows for all three readers, with both flags, and the native
 replay compares them step by step. The source's tests run the real
 supervisor, sampler, reader threads and sampler worker over in-memory
 helpers and a fake NVML.
+
+### Guardian integration (slice 5e)
+
+The owner role runs the engine over the real Windows host: the process
+shell's three signals become the host's `Shell`, `WindowsAdapterChannel`
+runs the 07/8C query and `Temperatures::installed` is its temperature
+source. `fan_stop_process::host` builds the host from the request the
+engine runs and returns the one `MonotonicClock` both use, so the host's
+run root and the engine's operation and clock come from one place. The
+caller's stop is the sampler's stop request, so a stop ends the sampler's
+preparation too. Nothing else changes: the order, the one Auto and every
+terminal rule are the engine's.
+
+- `Host::run` names the run whose root holds the journal. `stop` refuses a
+  host for any other run, before it looks for a journal or acquires
+  anything.
+- The shell runs only over the fixed guardian store,
+  `<ProgramData>\OpenBlade\FanStopGuardian`, where the host keeps the run's
+  journal. A `<store>` argument naming another directory, even a
+  protected one, is refused with managed's startup refusal (exit 2), before
+  anything is acquired. Managed accepts any protected directory named
+  `FanStopGuardian`; slice 6 passes the fixed store.
+- The store is checked by one rule, `fan_stop_store`'s, which the Service
+  also uses: every ACE counts, inherit-only ones included. The image and
+  its directory keep slice 5c-1's effective-rule check, and the
+  reservation file (`pending.json`) keeps managed's owner and DACL rule.
+- An earlier journal in the run root is published as the engine decides
+  it: a complete one as `Refused` and recorded; a pending, truncated or
+  unreadable one as `RecoveryRequired`, parked with the exclusion held and
+  nothing recorded; a store or run root that cannot be verified as
+  `Refused` with its cause. None of them acquires anything.
+- The binary requires `service-fan-stop-guardian-host-v1`. That feature
+  still does not imply `installed-service-candidate` and cannot build with
+  a Service or Agent feature.
+
+The composition tests run the owner role over the host's own constructor
+with fakes below its seams: a channel and a temperature source that touch
+no device. They check the shared clock and operation, the refusal of a
+host for another run, a caller's stop ending the sampler's preparation,
+and a lost caller ending in exactly one Auto.
+
+Still to do in slice 6: the Service's launcher and its bounded read of the
+identity frame, and a diagnostics sink for the NVML gate's refusals.
 
 ## Submission, ambiguity and finite transport lifetime
 

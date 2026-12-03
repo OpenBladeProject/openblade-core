@@ -228,6 +228,26 @@ pub fn open_store() -> io::Result<Option<File>> {
     MachineData::pin()?.directory(DIRECTORY)
 }
 
+/// Whether the held `directory` is the guardian store under machine data
+/// ([`open_store`]), the one the Service inspects at start and the guardian
+/// host keeps each run's journal in. `false` when that store does not
+/// exist.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
+pub(crate) fn is_guardian_store(directory: &File) -> io::Result<bool> {
+    match open_store()? {
+        Some(store) => same_directory(directory, &store),
+        None => Ok(false),
+    }
+}
+
+/// Whether two held handles name the same directory: the same volume and
+/// file index.
+#[cfg(any(test, feature = "service-fan-stop-guardian-host-v1"))]
+fn same_directory(first: &File, second: &File) -> io::Result<bool> {
+    let identity = |file| paths::handle_information(file).map(|info| paths::file_identity(&info));
+    Ok(identity(first)? == identity(second)?)
+}
+
 /// Managed `VerifyDeveloperAttempt`'s refusal text.
 #[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) const DEVELOPER_ATTEMPT: &str = "A developer attempt marker blocks product Stop. Use build/Archive-So6120CompletedDeveloperAttempt.ps1 -EvidenceDirectory <reviewed-evidence> for read-only verification; only its explicit -Archive option from an administrator console can preserve and archive the matching independently completed attempt. No production bypass is admitted.";
@@ -473,5 +493,33 @@ mod tests {
         );
         let whole = owned(SYSTEM, &[(0, 0, read, USERS)]);
         assert_eq!(trusted_image(&whole[..whole.len() - 1]), None);
+    }
+
+    /// The shell's store and the host's journal store are compared by the
+    /// directory they name, not by spelling: two opens of one directory
+    /// agree, a sibling never does.
+    #[test]
+    fn only_handles_to_one_directory_are_the_same_store() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+
+        let root =
+            paths::long_temp_dir().join(format!("openblade-guardian-store-{}", std::process::id()));
+        let (store, sibling) = (root.join("FanStopGuardian"), root.join("Other"));
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let open = |path: &std::path::Path| {
+            File::options()
+                .read(true)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .unwrap()
+        };
+        let held = open(&store);
+        assert!(same_directory(&held, &open(&store)).unwrap());
+        assert!(same_directory(&held, &open(&store.join("..").join("FanStopGuardian"))).unwrap());
+        assert!(!same_directory(&held, &open(&sibling)).unwrap());
+        drop(held);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

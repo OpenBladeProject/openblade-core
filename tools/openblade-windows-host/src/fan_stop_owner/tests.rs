@@ -252,6 +252,8 @@ pub(crate) struct World {
     /// The stop signal is raised on this clock wait.
     stop_on_wait: Option<usize>,
     waits: usize,
+    /// The run whose root the host keeps its journal in.
+    pub(crate) run: OperationId,
     pub(crate) journal: Option<Vec<u8>>,
     /// The journal read fails, before or after finding the file.
     pub(crate) journal_unreadable: Option<Unreadable>,
@@ -303,6 +305,7 @@ impl World {
             stop: false,
             stop_on_wait: None,
             waits: 0,
+            run: request().operation,
             journal: None,
             journal_unreadable: None,
             fail_append: None,
@@ -866,6 +869,9 @@ impl Host for TestHost {
             error: "TimeoutException".into(),
             detail: world.adapter_detail.clone(),
         })
+    }
+    fn run(&self) -> OperationId {
+        self.world.borrow().run
     }
     fn journal_files(&mut self) -> TestFiles {
         TestFiles {
@@ -1627,6 +1633,25 @@ fn a_journal_root_that_cannot_be_read_is_refused_without_acquisition() {
         assert_eq!(world.captures, 0);
         assert!(world.position("pin:acquire").is_none());
     }
+}
+
+#[test]
+fn a_host_for_another_run_is_refused_before_its_journal() {
+    let mut world = World::admitted();
+    world.run = OperationId::parse("00112233-4455-6677-8899-aabbccddeeff").unwrap();
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).ends_with(
+            "(InvalidOperationException): The guardian host's run root is not this run's."
+        ),
+        "{}",
+        refused_detail(&end)
+    );
+    let world = world.borrow();
+    assert!(world.log.is_empty(), "{:?}", world.log);
+    assert!(world.journal.is_none());
+    assert_eq!(world.captures, 0);
 }
 
 #[test]

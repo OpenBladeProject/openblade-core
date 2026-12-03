@@ -34,14 +34,16 @@
 //!   panic after acquisition parked as unresolved.
 //! - [`store`]: the reservation read and the one `owner-result.json`.
 //! - [`launch`]: the command line both roles admit and the owner's quoting.
-//! - [`handles`]: the three signals slice 5c-2's Windows host takes into its
+//! - [`handles`]: the three signals the Windows host takes into its
 //!   `Shell`, built from the caller lifetime, the retained Service and the
 //!   store. Also what one observation of the Service means.
+//! - [`host`]: the Windows host (`crate::fan_stop_host::WindowsHost`) for
+//!   the request the engine runs, on the clock the engine reads.
 //! - [`outbox`]: the one-slot statuses channel to the Service.
 //! - `windows`: the operating-system calls and the checks that need live
-//!   handles.
-//! - `unavailable`: the owner's host until slice 5c-2's Windows host is
-//!   composed into the binary.
+//!   handles, and the production composition: the installed temperature
+//!   source, which no test build composes, and the 07/8C channel on the
+//!   control collection.
 //!
 //! # Seams for slice 6
 //!
@@ -55,12 +57,12 @@
 //! [`OwnerIdentity`]: openblade_domain::fan_stop::guardian::OwnerIdentity
 
 pub(crate) mod handles;
+pub(crate) mod host;
 pub(crate) mod launch;
 pub(crate) mod lease;
 pub(crate) mod outbox;
 pub(crate) mod owner;
 pub(crate) mod store;
-pub(crate) mod unavailable;
 mod windows;
 
 pub use windows::main;

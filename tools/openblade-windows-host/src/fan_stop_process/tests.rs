@@ -2,31 +2,36 @@
 //! scenario runs the real `fan_stop_owner` engine, so an Auto counted here
 //! is an EC selector handback the engine wrote.
 
-use super::handles::{Handles, Observed, ServiceProcess};
+use super::handles::{self, Observed, ServiceProcess};
+use super::host;
 use super::launch::{self, Role, Run};
 use super::lease::Channel;
 use super::lease::{Caller, Cause, Lease, Signals, StopReason};
 use super::outbox::Outbox;
-use super::owner::{
-    Exit, HOLD_INTERVAL, NO_HOST, OWNER_ACTIVE, Owner, OwnerSystem, PANIC, Publish,
-};
+use super::owner::{Exit, HOLD_INTERVAL, OWNER_ACTIVE, Owner, OwnerSystem, PANIC, Publish};
 use super::store::{self, RunFiles};
+use crate::fan_stop_host::{
+    AdapterChannel, ChannelFailure, QueryReport, Shell as HostShell, TemperatureSource,
+};
 use crate::fan_stop_owner::tests::{
     ADAPTER_BATTERY, Shared, TestClock, TestHost, Unreadable, World, auto_handbacks, fixture,
     request,
 };
-use crate::fan_stop_owner::{Clock, Failure, Host, StopRequest};
+use crate::fan_stop_owner::{Clock, Failure, Host, SafetyBinding, StopRequest};
 use core::cell::{Cell, RefCell};
 use core::time::Duration;
+use openblade_domain::fan_stop::contract::Contract;
 use openblade_domain::fan_stop::guardian::{Phase, Snapshot, status};
 use openblade_domain::fan_stop::mailbox::Release;
 use openblade_domain::fan_stop::reservation::{OperationId, Reservation};
+use openblade_domain::fan_stop::sampler::Reading;
 use openblade_domain::fan_stop::{EndReason, FanStopSettings};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 const VECTORS: &str = include_str!("../../tests/data/fan-stop-guardian-shell-vectors.json");
@@ -358,7 +363,7 @@ impl Shell {
     fn run(&mut self) -> Exit<TestExclusion, TestHost, TestCaller, Statuses, TestClock> {
         let host = self.host.take();
         let made = self.made.clone();
-        self.run_with(move || {
+        self.run_with(move |_| {
             made.set(true);
             Ok(host.unwrap())
         })
@@ -366,7 +371,7 @@ impl Shell {
 
     fn run_with<H: Host, C: Clock>(
         &mut self,
-        make: impl FnOnce() -> Result<(H, C), Failure>,
+        make: impl FnOnce(&StopRequest) -> Result<(H, C), Failure>,
     ) -> Exit<TestExclusion, H, TestCaller, Statuses, C> {
         let system = std::mem::replace(
             &mut self.system,
@@ -399,6 +404,13 @@ impl Shell {
             .rposition(|logged| logged == event)
             .unwrap_or_else(|| panic!("{event} missing: {:?}", world.log))
     }
+}
+
+/// A host factory's refusal.
+const NOT_MADE: &str = "The guardian host could not be made.";
+
+fn unmade(_: &StopRequest) -> Result<(TestHost, TestClock), Failure> {
+    Err(Failure::new("InvalidOperationException", NOT_MADE))
 }
 
 fn ended<X, H: Host, K: Caller, P: Publish, C: Clock>(exit: Exit<X, H, K, P, C>) -> Snapshot {
@@ -463,7 +475,7 @@ fn losing_the_caller_during_the_coast_hands_back_once() {
         at: 1,
         waits: Rc::default(),
     };
-    let result = ended(shell.run_with(move || Ok((host, clock))));
+    let result = ended(shell.run_with(move |_| Ok((host, clock))));
     assert_eq!(
         result.phase,
         Phase::Completed,
@@ -719,31 +731,232 @@ fn each_earlier_journal_is_published_as_the_engine_decides() {
     nothing_acquired(&unverifiable);
 }
 
-/// This build's owner role, with no Windows host, refuses after the
-/// exclusion and records it, and the exclusion goes with the refusal.
+/// A host that cannot be made is refused after the exclusion and recorded,
+/// and the exclusion goes with the refusal.
 #[test]
-fn the_unavailable_host_refuses_after_the_exclusion() {
+fn a_host_that_cannot_be_made_is_refused_after_the_exclusion() {
     let mut shell = Shell::new(World::admitted());
-    let result = ended(shell.run_with(|| {
-        super::unavailable::make(Handles {
-            stop_requested: Arc::new(|| false),
-            ownership_still_delegated: Box::new(|| true),
-            original_service_running: Arc::new(|| true),
-        })
-    }));
+    let result = ended(shell.run_with(unmade));
     assert_eq!(result.phase, Phase::Refused);
     assert!(
         result
             .reason
             .as_deref()
             .unwrap()
-            .ends_with(&format!("(InvalidOperationException): {NO_HOST}"))
+            .ends_with(&format!("(InvalidOperationException): {NOT_MADE}"))
     );
     assert!(shell.position("exclusion:take") < shell.position("exclusion:release"));
     // A Refused lets the exclusion go before its result is recorded.
     assert!(shell.position("exclusion:release") < shell.position("files:owner-result"));
     assert!(!shell.machine.0.get());
     assert_eq!(shell.files.creates.get(), 1);
+}
+
+// ------------------------------------------------------- the composition
+
+/// No 07/8C exchange in these tests.
+struct NoChannel;
+
+impl AdapterChannel for NoChannel {
+    fn exchange(
+        &mut self,
+        _: &'static Contract,
+        _: &QueryReport,
+        _: Instant,
+        _: &mut dyn FnMut() -> bool,
+    ) -> Result<[u8; 90], ChannelFailure> {
+        panic!("no adapter exchange in this test")
+    }
+}
+
+/// A temperature source whose preparation reports that it began, then
+/// blocks until the test releases it. It never reads.
+struct HeldPreparation {
+    began: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+impl TemperatureSource for HeldPreparation {
+    fn prepare(&mut self) -> Result<bool, String> {
+        let _ = self.began.send(());
+        let _ = self.release.recv();
+        Ok(true)
+    }
+
+    fn read(&mut self, _: bool, _: &Arc<AtomicBool>) -> Result<Reading, String> {
+        panic!("no cycle starts in this test")
+    }
+}
+
+fn reservation() -> Reservation {
+    Reservation {
+        operation_id: operation(),
+        service_pid: 42,
+        service_start_utc_ticks: 621_355_968_000_000_000,
+        settings: FanStopSettings::default(),
+    }
+}
+
+/// The host's signals over the production caller, a running Service and
+/// the reservation.
+fn host_shell(signals: &Arc<Signals>) -> HostShell {
+    let reservation = reservation();
+    handles::shell(
+        signals.clone(),
+        Arc::new(TestService(Observed::Running.into())),
+        Rc::new(PendingFile(RefCell::new(Some(reservation.encode())))),
+        reservation,
+    )
+}
+
+/// The owner role makes the Windows host for the request `stop` runs, on
+/// the one clock it hands `stop` too.
+#[test]
+fn the_owner_role_makes_the_windows_host_for_the_request_on_one_clock() {
+    let request = request();
+    let signals = Arc::new(Signals::new());
+    let unused = || -> HeldPreparation { panic!("no sampler in this test") };
+    let (host, clock) = host::windows_host(&request, host_shell(&signals), NoChannel, unused);
+    assert_eq!(host.run(), request.operation);
+    assert_eq!(host.clock(), clock);
+    assert_ne!(
+        host.clock(),
+        host::windows_host(&request, host_shell(&signals), NoChannel, unused).1,
+        "each composition makes its own clock"
+    );
+}
+
+/// The caller's stop reaches the composed host's sampler preparation and
+/// ends it at once, far inside its 10 s bound. No cycle starts, so no
+/// volatile admission or temperature is read.
+#[test]
+fn the_callers_stop_ends_the_composed_sampler_preparation() {
+    let signals = Arc::new(Signals::new());
+    let (began, begun) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let mut source = Some(HeldPreparation {
+        began,
+        release: held,
+    });
+    let (mut host, _) =
+        host::windows_host(&request(), host_shell(&signals), NoChannel, move || {
+            source.take().expect("one sampler")
+        });
+    let stopping = {
+        let signals = signals.clone();
+        std::thread::spawn(move || {
+            begun.recv().unwrap();
+            signals.cancel();
+        })
+    };
+    let started = Instant::now();
+    let binding = SafetyBinding {
+        console: 1,
+        service_pid: 42,
+    };
+    let worker = host.start_safety(FanStopSettings::default(), binding);
+    assert_eq!(
+        worker.err().as_deref(),
+        Some("TaskCanceledException; canceled=True")
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+    stopping.join().unwrap();
+    drop(release);
+}
+
+/// A host made for another run is refused before its journal is touched
+/// or anything is acquired, and the refusal is recorded and published.
+#[test]
+fn a_host_for_another_run_is_refused_before_acquisition() {
+    let mut shell = Shell::new(World::admitted());
+    shell.world.borrow_mut().run =
+        OperationId::parse("00112233-4455-6677-8899-aabbccddeeff").unwrap();
+    let result = ended(shell.run());
+    assert_eq!(result.phase, Phase::Refused);
+    assert!(
+        result.reason.as_deref().unwrap().ends_with(
+            "(InvalidOperationException): The guardian host's run root is not this run's."
+        )
+    );
+    assert!(shell.made.get());
+    assert_eq!(shell.statuses.phases(), [Phase::Starting, Phase::Refused]);
+    assert_eq!(shell.files.creates.get(), 1);
+    assert!(!shell.machine.0.get(), "the refusal releases the exclusion");
+    let world = shell.world.borrow();
+    assert!(world.journal.is_none());
+    assert!(world.events("pin:").is_empty(), "{:?}", world.log);
+    assert_eq!(world.port_calls, 0);
+}
+
+/// The production caller, bounded so that a hold loop that misses its loss
+/// fails instead of running on. Its first pause while held loses the proxy
+/// channel.
+#[derive(Clone)]
+struct LosingSignals {
+    signals: Arc<Signals>,
+    pauses: Rc<Cell<usize>>,
+}
+
+impl Caller for LosingSignals {
+    fn stopped(&self) -> Option<Cause> {
+        self.signals.stopped()
+    }
+
+    fn pause(&self, duration: Duration) {
+        let pauses = self.pauses.get() + 1;
+        assert!(pauses < 20, "the hold loop missed the caller's loss");
+        self.pauses.set(pauses);
+        if pauses == 1 {
+            self.signals.disconnected(Channel::Proxy);
+        }
+        self.signals.pause(duration);
+    }
+}
+
+/// Losing the proxy channel while held ends Stop in exactly one Auto
+/// through the shell's composition: the production caller signals, the
+/// shell's host and the engine, over the engine's fakes below the host.
+#[test]
+fn a_lost_caller_ends_in_one_auto_through_the_composition() {
+    let (world, host, clock) = fixture(World::admitted());
+    let signals = Arc::new(Signals::new());
+    let caller = LosingSignals {
+        signals: signals.clone(),
+        pauses: Rc::default(),
+    };
+    let machine = Machine::default();
+    let files = MemoryFiles::reserved(Some(&world));
+    let statuses = Statuses {
+        sent: Rc::default(),
+        world: world.clone(),
+    };
+    let exit = Owner {
+        request: request(),
+        system: TestSystem::new(&machine, &world),
+        files: &files,
+        publish: statuses.clone(),
+        caller: caller.clone(),
+    }
+    .execute(|request| {
+        assert_eq!(request.operation, operation());
+        Ok((host, clock))
+    });
+    let result = ended(exit);
+    assert_eq!(result.phase, Phase::Completed);
+    assert_eq!(caller.pauses.get(), 1);
+    assert_eq!(signals.stopped(), Some(Cause::Lost));
+    assert_eq!(auto_handbacks(&world), 1);
+    assert_eq!(
+        statuses.phases(),
+        [
+            Phase::Starting,
+            Phase::Stopped,
+            Phase::ReturningToAutomatic,
+            Phase::Completed
+        ]
+    );
+    assert_eq!(files.creates.get(), 1);
+    assert!(!machine.0.get());
 }
 
 // ---------------------------------------------------------------- vectors
@@ -1148,11 +1361,11 @@ fn the_host_signals_come_from_the_caller_store_and_service() {
     let signals = Arc::new(Signals::new());
     let service = Arc::new(TestService(Observed::Running.into()));
     let files = Rc::new(PendingFile(RefCell::new(Some(reservation.encode()))));
-    let Handles {
+    let HostShell {
         stop_requested,
         mut ownership_still_delegated,
         original_service_running,
-    } = Handles::new(signals.clone(), service.clone(), files.clone(), reservation);
+    } = handles::shell(signals.clone(), service.clone(), files.clone(), reservation);
 
     assert!(!stop_requested());
     assert!(ownership_still_delegated());
@@ -1425,13 +1638,7 @@ fn a_failed_refused_record_reports_the_recording_failure() {
     (&shell.files)
         .create_owner_result(operation(), &earlier.encode())
         .unwrap();
-    let Exit::Parked(parked) = shell.run_with(|| {
-        super::unavailable::make(Handles {
-            stop_requested: Arc::new(|| false),
-            ownership_still_delegated: Box::new(|| true),
-            original_service_running: Arc::new(|| true),
-        })
-    }) else {
+    let Exit::Parked(parked) = shell.run_with(unmade) else {
         panic!("a colliding record parks");
     };
     assert_eq!(parked.status.phase, Phase::RecoveryRequired);
@@ -1500,7 +1707,7 @@ fn a_panic_while_held_parks_holding_everything() {
 #[test]
 fn a_panic_making_the_host_parks_with_the_exclusion() {
     let mut shell = Shell::new(World::admitted());
-    let exit = shell.run_with(|| -> Result<(TestHost, TestClock), Failure> {
+    let exit = shell.run_with(|_| -> Result<(TestHost, TestClock), Failure> {
         panic!("the host fake panicked")
     });
     assert_panic_parked(&shell, exit, "the host fake panicked");

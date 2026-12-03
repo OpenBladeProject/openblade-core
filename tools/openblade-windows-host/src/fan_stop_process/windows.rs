@@ -17,16 +17,18 @@
 //! exclusion is held.
 #![allow(unsafe_code)]
 
-use super::handles::{Handles, Observed, ServiceProcess};
+use super::handles::{self, Observed, ServiceProcess};
 use super::launch::{self, Role, Run};
 use super::lease::{Channel, Signals};
 use super::outbox::Outbox;
 use super::owner::{Exit, Owner, OwnerSystem, record_startup_refusal};
 use super::store::{self, OWNER_RESULT, RunFiles};
-use super::unavailable;
+use crate::fan_stop_host::{
+    MonotonicClock, Shell, Temperatures, WindowsAdapterChannel, WindowsHost,
+};
 use crate::fan_stop_owner::{Failure, StopRequest};
 use crate::fan_stop_store::{
-    verify_protected_directory, verify_protected_file, verify_trusted_image,
+    self as guardian_store, verify_protected_directory, verify_protected_file, verify_trusted_image,
 };
 use crate::retained_process::{InstanceError, RetainedProcessInstance};
 use crate::windows_protected_path as paths;
@@ -153,6 +155,12 @@ fn run() -> io::Result<i32> {
         Role::Proxy(run) | Role::Owner { run, .. } => run,
     };
     let files = Store::open(Path::new(&run.store))?;
+    // The host keeps this run's journal in the guardian store the Service
+    // inspects, so the store the arguments name must be that directory. Any
+    // other is refused as managed refuses a store path it cannot admit.
+    if !guardian_store::is_guardian_store(&files.directory)? {
+        return Ok(REFUSED);
+    }
     let reservation = store::read_reservation(&files, run.operation)?;
     let service = retain_service(&directory.join(launch::SERVICE_IMAGE_NAME), &reservation)?;
     match role {
@@ -842,6 +850,35 @@ impl OwnerSystem for System<'_> {
     }
 }
 
+/// The owner's Windows host.
+type Composed = WindowsHost<WindowsAdapterChannel, fn() -> Temperatures>;
+
+/// The owner's Windows host for `request`, on the clock `stop` reads: the
+/// installed CPU helper and NVML, and the 07/8C query on the exact control
+/// collection under the delegated lease.
+#[cfg(not(test))]
+fn windows_host(
+    request: &StopRequest,
+    shell: Shell,
+) -> Result<(Composed, MonotonicClock), Failure> {
+    Ok(super::host::windows_host(
+        request,
+        shell,
+        WindowsAdapterChannel,
+        Temperatures::installed,
+    ))
+}
+
+/// No test build composes the installed temperature source
+/// (`fan_stop_host::temperature`), so this one refuses.
+#[cfg(test)]
+fn windows_host(_: &StopRequest, _: Shell) -> Result<(Composed, MonotonicClock), Failure> {
+    Err(Failure::new(
+        "InvalidOperationException",
+        "No test build composes the guardian's installed temperature source.",
+    ))
+}
+
 /// `RunOwnerAsync` and `ExecuteOwner`.
 fn run_owner(
     run: &Run,
@@ -930,8 +967,8 @@ fn run_owner(
         publish: outbox.clone(),
         caller: signals.clone(),
     };
-    let handles = Handles::new(signals, service.clone(), files, reservation);
-    match owner.execute(|| unavailable::make(handles)) {
+    let shell = handles::shell(signals, service.clone(), files, reservation);
+    match owner.execute(|request| windows_host(request, shell)) {
         Exit::Ended(_) => {
             outbox.close();
             // The terminal status is sent before the owner exits.

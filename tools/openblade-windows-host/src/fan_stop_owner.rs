@@ -43,8 +43,9 @@
 //! [`StopOwner::auto`] (the caller's Auto) and [`StopOwner::caller_lost`].
 //! Auto and caller loss consume the owner, so Auto is attempted at most once,
 //! and dropping a held owner releases nothing. There is no register, port or
-//! mailbox field API. The owned-Stop verification read stays crate-private
-//! until slice 5c gives it managed's caller (a power transition). Unlike
+//! mailbox field API. The owned-Stop verification read stays crate-private:
+//! [`StopOwner::hold`] already runs managed's power-transition verification,
+//! so the process shell has no caller for it. Unlike
 //! managed's own, bounded verifications, a caller's read is refused unsent
 //! once it would leave the journal too little room for the held Stop's
 //! remaining verifications and Auto.

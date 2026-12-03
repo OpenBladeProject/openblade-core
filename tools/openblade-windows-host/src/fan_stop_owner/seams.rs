@@ -261,6 +261,10 @@ pub trait Host {
     fn query_adapter_power(&mut self, contract: &'static Contract)
     -> Result<i32, PowerQueryFailed>;
 
+    /// The run whose root `<store>\<run N>` holds [`Host::journal_files`]:
+    /// `stop` refuses a host for any run but the request's, before acquisition.
+    fn run(&self) -> OperationId;
+
     /// This run's journal file in its run root. Binding it performs no I/O;
     /// see [`Host::Files`] for its absent-file contract.
     fn journal_files(&mut self) -> Self::Files;

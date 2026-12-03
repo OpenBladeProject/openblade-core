@@ -504,6 +504,8 @@ const SERVICE_CPU: &str = "src/windows/scm/installed/cpu_temperature.rs";
 const SERVICE_GPU: &str = "src/windows/scm/installed/gpu_temperature.rs";
 const SERVICE_SOURCE: &str = "src/windows/scm/installed/mailbox_read.rs";
 const GUARDIAN_SOURCE: &str = "src/fan_stop_host/temperature.rs";
+/// The process shell's composition of the owner's Windows host.
+const GUARDIAN_COMPOSITION: &str = "src/fan_stop_process/windows.rs";
 
 /// One way into a real OS supplier of the temperature readers, written in
 /// two halves so this table is not itself a use, and every file that may
@@ -568,9 +570,9 @@ const SUPPLIERS: &[Supplier] = &[
             ("src/windows/scm/installed/gpu_clock_offsets_windows.rs", 1),
         ],
     ),
-    // The guardian's production source. Nothing composes it yet: the
-    // guardian's process shell will be its one caller.
-    ("Temperatures::", "installed(", &[]),
+    // The guardian's production source and its one caller, the process
+    // shell's production composition of the owner's host.
+    ("Temperatures::", "installed", &[(GUARDIAN_COMPOSITION, 1)]),
 ];
 
 /// No test, fixture or other composition names a way into a real supplier:
@@ -670,6 +672,21 @@ fn the_test_builds_compile_no_real_supplier() {
     has(
         GUARDIAN_SOURCE,
         "    #[cfg(not(test))]\n    pub fn installed() -> Self {",
+    );
+    // Its one caller is production-only too: the test build's twin refuses.
+    has(
+        GUARDIAN_COMPOSITION,
+        "#[cfg(not(test))]\nfn windows_host(\n",
+    );
+    has(
+        GUARDIAN_COMPOSITION,
+        "#[cfg(test)]\nfn windows_host(_: &StopRequest, _: Shell) -> Result<(Composed, MonotonicClock), Failure> {\n    Err(",
+    );
+    assert_eq!(
+        sources[GUARDIAN_COMPOSITION]
+            .matches("fn windows_host(")
+            .count(),
+        2
     );
     has(
         SERVICE_CPU,

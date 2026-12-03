@@ -22,12 +22,15 @@
 //!   [`Temperatures`] ([`temperature`]), the installed CPU temperature helper
 //!   and NVML through the readers the Service's live readings use.
 //!
-//! The process shell (slice 5c-1) owns every signal: the stop request, the
-//! delegated reservation, the original Service's liveness and the status
-//! publication reach the host as closures in a [`Shell`]. The shell also
-//! holds the cross-process owner exclusion and runs its session-zero and
-//! SYSTEM checks before it builds a host; the owner rechecks SYSTEM in
-//! session 0 at every capture through [`Host::system_session`].
+//! The process shell (slice 5c-1, `fan_stop_process`) owns every signal:
+//! the stop request, the delegated reservation and the original Service's
+//! liveness reach the host as closures in a [`Shell`], and the shell
+//! publishes the statuses itself. The shell also holds the cross-process
+//! owner exclusion and runs its session-zero and SYSTEM checks before it
+//! builds a host; the owner rechecks SYSTEM in session 0 at every capture
+//! through [`Host::system_session`]. It builds the host for the run `stop`
+//! runs, on the clock `stop` reads, and `stop` refuses a host whose
+//! [`Host::run`] is another run's.
 
 pub mod adapter_power;
 pub mod journal;
@@ -66,8 +69,8 @@ use std::time::{Duration, Instant};
 
 /// The owner's one monotonic clock: 100 ns ticks of `Instant` since the
 /// clock was made, starting at 1 so no stamp reads as unset. Clones share
-/// the origin.
-#[derive(Clone, Copy, Debug)]
+/// the origin, and clocks that share it compare equal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonotonicClock {
     origin: Instant,
 }
@@ -184,11 +187,10 @@ fn guid_operation_id(id: &windows_sys::core::GUID) -> OperationId {
 pub type Signal = Box<dyn FnMut() -> bool>;
 /// A signal the shell answers from any thread.
 pub type SharedSignal = Arc<dyn Fn() -> bool + Send + Sync>;
-/// The shell's status publication of what precedes the Auto handback.
-pub type Publish = Box<dyn FnMut(&Returning)>;
-
-/// What the process shell (slice 5c-1) supplies: its signals and its status
-/// publication. The host performs no I/O for any of them.
+/// What the process shell (slice 5c-1, `fan_stop_process::handles`)
+/// supplies: its signals. The host performs no I/O for any of them. The
+/// shell also publishes the `ReturningToAutomatic` status itself, around
+/// this host (`fan_stop_process::owner::ShellHost`).
 pub struct Shell {
     /// The caller asked for Auto or was lost: managed's linked stop token
     /// over the Service and proxy signals.
@@ -200,8 +202,6 @@ pub struct Shell {
     /// start time (managed `OriginalServiceStillRunning`). The sampler's
     /// reader thread calls it too, once per cycle.
     pub original_service_running: SharedSignal,
-    /// Managed `publish(Status(ReturningToAutomatic, ...))`.
-    pub returning_to_automatic: Publish,
 }
 
 /// The sampler reader thread's volatile-admission reads: the session and
@@ -254,8 +254,8 @@ where
     F: FnMut() -> T,
     T: TemperatureSource,
 {
-    /// The host of the run `operation`, on `clock`, which the shell must also
-    /// give the owner. It performs no I/O.
+    /// The host of the run `operation`, on `clock`: the request's run and the
+    /// clock `stop` reads (`fan_stop_process::host`). It performs no I/O.
     pub fn new(
         operation: OperationId,
         clock: MonotonicClock,
@@ -271,6 +271,14 @@ where
             channel,
             temperatures,
         }
+    }
+}
+
+impl<A, F> WindowsHost<A, F> {
+    /// The clock the host's sampler worker reads.
+    #[cfg(test)]
+    pub(crate) fn clock(&self) -> MonotonicClock {
+        self.clock
     }
 }
 
@@ -369,6 +377,10 @@ where
         adapter_power::read(contract, &mut self.channel, &self.readers)
     }
 
+    fn run(&self) -> OperationId {
+        self.operation
+    }
+
     fn journal_files(&mut self) -> RunJournal<GuardianStorage> {
         RunJournal::new(GuardianStorage, self.operation.compact())
     }
@@ -391,7 +403,7 @@ where
         )
     }
 
-    fn returning_to_automatic(&mut self, returning: &Returning) {
-        (self.shell.returning_to_automatic)(returning);
-    }
+    /// The process shell publishes this status around the host
+    /// (`fan_stop_process::owner::ShellHost`); the host has nothing to do.
+    fn returning_to_automatic(&mut self, _: &Returning) {}
 }

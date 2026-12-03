@@ -260,6 +260,19 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
             EndReason::None,
         ));
     }
+    // The journal this host keeps must be the request's: its run root is
+    // named by the run, and the journal records the request's operation.
+    // A host composed for another run is refused with nothing opened.
+    if host.run() != request.operation {
+        return Started::Ended(refused(
+            &Failure::new(
+                "InvalidOperationException",
+                "The guardian host's run root is not this run's.",
+            ),
+            0,
+            EndReason::None,
+        ));
+    }
     // A journal already in this run's root is an earlier owner's evidence.
     // Managed refuses it only at journal creation, after opening the port;
     // the owner resolves it first, read-only, with nothing opened.
