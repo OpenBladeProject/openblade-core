@@ -56,10 +56,9 @@ OpenBlade shows the controls available on your model. See the
 [user guide](https://github.com/OpenBladeProject/openblade-docs) for compatibility and the
 [model support guide](docs/experimental-blade-support.md) for features and testing details.
 
-On an unlisted Razer laptop, select **Help add support** in OpenBlade. Save the
-identity report, then follow the
-[Synapse Observer guide](https://github.com/OpenBladeProject/synapse-observer#send-evidence)
-to collect and submit evidence for your model.
+On an unlisted Razer laptop, select **Help add support** in OpenBlade, save the
+identity report, and attach it to a
+[support request](https://github.com/OpenBladeProject/openblade-core/issues/new?template=device-support.yml).
 
 ## Features
 
@@ -117,8 +116,7 @@ Start with the [developer guide](docs/developer-guide.md) for architecture,
 builds, tests, and hardware tooling. Contribution rules are in
 [AGENTS.md](AGENTS.md) and [VERSIONING.md](VERSIONING.md).
 
-Related repositories: [user documentation](https://github.com/OpenBladeProject/openblade-docs),
-[Synapse Observer](https://github.com/OpenBladeProject/synapse-observer), and
+Related repositories: [user documentation](https://github.com/OpenBladeProject/openblade-docs) and
 [branding](https://github.com/OpenBladeProject/openblade-branding).
 
 ## License
