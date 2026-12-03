@@ -53,10 +53,10 @@ use windows_sys::{
                 GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
             },
             SystemInformation::{
-                GetNativeSystemInfo, GetSystemFirmwareTable, GetSystemWindowsDirectoryW,
-                OSVERSIONINFOEXW, OSVERSIONINFOW, SYSTEM_INFO,
+                GetSystemFirmwareTable, GetSystemWindowsDirectoryW, OSVERSIONINFOEXW,
+                OSVERSIONINFOW,
             },
-            Threading::GetCurrentProcessId,
+            Threading::{GetCurrentProcess, GetCurrentProcessId, IsWow64Process2},
         },
     },
 };
@@ -156,11 +156,20 @@ impl HostSource for WindowsAdmissionReaders {
                 code: status | 0x1000_0000,
             });
         }
-        let mut system = SYSTEM_INFO::default();
-        // SAFETY: valid output structure.
-        unsafe { GetNativeSystemInfo(&mut system) };
-        // SAFETY: the union's documented processor-architecture view.
-        let processor = unsafe { system.Anonymous.Anonymous.wProcessorArchitecture };
+        // The native machine, not GetNativeSystemInfo: that reports AMD64 to
+        // an emulated x64 process on Arm64, where managed reports Arm64.
+        let (mut process_machine, mut native_machine) = (0, 0);
+        // SAFETY: the current-process pseudo handle and two valid outputs.
+        if unsafe {
+            IsWow64Process2(
+                GetCurrentProcess(),
+                &mut process_machine,
+                &mut native_machine,
+            )
+        } == 0
+        {
+            return Err(last_error());
+        }
         Ok(PlatformEvidence {
             is_windows: true,
             is_workstation: installation.as_deref() == Some("Client"),
@@ -170,7 +179,7 @@ impl HostSource for WindowsAdmissionReaders {
                 version.dwBuildNumber,
                 (u32::from(version.wServicePackMajor) << 16) | u32::from(version.wServicePackMinor),
             ),
-            architecture: architecture(processor).ok_or(SourceError::IO)?,
+            architecture: architecture(native_machine).ok_or(SourceError::IO)?,
         })
     }
 

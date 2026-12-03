@@ -34,6 +34,10 @@ pub use pin::{PinFailure, PinnedDriver, pin_driver_file};
 use openblade_domain::fan_stop::admission::{
     SourceError, capture::SmbiosUnavailable, host::Architecture, smbios,
 };
+use windows_sys::Win32::System::SystemInformation::{
+    IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
+    IMAGE_FILE_MACHINE_ARMNT, IMAGE_FILE_MACHINE_I386,
+};
 
 /// Managed `OperatingSystem.IsWindows()` for the running process.
 pub const PROCESS_WINDOWS: bool = cfg!(windows);
@@ -56,25 +60,22 @@ fn io_error(error: &std::io::Error) -> SourceError {
 }
 
 /// A registry string as managed's `RegistryKey.GetValue` returns it: the
-/// stored text without its terminating NULs. An embedded NUL is kept, so a
+/// stored text without one terminating NUL. Any other NUL is kept, so a
 /// value that is not exactly the expected text never matches it.
 fn decode_registry_string(units: &[u16]) -> String {
-    let end = units
-        .iter()
-        .rposition(|&unit| unit != 0)
-        .map_or(0, |last| last + 1);
-    String::from_utf16_lossy(&units[..end])
+    String::from_utf16_lossy(units.strip_suffix(&[0]).unwrap_or(units))
 }
 
-/// Managed `RuntimeInformation.OSArchitecture` from the native
-/// `wProcessorArchitecture`. Another architecture is not one managed names
-/// here; the platform read fails, which refuses as managed's mismatch does.
-const fn architecture(processor: u16) -> Option<Architecture> {
-    match processor {
-        0 => Some(Architecture::X86),
-        5 => Some(Architecture::Arm),
-        9 => Some(Architecture::X64),
-        12 => Some(Architecture::Arm64),
+/// Managed `RuntimeInformation.OSArchitecture` from `IsWow64Process2`'s
+/// native machine, which an emulated x64 process on Arm64 reports as Arm64.
+/// Another machine is not one managed names here; the platform read fails,
+/// which refuses as managed's mismatch does.
+const fn architecture(native_machine: IMAGE_FILE_MACHINE) -> Option<Architecture> {
+    match native_machine {
+        IMAGE_FILE_MACHINE_I386 => Some(Architecture::X86),
+        IMAGE_FILE_MACHINE_ARMNT => Some(Architecture::Arm),
+        IMAGE_FILE_MACHINE_AMD64 => Some(Architecture::X64),
+        IMAGE_FILE_MACHINE_ARM64 => Some(Architecture::Arm64),
         _ => None,
     }
 }

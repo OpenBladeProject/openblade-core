@@ -32,22 +32,28 @@ use std::{
 #[test]
 fn registry_strings_drop_only_their_terminators() {
     let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
-    assert_eq!(decode_registry_string(&units("Razer\0\0")), "Razer");
+    assert_eq!(decode_registry_string(&units("Razer\0")), "Razer");
     assert_eq!(decode_registry_string(&units("Razer")), "Razer");
     assert_eq!(decode_registry_string(&[]), "");
-    // An embedded NUL stays, so the value cannot equal the expected text.
+    assert_eq!(decode_registry_string(&[0]), "");
+    // Only one terminator goes, as managed's GetValue: a second stays, so
+    // the value cannot equal the expected text.
+    assert_eq!(decode_registry_string(&units("Razer\0\0")), "Razer\0");
+    // An embedded NUL stays too.
     assert_eq!(decode_registry_string(&units("Raz\0er\0")), "Raz\0er");
     // A lone surrogate decodes to U+FFFD, which no expected text contains.
     assert_eq!(decode_registry_string(&[0x52, 0xD800, 0]), "R\u{FFFD}");
 }
 
 #[test]
-fn processor_architectures_map_to_managed_names() {
-    assert_eq!(architecture(9), Some(Architecture::X64));
-    assert_eq!(architecture(0), Some(Architecture::X86));
-    assert_eq!(architecture(5), Some(Architecture::Arm));
-    assert_eq!(architecture(12), Some(Architecture::Arm64));
-    for unknown in [6, 0xFFFF] {
+fn native_machines_map_to_managed_architectures() {
+    // IMAGE_FILE_MACHINE values, as IsWow64Process2 reports the native one.
+    assert_eq!(architecture(0x8664), Some(Architecture::X64));
+    assert_eq!(architecture(0x014C), Some(Architecture::X86));
+    assert_eq!(architecture(0x01C4), Some(Architecture::Arm));
+    assert_eq!(architecture(0xAA64), Some(Architecture::Arm64));
+    // Unknown machines, and the GetNativeSystemInfo values this replaced.
+    for unknown in [0, 5, 9, 12, 0x0200, 0xFFFF] {
         assert_eq!(architecture(unknown), None);
     }
 }
