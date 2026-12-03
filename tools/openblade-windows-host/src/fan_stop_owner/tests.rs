@@ -1251,20 +1251,28 @@ fn an_empty_identifier_is_never_used() {
     );
     assert!(world.borrow().position("safety:start").is_none());
 
-    // A request identifier: the journal refuses to record the request
-    // (`journal::apply`), so nothing is submitted.
-    let mut world = World::admitted();
-    world.empty_guids = vec![2];
-    let (world, started, _) = run(world);
-    let end = ended(started);
-    let world = world.borrow();
-    assert!(
-        world.events("ec:").is_empty(),
-        "{}: {:?}",
-        describe(&end),
-        world.log
-    );
-    assert!(world.events("journal:begin").is_empty(), "{:?}", world.log);
+    // The first transfer's identifier, then its first request's: the
+    // journal refuses to record either (`journal::apply`), so nothing is
+    // submitted.
+    for (call, records) in [(2, 0), (3, 1)] {
+        let mut world = World::admitted();
+        world.empty_guids = vec![call];
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        let world = world.borrow();
+        assert!(
+            world.events("ec:").is_empty(),
+            "{call}: {}: {:?}",
+            describe(&end),
+            world.log
+        );
+        assert_eq!(
+            world.events("journal:begin").len(),
+            records,
+            "{:?}",
+            world.log
+        );
+    }
 }
 
 #[test]
