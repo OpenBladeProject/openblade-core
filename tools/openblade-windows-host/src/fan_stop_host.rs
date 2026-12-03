@@ -13,8 +13,9 @@
 //!   already verifies at startup (`fan_stop_store`), through the shared
 //!   protected-path primitives;
 //! - the adapter-power query ([`adapter_power`]) is the protocol crate's
-//!   07/8C codec under the managed reader's policy, over an injected
-//!   [`AdapterChannel`] for the exact control collection;
+//!   07/8C codec under the managed reader's policy, over an
+//!   [`AdapterChannel`]: in production [`WindowsAdapterChannel`], the shared
+//!   control HID transport on the exact control collection;
 //! - the safety sampler ([`safety`]) is the domain's `SafetySampler` driven
 //!   by a worker and a reader thread, over an injected [`TemperatureSource`]
 //!   and the volatile admission the owner itself uses.
@@ -22,8 +23,9 @@
 //! The process shell (slice 5c-1) owns every signal: the stop request, the
 //! delegated reservation, the original Service's liveness and the status
 //! publication reach the host as closures in a [`Shell`]. The shell also
-//! holds the cross-process owner exclusion and runs the session-zero and
-//! SYSTEM checks before it builds a host.
+//! holds the cross-process owner exclusion and runs its session-zero and
+//! SYSTEM checks before it builds a host; the owner rechecks SYSTEM in
+//! session 0 at every capture through [`Host::system_session`].
 
 pub mod adapter_power;
 pub mod journal;

@@ -3871,6 +3871,22 @@ publication. The host performs no I/O for any of them.
   allowance; and a state outside Synapse's classified set reads Unknown.
   The query reaches the control-collection channel only as a report type
   nothing else can build.
+- The production channel, `WindowsAdapterChannel`, runs that report over
+  the shared control HID transport (`openblade_platform_windows::control_hid`,
+  feature `control-hid-feature-report`), which the Service's firmware and
+  matrix leases also use. Each exchange selects the contract's one control
+  collection under the admission HID rule, opens it read/write, requires
+  its described identity, rechecks exclusivity on the opened collection
+  before the set and the identity before the get, and keeps managed's 30 ms
+  settle and 3 s exchange timeout. A report that does not drain within
+  managed's 5 s cleanup window keeps its handle for the process lifetime.
+- Every owner capture first requires the process token to be LocalSystem's
+  primary token in session 0 (managed `RequireSystemSession`,
+  `So6120ServiceDutyPlatform.cs` 204, 400-405), read afresh through
+  `Host::system_session`.
+- A failed `CoCreateGuid` yields the empty GUID. The owner refuses an
+  empty controller session identifier before acquisition, and the journal
+  refuses an empty request or transfer identifier before recording it.
 - The safety sampler is the domain's `SafetySampler` on a worker thread,
   with each observation (volatile admission, then the temperature read)
   on a reader thread that owns the temperature source. A cycle outliving
@@ -3898,20 +3914,21 @@ Deviations from managed:
 
 The owner seams changed with this slice: `start_safety` takes the run's
 volatile-admission binding, which the owner and the sampler both observe
-through `observe_volatile_admission`, and `query_adapter_power` takes the
-run's admitted contract.
+through `observe_volatile_admission`, `query_adapter_power` takes the
+run's admitted contract, and `Host::system_session` is new.
 
-Not in this slice: the Windows control-collection channel for the 07/8C
-exchange and the Windows temperature source. The existing HID transport
-is the Service's exact-RZ09-0581 lease, and the CPU (PawnIO helper) and
-GPU (NVML) readers are Service modules under `service-live-readings-v1`,
-which cannot build beside the guardian. The host takes both as injected
-`AdapterChannel` and `TemperatureSource` implementations.
+Not in this slice: the Windows temperature source. The CPU (PawnIO helper)
+and GPU (NVML) readers are Service modules under `service-live-readings-v1`,
+which cannot build beside the guardian, and their test isolation relies on
+`cfg(test)`, which a library does not see when a binary's tests link it.
+The host takes the source as an injected `TemperatureSource`.
 
 The tests run the journal in a temporary directory, with a junction for
 the reparse refusals, and the query, sampler, pin adapter and host signals
-over scripted channels, sources, clocks and pins. No test opens InpOut, a
-HID device, PawnIO, NVML or the real guardian store.
+over scripted channels, collections, interface lists, sources, clocks and
+pins. Managed `FanStopAdapterPowerNativeVectorsTests` records the 07/8C
+query, states and level decoding that the protocol crate's tests compare.
+No test opens InpOut, a HID device, PawnIO, NVML or the real guardian store.
 
 ## Submission, ambiguity and finite transport lifetime
 

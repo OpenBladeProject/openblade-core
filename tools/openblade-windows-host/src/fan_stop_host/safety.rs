@@ -149,7 +149,7 @@ pub struct SamplerWorker<C: Clock> {
 
 impl<C: Clock + Send + 'static> SamplerWorker<C> {
     /// Managed `Acquire`'s preparation, then the sampler: prepares `source`
-    /// on the reader thread within [`PREPARATION`] and, once it is ready,
+    /// on the reader thread within `PREPARATION` (10 s) and, once it is ready,
     /// starts the worker. `Err` names the preparation outcome; a
     /// preparation still running is left to finish on its own thread, and
     /// no cycle ever starts.
