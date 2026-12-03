@@ -29,9 +29,10 @@
 //! native process that launches the helper, the Service for its live
 //! readings or the Fan Stop guardian for its safety sampler, also runs them
 //! before each launch ([`admission`]), and the helper still runs its own.
-//! Each of the two compiles this module into its own crate, so the test
-//! builds of both keep `Windows::verify_catalog`'s test stub. The driver's
-//! file version is managed provenance only and is not read here.
+//! Each of the two compiles this module into its own crate, and no test
+//! build of either compiles the Windows machine (`windows`), so no test can
+//! query the SCM, the registry or a device node, however it names it. The
+//! driver's file version is managed provenance only and is not read here.
 
 use crate::driver_trust::paths::{
     combine, eq_ci, file_name, full_path, is_fully_qualified, parent, resolve_image, starts_with_ci,
@@ -39,15 +40,21 @@ use crate::driver_trust::paths::{
 use std::io;
 
 #[cfg(windows)]
+mod registry;
+// Tests reach the admission through their own `Machine`: the Windows one
+// does not exist for them.
+#[cfg(all(windows, not(test)))]
 mod windows;
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub(crate) use windows::Windows;
 
 /// The kernel service and the device's service binding.
 pub(crate) const SERVICE: &str = "PawnIO";
 /// The device instances' registry parent, under HKLM.
+#[cfg_attr(test, allow(dead_code))] // Read by the Windows machine alone.
 pub(crate) const DEVICES: &str = r"SYSTEM\CurrentControlSet\Enum\ROOT\PawnIO";
 /// The vendor installer's uninstall registration, under HKLM.
+#[cfg_attr(test, allow(dead_code))] // Read by the Windows machine alone.
 pub(crate) const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO";
 /// The device's reviewed hardware ID.
 const HARDWARE_ID: &str = r"Root\PawnIO";

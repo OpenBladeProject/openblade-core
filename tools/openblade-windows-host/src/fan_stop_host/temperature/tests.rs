@@ -1,8 +1,9 @@
 //! The guardian's temperature source over in-memory CPU helpers and a
 //! scripted GPU behind a fake NVML: the real supervisor, sampler, reader
 //! threads and sampler worker. Nothing here launches a process, inspects
-//! PawnIO, reads Windows GPU state or loads nvml.dll, and the last tests
-//! pin that no test of this crate can.
+//! PawnIO, reads Windows GPU state or loads nvml.dll. No test build
+//! compiles the code that would, and the last tests pin that and the names
+//! a test must still not use.
 
 use super::super::tests::{BINDING, CONSOLE, Volatile, ended, eventually};
 use super::super::{MonotonicClock, SamplerSources, SamplerWorker};
@@ -504,6 +505,17 @@ const SUPPLIERS: &[Supplier] = &[
         "Windows",
         &[(GUARDIAN_SOURCE, 1), (SERVICE_CPU, 1)],
     ),
+    // The installed helper's directory, which no test build resolves: the
+    // launcher that names it, the test that reads it back and the test of
+    // that refusal.
+    (
+        "Directory::",
+        "Installed",
+        &[
+            ("src/cpu_worker/windows.rs", 1),
+            ("src/cpu_worker/windows/tests.rs", 2),
+        ],
+    ),
     // The launcher of the installed helper. Its own test builds one to read
     // its fields and never attaches it.
     (
@@ -550,7 +562,10 @@ const SUPPLIERS: &[Supplier] = &[
 ];
 
 /// No test, fixture or other composition names a way into a real supplier:
-/// only the files listed do, exactly as often as listed.
+/// only the files listed do, exactly as often as listed. This is a tripwire
+/// for the names a test build can still compile (the helper's launcher and
+/// the production sources); what the next test pins is what keeps a test
+/// from the suppliers themselves.
 #[test]
 fn only_the_production_compositions_name_a_real_supplier() {
     let sources = sources();
@@ -565,9 +580,11 @@ fn only_the_production_compositions_name_a_real_supplier() {
     }
 }
 
-/// The stubs that keep a real supplier out of every test build are in
-/// place: the NVML loader and gate, WinVerifyTrust and its cache, and the
-/// PawnIO catalog check.
+/// What keeps a real supplier out of every test build is in place: no test
+/// build compiles the NVML loader's Windows side, its gate, WinVerifyTrust,
+/// its cache, the PawnIO machine or the Windows GPU probes, the installed
+/// helper's directory does not resolve, and the production sources that
+/// compose them do not exist.
 #[test]
 fn the_test_builds_compile_no_real_supplier() {
     let sources = sources();
@@ -599,16 +616,64 @@ fn the_test_builds_compile_no_real_supplier() {
         "#[cfg(not(test))]\npub(crate) fn trust_cache() ->",
     );
 
-    let pawnio = "src/pawnio/windows.rs";
+    let untested = "#[cfg(all(windows, not(test)))]\n";
+    let pawnio = "src/pawnio.rs";
     has(
         pawnio,
-        "    #[cfg(not(test))]\n    fn verify_catalog(&self, catalog: &str, driver: &str) -> io::Result<String> {\n        crate::driver_trust::windows::verify_catalog_members(",
+        &format!("{untested}mod windows;\n{untested}pub(crate) use windows::Windows;"),
+    );
+    assert_eq!(sources[pawnio].matches("mod windows;").count(), 1);
+    // Spelled in halves, as the suppliers above are.
+    let probes = ["windows_", "sampler"].concat();
+    let sampler = "src/gpu_sampler.rs";
+    has(
+        sampler,
+        &format!("{untested}mod windows;\n{untested}pub(crate) use windows::sampler as {probes};"),
+    );
+    assert_eq!(sources[sampler].matches("mod windows;").count(), 1);
+
+    let features = "    any(\n        feature = \"service-live-readings-v1\",\n        feature = \"service-fan-stop-guardian-host-v1\"\n    )\n))]\nfn installed_directory() -> io::Result<PathBuf> {\n";
+    let launcher = "src/cpu_worker/windows.rs";
+    has(
+        launcher,
+        "            Self::Installed => installed_directory(),",
     );
     has(
-        pawnio,
-        "    #[cfg(test)]\n    fn verify_catalog(&self, _: &str, _: &str) -> io::Result<String> {\n        Err(io::ErrorKind::Unsupported.into())\n    }",
+        launcher,
+        &format!("#[cfg(all(\n    test,\n{features}    Err(io::ErrorKind::Unsupported.into())\n}}"),
     );
-    assert_eq!(sources[pawnio].matches("fn verify_catalog(").count(), 2);
+    has(
+        launcher,
+        &format!(
+            "#[cfg(all(\n    not(test),\n{features}    Ok(crate::service_install_identity::program_files()?"
+        ),
+    );
+    assert_eq!(
+        sources[launcher].matches("fn installed_directory(").count(),
+        2
+    );
+    assert_eq!(sources[launcher].matches("program_files()").count(), 1);
+
+    // The production sources that compose those suppliers.
+    has(
+        GUARDIAN_SOURCE,
+        "    #[cfg(not(test))]\n    pub fn installed() -> Self {",
+    );
+    has(
+        SERVICE_CPU,
+        "    #[cfg(all(windows, not(test)))]\n    pub(super) fn installed() -> Self {",
+    );
+    has(
+        SERVICE_GPU,
+        &format!("#[cfg(not(test))]\npub(super) use crate::gpu_sampler::{probes};"),
+    );
+    has(
+        SERVICE_SOURCE,
+        &format!(
+            "            #[cfg(not(test))]\n            gpu: Rc::new(gpu_temperature::Host::new(\n                gpu_temperature::{probes}(),\n            )),\n            #[cfg(not(test))]\n            cpu: Rc::new(cpu_temperature::Host::{}",
+            "installed()),"
+        ),
+    );
 }
 
 /// The shared readers are private modules of the two crate roots that host

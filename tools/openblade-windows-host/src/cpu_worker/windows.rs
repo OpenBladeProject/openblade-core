@@ -115,10 +115,35 @@ impl Directory {
                 feature = "service-live-readings-v1",
                 feature = "service-fan-stop-guardian-host-v1"
             ))]
-            Self::Installed => Ok(crate::service_install_identity::program_files()?
-                .join(crate::service_install_identity::INSTALL_DIRECTORY)),
+            Self::Installed => installed_directory(),
         }
     }
+}
+
+/// `%ProgramFiles%\OpenBlade`.
+#[cfg(all(
+    not(test),
+    any(
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-host-v1"
+    )
+))]
+fn installed_directory() -> io::Result<PathBuf> {
+    Ok(crate::service_install_identity::program_files()?
+        .join(crate::service_install_identity::INSTALL_DIRECTORY))
+}
+
+/// Tests never launch the installed helper, however they build its
+/// launcher: its directory does not resolve for them.
+#[cfg(all(
+    test,
+    any(
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-host-v1"
+    )
+))]
+fn installed_directory() -> io::Result<PathBuf> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// What one generation launches. The image name is fixed by its launcher

@@ -1421,9 +1421,13 @@ impl ReadSource {
             firmware: Rc::new(firmware_versions::Host::new(Arc::new(
                 firmware_versions::Windows,
             ))),
+            // No test build has the Windows GPU probes or the installed
+            // helper's reader: a test that got here would sample neither.
+            #[cfg(not(test))]
             gpu: Rc::new(gpu_temperature::Host::new(
                 gpu_temperature::windows_sampler(),
             )),
+            #[cfg(not(test))]
             cpu: Rc::new(cpu_temperature::Host::installed()),
             ..source
         };

@@ -4,8 +4,9 @@
 //! read it: the Service's live readings (`installed::gpu_temperature`,
 //! `service-live-readings-v1`) and the Fan Stop guardian's safety sampler
 //! (`fan_stop_host::temperature`, `service-fan-stop-guardian-host-v1`). Each
-//! compiles this module into its own crate, so the test builds of both keep
-//! the NVML loader's test stub (`nvml_library::load`).
+//! compiles this module into its own crate, and no test build of either
+//! compiles the Windows probes and NVML calls (`windows`), so no test can
+//! read Windows GPU state or reach the NVML loader through them.
 //!
 //! 1. A workload: the WDDM GPU-engine counters of the NVIDIA adapter,
 //!    collected twice 150 ms apart (`WindowsGpuActivitySource`). A process
@@ -55,9 +56,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(windows)]
+// Tests build their samplers over their own probes and sessions: the
+// Windows ones do not exist for them.
+#[cfg(all(windows, not(test)))]
 mod windows;
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub(crate) use windows::sampler as windows_sampler;
 
 /// Managed `SafeWindowsFanTemperatureSource.GpuSessionIdleTimeout`: how long

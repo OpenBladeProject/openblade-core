@@ -111,8 +111,9 @@ impl Host {
 
     /// The installed helper behind the PawnIO admission. Its directory is
     /// resolved for each launch, so a failure there is a failed start that
-    /// the launcher records and the back-off retries.
-    #[cfg(windows)]
+    /// the launcher records and the back-off retries. No test build has it:
+    /// the PawnIO machine it inspects does not exist there.
+    #[cfg(all(windows, not(test)))]
     pub(super) fn installed() -> Self {
         use openblade_windows_host::cpu_worker::windows::InstalledLauncher;
         Self::admitted_by(pawnio::Windows, |admission| {

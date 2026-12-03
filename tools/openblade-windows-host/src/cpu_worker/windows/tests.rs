@@ -388,6 +388,20 @@ fn the_installed_launcher_keeps_its_admission() {
     assert_eq!(admit().unwrap_err().raw_os_error(), Some(1060));
 }
 
+/// No test build resolves the installed helper's directory, so a launcher
+/// a test builds for it, with or without an admission, launches nothing.
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-host-v1"
+))]
+#[test]
+fn the_installed_directory_does_not_resolve_in_a_test_build() {
+    assert_eq!(
+        Directory::Installed.resolve().unwrap_err().kind(),
+        io::ErrorKind::Unsupported
+    );
+}
+
 /// The command line is the fixed image name and its fixed arguments.
 #[test]
 fn the_command_line_is_the_image_and_its_fixed_arguments() {

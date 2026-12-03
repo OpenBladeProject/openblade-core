@@ -44,9 +44,8 @@
 //! and a cycle that outlives its bound is the sampler worker's (`safety`).
 
 use super::safety::TemperatureSource;
-use crate::cpu_worker::{PrivateChild, Supervisor, windows::InstalledLauncher};
+use crate::cpu_worker::{PrivateChild, Supervisor};
 use crate::gpu_sampler::{self, Cancellation, Factory, Reader};
-use crate::pawnio;
 use openblade_domain::fan_stop::sampler::Reading;
 use std::{
     io,
@@ -81,9 +80,13 @@ impl Temperatures {
     /// The production source. It starts its two reader threads and reads
     /// nothing: `prepare` inspects PawnIO and launches the helper, and the
     /// first `read` makes the first Windows GPU read and, for a D0 GPU, the
-    /// first NVML call.
+    /// first NVML call. No test build has it: the PawnIO machine and the
+    /// Windows GPU probes it composes do not exist there.
+    #[cfg(not(test))]
     pub fn installed() -> Self {
-        let launcher = InstalledLauncher::new(Arc::new(pawnio::admission(pawnio::Windows)));
+        let launcher = crate::cpu_worker::windows::InstalledLauncher::new(Arc::new(
+            crate::pawnio::admission(crate::pawnio::Windows),
+        ));
         Self::over(move || launcher.attach(), gpu_sampler::windows_sampler())
     }
 

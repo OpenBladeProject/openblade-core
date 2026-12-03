@@ -26,8 +26,10 @@
 //!
 //! A value the managed codec refuses (above 115 C) is published as null
 //! rather than refusing the whole reply.
+pub(super) use crate::gpu_sampler::Factory;
+#[cfg(not(test))]
+pub(super) use crate::gpu_sampler::windows_sampler;
 use crate::gpu_sampler::{Cancellation, Reader, serve};
-pub(super) use crate::gpu_sampler::{Factory, windows_sampler};
 #[cfg(test)]
 pub(super) use crate::gpu_sampler::{LEASE, Power, Probes, Sampler, TemperatureSession};
 use std::{
