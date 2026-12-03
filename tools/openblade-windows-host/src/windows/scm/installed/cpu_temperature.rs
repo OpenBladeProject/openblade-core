@@ -47,9 +47,10 @@
 //! all publish null, as managed does. A value the managed codec refuses
 //! (above 115 C) is published as null rather than refusing the whole reply.
 use super::gpu_temperature::{Pending, RESERVE};
+use crate::pawnio;
 #[cfg(windows)]
 use openblade_windows_host::cpu_worker::windows::Admission;
-use openblade_windows_host::cpu_worker::{PrivateChild, READ_TIMEOUT, Supervisor};
+use openblade_windows_host::cpu_worker::{PrivateChild, Supervisor};
 use std::{cell::RefCell, io};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -59,9 +60,6 @@ use tokio::{
     },
     time::Instant,
 };
-
-#[path = "pawnio.rs"]
-mod pawnio;
 
 struct Request {
     reply: oneshot::Sender<Option<i32>>,
@@ -129,9 +127,7 @@ impl Host {
     where
         M: pawnio::Machine + Send + Sync + 'static,
     {
-        launch(std::sync::Arc::new(move || {
-            pawnio::verify_available(&machine).map(drop)
-        }))
+        launch(std::sync::Arc::new(pawnio::admission(machine)))
     }
 
     fn with_state(state: State) -> Self {
@@ -209,18 +205,14 @@ async fn run<S>(
         if request.unwanted() {
             continue;
         }
-        let started = Instant::now();
-        let sample = tokio::select! {
+        let celsius = tokio::select! {
             biased;
             // Dropping a sample that may have reached the helper retires it.
             _ = stopped.wait_for(|stopped| *stopped) => break,
-            sample = supervisor.sample(&mut attach) => sample,
+            // Ages from its own request; a sample older than one read budget
+            // is not a fresh reading.
+            celsius = supervisor.sample_fresh(&mut attach) => celsius.map(i32::from),
         };
-        // Ages from its own request; a sample older than one read budget is
-        // not a fresh reading.
-        let celsius = sample
-            .and_then(|sample| sample.celsius_for(started, Instant::now(), READ_TIMEOUT))
-            .map(i32::from);
         if Instant::now() < request.until {
             let _ = request.reply.send(celsius);
         }

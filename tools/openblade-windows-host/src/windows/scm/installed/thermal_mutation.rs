@@ -1080,7 +1080,7 @@ impl Runtime {
         ))]
         {
             let history = Arc::clone(&diagnostic_history);
-            super::nvml_library::record_refusals(Box::new(move |category, message| {
+            crate::nvml_library::record_refusals(Box::new(move |category, message| {
                 history.record_log("Warning", category, message);
             }));
         }

@@ -372,7 +372,10 @@ async fn a_refused_admission_launches_nothing() {
 /// The installed launcher keeps the admission it is given, so every launch
 /// of the installed helper runs it first. Checked without launching: a lost
 /// admission would otherwise start the real installed image.
-#[cfg(feature = "service-live-readings-v1")]
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-host-v1"
+))]
 #[test]
 fn the_installed_launcher_keeps_its_admission() {
     let launcher = InstalledLauncher::new(Arc::new(|| Err(io::Error::from_raw_os_error(1060))));
