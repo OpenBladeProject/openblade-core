@@ -8,6 +8,8 @@ pub mod brightness;
 pub mod color_profile;
 pub mod controller_presence;
 pub mod display;
+#[cfg(feature = "fan-stop-admission")]
+pub mod fan_stop_admission;
 pub mod function_row_hook;
 pub mod gpu_apps;
 mod process_query;

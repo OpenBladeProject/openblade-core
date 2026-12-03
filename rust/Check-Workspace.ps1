@@ -281,6 +281,18 @@ try {
                 throw "Unreviewed openblade-domain features: $domainFeatures"
             }
         }
+        if ($isWindowsPlatform) {
+            $platformFeatures = @($package.features.PSObject.Properties | ForEach-Object {
+                $_.Name + '=' + (@($_.Value | Sort-Object) -join '+')
+            }) -join ','
+            # Off-by-default backends add only reviewed Windows SDK modules. fan-stop-admission
+            # is the one feature that enables an openblade-domain feature: the Fan Stop
+            # guardian's admission readers and driver pin need the fan-stop domain, whose
+            # serde, serde_json and sha2 roots stay the domain's own optional dependencies.
+            if ($platformFeatures -cne 'controller-process-compile-check=windows-sys/Win32_System_Services,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu') {
+                throw "Unreviewed openblade-platform-windows features: $platformFeatures"
+            }
+        }
         $expectedCli = if ($isCli) { @($expectedCliDependencies.Keys | Sort-Object) -join ',' } else { '' }
         if ((@($cli | Sort-Object) -join ',') -cne $expectedCli) {
             throw "CLI dependencies changed for $($package.name)"
