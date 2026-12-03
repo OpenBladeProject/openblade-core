@@ -107,7 +107,7 @@ from the normal selector range at `13E72..13E8C`, and tests F0.6 at
 `14318..14320`. FE stores `1435E/1438E` copy B8/B9 unchanged to actual
 PWM, including zero. Equality skips an already-equal store. Permission absent
 sets selector zero at `14328`, which is not exact restoration of an arbitrary
-captured normal profile. Normal feedback also writes zero at `13342`.
+recorded normal profile. Normal feedback also writes zero at `13342`.
 
 Cycle initialization `124DE..124E6` writes B7 (183); runtime must read the
 live cycle and bound requests against it. These bytes are raw counts, not
@@ -141,7 +141,7 @@ Stage B8/B9, set only permission bit 6, then publish FE last.
 
 Supervisor `13944` checks active state and excludes normal feedback `13292`
 only for FE at `13988..13990`. That normal-feedback dispatch does not require
-permission clear. Restore the captured normal selector first; independently
+permission clear. Restore the saved normal selector first; independently
 observe selector/manual zero/policy idle, then restore the owned override byte
 and inactive staging bytes. Reobserve every owned control.
 

@@ -1,7 +1,7 @@
 # SO6120 Stop/Auto guardian integration
 
 The service Stop/Auto request now delegates an activation to a separate native
-owner. It does not run Capture or change the installed driver. This is a
+owner. It does not run the developer validation tool or change the installed driver. This is a
 guarded implementation with exact model and firmware admission. The original
 Blade 16 RZ09-0581 / `1532:02E0` SO6120 EC 1.04 path has physical validation.
 Independent firmware reviews add RZ09-0528 EC 1.09, standard RZ09-0483 EC 2.01,
@@ -223,7 +223,7 @@ unfinished guardian records.
 ## Evidence and remaining validation
 
 The shared coordinator, journal, port and caller-isolation code are extracted
-into `OpenBlade.FanStop.Core`; Capture keeps its separate attended consent,
+into `OpenBlade.FanStop.Core`; the developer validation tool keeps its separate attended consent,
 stopped-OpenBlade admission and developer attempt marker. The product owner
 requires the already installed pinned InpOut driver. No driver or vendor DLL
 is provisioned for EC access. CPU sensing separately bundles the reviewed
@@ -235,7 +235,7 @@ contract was decoded from that exact image. Its source SHA-256 is
 not a claimed hash of running EC memory.
 
 The [attended caller-loss result](so6120-guardian-caller-loss-validation.md)
-establishes recovery by the surviving owner for its frozen Capture build.
+establishes recovery by the surviving owner for its frozen validation-tool build.
 It does not validate the new installed Session-0 delegation path, direct zero
 entry without the spinning test step, sustained Stop, or power transitions.
 These still need one appropriately scoped, attended installed-path test after

@@ -115,9 +115,9 @@ resulting sound.
 
 ## Saved audio and applications
 
-Open **Saved audio and applications** to capture both outputs and save their
+Open **Saved audio and applications** to read both outputs and save their
 settings to the current power profile. Select an EQ preset for each output
-before the first capture; an unknown application profile or native Default
+before the first save; an unknown application profile or native Default
 preset is not silently converted into another EQ choice.
 
 Add rules using executable names such as `game.exe`. Every application can use

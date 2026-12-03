@@ -468,7 +468,7 @@ copies existing source registry values and subkeys; `0x1405E3988` sets or delete
 caller-supplied typed values. The copy helper can carry CompositeFX properties
 13/14/19/20 when already supplied. Neither inspected helper derives THX CLSIDs
 from RTKAMPI tuning. The interface path uses `InterfaceSetting`, a conditional
-`SysRecFx` capture fallback, `%ws_ext` sections and separate `FriendlyName`
+`SysRecFx` recording fallback, `%ws_ext` sections and separate `FriendlyName`
 handling.
 
 The base adapter callbacks are now resolved. Constructor `0x140589504` installs
@@ -557,7 +557,7 @@ Signature and catalog-membership verification are deferred as
 `PendingOfflineReview` so collection stays offline. Missing endpoint association
 or installation provenance remains explicit. This collector has fixture coverage;
 a successful
-capture from a working legacy laptop and a clean installation with Synapse absent
+recording from a working legacy laptop and a clean installation with Synapse absent
 remain unvalidated. Collection alone cannot establish an installable recipe.
 
 ### Runtime prerequisites without Synapse

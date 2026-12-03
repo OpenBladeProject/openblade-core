@@ -99,7 +99,7 @@ The `FE` fallback at `0x162CA..0x162DC` is now resolved:
   or 6 otherwise. That branch cannot return Silent 5.
 
 The branch stores the chosen mode and clears stage bookkeeping. It does not
-immediately write PWM, restore captured duty, or clear ordinary manual flag
+immediately write PWM, restore recorded duty, or clear ordinary manual flag
 `0x8034D`. Returning to mode 5 therefore does not mean returning to Automatic.
 Saved normal modes, current manual state and subsequent scheduling matter.
 
@@ -175,7 +175,7 @@ Before a direct-duty write experiment, the remaining work is concrete:
    work, including bank ownership and pending-write reconciliation.
 2. Implement typed confirmation that checks both response statuses and obtains
    actual EC values, separately from cached intent, PWM and tachometer RPM.
-3. Establish a direct restore of captured mode, manual flags, requests and
+3. Establish a direct restore of recorded mode, manual flags, requests and
    override state, preserving other flag bits and installed intent. Permission
    clearing alone is insufficient; unmapped fallback inputs remain unknown.
 4. Define credible recovery if the test host or transfer fails. Existing

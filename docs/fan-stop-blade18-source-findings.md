@@ -42,10 +42,10 @@ exposes F01808.
 |0529|27048 /27078 /270A6|265F4 permits260A6 unlessFE|12BF0|
 
 FE requires active-state bit 0 and override F0 bit 6. It takes over all three
-channels and suppresses their ordinary feedback. Captured normal selectors 0..7
+channels and suppresses their ordinary feedback. Saved normal selectors 0..7
 resume feedback before clearing permission; factory fallback is not exact
 restoration. Normal table reload depends on last selector, refresh/manual state
-and 8044E. A three-channel coordinator must capture, stage, verify and restore
+and 8044E. A three-channel coordinator must record, stage, verify and restore
 all three duties, preserve unrelated override bits, and carry the third
 channel through tach coast, journal, guardian and recovery.
 

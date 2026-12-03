@@ -11,7 +11,7 @@ application proof.
 FirmwareSmoke's `cpu-voltage-optimizer` command requires
 `--confirm-target RZ09-0528-CPU-VOLTAGE-OPTIMIZER-SMOKE`, an exact installed
 `--expected-service-version` with source suffix, and a fresh private `--output`.
-It durably captures a uniform twelve-core −1 or zero baseline, observes it again,
+It durably saves a uniform twelve-core −1 or zero baseline, observes it again,
 applies the opposite On/Off state, independently checks all offsets, restores
 through Service ownership and verifies the exact original and resolved recovery.
 Uncertainty stops without retry or guessed restoration. Existing evidence is
@@ -31,7 +31,7 @@ identity, active-session, full-power, continuity, ownership and readback checks
 remain required. The profile uses the existing transaction and FirmwareSmoke
 command. It neither starts nor provisions the optional AMD driver.
 
-Normal builds admit the captured CO range and retain legacy saved-journal recovery;
+Normal builds admit the recorded CO range and retain legacy saved-journal recovery;
 live PPT remains `ObservedOnly`.
 The product rejects new saved-setting requests. The attended cycle uses
 `LiveNow` only and submits no saved or PPT command. Existing saved-journal
@@ -104,7 +104,7 @@ fit the existing 64-character IPC limit. Full 40-character SourceRevision is
 retained in Service metadata `OpenBladeValidationSourceRevision`, publication
 checks and manifest. The owner verifies prefix and complete file hashes.
 
-Historical captures and intermediate implementation evidence remain in Git
+Historical recordings and intermediate implementation evidence remain in Git
 history and private validation archives. Current work is tracked in
 [issue #622](https://github.com/OpenBladeProject/openblade-core/issues/622),
 [simplification #698](https://github.com/OpenBladeProject/openblade-core/issues/698)

@@ -5,7 +5,7 @@ The first [live calibration](../../docs/so6120-mailbox-calibration.md) stopped
 cleanly but exposed a failed transient-name control and insufficient budget.
 Recorder v2 prepares and closes the transient file before tracing, then reopens
 it read-only and verifies its path and byte on that same handle. Its larger,
-bounded capture/export budget covers the measured projection. A separately
+bounded recording/export budget covers the measured projection. A separately
 authorized v2 calibration verified that path/read and short lifetime, but its
 ETW close was still unnamed. That naming limit remains explicit; another file
 path variation is not a qualification strategy. See the calibration report for
@@ -118,7 +118,7 @@ was recorded. It does not prove port use or a collision. `no_target_observed`
 must be read with collection integrity and coverage limits. `controls_valid`
 means those mechanical checks passed; ACPI emitter coverage, independent action
 confirmation and acceptance of residual risk remain explicit review items.
-For older captures without the new manifest, `--export FILE.jsonl --output NEW.json`
+For older recordings without the new manifest, `--export FILE.jsonl --output NEW.json`
 provides counts only and leaves control coverage unestablished.
 
 EventLogReader omits the ETL-header pseudo-event, so its total is one lower

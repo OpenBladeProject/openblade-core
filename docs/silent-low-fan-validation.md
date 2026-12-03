@@ -124,7 +124,7 @@ field reflects the tolerance classification; it does not report a physical
 These observations support an approximately 2,000 RPM physical floor in
 full-power Silent/manual under the sampled cool conditions. They do not prove
 a universal firmware limit. Silent/Automatic had already reached 0/0 RPM at
-the first trial's captured baseline; it measured 1,300/0 RPM before the zero
+the first trial's recorded baseline; it measured 1,300/0 RPM before the zero
 trial. Firmware Automatic can therefore stop idle fans in the sampled conditions.
 The manual-target results do not establish an unconditional Silent minimum.
 The pinned sources contain no separately established

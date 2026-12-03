@@ -221,7 +221,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
 The output directory must be empty and outside the worktree. CPU and thermal
 validation profiles cannot be combined. `-StageOnly` prepares the signed inbox
 without contacting the broker. CPU publication uses the standard LocalDev
-publisher and matching Capture, FirmwareSmoke and installed Service files.
+publisher and matching `OpenBlade.Capture`, FirmwareSmoke and installed Service files.
 The closure retains the canonical installed runtime files and excludes only
 the product UI images and two XAML assets. Its bounds are 1,536 files, 128 MiB
 per file, 1 GiB total, and a 512 KiB manifest.
