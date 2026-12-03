@@ -3746,15 +3746,22 @@ Deviations from managed:
   Managed refuses it only at journal creation, after opening the port; the
   owner reports a pending one as recovery and a complete one as refused,
   with nothing opened.
-- Every verification read is admitted only while Auto stays journalable.
-  The journal is bounded (4096 records, 8 MiB) and each snapshot journals
-  about 53 records. The reserve counts Auto's records from the restore's
-  shape (`DutyOperation::restore_calls`) and prices its bytes from the
-  largest snapshot, write and record already appended, doubled because a
-  later transfer's result grows with the polls the EC needs. A declined
-  verification sends nothing: a read reports it unavailable, the coast and
-  a power transition end Stop through Auto. Managed verifies only a few
-  times per Stop and never reaches the bound.
+- A caller's verification read is admitted only while the held Stop's
+  remaining verifications and Auto stay journalable. The journal is
+  bounded (4096 records, 8 MiB) and each snapshot journals about 53
+  records. The reserve counts Auto's records from the restore's shape
+  (`DutyOperation::restore_calls`) plus two held verifications (only a
+  power downgrade verifies, and an upgrade ends Stop), and prices bytes
+  from the largest snapshot, write and record already appended, doubled.
+  The doubling rests on Auto's time budget: its transfers are declined
+  after 60 s and each further poll waits 16 ms, so the slowest Auto the
+  budget allows adds less than one more Auto at the fastest EC. A test
+  derives that Auto from the two constants. A declined read sends
+  nothing, reports that the reserve declined it, and leaves Stop held.
+- The owner's own verifications (at most four in the coast and one per
+  power downgrade) are not reserve-gated, as managed's are not. At the
+  slowest EC whose entry and Auto fit their budgets, Stop holds through
+  all of them and Auto completes.
 - The coast's one-second wait reads the caller's stop every 100 ms, where
   managed's wait returns as the stop is raised.
 
@@ -3765,9 +3772,11 @@ handles racing duplicates before journal creation; recording this owner's
 `Refused` for a complete journal collides with the earlier owner's
 `owner-result.json` (managed's `CreateNew` `RecordOwnerResult`); and the
 capture readers recheck the SYSTEM identity at every capture, as managed
-does. The USB-C entry gate and the Balanced baseline keep managed's
-evidence scope pending an owner decision, as does which process performs
-the 07/8C adapter-power query.
+does. The USB-C entry gate and the Balanced baseline are kept for parity
+with managed and document its evidence scope; they are to be revisited
+after attended RZ09-0581 validation. The guardian performs the reviewed
+07/8C adapter-power query itself, under the Service's delegated lease, as
+managed does (AGENTS.md rule 6).
 
 ## Submission, ambiguity and finite transport lifetime
 
