@@ -22,7 +22,7 @@ use std::{
     cell::UnsafeCell,
     ffi::c_void,
     io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     ptr::{NonNull, null, null_mut},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -50,7 +50,7 @@ use windows_sys::Win32::{
     },
     System::{
         IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
-        Threading::{CreateEventW, WaitForSingleObject},
+        Threading::{CreateEventW, INFINITE, WaitForSingleObject},
     },
 };
 
@@ -280,9 +280,13 @@ fn blocked(message: &'static str) -> io::Error {
 }
 
 /// One overlapped feature report of `N` bytes: a set of a
-/// [`FeatureReport`], or a get into a zeroed buffer.
+/// [`FeatureReport`], or a get into a zeroed buffer. It is issued once,
+/// and is bound from then on to the handle it was issued on: every later
+/// call names that handle, which proves it is still open.
 pub struct FeatureOperation<const N: usize> {
     storage: NonNull<Storage<N>>,
+    /// The handle the report was issued on.
+    issued_on: Option<RawHandle>,
     sending: bool,
     synchronous: bool,
     cancel_requested: bool,
@@ -325,6 +329,7 @@ impl<const N: usize> FeatureOperation<N> {
                 event,
             })))
             .expect("Box has a nonnull allocation"),
+            issued_on: None,
             sending,
             synchronous: false,
             cancel_requested: false,
@@ -332,9 +337,16 @@ impl<const N: usize> FeatureOperation<N> {
         })
     }
 
-    /// Issues the IOCTL on `handle`. An error is the driver's refusal of a
-    /// call that reached it.
+    /// Issues the IOCTL on `handle`, which the operation is bound to from
+    /// then on. An error is the driver's refusal of a call that reached it,
+    /// or a refusal to issue an operation again while it is outstanding:
+    /// Windows still owns its buffer and `OVERLAPPED`.
     pub fn issue(&mut self, handle: &HidHandle) -> io::Result<()> {
+        if self.outstanding {
+            return Err(io::Error::other(
+                "the feature report is already outstanding",
+            ));
+        }
         let raw = handle.file.as_raw_handle();
         let storage = self.storage();
         let length = N as u32;
@@ -374,7 +386,20 @@ impl<const N: usize> FeatureOperation<N> {
         }
         self.synchronous = result != 0;
         self.outstanding = true;
+        self.issued_on = Some(raw);
         Ok(())
+    }
+
+    /// Panics unless `handle` is the one this operation was issued on:
+    /// completion or cancellation on another handle would read another
+    /// operation's result or cancel nothing.
+    fn check_bound(&self, handle: &HidHandle) {
+        if let Some(issued_on) = self.issued_on {
+            assert!(
+                issued_on == handle.file.as_raw_handle(),
+                "a feature report is completed or cancelled only on the handle it was issued on"
+            );
+        }
     }
 
     /// The terminal result of `slot`'s operation on `handle`, taking it, or
@@ -384,6 +409,7 @@ impl<const N: usize> FeatureOperation<N> {
         slot: &mut Option<Self>,
     ) -> Option<io::Result<(usize, [u8; N])>> {
         let operation = slot.as_ref()?;
+        operation.check_bound(handle);
         // SAFETY: The operation owns this event throughout the nonblocking wait.
         if !operation.synchronous
             && unsafe { WaitForSingleObject(operation.storage().event.as_raw_handle(), 0) }
@@ -424,6 +450,7 @@ impl<const N: usize> FeatureOperation<N> {
         let Some(operation) = slot.as_mut() else {
             return;
         };
+        operation.check_bound(handle);
         if operation.cancel_requested {
             return;
         }
@@ -438,8 +465,8 @@ impl<const N: usize> FeatureOperation<N> {
         };
     }
 
-    /// Blocks until `slot`'s operation completes, polling every [`POLL`],
-    /// or until `deadline`, leaving it in `slot` (`None`).
+    /// Blocks on the operation's completion event until `slot`'s operation
+    /// completes or until `deadline`, leaving it in `slot` (`None`).
     pub fn wait(
         handle: &HidHandle,
         slot: &mut Option<Self>,
@@ -449,11 +476,18 @@ impl<const N: usize> FeatureOperation<N> {
             if let Some(completion) = Self::complete(handle, slot) {
                 return Some(completion);
             }
+            let operation = slot.as_ref()?;
             let now = Instant::now();
-            if slot.is_none() || now >= deadline {
+            if now >= deadline {
                 return None;
             }
-            std::thread::sleep(POLL.min(deadline - now));
+            // SAFETY: The operation owns this event throughout the wait.
+            unsafe {
+                WaitForSingleObject(
+                    operation.storage().event.as_raw_handle(),
+                    wait_milliseconds(deadline - now),
+                )
+            };
         }
     }
 
@@ -465,6 +499,14 @@ impl<const N: usize> FeatureOperation<N> {
         Self::wait(handle, slot, until);
         slot.is_none()
     }
+}
+
+/// `remaining`, rounded up to whole milliseconds so a wait never returns
+/// early and spins, and kept below `INFINITE`.
+fn wait_milliseconds(remaining: Duration) -> u32 {
+    u32::try_from(remaining.as_micros().div_ceil(1000))
+        .unwrap_or(u32::MAX)
+        .min(INFINITE - 1)
 }
 
 impl<const N: usize> Drop for FeatureOperation<N> {

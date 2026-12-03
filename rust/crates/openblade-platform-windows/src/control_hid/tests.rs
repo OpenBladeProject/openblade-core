@@ -129,3 +129,76 @@ fn a_failed_fallback_reports_both_errors() {
         "{message}"
     );
 }
+
+/// A handle over an unnamed event instead of a HID collection, with no
+/// removal registration: enough to bind operations, never to issue one.
+fn unopened_handle() -> HidHandle {
+    // SAFETY: An unnamed, private, manual-reset event.
+    let event = unsafe { CreateEventW(null(), 1, 0, null()) };
+    assert!(!event.is_null());
+    HidHandle {
+        removal: RemovalWatch {
+            registration: null_mut(),
+            revoked: null_mut(),
+        },
+        // SAFETY: Successful CreateEventW returned an owned handle.
+        file: unsafe { OwnedHandle::from_raw_handle(event) },
+        opened: HidOpened::Metadata,
+    }
+}
+
+/// An operation as `issue` leaves it on `handle`, with nothing issued.
+fn outstanding_on(handle: &HidHandle) -> FeatureOperation<4> {
+    let mut operation = FeatureOperation::get().unwrap();
+    operation.outstanding = true;
+    operation.issued_on = Some(handle.file.as_raw_handle());
+    operation
+}
+
+#[test]
+fn an_outstanding_operation_is_not_issued_again() {
+    let handle = unopened_handle();
+    let mut operation = outstanding_on(&handle);
+    // Refused before any IOCTL: the event handle would fail one.
+    let error = operation.issue(&handle).unwrap_err();
+    assert_eq!(error.raw_os_error(), None);
+    assert_eq!(operation.issued_on, Some(handle.file.as_raw_handle()));
+    // Its storage stays allocated for the Windows I/O it stands for.
+    std::mem::forget(operation);
+}
+
+#[test]
+fn a_pending_operation_completes_nothing_on_its_own_handle() {
+    let handle = unopened_handle();
+    let mut slot = Some(outstanding_on(&handle));
+    assert!(FeatureOperation::complete(&handle, &mut slot).is_none());
+    let deadline = Instant::now() + Duration::from_millis(20);
+    assert!(FeatureOperation::wait(&handle, &mut slot, deadline).is_none());
+    assert!(Instant::now() >= deadline);
+    std::mem::forget(slot);
+}
+
+#[test]
+#[should_panic(expected = "only on the handle it was issued on")]
+fn completing_on_another_handle_panics() {
+    let (issued, other) = (unopened_handle(), unopened_handle());
+    let mut slot = Some(outstanding_on(&issued));
+    FeatureOperation::complete(&other, &mut slot);
+}
+
+#[test]
+#[should_panic(expected = "only on the handle it was issued on")]
+fn cancelling_on_another_handle_panics() {
+    let (issued, other) = (unopened_handle(), unopened_handle());
+    let mut slot = Some(outstanding_on(&issued));
+    FeatureOperation::cancel(&other, &mut slot);
+}
+
+#[test]
+fn a_wait_rounds_up_to_whole_milliseconds_below_infinite() {
+    assert_eq!(wait_milliseconds(Duration::ZERO), 0);
+    assert_eq!(wait_milliseconds(Duration::from_micros(1)), 1);
+    assert_eq!(wait_milliseconds(Duration::from_millis(5)), 5);
+    assert_eq!(wait_milliseconds(Duration::from_micros(5_001)), 6);
+    assert_eq!(wait_milliseconds(Duration::MAX), INFINITE - 1);
+}
