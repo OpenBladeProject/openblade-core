@@ -402,14 +402,52 @@ fn a_leaf_symbolic_link_is_refused_where_links_can_be_made() {
 }
 
 #[test]
-fn a_directory_at_the_leaf_is_never_pinned() {
+fn a_directory_or_directory_junction_at_the_leaf_is_never_pinned() {
     let fixture = Fixture::new();
     let content = driver_bytes(64, 13);
+    let review = review_of(&content);
+    // A plain directory passes the component walk; opening it as a file is
+    // denied (ERROR_ACCESS_DENIED).
     let windows = fixture.windows("Windows", &content);
     let leaf = expected(&windows);
     fs::remove_file(&leaf).expect("replace leaf");
     fs::create_dir(&leaf).expect("leaf directory");
-    assert!(pinned(&windows, Some(&leaf), &review_of(&content)).is_err());
+    assert_eq!(
+        pinned(&windows, Some(&leaf), &review),
+        Err(PinFailure::Read(SourceError::win32(5)))
+    );
+    // A junction at the leaf is refused by the component walk, before the
+    // open would be denied.
+    let linked = fixture.windows("Linked", &content);
+    let leaf = expected(&linked);
+    fs::remove_file(&leaf).expect("replace leaf");
+    fixture.junction(Path::new(&leaf), Path::new(&windows));
+    assert_eq!(
+        pinned(&linked, Some(&leaf), &review),
+        refused(PinRefusal::PathUnavailable)
+    );
+}
+
+#[test]
+fn a_non_canonical_windows_directory_is_refused_by_its_final_path() {
+    let fixture = Fixture::new();
+    let content = driver_bytes(64, 15);
+    let review = review_of(&content);
+    let windows = fixture.windows("Windows", &content);
+    fs::create_dir(fixture.root.join("x")).expect("dot-dot base");
+    let root = fixture.root.to_str().expect("UTF-8");
+    // Each names the real file through plain directories only, but the held
+    // handle's final path is the canonical one.
+    for spelling in [format!(r"{root}\x\..\Windows"), format!(r"{root}\Windows.")] {
+        let path = expected(&spelling);
+        assert_eq!(fs::read(&path).expect("same file"), content);
+        assert_eq!(
+            pinned(&spelling, Some(&path), &review),
+            refused(PinRefusal::PathUnavailable),
+            "{spelling}"
+        );
+    }
+    assert_eq!(pinned(&windows, Some(&expected(&windows)), &review), Ok(()));
 }
 
 #[test]
