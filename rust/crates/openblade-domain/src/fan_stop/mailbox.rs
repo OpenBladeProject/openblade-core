@@ -193,6 +193,18 @@ impl Options {
             None => panic!("the managed default is valid"),
         };
 
+    /// One transaction's deadline.
+    pub const fn transaction_timeout(&self) -> Duration {
+        self.bounds.timeout()
+    }
+
+    /// The wait between two polls of a pending command: the transaction
+    /// timeout spread over its polls, rounded up to a millisecond (managed
+    /// `So6120HostMailboxTransaction.pollIntervalMilliseconds`).
+    pub const fn poll_interval(&self) -> Duration {
+        self.bounds.poll_interval()
+    }
+
     /// Managed `CreateInjected`'s bounds: a transaction timeout in (0, 5 s],
     /// a snapshot timeout from it to one minute, and 1..=1000 polls.
     pub fn new(

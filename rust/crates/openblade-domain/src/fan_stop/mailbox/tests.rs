@@ -1249,3 +1249,14 @@ fn the_port_receives_the_remaining_deadline() {
             .all(|budget| *budget == Duration::from_millis(1500))
     );
 }
+
+#[test]
+fn polls_are_paced_across_the_transaction_deadline() {
+    let default = Options::DEFAULT;
+    assert_eq!(default.transaction_timeout(), Duration::from_secs(2));
+    // 2,000 ms over 128 polls, rounded up.
+    assert_eq!(default.poll_interval(), Duration::from_millis(16));
+    let options = Options::new(Duration::from_secs(5), Duration::from_secs(30), 1000).unwrap();
+    assert_eq!(options.transaction_timeout(), Duration::from_secs(5));
+    assert_eq!(options.poll_interval(), Duration::from_millis(5));
+}
