@@ -8,8 +8,15 @@
 //! [`Terminal::Refused`]; any other failure is [`Terminal::RecoveryRequired`],
 //! which retains the port, the pin and the journal and never attempts a
 //! replay, an alternate writer or a speculative Auto.
+//!
+//! The power monitor's continuation hook is the platform's
+//! `ContinueStopAdmission`, as managed passes
+//! `acquisition.ContinueStopAdmission` (`Program.cs` 238-239). Two
+//! deliberate differences: every verification read is admitted only while
+//! Auto stays journalable ([`super::capacity`]), and the coast wait reads
+//! the caller's stop in [`COAST_STOP_STEP`]s.
 
-use super::platform::{Delegation, Failure, Platform};
+use super::platform::{Delegation, Failure, OwnedMailbox, Platform, truncated};
 use super::seams::{Clock, Host};
 use super::session::{Session, SessionBoundary};
 use core::time::Duration;
@@ -22,7 +29,7 @@ use openblade_domain::fan_stop::journal::{
     self, DutyFailure, Entry, Files, Identity, Journal, Recovery as JournalRecovery, Snapshot,
     profile,
 };
-use openblade_domain::fan_stop::mailbox::{Mailbox, Options, Release};
+use openblade_domain::fan_stop::mailbox::Release;
 use openblade_domain::fan_stop::reservation::OperationId;
 use openblade_domain::fan_stop::sampler::{self, OwnedPowerMonitor, PowerHooks};
 use openblade_domain::fan_stop::{EndReason, FanStopSettings};
@@ -32,8 +39,14 @@ use std::io;
 const ENTRY_PWM_OBSERVATIONS: i32 = 8;
 /// Managed `ObserveStoppedCoast`'s wait between observations.
 const COAST_INTERVAL: Duration = Duration::from_secs(1);
-/// Managed's bound on a terminal failure text.
+/// The step at which a coast wait reads the caller's stop. Managed's wait
+/// (`WaitHandle.WaitOne(delay)`) returns as the stop is raised; here a lost
+/// caller is honoured within this step.
+const COAST_STOP_STEP: Duration = Duration::from_millis(100);
+/// Managed's bound on a terminal failure text, in UTF-16 code units.
 const FAILURE_LIMIT: usize = 1024;
+/// Managed `RecordEntryFailure`'s bound, in UTF-16 code units.
+const ENTRY_FAILURE_LIMIT: usize = 900;
 
 /// The run the Service reserved for this owner (managed
 /// `FanStopGuardianReservation`).
@@ -46,6 +59,7 @@ pub struct StopRequest {
 }
 
 /// Where the owner stands after [`stop`] or [`StopOwner::hold`].
+#[must_use = "a held owner must be held, handed back to Auto or recorded"]
 pub enum Started<H: Host, C: Clock> {
     /// Stop is held: stopped fans were observed and continuation admitted.
     /// `power` is the latest typed power source (`eligibility::power`).
@@ -57,11 +71,13 @@ pub enum Started<H: Host, C: Clock> {
     Ended(Terminal<H, C>),
 }
 
-/// [`StopOwner::hold`]'s result: the same two outcomes.
+/// [`StopOwner::hold`]'s result: the same two outcomes (and so the same
+/// `#[must_use]`).
 pub type Held<H, C> = Started<H, C>;
 
 /// The owner's terminal result, which the process shell records and
 /// publishes (managed `FanStopGuardianSnapshot`).
+#[must_use = "a terminal result must be recorded and published"]
 pub enum Terminal<H: Host, C: Clock> {
     /// Auto was confirmed, the native port and the pin were released and
     /// the journal is complete (managed phase `Completed`).
@@ -71,8 +87,12 @@ pub enum Terminal<H: Host, C: Clock> {
         reason: Option<String>,
     },
     /// Nothing was mutated and nothing is pending; native resources are
-    /// released (managed phase `Refused`, `KnownNotSubmitted`).
-    Refused { detail: String },
+    /// released (managed phase `Refused`, `KnownNotSubmitted`, with the
+    /// status's end reason).
+    Refused {
+        detail: String,
+        end_reason: EndReason,
+    },
     /// Read-only reconciliation is required (managed `RecoveryRequired`).
     RecoveryRequired(Box<Recovery<H, C>>),
 }
@@ -98,12 +118,17 @@ impl<H: Host, C: Clock> Recovery<H, C> {
     }
 }
 
-/// Resources an unresolved owner keeps for the life of its process: no
-/// release, cleanup or invented completion (managed `Thread.Sleep(Infinite)`
-/// with `GC.KeepAlive`). Dropping it leaks them on purpose.
+/// Resources an unresolved owner keeps: no release, cleanup or invented
+/// completion (managed `Thread.Sleep(Infinite)` with `GC.KeepAlive`). The
+/// mailbox and the platform's pin are [`Kept`](super::kept::Kept), so dropping a recovery
+/// leaks them rather than releasing them in process.
 struct Retained<H: Host, C: Clock> {
     platform: Option<Platform<H, C>>,
-    mailbox: Option<Mailbox<H::Port>>,
+    mailbox: Option<OwnedMailbox<H>>,
+    #[expect(
+        dead_code,
+        reason = "held, never read: managed keeps the session alive"
+    )]
     journal: Option<Journal<H::Files>>,
 }
 
@@ -117,25 +142,21 @@ impl<H: Host, C: Clock> Retained<H, C> {
     }
 }
 
-impl<H: Host, C: Clock> Drop for Retained<H, C> {
-    fn drop(&mut self) {
-        // Never release an unresolved owner's port or pin in process.
-        std::mem::forget(self.mailbox.take());
-        std::mem::forget(self.platform.take());
-        std::mem::forget(self.journal.take());
-    }
-}
-
 /// [`StopOwner::read_duty`]'s result.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "slice 5c adds the managed-equivalent caller")
+)]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum DutyRead {
+pub(crate) enum DutyRead {
     /// A full snapshot confirmed zero duty with direct duty still active.
     Confirmed(Snapshot),
     /// The read or its state was unresolved: the session is fenced and Auto
     /// will report recovery without any further command.
     Unresolved,
     /// No owned Stop is available to verify (managed's
-    /// `InvalidOperationException`); nothing was sent.
+    /// `InvalidOperationException`), or the read would leave the journal
+    /// too little room for Auto; nothing was sent.
     Unavailable,
 }
 
@@ -172,10 +193,10 @@ impl Progress {
             .map(|detail| format!(" {detail}"))
             .unwrap_or_default();
         self.incomplete.get_or_insert_with(|| {
-            format!("Stop entry did not complete ({failure:?}).{detail}")
-                .chars()
-                .take(900)
-                .collect()
+            truncated(
+                &format!("Stop entry did not complete ({failure:?}).{detail}"),
+                ENTRY_FAILURE_LIMIT,
+            )
         });
     }
 
@@ -201,7 +222,7 @@ impl Progress {
 // Transient: built once on a failure path and consumed at once.
 #[allow(clippy::large_enum_variant)]
 enum Resources<H: Host, C: Clock> {
-    Acquired(Platform<H, C>, Mailbox<H::Port>),
+    Acquired(Platform<H, C>, OwnedMailbox<H>),
     Session(DutyOperation<SessionBoundary<H, C>>),
     /// The port and pin are already released (after Auto).
     Released(CommandEvidence),
@@ -210,8 +231,21 @@ enum Resources<H: Host, C: Clock> {
 /// Runs one owned Stop for `request`: firmware selection, command-free
 /// acquisition, the USB-C entry read, the journaled direct-zero entry, the
 /// bounded coast observation and, when Stop is not held, Auto.
+///
+/// The process shell calls this only while it holds the cross-process
+/// owner exclusion (managed's `Global\OpenBlade.SO6120.SupervisedDirectDuty`
+/// semaphore), together with the session-zero and SYSTEM checks, for the
+/// owner's whole life. A duplicate launch is refused there, as managed's
+/// "An SO6120 owner is already active."; `stop` itself cannot tell a live
+/// owner's journal from an earlier one's without new I/O, so a second call
+/// for a run whose journal exists ends in read-only recovery. Within the
+/// process, the mailbox open refuses a second owner as well.
 pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> Started<H, C> {
     let progress = Progress::default();
+    // Managed checks the caller's stop before any other work.
+    if host.stop_requested() {
+        return Started::Ended(refused(&Failure::canceled(), 0, EndReason::None));
+    }
     if !request.settings.is_well_formed() {
         return Started::Ended(refused(
             &Failure::new(
@@ -219,6 +253,7 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
                 "Guardian reservation has an invalid Stop policy.",
             ),
             0,
+            EndReason::None,
         ));
     }
     // A journal already in this run's root is an earlier owner's evidence.
@@ -236,6 +271,7 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
                 return Started::Ended(refused(
                     &Failure::new("InvalidDataException", refusal.message()),
                     0,
+                    EndReason::None,
                 ));
             }
         };
@@ -252,17 +288,15 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
         service_start_utc_ticks: request.service_start_utc_ticks,
         settings: request.settings,
     };
-    let (mut platform, port) =
+    let (mut platform, mailbox) =
         match Platform::acquire(host, clock, contract, identity.clone(), delegation) {
             Ok(acquired) => acquired,
-            Err(failure) => return Started::Ended(refused(&failure, 0)),
+            Err(failure) => return Started::Ended(refused(&failure, 0, EndReason::None)),
         };
-    let mailbox = Mailbox::new(contract, port, Options::DEFAULT);
     if platform.host.stop_requested() {
-        let failure = Failure::new("OperationCanceledException", "The operation was canceled.");
         return Started::Ended(fail(
             Resources::Acquired(platform, mailbox),
-            failure,
+            Failure::canceled(),
             &progress,
             EndReason::None,
         ));
@@ -348,6 +382,7 @@ fn earlier_journal<H: Host, C: Clock>(files: &impl Files) -> Option<Terminal<H, 
                 "This run's journal is already complete; a completed journal is never a capability to resume.",
             ),
             0,
+            EndReason::None,
         ),
         JournalRecovery::ReadOnlyReconciliation => recovery_without_resources(format!(
             "An earlier owner's journal for this run is unresolved (records={}; fenced={}; corrupt={}); it needs read-only reconciliation.",
@@ -358,7 +393,7 @@ fn earlier_journal<H: Host, C: Clock>(files: &impl Files) -> Option<Terminal<H, 
 
 fn recovery_without_resources<H: Host, C: Clock>(failure: String) -> Terminal<H, C> {
     Terminal::RecoveryRequired(Box::new(Recovery {
-        failure: truncate(failure),
+        failure: truncated(&failure, FAILURE_LIMIT),
         reason: None,
         stop_confirmed: false,
         end_reason: EndReason::None,
@@ -366,21 +401,21 @@ fn recovery_without_resources<H: Host, C: Clock>(failure: String) -> Terminal<H,
     }))
 }
 
-fn truncate(text: String) -> String {
-    if text.chars().count() <= FAILURE_LIMIT {
-        text
-    } else {
-        text.chars().take(FAILURE_LIMIT).collect()
-    }
-}
-
 /// Managed's `Refused` publication for a clean failure.
-fn refused<H: Host, C: Clock>(failure: &Failure, resolved_commands: i32) -> Terminal<H, C> {
+fn refused<H: Host, C: Clock>(
+    failure: &Failure,
+    resolved_commands: i32,
+    end_reason: EndReason,
+) -> Terminal<H, C> {
     Terminal::Refused {
-        detail: truncate(format!(
-            "Stop admission refused; no EC mutation and no pending native command. Resolved EC commands: {resolved_commands}. ({}): {}",
-            failure.kind, failure.message
-        )),
+        detail: truncated(
+            &format!(
+                "Stop admission refused; no EC mutation and no pending native command. Resolved EC commands: {resolved_commands}. ({}): {}",
+                failure.kind, failure.message
+            ),
+            FAILURE_LIMIT,
+        ),
+        end_reason,
     }
 }
 
@@ -415,17 +450,18 @@ fn fail<H: Host, C: Clock>(
     }
     let native_unresolved = platform.as_ref().is_some_and(Platform::power_unresolved);
     let mut mailbox = mailbox;
-    if failure.kind != "So6120ServiceNativeReleaseException"
-        && !native_unresolved
-        && evidence.clean_no_mutation()
-    {
-        let release = mailbox.take().map_or(Release::Closed, Mailbox::close);
+    // Managed also excludes its native-release exception here; every
+    // release failure is classified where it happens, before this point.
+    if !native_unresolved && evidence.clean_no_mutation() {
+        let release = mailbox
+            .take()
+            .map_or(Release::Closed, |mailbox| mailbox.into_inner().close());
         drop(journal);
         if release == Release::Closed {
             if let Some(platform) = &mut platform {
                 platform.release_pin();
             }
-            return refused(&failure, evidence.commands_completed);
+            return refused(&failure, evidence.commands_completed, end_reason);
         }
         // An unconfirmed native release retains the pin and exclusion.
         return recovery(
@@ -461,10 +497,13 @@ fn recovery<H: Host, C: Clock>(
     end_reason: EndReason,
 ) -> Terminal<H, C> {
     Terminal::RecoveryRequired(Box::new(Recovery {
-        failure: truncate(format!(
-            "Owned fan session needs read-only reconciliation ({}): {}",
-            failure.kind, failure.message
-        )),
+        failure: truncated(
+            &format!(
+                "Owned fan session needs read-only reconciliation ({}): {}",
+                failure.kind, failure.message
+            ),
+            FAILURE_LIMIT,
+        ),
         reason: progress.completion_reason(),
         stop_confirmed: progress.stop_confirmed,
         end_reason,
@@ -483,7 +522,12 @@ struct Run<H: Host, C: Clock> {
     caller_request: bool,
 }
 
-/// A held owned Stop: the only handle that can verify, hold or end it.
+/// A held owned Stop: the only handle that can hold or end it.
+///
+/// Dropping it, or unwinding through it, never releases its port or pin:
+/// both are [`Kept`](super::kept::Kept), and FE stays owned until [`StopOwner::auto`] or
+/// [`StopOwner::caller_lost`] hands back Auto.
+#[must_use = "a held Stop must be held or handed back to Auto"]
 pub struct StopOwner<H: Host, C: Clock> {
     run: Run<H, C>,
 }
@@ -491,14 +535,24 @@ pub struct StopOwner<H: Host, C: Clock> {
 impl<H: Host, C: Clock> StopOwner<H, C> {
     /// The typed duty read of a held Stop (managed `VerifyOwnedStop`): one
     /// journaled snapshot that must show zero duty with direct duty active.
-    pub fn read_duty(&mut self) -> DutyRead {
+    ///
+    /// Managed runs this verification only occasionally, on a power
+    /// transition; sustained monitoring is [`StopOwner::hold`], which
+    /// consumes no journal or mailbox capacity. Each read journals a full
+    /// snapshot, so a read that would leave too little room for Auto is
+    /// refused unsent as [`DutyRead::Unavailable`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "slice 5c adds the managed-equivalent caller")
+    )]
+    pub(crate) fn read_duty(&mut self) -> DutyRead {
         match self.run.verify_owned_stop() {
-            Ok(ReadResult {
+            Ok(Some(ReadResult {
                 disposition: Disposition::Confirmed,
                 observation: Some(observation),
-            }) => DutyRead::Confirmed(observation.snapshot),
-            Ok(_) => DutyRead::Unresolved,
-            Err(_) => DutyRead::Unavailable,
+            })) => DutyRead::Confirmed(observation.snapshot),
+            Ok(Some(_)) => DutyRead::Unresolved,
+            Ok(None) | Err(_) => DutyRead::Unavailable,
         }
     }
 
@@ -549,8 +603,10 @@ struct Hooks<'a, H: Host, C: Clock> {
 impl<H: Host, C: Clock> PowerHooks for Hooks<'_, H, C> {
     type Error = Failure;
 
+    /// Managed passes `acquisition.ContinueStopAdmission` (`Program.cs`
+    /// 238-239); the session checks are the caller's own.
     fn continuation(&mut self) -> bool {
-        self.run.session().continue_stop_admitted()
+        self.run.session().platform.continue_stop_admission()
     }
 
     fn read_power(&mut self) -> Result<i32, Failure> {
@@ -561,9 +617,12 @@ impl<H: Host, C: Clock> PowerHooks for Hooks<'_, H, C> {
             .map_err(|query| Failure::new("So6120ServicePowerReadException", query.error))
     }
 
-    /// Managed `ExecuteOwner`'s verification callback.
+    /// Managed `ExecuteOwner`'s verification callback. A verification the
+    /// Auto reserve declines leaves Stop unverified, so Stop ends.
     fn verify_owned_stopped(&mut self) -> Result<bool, Failure> {
-        let verification = self.run.verify_owned_stop()?;
+        let Some(verification) = self.run.verify_owned_stop()? else {
+            return Ok(false);
+        };
         let Some(observation) = verification
             .observation
             .filter(|_| verification.disposition == Disposition::Confirmed)
@@ -603,10 +662,7 @@ impl<H: Host, C: Clock> Run<H, C> {
     /// Managed `EnterStopped`, then `ExecuteOwner`'s branch on its result.
     fn enter(mut self) -> Started<H, C> {
         if self.stop_requested() {
-            return Started::Ended(self.fail(Failure::new(
-                "OperationCanceledException",
-                "The operation was canceled.",
-            )));
+            return Started::Ended(self.fail(Failure::canceled()));
         }
         self.session().begin_entry();
         let entry = if self.session().entry_allowed(true, true) {
@@ -703,31 +759,53 @@ impl<H: Host, C: Clock> Run<H, C> {
             if self.stop_requested() || !self.session().continue_stop_admitted() {
                 return Ok(CoastResult::AutomaticRequired);
             }
-            self.session().platform.clock.wait(COAST_INTERVAL);
-            if self.stop_requested() {
+            if self.wait_unless_stopped(COAST_INTERVAL) {
                 return Ok(CoastResult::AutomaticRequired);
             }
             // A lower source is verified by the observation below.
             if !self.before_coast_observation()? || !self.session().continue_stop_admitted() {
                 return Ok(CoastResult::AutomaticRequired);
             }
-            if let Some(coast) = coast_step(&self.verify_owned_stop()?, false) {
+            let Some(verified) = self.verify_owned_stop()? else {
+                return Ok(CoastResult::AutomaticRequired);
+            };
+            if let Some(coast) = coast_step(&verified, false) {
                 return Ok(coast);
             }
         }
         Ok(CoastResult::AutomaticRequired)
     }
 
+    /// Managed's stop-aware coast wait: `duration` in [`COAST_STOP_STEP`]s,
+    /// reading the caller's stop before each. Whether the stop was raised.
+    fn wait_unless_stopped(&mut self, duration: Duration) -> bool {
+        let mut waited = Duration::ZERO;
+        while waited < duration {
+            if self.stop_requested() {
+                return true;
+            }
+            let step = COAST_STOP_STEP.min(duration - waited);
+            self.session().platform.clock.wait(step);
+            waited += step;
+        }
+        self.stop_requested()
+    }
+
     /// Managed `VerifyOwnedStop`: refused unsent while the session is
-    /// blocked or no confirmed Stop exists.
-    fn verify_owned_stop(&mut self) -> Result<ReadResult, Failure> {
+    /// blocked or no confirmed Stop exists. `None`, also unsent, when the
+    /// snapshot would leave the journal too little room for Auto.
+    fn verify_owned_stop(&mut self) -> Result<Option<ReadResult>, Failure> {
         if self.session().blocked() || self.operation.latest().is_none() {
             return Err(Failure::new(
                 "InvalidOperationException",
                 "No confirmed owned Stop is available to verify.",
             ));
         }
-        Ok(self.operation.verify_owned_stop())
+        let calls = self.operation.restore_calls();
+        if !self.operation.boundary().admits_verification(calls) {
+            return Ok(None);
+        }
+        Ok(Some(self.operation.verify_owned_stop()))
     }
 
     /// `ExecuteOwner` after Stop: the end reason, then managed
@@ -824,7 +902,7 @@ impl<H: Host, C: Clock> Run<H, C> {
         let mut platform = boundary.session.platform;
         let journal = boundary.session.journal;
         platform.stop_monitoring();
-        if boundary.mailbox.close() != Release::Closed {
+        if boundary.mailbox.into_inner().close() != Release::Closed {
             return recovery(
                 Retained {
                     platform: Some(platform),

@@ -10,17 +10,21 @@
 //!   (210-212), the USB-C read (216), `EnterStopped` (225),
 //!   `BeginOwnedStop` and the coast (236-253), the held loop (259-292),
 //!   `ReturningToAutomatic` before `ReturnToAutomatic` (299-301), the port
-//!   before the pin (304-306), and the catch's Refused/RecoveryRequired
-//!   split with retention (324-359);
+//!   before the pin (306-307), and the catch's Refused/RecoveryRequired
+//!   split with retention (324-359), after the caller's stop first (202);
 //! - `OpenBlade.FanStop.Core/So6120DirectDutySession.cs`: `FreshAdmission`
 //!   and `Reassess` (181-214), `Fence` with `deferredFence` (225-233), the
 //!   transfer record before I/O (244), the operation fence (293),
 //!   `ClaimEntry`/`ClaimExit` (387-395), `RecordIntent` before
 //!   `WriteAndConfirm` (400-412), `Prepare` and `AdmitPublication`
 //!   (465-480);
-//! - `OpenBlade.FanStop.Core/So6120OwnedStopSession.cs`: `VerifyOwnedStop`
-//!   (104-115).
+//! - `OpenBlade.FanStop.Core/So6120OwnedStopSession.cs`: the stop-aware
+//!   coast wait (92, 97) and `VerifyOwnedStop` (115-150);
+//! - `OpenBlade.FanStop.Guardian/So6120ServiceDutyPlatform.cs`: `Acquire`'s
+//!   stop check (76) and its admission between the pin and the port (154).
 
+use super::platform::truncated;
+use super::stop::DutyRead;
 use super::*;
 use openblade_domain::fan_stop::admission::SourceError;
 use openblade_domain::fan_stop::admission::capture::{
@@ -34,11 +38,14 @@ use openblade_domain::fan_stop::admission::hid::{self, HidProbe, HidSource};
 use openblade_domain::fan_stop::admission::host::{
     Architecture, HostKey, HostSource, PlatformEvidence,
 };
+use openblade_domain::fan_stop::admission::service::ADMISSION_REFUSED;
 use openblade_domain::fan_stop::contract::Contract;
 use openblade_domain::fan_stop::journal::{
     self, Entry, Files, PortResult, Recovery as JournalRecovery, port_effect,
 };
-use openblade_domain::fan_stop::mailbox::{BytePort, MailboxField, PortRaised, Release};
+use openblade_domain::fan_stop::mailbox::{
+    BytePort, Mailbox, MailboxField, Options, PortRaised, Release,
+};
 use openblade_domain::fan_stop::reservation::OperationId;
 use openblade_domain::fan_stop::sampler::{Reading, SafetySnapshot, SessionMetadata};
 use openblade_domain::fan_stop::{EndReason, FanStopSettings};
@@ -56,8 +63,11 @@ const DRIVER_PATH: &str = r"C:\Windows\System32\Drivers\inpoutx64.sys";
 const ADAPTER_USB_C: i32 = 1;
 const ADAPTER_PLUGGED_IN: i32 = 2;
 const ADAPTER_BATTERY: i32 = 9;
-/// Managed `Kind.Intent` (`Entry::Intent`'s wire kind).
+/// Managed record kinds (`Entry::kind`).
 const INTENT_KIND: i32 = 4;
+const TRANSFER_BEGIN_KIND: i32 = 5;
+const REQUEST_PREPARED_KIND: i32 = 6;
+const PUBLICATION_KIND: i32 = 7;
 /// The managed owned-Stop entry writes, in order: zero staging, the bit 6
 /// override, then FE last (`So6120DirectDutyCoordinator.EnterCore`).
 const STOP_WRITES: [&str; 4] = [
@@ -143,9 +153,36 @@ impl Controller {
     }
 }
 
+/// A scripted change the world applies once.
+#[derive(Clone, Debug)]
+enum Effect {
+    /// The caller is lost.
+    Stop,
+    /// The clock jumps ahead by these ticks.
+    Advance(i64),
+    /// A competing controller is reported from now on.
+    Competing,
+    /// The adapter query answers this and the AC line reads this.
+    Power {
+        adapter: Result<i32, ()>,
+        ac_line: u8,
+    },
+    /// The next append of this record kind fails.
+    FailAppend(i32),
+}
+
+/// An [`Effect`] applied once its events have been logged, in this order.
+struct Trigger {
+    events: Vec<&'static str>,
+    seen: usize,
+    effect: Effect,
+}
+
 /// Every effect the fakes perform or refuse, in one ordered log.
 struct World {
     log: Vec<String>,
+    now: Rc<Cell<i64>>,
+    triggers: Vec<Trigger>,
     controller: Controller,
     /// Captures started (managed `ReadMetadata`), counted at the Host stage.
     captures: usize,
@@ -153,6 +190,7 @@ struct World {
     fail_stage: Option<(Stage, usize)>,
     /// A competing controller is reported from this capture on.
     competing_from: Option<usize>,
+    competing: bool,
     delegated: bool,
     service_running: bool,
     developer_marker: Option<String>,
@@ -161,6 +199,9 @@ struct World {
     safety_owned: bool,
     safety_end: Option<EndReason>,
     adapter: Result<i32, ()>,
+    ac_line: u8,
+    /// The mailbox open refuses: another owner is active in the process.
+    owner_active: bool,
     pin_held: bool,
     pin_alive: bool,
     port_calls: usize,
@@ -181,10 +222,13 @@ impl World {
     fn admitted() -> Self {
         Self {
             log: Vec::new(),
+            now: Rc::new(Cell::new(1_000 * SECOND)),
+            triggers: Vec::new(),
             controller: Controller::baseline(),
             captures: 0,
             fail_stage: None,
             competing_from: None,
+            competing: false,
             delegated: true,
             service_running: true,
             developer_marker: None,
@@ -193,6 +237,8 @@ impl World {
             safety_owned: false,
             safety_end: None,
             adapter: Ok(ADAPTER_USB_C),
+            ac_line: 1,
+            owner_active: false,
             pin_held: true,
             pin_alive: false,
             port_calls: 0,
@@ -204,6 +250,46 @@ impl World {
             journal: None,
             journal_unreadable: false,
             fail_append: None,
+        }
+    }
+
+    /// Scripts `effect` for once `events` have been logged in order.
+    fn after(mut self, events: &[&'static str], effect: Effect) -> Self {
+        self.triggers.push(Trigger {
+            events: events.to_vec(),
+            seen: 0,
+            effect,
+        });
+        self
+    }
+
+    /// Logs `event`, then applies every trigger it completes.
+    fn push(&mut self, event: impl Into<String>) {
+        let event = event.into();
+        let mut fired = Vec::new();
+        for trigger in &mut self.triggers {
+            if trigger.events.get(trigger.seen) == Some(&event.as_str()) {
+                trigger.seen += 1;
+                if trigger.seen == trigger.events.len() {
+                    fired.push(trigger.effect.clone());
+                }
+            }
+        }
+        self.log.push(event);
+        for effect in fired {
+            match effect {
+                Effect::Stop => {
+                    self.stop = true;
+                    self.log.push("caller:lost".into());
+                }
+                Effect::Advance(ticks) => self.now.set(self.now.get() + ticks),
+                Effect::Competing => self.competing = true,
+                Effect::Power { adapter, ac_line } => {
+                    self.adapter = adapter;
+                    self.ac_line = ac_line;
+                }
+                Effect::FailAppend(kind) => self.fail_append = Some(kind),
+            }
         }
     }
 
@@ -304,7 +390,7 @@ impl BytePort for TestPort {
         let ambiguous =
             value == 0xA1 && controller.ambiguous_write == Some(controller.mailbox[0x91]);
         let event = controller.publish(value);
-        world.log.push(event);
+        world.push(event);
         if ambiguous {
             return Ok(PortResult {
                 succeeded: false,
@@ -319,7 +405,7 @@ impl BytePort for TestPort {
 
     fn release(self) -> Release {
         let mut world = self.world.borrow_mut();
-        world.log.push("port:release".into());
+        world.push("port:release");
         world.release
     }
 }
@@ -345,7 +431,7 @@ impl Drop for TestPin {
     fn drop(&mut self) {
         let mut world = self.world.borrow_mut();
         world.pin_alive = false;
-        world.log.push("pin:release".into());
+        world.push("pin:release");
     }
 }
 
@@ -379,7 +465,7 @@ impl Files for TestFiles {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         world.journal = Some(header.to_vec());
-        world.log.push("journal:create".into());
+        world.push("journal:create");
         Ok(())
     }
 
@@ -394,7 +480,7 @@ impl Files for TestFiles {
                 .push(format!("journal:failed kind{}", entry.kind()));
             return Err(io::Error::other("scripted append failure"));
         }
-        world.log.push(record_event(&entry));
+        world.push(record_event(&entry));
         world.journal.as_mut().unwrap().extend_from_slice(bytes);
         Ok(())
     }
@@ -460,7 +546,7 @@ impl Safety for TestSafety {
         self.world.borrow_mut().safety_end.get_or_insert(reason);
     }
     fn stop(&mut self) {
-        self.world.borrow_mut().log.push("safety:stop".into());
+        self.world.borrow_mut().push("safety:stop");
     }
 }
 
@@ -498,7 +584,7 @@ impl HostSource for TestHost {
         {
             let mut world = self.world.borrow_mut();
             world.captures += 1;
-            world.log.push("capture".into());
+            world.push("capture");
         }
         self.step(Stage::Host)?;
         Ok(PlatformEvidence {
@@ -556,7 +642,7 @@ impl SessionSource for TestHost {
             interactive: false,
             process_session: 0,
             console_session: 1,
-            ac_line_status: 1,
+            ac_line_status: self.world.borrow().ac_line,
         })
     }
 }
@@ -593,9 +679,10 @@ impl ControllerSource for TestHost {
     fn controllers(&self) -> Result<Controllers, SourceError> {
         self.step(Stage::Controllers)?;
         let world = self.world.borrow();
-        let competing = world
-            .competing_from
-            .is_some_and(|from| world.captures >= from);
+        let competing = world.competing
+            || world
+                .competing_from
+                .is_some_and(|from| world.captures >= from);
         Ok(Controllers {
             detected: if competing {
                 vec!["RazerAppEngine".into()]
@@ -663,21 +750,33 @@ impl Host for TestHost {
         assert_eq!(metadata_file_path, Some(DRIVER_PATH));
         let mut world = self.world.borrow_mut();
         world.pin_alive = true;
-        world.log.push("pin:acquire".into());
+        world.push("pin:acquire");
         Ok(TestPin {
             world: self.world.clone(),
         })
     }
-    fn open_port(&mut self, pin: &TestPin) -> Result<TestPort, String> {
+    fn open_mailbox(
+        &mut self,
+        pin: &TestPin,
+        contract: &'static Contract,
+        options: Options,
+    ) -> Result<Mailbox<TestPort>, OpenRefused> {
         assert!(pin.is_held(), "the port opens only from a held pin");
-        self.world.borrow_mut().log.push("port:open".into());
-        Ok(TestPort {
+        if self.world.borrow().owner_active {
+            return Err(OpenRefused {
+                kind: "InvalidOperationException",
+                message: "An SO6120 owner is already active.".into(),
+            });
+        }
+        self.world.borrow_mut().push("port:open");
+        let port = TestPort {
             world: self.world.clone(),
-        })
+        };
+        Ok(Mailbox::new(contract, port, options))
     }
     fn query_adapter_power(&mut self) -> Result<i32, PowerQueryFailed> {
         let mut world = self.world.borrow_mut();
-        world.log.push("power:query".into());
+        world.push("power:query");
         world.adapter.map_err(|()| PowerQueryFailed {
             error: "TimeoutException".into(),
         })
@@ -689,14 +788,14 @@ impl Host for TestHost {
     }
     fn start_safety(&mut self, _: FanStopSettings) -> Result<TestSafety, String> {
         let mut world = self.world.borrow_mut();
-        world.log.push("safety:start".into());
+        world.push("safety:start");
         world.safety_start.clone()?;
         Ok(TestSafety {
             world: self.world.clone(),
         })
     }
     fn returning_to_automatic(&mut self, stopped_confirmed: bool, reason: &str) {
-        self.world.borrow_mut().log.push(format!(
+        self.world.borrow_mut().push(format!(
             "publish:returning stopped={stopped_confirmed}; {reason}"
         ));
     }
@@ -717,7 +816,7 @@ fn request() -> StopRequest {
 }
 
 fn run(world: World) -> (Shared, Outcome, Rc<Cell<i64>>) {
-    let now = Rc::new(Cell::new(1_000 * SECOND));
+    let now = world.now.clone();
     let world = Rc::new(RefCell::new(world));
     let host = TestHost {
         world: world.clone(),
@@ -752,14 +851,14 @@ fn describe(end: &End) -> String {
             end_reason,
             reason,
         } => format!("Completed(stop_confirmed={stop_confirmed}; {end_reason:?}; {reason:?})"),
-        Terminal::Refused { detail } => format!("Refused({detail})"),
+        Terminal::Refused { detail, end_reason } => format!("Refused({end_reason:?}; {detail})"),
         Terminal::RecoveryRequired(recovery) => format!("RecoveryRequired({})", recovery.failure),
     }
 }
 
 fn refused_detail(end: &End) -> &str {
     match end {
-        Terminal::Refused { detail } => detail,
+        Terminal::Refused { detail, .. } => detail,
         other => panic!("expected Refused: {}", describe(other)),
     }
 }
@@ -977,29 +1076,38 @@ fn refusals_after_the_port_opens_send_no_command() {
         describe(&end)
     );
     assert_released_without_command(&world);
-    assert_eq!(world.borrow().events("journal:fence").len(), 1);
+    let world = world.borrow();
+    assert_eq!(world.events("journal:fence").len(), 1);
+    // Refused at the claim's fresh admission: no claim and no transfer.
+    assert!(world.events("journal:kind1").is_empty(), "{:?}", world.log);
+    assert!(world.events("journal:begin").is_empty(), "{:?}", world.log);
 }
 
 #[test]
 fn acquisition_refusals_open_nothing() {
     type Script = fn(&mut World);
-    let cases: [(Script, &str); 5] = [
-        (|world| world.delegated = false, "Stop admission refused"),
-        (
-            |world| world.service_running = false,
-            "Stop admission refused",
-        ),
+    let handoff = format!("(InvalidOperationException): {ADMISSION_REFUSED}");
+    // The script, the refusal, and whether the sampler had started.
+    let cases: [(Script, &str, bool); 5] = [
+        (|world| world.delegated = false, &handoff, false),
+        (|world| world.service_running = false, &handoff, false),
         (
             |world| world.developer_marker = Some("developer attempt".into()),
-            "developer attempt",
+            "(IOException): developer attempt",
+            false,
         ),
         (
             |world| world.safety_start = Err("Unavailable".into()),
             "stage=CpuReaderPreparation; outcome=Unavailable",
+            true,
         ),
-        (|world| world.safety_admitted = false, "stage=ThermalEntry"),
+        (
+            |world| world.safety_admitted = false,
+            "stage=ThermalEntry",
+            true,
+        ),
     ];
-    for (script, expected) in cases {
+    for (script, expected, sampler_started) in cases {
         let mut world = World::admitted();
         script(&mut world);
         let (world, started, _) = run(world);
@@ -1010,6 +1118,11 @@ fn acquisition_refusals_open_nothing() {
             describe(&end)
         );
         assert_untouched(&world);
+        assert_eq!(
+            world.borrow().position("safety:start").is_some(),
+            sampler_started,
+            "{expected}"
+        );
     }
 }
 
@@ -1315,4 +1428,368 @@ fn an_unconfirmed_native_release_retains_the_pin() {
     assert!(recovery.failure.contains("Native release is unresolved"));
     assert!(recovery.retains_pin() && !recovery.retains_port());
     assert!(world.borrow().pin_alive);
+}
+
+// ------------------------------------------------- review gates (P1-P11)
+
+fn journal_bytes(world: &Shared) -> usize {
+    world.borrow().journal.as_ref().map_or(0, Vec::len)
+}
+
+fn ec_commands(world: &Shared) -> usize {
+    world.borrow().events("ec:").len()
+}
+
+/// Verification reads stop, unsent, while Auto still fits the journal: any
+/// number of reads leaves Auto journaled and complete.
+#[test]
+fn verification_reads_never_cost_auto_its_journal() {
+    let (world, started, _) = run(World::admitted());
+    let mut owner = holding(started);
+    let mut confirmed = 0;
+    let declined = loop {
+        match owner.read_duty() {
+            DutyRead::Confirmed(_) => confirmed += 1,
+            other => break other,
+        }
+        assert!(confirmed < 200, "the reserve never declined a read");
+    };
+    assert_eq!(declined, DutyRead::Unavailable);
+    assert!(confirmed > 0);
+    // A declined read sends and records nothing, however often it is asked.
+    let (commands, bytes, calls) = (
+        ec_commands(&world),
+        journal_bytes(&world),
+        world.borrow().port_calls,
+    );
+    assert_eq!(owner.read_duty(), DutyRead::Unavailable);
+    assert_eq!(
+        (
+            ec_commands(&world),
+            journal_bytes(&world),
+            world.borrow().port_calls
+        ),
+        (commands, bytes, calls)
+    );
+    let end = owner.auto();
+    assert!(
+        matches!(end, Terminal::Completed { .. }),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(auto_handbacks(&world), 1);
+    let inspection = journal::inspect_bytes(world.borrow().journal.as_deref().unwrap());
+    assert_eq!(inspection.recovery(), JournalRecovery::Complete);
+}
+
+/// Dropping a held owner (or unwinding through it) releases neither its
+/// port nor its pin, and sends nothing: FE stays owned (P2).
+#[test]
+fn dropping_a_held_owner_releases_nothing() {
+    let (world, started, _) = run(World::admitted());
+    let owner = holding(started);
+    let mark = world.borrow().log.len();
+    drop(owner);
+    let world = world.borrow();
+    assert!(world.log[mark..].is_empty(), "{:?}", &world.log[mark..]);
+    assert!(world.pin_alive);
+    assert_eq!(world.controller.registers[0x1A], 0xFE);
+}
+
+/// Dropping an unresolved owner's recovery retains its port and pin (P2b).
+#[test]
+fn dropping_a_recovery_releases_nothing() {
+    let mut world = World::admitted();
+    world.controller.ambiguous_write = Some(0xB9);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(recovery(&end).retains_port() && recovery(&end).retains_pin());
+    let mark = world.borrow().log.len();
+    drop(end);
+    let world = world.borrow();
+    assert!(world.log[mark..].is_empty(), "{:?}", &world.log[mark..]);
+    assert!(world.pin_alive);
+}
+
+/// A failed durable record of a write's transfer start, prepared request or
+/// publication submits nothing (P3 for entry, P4 for Auto's selector).
+#[test]
+fn a_failed_transfer_record_submits_nothing() {
+    for (intent, begin, write, entry) in [
+        (
+            "journal:intent B8=00",
+            "journal:begin B8=00",
+            "ec:write B8=00",
+            true,
+        ),
+        (
+            "journal:intent 1A=00",
+            "journal:begin 1A=00",
+            "ec:write 1A=00",
+            false,
+        ),
+    ] {
+        for (after, kind) in [
+            (intent, TRANSFER_BEGIN_KIND),
+            (begin, REQUEST_PREPARED_KIND),
+            (begin, PUBLICATION_KIND),
+        ] {
+            let world = World::admitted().after(&[after], Effect::FailAppend(kind));
+            let (world, started, _) = run(world);
+            let end = if entry {
+                ended(started)
+            } else {
+                holding(started).auto()
+            };
+            let failed = world.borrow().events("journal:failed");
+            assert_eq!(failed, [format!("journal:failed kind{kind}")], "{write}");
+            assert!(world.borrow().position(write).is_none(), "{write} {kind}");
+            assert_eq!(auto_handbacks(&world), 0, "{write} {kind}");
+            if !entry {
+                recovery(&end);
+            }
+        }
+    }
+}
+
+/// A competing controller that appears after the first write's prepared
+/// record refuses its publication: managed `AdmitPublication`'s fresh
+/// admission (P10).
+#[test]
+fn a_controller_appearing_before_publication_blocks_the_write() {
+    let world =
+        World::admitted().after(&["journal:begin B8=00", "journal:kind6"], Effect::Competing);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(ec_writes(&world).is_empty(), "{}", describe(&end));
+    assert_eq!(auto_handbacks(&world), 0);
+}
+
+/// An adapter query without a typed reply during entry leaves the power
+/// path unresolved: every later admission refuses, so nothing is sent after
+/// it, not even Auto (P7).
+#[test]
+fn an_unresolved_power_read_during_entry_sends_nothing_more() {
+    let world = World::admitted().after(
+        &["journal:intent B8=00"],
+        Effect::Power {
+            adapter: Err(()),
+            ac_line: 0,
+        },
+    );
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    let recovery = recovery(&end);
+    assert!(recovery.retains_port() && recovery.retains_pin());
+    let world = world.borrow();
+    let query = world
+        .log
+        .iter()
+        .rposition(|event| event == "power:query")
+        .unwrap();
+    let after: Vec<&String> = world.log[query..]
+        .iter()
+        .filter(|event| event.starts_with("ec:"))
+        .collect();
+    assert!(after.is_empty(), "{after:?}");
+}
+
+/// A competing controller seen by the capture after the pin refuses before
+/// the port opens, and the pin is released (managed
+/// `So6120ServiceDutyPlatform.cs:154`, P9).
+#[test]
+fn an_assessment_refusal_after_the_pin_opens_no_port() {
+    let mut world = World::admitted();
+    // Two firmware reads, the first acquisition capture, then the pinned one.
+    world.competing_from = Some(4);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains(ADMISSION_REFUSED),
+        "{}",
+        describe(&end)
+    );
+    let world = world.borrow();
+    assert!(world.position("pin:acquire").is_some());
+    assert!(world.position("port:open").is_none());
+    assert!(!world.pin_alive);
+}
+
+/// Entry's refreshed hook refuses a source that is not USB-C before any
+/// EC command, even when the cached power read was USB-C.
+#[test]
+fn the_entry_hook_refuses_a_power_source_that_is_not_usb_c() {
+    let world = World::admitted().after(
+        &["journal:create"],
+        Effect::Power {
+            adapter: Ok(ADAPTER_PLUGGED_IN),
+            ac_line: 0,
+        },
+    );
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("stage=EntryPower"),
+        "{}",
+        describe(&end)
+    );
+    assert_released_without_command(&world);
+}
+
+/// The 45 s entry budget refuses a write once it has passed.
+#[test]
+fn the_entry_budget_refuses_a_late_write() {
+    let world = World::admitted().after(&["journal:intent B8=00"], Effect::Advance(46 * SECOND));
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        matches!(
+            end,
+            Terminal::Completed {
+                stop_confirmed: false,
+                ..
+            }
+        ),
+        "{}",
+        describe(&end)
+    );
+    assert!(ec_writes(&world).is_empty(), "{:?}", world.borrow().log);
+}
+
+/// The 60 s Auto budget refuses a transfer once it has passed: the
+/// handback stays unresolved rather than late.
+#[test]
+fn the_auto_budget_refuses_a_late_transfer() {
+    let world = World::admitted().after(&["journal:intent 1A=00"], Effect::Advance(61 * SECOND));
+    let (world, started, _) = run(world);
+    let end = holding(started).auto();
+    recovery(&end);
+    assert_eq!(ec_writes(&world).len(), 4);
+    assert_eq!(auto_handbacks(&world), 0);
+}
+
+/// The caller's stop is read before every stage of acquisition and entry:
+/// before any capture, before the pin, before the power read and before
+/// the entry claim (managed `Program.cs` 202 and 215, `Acquire` 76, and
+/// the stop check after the sampler's first proof).
+#[test]
+fn a_lost_caller_ends_acquisition_at_the_next_stage() {
+    // Lost before the owner starts: no capture and no sampler (P8).
+    let mut world = World::admitted();
+    world.stop = true;
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("canceled"),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(world.borrow().captures, 0);
+    assert_untouched(&world);
+
+    type Check = fn(&World);
+    let cases: [(&[&'static str], Check); 4] = [
+        // After firmware selection: `Acquire` captures nothing more.
+        (&["capture", "capture"], |world| {
+            assert_eq!(world.captures, 2);
+            assert!(world.position("safety:start").is_none());
+        }),
+        // After the sampler's first proof: no pin.
+        (&["safety:start"], |world| {
+            assert!(world.position("pin:acquire").is_none());
+        }),
+        // After the port opens: no power query.
+        (&["port:open"], |world| {
+            assert!(world.position("power:query").is_none());
+            assert!(world.position("port:release").is_some());
+        }),
+        // After the journal exists: no entry claim and no command.
+        (&["journal:create"], |world| {
+            assert!(world.events("journal:kind1").is_empty());
+            assert!(world.events("ec:").is_empty());
+            assert!(world.position("port:release").is_some());
+        }),
+    ];
+    for (events, check) in cases {
+        let world = World::admitted().after(events, Effect::Stop);
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        assert!(
+            refused_detail(&end)
+                .contains("(OperationCanceledException): The operation was canceled."),
+            "{events:?}: {}",
+            describe(&end)
+        );
+        check(&world.borrow());
+        assert!(!world.borrow().pin_alive);
+    }
+}
+
+/// A caller lost inside a coast interval is honoured at the next stop
+/// step, not after the whole second (managed's stop-aware wait).
+#[test]
+fn caller_loss_mid_coast_is_honoured_within_a_step() {
+    let mut world = World::admitted();
+    world.stop_on_wait = Some(3);
+    let start = world.now.get();
+    let (world, started, now) = run(world);
+    let end = ended(started);
+    assert!(
+        matches!(
+            end,
+            Terminal::Completed {
+                end_reason: EndReason::CallerRequest,
+                ..
+            }
+        ),
+        "{}",
+        describe(&end)
+    );
+    // Three 100 ms steps, and no coast observation after the loss.
+    assert_eq!(now.get() - start, 3 * SECOND / 10);
+    let world = world.borrow();
+    assert_eq!(world.waits, 3);
+    let lost = world.position("caller:lost").unwrap();
+    let returning = world
+        .log
+        .iter()
+        .position(|event| event.starts_with("publish:returning"))
+        .unwrap();
+    assert!(
+        world.log[lost..returning]
+            .iter()
+            .all(|event| !event.starts_with("ec:")),
+        "{:?}",
+        &world.log[lost..returning]
+    );
+}
+
+/// The mailbox open refuses a second owner in the process cleanly: the
+/// pin is released and nothing was sent.
+#[test]
+fn an_owner_already_active_is_refused_cleanly() {
+    let mut world = World::admitted();
+    world.owner_active = true;
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end)
+            .contains("(InvalidOperationException): An SO6120 owner is already active."),
+        "{}",
+        describe(&end)
+    );
+    let world = world.borrow();
+    assert!(world.position("port:open").is_none());
+    assert!(!world.pin_alive);
+}
+
+/// Terminal texts are cut by UTF-16 code units, as managed and the
+/// Service count them, without splitting a character.
+#[test]
+fn terminal_texts_are_cut_by_utf16_units() {
+    assert_eq!(truncated("abc", 2), "ab");
+    assert_eq!(truncated("a\u{1F600}b", 2), "a");
+    assert_eq!(truncated("a\u{1F600}b", 3), "a\u{1F600}");
+    assert_eq!(truncated("a\u{1F600}b", 4), "a\u{1F600}b");
+    assert_eq!(truncated("\u{e9}t\u{e9}", 3), "\u{e9}t\u{e9}");
 }

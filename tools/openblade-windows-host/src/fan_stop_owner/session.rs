@@ -15,19 +15,18 @@
 //!   session at once; the first reason is the one the journal's fence
 //!   records, as managed's `deferredFence` and `operation.Fence` do.
 
-use super::platform::Platform;
+use super::capacity::{self, Costs};
+use super::platform::{OwnedMailbox, Platform};
 use super::seams::{Clock, Host, OwnerPacing};
 use openblade_domain::fan_stop::admission::capture::Metadata;
 use openblade_domain::fan_stop::duty::{
-    self, Boundary, Disposition, Raised, ReadResult, TransferOutcome, WriteResult,
+    self, Boundary, Disposition, Raised, ReadResult, RestoreCalls, TransferOutcome, WriteResult,
 };
 use openblade_domain::fan_stop::journal::{
     Checkpoint, DutyFailure, Entry, Journal, MailboxRequest, MailboxResult, Mutation, Observation,
     Owner, Transfer, mailbox_failure,
 };
-use openblade_domain::fan_stop::mailbox::{
-    AutoStep, Interrupt, Ledger, Mailbox, Prerequisites, StopStep,
-};
+use openblade_domain::fan_stop::mailbox::{AutoStep, Interrupt, Ledger, Prerequisites, StopStep};
 use openblade_domain::fan_stop::reservation::OperationId;
 
 pub(super) struct Session<H: Host, C: Clock> {
@@ -47,6 +46,8 @@ pub(super) struct Session<H: Host, C: Clock> {
     auto_started: Option<i64>,
     /// Managed `ownedStopRestoring`.
     restoring: bool,
+    /// The largest costs appended so far, which price Auto's reserve.
+    costs: Costs,
 }
 
 impl<H: Host, C: Clock> Session<H, C> {
@@ -62,6 +63,7 @@ impl<H: Host, C: Clock> Session<H, C> {
             entry_started: 0,
             auto_started: None,
             restoring: false,
+            costs: Costs::default(),
         }
     }
 
@@ -97,9 +99,17 @@ impl<H: Host, C: Clock> Session<H, C> {
         if self.blocked { Err(Raised) } else { Ok(()) }
     }
 
+    /// One durable record, measured for Auto's reserve.
+    fn append(&mut self, entry: Entry) -> std::io::Result<()> {
+        let before = self.journal.bytes();
+        let appended = self.journal.append(entry);
+        self.costs.record(self.journal.bytes() - before);
+        appended
+    }
+
     /// Managed `Store`: a failed record blocks the session.
     pub(super) fn store(&mut self, entry: Entry) -> Result<(), Raised> {
-        self.journal.append(entry).map_err(|_| {
+        self.append(entry).map_err(|_| {
             self.fence(DutyFailure::JournalUnresolved);
             Raised
         })
@@ -227,20 +237,37 @@ impl<H: Host, C: Clock> Ledger for Session<H, C> {
 
 /// The boundary the domain `DutyOperation` drives: the session, its
 /// mailbox and the mailbox's pacing, borrowed apart per call.
+///
+/// The mailbox is declared first so that, should it ever be dropped
+/// rather than kept, the port closes before the session's pin is released
+/// (managed `session.Dispose()` before `acquisition.Dispose()`).
 pub(super) struct SessionBoundary<H: Host, C: Clock> {
+    pub(super) mailbox: OwnedMailbox<H>,
     pub(super) session: Session<H, C>,
-    pub(super) mailbox: Mailbox<H::Port>,
     pacing: OwnerPacing<C>,
 }
 
 impl<H: Host, C: Clock> SessionBoundary<H, C> {
-    pub(super) fn new(session: Session<H, C>, mailbox: Mailbox<H::Port>) -> Self {
+    pub(super) fn new(session: Session<H, C>, mailbox: OwnedMailbox<H>) -> Self {
         let pacing = OwnerPacing(session.platform.clock.clone());
         Self {
-            session,
             mailbox,
+            session,
             pacing,
         }
+    }
+
+    /// Whether one more verification snapshot still leaves the journal
+    /// room for the most an owned Auto (`calls`) appends.
+    pub(super) fn admits_verification(&self, calls: RestoreCalls) -> bool {
+        let costs = &self.session.costs;
+        let commands = self.mailbox.snapshot_commands();
+        capacity::admits(
+            self.session.journal.records(),
+            self.session.journal.bytes(),
+            capacity::snapshot(costs, commands),
+            capacity::auto(costs, calls, commands),
+        )
     }
 
     /// A mailbox fence blocks the session with the same reason.
@@ -289,6 +316,7 @@ impl<H: Host, C: Clock> Boundary for SessionBoundary<H, C> {
     /// before it becomes the latest observation.
     fn read_duty(&mut self) -> Result<ReadResult, Raised> {
         self.session.ensure_commands()?;
+        let before = self.session.journal.bytes();
         let read = self.mailbox.read_duty(&mut self.session, &mut self.pacing);
         self.sync_fence();
         if let Some(observed) = read.board_ssid_mismatch {
@@ -313,6 +341,8 @@ impl<H: Host, C: Clock> Boundary for SessionBoundary<H, C> {
         );
         self.session
             .store(Entry::Observation(observation.clone()))?;
+        let snapshot = self.session.journal.bytes() - before;
+        self.session.costs.snapshot(snapshot);
         self.session.latest = Some(observation.clone());
         Ok(ReadResult {
             disposition: Disposition::Confirmed,
@@ -373,6 +403,7 @@ impl<H: Host, C: Clock> Boundary for SessionBoundary<H, C> {
                 )),
             });
         }
+        let before = self.session.journal.bytes();
         let result = if self.session.restoring {
             AutoStep::for_mutation(mutation.register, mutation.value)
                 .map(|step| self.mailbox.auto(step, &mut self.session, &mut self.pacing))
@@ -380,6 +411,8 @@ impl<H: Host, C: Clock> Boundary for SessionBoundary<H, C> {
             StopStep::for_mutation(mutation.register, mutation.value)
                 .map(|step| self.mailbox.stop(step, &mut self.session, &mut self.pacing))
         };
+        let write = self.session.journal.bytes() - before;
+        self.session.costs.write(write);
         self.sync_fence();
         let transaction = match result {
             Some(result) => result.transaction,
@@ -428,7 +461,6 @@ impl<H: Host, C: Clock> Boundary for SessionBoundary<H, C> {
         let reason = self.session.pending_fence.take().unwrap_or(reason);
         Ok(self
             .session
-            .journal
             .append(Entry::Fence {
                 owner: owner.clone(),
                 reason: reason.wire(),

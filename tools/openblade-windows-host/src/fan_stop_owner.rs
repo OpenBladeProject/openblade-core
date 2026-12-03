@@ -37,18 +37,38 @@
 //!
 //! [`stop`] runs one owned Stop and returns [`Started::Holding`] with a
 //! [`StopOwner`] while Stop is held, or a [`Terminal`] result. A held owner
-//! offers exactly [`StopOwner::read_duty`] (the owned-Stop verification
-//! read), [`StopOwner::hold`] (one held-Stop admission step),
+//! offers exactly [`StopOwner::hold`] (one held-Stop admission step),
 //! [`StopOwner::auto`] (the caller's Auto) and [`StopOwner::caller_lost`].
-//! Auto and caller loss consume the owner, so Auto is attempted at most once.
-//! There is no register, port or mailbox field API.
+//! Auto and caller loss consume the owner, so Auto is attempted at most once,
+//! and dropping a held owner releases nothing. There is no register, port or
+//! mailbox field API. The owned-Stop verification read stays crate-private
+//! until slice 5c gives it managed's caller (a power transition), and every
+//! verification is refused unsent once it would leave the journal too little
+//! room for Auto.
 //!
 //! The seams the guardian process supplies ([`Host`], [`Clock`], [`Safety`])
 //! carry every operating-system effect: the admission readers, the driver
-//! pin, the byte-port factory, the adapter-power query, the journal files,
-//! the safety sampler worker, the stop signal and the `ReturningToAutomatic`
+//! pin, the typed mailbox factory (`fan_stop_port::open_mailbox`, which never
+//! hands out its byte port), the adapter-power query, the journal files, the
+//! safety sampler worker, the stop signal and the `ReturningToAutomatic`
 //! publication. Nothing here opens a device, a file or a process on its own.
+//!
+//! # Left to slice 5c
+//!
+//! - The process shell holds the cross-process owner exclusion and runs the
+//!   session-zero and SYSTEM checks before [`stop`]; it refuses a duplicate
+//!   launch as managed's "An SO6120 owner is already active.". The owner
+//!   cannot tell a live owner's journal from an earlier one's without new
+//!   I/O, and racing duplicates before journal creation are the shell's.
+//! - A complete journal implies an earlier owner's `owner-result.json`:
+//!   recording this owner's `Refused` for it collides with managed's
+//!   `CreateNew` `RecordOwnerResult` (`FanStopGuardianTransport.cs:151`).
+//! - Managed rechecks the SYSTEM identity at every capture
+//!   (`So6120ServiceDutyPlatform.cs` 204, 400-405); the capture readers the
+//!   shell supplies carry that check.
 
+mod capacity;
+mod kept;
 mod platform;
 mod seams;
 mod session;
@@ -56,5 +76,5 @@ mod stop;
 #[cfg(test)]
 mod tests;
 
-pub use seams::{Clock, Host, PowerQueryFailed, Safety};
-pub use stop::{DutyRead, Held, Recovery, Started, StopOwner, StopRequest, Terminal, stop};
+pub use seams::{Clock, Host, OpenRefused, PowerQueryFailed, Safety};
+pub use stop::{Held, Recovery, Started, StopOwner, StopRequest, Terminal, stop};

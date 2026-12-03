@@ -8,6 +8,7 @@
 //! reused and every other stage is read afresh
 //! (`admission::capture::Stage::fresh_per_submission`).
 
+use super::kept::Kept;
 use super::seams::{Clock, Host, PowerQueryFailed, Safety};
 use openblade_domain::fan_stop::admission::capture::{
     self, CaptureFailure, Metadata, Reused, Sources,
@@ -19,11 +20,15 @@ use openblade_domain::fan_stop::admission::service::{
 use openblade_domain::fan_stop::contract::Contract;
 use openblade_domain::fan_stop::eligibility::power;
 use openblade_domain::fan_stop::journal::Identity;
+use openblade_domain::fan_stop::mailbox::{Mailbox, Options};
 use openblade_domain::fan_stop::sampler::{self, SafetySnapshot, VolatileMetadata};
 use openblade_domain::fan_stop::{EndReason, FanStopSettings};
 
-/// Managed `RefuseEntry`'s diagnostic bound, in characters.
+/// Managed `RefuseEntry`'s diagnostic bound, in UTF-16 code units.
 const ENTRY_REFUSAL_LIMIT: usize = 640;
+
+/// The mailbox over this owner's port: released only explicitly.
+pub(super) type OwnedMailbox<H> = Kept<Mailbox<<H as Host>::Port>>;
 
 /// A refusal raised before or during acquisition: managed's exception type
 /// name and message, as the owner's terminal result reports them.
@@ -44,6 +49,24 @@ impl Failure {
     fn invalid_operation(message: impl Into<String>) -> Self {
         Self::new("InvalidOperationException", message)
     }
+
+    /// Managed's `stop.ThrowIfCancellationRequested()`.
+    pub(super) fn canceled() -> Self {
+        Self::new("OperationCanceledException", "The operation was canceled.")
+    }
+}
+
+/// `text` cut to at most `units` UTF-16 code units, as managed's
+/// `text[..Math.Min(text.Length, units)]` and the Service's validators count
+/// them, without splitting a character.
+pub(super) fn truncated(text: &str, units: usize) -> String {
+    let mut used = 0;
+    text.chars()
+        .take_while(|character| {
+            used += character.len_utf16();
+            used <= units
+        })
+        .collect()
 }
 
 /// The run the Service reserved (managed `FanStopGuardianReservation`).
@@ -76,7 +99,7 @@ pub(super) struct Platform<H: Host, C: Clock> {
     /// `Binding.ConsoleSession`).
     console: u32,
     boot_ec_version: Option<(u16, u16)>,
-    pin: Option<H::Pin>,
+    pin: Option<Kept<H::Pin>>,
     safety: Option<H::Safety>,
     power_unresolved: bool,
     power_timestamp: Option<i64>,
@@ -87,16 +110,20 @@ pub(super) struct Platform<H: Host, C: Clock> {
 
 impl<H: Host, C: Clock> Platform<H, C> {
     /// Managed `Acquire`, after `ExecuteOwner` selected the contract and
-    /// built the journal identity, and before its power read. Session-zero
-    /// and SYSTEM checks and the cross-process owner exclusion belong to
-    /// the process shell, which holds them for the owner's life.
+    /// built the journal identity, and before its power read: the caller's
+    /// stop first, then the identity, then command-free admission, the pin
+    /// and the mailbox. A refusal releases the pin, if any; nothing else
+    /// was opened.
     pub(super) fn acquire(
         host: H,
         clock: C,
         contract: &'static Contract,
         identity: Identity,
         delegation: Delegation,
-    ) -> Result<(Self, H::Port), Failure> {
+    ) -> Result<(Self, OwnedMailbox<H>), Failure> {
+        if host.stop_requested() {
+            return Err(Failure::canceled());
+        }
         if identity.owner.operation_id
             == openblade_domain::fan_stop::reservation::OperationId::EMPTY
             || delegation.service_pid <= 0
@@ -130,16 +157,18 @@ impl<H: Host, C: Clock> Platform<H, C> {
             return Err(Failure::new("IOException", refusal));
         }
         match platform.acquire_admitted() {
-            Ok(port) => Ok((platform, port)),
+            Ok(mailbox) => Ok((platform, Kept::new(mailbox))),
             Err(failure) => {
-                // Managed's catch: stop the sampler; the pin, if any, drops.
+                // Managed's catch disposes the platform: the sampler stops
+                // and the pin, if any, is released. No port was opened.
                 platform.stop_monitoring();
+                platform.release_pin();
                 Err(failure)
             }
         }
     }
 
-    fn acquire_admitted(&mut self) -> Result<H::Port, Failure> {
+    fn acquire_admitted(&mut self) -> Result<Mailbox<H::Port>, Failure> {
         let metadata = self
             .read_metadata()
             .map_err(|failure| Failure::invalid_operation(failure.message()))?;
@@ -170,10 +199,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
             )));
         }
         if self.host.stop_requested() {
-            return Err(Failure::new(
-                "OperationCanceledException",
-                "The operation was canceled.",
-            ));
+            return Err(Failure::canceled());
         }
         // The caller contract of the pin (slice 4 review): read the Windows
         // directory afresh for each pin, as managed `PinDriverFile` does,
@@ -189,19 +215,19 @@ impl<H: Host, C: Clock> Platform<H, C> {
             .host
             .pin_driver(&windows_directory, metadata.driver.file_path.as_deref())
             .map_err(Failure::invalid_operation)?;
-        self.pin = Some(pin);
+        self.pin = Some(Kept::new(pin));
         let metadata = self
             .read_metadata()
             .map_err(|failure| Failure::invalid_operation(failure.message()))?;
         self.require_admission(&metadata)?;
         let pin = self
             .pin
-            .as_ref()
+            .as_deref()
             .filter(|pin| pin.is_held())
             .ok_or_else(|| Failure::invalid_operation(ADMISSION_REFUSED))?;
         self.host
-            .open_port(pin)
-            .map_err(|error| Failure::new("IOException", error))
+            .open_mailbox(pin, self.contract, Options::DEFAULT)
+            .map_err(|refused| Failure::new(refused.kind, refused.message))
     }
 
     /// Managed `ReadMetadata`: one capture, reusing the pin and the boot EC
@@ -219,7 +245,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
             driver: self.host.driver_source(),
             controllers: self.host.controller_source(),
         };
-        let reused = match (&self.pin, self.boot_ec_version) {
+        let reused = match (self.pin.as_deref(), self.boot_ec_version) {
             (Some(pin), Some(boot_ec_version)) => Some(Reused {
                 pin,
                 boot_ec_version,
@@ -457,7 +483,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
     }
 
     fn refuse_entry(&mut self, detail: &str) -> bool {
-        self.entry_refusal = Some(detail.chars().take(ENTRY_REFUSAL_LIMIT).collect());
+        self.entry_refusal = Some(truncated(detail, ENTRY_REFUSAL_LIMIT));
         false
     }
 
@@ -518,9 +544,12 @@ impl<H: Host, C: Clock> Platform<H, C> {
         }
     }
 
-    /// Releases the driver pin: only after the port has closed.
+    /// Releases the driver pin explicitly: only once no port is open, or
+    /// after the mailbox closed with `Release::Closed`.
     pub(super) fn release_pin(&mut self) {
-        self.pin = None;
+        if let Some(pin) = self.pin.take() {
+            drop(pin.into_inner());
+        }
     }
 }
 
