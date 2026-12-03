@@ -56,8 +56,10 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
         || observation.IsFaulted || Volatile.Read(ref source)?.Completion.IsCompleted == true;
 
     /// <summary>
-    /// True after <see cref="Stop"/> released everything without an exception, including the
-    /// pump's final native-brightness reset. An earlier media action failure does not clear it.
+    /// True after <see cref="Stop"/> completed the pump's final native-brightness reset and no
+    /// step faulted. A status observer or service client that only outlived its bound does not
+    /// clear it: neither carries keyboard or brightness output. An earlier media action failure
+    /// does not clear it either.
     /// </summary>
     internal bool StopCompleted { get; private set; }
 
@@ -132,34 +134,106 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
 
     internal bool Stop()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) { return Volatile.Read(ref failed) == 0 && !actions.Failed; }
+        if (Interlocked.Exchange(ref disposed, 1) != 0) { return Stopped; }
         lifetime.Cancel();
-        try
+        // Every step runs even after an earlier one fails. The pump goes first, so a
+        // status observer that is slow to cancel, as during a display or power
+        // transition, cannot delay or skip its final native-brightness reset. The
+        // observer only reads status; its source's reset edge is release-only and the
+        // stopped pump ignores it.
+        var outcome = new FunctionRowDriverStopOutcome(StopStepBound);
+        // Dispose waits for the pump's final typed native-brightness reset.
+        // Errors latch recovery instead of treating queue closure as restoration.
+        outcome.Run("Pump", output: true, () => pump.DisposeAsync().AsTask());
+        bool pumpStopped = outcome.OutputCertain;
+        outcome.Run("Observation", output: false, () => observation,
+            canceled: () => lifetime.IsCancellationRequested);
+        outcome.Run("Observer", output: false, () => observer.DisposeAsync().AsTask());
+        if (pumpStopped)
         {
-            try { observation.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(); }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            observer.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
-            // Dispose waits for the pump's final typed native-brightness reset.
-            // Errors latch recovery instead of treating queue closure as restoration.
-            pump.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
-            actionClient.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
-            statusClient.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
-            StopCompleted = !actions.ResetUncertain;
+            // A pump still running may yet send its final Released request; keep its client.
+            outcome.Run("ActionClient", output: false, () => actionClient.DisposeAsync().AsTask());
         }
-        catch (Exception exception)
-        {
-            Volatile.Write(ref failed, 1);
-            Log(exception);
-        }
+        outcome.Run("StatusClient", output: false, () => statusClient.DisposeAsync().AsTask());
+        if (outcome.Exception is { } exception) { Log(exception); }
+        stopOutcome = outcome;
+        StopCompleted = outcome.OutputCertain && !actions.ResetUncertain;
         osd.Dispose();
         lifetime.Dispose();
-        return Volatile.Read(ref failed) == 0 && !actions.Failed;
+        return Stopped;
+    }
+
+    private static readonly TimeSpan StopStepBound = TimeSpan.FromSeconds(1);
+    private FunctionRowDriverStopOutcome? stopOutcome;
+
+    private bool Stopped => Volatile.Read(ref failed) == 0 && !actions.Failed && stopOutcome?.Failed != true;
+
+    /// <summary>
+    /// Why <see cref="Stop"/> returned false, with exception type names only. A step that
+    /// only outlived its bound is reported as TimedOut; it leaves <see cref="StopCompleted"/>
+    /// set unless it was the pump, whose final reset may still be in flight.
+    /// </summary>
+    internal string DescribeStopFailure()
+    {
+        if (stopOutcome?.Describe() is { } step) { return step; }
+        if (actions.ResetUncertain) { return "Condition=ResetFailed; " + FunctionRowDriverActionGuard.Describe(actions.FailureException); }
+        if (actions.Failed) { return "Condition=ActionFailed; " + FunctionRowDriverActionGuard.Describe(actions.FailureException); }
+        return Volatile.Read(ref failed) != 0 ? "Condition=QueueRejected" : "Condition=Unknown";
     }
 
     public void Dispose() => Stop();
 
     private static void Log(Exception exception) => DiagnosticTrace.TraceException(
         "OpenBlade.SessionAgent.FunctionRowDriverContext", "Observe", exception);
+}
+
+/// <summary>
+/// Runs each bounded step of a function-row context stop and records its first failure.
+/// A step that outlives its bound is TimedOut; any exception the step itself raises is
+/// Faulted. Only a fault, or any failure of the output step, makes output uncertain.
+/// </summary>
+internal sealed class FunctionRowDriverStopOutcome(TimeSpan bound)
+{
+    private string? firstStep;
+    private bool firstTimedOut;
+    private int failedSteps;
+
+    internal bool Failed => failedSteps != 0;
+
+    internal bool OutputCertain { get; private set; } = true;
+
+    /// <summary>The first failure, for the session log only.</summary>
+    internal Exception? Exception { get; private set; }
+
+    internal void Run(string step, bool output, Func<Task> start, Func<bool>? canceled = null)
+    {
+        Task? running = null;
+        try
+        {
+            running = start();
+            running.WaitAsync(bound).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException) when (canceled?.Invoke() == true)
+        {
+        }
+        catch (Exception exception)
+        {
+            // WaitAsync reports its own bound with a TimeoutException while the step still runs.
+            bool timedOut = exception is TimeoutException && running is { IsCompleted: false };
+            if (output || !timedOut) { OutputCertain = false; }
+            if (failedSteps++ == 0)
+            {
+                firstStep = step;
+                firstTimedOut = timedOut;
+                Exception = exception;
+            }
+        }
+    }
+
+    // Type names only, like the other function-row context conditions.
+    internal string? Describe() => firstStep is null ? null
+        : $"Condition=StopFailed; Step={firstStep}; Outcome={(firstTimedOut ? "TimedOut" : "Faulted")}; "
+            + $"FailedSteps={failedSteps}; {FunctionRowDriverActionGuard.Describe(Exception)}";
 }
 
 /// <summary>Latches action failure before the shared queue can execute another new press.</summary>

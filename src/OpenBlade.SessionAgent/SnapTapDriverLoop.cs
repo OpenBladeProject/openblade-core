@@ -282,6 +282,13 @@ internal static class SnapTapDriverLoop
                 publisher.Publish(SnapTapRuntimeState.Off);
                 return publisher.Failed ? 1 : 0;
             }
+            // A context stop can fail after the loop ended for another reason, such as
+            // the supervisor's stop after a missed heartbeat. Name its step instead of a
+            // generic CleanupFailed; the pause below still needs certain output.
+            if (!functionStopped)
+            {
+                functionContextFailure ??= functionContext!.DescribeStopFailure();
+            }
             bool stopped = !processor.Faulted && closed && functionDrained && functionStopped
                 && functionProcessor?.OutputUncertain != true && (!releaseAttempted || keysReleased);
             // Counts only: diagnostics never record which keys were held.
@@ -300,7 +307,10 @@ internal static class SnapTapDriverLoop
                 publisher.Publish(SnapTapRuntimeState.Paused, loopFailure);
                 return CleanPauseExitCode;
             }
-            if (functionContextFailure is not null && terminalFailure is null
+            // A foreground pause, as at a display transition, whose only other failure is
+            // the context stop above takes this pause too, under the same certain-output gate.
+            bool foregroundOnly = foregroundPause && ReferenceEquals(terminalFailure, loopFailure);
+            if (functionContextFailure is not null && (terminalFailure is null || foregroundOnly)
                 && CanPauseForFunctionRowContext(processor.Faulted, closed, publisher.Failed,
                     functionProcessor?.Faulted == true, functionProcessor?.OutputUncertain == true,
                     output.ReleaseUncertain, output.DeliveredCount, functionContext!.StopCompleted))
