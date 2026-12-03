@@ -186,39 +186,86 @@ fn a_failed_or_late_report_names_its_failure() {
 }
 
 #[test]
-fn an_exchange_past_its_deadline_after_the_set_does_not_read() {
+fn an_exchange_past_its_deadline_before_the_set_issues_nothing() {
     let mut collection = Scripted::new();
     let deadline = Instant::now() + Duration::from_millis(1);
     let mut admit = || {
         std::thread::sleep(Duration::from_millis(5));
         true
     };
-    // The deadline passes during admission; the late set still completes.
-    let result = transact(
-        &mut Late(&mut collection),
-        contract(),
-        &query(),
-        deadline,
-        &mut admit,
-    );
+    // The deadline passes during admission. The scripted set and get
+    // assert a future deadline, so issuing either would panic.
+    let result = transact(&mut collection, contract(), &query(), deadline, &mut admit);
     assert_eq!(result, Err(TIMED_OUT));
-    assert!(!collection.got());
+    assert_eq!(collection.events.into_inner(), [Event::Describe]);
 }
 
-/// A scripted collection that ignores the deadline on its set.
-struct Late<'a>(&'a mut Scripted);
+#[test]
+fn an_exchange_past_its_deadline_after_the_set_does_not_read() {
+    for phase in [Phase::Set, Phase::Recheck] {
+        let mut collection = Scripted::new();
+        let deadline = Instant::now() + LATE / 2;
+        let result = transact(
+            &mut Late {
+                collection: &mut collection,
+                phase,
+            },
+            contract(),
+            &query(),
+            deadline,
+            &mut || true,
+        );
+        assert_eq!(result, Err(TIMED_OUT), "{phase:?}");
+        assert_eq!(
+            collection.events.into_inner(),
+            [
+                Event::Describe,
+                Event::Set(query().feature_report()),
+                Event::Describe
+            ][..if phase == Phase::Set { 2 } else { 3 }],
+            "{phase:?}"
+        );
+    }
+}
+
+/// How long a [`Late`] collection's slow phase takes.
+const LATE: Duration = Duration::from_millis(400);
+
+/// Where a [`Late`] collection outlasts the exchange's deadline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Phase {
+    /// The set completes after it.
+    Set,
+    /// The identity check after the settle does.
+    Recheck,
+}
+
+/// A scripted collection with one phase that takes [`LATE`].
+struct Late<'a> {
+    collection: &'a mut Scripted,
+    phase: Phase,
+}
 
 impl Collection for Late<'_> {
     fn describe(&self) -> io::Result<HidDescriptor> {
-        self.0.describe()
+        let described = self.collection.describe();
+        let sent = self.collection.sent();
+        if self.phase == Phase::Recheck && sent {
+            std::thread::sleep(LATE);
+        }
+        described
     }
 
-    fn set(&mut self, query: &QueryReport, _: Instant) -> Result<(), Fault> {
-        self.0.set(query, Instant::now() + Duration::from_secs(1))
+    fn set(&mut self, query: &QueryReport, until: Instant) -> Result<(), Fault> {
+        let set = self.collection.set(query, until);
+        if self.phase == Phase::Set {
+            std::thread::sleep(LATE);
+        }
+        set
     }
 
     fn get(&mut self, until: Instant) -> Result<(usize, [u8; FRAME]), Fault> {
-        self.0.get(until)
+        self.collection.get(until)
     }
 }
 

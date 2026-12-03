@@ -199,8 +199,15 @@ fn transact(
     admit: &mut dyn FnMut() -> bool,
 ) -> Result<[u8; REPORT_LENGTH], ChannelFailure> {
     let until = deadline.min(Instant::now() + EXCHANGE);
+    // Managed rechecks its deadline immediately before each report
+    // (`WindowsRazerHidSession.cs` 565-569, 663-669): a late exchange
+    // returns without issuing it.
+    let late = || Instant::now() >= until;
     if !describes_control(collection.describe(), contract) || !admit() {
         return Err(OPEN_FAILED);
+    }
+    if late() {
+        return Err(TIMED_OUT);
     }
     collection.set(query, until).map_err(Fault::failure)?;
     let now = Instant::now();
@@ -210,6 +217,9 @@ fn transact(
     std::thread::sleep(SETTLE.min(until - now));
     if !describes_control(collection.describe(), contract) {
         return Err(READ_FAILED);
+    }
+    if late() {
+        return Err(TIMED_OUT);
     }
     let (length, frame) = collection.get(until).map_err(Fault::failure)?;
     let reply = report_id_zero_reply(length, &frame).ok_or(READ_FAILED)?;
