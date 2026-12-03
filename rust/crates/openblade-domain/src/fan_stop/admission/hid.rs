@@ -28,6 +28,23 @@ pub struct HidIdentity {
     pub usage_page: u16,
     pub usage: u16,
     pub feature_report_byte_length: u16,
+    /// The HID firmware version: device metadata, never compared. Exact
+    /// RZ09-0581 units report a nonzero one.
+    pub version_number: u16,
+}
+
+impl HidIdentity {
+    /// Managed `FanStopModelContract.MatchesHid` since 59e98a48: the
+    /// contract's control collection by vendor, product, usage page, usage
+    /// and feature report length. The version is ignored.
+    pub const fn is_control(&self, contract: &Contract) -> bool {
+        let control = control_hid(contract);
+        self.vendor_id == control.vendor_id
+            && self.product_id == control.product_id
+            && self.usage_page == control.usage_page
+            && self.usage == control.usage
+            && self.feature_report_byte_length == control.feature_report_byte_length
+    }
 }
 
 /// Managed `So6120HidMetadata`: an interface path and, when the zero-access
@@ -61,6 +78,7 @@ pub const fn control_hid(contract: &Contract) -> HidIdentity {
         usage_page: 0x0001,
         usage: 0x0002,
         feature_report_byte_length: 91,
+        version_number: 0,
     }
 }
 
@@ -129,7 +147,6 @@ pub fn read_candidates(
 /// candidate, every candidate a target path whose identity names the
 /// contract's vendor and product, and exactly one control collection.
 pub fn candidates_admitted(contract: &Contract, candidates: &[HidCandidate]) -> bool {
-    let control = control_hid(contract);
     !candidates.is_empty()
         && candidates.iter().all(|candidate| {
             is_target_hid_path(contract, &candidate.path)
@@ -139,7 +156,11 @@ pub fn candidates_admitted(contract: &Contract, candidates: &[HidCandidate]) -> 
         })
         && candidates
             .iter()
-            .filter(|candidate| candidate.identity == Some(control))
+            .filter(|candidate| {
+                candidate
+                    .identity
+                    .is_some_and(|hid| hid.is_control(contract))
+            })
             .count()
             == 1
 }

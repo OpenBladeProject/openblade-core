@@ -423,6 +423,45 @@ fn hid_paths_and_targets_match_managed() {
     assert!(!hid::list_size_admitted(hid::MAX_HID_LIST_CHARACTERS + 1));
 }
 
+#[test]
+fn the_control_collection_is_matched_on_five_fields_without_the_version() {
+    // Managed `MatchesHid`. Admission also requires every candidate's vendor
+    // and product, so only this direct check pins those two fields here.
+    for contract in Contract::ALL {
+        let control = hid::control_hid(contract);
+        let versioned = hid::HidIdentity {
+            version_number: 0x0200,
+            ..control
+        };
+        assert!(control.is_control(contract) && versioned.is_control(contract));
+        let others = [
+            hid::HidIdentity {
+                vendor_id: !control.vendor_id,
+                ..control
+            },
+            hid::HidIdentity {
+                product_id: !control.product_id,
+                ..control
+            },
+            hid::HidIdentity {
+                usage_page: 0x000C,
+                ..control
+            },
+            hid::HidIdentity {
+                usage: 1,
+                ..control
+            },
+            hid::HidIdentity {
+                feature_report_byte_length: 8,
+                ..control
+            },
+        ];
+        for other in others {
+            assert!(!other.is_control(contract), "{other:?}");
+        }
+    }
+}
+
 // ------------------------------------------------------------------ driver
 
 #[test]
@@ -581,6 +620,8 @@ fn model_metadata(contract: &'static Contract, overrides: &Value) -> Option<Meta
                         usage_page: value(2),
                         usage: value(3),
                         feature_report_byte_length: value(4),
+                        // Rows carry a version so they prove it is ignored.
+                        version_number: values.get(5).map_or(0, |_| value(5)),
                     }
                 }),
                 open_error: candidate["openError"].as_i64().map(|error| error as i32),
