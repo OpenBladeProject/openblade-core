@@ -265,6 +265,11 @@ impl Snapshot {
     /// that claims its owner's exit, names an undefined phase, state or end
     /// reason, or carries a text over [`MAXIMUM_TEXT_UNITS`] is refused.
     /// `observed_power` is not range-checked, as managed does not.
+    ///
+    /// One known divergence: an integer member written `-0` is refused
+    /// here (serde reads it as a float), where managed's `System.Text.Json`
+    /// reads 0. No producer writes `-0`: the native and managed owners both
+    /// format integers without a sign on zero.
     pub fn decode(bytes: &[u8]) -> Result<Self, Refusal> {
         if bytes.is_empty() || bytes.len() > MAXIMUM_FRAME_BYTES {
             return Err(Refusal::Invalid);
@@ -652,7 +657,8 @@ impl OwnerIdentity {
 
     /// The Service's read of the proxy's identity frame (managed
     /// `ReadAsync`): both members required, integers only, nothing else. A
-    /// JSON `null` is managed's empty frame.
+    /// JSON `null` is managed's empty frame. As for a status, a member
+    /// written `-0` is refused where managed reads 0; no proxy writes it.
     pub fn decode(bytes: &[u8]) -> Result<Self, Refusal> {
         if bytes.is_empty() || bytes.len() > MAXIMUM_FRAME_BYTES {
             return Err(Refusal::Invalid);

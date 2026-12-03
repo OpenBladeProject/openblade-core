@@ -359,3 +359,29 @@ fn status_payloads_keep_the_frame_bounds() {
     assert_eq!(Refusal::Malformed.exception(), "JsonException");
     assert_eq!(Refusal::Invalid.exception(), "InvalidDataException");
 }
+
+/// The one known divergence from managed's codec, kept deliberately: an
+/// integer member written `-0`, which managed reads as 0, is refused. No
+/// producer writes it.
+#[test]
+fn an_integer_written_negative_zero_is_refused() {
+    let operation = OperationId::parse(OPERATION).unwrap();
+    let status = String::from_utf8(status::starting(operation, 1).encode()).unwrap();
+    assert!(status.contains(r#""Revision":1,"#));
+    let negative = status.replace(r#""Revision":1,"#, r#""Revision":-0,"#);
+    assert_eq!(
+        Snapshot::decode(negative.as_bytes()),
+        Err(Refusal::Malformed)
+    );
+    assert_eq!(
+        OwnerIdentity::decode(br#"{"Pid":-0,"StartUtcTicks":1}"#),
+        Err(Refusal::Malformed)
+    );
+    assert_eq!(
+        OwnerIdentity::decode(br#"{"Pid":0,"StartUtcTicks":1}"#),
+        Ok(OwnerIdentity {
+            pid: 0,
+            start_utc_ticks: 1
+        })
+    );
+}

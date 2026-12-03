@@ -4204,6 +4204,75 @@ and a lost caller ending in exactly one Auto.
 Still to do in slice 6: the Service's launcher and its bounded read of the
 identity frame, and a diagnostics sink for the NVML gate's refusals.
 
+### Service guardian client (slice 6b)
+
+`fan_stop_client::windows` is the Service's side of the guardian: managed
+`WindowsFanStopGuardianClient` behind the `GuardianClient` trait. A start
+reserves the run in the guardian store, creates the run's pipe, launches
+the proxy and reads the owner's identity from the proxy's standard output.
+The run thread then authenticates the owner, retains its process object
+and publishes each status the owner sends under the client's own revision.
+A pump sends one command per beat: Heartbeat while the Service admits
+continuing Stop, otherwise one Automatic, after which it writes nothing.
+On a terminal status the client waits for the retained owner to exit,
+reads the owner's durable result and archives the reservation only when
+that result equals the live status, the exit code is 0 and the status is
+released. Any other end publishes `RecoveryRequired`, unresolved, with
+managed's failure text. The client never terminates the proxy or the
+owner, and it never retries a launch.
+
+- The connection and the identity read share one 15 s budget, as
+  managed's startup token does.
+- The pipe is named for the operation, `OpenBlade.FanStop.{pid}.{N}`,
+  created as the only instance, and grants SYSTEM alone. Managed's
+  `CurrentUserOnly` grants the token's owner, which for LocalSystem is
+  Administrators.
+- The client starts outside its lock. A claim refuses a second start and
+  keeps an Auto request or a close made during the start for the new
+  run's pump.
+- A heartbeat that finds the owner's end gone leaves the pipe to the
+  reader, so a terminal status the owner wrote first is still archived.
+  Managed closes the pipe on any failed write. A timeout still closes it.
+- A panic in the run fails it as `Guardian channel failed (Panic).`.
+- LocalSystem and the protected installed image are checked by
+  `guardian_installation`, which the guardian also uses. The client keeps
+  its exception names in its own `failure` module.
+
+The module's documentation lists every deviation from managed, and the
+cases it keeps as managed has them. The tests drive the client through its
+seams with an in-memory store, a scripted pipe, proxy and owner, and a
+thread seam. No test opens a pipe, starts a process or opens the store.
+
+Attended validation on the installed Service covers what the seams stand
+in for:
+
+1. The run's pipe is created as the first instance with the SYSTEM-only
+   DACL. The LocalSystem owner connects at the identification level; a
+   process of another account, an administrator's included, cannot. A
+   second pipe of the same name refuses the run.
+2. The proxy starts without a window in the Service's directory, with no
+   standard input or error and its standard output on the `.Output` pipe.
+   The Service keeps no write end, so the proxy's exit ends that stream.
+3. The identity arrives on that pipe within the shared 15 s budget. A
+   silent proxy fails the run as `OperationCanceledException`, without a
+   hang.
+4. `GetNamedPipeClientProcessId` reports the owner's process, the one the
+   identity names.
+5. The owner's process object opens and reports session 0, the installed
+   image path and a creation time equal to the identity's start. A process
+   that has gone fails as `ArgumentException`.
+6. The retained object reports the owner's exit and its code 0 after its
+   terminal status.
+7. A heartbeat to an owner that has exited fails as a broken pipe, and the
+   Service still reads the owner's queued terminal status, then the end of
+   the stream, and archives the run.
+8. Closing the pipe ends a pending read and a pending write, and the owner
+   reads the end as a request for Auto.
+9. The client admits only the LocalSystem Service in a 64-bit process, the
+   installed image and its directory pass the image rule, and the
+   reservation, its archive and its not-started archive work in
+   `<ProgramData>\OpenBlade\FanStopGuardian`.
+
 ## Submission, ambiguity and finite transport lifetime
 
 The portable typed pair resolves both 0D/02 reports before the first mutation.
