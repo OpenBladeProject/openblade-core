@@ -20,6 +20,21 @@ pub mod fan_stop_entry;
 #[cfg(windows)]
 pub mod fan_stop_guardian;
 
+// The guardian owner holds InpOut and the duty session in its own process;
+// it must never compile into the Service or the Session Agent.
+#[cfg(all(
+    feature = "service-fan-stop-guardian-v1",
+    any(
+        feature = "installed-service-candidate",
+        feature = "native-agent-entry-compile-check"
+    )
+))]
+compile_error!(
+    "service-fan-stop-guardian-v1 is the guardian process's owner; it never builds into the Service or the Session Agent"
+);
+#[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
+pub mod fan_stop_owner;
+
 #[cfg(windows)]
 pub mod pipe;
 

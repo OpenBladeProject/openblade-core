@@ -1,0 +1,86 @@
+//! The Fan Stop guardian owner: the in-process engine the separate guardian
+//! process hosts for one owned Stop (plan slice 5b).
+//!
+//! # Owner and proxy
+//!
+//! Two processes take part in a guardian Stop. The **owner** is the
+//! guardian process that hosts this module: it alone holds the pinned InpOut
+//! driver file, the EC host-mailbox byte port opened from that pin, the
+//! direct-duty journal and the duty session, and it runs every Stop, Auto
+//! and duty read. It breaks away from the Service's job and outlives the
+//! Service (managed `So6120GuardianProcess.cs:12,106`), so losing its caller
+//! still ends in Auto from this process (`So6120GuardianCallerLifetime.cs:9`).
+//! The **proxy** is the Service's client in `fan_stop_guardian.rs`: it
+//! reserves the run, delegates the hardware lease and relays commands and
+//! status. It never holds InpOut, the pin or the duty session, and it never
+//! opens the laptop control HID handle on the owner's behalf; the owner's
+//! one HID use, the 07/8C adapter-power query, runs under that delegated
+//! lease through the [`Host`] seam.
+//!
+//! # What is ported
+//!
+//! The composition managed runs inside the guardian for one owned Stop:
+//! `So6120ServiceDutyPlatform` (acquisition, per-command admission, entry and
+//! continuation hooks, power reads), the `So6120ServiceSafetySampler` wiring,
+//! `So6120ServiceAdmissionPolicies` (`So6120ServiceStopProgress`,
+//! `So6120ServiceOwnedPowerMonitor` use, the power read policy),
+//! `So6120DirectDutySession` with `So6120OwnedStopSession` (the duty boundary,
+//! the mailbox prerequisites and ledger, the attempt latches), and
+//! `Program.ExecuteOwner`'s Stop, hold and Auto sequence. The decisions stay
+//! in `openblade_domain::fan_stop`, which this module only composes:
+//! `duty::DutyOperation` (managed `So6120DirectDutyCoordinator`),
+//! `mailbox::Mailbox` (managed `So6120HostMailboxTransaction` and the session's
+//! transfer and snapshot rules), `journal::Journal`, `admission` (capture and
+//! assessment) and `sampler` (power, volatile and continuation rules).
+//!
+//! # Surface
+//!
+//! [`stop`] runs one owned Stop and returns [`Started::Holding`] with a
+//! [`StopOwner`] while Stop is held, or a [`Terminal`] result. A held owner
+//! offers exactly [`StopOwner::hold`] (one held-Stop admission step),
+//! [`StopOwner::auto`] (the caller's Auto) and [`StopOwner::caller_lost`].
+//! Auto and caller loss consume the owner, so Auto is attempted at most once,
+//! and dropping a held owner releases nothing. There is no register, port or
+//! mailbox field API. The owned-Stop verification read stays crate-private
+//! until slice 5c gives it managed's caller (a power transition). Unlike
+//! managed's own, bounded verifications, a caller's read is refused unsent
+//! once it would leave the journal too little room for the held Stop's
+//! remaining verifications and Auto.
+//!
+//! The seams the guardian process supplies ([`Host`], [`Clock`], [`Safety`])
+//! carry every operating-system effect: the admission readers, the driver
+//! pin, the typed mailbox factory (`fan_stop_port::open_mailbox`, which never
+//! hands out its byte port), the adapter-power query, the journal files, the
+//! safety sampler worker, the stop signal and the `ReturningToAutomatic`
+//! publication. Nothing here opens a device, a file or a process on its own.
+//!
+//! # Left to slice 5c
+//!
+//! - The process shell holds the cross-process owner exclusion and runs the
+//!   session-zero and SYSTEM checks before [`stop`]; it refuses a duplicate
+//!   launch as managed's "An SO6120 owner is already active.". The owner
+//!   cannot tell a live owner's journal from an earlier one's without new
+//!   I/O, and racing duplicates before journal creation are the shell's.
+//! - A complete journal implies an earlier owner's `owner-result.json`:
+//!   recording this owner's `Refused` for it collides with managed's
+//!   `CreateNew` `RecordOwnerResult` (`FanStopGuardianTransport.cs:151`).
+//! - Managed rechecks the SYSTEM identity at every capture
+//!   (`So6120ServiceDutyPlatform.cs` 204, 400-405); the capture readers the
+//!   shell supplies carry that check.
+//! - [`Host::Pin`] must implement `HeldDriver`, but slice 5a's
+//!   `fan_stop_port::open_mailbox` takes `&Arc<PinnedDriver>` and
+//!   `HeldDriver` is implemented only for `PinnedDriver`
+//!   (`fan_stop_admission/pin.rs` 49): the shell needs a newtype over
+//!   `Arc<PinnedDriver>` or a blanket `HeldDriver` impl for `Arc<T>`.
+
+mod capacity;
+mod kept;
+mod platform;
+mod seams;
+mod session;
+mod stop;
+#[cfg(test)]
+mod tests;
+
+pub use seams::{Clock, Host, OpenRefused, PowerQueryFailed, Safety};
+pub use stop::{Held, Recovery, Started, StopOwner, StopRequest, Terminal, stop};
