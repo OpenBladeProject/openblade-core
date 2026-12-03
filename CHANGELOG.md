@@ -9,6 +9,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 - When Razer software may be blocking laptop controls, OpenBlade lists what it found and asks whether to stop it. After you confirm, OpenBlade checks laptop access again. ([#1034](https://github.com/OpenBladeProject/openblade-core/pull/1034))
 
+### Changed
+
+- **Help add support** now opens OpenBlade's laptop support request form, where you attach the saved identity report. It no longer sends you to Synapse Observer. ([#1043](https://github.com/OpenBladeProject/openblade-core/pull/1043))
+
 ### Fixed
 
 - Experimental Razer-driver media keys no longer stop working when the laptop freezes briefly around a display or power change on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528) and Blade 18 (2023, RZ09-0484). OpenBlade restarts its key helper on its own. ([#1035](https://github.com/OpenBladeProject/openblade-core/pull/1035))
