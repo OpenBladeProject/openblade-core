@@ -112,7 +112,10 @@ pub struct Reused<'a> {
     pub boot_ec_version: (u16, u16),
 }
 
-/// Managed `So6120AdmissionStamp`, without its clock.
+/// Managed `So6120AdmissionStamp`, without its clock. Managed `Assess` also
+/// requires `ReferenceEquals(stamp.Clock, clock)`; here that is the caller's
+/// contract (slice 5): capture and [`super::service::assess`] must use the
+/// same monotonic clock, or the freshness bounds compare unrelated ticks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Stamp {
     pub run_id: OperationId,

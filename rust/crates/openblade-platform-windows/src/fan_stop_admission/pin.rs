@@ -66,6 +66,10 @@ impl HeldDriver for PinnedDriver {
 
 /// Pins the reviewed InpOut driver at `windows_directory`'s expected path,
 /// which the admitted metadata (`metadata_file_path`) must also name.
+///
+/// The caller passes a Windows directory read afresh for this pin, as
+/// managed rereads it inside `PinDriverFile`; reusing the one the metadata
+/// was captured with would let the two checks agree on a stale value.
 pub fn pin_driver_file(
     windows_directory: &str,
     metadata_file_path: Option<&str>,

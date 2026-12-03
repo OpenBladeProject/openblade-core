@@ -208,6 +208,8 @@ const SERVICE_STOP_PENDING: u32 = 3;
 /// Managed `So6120ServiceDutyPlatform.Assess`, before each command: an
 /// unresolved power read, stale metadata, the model, the non-interactive
 /// service session, the driver, competing controllers, then the handoff.
+/// `now` must come from the clock the capture used (see
+/// [`super::capture::Stamp`]).
 pub fn assess(
     owner: &Owner<'_>,
     now: i64,

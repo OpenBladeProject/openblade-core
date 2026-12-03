@@ -3626,7 +3626,9 @@ the stages belong to slices 5 and 6. The contract table stays
   Type 0 too short for the EC fields or reporting `FFh`, or no four-byte
   Type 127 yields no EC version.
 - Hid: the contract's exact vendor and product, usage page 1, usage 2 and
-  91-byte feature reports.
+  91-byte feature reports. The HID firmware version is device metadata and
+  is ignored, as managed since 59e98a48 (0.79.2): exact RZ09-0581 units
+  report a nonzero one.
 - ConsoleAndPower: the AC line status, the process session, interactivity
   and the active console session.
 - Driver: the `inpoutx64` service's `ImagePath` names
@@ -3652,7 +3654,12 @@ the stages belong to slices 5 and 6. The contract table stays
   reparse point, and requires the held handle to be a regular file whose
   normalized final path is the expected one. Only then does it compare the
   held file's length and SHA-256. While held, the file cannot be written,
-  renamed or deleted.
+  renamed or deleted. The caller passes a Windows directory read afresh
+  for each pin, as managed rereads it inside `PinDriverFile`.
+- Managed `Assess` also requires the stamp's clock to be the owner's
+  (`ReferenceEquals(stamp.Clock, clock)`). The native stamp carries no
+  clock, so using one monotonic clock for capture and assessment is the
+  owner's contract (slice 5).
 
 `FanStopAdmissionNativeVectorsTests` (`OpenBlade.Service.Tests`,
 regenerated with `OPENBLADE_REGENERATE_NATIVE_FAN_STOP_ADMISSION_VECTORS`)
@@ -3664,9 +3671,9 @@ selection and refusal messages into
 the capture, assessment and acquire orders from managed's source, which
 cannot run offline. The platform tests drive the readers' decisions with
 scripted values and the pin against private temporary files, including
-junctions, a leaf symbolic link where one can be made, and wrong length,
-digest and path. No test reads the registry, firmware tables, SCM, power
-or session state.
+junctions, a leaf symbolic link where one can be made, non-canonical
+Windows directory spellings, and wrong length, digest and path. No test
+reads the registry, firmware tables, SCM, power or session state.
 
 Deviations from managed:
 
@@ -3675,14 +3682,18 @@ Deviations from managed:
 - The pin and the reader's file open are stricter, as above. Managed checks
   only the leaf's reparse attribute and follows a leaf replaced afterwards.
 - A HID interface list containing a lone surrogate is refused, and a
-  registry string keeps an embedded NUL, so neither can match.
+  registry value containing one decodes to U+FFFD, so neither can match.
+  Registry strings lose one terminating NUL, as managed's `GetValue` does;
+  any other NUL is kept.
 - Failures carry HRESULT codes rather than .NET exception types. Most are
   `HRESULT_FROM_WIN32` of the failed call, so a missing driver service
   reports `ERROR_SERVICE_DOES_NOT_EXIST` rather than managed's
   `InvalidOperationException`. The codes are diagnostic; every failure
   still refuses.
-- A native architecture managed does not name fails the platform read
-  rather than reporting a mismatch; both refuse.
+- The OS architecture is `IsWow64Process2`'s native machine, as managed's
+  `OSArchitecture`, so an emulated x64 process on Arm64 is refused. A
+  machine managed does not name fails the platform read rather than
+  reporting a mismatch; both refuse.
 - The Windows directory is the system directory
   (`GetSystemWindowsDirectoryW`), from which the kernel loads drivers,
   rather than a per-user known folder.
