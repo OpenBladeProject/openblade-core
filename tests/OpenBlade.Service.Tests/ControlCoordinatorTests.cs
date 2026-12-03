@@ -24,6 +24,73 @@ public sealed class ControlCoordinatorTests
         Assert.Equal(1, device.LightingSetCalls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LightingOff_WithoutEffectGetter_IsAppliedOnlyWhenTheModelHasNoEffectReadback(
+        bool readbackUnavailable)
+    {
+        RecordingBladeDevice device = CreateMismatchedDevice();
+        device.Capabilities = device.Capabilities with
+        {
+            KeyboardEffectReadbackUnavailable = readbackUnavailable,
+        };
+        device.State = device.State with { Lighting = null };
+        device.SuppressConfirmationFor = DeviceSubsystem.Lighting;
+        var coordinator = new ControlCoordinator(device);
+
+        ScopedApplyOutcome outcome = await coordinator.ApplyLightingOutcomeAsync(
+            new LightingSettings(LightingEffect.Off, default, 0),
+            CancellationToken.None);
+
+        Assert.Equal(1, device.LightingSetCalls);
+        Assert.False(outcome.ReadbackMatched);
+        if (readbackUnavailable)
+        {
+            Assert.Equal(ControlResultStatus.Applied, outcome.Result.Status);
+            Assert.Contains("does not report the resulting state", outcome.Result.Message);
+        }
+        else
+        {
+            Assert.NotEqual(ControlResultStatus.Applied, outcome.Result.Status);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullReconcile_LightingOffWithoutEffectGetter_IsAppliedOnlyWhenTheModelHasNoEffectReadback(
+        bool readbackUnavailable)
+    {
+        RecordingBladeDevice device = CreateMatchingDevice();
+        device.Capabilities = device.Capabilities with
+        {
+            KeyboardEffectReadbackUnavailable = readbackUnavailable,
+        };
+        device.State = device.State with { Lighting = null };
+        device.SuppressConfirmationFor = DeviceSubsystem.Lighting;
+        DesiredDeviceState desired = CreateDesiredState() with
+        {
+            Lighting = new ResolvedSetting<LightingSettings>(
+                new LightingSettings(LightingEffect.Off, default, 0),
+                SettingValueSource.PowerProfile),
+        };
+
+        FullTransitionApplyOutcome outcome = await new ControlCoordinator(device)
+            .ApplyDesiredStateOutcomeAsync(desired, CancellationToken.None);
+
+        if (readbackUnavailable)
+        {
+            Assert.Equal(1, device.LightingSetCalls);
+            Assert.Equal(ControlResultStatus.Applied, outcome.Results.Lighting.Status);
+            Assert.DoesNotContain(DeviceSubsystem.Lighting, outcome.ReadbackMatched);
+        }
+        else
+        {
+            Assert.NotEqual(ControlResultStatus.Applied, outcome.Results.Lighting.Status);
+        }
+    }
+
     [Fact]
     public async Task Lighting_PostSetterReadFailure_KeepsValidatedWriteApplied()
     {

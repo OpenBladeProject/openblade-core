@@ -1553,6 +1553,7 @@ public sealed class ControlCoordinator
     {
         bool independent = false;
         ConfirmedDeviceState? baseline = null;
+        DeviceCapabilities? effectCapabilities = null;
         ScopedApplyOutcome outcome = await ApplyScopedAsync(
             DeviceSubsystem.Lighting,
             "Lighting",
@@ -1560,6 +1561,7 @@ public sealed class ControlCoordinator
             capabilities =>
             {
                 independent = UsesIndependentLighting(capabilities, value);
+                effectCapabilities = capabilities;
                 return LightingSupported(capabilities, value);
             },
             state => LightingMatches(state, value, independent),
@@ -1567,9 +1569,10 @@ public sealed class ControlCoordinator
             cancellationToken,
             initialStateBlockReason,
             acceptSetterCompletionWithoutReadback: value.Effect != LightingEffect.Off,
+            acceptSetterCompletionWithoutReadbackFor: capabilities => capabilities.KeyboardEffectReadbackUnavailable,
             setterCompletionEvidence: state => !independent && (value.IndependentControls is null
                 ? LogoMatches(state, value)
-                : CombinedLightingSetterCompletionMatches(device, state, value)),
+                : CombinedLightingSetterCompletionMatches(device, effectCapabilities!, state, value)),
             acceptSetterCompletionOnReadFailure: value.IndependentControls is null,
             forceWrite: forceWrite,
             writeAllowed: writeAllowed,
@@ -2012,10 +2015,11 @@ public sealed class ControlCoordinator
                 LightingMatches(initial, lighting, independentLightingOnly),
                 token => ApplyLightingWritesAsync(device, lighting, independentLightingOnly, initial, false, token),
                 state => LightingMatches(state, lighting, independentLightingOnly),
-                AcceptSetterCompletionWithoutReadback: !independentLightingOnly && lighting.Effect != LightingEffect.Off)
+                AcceptSetterCompletionWithoutReadback: !independentLightingOnly
+                    && (lighting.Effect != LightingEffect.Off || capabilities.KeyboardEffectReadbackUnavailable))
             {
                 SetterCompletionEvidence = lighting.IndependentControls is null
-                    ? null : state => CombinedLightingSetterCompletionMatches(device, state, lighting),
+                    ? null : state => CombinedLightingSetterCompletionMatches(device, capabilities, state, lighting),
             },
         };
     }
@@ -2841,7 +2845,8 @@ public sealed class ControlCoordinator
             unchangedAfterIndeterminateWrite = null,
         Func<ConfirmedDeviceState, bool>? confirmationPendingAfterIndeterminateWrite = null,
         bool returnBlockedOnWriteAuthorityLoss = false,
-        bool reconcileUnconfirmableIndeterminateWrite = false)
+        bool reconcileUnconfirmableIndeterminateWrite = false,
+        Func<DeviceCapabilities, bool>? acceptSetterCompletionWithoutReadbackFor = null)
     {
         if (!valid)
         {
@@ -2884,6 +2889,11 @@ public sealed class ControlCoordinator
                     capabilities,
                     DeviceAccessFailed: false);
             }
+
+            // Some acceptance depends on the exact backend, such as a keyboard
+            // effect setter that has no getter.
+            acceptSetterCompletionWithoutReadback |=
+                acceptSetterCompletionWithoutReadbackFor?.Invoke(capabilities) == true;
 
             if (beforeInitialStateRead is not null)
             {
@@ -3442,14 +3452,17 @@ public sealed class ControlCoordinator
 
     private static bool CombinedLightingSetterCompletionMatches(
         IBladeDevice device,
+        DeviceCapabilities capabilities,
         ConfirmedDeviceState confirmed,
         LightingSettings requested) =>
         // Host-rendered pixels cannot be queried. A confirmed zero brightness
         // can also make the built-in effect unobservable on the hybrid backend.
+        // RZ09-0370 has no keyboard effect getter at all; its fields still confirm.
         // The runtime still checks that a requested renderer remains owned.
         confirmed.Lighting is null
         && requested.IndependentControls is { } fields
-        && (device.RequiresLightingRendererOwnership(requested) || fields.Brightness == 0)
+        && (device.RequiresLightingRendererOwnership(requested) || fields.Brightness == 0
+            || capabilities.KeyboardEffectReadbackUnavailable)
         && LogoMatches(confirmed, requested)
         && IndependentLightingMatches(confirmed, fields);
 

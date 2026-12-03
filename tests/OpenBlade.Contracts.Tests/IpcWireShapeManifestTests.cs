@@ -30,6 +30,7 @@ public sealed class IpcWireShapeManifestTests
         Assert.Contains("property blade18KeyboardLayoutId:System.Byte? member", manifest, StringComparison.Ordinal);
         Assert.Contains("property blade14KeyboardEdition:System.Byte? member", manifest, StringComparison.Ordinal);
         Assert.Contains("property hostManagedLaptopControls:System.Collections.Generic.IReadOnlySet<OpenBlade.Contracts.OneShotLaptopControl> member", manifest, StringComparison.Ordinal);
+        Assert.Contains("property keyboardEffectReadbackUnavailable:System.Boolean member ignore=WhenWritingDefault", manifest, StringComparison.Ordinal);
         Assert.Contains("property fanSpeedRangesByPerformancePreset:System.Collections.Generic.IReadOnlyDictionary<OpenBlade.Contracts.PerformancePreset,OpenBlade.Contracts.FanSpeedRange> member", manifest, StringComparison.Ordinal);
         Assert.Contains("derived setFanStopMode=OpenBlade.Contracts.SetFanStopModeRequest", manifest, StringComparison.Ordinal);
         Assert.Contains("derived setFanStopSettings=OpenBlade.Contracts.SetFanStopSettingsRequest", manifest, StringComparison.Ordinal);
@@ -103,6 +104,8 @@ public sealed class IpcWireShapeManifestTests
             89 => "DF84C6FAB3E8A12689F1F0CFC6AFECFC75A1411F8BA10B51757DE3FF5C931DE3",
             // Protocol 90 reports cooling-pad lighting left in place while OpenBlade controls the fan.
             90 => "5272DE3A5FC984CA2D9E78FB756E1667E07D26C7A11B1AAE61794E63E5B87BCE",
+            // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
+            91 => "DE09D4A668CFE07994C19270C9668E9711E35E190029194BA5076526B783D52A",
             _ => null,
         };
 
