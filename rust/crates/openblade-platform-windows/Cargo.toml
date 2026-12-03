@@ -8,6 +8,14 @@ publish.workspace = true
 
 [features]
 controller-process-compile-check = ["windows-sys/Win32_System_Services"]
+# Fan Stop guardian admission readers and the reviewed InpOut driver file
+# pin. Queries only: no device open, service control or setting change.
+fan-stop-admission = [
+    "openblade-domain/fan-stop",
+    "windows-sys/Wdk_System_SystemServices",
+    "windows-sys/Win32_System_Power",
+    "windows-sys/Win32_System_Services",
+]
 scripted-display = []
 # Production manual HDR writer (SET_HDR_STATE). Never implied by scripted-display.
 display-hdr-write = []

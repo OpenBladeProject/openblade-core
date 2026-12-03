@@ -13,6 +13,8 @@
 //! one-byte port, and the host injects every clock.
 
 #[cfg(feature = "fan-stop")]
+pub mod admission;
+#[cfg(feature = "fan-stop")]
 pub mod contract;
 #[cfg(feature = "fan-stop")]
 pub mod duty;

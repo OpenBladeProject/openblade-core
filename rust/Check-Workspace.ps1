@@ -94,13 +94,14 @@ try {
         # fan_stop_journal_vectors reads the managed direct-duty journal and coordinator
         # vectors and pins the journal's crash points; fan_stop_sampler pins the safety
         # sampler and its admission conditions. fan_stop_mailbox pins the reviewed contract
-        # catalog and the direct-duty Stop and Auto through the typed EC mailbox. All five compile
-        # only with the fan-stop feature.
+        # catalog and the direct-duty Stop and Auto through the typed EC mailbox. fan_stop_admission
+        # reads the managed guardian admission vectors and pins the capture stage and refusal
+        # order. All six compile only with the fan-stop feature.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
-            'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox')
+            'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
@@ -278,6 +279,18 @@ try {
             # thermal-history for its reservation and journal codecs.
             if ($domainFeatures -cne 'driver-mode-history=,fan-stop=dep:serde+dep:serde_json+dep:sha2,hyperboost=hyperboost-exit,hyperboost-exit=,profile-set=,thermal-convergence=thermal-history,thermal-history=dep:serde+dep:serde_json+dep:sha2') {
                 throw "Unreviewed openblade-domain features: $domainFeatures"
+            }
+        }
+        if ($isWindowsPlatform) {
+            $platformFeatures = @($package.features.PSObject.Properties | ForEach-Object {
+                $_.Name + '=' + (@($_.Value | Sort-Object) -join '+')
+            }) -join ','
+            # Off-by-default backends add only reviewed Windows SDK modules. fan-stop-admission
+            # is the one feature that enables an openblade-domain feature: the Fan Stop
+            # guardian's admission readers and driver pin need the fan-stop domain, whose
+            # serde, serde_json and sha2 roots stay the domain's own optional dependencies.
+            if ($platformFeatures -cne 'controller-process-compile-check=windows-sys/Win32_System_Services,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu') {
+                throw "Unreviewed openblade-platform-windows features: $platformFeatures"
             }
         }
         $expectedCli = if ($isCli) { @($expectedCliDependencies.Keys | Sort-Object) -join ',' } else { '' }
