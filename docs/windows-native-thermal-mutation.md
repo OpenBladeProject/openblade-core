@@ -3591,9 +3591,106 @@ Deviations from managed:
   failed, so the command reason is kept.
 
 Still to do: the InpOut `BytePort` and its handle (slice 3's later edge),
-driver, SMBIOS and host admission (slice 4), the guardian process and the
-session that wires `Ledger` to the journal (slice 5), and the Service
-backend (slice 6).
+the guardian process and the session that wires `Ledger` to the journal
+(slice 5), and the Service backend (slice 6). Admission is below.
+
+### Guardian admission (domain and readers)
+
+`fan_stop::admission` in `openblade-domain` (`fan-stop`) ports the Service
+owner's admission: the stages of `So6120WindowsSupervisedMetadata`,
+`So6120SupervisedAdmission.MatchesDriver`, the decisions of
+`So6120NativeAcquisition.PinDriverFile`, `So6120ServiceModelAdmission`
+and `So6120ServiceDutyPlatform.Assess`. Each stage reads through a small
+trait. `openblade-platform-windows` implements the Host, Smbios,
+ConsoleAndPower and Driver readers and the driver file pin behind its
+`fan-stop-admission` feature. Every reader is a query: none changes a
+setting, controls a service or opens a device, and nothing opens
+`\\.\inpoutx64`. The HID and Controllers readers and the owner that runs
+the stages belong to slices 5 and 6. The contract table stays
+`fan_stop::contract`.
+
+- Capture runs managed's stages in order: Platform (Windows, x64
+  process), Host, Smbios, Hid, ConsoleAndPower, Driver, Controllers. The
+  first failing read names its stage and error code. A malformed SMBIOS
+  table is not a read failure: it yields no EC version, which the model
+  check refuses.
+- Host: x64 Windows 11 client (10.0.22000 or later), then the manufacturer
+  and the exact product name in `HARDWARE\DESCRIPTION\System\BIOS`, then in
+  `SYSTEM\CurrentControlSet\Control\SystemInformation`, from the 64-bit
+  registry view, unexpanded. The first failing read is the refusal, with
+  managed's reason and wire value. SKU and BIOS version are read
+  best-effort as diagnostics and never refuse.
+- Smbios: the boot's raw `RSMB` table, 8 bytes to 1 MiB, parsed by a pure
+  function. A header length that disagrees, a structure shorter than its
+  header or past the table, an unterminated string set, a second Type 0, a
+  Type 0 too short for the EC fields or reporting `FFh`, or no four-byte
+  Type 127 yields no EC version.
+- Hid: the contract's exact vendor and product, usage page 1, usage 2 and
+  91-byte feature reports.
+- ConsoleAndPower: the AC line status, the process session, interactivity
+  and the active console session.
+- Driver: the `inpoutx64` service's `ImagePath` names
+  `%windir%\System32\Drivers\inpoutx64.sys` (or its `\SystemRoot\`,
+  `%SystemRoot%\` or relative form); the service is a running kernel
+  driver (type 1, status 4); the file is not a reparse point, is exactly
+  15008 bytes and has the reviewed SHA-256; and the DOS device targets
+  `\Device\inpoutx64`. This is raw hardware admission, not the
+  installed-driver API compatibility policy: another InpOut build is
+  refused until it is reviewed.
+- Assessment refuses in managed's order: unresolved power, stale metadata
+  (run, ordering and the 5 s age), the model (journal identity, host, EC
+  version, HID), session, driver, controllers, then handoff. Firmware
+  selection and the initial and acquire refusals keep managed's messages.
+- Fresh per submission: an owner captures again before every command. Once
+  the driver file is pinned it reuses only the boot EC version, because the
+  table is the boot's, and the pinned digest, because the share-read pin
+  prevents writes. The Driver stage still rereads `ImagePath`, the SCM
+  type and status, the reparse attribute, the DOS target and the pin's
+  length. Every other stage is read afresh.
+- The pin checks the path rule first, then refuses a reparse point at every
+  component below the root, opens the file share-read without following a
+  reparse point, and requires the held handle to be a regular file whose
+  normalized final path is the expected one. Only then does it compare the
+  held file's length and SHA-256. While held, the file cannot be written,
+  renamed or deleted.
+
+`FanStopAdmissionNativeVectorsTests` (`OpenBlade.Service.Tests`,
+regenerated with `OPENBLADE_REGENERATE_NATIVE_FAN_STOP_ADMISSION_VECTORS`)
+records the managed host identity reads, SMBIOS parsing, HID path parsing
+and targeting, driver path rules and metadata, model assessment, firmware
+selection and refusal messages into
+`tools/openblade-windows-host/tests/data/fan-stop-admission-vectors.json`.
+`openblade-domain/tests/fan_stop_admission.rs` replays every row and pins
+the capture, assessment and acquire orders from managed's source, which
+cannot run offline. The platform tests drive the readers' decisions with
+scripted values and the pin against private temporary files, including
+junctions, a leaf symbolic link where one can be made, and wrong length,
+digest and path. No test reads the registry, firmware tables, SCM, power
+or session state.
+
+Deviations from managed:
+
+- Path and digest text compares without case for ASCII letters only. A
+  non-ASCII case variant that `OrdinalIgnoreCase` would accept is refused.
+- The pin and the reader's file open are stricter, as above. Managed checks
+  only the leaf's reparse attribute and follows a leaf replaced afterwards.
+- A HID interface list containing a lone surrogate is refused, and a
+  registry string keeps an embedded NUL, so neither can match.
+- Failures carry HRESULT codes rather than .NET exception types. Most are
+  `HRESULT_FROM_WIN32` of the failed call, so a missing driver service
+  reports `ERROR_SERVICE_DOES_NOT_EXIST` rather than managed's
+  `InvalidOperationException`. The codes are diagnostic; every failure
+  still refuses.
+- A native architecture managed does not name fails the platform read
+  rather than reporting a mismatch; both refuse.
+- The Windows directory is the system directory
+  (`GetSystemWindowsDirectoryW`), from which the kernel loads drivers,
+  rather than a per-user known folder.
+- Managed's `RegistrySourcesMismatch` checks cannot fail on the
+  model-scoped path, and the developer exact-version identity is not part
+  of the Service's admission; neither is ported.
+- The domain owns the SHA-256 dependency, so the platform feature adds
+  only Windows SDK modules.
 
 ## Submission, ambiguity and finite transport lifetime
 
