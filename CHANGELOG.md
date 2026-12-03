@@ -11,6 +11,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Fixed
 
+- Display settings now list every refresh rate the built-in screen supports, such as 60 Hz and 144 Hz on the Blade 14 (2021, RZ09-0370). Before, laptops whose screen does not use the newer DisplayID timing format showed only the current rate. ([#1044](https://github.com/OpenBladeProject/openblade-core/pull/1044))
 - Experimental Razer-driver media keys no longer stop working when the laptop freezes briefly around a display or power change on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528) and Blade 18 (2023, RZ09-0484). OpenBlade restarts its key helper on its own. ([#1035](https://github.com/OpenBladeProject/openblade-core/pull/1035))
 
 ## [0.78.1-nightly.119] - 2026-11-30
