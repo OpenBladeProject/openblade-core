@@ -896,6 +896,16 @@ jobs:
           $widest = 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'
           # Capture the exit code instead of throwing, so the output is printed first.
           $PSNativeCommandUseErrorActionPreference = $false
+          # The client contract and its scripted client, in the library.
+          $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-client-v1 -- fan_stop_client
+          $exit = $LASTEXITCODE
+          $output
+          if ($exit -ne 0) {
+            throw "fan_stop_client failed (exit $exit)."
+          }
+          if (-not ($output -match '^test result: ok. [1-9]')) {
+            throw "No fan_stop_client tests ran."
+          }
           foreach ($features in @('service-fan-stop-guardian-client-v1', "$widest,service-fan-stop-guardian-client-v1")) {
             $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-service-candidate --features $features -- fan_stop
             $exit = $LASTEXITCODE
