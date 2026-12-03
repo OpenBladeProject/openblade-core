@@ -38,6 +38,9 @@ use std::time::{Duration, Instant};
 
 /// Managed `Acquire`'s bound on the CPU reader's preparation.
 pub(crate) const PREPARATION: Duration = Duration::from_secs(10);
+/// How often a waiting preparation looks at the caller's stop request,
+/// which managed's cancellation token delivers at once.
+const STOP_POLL: Duration = Duration::from_millis(50);
 /// Managed `MaximumSampleAge` in real time, for the waits the owner's
 /// clock cannot interrupt.
 const MAXIMUM_AGE: Duration = ticks(MAXIMUM_SAMPLE_AGE);
@@ -149,9 +152,13 @@ pub struct SamplerWorker<C: Clock> {
 
 impl<C: Clock + Send + 'static> SamplerWorker<C> {
     /// Managed `Acquire`'s preparation, then the sampler: prepares `source`
-    /// on the reader thread within `PREPARATION` (10 s) and, once it is ready,
-    /// starts the worker. `Err` names the preparation outcome; a
-    /// preparation still running is left to finish on its own thread, and
+    /// on the reader thread within `PREPARATION` (10 s) or until
+    /// `stop_requested`, the caller's stop that managed passes as the
+    /// preparation's cancellation token, and, once it is ready, starts the
+    /// worker. `Err` is the preparation outcome as managed reports it: its
+    /// exception's type with whether the caller had asked to stop, or
+    /// `NotReady`. A stop requested before the preparation prepares nothing;
+    /// a preparation still running is left to finish on its own thread, and
     /// no cycle ever starts.
     pub fn start<T, V>(
         settings: FanStopSettings,
@@ -159,12 +166,18 @@ impl<C: Clock + Send + 'static> SamplerWorker<C> {
         clock: C,
         source: T,
         sources: V,
+        stop_requested: &dyn Fn() -> bool,
     ) -> Result<Self, String>
     where
         T: TemperatureSource,
         V: VolatileSources + Send + 'static,
     {
         let sampler = SafetySampler::new(settings).ok_or("ArgumentException")?;
+        // Managed `WaitAsync` and `PrepareAsync` both refuse a token that is
+        // already cancelled, before any reader work.
+        if stop_requested() {
+            return Err(failed(CANCELED, true));
+        }
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 sampler,
@@ -192,19 +205,11 @@ impl<C: Clock + Send + 'static> SamplerWorker<C> {
         // The reader ends when the job channel closes; a refused
         // preparation drops it here.
         let _ = jobs.send(Job::Prepare);
-        let (mut state, answered) = shared.wait_for(shared.lock(), Some(PREPARATION), |state| {
-            state.reply.is_some()
-        });
-        let prepared = match state.reply.take() {
-            Some(Reply::Prepared(prepared)) if answered => prepared,
-            _ => Err("TimeoutException".into()),
-        };
-        match prepared {
+        match await_preparation(&shared, stop_requested) {
             Ok(true) => {}
             Ok(false) => return Err("NotReady".into()),
-            Err(outcome) => return Err(outcome),
+            Err(exception) => return Err(failed(&exception, stop_requested())),
         }
-        drop(state);
         let worker = Worker {
             shared: shared.clone(),
             clock: clock.clone(),
@@ -225,6 +230,43 @@ impl<C: Clock + Send + 'static> SamplerWorker<C> {
 impl<C: Clock> Drop for SamplerWorker<C> {
     fn drop(&mut self) {
         stop(&self.shared);
+    }
+}
+
+/// What managed's cancelled `WaitAsync` raises.
+const CANCELED: &str = "TaskCanceledException";
+
+/// Managed's preparation refusal for an exception: its type, and whether
+/// the caller had asked to stop (`canceled={token.IsCancellationRequested}`).
+fn failed(exception: &str, stop_requested: bool) -> String {
+    let canceled = if stop_requested { "True" } else { "False" };
+    format!("{exception}; canceled={canceled}")
+}
+
+/// Waits for the reader's answer to the preparation, for at most
+/// `PREPARATION` and only until the caller asks to stop: whether the source
+/// is ready, or the exception managed's wait raises.
+fn await_preparation(shared: &Shared, stop_requested: &dyn Fn() -> bool) -> Result<bool, String> {
+    let until = Instant::now() + PREPARATION;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let (mut state, answered) =
+            shared.wait_for(shared.lock(), Some(left.min(STOP_POLL)), |state| {
+                state.reply.is_some()
+            });
+        if answered {
+            return match state.reply.take() {
+                Some(Reply::Prepared(prepared)) => prepared,
+                _ => Err("InvalidOperationException".into()),
+            };
+        }
+        drop(state);
+        if stop_requested() {
+            return Err(CANCELED.into());
+        }
+        if left.is_zero() {
+            return Err("TimeoutException".into());
+        }
     }
 }
 

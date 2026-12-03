@@ -415,6 +415,7 @@ fn sampler(source: Temperatures) -> SamplerWorker<MonotonicClock> {
         MonotonicClock::new(),
         source,
         SamplerSources::new(Volatile { console: CONSOLE }, Arc::new(|| true)),
+        &|| false,
     )
     .unwrap()
 }

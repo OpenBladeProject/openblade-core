@@ -389,6 +389,7 @@ where
                 WindowsAdmissionReaders,
                 self.shell.original_service_running.clone(),
             ),
+            &*self.shell.stop_requested,
         )
     }
 

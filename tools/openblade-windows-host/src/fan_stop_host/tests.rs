@@ -556,7 +556,7 @@ fn start_with(
         log: log.clone(),
     };
     let sources = SamplerSources::new(Volatile { console }, Arc::new(|| true));
-    let worker = SamplerWorker::start(settings, BINDING, clock, source, sources);
+    let worker = SamplerWorker::start(settings, BINDING, clock, source, sources, &|| false);
     (worker, log)
 }
 
@@ -709,9 +709,11 @@ fn a_changed_session_ends_stop_before_any_temperature_read() {
 fn a_reader_that_is_not_ready_starts_no_cycle() {
     for (prepared, expected) in [
         (Ok(false), "NotReady"),
+        // Managed names a failed preparation's exception and whether the
+        // caller had asked to stop.
         (
             Err("UnauthorizedAccessException".to_owned()),
-            "UnauthorizedAccessException",
+            "UnauthorizedAccessException; canceled=False",
         ),
     ] {
         let (worker, log) = start_with(
@@ -724,6 +726,102 @@ fn a_reader_that_is_not_ready_starts_no_cycle() {
         eventually(|| log.lock().unwrap().dropped);
         assert_eq!(log.lock().unwrap().reads, 0);
     }
+}
+
+/// A source whose preparation reports that it began and then blocks until
+/// the test releases it.
+struct SlowPreparation {
+    began: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+    log: Arc<Mutex<Log>>,
+}
+
+impl TemperatureSource for SlowPreparation {
+    fn prepare(&mut self) -> Result<bool, String> {
+        let _ = self.began.send(());
+        let _ = self.release.recv();
+        Ok(true)
+    }
+
+    fn read(&mut self, _: bool, _: &AtomicBool) -> Result<Reading, String> {
+        self.log.lock().unwrap().reads += 1;
+        Ok(COOL)
+    }
+}
+
+impl Drop for SlowPreparation {
+    fn drop(&mut self) {
+        self.log.lock().unwrap().dropped = true;
+    }
+}
+
+/// A caller's stop ends a running preparation at once, far inside its 10 s
+/// bound, with managed's cancelled outcome. No cycle starts and nothing is
+/// read; the preparation is left to finish on its own thread, and its
+/// source goes when it returns.
+#[test]
+fn a_stop_requested_during_preparation_ends_it_at_once_and_reads_nothing() {
+    let (began, begun) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let log = Arc::new(Mutex::new(Log::default()));
+    let source = SlowPreparation {
+        began,
+        release: held,
+        log: log.clone(),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let caller = stop.clone();
+    let stopping = std::thread::spawn(move || {
+        begun.recv().unwrap();
+        caller.store(true, Ordering::SeqCst);
+    });
+    let started = std::time::Instant::now();
+    let worker = SamplerWorker::start(
+        FanStopSettings::default(),
+        BINDING,
+        FakeClock(Arc::new(AtomicI64::new(START))),
+        source,
+        SamplerSources::new(Volatile { console: CONSOLE }, Arc::new(|| true)),
+        &|| stop.load(Ordering::SeqCst),
+    );
+    assert_eq!(
+        worker.err().as_deref(),
+        Some("TaskCanceledException; canceled=True")
+    );
+    assert!(started.elapsed() < safety::PREPARATION / 4);
+    stopping.join().unwrap();
+    assert!(!log.lock().unwrap().dropped);
+    drop(release);
+    eventually(|| log.lock().unwrap().dropped);
+    assert_eq!(log.lock().unwrap().reads, 0);
+}
+
+/// A stop requested before the sampler starts prepares nothing.
+#[test]
+fn a_stop_requested_before_preparation_prepares_nothing() {
+    let (began, begun) = std::sync::mpsc::channel();
+    let (_release, held) = std::sync::mpsc::channel::<()>();
+    let log = Arc::new(Mutex::new(Log::default()));
+    let source = SlowPreparation {
+        began,
+        release: held,
+        log: log.clone(),
+    };
+    let worker = SamplerWorker::start(
+        FanStopSettings::default(),
+        BINDING,
+        FakeClock(Arc::new(AtomicI64::new(START))),
+        source,
+        SamplerSources::new(Volatile { console: CONSOLE }, Arc::new(|| true)),
+        &|| true,
+    );
+    assert_eq!(
+        worker.err().as_deref(),
+        Some("TaskCanceledException; canceled=True")
+    );
+    assert!(log.lock().unwrap().dropped);
+    assert!(begun.try_recv().is_err());
+    assert_eq!(log.lock().unwrap().reads, 0);
 }
 
 #[test]
