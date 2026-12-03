@@ -50,6 +50,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-domain-vectors.json" Link="fan-stop-domain-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-reservation-vectors.json" Link="fan-stop-reservation-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-admission-vectors.json" Link="fan-stop-admission-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-platform-vectors.json" Link="fan-stop-platform-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/capability-record-vectors.json" Link="capability-record-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/display-brightness-hid-vectors.json" Link="display-brightness-hid-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/performance-shortcut-vectors.json" Link="performance-shortcut-vectors.json" CopyToOutputDirectory="PreserveNewest" />

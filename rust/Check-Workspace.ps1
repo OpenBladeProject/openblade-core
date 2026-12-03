@@ -286,10 +286,12 @@ try {
                 $_.Name + '=' + (@($_.Value | Sort-Object) -join '+')
             }) -join ','
             # Off-by-default backends add only reviewed Windows SDK modules. fan-stop-admission
-            # is the one feature that enables an openblade-domain feature: the Fan Stop
+            # is the one feature that enables openblade-domain features: the Fan Stop
             # guardian's admission readers and driver pin need the fan-stop domain, whose
-            # serde, serde_json and sha2 roots stay the domain's own optional dependencies.
-            if ($platformFeatures -cne 'controller-process-compile-check=windows-sys/Win32_System_Services,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu') {
+            # serde, serde_json and sha2 roots stay the domain's own optional dependencies,
+            # and the pure profile-set rules for managed's OrdinalIgnoreCase. fan-stop-port,
+            # the InpOut mailbox port, adds nothing beyond it.
+            if ($platformFeatures -cne 'controller-process-compile-check=windows-sys/Win32_System_Services,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu') {
                 throw "Unreviewed openblade-platform-windows features: $platformFeatures"
             }
         }

@@ -288,6 +288,17 @@ jobs:
           cargo test --locked -p openblade-platform-windows --features fan-stop-admission --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-platform-windows --features fan-stop-admission --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The Fan Stop InpOut mailbox port is off by default too. Its tests drive a
+      # scripted device and the managed port vectors; none opens the InpOut device or
+      # issues an IOCTL.
+      - name: Test and lint the Windows Fan Stop InpOut port
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features fan-stop-port --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features fan-stop-port --all-targets --target ${{ matrix.target }} -- -D warnings
+
       - name: Test the macOS discovery pilot
         if: runner.os == 'macOS'
         run: |
