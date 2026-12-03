@@ -3590,9 +3590,9 @@ Deviations from managed:
   `JournalUnresolved` first: the panic cannot say which callback write
   failed, so the command reason is kept.
 
-Still to do: the InpOut `BytePort` and its handle (slice 3's later edge),
-the guardian process and the session that wires `Ledger` to the journal
-(slice 5), and the Service backend (slice 6). Admission is below.
+The InpOut `BytePort` and its handle are below (guardian port). Still to
+do: the guardian process and the session that wires `Ledger` to the
+journal (slice 5), and the Service backend (slice 6). Admission is below.
 
 ### Guardian admission (domain and readers)
 
@@ -3601,13 +3601,13 @@ owner's admission: the stages of `So6120WindowsSupervisedMetadata`,
 `So6120SupervisedAdmission.MatchesDriver`, the decisions of
 `So6120NativeAcquisition.PinDriverFile`, `So6120ServiceModelAdmission`
 and `So6120ServiceDutyPlatform.Assess`. Each stage reads through a small
-trait. `openblade-platform-windows` implements the Host, Smbios,
-ConsoleAndPower and Driver readers and the driver file pin behind its
-`fan-stop-admission` feature. Every reader is a query: none changes a
-setting, controls a service or opens a device, and nothing opens
-`\\.\inpoutx64`. The HID and Controllers readers and the owner that runs
-the stages belong to slices 5 and 6. The contract table stays
-`fan_stop::contract`.
+trait. `openblade-platform-windows` implements all six readers (Host,
+Smbios, Hid, ConsoleAndPower, Driver and Controllers) and the driver file
+pin behind its `fan-stop-admission` feature. Every reader is a query: none
+changes a setting or controls a service, the only device it opens is a
+HID interface with no access rights to read its identity, and nothing
+opens `\\.\inpoutx64`. The owner that runs the stages belongs to slices 5
+and 6. The contract table stays `fan_stop::contract`.
 
 - Capture runs managed's stages in order: Platform (Windows, x64
   process), Host, Smbios, Hid, ConsoleAndPower, Driver, Controllers. The
@@ -3625,12 +3625,19 @@ the stages belong to slices 5 and 6. The contract table stays
   header or past the table, an unterminated string set, a second Type 0, a
   Type 0 too short for the EC fields or reporting `FFh`, or no four-byte
   Type 127 yields no EC version.
-- Hid: the contract's exact vendor and product, usage page 1, usage 2 and
-  91-byte feature reports. The HID firmware version is device metadata and
+- Hid: the present HID interfaces, each target opened as managed's
+  `MetadataOnlyHid` (no access rights, share read and write) for its
+  attributes and caps only. The contract's exact vendor and product, usage
+  page 1, usage 2 and 91-byte feature reports. The HID firmware version is device metadata and
   is ignored, as managed since 59e98a48 (0.79.2): exact RZ09-0581 units
   report a nonzero one.
 - ConsoleAndPower: the AC line status, the process session, interactivity
   and the active console session.
+- Controllers: every process and every Win32 service in any state.
+  `OpenBlade.Service` processes are writers; a known controller process,
+  or a service whose key or display name is a controller alias and that is
+  not stopped, is detected. Like managed, the SCM enumeration omits a
+  service whose security descriptor denies this caller status access.
 - Driver: the `inpoutx64` service's `ImagePath` names
   `%windir%\System32\Drivers\inpoutx64.sys` (or its `\SystemRoot\`,
   `%SystemRoot%\` or relative form); the service is a running kernel
@@ -3674,6 +3681,12 @@ scripted values and the pin against private temporary files, including
 junctions, a leaf symbolic link where one can be made, non-canonical
 Windows directory spellings, and wrong length, digest and path. No test
 reads the registry, firmware tables, SCM, power or session state.
+`FanStopPlatformNativeVectorsTests` (regenerated with
+`OPENBLADE_REGENERATE_NATIVE_FAN_STOP_PLATFORM_VECTORS`) records the HID
+stage's exception HResults, the controller names and their comparisons,
+and managed's alias and process lists into
+`fan-stop-platform-vectors.json`; the HID and Controllers sequences run
+over scripted suppliers against those rows.
 
 Deviations from managed:
 
@@ -3701,7 +3714,53 @@ Deviations from managed:
   model-scoped path, and the developer exact-version identity is not part
   of the Service's admission; neither is ported.
 - The domain owns the SHA-256 dependency, so the platform feature adds
-  only Windows SDK modules.
+  only Windows SDK modules, plus the domain's pure `profile-set` rules for
+  managed's `OrdinalIgnoreCase` name comparisons.
+- The HID probe opens only a `\\?\hid#` interface path. Any other path is
+  refused as its candidate's failure (`ERROR_INVALID_NAME`) without an
+  open; managed opens whatever the enumeration returned.
+- The service list is read to completion with the resume handle. Managed
+  ignores its second `EnumServicesStatusEx` result and can admit a list
+  cut short by a service registered between its two calls.
+
+### Guardian port (InpOut)
+
+`fan_stop_port` (`openblade-platform-windows`, `fan-stop-port`) ports
+`So6120InpOutBytePort`, `So6120OwnedInpOutHandle` and
+`So6120NativeAcquisition.OpenDevice`. Its one entry, `open_mailbox`, takes
+the held driver pin, opens `\\.\inpoutx64` with no access rights and
+returns the domain `Mailbox` over the port, which exposes nothing else.
+The port issues only the reviewed byte IOCTLs on the fixed `0x300`/`0x301`
+pair, with managed's encodings and result mapping
+(`fan-stop-platform-vectors.json`). It holds its own share of the pin
+until its handle closes; a release that is not known clean keeps the pin
+for the process.
+
+Deviations from managed:
+
+- One port at a time per process. Opening takes a process latch before the
+  device, as managed takes its `Global\OpenBlade.SO6120.SupervisedDirectDuty`
+  semaphore, and refuses with managed's "already active" message while a
+  port is open. A failed or unresolved release keeps the latch for the
+  process, as managed retains an unresolved owner. The latch is
+  process-wide, where managed's semaphore is machine-wide.
+- The device is opened overlapped, so a request the driver stack pends is
+  bounded by its budget: it is cancelled and drained for 250 ms. One that
+  still has not completed reports `MayHavePerformed`, keeps its buffers for
+  the process, and fences the port: later calls are refused as by a
+  disposed managed port, and the release fails. Managed blocks instead.
+- That bound covers only pended requests. The reviewed driver completes
+  its byte IOCTLs in dispatch (`so6120-host-mailbox-contract.md`), so a
+  stall there blocks the call as it blocks managed: the budget is not a
+  watchdog for the guardian.
+- A request whose event or buffers cannot be allocated is reported not
+  performed. The port never raises.
+
+The port's tests drive its sequences over a scripted device and its
+overlapped machinery over a private temporary file opened as the device
+is: an immediate refusal, a synchronous completion, a request that pends
+and completes, one cancelled after its budget, and one abandoned. No test
+opens `\\.\inpoutx64`.
 
 ## Submission, ambiguity and finite transport lifetime
 
