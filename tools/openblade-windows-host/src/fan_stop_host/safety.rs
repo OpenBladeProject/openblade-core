@@ -61,8 +61,10 @@ pub trait TemperatureSource: Send + 'static {
     /// Managed `ReadAsync`, or `ReadForFanStopAsync` for the Custom end
     /// mode. `cancel` is set once the cycle's bound has passed or the
     /// sampler stops; a reading it can no longer vouch for is `None`.
-    /// `Err` names a failure, which ends Stop as a safety condition.
-    fn read(&mut self, for_fan_stop: bool, cancel: &AtomicBool) -> Result<Reading, String>;
+    /// `Err` names a failure, which ends Stop as a safety condition. The
+    /// flag is this cycle's own, shared so that a source reading on threads
+    /// of its own can hand it to them.
+    fn read(&mut self, for_fan_stop: bool, cancel: &Arc<AtomicBool>) -> Result<Reading, String>;
 }
 
 /// One cycle's observation, before its completion stamp.
@@ -160,6 +162,14 @@ impl<C: Clock + Send + 'static> SamplerWorker<C> {
     /// `NotReady`. A stop requested before the preparation prepares nothing;
     /// a preparation still running is left to finish on its own thread, and
     /// no cycle ever starts.
+    ///
+    /// Settings the thermal policy refuses and a thread that cannot start
+    /// are reported in the same form. Managed raises the first from the
+    /// sampler's constructor, after the preparation and outside its refusal;
+    /// it cannot occur here or there, since the owner refuses malformed
+    /// settings before it acquires anything (`So6120ServiceDutyPlatform.cs`
+    /// 81, `fan_stop_owner::stop`). Managed has no counterpart of the
+    /// second.
     pub fn start<T, V>(
         settings: FanStopSettings,
         binding: SafetyBinding,
@@ -172,7 +182,8 @@ impl<C: Clock + Send + 'static> SamplerWorker<C> {
         T: TemperatureSource,
         V: VolatileSources + Send + 'static,
     {
-        let sampler = SafetySampler::new(settings).ok_or("ArgumentException")?;
+        let sampler = SafetySampler::new(settings)
+            .ok_or_else(|| failed("ArgumentException", stop_requested()))?;
         // Managed `WaitAsync` and `PrepareAsync` both refuse a token that is
         // already cancelled, before any reader work.
         if stop_requested() {
@@ -201,7 +212,7 @@ impl<C: Clock + Send + 'static> SamplerWorker<C> {
         std::thread::Builder::new()
             .name("fan-stop-sampler-reader".into())
             .spawn(move || reader.run(&received))
-            .map_err(|_| "ThreadStartException")?;
+            .map_err(|_| failed("ThreadStartException", stop_requested()))?;
         // The reader ends when the job channel closes; a refused
         // preparation drops it here.
         let _ = jobs.send(Job::Prepare);
@@ -218,7 +229,7 @@ impl<C: Clock + Send + 'static> SamplerWorker<C> {
         std::thread::Builder::new()
             .name("fan-stop-sampler".into())
             .spawn(move || worker.run())
-            .map_err(|_| "ThreadStartException")?;
+            .map_err(|_| failed("ThreadStartException", stop_requested()))?;
         Ok(Self { shared, clock })
     }
 
@@ -353,7 +364,7 @@ impl<C: Clock, T: TemperatureSource, V: VolatileSources> Reader<C, T, V> {
         // The source is dropped here, after its last read returned.
     }
 
-    fn observe(&mut self, cancel: &AtomicBool) -> Result<Observation, String> {
+    fn observe(&mut self, cancel: &Arc<AtomicBool>) -> Result<Observation, String> {
         let admission = observe_volatile_admission(&self.clock, &mut self.sources, self.binding)
             .map_err(|_| READ_FAILURE.to_owned())?;
         let temperature_started = self.clock.now();

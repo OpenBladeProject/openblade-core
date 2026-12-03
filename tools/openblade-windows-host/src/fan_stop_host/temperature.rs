@@ -25,25 +25,32 @@
 //! lease (`gpu_sampler::serve`). A read asks both at once and waits for both
 //! on the sampler's reader thread, so it returns only when neither is still
 //! reading. Managed reads them in turn; reading them side by side changes no
-//! value and leaves the cycle's two-second bound more room.
+//! value and leaves the cycle's two-second bound more room. A source whose
+//! readers could not start keeps the cause, and its preparation and every
+//! read fail with it.
 //!
-//! The cycle's cancellation reaches the GPU sample as managed's token does:
-//! it stops after the step it is in. A CPU sample that has started is left
-//! to its own 1 s bound, which keeps a healthy helper, and one that has not
-//! started is skipped. A cancelled read returns no reading at all.
+//! Both readers watch the cycle's own cancellation flag. It stops the GPU
+//! sample as managed's token does, after the step it is in. A CPU sample
+//! that has started is left to its own 1 s bound, which keeps a healthy
+//! helper where managed's token retires it, and one that has not started is
+//! skipped; a cycle is cancelled only once it has timed out or the sampler
+//! stops, so nothing uses that sample. A cancelled read returns no reading
+//! at all.
 //!
 //! Dropping the source ends both threads once the read they are in has
 //! returned. The GPU thread then ends a held NVML session. The CPU thread
 //! drops its supervisor and its runtime, which closes the helper's job, so
-//! Windows ends a helper that still runs. Nothing here waits for either: the
-//! owner's thread never reads a sensor and never waits for one, so no
-//! reading, however slow, delays the return to Automatic.
+//! Windows ends a helper that still runs; dropping the runtime first waits
+//! on that thread for a launch still in flight, the admission and process
+//! creation, whose helper it then ends the same way. Nothing else waits for
+//! either thread: the owner's thread never reads a sensor and never waits
+//! for one, so no reading, however slow, delays the return to Automatic.
 //!
 //! No sensor value is judged here. An incomplete, implausible or stale
 //! reading is the domain thermal policy's to refuse (`thermal::Sample`),
 //! and a cycle that outlives its bound is the sampler worker's (`safety`).
 
-use super::safety::TemperatureSource;
+use super::safety::{PREPARATION, TemperatureSource};
 use crate::cpu_worker::{PrivateChild, Supervisor};
 use crate::gpu_sampler::{self, Cancellation, Factory, Reader};
 use openblade_domain::fan_stop::sampler::Reading;
@@ -65,13 +72,20 @@ use tokio::{
 /// What a cancelled managed read raises.
 const CANCELED: &str = "OperationCanceledException";
 /// What a managed read raises once its source is disposed: here, a reader
-/// thread that could not start or has ended.
+/// thread that has ended.
 const DISPOSED: &str = "ObjectDisposedException";
-/// How often a waiting read looks at its cycle's cancellation.
-const CANCEL_POLL: Duration = Duration::from_millis(20);
+/// How long past the supervisor's own 10 s readiness bound a preparation
+/// waits for its answer, so the wait is bounded here as well.
+const PREPARATION_MARGIN: Duration = Duration::from_secs(1);
 
 /// The installed CPU and GPU temperature readers of one activation.
 pub struct Temperatures {
+    /// The reader threads, or why they could not start.
+    readers: Result<Readers, String>,
+}
+
+/// The requests of the two reader threads. Dropping them ends the threads.
+struct Readers {
     cpu: UnboundedSender<CpuJob>,
     gpu: mpsc::Sender<GpuJob>,
 }
@@ -91,8 +105,7 @@ impl Temperatures {
     }
 
     /// The source over the helpers `attach` launches and the sampler `gpu`
-    /// builds. A thread that cannot start drops its requests, so every read
-    /// then fails as a disposed source's does.
+    /// builds.
     fn over<S>(
         attach: impl FnMut() -> io::Result<PrivateChild<S>> + Send + 'static,
         gpu: Factory,
@@ -100,50 +113,82 @@ impl Temperatures {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        Self {
+            readers: Readers::start(attach, gpu),
+        }
+    }
+
+    fn readers(&self) -> Result<&Readers, String> {
+        self.readers.as_ref().map_err(String::clone)
+    }
+}
+
+/// Why a reader could not start, as every preparation and read then fails.
+fn not_started(reader: &str, error: &io::Error) -> String {
+    format!("IOException: the {reader} temperature reader did not start ({error})")
+}
+
+impl Readers {
+    /// Starts both threads, or names the one that could not start. The CPU
+    /// thread's runtime is built here, so a failure to build it is known
+    /// before any read.
+    fn start<S>(
+        attach: impl FnMut() -> io::Result<PrivateChild<S>> + Send + 'static,
+        gpu: Factory,
+    ) -> Result<Self, String>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| not_started("CPU", &error))?;
         let (cpu, cpu_jobs) = unbounded_channel();
-        let _ = thread::Builder::new()
+        thread::Builder::new()
             .name("fan-stop-cpu-temperature".into())
             .spawn(move || {
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return;
-                };
                 runtime.block_on(serve_cpu(attach, cpu_jobs));
-                // Dropping the runtime drops the helper's generation with
+                // Dropping the runtime waits for a launch still on its
+                // blocking pool, then drops the helper's generation with
                 // its job handle: a helper that still runs ends with it.
-            });
+            })
+            .map_err(|error| not_started("CPU", &error))?;
         let (gpu_jobs, gpu_requests) = mpsc::channel();
-        let _ = thread::Builder::new()
+        thread::Builder::new()
             .name("fan-stop-gpu-temperature".into())
             .spawn(move || {
                 gpu_sampler::serve(gpu, &gpu_requests, |sampler, job: GpuJob| {
                     let reading = sampler.read(job.reader, &Token(&job.cancel));
                     let _ = job.reply.send(reading);
                 });
-            });
-        Self { cpu, gpu: gpu_jobs }
+            })
+            .map_err(|error| not_started("GPU", &error))?;
+        Ok(Self { cpu, gpu: gpu_jobs })
     }
 }
 
 impl TemperatureSource for Temperatures {
     fn prepare(&mut self) -> Result<bool, String> {
+        let readers = self.readers()?;
         let (reply, prepared) = mpsc::channel();
-        self.cpu
+        readers
+            .cpu
             .send(CpuJob::Prepare(reply))
             .map_err(|_| DISPOSED)?;
-        prepared.recv().map_err(|_| DISPOSED.into())
+        match prepared.recv_timeout(PREPARATION + PREPARATION_MARGIN) {
+            Ok(ready) => Ok(ready),
+            Err(RecvTimeoutError::Timeout) => Err("TimeoutException".into()),
+            Err(RecvTimeoutError::Disconnected) => Err(DISPOSED.into()),
+        }
     }
 
-    fn read(&mut self, for_fan_stop: bool, cancel: &AtomicBool) -> Result<Reading, String> {
+    fn read(&mut self, for_fan_stop: bool, cancel: &Arc<AtomicBool>) -> Result<Reading, String> {
+        let readers = self.readers()?;
         if cancel.load(Ordering::Acquire) {
             return Err(CANCELED.into());
         }
-        // The token both readers watch, raised here once `cancel` is set.
-        let token = Arc::new(AtomicBool::new(false));
         let (gpu_reply, gpu) = mpsc::channel();
-        let gpu = self
+        let gpu_asked = readers
             .gpu
             .send(GpuJob {
                 reader: if for_fan_stop {
@@ -151,24 +196,22 @@ impl TemperatureSource for Temperatures {
                 } else {
                     Reader::ORDINARY
                 },
-                cancel: token.clone(),
+                cancel: cancel.clone(),
                 reply: gpu_reply,
             })
-            .ok()
-            .map(|()| gpu);
+            .is_ok();
         let (cpu_reply, cpu) = mpsc::channel();
-        let cpu = self
+        let cpu_asked = readers
             .cpu
             .send(CpuJob::Sample {
-                cancel: token.clone(),
+                cancel: cancel.clone(),
                 reply: cpu_reply,
             })
-            .ok()
-            .map(|()| cpu);
+            .is_ok();
         // Both replies are awaited whatever the first one is, so the read
         // returns only when neither reader is still reading.
-        let gpu = gpu.and_then(|reply| await_reply(&reply, cancel, &token));
-        let cpu = cpu.and_then(|reply| await_reply(&reply, cancel, &token));
+        let gpu = gpu_asked.then(|| gpu.recv().ok()).flatten();
+        let cpu = cpu_asked.then(|| cpu.recv().ok()).flatten();
         if cancel.load(Ordering::Acquire) {
             return Err(CANCELED.into());
         }
@@ -181,22 +224,6 @@ impl TemperatureSource for Temperatures {
             gpu_inactive: gpu.inactive,
             gpu_powered_down: gpu.powered_down,
         })
-    }
-}
-
-/// Waits for a reader's reply, raising `token` once `cancel` is set. None
-/// when the reader ended without replying.
-fn await_reply<T>(reply: &mpsc::Receiver<T>, cancel: &AtomicBool, token: &AtomicBool) -> Option<T> {
-    loop {
-        match reply.recv_timeout(CANCEL_POLL) {
-            Ok(value) => return Some(value),
-            Err(RecvTimeoutError::Disconnected) => return None,
-            Err(RecvTimeoutError::Timeout) => {
-                if cancel.load(Ordering::Acquire) {
-                    token.store(true, Ordering::Release);
-                }
-            }
-        }
     }
 }
 

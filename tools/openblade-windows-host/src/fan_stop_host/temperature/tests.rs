@@ -212,8 +212,8 @@ fn reading(cpu: Option<i32>, gpu: Option<i32>, inactive: bool, powered_down: boo
 }
 
 /// A cycle nobody cancelled.
-fn live() -> AtomicBool {
-    AtomicBool::new(false)
+fn live() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(false))
 }
 
 // --------------------------------------------------------------- the source
@@ -350,17 +350,16 @@ fn a_read_cancelled_before_it_starts_asks_no_reader() {
     let gpu = Gpu::new(Some(true), Power::On);
     let mut source = Temperatures::over(helpers.attach(), gpu.factory(LEASE));
     assert_eq!(
-        source.read(false, &AtomicBool::new(true)),
+        source.read(false, &Arc::new(AtomicBool::new(true))),
         Err("OperationCanceledException".into())
     );
     assert_eq!(helpers.attached(), 0);
     assert_eq!(gpu.workloads(), 0);
 }
 
-/// A cycle cancelled during the workload read reaches the GPU sample as
-/// managed's token: it stops after that step, before the D-state read and
-/// any NVML call, and the read is not a reading even though both readers
-/// replied.
+/// A cycle cancelled during the workload read stops the GPU sample as
+/// managed's token does: after that step, before the D-state read and any
+/// NVML call. The read is not a reading even though both readers replied.
 #[test]
 fn a_cancelled_read_stops_the_gpu_sample_and_is_not_a_reading() {
     let helpers = Helpers::serving(vec![Some(40_000)]);
@@ -374,8 +373,6 @@ fn a_cancelled_read_stops_the_gpu_sample_and_is_not_a_reading() {
     let read = thread::spawn(move || source.read(false, &cycle));
     entries.recv_timeout(Duration::from_secs(5)).unwrap();
     cancel.store(true, Ordering::Release);
-    // The waiting read relays the cancellation at its next look.
-    thread::sleep(CANCEL_POLL * 25);
     drop(release);
     assert_eq!(
         read.join().unwrap(),
@@ -398,6 +395,21 @@ fn dropping_the_source_retires_the_helper_and_ends_the_session() {
     drop(source);
     gpu.wait_for(&calls(&[&["init"], &READ, &["shutdown"]]));
     eventually(|| helpers.stop_requested(0));
+}
+
+/// A source whose readers could not start fails its preparation and every
+/// read with that cause, not as a disposed source.
+#[test]
+fn a_source_whose_readers_did_not_start_reports_why() {
+    let cause = not_started("GPU", &io::Error::from(io::ErrorKind::OutOfMemory));
+    assert!(cause.starts_with("IOException: the GPU temperature reader did not start ("));
+    let mut source = Temperatures {
+        readers: Err(cause.clone()),
+    };
+    assert_eq!(source.prepare(), Err(cause.clone()));
+    for for_fan_stop in [false, true] {
+        assert_eq!(source.read(for_fan_stop, &live()), Err(cause.clone()));
+    }
 }
 
 // ------------------------------------------------- under the sampler worker

@@ -470,7 +470,7 @@ impl TemperatureSource for Source {
         self.prepared.clone()
     }
 
-    fn read(&mut self, _: bool, cancel: &AtomicBool) -> Result<Reading, String> {
+    fn read(&mut self, _: bool, cancel: &Arc<AtomicBool>) -> Result<Reading, String> {
         let first = {
             let mut log = self.log.lock().unwrap();
             log.reads += 1;
@@ -728,6 +728,24 @@ fn a_reader_that_is_not_ready_starts_no_cycle() {
     }
 }
 
+/// Settings the thermal policy refuses are reported in the same form as
+/// any other failed preparation, and nothing is prepared. The owner refuses
+/// them before it acquires anything, as managed's does.
+#[test]
+fn malformed_settings_prepare_nothing() {
+    let malformed = FanStopSettings {
+        seconds_above_limit: 0,
+        ..FanStopSettings::default()
+    };
+    let (worker, log) = start_with(malformed, Ok(true), Answer::Reading(COOL), CONSOLE);
+    assert_eq!(
+        worker.err().as_deref(),
+        Some("ArgumentException; canceled=False")
+    );
+    assert!(log.lock().unwrap().dropped);
+    assert_eq!(log.lock().unwrap().reads, 0);
+}
+
 /// A source whose preparation reports that it began and then blocks until
 /// the test releases it.
 struct SlowPreparation {
@@ -743,7 +761,7 @@ impl TemperatureSource for SlowPreparation {
         Ok(true)
     }
 
-    fn read(&mut self, _: bool, _: &AtomicBool) -> Result<Reading, String> {
+    fn read(&mut self, _: bool, _: &Arc<AtomicBool>) -> Result<Reading, String> {
         self.log.lock().unwrap().reads += 1;
         Ok(COOL)
     }
