@@ -108,7 +108,10 @@ service-fan-stop-v1 = ["service-profiles-v1", "openblade-domain/fan-stop"]
 # stay in their own process, so this implies neither of their features, and
 # no packaged composition implies it: both package readers refuse the Fan
 # Stop it extends by name.
-service-fan-stop-guardian-client-v1 = ["service-fan-stop-v1"]
+service-fan-stop-guardian-client-v1 = [
+    "service-fan-stop-v1",
+    "openblade-platform-windows/fan-stop-admission",
+]
 # The scripted guardian client (`fan_stop_client::fake`) for tests outside
 # the library: the Service candidate's tests are another crate, so the
 # library's `cfg(test)` does not reach them. Only the dev-dependency on this

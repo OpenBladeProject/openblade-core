@@ -529,23 +529,39 @@ pub(super) fn native_status_source(
             inner.fan_stop_startup = mailbox.fan_stop_startup();
             inner.fan_stop_startup.load_windows();
         }
-        // The guardian controller, over the client that reports the guardian
-        // unavailable until the Windows client is composed here: it starts
-        // nothing, so every Stop is still refused as managed refuses it
-        // without a verified guardian. The controller keeps the store's
-        // disposition as the client read it.
+        // The guardian controller over managed's Windows client
+        // (`WindowsFanStopGuardianClient`), with the startup disposition read
+        // above. The client reports the guardian unavailable, and starts
+        // nothing, when its installation checks fail; its availability reads
+        // the reviewed contract and running EC firmware from the host's
+        // registry and SMBIOS, opening no device.
+        // The pump's input is the continuity the maintenance pass publishes.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         {
-            use openblade_windows_host::fan_stop_client::Unavailable;
-            let client = Arc::new(Unavailable::new(inner.fan_stop_startup.disposition()));
+            use openblade_platform_windows::fan_stop_admission::{
+                PROCESS_X64, WindowsAdmissionReaders,
+            };
+            use openblade_windows_host::fan_stop_client::{self, Continuation};
             let lifetime = origin.clone();
-            let continuity = super::thermal_mutation::FanStopContinuity::new(move || {
-                lifetime.verify().is_err() || lifetime.lifecycle.low_power_or_unknown()
-            });
+            let continuity = Arc::new(super::thermal_mutation::FanStopContinuity::new(
+                move || lifetime.verify().is_err() || lifetime.lifecycle.low_power_or_unknown(),
+            ));
+            let pump = continuity.clone();
+            let client = fan_stop_client::windows::installed(
+                inner.fan_stop_startup.disposition(),
+                || {
+                    super::thermal_mutation::fan_stop_availability(
+                        PROCESS_X64,
+                        &WindowsAdmissionReaders,
+                        &WindowsAdmissionReaders,
+                    )
+                },
+                move || pump.admission(),
+            );
             runtime.compose_fan_stop(
-                client,
+                Arc::from(client),
                 &mailbox,
-                Arc::new(continuity),
+                continuity,
                 super::thermal_mutation::new_fan_stop_operation,
             );
         }

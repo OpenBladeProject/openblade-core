@@ -157,9 +157,12 @@ pub(super) use fan_stop::service::DEFERRED as FAN_STOP_DEFERRED;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 // Only the native composition, which no test builds, composes the controller.
 #[cfg_attr(test, allow(unused_imports))]
-pub(super) use fan_stop::service::{
-    Continuity as FanStopContinuity, MAINTENANCE_INTERVAL as FAN_STOP_MAINTENANCE,
-    new_operation as new_fan_stop_operation,
+pub(super) use fan_stop::{
+    firmware::availability as fan_stop_availability,
+    service::{
+        Continuity as FanStopContinuity, MAINTENANCE_INTERVAL as FAN_STOP_MAINTENANCE,
+        new_operation as new_fan_stop_operation,
+    },
 };
 #[cfg(feature = "service-performance-shortcut-v1")]
 pub(super) use shortcut::Source as ShortcutSource;

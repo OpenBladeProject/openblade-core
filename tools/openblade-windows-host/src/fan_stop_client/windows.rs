@@ -82,7 +82,9 @@ mod tests;
 pub use client::Firmware;
 
 /// Managed's constructor (`WindowsFanStopGuardianClient.cs` 24-43): the
-/// startup disposition from the store first, then the guardian checks
+/// startup disposition the Service read from the store once
+/// (`ReservationStore` through `reservation::inspect_startup`, shared with
+/// its status and every writer), then the guardian checks
 /// (LocalSystem in a 64-bit process, the protected guardian image and its
 /// directory beside the Service). When a check fails, the client reports
 /// the guardian unavailable and can start nothing, as managed's does.
@@ -91,11 +93,11 @@ pub use client::Firmware;
 /// caches its answer for 5 s and reads it afresh before every start.
 /// `continuation` is the pump's Service input.
 pub fn installed(
+    startup: reservation::StartupDisposition,
     firmware: impl Firmware,
     continuation: impl Continuation,
 ) -> Box<dyn GuardianClient> {
     let store = crate::fan_stop_store::ReservationStore;
-    let startup = reservation::inspect_startup(&store);
     match system::installation() {
         Ok(installation) => Box::new(client::Client::new(
             system::Os::new(store),

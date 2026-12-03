@@ -4224,11 +4224,15 @@ readers refuse its feature and its capability marker by name.
 | `fan_stop_firmware` | `FanStopFirmwareAvailability.cs` | Whether a reviewed contract exists for the host and its EC firmware. |
 | `fan_stop_startup` | `WindowsVerifiedBladeDeviceProvider.cs` 3195-3250 | The startup fence, the delegation flag and a fence raised later, shared by every writer. |
 
-The production composition builds the controller over
-`fan_stop_client::Unavailable`, so a Stop is still refused as managed
-refuses it without a verified guardian. The Windows client (slice 6b) and
-the Windows sources of `fan_stop_firmware::availability` are composed where
-that client is.
+The production composition (`status_source.rs`) builds the controller over
+the Windows client (`fan_stop_client::windows::installed`, slice 6b). Its
+firmware availability reads the host identity and boot SMBIOS through the
+guardian's admission readers (`WindowsAdmissionReaders`), opening no device.
+The Service inspects the guardian store once at start
+(`fan_stop_startup::load_windows` over the shared `ReservationStore`); the
+status, every writer and the client share that disposition, as managed's
+client reads it once at construction. When the client's installation
+checks fail it reports the guardian unavailable and starts nothing.
 
 Hardware delegation. `ReadSource::delegate_fan_stop` sets the delegation
 flag first and then waits for the serialization every read and job holds,
@@ -4325,7 +4329,8 @@ Left for later: automatic Stop entry, Resume automatic Stop, the guardian's
 NVML refusal diagnostics, and a read-only adapter query for the entry
 admission. The fixture replay `fan_stop_guardian.rs` still coexists with
 this backend, driven only by the development host's Fan Stop scenario; its
-retirement is decided when the Windows client is composed.
+retirement is a later item: until then the two models of the policy must be
+kept in step.
 
 ### Service guardian client (slice 6b)
 

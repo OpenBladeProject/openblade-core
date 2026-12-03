@@ -33,9 +33,6 @@ fn unvalidated(message: impl Into<String>) -> Availability {
 
 /// The availability of Fan Stop on the host `host` and `smbios` read, for a
 /// process that is x64 when `process_x64`.
-// The native composition supplies the Windows sources where it composes the
-// guardian client; until then only tests read it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(in super::super::super) fn availability(
     process_x64: bool,
     host: &dyn HostSource,

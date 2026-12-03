@@ -131,12 +131,15 @@ impl Startup {
         self.fenced()
     }
 
-    /// Reads the installed store into this handle.
+    /// Reads the installed store into this handle, once, as managed's
+    /// client reads it at construction: the status, every writer and the
+    /// guardian client share this disposition. The shared guardian store
+    /// (`ReservationStore`) pins machine data and verifies the store, then
+    /// enumerates on the handle it verified.
     #[cfg(not(test))]
     pub(super) fn load_windows(&self) {
-        let store = windows::Store::default();
         self.set(openblade_domain::fan_stop::reservation::inspect_startup(
-            &store,
+            &openblade_windows_host::fan_stop_store::ReservationStore,
         ));
     }
 }
@@ -256,125 +259,6 @@ mod hold {
             let changed = held.as_ref() != Some(&status);
             *held = Some(status);
             changed
-        }
-    }
-}
-
-/// `<ProgramData>\OpenBlade\FanStopGuardian`, pinned and verified as
-/// managed `VerifyProtectedPath` verifies it, by the shared guardian store
-/// (`openblade_windows_host::fan_stop_store::open_store`, which the
-/// guardian's run roots use too). The held store handle then serves the
-/// enumeration, so nothing on the way can be replaced between the check
-/// and the enumeration.
-#[cfg(not(test))]
-#[allow(unsafe_code)] // The handle-relative directory enumeration.
-mod windows {
-    use openblade_domain::fan_stop::reservation::Inspect;
-    use std::{cell::RefCell, fs::File, io, os::windows::io::AsRawHandle};
-    use windows_sys::Win32::{
-        Foundation::ERROR_NO_MORE_FILES,
-        Storage::FileSystem::{
-            FILE_ID_BOTH_DIR_INFO, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
-            GetFileInformationByHandleEx,
-        },
-    };
-
-    #[derive(Default)]
-    pub(super) struct Store {
-        directory: RefCell<Option<File>>,
-    }
-
-    impl Inspect for Store {
-        fn verify_store(&self) -> io::Result<bool> {
-            let Some(directory) = openblade_windows_host::fan_stop_store::open_store()? else {
-                return Ok(false);
-            };
-            *self.directory.borrow_mut() = Some(directory);
-            Ok(true)
-        }
-
-        /// Managed enumerates every entry and compares names ignoring case;
-        /// opening the name would follow the directory's own case rule. The
-        /// name looked up is ASCII, and against an ASCII name
-        /// `OrdinalIgnoreCase` is ASCII case folding, since it maps no
-        /// character outside ASCII to an ASCII one: `eq_ignore_ascii_case`.
-        fn contains(&self, name: &str) -> io::Result<bool> {
-            let held = self.directory.borrow();
-            let directory = held
-                .as_ref()
-                .ok_or_else(|| io::Error::other("the store was not verified"))?;
-            let mut found = false;
-            each_name(directory, |entry| {
-                found |=
-                    String::from_utf16(entry).is_ok_and(|entry| entry.eq_ignore_ascii_case(name));
-            })?;
-            Ok(found)
-        }
-    }
-
-    /// Calls `visit` with each entry name of `directory`.
-    fn each_name(directory: &File, mut visit: impl FnMut(&[u16])) -> io::Result<()> {
-        let short = || io::Error::new(io::ErrorKind::InvalidData, "short directory entry");
-        let mut buffer = vec![0u64; 8192];
-        let mut class = FileIdBothDirectoryRestartInfo;
-        loop {
-            // SAFETY: directory owns a live directory handle; the aligned
-            // allocation is writable and its exact byte capacity is supplied.
-            let ok = unsafe {
-                GetFileInformationByHandleEx(
-                    directory.as_raw_handle(),
-                    class,
-                    buffer.as_mut_ptr().cast(),
-                    (buffer.len() * 8) as u32,
-                )
-            };
-            if ok == 0 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                    return Ok(());
-                }
-                return Err(error);
-            }
-            class = FileIdBothDirectoryInfo;
-            // SAFETY: buffer owns this many initialized bytes while it is parsed.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), buffer.len() * 8)
-            };
-            let dword = |entry: &[u8], at: usize| {
-                entry
-                    .get(at..at + 4)
-                    .map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]) as usize)
-                    .ok_or_else(short)
-            };
-            let start = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
-            let mut offset = 0;
-            loop {
-                let entry = bytes.get(offset..).ok_or_else(short)?;
-                let next = dword(entry, 0)?;
-                let length = dword(
-                    entry,
-                    std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileNameLength),
-                )?;
-                if length % 2 != 0 {
-                    return Err(short());
-                }
-                let name: Vec<u16> = entry
-                    .get(start..start + length)
-                    .ok_or_else(short)?
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|v| u16::from_le_bytes(*v))
-                    .collect();
-                visit(&name);
-                if next == 0 {
-                    break;
-                }
-                if next < start + length {
-                    return Err(short());
-                }
-                offset = offset.checked_add(next).ok_or_else(short)?;
-            }
         }
     }
 }
