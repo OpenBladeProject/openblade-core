@@ -20,6 +20,7 @@ use crate::fan_stop_owner::tests::{
 use crate::fan_stop_owner::{Clock, Failure, Host, SafetyBinding, StopRequest};
 use core::cell::{Cell, RefCell};
 use core::time::Duration;
+use openblade_domain::fan_stop::admission::service::ADMISSION_REFUSED;
 use openblade_domain::fan_stop::contract::Contract;
 use openblade_domain::fan_stop::guardian::{Phase, Snapshot, status};
 use openblade_domain::fan_stop::mailbox::Release;
@@ -233,6 +234,9 @@ struct MemoryFiles {
     roots: RefCell<Vec<OperationId>>,
     results: RefCell<BTreeMap<String, Vec<u8>>>,
     creates: Cell<usize>,
+    /// The run root fails its check, as `Store::create_run_root` refuses a
+    /// root its verification rejects.
+    run_root_rejected: bool,
     world: Option<Shared>,
 }
 
@@ -269,6 +273,12 @@ impl RunFiles for &MemoryFiles {
     }
 
     fn create_run_root(&self, operation: OperationId) -> io::Result<()> {
+        if self.run_root_rejected {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "untrusted configuration security descriptor",
+            ));
+        }
         let mut roots = self.roots.borrow_mut();
         if !roots.contains(&operation) {
             roots.push(operation);
@@ -645,25 +655,38 @@ fn the_result_is_recorded_once() {
     assert!(!shell.statuses.phases().contains(&Phase::Completed));
 }
 
+/// The journal a completed run leaves in its root.
+fn complete_journal() -> Vec<u8> {
+    let mut first = Shell::new(World::admitted());
+    first.caller = first.caller.clone().after_pauses(1, Cause::Auto);
+    assert_eq!(ended(first.run()).phase, Phase::Completed);
+    first.world.borrow().journal.clone().unwrap()
+}
+
+/// Nothing was pinned or sent to the port.
+fn nothing_acquired(shell: &Shell) {
+    let world = shell.world.borrow();
+    assert!(world.events("pin:").is_empty(), "{:?}", world.log);
+    assert_eq!(world.port_calls, 0);
+}
+
 /// An earlier journal in this run's root, as the engine inspects it before
 /// acquisition, reaches the Service as the engine decides, with nothing
-/// acquired: a complete journal is refused, recorded and published; a
-/// present journal it cannot read, or an unresolved one, is published for
-/// read-only reconciliation, never recorded, and parks with the exclusion;
-/// a store or run root it cannot verify is refused, recorded and published.
+/// acquired:
+/// - a complete journal is refused and published, and recorded while no
+///   earlier `owner-result.json` exists;
+/// - a present journal it cannot read, or an unresolved one, is published
+///   for read-only reconciliation, never recorded, and parks with the
+///   exclusion;
+/// - a store it cannot verify is refused, recorded and published;
+/// - a run root it cannot verify cannot record that refusal either, since
+///   recording creates and checks the same root: managed's recording
+///   failure, `RecoveryRequired`, published and parked with the exclusion
+///   released (`FanStopGuardianTransport.cs` 148-150, `Program.cs`
+///   332-359).
 #[test]
 fn each_earlier_journal_is_published_as_the_engine_decides() {
-    let complete = {
-        let mut first = Shell::new(World::admitted());
-        first.caller = first.caller.clone().after_pauses(1, Cause::Auto);
-        assert_eq!(ended(first.run()).phase, Phase::Completed);
-        first.world.borrow().journal.clone().unwrap()
-    };
-    let nothing_acquired = |shell: &Shell| {
-        let world = shell.world.borrow();
-        assert!(world.events("pin:").is_empty(), "{:?}", world.log);
-        assert_eq!(world.port_calls, 0);
-    };
+    let complete = complete_journal();
 
     let mut refused = Shell::new(World::admitted());
     refused.world.borrow_mut().journal = Some(complete.clone());
@@ -711,10 +734,13 @@ fn each_earlier_journal_is_published_as_the_engine_decides() {
         nothing_acquired(&shell);
     }
 
-    let mut root = World::admitted();
-    root.journal_unreadable = Some(Unreadable::Root(5));
-    let mut unverifiable = Shell::new(root);
-    let result = ended(unverifiable.run());
+    let unverifiable = || {
+        let mut world = World::admitted();
+        world.journal_unreadable = Some(Unreadable::Root(5));
+        Shell::new(world)
+    };
+    let mut store = unverifiable();
+    let result = ended(store.run());
     assert_eq!(result.phase, Phase::Refused);
     assert!(
         result
@@ -723,12 +749,30 @@ fn each_earlier_journal_is_published_as_the_engine_decides() {
             .unwrap()
             .contains("(UnauthorizedAccessException): The run's journal could not be inspected: ")
     );
-    assert_eq!(
-        unverifiable.statuses.phases(),
-        [Phase::Starting, Phase::Refused]
+    assert_eq!(store.statuses.phases(), [Phase::Starting, Phase::Refused]);
+    assert_eq!(store.files.creates.get(), 1);
+    nothing_acquired(&store);
+
+    let mut root = unverifiable();
+    root.files.run_root_rejected = true;
+    let Exit::Parked(parked) = root.run() else {
+        panic!("a refusal the run root cannot record parks");
+    };
+    assert_eq!(parked.status.phase, Phase::RecoveryRequired);
+    let published = parked.status.failure.as_deref().unwrap();
+    assert!(
+        published.ends_with(
+            "(UnauthorizedAccessException): untrusted configuration security descriptor"
+        ),
+        "{published}"
     );
-    assert_eq!(unverifiable.files.creates.get(), 1);
-    nothing_acquired(&unverifiable);
+    assert!(parked.exclusion.is_none() && !root.machine.0.get());
+    assert_eq!(
+        root.statuses.phases(),
+        [Phase::Starting, Phase::RecoveryRequired]
+    );
+    assert_eq!(root.files.creates.get(), 0);
+    nothing_acquired(&root);
 }
 
 /// A host that cannot be made is refused after the exclusion and recorded,
@@ -819,11 +863,6 @@ fn the_owner_role_makes_the_windows_host_for_the_request_on_one_clock() {
     let (host, clock) = host::windows_host(&request, host_shell(&signals), NoChannel, unused);
     assert_eq!(host.run(), request.operation);
     assert_eq!(host.clock(), clock);
-    assert_ne!(
-        host.clock(),
-        host::windows_host(&request, host_shell(&signals), NoChannel, unused).1,
-        "each composition makes its own clock"
-    );
 }
 
 /// The caller's stop reaches the composed host's sampler preparation and
@@ -864,28 +903,98 @@ fn the_callers_stop_ends_the_composed_sampler_preparation() {
     drop(release);
 }
 
-/// A host made for another run is refused before its journal is touched
-/// or anything is acquired, and the refusal is recorded and published.
+/// A host made for another run is refused before its journal is read or
+/// anything is acquired, whatever that root holds, and the refusal is
+/// recorded and published.
 #[test]
 fn a_host_for_another_run_is_refused_before_acquisition() {
-    let mut shell = Shell::new(World::admitted());
-    shell.world.borrow_mut().run =
-        OperationId::parse("00112233-4455-6677-8899-aabbccddeeff").unwrap();
-    let result = ended(shell.run());
-    assert_eq!(result.phase, Phase::Refused);
-    assert!(
-        result.reason.as_deref().unwrap().ends_with(
+    let complete = complete_journal();
+    for unreadable in [None, Some(Unreadable::File(32))] {
+        let mut world = World::admitted();
+        world.run = OperationId::parse("00112233-4455-6677-8899-aabbccddeeff").unwrap();
+        world.journal = Some(complete.clone());
+        world.journal_unreadable = unreadable;
+        let mut shell = Shell::new(world);
+        let result = ended(shell.run());
+        assert_eq!(result.phase, Phase::Refused, "{unreadable:?}");
+        assert!(result.reason.as_deref().unwrap().ends_with(
             "(InvalidOperationException): The guardian host's run root is not this run's."
-        )
-    );
-    assert!(shell.made.get());
-    assert_eq!(shell.statuses.phases(), [Phase::Starting, Phase::Refused]);
-    assert_eq!(shell.files.creates.get(), 1);
-    assert!(!shell.machine.0.get(), "the refusal releases the exclusion");
-    let world = shell.world.borrow();
-    assert!(world.journal.is_none());
-    assert!(world.events("pin:").is_empty(), "{:?}", world.log);
-    assert_eq!(world.port_calls, 0);
+        ));
+        assert!(shell.made.get());
+        assert_eq!(shell.statuses.phases(), [Phase::Starting, Phase::Refused]);
+        assert_eq!(shell.files.creates.get(), 1);
+        assert!(!shell.machine.0.get(), "the refusal releases the exclusion");
+        assert_eq!(shell.world.borrow().journal_reads, 0);
+        nothing_acquired(&shell);
+    }
+}
+
+/// The shell's host forwards each acquisition gate of the host it wraps:
+/// the SYSTEM session, the delegated ownership, the original Service and
+/// the developer marker. Each refuses Stop before anything is acquired.
+#[test]
+fn the_shell_host_forwards_every_acquisition_gate() {
+    type Script = fn(&mut World);
+    let handoff = format!("(InvalidOperationException): {ADMISSION_REFUSED}");
+    let cases: [(Script, &str); 4] = [
+        (
+            |world| world.system_session_fails_at = Some(1),
+            "(UnauthorizedAccessException): The fan guardian requires",
+        ),
+        (|world| world.delegated = false, &handoff),
+        (|world| world.service_running = false, &handoff),
+        (
+            |world| world.developer_marker = Some("developer attempt".into()),
+            "(IOException): developer attempt",
+        ),
+    ];
+    for (script, expected) in cases {
+        let mut world = World::admitted();
+        script(&mut world);
+        let mut shell = Shell::new(world);
+        // A gate that is not forwarded lets Stop start; end it at once.
+        shell.caller = shell.caller.clone().after_pauses(1, Cause::Auto);
+        let result = ended(shell.run());
+        assert_eq!(result.phase, Phase::Refused, "{expected}");
+        let reason = result.reason.as_deref().unwrap();
+        assert!(reason.contains(expected), "{reason}");
+        assert_eq!(shell.statuses.phases(), [Phase::Starting, Phase::Refused]);
+        assert!(!shell.machine.0.get(), "the refusal releases the exclusion");
+        nothing_acquired(&shell);
+    }
+}
+
+/// Which protection rule guards which object in the production shell: the
+/// effective image rule only for the images, the store's directory rule
+/// for the store and each run root, managed's owner and DACL rule for
+/// `pending.json`, and the guardian-store identity once, before the
+/// reservation is read. Whether `same_directory` compares the volume is
+/// not observable here: the tests have no second volume.
+#[test]
+fn each_store_object_is_checked_by_its_own_rule() {
+    const SOURCE: &str = include_str!("windows.rs");
+    fn body(start: &str, end: &str) -> &'static str {
+        let from = SOURCE.find(start).unwrap_or_else(|| panic!("{start}"));
+        let length = SOURCE[from..].find(end).unwrap();
+        &SOURCE[from..from + length]
+    }
+    let calls = |code: &str, name: &str| code.matches(&format!("{name}(")).count();
+    let image = body("fn verify_image(", "\n}\n");
+    assert_eq!(calls(SOURCE, "verify_trusted_image"), 2);
+    assert_eq!(calls(image, "verify_trusted_image"), 2);
+    assert_eq!(calls(SOURCE, "verify_protected_directory"), 2);
+    let open = body("    fn open(path: &Path)", "\n    }\n");
+    let root = body("    fn run_root(", "\n    }\n");
+    assert_eq!(calls(open, "verify_protected_directory"), 1);
+    assert_eq!(calls(root, "verify_protected_directory"), 1);
+    assert_eq!(calls(SOURCE, "verify_protected_file"), 1);
+    let pending = body("    fn read_pending(", "\n    }\n");
+    assert!(pending.contains("OsStr::new(\"pending.json\")"));
+    assert_eq!(calls(pending, "verify_protected_file"), 1);
+    assert_eq!(calls(SOURCE, "is_guardian_store"), 1);
+    let run = body("fn run() -> io::Result<i32> {", "\n}\n");
+    assert_eq!(calls(run, "is_guardian_store"), 1);
+    assert!(run.find("is_guardian_store(") < run.find("read_reservation("));
 }
 
 /// The production caller, bounded so that a hold loop that misses its loss

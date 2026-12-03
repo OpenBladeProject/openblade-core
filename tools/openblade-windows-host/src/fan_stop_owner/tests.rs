@@ -222,14 +222,14 @@ pub(crate) struct World {
     /// A competing controller is reported from this capture on.
     competing_from: Option<usize>,
     competing: bool,
-    delegated: bool,
-    service_running: bool,
-    developer_marker: Option<String>,
+    pub(crate) delegated: bool,
+    pub(crate) service_running: bool,
+    pub(crate) developer_marker: Option<String>,
     /// The host's GUID source fails on these calls (1-based).
     empty_guids: Vec<u64>,
     /// The SYSTEM session reads so far, and the first (1-based) that fails.
     system_session_reads: usize,
-    system_session_fails_at: Option<usize>,
+    pub(crate) system_session_fails_at: Option<usize>,
     safety_start: Result<(), String>,
     safety_admitted: bool,
     safety_owned: bool,
@@ -257,6 +257,8 @@ pub(crate) struct World {
     pub(crate) journal: Option<Vec<u8>>,
     /// The journal read fails, before or after finding the file.
     pub(crate) journal_unreadable: Option<Unreadable>,
+    /// Journal reads, found or not.
+    pub(crate) journal_reads: usize,
     /// The first append of this record kind fails.
     fail_append: Option<i32>,
     /// Port calls made before the scripted append failure.
@@ -308,6 +310,7 @@ impl World {
             run: request().operation,
             journal: None,
             journal_unreadable: None,
+            journal_reads: 0,
             fail_append: None,
             port_calls_at_failure: None,
         }
@@ -555,7 +558,8 @@ impl Files for TestFiles {
     }
 
     fn read(&self, _: usize) -> io::Result<Vec<u8>> {
-        let world = self.world.borrow();
+        let mut world = self.world.borrow_mut();
+        world.journal_reads += 1;
         if let Some(unreadable) = world.journal_unreadable {
             return Err(match unreadable {
                 Unreadable::Root(code) => io::Error::from_raw_os_error(code),
@@ -1635,23 +1639,37 @@ fn a_journal_root_that_cannot_be_read_is_refused_without_acquisition() {
     }
 }
 
+/// The run check comes before the journal: an earlier journal in the
+/// host's root, complete or unreadable, is never read, and nothing is
+/// acquired.
 #[test]
 fn a_host_for_another_run_is_refused_before_its_journal() {
-    let mut world = World::admitted();
-    world.run = OperationId::parse("00112233-4455-6677-8899-aabbccddeeff").unwrap();
-    let (world, started, _) = run(world);
-    let end = ended(started);
-    assert!(
-        refused_detail(&end).ends_with(
-            "(InvalidOperationException): The guardian host's run root is not this run's."
-        ),
-        "{}",
-        refused_detail(&end)
-    );
-    let world = world.borrow();
-    assert!(world.log.is_empty(), "{:?}", world.log);
-    assert!(world.journal.is_none());
-    assert_eq!(world.captures, 0);
+    let (first, started, _) = run(World::admitted());
+    assert!(matches!(
+        holding(started).auto(),
+        Terminal::Completed { .. }
+    ));
+    let complete = first.borrow().journal.clone().unwrap();
+    for unreadable in [None, Some(Unreadable::File(32))] {
+        let mut world = World::admitted();
+        world.run = OperationId::parse("00112233-4455-6677-8899-aabbccddeeff").unwrap();
+        world.journal = Some(complete.clone());
+        world.journal_unreadable = unreadable;
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        assert!(
+            refused_detail(&end).ends_with(
+                "(InvalidOperationException): The guardian host's run root is not this run's."
+            ),
+            "{}",
+            refused_detail(&end)
+        );
+        let world = world.borrow();
+        assert_eq!(world.journal_reads, 0, "{unreadable:?}");
+        assert!(world.log.is_empty(), "{:?}", world.log);
+        assert_eq!(world.journal.as_deref(), Some(&complete[..]));
+        assert_eq!(world.captures, 0);
+    }
 }
 
 #[test]
