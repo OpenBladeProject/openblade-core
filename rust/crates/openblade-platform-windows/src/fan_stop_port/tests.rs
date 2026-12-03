@@ -2,8 +2,8 @@
 //! No test opens `\\.\inpoutx64` or issues an IOCTL.
 
 use super::{
-    Completion, DRAIN, DeviceIo, ERROR_INVALID_HANDLE, ERROR_IO_PENDING, Issued, OpenFailure,
-    PendingIo, Port, READ_BYTE, Request, WRITE_BYTE,
+    Completion, DeviceIo, Issued, Latch, OpenFailure, PendingIo, Port, READ_BYTE, Request,
+    WRITE_BYTE,
 };
 use crate::fan_stop_admission::vectors::{array, int, item, name, rows, text};
 use core::time::Duration;
@@ -12,6 +12,7 @@ use openblade_domain::fan_stop::{
     mailbox::{MailboxField, Release},
 };
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use windows_sys::Win32::Foundation::{ERROR_INVALID_HANDLE, ERROR_IO_PENDING};
 
 type Log = Rc<RefCell<Vec<String>>>;
 
@@ -113,15 +114,24 @@ fn hex(bytes: &[u8]) -> String {
 
 type Pin = Rc<()>;
 
-fn port(script: Vec<Script>, close: Result<(), u32>) -> (Port<FakeDevice, Pin>, Log, Pin) {
-    let log = Log::default();
-    let pin = Pin::default();
-    let device = FakeDevice {
+/// A latch of its own, so tests do not share the process exclusion.
+fn latch() -> &'static Latch {
+    Box::leak(Box::new(Latch::new()))
+}
+
+fn device(log: &Log, script: Vec<Script>, close: Result<(), u32>) -> FakeDevice {
+    FakeDevice {
         log: log.clone(),
         script: script.into(),
         close,
-    };
-    let port = Port::open(&pin, || Ok(device)).expect("the scripted open succeeds");
+    }
+}
+
+fn port(script: Vec<Script>, close: Result<(), u32>) -> (Port<FakeDevice, Pin>, Log, Pin) {
+    let log = Log::default();
+    let pin = Pin::default();
+    let device = device(&log, script, close);
+    let port = Port::open(latch(), &pin, || Ok(device)).expect("the scripted open succeeds");
     (port, log, pin)
 }
 
@@ -143,6 +153,21 @@ fn result(succeeded: bool, bytes: u32, value: u8, error: i32, effect: i32) -> Po
 
 #[test]
 fn only_the_managed_mailbox_indices_are_selectable() {
+    // Exhaustive: a new field fails to compile until it is listed, and
+    // then fails here unless managed selects its index too.
+    const fn position(field: MailboxField) -> usize {
+        match field {
+            MailboxField::Bank => 0,
+            MailboxField::Register => 1,
+            MailboxField::Count => 2,
+            MailboxField::Command => 3,
+            MailboxField::Status => 4,
+            MailboxField::Data => 5,
+        }
+    }
+    for (listed, field) in FIELDS.into_iter().enumerate() {
+        assert_eq!(position(field), listed);
+    }
     // Managed SelectIndex issues a call for exactly these indices; the
     // typed field is the whole address space here.
     let row = &rows("selectable")[0];
@@ -329,18 +354,18 @@ fn a_late_request_is_cancelled_and_drained_then_reported_as_it_ended() {
         port.exchange(Request::select(MailboxField::Command), BUDGET),
         result(true, 10, 0, 0, port_effect::PERFORMED)
     );
-    let drain = format!("wait {}", DRAIN.as_millis());
+    let drain = "wait 250";
     assert_eq!(
         entries(&log),
         [
             "issue 9C402008 0103A1 false",
             "wait 1500",
             "cancel",
-            &drain,
+            drain,
             "issue 9C402008 000393 false",
             "wait 1500",
             "cancel",
-            &drain,
+            drain,
         ]
     );
     // Both ended: the port is still usable and releases cleanly.
@@ -385,14 +410,14 @@ fn an_undrained_request_fences_the_port_and_fails_its_release() {
             native_error: ERROR_IO_PENDING as i32
         }
     );
-    let drain = format!("wait {}", DRAIN.as_millis());
+    let drain = "wait 250";
     assert_eq!(
         entries(&log),
         [
             "issue 9C402008 010300 false",
             "wait 1500",
             "cancel",
-            &drain,
+            drain,
             "abandon",
             "close",
         ]
@@ -454,30 +479,85 @@ fn dropping_an_unreleased_port_closes_its_device_and_drops_its_pin() {
 
 #[test]
 fn a_failed_open_holds_nothing() {
-    let pin = Pin::default();
-    let opened = Port::<FakeDevice, Pin>::open(&pin, || Err(2));
-    assert!(matches!(opened, Err(OpenFailure { native_error: 2 })));
+    let (latch, pin) = (latch(), Pin::default());
+    let opened = Port::<FakeDevice, Pin>::open(latch, &pin, || Err(2));
+    assert!(matches!(
+        opened,
+        Err(OpenFailure::Device { native_error: 2 })
+    ));
     assert_eq!(Rc::strong_count(&pin), 1);
     assert_eq!(
-        OpenFailure { native_error: 2 }.message(),
+        OpenFailure::Device { native_error: 2 }.message(),
         "The fixed zero-access InpOut open failed."
     );
+    // The exclusion was given back: the next open proceeds.
+    let log = Log::default();
+    assert!(Port::open(latch, &pin, || Ok(device(&log, Vec::new(), Ok(())))).is_ok());
 }
 
 #[test]
-fn the_pin_is_taken_before_the_device_opens() {
-    let pin = Pin::default();
+fn the_exclusion_and_pin_are_taken_before_the_device_opens() {
+    let (latch, pin) = (latch(), Pin::default());
     let held = Rc::clone(&pin);
-    let port = Port::<FakeDevice, Pin>::open(&pin, || {
+    let port = Port::<FakeDevice, Pin>::open(latch, &pin, || {
         // The port's own hold exists before the open runs.
         assert_eq!(Rc::strong_count(&held), 3);
-        Ok(FakeDevice {
-            log: Log::default(),
-            script: VecDeque::new(),
-            close: Ok(()),
-        })
+        assert!(latch.take().is_none());
+        Ok(device(&Log::default(), Vec::new(), Ok(())))
     });
     assert!(port.is_ok());
+}
+
+// --------------------------------------------------- process exclusion
+
+#[test]
+fn a_second_port_is_refused_while_one_is_open() {
+    let (latch, pin, log) = (latch(), Pin::default(), Log::default());
+    let mut first = Port::open(latch, &pin, || Ok(device(&log, Vec::new(), Ok(())))).unwrap();
+    let second = Port::<FakeDevice, Pin>::open(latch, &pin, || panic!("no second device opens"));
+    assert!(matches!(second, Err(OpenFailure::OwnerActive)));
+    assert_eq!(
+        OpenFailure::OwnerActive.message(),
+        "An SO6120 owner is already active."
+    );
+    assert_eq!(Rc::strong_count(&pin), 2);
+    // A clean release gives the exclusion back.
+    assert_eq!(first.release(), Release::Closed);
+    assert!(Port::open(latch, &pin, || Ok(device(&log, Vec::new(), Ok(())))).is_ok());
+}
+
+#[test]
+fn a_dropped_port_gives_the_exclusion_back() {
+    let (latch, pin, log) = (latch(), Pin::default(), Log::default());
+    drop(Port::open(latch, &pin, || Ok(device(&log, Vec::new(), Ok(())))).unwrap());
+    assert!(Port::open(latch, &pin, || Ok(device(&log, Vec::new(), Ok(())))).is_ok());
+}
+
+#[test]
+fn a_failed_release_keeps_the_exclusion_for_the_process() {
+    let (latch, pin, log) = (latch(), Pin::default(), Log::default());
+    let mut port = Port::open(latch, &pin, || Ok(device(&log, Vec::new(), Err(6)))).unwrap();
+    assert_eq!(port.release(), Release::Failed { native_error: 6 });
+    // Released again, and dropped, it still reports the failure.
+    assert_eq!(port.release(), Release::Failed { native_error: 6 });
+    drop(port);
+    let next = Port::<FakeDevice, Pin>::open(latch, &pin, || panic!("no device opens"));
+    assert!(matches!(next, Err(OpenFailure::OwnerActive)));
+    assert_eq!(entries(&log), ["close"]);
+}
+
+#[test]
+fn dropping_an_unresolved_port_keeps_the_exclusion_for_the_process() {
+    let (latch, pin, log) = (latch(), Pin::default(), Log::default());
+    let mut port = Port::open(latch, &pin, || {
+        Ok(device(&log, vec![Script::Pending(None, None)], Ok(())))
+    })
+    .unwrap();
+    port.exchange(Request::read(), BUDGET);
+    drop(port);
+    let next = Port::<FakeDevice, Pin>::open(latch, &pin, || panic!("no device opens"));
+    assert!(matches!(next, Err(OpenFailure::OwnerActive)));
+    assert_eq!(Rc::strong_count(&pin), 2);
 }
 
 // ------------------------------------------------------- public surface
@@ -499,8 +579,7 @@ fn the_port_exposes_no_byte_channel() {
     assert_eq!(
         public,
         [
-            "pub struct OpenFailure {",
-            "pub native_error: u32,",
+            "pub enum OpenFailure {",
             "pub const fn message(&self) -> &'static str {",
             "pub struct InpOutPort(Port<native::Device, Arc<PinnedDriver>>);",
             "pub fn open_mailbox(",
@@ -509,4 +588,15 @@ fn the_port_exposes_no_byte_channel() {
             "pub(super) struct Pending {",
         ]
     );
+}
+
+/// `open_mailbox` cannot run here, since it opens the device; its source
+/// shows it takes the one process latch, which no other code creates.
+#[test]
+fn the_mailbox_takes_the_process_latch() {
+    let source = include_str!("../fan_stop_port.rs");
+    assert_eq!(source.matches("Latch::new()").count(), 1);
+    assert!(source.contains("static OWNER: Latch = Latch::new();"));
+    assert_eq!(source.matches("&OWNER").count(), 1);
+    assert!(source.contains("let port = Port::open(&OWNER, pin, native::Device::open)?;"));
 }
