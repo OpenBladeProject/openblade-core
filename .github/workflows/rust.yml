@@ -347,6 +347,18 @@ jobs:
           # signal and pipe ownership. It launches only the test fixture.
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --features cpu-worker-fixture --test cpu_worker_windows -- --include-ignored
 
+      # The Fan Stop guardian owner compiles only in its own feature, which
+      # no Service or Agent build may enable. Its tests drive the owned Stop
+      # over offline fakes; nothing opens InpOut, a HID device or SCM.
+      - name: Test and lint the Fan Stop guardian owner
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $manifest = '../tools/openblade-windows-host/Cargo.toml'
+          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-v1 -- fan_stop_owner
+          cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --features service-fan-stop-guardian-v1 -- -D warnings
+
       # The default test run builds neither candidate. Run the shared-fixture
       # IPC decoder tests in the Service build that admits every request and
       # in an Agent build that reads Service status events and Display
