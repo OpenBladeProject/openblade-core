@@ -4,7 +4,7 @@
 //! released.
 
 use super::client::{Channel, Client, Installation, Owner, OwnerFacts, Proxy, System, Timing};
-use super::run;
+use super::{failure, run};
 use crate::fan_stop_client::{
     Admission, Availability, FanStopSettings, GuardianClient, OperationId, Phase, Snapshot,
     StartupDisposition, Submission, UnavailableReason, idle,
@@ -109,6 +109,8 @@ struct Memory {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     fail_create: AtomicBool,
     fail_rename: AtomicBool,
+    /// Reading the owner's result panics.
+    panic_result: AtomicBool,
     log: Log,
 }
 
@@ -183,6 +185,10 @@ impl Files for Memory {
 
     fn read_owner_result(&self, operation: OperationId, limit: usize) -> io::Result<Vec<u8>> {
         self.log.push(Event::ReadOwnerResult);
+        assert!(
+            !self.panic_result.load(Ordering::SeqCst),
+            "the store failed unexpectedly"
+        );
         let mut bytes = lock(&self.files)
             .get(&owner_result_name(operation))
             .cloned()
@@ -205,8 +211,12 @@ struct PipeState {
     ended: bool,
     closed: bool,
     writes: usize,
-    /// Writes after this many fail.
+    /// Writes after this many fail, with `write_error` or else a timeout.
     write_limit: Option<usize>,
+    write_error: Option<io::ErrorKind>,
+    failed_writes: usize,
+    /// The client's reader waits, whatever is queued.
+    hold: bool,
 }
 
 impl Pipe {
@@ -232,6 +242,16 @@ impl Pipe {
     fn closed(&self) -> bool {
         lock(&self.state).closed
     }
+
+    fn hold(&self, hold: bool) {
+        lock(&self.state).hold = hold;
+        self.changed.notify_all();
+    }
+
+    /// A fresh pipe for the next run.
+    fn reopen(&self) {
+        *lock(&self.state) = PipeState::default();
+    }
 }
 
 struct FakeChannel {
@@ -243,6 +263,7 @@ struct FakeChannel {
 impl Channel for FakeChannel {
     fn accept(&self, deadline: Duration) -> io::Result<()> {
         self.log.push(Event::Accept(deadline));
+        thread::sleep(self.script.accept_delay);
         self.script.accept.map_or(Ok(()), |kind| Err(kind.into()))
     }
 
@@ -256,7 +277,7 @@ impl Channel for FakeChannel {
             .pipe
             .changed
             .wait_while(lock(&self.pipe.state), |state| {
-                state.inbound.is_empty() && !state.ended && !state.closed
+                state.hold || state.inbound.is_empty() && !state.ended && !state.closed
             })
             .unwrap_or_else(PoisonError::into_inner);
         if state.closed {
@@ -271,8 +292,12 @@ impl Channel for FakeChannel {
 
     fn write(&self, bytes: &[u8], deadline: Duration) -> io::Result<()> {
         let mut state = lock(&self.pipe.state);
-        if state.closed || state.write_limit.is_some_and(|limit| state.writes >= limit) {
+        if state.closed {
             return Err(io::ErrorKind::TimedOut.into());
+        }
+        if state.write_limit.is_some_and(|limit| state.writes >= limit) {
+            state.failed_writes += 1;
+            return Err(state.write_error.unwrap_or(io::ErrorKind::TimedOut).into());
         }
         state.writes += 1;
         let length = wire::frame_length(bytes[..4].try_into().unwrap()).unwrap();
@@ -340,11 +365,64 @@ impl Drop for FakeOwner {
     }
 }
 
+/// Holds the first call of a seam until the test releases it; later calls
+/// pass.
+#[derive(Default)]
+struct Gate {
+    /// (calls, released)
+    state: Mutex<(usize, bool)>,
+    changed: Condvar,
+}
+
+impl Gate {
+    fn pass(&self) {
+        let mut state = lock(&self.state);
+        state.0 += 1;
+        if state.0 > 1 {
+            return;
+        }
+        self.changed.notify_all();
+        drop(
+            self.changed
+                .wait_while(state, |state| !state.1)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
+    fn wait_entered(&self) {
+        drop(
+            self.changed
+                .wait_timeout_while(lock(&self.state), PATIENCE, |state| state.0 == 0)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        assert!(lock(&self.state).0 > 0, "the seam was never entered");
+    }
+
+    fn release(&self) {
+        lock(&self.state).1 = true;
+        self.changed.notify_all();
+    }
+}
+
+/// Releases its gate when dropped, so a failed assertion cannot leave the
+/// held call waiting.
+struct Release<'a>(&'a Gate);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
 /// What each seam answers.
 #[derive(Clone)]
 struct Script {
     channel_fails: bool,
     launch_fails: bool,
+    /// The launch waits on this gate.
+    launch_gate: Option<Arc<Gate>>,
+    /// The owner takes this long to connect.
+    accept_delay: Duration,
     /// The spawn (0: the run, 1: the pump) that fails.
     spawn_fails: Option<usize>,
     accept: Option<io::ErrorKind>,
@@ -361,6 +439,8 @@ impl Default for Script {
         Self {
             channel_fails: false,
             launch_fails: false,
+            launch_gate: None,
+            accept_delay: Duration::ZERO,
             spawn_fails: None,
             accept: None,
             identity: wire::frame(
@@ -422,14 +502,12 @@ impl System for Fake {
         })
     }
 
-    fn launch(
-        &self,
-        image: &Path,
-        directory: &Path,
-        arguments: &[String],
-    ) -> io::Result<FakeProxy> {
+    fn launch(&self, image: &Path, directory: &Path, run: &Run) -> io::Result<FakeProxy> {
         assert_eq!((image, directory), (Path::new(IMAGE), Path::new(DIRECTORY)));
-        self.log.push(Event::Launch(arguments.to_vec()));
+        self.log.push(Event::Launch(launch::proxy_arguments(run)));
+        if let Some(gate) = &self.script.launch_gate {
+            gate.pass();
+        }
         if self.script.launch_fails {
             return Err(io::Error::other("launch"));
         }
@@ -671,7 +749,7 @@ fn the_bounds_are_managed_ones() {
 fn failures_surface_as_managed_exception_types() {
     let cases: [(io::Error, &str); 9] = [
         (
-            run::named(io::ErrorKind::NotFound, "ArgumentException", "gone"),
+            failure::named(io::ErrorKind::NotFound, "ArgumentException", "gone"),
             "ArgumentException",
         ),
         (Refusal::Malformed.into(), "JsonException"),
@@ -690,7 +768,7 @@ fn failures_surface_as_managed_exception_types() {
         (io::ErrorKind::BrokenPipe.into(), "IOException"),
     ];
     for (error, exception) in cases {
-        assert_eq!(run::exception(&error), exception, "{error:?}");
+        assert_eq!(failure::exception(&error), exception, "{error:?}");
     }
 }
 
@@ -931,13 +1009,27 @@ fn one_run_at_a_time_and_only_after_the_last_was_released() {
         Submission::NotSubmitted
     );
     assert_eq!(test.log.count(|event| *event == Event::Reserve), 1);
+    // Without the reservation in the way, the unreleased status alone
+    // refuses the next start.
+    lock(&test.store().files).remove(PENDING);
+    assert_eq!(
+        test.client.start(other(), FanStopSettings::default()),
+        Submission::NotSubmitted
+    );
+    assert_eq!(test.log.count(|event| *event == Event::Reserve), 1);
+    assert_eq!(test.firmware_reads.load(Ordering::SeqCst), 1);
 }
 
 // The owner's identity.
 
 #[test]
 fn the_connection_and_the_identity_share_one_fifteen_second_budget() {
-    let test = connected(Script::default());
+    // The owner connects late: the identity read has only what is left.
+    let delay = Duration::from_millis(200);
+    let test = connected(Script {
+        accept_delay: delay,
+        ..Script::default()
+    });
     let accept = Event::Accept(Duration::from_secs(15));
     assert!(test.log.has(&accept));
     let reads: Vec<Duration> = test
@@ -953,7 +1045,7 @@ fn the_connection_and_the_identity_share_one_fifteen_second_budget() {
     assert!(
         reads
             .iter()
-            .all(|left| *left <= Duration::from_secs(15) && !left.is_zero())
+            .all(|left| *left <= Duration::from_secs(15) - delay && !left.is_zero())
     );
     assert!(test.log.position(&accept) < test.log.position(&Event::ClientPid));
 }
@@ -1198,19 +1290,25 @@ fn statuses_are_published_under_the_clients_own_revision() {
 }
 
 #[test]
-fn an_unresolved_owner_status_ends_the_run_without_an_archive() {
+fn a_recovery_or_unresolved_owner_status_ends_the_run_without_an_archive() {
+    let recovery = status::recovery(
+        op(),
+        2,
+        true,
+        EndReason::SafetyCondition,
+        None,
+        "lost".into(),
+    );
     for last in [
-        status::recovery(
-            op(),
-            2,
-            true,
-            EndReason::SafetyCondition,
-            None,
-            "lost".into(),
-        ),
+        recovery.clone(),
         Snapshot {
             unresolved: true,
             ..status::stopped(op(), 2, 1)
+        },
+        // A recovery phase ends the run on its own.
+        Snapshot {
+            unresolved: false,
+            ..recovery.clone()
         },
     ] {
         let test = connected(Script::default());
@@ -1229,7 +1327,12 @@ fn an_unresolved_owner_status_ends_the_run_without_an_archive() {
         assert!(test.pipe.closed());
         assert!(test.log.has(&Event::OwnerReleased));
         assert!(test.log.has(&Event::ProxyReleased));
-        assert_eq!(test.client.request_auto(op()), Submission::Uncertain);
+        let auto = if last.unresolved {
+            Submission::Uncertain
+        } else {
+            Submission::Submitted
+        };
+        assert_eq!(test.client.request_auto(op()), auto);
     }
 }
 
@@ -1438,4 +1541,144 @@ fn the_idle_client_has_nothing_to_return_to_automatic() {
         Submission::NotSubmitted
     );
     assert!(test.client.wait_closed(Duration::ZERO));
+}
+
+#[test]
+fn a_write_to_an_owner_that_has_gone_still_reads_its_queued_completion() {
+    let test = connected(Script::default());
+    // The owner wrote its completion and ended its pipe before the reader
+    // ran; the pump's next write finds the end gone.
+    test.pipe.hold(true);
+    test.store().put_owner_result(&completed(1));
+    test.pipe.send(&completed(1));
+    test.pipe.end();
+    {
+        let mut state = lock(&test.pipe.state);
+        state.write_error = Some(io::ErrorKind::BrokenPipe);
+        state.write_limit = Some(state.writes);
+    }
+    eventually("the failed write", || {
+        lock(&test.pipe.state).failed_writes > 0
+    });
+    let written = test.log.writes().len();
+    thread::sleep(Duration::from_millis(20));
+    assert!(!test.pipe.closed(), "the pipe is left for the reader");
+    assert_eq!(lock(&test.pipe.state).failed_writes, 1);
+    test.pipe.hold(false);
+    assert!(test.client.wait_closed(PATIENCE));
+    assert_eq!(
+        test.snapshot(),
+        Snapshot {
+            revision: 2,
+            owner_exited: true,
+            ..completed(1)
+        }
+    );
+    assert!(test.receipt("completed"));
+    assert!(!test.pending());
+    assert_eq!(test.log.writes().len(), written);
+}
+
+#[test]
+fn a_panic_in_the_run_fails_it_and_releases_the_client() {
+    let test = connected(Script::default());
+    test.store().panic_result.store(true, Ordering::SeqCst);
+    test.pipe.send(&completed(1));
+    test.failed("Panic", &status::starting(op(), 1));
+    assert!(test.log.has(&Event::OwnerReleased));
+    assert!(test.log.has(&Event::ProxyReleased));
+    let written = test.log.writes().len();
+    thread::sleep(Duration::from_millis(20));
+    assert_eq!(test.log.writes().len(), written, "the pump has ended");
+    assert_eq!(test.client.request_auto(op()), Submission::Uncertain);
+}
+
+/// Managed holds its lock across a start, so an Auto request or a close
+/// made meanwhile reaches the run. Here the start runs outside the lock;
+/// the claim keeps both for the pump.
+#[test]
+fn auto_or_a_close_during_the_start_reaches_its_pump() {
+    for close in [false, true] {
+        let gate = Arc::new(Gate::default());
+        let test = client(Script {
+            launch_gate: Some(gate.clone()),
+            ..Script::default()
+        });
+        thread::scope(|scope| {
+            let started = scope.spawn(|| test.start());
+            let release = Release(&gate);
+            gate.wait_entered();
+            // The claim alone refuses a second start: the snapshot is idle.
+            assert_eq!(
+                test.client.start(other(), FanStopSettings::default()),
+                Submission::NotSubmitted
+            );
+            assert_eq!(test.firmware_reads.load(Ordering::SeqCst), 1);
+            assert_eq!(test.client.request_auto(other()), Submission::NotSubmitted);
+            if close {
+                test.client.close();
+            } else {
+                assert_eq!(test.client.request_auto(op()), Submission::Submitted);
+            }
+            drop(release);
+            assert_eq!(started.join().unwrap(), Submission::Submitted);
+        });
+        test.one_automatic(None);
+        assert_eq!(test.log.writes().len(), 1, "no heartbeat before it");
+    }
+}
+
+#[test]
+fn auto_requested_for_one_run_does_not_carry_into_the_next() {
+    let test = connected(Script::default());
+    assert_eq!(test.client.request_auto(op()), Submission::Submitted);
+    test.one_automatic(None);
+    test.store().put_owner_result(&completed(1));
+    test.pipe.send(&completed(1));
+    assert!(test.client.wait_closed(PATIENCE));
+    assert!(test.snapshot().released());
+    test.pipe.reopen();
+    let before = test.log.writes().len();
+    assert_eq!(
+        test.client.start(other(), FanStopSettings::default()),
+        Submission::Submitted
+    );
+    eventually("the next run's heartbeats", || {
+        test.log.writes().len() >= before + 3
+    });
+    for command in &test.log.writes()[before..] {
+        assert_eq!(
+            (command.operation, command.kind),
+            (other(), command_kind::HEARTBEAT)
+        );
+    }
+}
+
+/// A change is announced only once its snapshot can be read.
+#[test]
+fn the_change_count_moves_only_after_the_snapshot_is_replaced() {
+    let test = connected(Script::default());
+    let mut changes = test.client.changes();
+    thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            let deadline = Instant::now() + PATIENCE;
+            let mut seen = 0;
+            while seen < 2 {
+                assert!(Instant::now() < deadline, "the statuses never came");
+                if changes.has_changed().unwrap() {
+                    seen = *changes.borrow_and_update();
+                    // Revision 1 is the start's; each publish adds one.
+                    assert!(
+                        test.snapshot().revision > i64::try_from(seen).unwrap(),
+                        "change {seen} announced before its snapshot"
+                    );
+                }
+                std::hint::spin_loop();
+            }
+        });
+        test.pipe.send(&status::stopped(op(), 1, 1));
+        eventually("the first status", || test.snapshot().revision == 2);
+        test.pipe.send(&status::stopped(op(), 2, 2));
+        watcher.join().unwrap();
+    });
 }

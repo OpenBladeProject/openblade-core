@@ -17,6 +17,7 @@
 //!   [`System`](client::System) seam.
 //! - `run`: one operation's thread (`RunAsync`, 144-210) and its heartbeat
 //!   pump (`PumpAsync`, 212-244), with the frame reads and the failure text.
+//! - `failure`: the managed exception type each failure surfaces as.
 //! - `system`: the seam's operating-system side: the reservation store, the
 //!   pipe, the proxy launch with its captured standard output, and the
 //!   retained owner process. Left to attended validation.
@@ -41,11 +42,38 @@
 //!   bound would only turn a slow exit into a permanent recovery fence.
 //! - Malformed settings are refused as `NotSubmitted` (the trait's rule)
 //!   where managed throws.
+//! - A start runs its reservation, pipe and launch outside the client's
+//!   lock, where managed holds the lock throughout. An Auto request for the
+//!   claimed operation during that window answers `Submitted` at once and
+//!   is kept for the run's pump, as is a close; managed would have answered
+//!   after the start, `Uncertain` if the start had become uncertain. A
+//!   request for any other operation is `NotSubmitted`, as managed's would
+//!   be once the start had replaced the snapshot.
+//! - When a heartbeat write finds the owner's end gone, the pump ends
+//!   without closing the pipe, and the reader drains what the owner wrote
+//!   first: a queued terminal status is still read, verified and archived.
+//!   Managed disposes the pipe on any failed write and can lose that status.
+//!   A timed-out or otherwise failed write still closes the pipe.
+//! - A panic in a run fails it as `Guardian channel failed (Panic).` and
+//!   releases the run like any other failure.
+//! - The pipe grants SYSTEM alone. Managed's `CurrentUserOnly` grants the
+//!   token's owner SID, which for LocalSystem is Administrators.
+//!
+//! Kept as managed has them:
+//!
+//! - A reservation write that fails partway returns `NotSubmitted` but can
+//!   leave `pending.json` behind. Every later reservation then refuses, and
+//!   the next Service start reports the store unresolved.
+//! - A start after a run has published its released status but before that
+//!   run has released its pump and handles is refused as `NotSubmitted`, as
+//!   managed's `running is { IsCompleted: false }` check refuses it; the
+//!   caller can start again once the run has ended.
 
 use super::{Continuation, GuardianClient, Unavailable};
 use openblade_domain::fan_stop::reservation;
 
 mod client;
+mod failure;
 mod run;
 mod system;
 #[cfg(test)]

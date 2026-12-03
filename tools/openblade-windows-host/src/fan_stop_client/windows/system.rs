@@ -4,9 +4,9 @@
 #![allow(unsafe_code)]
 
 use super::client::{Channel, Installation, Owner, OwnerFacts, Proxy, System};
-use super::run::named;
+use super::failure::named;
 use crate::child_process::{Child, Console};
-use crate::fan_stop_process::launch;
+use crate::fan_stop_process::launch::{self, Run};
 use crate::fan_stop_store::ReservationStore;
 use crate::guardian_installation::{require_local_system, verify_installed_image};
 use crate::overlapped;
@@ -38,8 +38,10 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SYNCHRONIZE,
 };
 
-/// Managed `PipeOptions.CurrentUserOnly` for the LocalSystem Service: a
-/// protected DACL with one grant to SYSTEM. The owner connects at the
+/// A protected DACL with one grant to SYSTEM. Managed's
+/// `PipeOptions.CurrentUserOnly` grants the token's owner SID, which for
+/// LocalSystem is Administrators, so this is stricter: only a LocalSystem
+/// process, the owner among them, can connect. The owner connects at the
 /// identification level, which needs no further grant.
 const SYSTEM_ONLY: &str = "D:P(A;;GA;;;SY)";
 
@@ -165,16 +167,9 @@ impl System for Os {
     /// output captured, the Service's directory. The output is a pipe this
     /// process reads overlapped, so the identity read keeps its deadline;
     /// the proxy inherits only its synchronous write end.
-    fn launch(
-        &self,
-        image: &Path,
-        directory: &Path,
-        arguments: &[String],
-    ) -> io::Result<ProxyProcess> {
-        let pipe = arguments
-            .get(1)
-            .ok_or_else(|| invalid("Guardian proxy arguments are incomplete."))?;
-        let name = format!("{pipe}{OUTPUT_SUFFIX}");
+    fn launch(&self, image: &Path, directory: &Path, run: &Run) -> io::Result<ProxyProcess> {
+        let arguments = launch::proxy_arguments(run);
+        let name = format!("{}{OUTPUT_SUFFIX}", run.pipe);
         let output = create_pipe(&name, PIPE_ACCESS_INBOUND, 0)?;
         let path = wide(OsStr::new(&format!(r"\\.\pipe\{name}")));
         let attributes = SECURITY_ATTRIBUTES {
@@ -197,7 +192,7 @@ impl System for Os {
         })?;
         let (process, _) = Child {
             image,
-            arguments,
+            arguments: &arguments,
             inherit: &[write.as_raw_handle()],
             console: Console::Output(write.as_raw_handle()),
             flags: CREATE_NO_WINDOW,

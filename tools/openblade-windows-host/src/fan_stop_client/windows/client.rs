@@ -6,7 +6,10 @@
 //! Managed holds its lock across the whole start. Here only the checks and
 //! the claim of the run take the lock; the reservation, the pipe and the
 //! launch run outside it, so [`GuardianClient::snapshot`] and the pump never
-//! wait for them. The claim (`running`) refuses a second start meanwhile.
+//! wait for them. The claim (`running`) refuses a second start meanwhile,
+//! and records the claimed operation, so an Auto request for it or a close
+//! during the start is kept for its pump, as managed's lock would have
+//! held it until the start returned.
 
 use super::run;
 use crate::fan_stop_client::{
@@ -125,26 +128,28 @@ pub(super) trait System: Send + Sync + 'static {
     fn verify_image(&self, image: &Path) -> io::Result<()>;
     /// The pipe's single, first instance, SYSTEM only.
     fn create_channel(&self, name: &str) -> io::Result<Self::Channel>;
-    /// Starts the proxy with `arguments` after its image, in `directory`,
-    /// its standard output captured, without a window. An error means no
-    /// process was created.
-    fn launch(
-        &self,
-        image: &Path,
-        directory: &Path,
-        arguments: &[String],
-    ) -> io::Result<Self::Proxy>;
+    /// Starts the proxy for `run` (its command line after its image), in
+    /// `directory`, its standard output captured, without a window. An
+    /// error means no process was created.
+    fn launch(&self, image: &Path, directory: &Path, run: &Run) -> io::Result<Self::Proxy>;
     /// Opens the process `pid` and retains that object.
     fn open_owner(&self, pid: u32) -> io::Result<Self::Owner>;
     /// Starts a thread.
     fn spawn(&self, work: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>;
 }
 
+/// Each field has one job.
 struct State {
     snapshot: Snapshot,
     /// A start is in progress or a run thread has not ended.
     running: bool,
+    /// The operation a start in progress has claimed, until the start sets
+    /// its snapshot or fails: Auto for it is accepted meanwhile.
+    claimed: Option<OperationId>,
+    /// The pump sends Automatic: requested for the current operation, or
+    /// the client closed. Reset only by a new claim.
     auto: bool,
+    /// Refuses every later start.
     closed: bool,
 }
 
@@ -188,6 +193,7 @@ impl<S: System> Client<S> {
                 state: Mutex::new(State {
                     snapshot: idle(),
                     running: false,
+                    claimed: None,
                     auto: false,
                     closed: false,
                 }),
@@ -231,11 +237,9 @@ impl<S: System> Client<S> {
             store: installation.store.clone(),
         };
         let launched = inner.system.create_channel(&run.pipe).and_then(|channel| {
-            let proxy = inner.system.launch(
-                &installation.image,
-                &installation.directory,
-                &launch::proxy_arguments(&run),
-            )?;
+            let proxy = inner
+                .system
+                .launch(&installation.image, &installation.directory, &run)?;
             Ok((channel, proxy))
         });
         let Ok((channel, proxy)) = launched else {
@@ -249,8 +253,9 @@ impl<S: System> Client<S> {
         };
         {
             let mut state = inner.lock();
-            // A close since the claim latched Auto; keep it latched.
-            state.auto = state.closed;
+            // The run's snapshot replaces the claim. An Auto requested or a
+            // close since the claim stays latched for the pump.
+            state.claimed = None;
             state.snapshot = status::starting(operation, 1);
         }
         let shared = self.inner.clone();
@@ -267,7 +272,9 @@ impl<S: System> Client<S> {
 
     /// Never terminates a proxy or owner to make a retry possible.
     fn uncertain(&self, operation: OperationId, failure: &str) -> Submission {
-        self.inner.lock().snapshot = Snapshot {
+        let mut state = self.inner.lock();
+        state.claimed = None;
+        state.snapshot = Snapshot {
             unresolved: true,
             failure: Some(failure.into()),
             ..Snapshot::new(operation, 1, Phase::RecoveryRequired)
@@ -310,15 +317,19 @@ impl<S: System> Inner<S> {
             .send_modify(|count| *count = count.wrapping_add(1));
     }
 
-    /// The pump's `autoRequested || disposed`.
+    /// The pump's `autoRequested || disposed`: a close sets `auto` too.
     pub fn auto_requested(&self) -> bool {
-        let state = self.lock();
-        state.auto || state.closed
+        self.lock().auto
     }
 
-    /// The run has ended, its archive and handles included.
+    /// The run has ended, its archive and handles included, or the start
+    /// that claimed it failed.
     pub fn end_run(&self) {
-        self.lock().running = false;
+        {
+            let mut state = self.lock();
+            state.running = false;
+            state.claimed = None;
+        }
         self.ended.notify_all();
     }
 }
@@ -355,6 +366,9 @@ impl<S: System> GuardianClient for Client<S> {
                 return Submission::NotSubmitted;
             }
             state.running = true;
+            // Auto requested for an earlier operation does not carry over.
+            state.auto = false;
+            state.claimed = Some(operation);
         }
         let submission = self.launch(operation, settings);
         if submission != Submission::Submitted {
@@ -365,11 +379,14 @@ impl<S: System> GuardianClient for Client<S> {
 
     fn request_auto(&self, operation: OperationId) -> Submission {
         let mut state = self.inner.lock();
-        if operation == OperationId::EMPTY || operation != state.snapshot.operation {
+        // During a start the claimed operation is current, though its
+        // snapshot is not set yet; the pump reads the latch once it runs.
+        let current = state.claimed.unwrap_or(state.snapshot.operation);
+        if operation == OperationId::EMPTY || operation != current {
             return Submission::NotSubmitted;
         }
         state.auto = true;
-        if state.snapshot.unresolved {
+        if state.claimed.is_none() && state.snapshot.unresolved {
             Submission::Uncertain
         } else {
             Submission::Submitted

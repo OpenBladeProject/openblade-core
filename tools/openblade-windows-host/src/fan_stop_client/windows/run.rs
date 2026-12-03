@@ -10,60 +10,17 @@
 //! managed's text. The proxy and the owner are released, never terminated.
 
 use super::client::{Channel, Inner, Owner, Proxy, System};
+use super::failure::{exception, named};
 use crate::fan_stop_client::{OperationId, Phase, Snapshot};
-use crate::fan_stop_process::store;
-use openblade_domain::fan_stop::guardian::{self as wire, Command, OwnerIdentity, Refusal};
+use openblade_domain::fan_stop::guardian::{self as wire, Command, OwnerIdentity};
 use openblade_domain::fan_stop::reservation;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// A failure that surfaces as a particular managed exception type.
-#[derive(Debug)]
-pub(super) struct Named {
-    exception: &'static str,
-    message: &'static str,
-}
-
-impl core::fmt::Display for Named {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.message)
-    }
-}
-
-impl std::error::Error for Named {}
-
-pub(super) fn named(
-    kind: io::ErrorKind,
-    exception: &'static str,
-    message: &'static str,
-) -> io::Error {
-    io::Error::new(kind, Named { exception, message })
-}
-
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
-/// The managed exception type a run failure surfaces as, for
-/// `Guardian channel failed ({type}).`.
-pub(super) fn exception(error: &io::Error) -> &'static str {
-    if let Some(inner) = error.get_ref() {
-        if let Some(named) = inner.downcast_ref::<Named>() {
-            return named.exception;
-        }
-        if let Some(refusal) = inner.downcast_ref::<Refusal>() {
-            return refusal.exception();
-        }
-    }
-    match error.kind() {
-        // The startup token's cancellation.
-        io::ErrorKind::TimedOut => "OperationCanceledException",
-        // `ReadExactlyAsync` at the end of the stream.
-        io::ErrorKind::UnexpectedEof => "EndOfStreamException",
-        _ => store::exception(error),
-    }
 }
 
 fn read_exact(
@@ -141,14 +98,25 @@ pub(super) fn run<S: System>(
     let stop = Arc::new(Stop::default());
     let mut pump = None;
     let mut owner = None;
-    if let Err(error) = serve(
-        inner, operation, &channel, &mut proxy, &stop, &mut pump, &mut owner,
-    ) {
+    // A panic in the run, a seam's included, fails it as managed's
+    // unexpected exception does; the pipe, the pump and the claim are still
+    // released below, so the client is not left running.
+    let served = panic::catch_unwind(AssertUnwindSafe(|| {
+        serve(
+            inner, operation, &channel, &mut proxy, &stop, &mut pump, &mut owner,
+        )
+    }));
+    let failed = match &served {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(exception(error)),
+        Err(_) => Some("Panic"),
+    };
+    if let Some(exception) = failed {
         let prior = inner.snapshot();
         inner.publish(Snapshot {
             phase: Phase::RecoveryRequired,
             unresolved: true,
-            failure: Some(format!("Guardian channel failed ({}).", exception(&error))),
+            failure: Some(format!("Guardian channel failed ({exception}).")),
             command_pending: false,
             ..prior
         });
@@ -272,8 +240,9 @@ fn retain<S: System>(inner: &Inner<S>, identity: OwnerIdentity, pid: u32) -> io:
 
 /// Managed `PumpAsync`: one command every beat, Heartbeat while the Service
 /// admits continuing Stop, else Automatic. Automatic is latched: it is sent
-/// once and nothing is written after it. A failed write ends the pipe and
-/// the pump; nothing reconnects or replays a command.
+/// once and nothing is written after it. A failed write ends the pump, and
+/// the pipe unless the owner has already ended it; nothing reconnects or
+/// replays a command.
 fn run_pump<S: System>(
     inner: &Inner<S>,
     channel: &S::Channel,
@@ -299,11 +268,22 @@ fn run_pump<S: System>(
         let written = wire::frame(&command.encode())
             .ok_or_else(|| invalid("Guardian frame exceeds its bound."))
             .and_then(|frame| channel.write(&frame, inner.timing.write));
-        if written.is_err() {
-            if !stop.is_set() {
-                channel.close();
+        match written {
+            Ok(()) => {}
+            // The owner's end is gone (`ERROR_BROKEN_PIPE`, `ERROR_NO_DATA`).
+            // What it wrote first, its terminal status perhaps, is still
+            // queued: the reader drains the pipe to its end, so that status
+            // is still read, verified and archived. Managed disposes the
+            // pipe here and can lose it.
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return,
+            // A timeout or any other failure ends the pipe, and with it the
+            // reader's wait.
+            Err(_) => {
+                if !stop.is_set() {
+                    channel.close();
+                }
+                return;
             }
-            return;
         }
         if automatic {
             stop.wait(None);
