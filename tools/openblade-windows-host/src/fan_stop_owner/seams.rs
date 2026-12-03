@@ -1,25 +1,28 @@
 //! The guardian process's seams: every operating-system effect the owner
 //! composition needs, injected so the composition stays offline-testable.
 //!
-//! Slice 5a supplies the Windows implementations (the InpOut byte port, the
-//! HID and controller readers, the adapter-power query) and slice 5c the
-//! process shell (stop signal, journal run root, sampler worker). The owner
-//! never reaches past these traits.
+//! Slice 5a supplies the Windows admission readers, driver pin and InpOut
+//! byte port; slice 5c-2 the Windows host (the journal run root, the 07/8C
+//! adapter-power query, the sampler worker) and 5c-1 the process shell (the
+//! signals). The owner never reaches past these traits.
 
 use core::time::Duration;
 use openblade_domain::fan_stop::EndReason;
 use openblade_domain::fan_stop::FanStopSettings;
+use openblade_domain::fan_stop::admission::SourceError;
 use openblade_domain::fan_stop::admission::capture::{
-    ControllerSource, SessionSource, SmbiosSource,
+    ControllerSource, Controllers, SessionSource, SmbiosSource,
 };
-use openblade_domain::fan_stop::admission::driver::{DriverSource, HeldDriver};
+use openblade_domain::fan_stop::admission::driver::{DriverSource, HeldDriver, SERVICE_RUNNING};
 use openblade_domain::fan_stop::admission::hid::HidSource;
 use openblade_domain::fan_stop::admission::host::HostSource;
 use openblade_domain::fan_stop::contract::Contract;
 use openblade_domain::fan_stop::journal::Files;
 use openblade_domain::fan_stop::mailbox::{BytePort, Mailbox, Options};
 use openblade_domain::fan_stop::reservation::OperationId;
-use openblade_domain::fan_stop::sampler::SafetySnapshot;
+use openblade_domain::fan_stop::sampler::{
+    self, SafetySnapshot, SessionMetadata, VolatileAdmission, VolatileMetadata,
+};
 
 /// The owner's one monotonic clock, in 100 ns ticks.
 ///
@@ -54,6 +57,54 @@ pub struct OpenRefused {
 pub struct PowerQueryFailed {
     /// The failure's type name, for diagnostics.
     pub error: String,
+}
+
+/// What a sampler cycle's volatile admission is bound to: the console
+/// session of the run's first admitted capture (managed
+/// `Binding.ConsoleSession`) and the delegating Service's process.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SafetyBinding {
+    pub console: u32,
+    pub service_pid: i32,
+}
+
+/// The reads one volatile admission performs. The owner answers them from
+/// its [`Host`]; the host's sampler worker from its own readers, on its own
+/// thread.
+pub trait VolatileSources {
+    fn session(&self) -> Result<SessionMetadata, SourceError>;
+    fn controllers(&self) -> Result<Controllers, SourceError>;
+    /// [`Host::original_service_running`].
+    fn original_service_running(&mut self) -> bool;
+}
+
+/// Managed `ObserveVolatileAdmission`: the session and controller reads
+/// stamped on `clock`, then `sampler::volatile_admission` against
+/// `binding`. A failed read fails the observation.
+pub fn observe_volatile_admission(
+    clock: &impl Clock,
+    sources: &mut impl VolatileSources,
+    binding: SafetyBinding,
+) -> Result<VolatileAdmission, SourceError> {
+    let started = clock.now();
+    let session = sources.session()?;
+    let controllers = sources.controllers()?;
+    let completed = clock.now();
+    let metadata = VolatileMetadata {
+        started,
+        completed,
+        session,
+        controller_count: controllers.detected.len(),
+        service_running: controllers.open_blade_status == Some(SERVICE_RUNNING),
+        writer_pids: &controllers.writer_pids,
+    };
+    Ok(sampler::volatile_admission(
+        clock.now(),
+        &metadata,
+        binding.console,
+        binding.service_pid,
+        || sources.original_service_running(),
+    ))
 }
 
 /// The guardian worker's safety sampler (managed `So6120ServiceSafetySampler`):
@@ -151,17 +202,25 @@ pub trait Host {
 
     /// The 07/8C adapter-power query under the delegated HID lease (managed
     /// `FanStopAdapterPowerReader.ReadAsync`): the `AdapterPowerState` wire
-    /// value of a typed reply.
-    fn query_adapter_power(&mut self) -> Result<i32, PowerQueryFailed>;
+    /// value of a typed reply from `contract`'s control collection, the run's
+    /// admitted contract.
+    fn query_adapter_power(&mut self, contract: &'static Contract)
+    -> Result<i32, PowerQueryFailed>;
 
     /// This run's journal file in its run root. Binding it performs no I/O;
     /// see [`Host::Files`] for its absent-file contract.
     fn journal_files(&mut self) -> Self::Files;
 
     /// Prepares the CPU reader, bounded (managed `PrepareAsync` within
-    /// 10 s), and starts the sampler worker for `settings`. `Err` names the
-    /// preparation outcome; nothing is left running.
-    fn start_safety(&mut self, settings: FanStopSettings) -> Result<Self::Safety, String>;
+    /// 10 s), and starts the sampler worker for `settings`. Each cycle
+    /// observes volatile admission against `binding` before its temperature
+    /// read ([`observe_volatile_admission`]). `Err` names the preparation
+    /// outcome; nothing is left running.
+    fn start_safety(
+        &mut self,
+        settings: FanStopSettings,
+        binding: SafetyBinding,
+    ) -> Result<Self::Safety, String>;
 
     /// Managed `publish(Status(ReturningToAutomatic, ...))` before the Auto
     /// handback: whether stopped fans were confirmed and the returning

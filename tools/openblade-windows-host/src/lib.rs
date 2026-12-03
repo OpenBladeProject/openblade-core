@@ -32,8 +32,20 @@ pub mod fan_stop_guardian;
 compile_error!(
     "service-fan-stop-guardian-v1 is the guardian process's owner; it never builds into the Service or the Session Agent"
 );
+#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
+pub mod fan_stop_host;
+// The guardian store: the Service reads its reservation at start, and the
+// guardian host keeps its run roots in it.
 #[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
 pub mod fan_stop_owner;
+#[cfg(all(
+    windows,
+    any(
+        feature = "service-fan-stop-v1",
+        feature = "service-fan-stop-guardian-host-v1"
+    )
+))]
+pub mod fan_stop_store;
 
 #[cfg(windows)]
 pub mod pipe;

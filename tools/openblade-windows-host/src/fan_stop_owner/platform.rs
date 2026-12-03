@@ -9,11 +9,15 @@
 //! (`admission::capture::Stage::fresh_per_submission`).
 
 use super::kept::Kept;
-use super::seams::{Clock, Host, PowerQueryFailed, Safety};
-use openblade_domain::fan_stop::admission::capture::{
-    self, CaptureFailure, Metadata, Reused, Sources,
+use super::seams::{
+    Clock, Host, PowerQueryFailed, Safety, SafetyBinding, VolatileSources,
+    observe_volatile_admission,
 };
-use openblade_domain::fan_stop::admission::driver::{HeldDriver, SERVICE_RUNNING};
+use openblade_domain::fan_stop::admission::SourceError;
+use openblade_domain::fan_stop::admission::capture::{
+    self, CaptureFailure, Controllers, Metadata, Reused, Sources,
+};
+use openblade_domain::fan_stop::admission::driver::HeldDriver;
 use openblade_domain::fan_stop::admission::service::{
     self, ADMISSION_REFUSED, Assessment, Handoff,
 };
@@ -21,7 +25,7 @@ use openblade_domain::fan_stop::contract::Contract;
 use openblade_domain::fan_stop::eligibility::power;
 use openblade_domain::fan_stop::journal::Identity;
 use openblade_domain::fan_stop::mailbox::{Mailbox, Options};
-use openblade_domain::fan_stop::sampler::{self, SafetySnapshot, VolatileMetadata};
+use openblade_domain::fan_stop::sampler::{self, SafetySnapshot, SessionMetadata};
 use openblade_domain::fan_stop::{EndReason, FanStopSettings};
 
 /// Managed `RefuseEntry`'s diagnostic bound, in UTF-16 code units.
@@ -186,9 +190,10 @@ impl<H: Host, C: Clock> Platform<H, C> {
         }
         // A new sensor worker is prepared and live before the fan interface
         // opens; cold readiness never substitutes for a fresh sample.
+        let binding = self.binding();
         let safety = self
             .host
-            .start_safety(self.delegation.settings)
+            .start_safety(self.delegation.settings, binding)
             .map_err(|outcome| {
                 Failure::invalid_operation(service::initial_refusal(
                     "CpuReaderPreparation",
@@ -348,7 +353,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
             return Ok(power::EXTERNAL_UNKNOWN);
         }
         let started = self.clock.now();
-        match self.host.query_adapter_power() {
+        match self.host.query_adapter_power(self.contract) {
             Ok(state) => {
                 self.observed_power = sampler::classify(state);
                 self.power_timestamp = Some(started);
@@ -376,35 +381,17 @@ impl<H: Host, C: Clock> Platform<H, C> {
 
     /// Managed `ObserveVolatileAdmission` on the owner's worker.
     fn volatile_admission(&mut self) -> Result<sampler::VolatileAdmission, String> {
-        let started = self.clock.now();
-        let session = self
-            .host
-            .session_source()
-            .session()
-            .map_err(|error| format!("hresult=0x{:08X}", error.code))?;
-        let controllers = self
-            .host
-            .controller_source()
-            .controllers()
-            .map_err(|error| format!("hresult=0x{:08X}", error.code))?;
-        let completed = self.clock.now();
-        let metadata = VolatileMetadata {
-            started,
-            completed,
-            session,
-            controller_count: controllers.detected.len(),
-            service_running: controllers.open_blade_status == Some(SERVICE_RUNNING),
-            writer_pids: &controllers.writer_pids,
-        };
-        let now = self.clock.now();
-        let host = &mut self.host;
-        Ok(sampler::volatile_admission(
-            now,
-            &metadata,
-            self.console,
-            self.delegation.service_pid,
-            || host.original_service_running(),
-        ))
+        let binding = self.binding();
+        observe_volatile_admission(&self.clock, &mut HostVolatile(&mut self.host), binding)
+            .map_err(|error| format!("hresult=0x{:08X}", error.code))
+    }
+
+    /// The run's volatile-admission binding.
+    fn binding(&self) -> SafetyBinding {
+        SafetyBinding {
+            console: self.console,
+            service_pid: self.delegation.service_pid,
+        }
     }
 
     /// Managed `RefreshEntryAdmission`: volatile admission, the session,
@@ -598,5 +585,20 @@ fn describe_safety_refusal(sample: &SafetySnapshot) -> String {
     match &sample.detail {
         Some(own) => format!("{own} {detail}"),
         None => detail,
+    }
+}
+
+/// The owner's volatile-admission reads, answered by its host.
+struct HostVolatile<'a, H: Host>(&'a mut H);
+
+impl<H: Host> VolatileSources for HostVolatile<'_, H> {
+    fn session(&self) -> Result<SessionMetadata, SourceError> {
+        self.0.session_source().session()
+    }
+    fn controllers(&self) -> Result<Controllers, SourceError> {
+        self.0.controller_source().controllers()
+    }
+    fn original_service_running(&mut self) -> bool {
+        self.0.original_service_running()
     }
 }

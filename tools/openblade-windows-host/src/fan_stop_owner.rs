@@ -67,11 +67,8 @@
 //! - Managed rechecks the SYSTEM identity at every capture
 //!   (`So6120ServiceDutyPlatform.cs` 204, 400-405); the capture readers the
 //!   shell supplies carry that check.
-//! - [`Host::Pin`] must implement `HeldDriver`, but slice 5a's
-//!   `fan_stop_port::open_mailbox` takes `&Arc<PinnedDriver>` and
-//!   `HeldDriver` is implemented only for `PinnedDriver`
-//!   (`fan_stop_admission/pin.rs` 49): the shell needs a newtype over
-//!   `Arc<PinnedDriver>` or a blanket `HeldDriver` impl for `Arc<T>`.
+//! - The Windows `Host` (slice 5c-2) is `crate::fan_stop_host`; its
+//!   [`Host::Pin`] shares slice 5a's `PinnedDriver` with `open_mailbox`.
 
 mod capacity;
 mod kept;
@@ -82,5 +79,8 @@ mod stop;
 #[cfg(test)]
 mod tests;
 
-pub use seams::{Clock, Host, OpenRefused, PowerQueryFailed, Safety};
+pub use seams::{
+    Clock, Host, OpenRefused, PowerQueryFailed, Safety, SafetyBinding, VolatileSources,
+    observe_volatile_admission,
+};
 pub use stop::{Held, Recovery, Started, StopOwner, StopRequest, Terminal, stop};

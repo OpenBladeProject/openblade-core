@@ -815,7 +815,7 @@ impl Host for TestHost {
         };
         Ok(Mailbox::new(contract, port, options))
     }
-    fn query_adapter_power(&mut self) -> Result<i32, PowerQueryFailed> {
+    fn query_adapter_power(&mut self, _: &'static Contract) -> Result<i32, PowerQueryFailed> {
         let mut world = self.world.borrow_mut();
         world.push("power:query");
         world.adapter.map_err(|()| PowerQueryFailed {
@@ -827,7 +827,12 @@ impl Host for TestHost {
             world: self.world.clone(),
         }
     }
-    fn start_safety(&mut self, _: FanStopSettings) -> Result<TestSafety, String> {
+    fn start_safety(
+        &mut self,
+        _: FanStopSettings,
+        binding: SafetyBinding,
+    ) -> Result<TestSafety, String> {
+        assert_eq!(binding.service_pid, SERVICE_PID);
         let mut world = self.world.borrow_mut();
         world.push("safety:start");
         world.safety_start.clone()?;
