@@ -1,7 +1,7 @@
 //! The Hid stage's probe sequence and enumeration over scripted calls. No
 //! test enumerates or opens a device.
 
-use super::{Attributes, Caps, HidDevice, present_paths, probe};
+use super::{Attributes, Caps, HidDevice, is_hid_interface_path, present_paths, probe};
 use crate::fan_stop_admission::{COR_E_INVALIDOPERATION, E_FAIL};
 use openblade_domain::fan_stop::admission::{
     SourceError,
@@ -112,6 +112,40 @@ fn a_failed_open_is_the_candidates_and_reads_nothing() {
     // TryOpen returns the open's Win32 error; the candidate keeps it.
     assert_eq!(probe(&device, PATH), Ok(HidProbe::OpenFailed(5)));
     assert_eq!(device.log(), ["open"]);
+}
+
+#[test]
+fn a_path_that_is_not_a_hid_interface_is_refused_unopened() {
+    for path in [
+        r"\\.\inpoutx64",
+        r"\\?\hid#",
+        r"\\?\hidclass#vid_1532",
+        r"\\?\usb#vid_1532&pid_02e0#1",
+        r"C:\Windows\System32\drivers\inpoutx64.sys",
+        "",
+    ] {
+        let device = Scripted::new(None);
+        // ERROR_INVALID_NAME, recorded on the candidate.
+        assert_eq!(
+            probe(&device, path),
+            Ok(HidProbe::OpenFailed(123)),
+            "{path}"
+        );
+        assert!(device.log().is_empty(), "{path}");
+    }
+}
+
+#[test]
+fn hid_interface_paths_match_in_any_case() {
+    assert!(is_hid_interface_path(PATH));
+    assert!(is_hid_interface_path(r"\\?\HID#VID_1532&PID_02E0#1"));
+    assert!(is_hid_interface_path(r"\\?\Hid#x"));
+    assert!(!is_hid_interface_path(r"\\?\hid#"));
+    assert!(!is_hid_interface_path(r"\\.\hid#x"));
+    // A non-ASCII path is compared by bytes and never panics.
+    assert!(!is_hid_interface_path(
+        "\u{00e9}\u{00e9}\u{00e9}\u{00e9}\u{00e9}"
+    ));
 }
 
 #[test]

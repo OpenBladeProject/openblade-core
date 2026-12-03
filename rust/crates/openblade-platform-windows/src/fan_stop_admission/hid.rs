@@ -7,7 +7,7 @@
 //! only and no flags, so the open cannot read or write a report; its
 //! identity comes from `HidD_GetAttributes` and the preparsed data's
 //! `HidP_GetCaps`. The preparsed data is freed and the handle closed on
-//! every path. The probe's sequence and failure mapping are generic over
+//! every path. Only a HID interface path is ever opened. The probe's sequence and failure mapping are generic over
 //! [`HidDevice`], which tests script; [`WindowsHid`] is the Win32 edge.
 #![allow(unsafe_code)]
 
@@ -31,9 +31,19 @@ use windows_sys::Win32::{
             HidD_GetAttributes, HidD_GetPreparsedData, HidP_GetCaps, PHIDP_PREPARSED_DATA,
         },
     },
-    Foundation::{GetLastError, INVALID_HANDLE_VALUE},
+    Foundation::{ERROR_INVALID_NAME, GetLastError, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
 };
+
+/// The prefix of every HID collection interface path, in any case (managed
+/// and the domain's `is_target_hid_path` select candidates by it).
+const HID_INTERFACE_PREFIX: &[u8] = br"\\?\hid#";
+
+/// Whether `path` is a HID interface path: the prefix, then more.
+fn is_hid_interface_path(path: &str) -> bool {
+    path.len() > HID_INTERFACE_PREFIX.len()
+        && path.as_bytes()[..HID_INTERFACE_PREFIX.len()].eq_ignore_ascii_case(HID_INTERFACE_PREFIX)
+}
 
 /// The usage page, usage and feature report length of one collection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,7 +80,14 @@ pub(super) trait HidDevice {
 /// failed `HidP_GetCaps` its `InvalidOperationException`; either fails
 /// the stage. The preparsed data is freed before the handle closes, as
 /// managed's `finally` runs inside its `using`.
+///
+/// Only a HID interface path is opened. Any other path, such as another
+/// device's, is refused as the candidate's failure with
+/// `ERROR_INVALID_NAME`, so this reader cannot open it.
 pub(super) fn probe<D: HidDevice>(device: &D, path: &str) -> Result<HidProbe, SourceError> {
+    if !is_hid_interface_path(path) {
+        return Ok(HidProbe::OpenFailed(ERROR_INVALID_NAME as i32));
+    }
     let handle = match device.open(path) {
         Ok(handle) => handle,
         Err(error) => return Ok(HidProbe::OpenFailed(error as i32)),
