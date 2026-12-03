@@ -55,6 +55,7 @@ use tokio::sync::watch;
 // test-support feature a test build enables, the Service candidate's.
 #[cfg(any(test, feature = "fan-stop-client-test-support"))]
 pub mod fake;
+pub mod windows;
 
 /// Managed `FanStopUnavailableReason`, with its wire value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

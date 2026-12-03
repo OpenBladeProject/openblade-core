@@ -973,26 +973,44 @@ fn the_shell_host_forwards_every_acquisition_gate() {
 #[test]
 fn each_store_object_is_checked_by_its_own_rule() {
     const SOURCE: &str = include_str!("windows.rs");
-    fn body(start: &str, end: &str) -> &'static str {
-        let from = SOURCE.find(start).unwrap_or_else(|| panic!("{start}"));
-        let length = SOURCE[from..].find(end).unwrap();
-        &SOURCE[from..from + length]
+    // The store file rule and the installed image rule the Service's client
+    // shares.
+    const SHARED: &str = include_str!("../fan_stop_store.rs");
+    const INSTALLATION: &str = include_str!("../guardian_installation.rs");
+    fn body(source: &'static str, start: &str, end: &str) -> &'static str {
+        let from = source.find(start).unwrap_or_else(|| panic!("{start}"));
+        let length = source[from..].find(end).unwrap();
+        &source[from..from + length]
     }
     let calls = |code: &str, name: &str| code.matches(&format!("{name}(")).count();
-    let image = body("fn verify_image(", "\n}\n");
-    assert_eq!(calls(SOURCE, "verify_trusted_image"), 2);
+    // The guardian's own image and the Service's, each with its directory.
+    assert_eq!(calls(SOURCE, "verify_installed_image"), 2);
+    assert_eq!(calls(SOURCE, "verify_trusted_image"), 0);
+    let image = body(
+        INSTALLATION,
+        "pub(crate) fn verify_installed_image(",
+        "\n}\n",
+    );
     assert_eq!(calls(image, "verify_trusted_image"), 2);
     assert_eq!(calls(SOURCE, "verify_protected_directory"), 2);
-    let open = body("    fn open(path: &Path)", "\n    }\n");
-    let root = body("    fn run_root(", "\n    }\n");
+    let open = body(SOURCE, "    fn open(path: &Path)", "\n    }\n");
+    let root = body(SOURCE, "    fn run_root(", "\n    }\n");
     assert_eq!(calls(open, "verify_protected_directory"), 1);
     assert_eq!(calls(root, "verify_protected_directory"), 1);
-    assert_eq!(calls(SOURCE, "verify_protected_file"), 1);
-    let pending = body("    fn read_pending(", "\n    }\n");
-    assert!(pending.contains("OsStr::new(\"pending.json\")"));
-    assert_eq!(calls(pending, "verify_protected_file"), 1);
+    // The reservation through the shared protected read, which verifies the
+    // file on its own handle before reading it.
+    assert_eq!(calls(SOURCE, "verify_protected_file"), 0);
+    let pending = body(SOURCE, "    fn read_pending(", "\n    }\n");
+    assert!(pending.contains("read_protected_file(&self.directory, PENDING, limit)"));
+    assert_eq!(
+        openblade_domain::fan_stop::reservation::PENDING,
+        "pending.json"
+    );
+    let read = body(SHARED, "pub(crate) fn read_protected_file(", "\n}\n");
+    assert_eq!(calls(read, "verify_protected_file"), 1);
+    assert!(read.find("verify_protected_file(") < read.find("read_to_end("));
     assert_eq!(calls(SOURCE, "is_guardian_store"), 1);
-    let run = body("fn run() -> io::Result<i32> {", "\n}\n");
+    let run = body(SOURCE, "fn run() -> io::Result<i32> {", "\n}\n");
     assert_eq!(calls(run, "is_guardian_store"), 1);
     assert!(run.find("is_guardian_store(") < run.find("read_reservation("));
 }

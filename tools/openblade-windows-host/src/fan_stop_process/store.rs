@@ -5,13 +5,19 @@
 //!
 //! The Service alone archives the reservation, after it independently
 //! observes the owner's exit and reads this result back.
+//! Its [`exception`] names are the Service client's too.
+#![cfg_attr(
+    not(feature = "service-fan-stop-guardian-host-v1"),
+    allow(dead_code, reason = "the client shares the exception names only")
+)]
 
 use openblade_domain::fan_stop::guardian::Snapshot;
 use openblade_domain::fan_stop::reservation::{MAXIMUM_BYTES, OperationId, Reservation};
 use std::io;
 
 /// The result's name in the run root.
-pub const OWNER_RESULT: &str = "owner-result.json";
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
+pub use openblade_domain::fan_stop::reservation::OWNER_RESULT;
 
 /// The store's files the owner touches. The host pins and verifies each
 /// path (managed `VerifyProtectedPath`).

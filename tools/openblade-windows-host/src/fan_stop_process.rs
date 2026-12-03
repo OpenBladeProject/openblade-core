@@ -57,16 +57,25 @@
 //!
 //! [`OwnerIdentity`]: openblade_domain::fan_stop::guardian::OwnerIdentity
 
+// The Service's guardian client (`crate::fan_stop_client::windows`) shares
+// `launch` and `store`; the rest is the guardian process's alone.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) mod handles;
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) mod host;
 pub(crate) mod launch;
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) mod lease;
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) mod outbox;
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) mod owner;
 pub(crate) mod store;
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 mod windows;
 
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub use windows::main;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "service-fan-stop-guardian-host-v1"))]
 mod tests;

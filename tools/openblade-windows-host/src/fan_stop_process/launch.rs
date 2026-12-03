@@ -1,7 +1,16 @@
 //! The guardian's command line: the two roles managed `Program.Main` admits
 //! (`OpenBlade.FanStop.Guardian/Program.cs` 25-45) and the proxy's owner
 //! command line (`So6120GuardianProcess.AppendArgument`, 253-272).
+//!
+//! The Service's guardian client builds the proxy's command line here too
+//! ([`pipe_name`], [`proxy_arguments`]), so the launch and its admission
+//! cannot drift apart.
+#![cfg_attr(
+    not(feature = "service-fan-stop-guardian-host-v1"),
+    allow(dead_code, reason = "the client launches the proxy only")
+)]
 
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 use super::handles::Observed;
 use openblade_domain::fan_stop::reservation::{DIRECTORY, OperationId};
 
@@ -130,6 +139,28 @@ pub fn parse(args: &[String]) -> Option<Role> {
     }
 }
 
+/// The Service's pipe for `operation`: managed's prefix and the Service's
+/// process id, then the operation's compact form where managed draws a
+/// fresh GUID (`WindowsFanStopGuardianClient.cs` 77). An operation runs at
+/// most once, and the server is created as the first instance, so a name in
+/// use refuses the run instead of joining another.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub fn pipe_name(service_pid: u32, operation: OperationId) -> String {
+    format!("{PIPE_PREFIX}{service_pid}.{}", operation.compact())
+}
+
+/// The proxy's arguments, as the Service passes them
+/// (`WindowsFanStopGuardianClient.cs` 92-93).
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub fn proxy_arguments(run: &Run) -> Vec<String> {
+    vec![
+        "--proxy".into(),
+        run.pipe.clone(),
+        run.operation.compact(),
+        run.store.clone(),
+    ]
+}
+
 /// The owner's arguments, as the proxy passes them (`Program.cs` 59-62).
 pub fn owner_arguments(run: &Run, control: usize, job: usize, caller: usize) -> Vec<String> {
     vec![
@@ -185,6 +216,7 @@ pub fn command_line<S: AsRef<str>>(arguments: &[S]) -> Option<String> {
 /// while the Service runs, Auto once it has exited, and none once its
 /// evidence is lost: the pump ends and the owner reads the control pipe's
 /// end (managed's `catch`).
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub const fn proxy_signal(service: Observed) -> Option<u8> {
     match service {
         Observed::Running => Some(1),

@@ -8,7 +8,7 @@
 #![cfg(feature = "fan-stop")]
 use openblade_domain::fan_stop::EndReason;
 use openblade_domain::fan_stop::guardian::{
-    self, Command, MAXIMUM_FRAME_BYTES, OwnerIdentity, Phase, Snapshot, status,
+    self, Command, MAXIMUM_FRAME_BYTES, OwnerIdentity, Phase, Refusal, Snapshot, status,
 };
 use openblade_domain::fan_stop::reservation::OperationId;
 use serde_json::Value;
@@ -230,4 +230,158 @@ fn compact_operations_parse_like_managed_n_format() {
     ] {
         assert_eq!(OperationId::parse_compact(refused), None, "{refused}");
     }
+}
+
+/// Every status the owner publishes decodes back to itself on the Service,
+/// except one that claims its owner's exit, which only the Service attests.
+#[test]
+fn published_statuses_decode_as_the_service_reads_them() {
+    let vectors = vectors();
+    for row in rows(&vectors, "snapshots") {
+        let built = snapshot(row);
+        let json = row["json"].as_str().unwrap().as_bytes();
+        let decoded = Snapshot::decode(json);
+        if built.owner_exited {
+            assert_eq!(decoded, Err(Refusal::Invalid), "{}", row["name"]);
+        } else {
+            assert_eq!(decoded.as_ref(), Ok(&built), "{}", row["name"]);
+            assert_eq!(decoded.unwrap().encode(), json, "{}", row["name"]);
+        }
+    }
+}
+
+/// `WindowsFanStopGuardianClient.RunAsync` 166-170: each status row's text
+/// read as a frame, accepted as managed re-encodes it or refused with the
+/// exception managed throws.
+#[test]
+fn status_frames_decode_as_managed_reads_them() {
+    let vectors = vectors();
+    for row in rows(&vectors, "statuses") {
+        let decoded = Snapshot::decode(row["text"].as_str().unwrap().as_bytes());
+        match (row["status"].as_str(), row["error"].as_str()) {
+            (Some(status), None) => {
+                let decoded = decoded.unwrap_or_else(|error| panic!("{}: {error:?}", row["name"]));
+                assert_eq!(
+                    String::from_utf8(decoded.encode()).unwrap(),
+                    status,
+                    "{}",
+                    row["name"]
+                );
+            }
+            (None, Some(error)) => assert_eq!(
+                decoded.map_err(Refusal::exception),
+                Err(error),
+                "{}",
+                row["name"]
+            ),
+            _ => panic!("{} records one outcome", row["name"]),
+        }
+    }
+}
+
+/// `PumpAsync` 232-234: each beat row's command, through the beat
+/// constructor and the encoder, and back through the owner's reader.
+#[test]
+fn service_beats_encode_managed_bytes() {
+    let vectors = vectors();
+    let operation = OperationId::parse(OPERATION).unwrap();
+    for row in rows(&vectors, "beats") {
+        let automatic = row["kind"].as_i64() == Some(2);
+        assert_eq!(row["continueStop"].as_bool(), Some(!automatic));
+        let power = row["power"]
+            .as_i64()
+            .map(|power| i32::try_from(power).unwrap());
+        let command = Command::beat(operation, automatic, power);
+        let encoded = command.encode();
+        assert_eq!(
+            std::str::from_utf8(&encoded).unwrap(),
+            row["json"].as_str().unwrap(),
+            "{}",
+            row["name"]
+        );
+        assert_eq!(Command::decode(&encoded), Ok(command), "{}", row["name"]);
+        assert_eq!(
+            guardian::service_signal(&encoded, operation),
+            Some(if automatic { 2 } else { 1 }),
+            "{}",
+            row["name"]
+        );
+    }
+}
+
+/// `RunAsync` 155: the proxy's identity frame, accepted or refused as
+/// managed reads it.
+#[test]
+fn identity_frames_decode_as_managed_reads_them() {
+    let vectors = vectors();
+    for row in rows(&vectors, "identityReads") {
+        let decoded = OwnerIdentity::decode(row["text"].as_str().unwrap().as_bytes());
+        match (row["identity"].as_object(), row["error"].as_str()) {
+            (Some(identity), None) => assert_eq!(
+                decoded,
+                Ok(OwnerIdentity {
+                    pid: i32::try_from(identity["pid"].as_i64().unwrap()).unwrap(),
+                    start_utc_ticks: identity["startUtcTicks"].as_i64().unwrap(),
+                }),
+                "{}",
+                row["name"]
+            ),
+            (None, Some(error)) => assert_eq!(
+                decoded.map_err(Refusal::exception),
+                Err(error),
+                "{}",
+                row["name"]
+            ),
+            _ => panic!("{} records one outcome", row["name"]),
+        }
+    }
+    for row in rows(&vectors, "identity") {
+        let json = row["json"].as_str().unwrap().as_bytes();
+        assert_eq!(
+            OwnerIdentity::decode(json).map(|identity| identity.encode()),
+            Ok(json.to_vec())
+        );
+    }
+}
+
+/// A status payload has the frame's bounds before it is read.
+#[test]
+fn status_payloads_keep_the_frame_bounds() {
+    let operation = OperationId::parse(OPERATION).unwrap();
+    let status = status::starting(operation, 1);
+    let mut padded = status.encode();
+    padded.resize(MAXIMUM_FRAME_BYTES, b' ');
+    assert_eq!(Snapshot::decode(&padded), Ok(status));
+    padded.push(b' ');
+    assert_eq!(Snapshot::decode(&padded), Err(Refusal::Invalid));
+    assert_eq!(Snapshot::decode(b""), Err(Refusal::Invalid));
+    assert_eq!(OwnerIdentity::decode(b""), Err(Refusal::Invalid));
+    assert_eq!(Refusal::Malformed.exception(), "JsonException");
+    assert_eq!(Refusal::Invalid.exception(), "InvalidDataException");
+}
+
+/// The one known divergence from managed's codec, kept deliberately: an
+/// integer member written `-0`, which managed reads as 0, is refused. No
+/// producer writes it.
+#[test]
+fn an_integer_written_negative_zero_is_refused() {
+    let operation = OperationId::parse(OPERATION).unwrap();
+    let status = String::from_utf8(status::starting(operation, 1).encode()).unwrap();
+    assert!(status.contains(r#""Revision":1,"#));
+    let negative = status.replace(r#""Revision":1,"#, r#""Revision":-0,"#);
+    assert_eq!(
+        Snapshot::decode(negative.as_bytes()),
+        Err(Refusal::Malformed)
+    );
+    assert_eq!(
+        OwnerIdentity::decode(br#"{"Pid":-0,"StartUtcTicks":1}"#),
+        Err(Refusal::Malformed)
+    );
+    assert_eq!(
+        OwnerIdentity::decode(br#"{"Pid":0,"StartUtcTicks":1}"#),
+        Ok(OwnerIdentity {
+            pid: 0,
+            start_utc_ticks: 1
+        })
+    );
 }

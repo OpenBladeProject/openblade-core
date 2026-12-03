@@ -55,9 +55,38 @@ mod nvml_library;
 #[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
 mod pawnio;
 // The guardian process: its proxy and owner roles, with the Windows host
-// composed into the owner.
-#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
+// composed into the owner. The Service's guardian client compiles only its
+// command line and store wire (`launch`, `store`).
+#[cfg(all(
+    windows,
+    any(
+        feature = "service-fan-stop-guardian-host-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    )
+))]
 pub mod fan_stop_process;
+// What both ends of the guardian pipe share: one overlapped transfer and
+// the child-process launch with an explicit inherited-handle list.
+#[cfg(all(
+    windows,
+    any(
+        feature = "service-fan-stop-guardian-host-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    )
+))]
+mod child_process;
+#[cfg(all(
+    windows,
+    any(
+        feature = "service-fan-stop-guardian-host-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    )
+))]
+mod overlapped;
+// The guardian pipe's SYSTEM-only descriptor.
+#[cfg(all(windows, feature = "service-fan-stop-guardian-client-v1"))]
+#[allow(dead_code)] // The client takes the descriptor only.
+mod pipe_primitives;
 // The Service's guardian client contract: the trait its Fan Stop backend
 // drives, the types they share and a scripted client for tests. The Windows
 // client behind it launches the guardian process; nothing here does.
@@ -73,6 +102,17 @@ pub mod fan_stop_client;
     )
 ))]
 pub mod fan_stop_store;
+
+// The guardian's installation checks: LocalSystem and the protected installed
+// image, which the guardian and the Service's client both require.
+#[cfg(all(
+    windows,
+    any(
+        feature = "service-fan-stop-guardian-host-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    )
+))]
+mod guardian_installation;
 
 #[cfg(windows)]
 pub mod pipe;

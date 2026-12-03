@@ -10,8 +10,12 @@
 //! executable member and is not a public endpoint.
 //!
 //! The encoders write managed's exact bytes (no naming policy, members in
-//! declaration order, enums as numbers, the default encoder's escaping);
-//! `fan-stop-guardian-shell-vectors.json` pins them against managed.
+//! declaration order, enums as numbers, the default encoder's escaping).
+//! Each side has the strict decoder for what the other sends: the owner's
+//! [`Command::decode`], and the Service's [`Snapshot::decode`] and
+//! [`OwnerIdentity::decode`], which refuse as managed's codec and the
+//! Service's checks refuse ([`Refusal`]). `fan-stop-guardian-shell-vectors.json`
+//! pins both directions against managed.
 
 use super::EndReason;
 use super::reservation::OperationId;
@@ -39,6 +43,23 @@ pub enum Phase {
     Refused = 6,
 }
 
+impl Phase {
+    /// The phase a wire value names, or `None` for one managed's
+    /// `Enum.IsDefined` refuses.
+    pub const fn from_wire(value: i32) -> Option<Self> {
+        Some(match value {
+            0 => Self::Idle,
+            1 => Self::Starting,
+            2 => Self::Stopped,
+            3 => Self::ReturningToAutomatic,
+            4 => Self::Completed,
+            5 => Self::RecoveryRequired,
+            6 => Self::Refused,
+            _ => return None,
+        })
+    }
+}
+
 /// Managed `FanStopObservedState`, with its wire value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(i32)]
@@ -47,6 +68,69 @@ pub enum ObservedState {
     Ordinary = 1,
     Stopped = 2,
     Automatic = 3,
+}
+
+impl ObservedState {
+    /// The state a wire value names, or `None` for one managed's
+    /// `Enum.IsDefined` refuses.
+    pub const fn from_wire(value: i32) -> Option<Self> {
+        Some(match value {
+            0 => Self::Unknown,
+            1 => Self::Ordinary,
+            2 => Self::Stopped,
+            3 => Self::Automatic,
+            _ => return None,
+        })
+    }
+}
+
+/// Why the Service refuses a frame or a durable owner result, by the
+/// managed exception its failure text names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Refusal {
+    /// Text the strict codec cannot read (`JsonException`).
+    Malformed,
+    /// A payload out of bounds, a JSON `null` (managed's empty frame), or a
+    /// value the Service's checks refuse (`InvalidDataException`).
+    Invalid,
+}
+
+impl Refusal {
+    /// The managed exception type, as `Guardian channel failed ({type}).`
+    /// names it.
+    pub const fn exception(self) -> &'static str {
+        match self {
+            Self::Malformed => "JsonException",
+            Self::Invalid => "InvalidDataException",
+        }
+    }
+
+    /// The codec's refusal of `bytes`: an empty frame when they read as
+    /// JSON `null`, which `System.Text.Json` returns as a null value.
+    fn of(bytes: &[u8]) -> Self {
+        if serde_json::from_slice::<()>(bytes).is_ok() {
+            Self::Invalid
+        } else {
+            Self::Malformed
+        }
+    }
+}
+
+impl core::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Malformed => "Guardian frame is malformed.",
+            Self::Invalid => "Guardian status generation or shape is invalid.",
+        })
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+impl From<Refusal> for std::io::Error {
+    fn from(refusal: Refusal) -> Self {
+        Self::new(std::io::ErrorKind::InvalidData, refusal)
+    }
 }
 
 /// Managed `FanStopGuardianSnapshot`: one owner status. `observed_power` is
@@ -167,6 +251,118 @@ impl Snapshot {
             self.released()
         );
         out.into_bytes()
+    }
+
+    /// The Service's read of one status frame payload: managed `ReadAsync`
+    /// (`FanStopGuardianTransport.cs` 47-56), then `RunAsync`'s shape checks
+    /// (`WindowsFanStopGuardianClient.cs` 167-170). The operation and the
+    /// strictly rising revision are the caller's checks.
+    ///
+    /// The codec is strict: exact member names, no unknown or repeated
+    /// member, `OperationId`, `Revision` and `Phase` required, integers
+    /// only, no `null` for a value member. The computed `Released` is read
+    /// past whatever its value, within the reader's depth of 8. A status
+    /// that claims its owner's exit, names an undefined phase, state or end
+    /// reason, or carries a text over [`MAXIMUM_TEXT_UNITS`] is refused.
+    /// `observed_power` is not range-checked, as managed does not.
+    ///
+    /// One known divergence: an integer member written `-0` is refused
+    /// here (serde reads it as a float), where managed's `System.Text.Json`
+    /// reads 0. No producer writes `-0`: the native and managed owners both
+    /// format integers without a sign on zero.
+    pub fn decode(bytes: &[u8]) -> Result<Self, Refusal> {
+        if bytes.is_empty() || bytes.len() > MAXIMUM_FRAME_BYTES {
+            return Err(Refusal::Invalid);
+        }
+        let wire: SnapshotWire = serde_json::from_slice(bytes).map_err(|_| Refusal::of(bytes))?;
+        if wire.released.as_ref().is_some_and(|value| depth(value) > 7) {
+            return Err(Refusal::Malformed);
+        }
+        let operation = OperationId::parse(&wire.operation_id).ok_or(Refusal::Malformed)?;
+        let units = |text: &Option<String>| {
+            text.as_deref()
+                .map_or(0, |text| text.encode_utf16().count())
+        };
+        if wire.owner_exited
+            || units(&wire.reason) > MAXIMUM_TEXT_UNITS
+            || units(&wire.failure) > MAXIMUM_TEXT_UNITS
+        {
+            return Err(Refusal::Invalid);
+        }
+        Ok(Self {
+            operation,
+            revision: wire.revision,
+            phase: Phase::from_wire(wire.phase).ok_or(Refusal::Invalid)?,
+            confirmed_state: ObservedState::from_wire(wire.confirmed_state)
+                .ok_or(Refusal::Invalid)?,
+            stop_confirmed: wire.stop_confirmed,
+            auto_confirmed: wire.auto_confirmed,
+            cleanup_confirmed: wire.cleanup_confirmed,
+            journal_complete: wire.journal_complete,
+            native_released: wire.native_released,
+            owner_exited: false,
+            command_pending: wire.command_pending,
+            unresolved: wire.unresolved,
+            reason: wire.reason,
+            failure: wire.failure,
+            observed_power: wire.observed_power,
+            end_reason: EndReason::from_wire(wire.end_reason).ok_or(Refusal::Invalid)?,
+            known_not_submitted: wire.known_not_submitted,
+        })
+    }
+}
+
+/// Managed `FanStopGuardianSnapshot` on the strict codec: the constructor's
+/// three parameters without defaults are required; every other member takes
+/// its default when absent.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+struct SnapshotWire {
+    operation_id: String,
+    revision: i64,
+    phase: i32,
+    #[serde(default)]
+    confirmed_state: i32,
+    #[serde(default)]
+    stop_confirmed: bool,
+    #[serde(default)]
+    auto_confirmed: bool,
+    #[serde(default)]
+    cleanup_confirmed: bool,
+    #[serde(default)]
+    journal_complete: bool,
+    #[serde(default)]
+    native_released: bool,
+    #[serde(default)]
+    owner_exited: bool,
+    #[serde(default)]
+    command_pending: bool,
+    #[serde(default)]
+    unresolved: bool,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    failure: Option<String>,
+    #[serde(rename = "ObservedPowerSource", default)]
+    observed_power: Option<i32>,
+    #[serde(default)]
+    end_reason: i32,
+    #[serde(default)]
+    known_not_submitted: bool,
+    /// The get-only `Released`, which the codec maps and reads past.
+    #[serde(default)]
+    released: Option<serde_json::Value>,
+}
+
+/// How deeply `value` nests arrays and objects: 0 for a scalar.
+fn depth(value: &serde_json::Value) -> usize {
+    let deepest = |items: &mut dyn Iterator<Item = &serde_json::Value>| {
+        1 + items.map(depth).max().unwrap_or(0)
+    };
+    match value {
+        serde_json::Value::Array(items) => deepest(&mut items.iter()),
+        serde_json::Value::Object(members) => deepest(&mut members.values()),
+        _ => 0,
     }
 }
 
@@ -369,6 +565,44 @@ impl Command {
             continue_stop: wire.continue_stop,
         })
     }
+
+    /// The Service's beat (`WindowsFanStopGuardianClient.PumpAsync`
+    /// 232-234): a heartbeat that continues Stop, or an Automatic that does
+    /// not, each carrying the Service's observed power when it has one.
+    pub const fn beat(
+        operation: OperationId,
+        automatic: bool,
+        observed_power: Option<i32>,
+    ) -> Self {
+        Self {
+            operation,
+            kind: if automatic {
+                command_kind::AUTOMATIC
+            } else {
+                command_kind::HEARTBEAT
+            },
+            observed_power,
+            continue_stop: !automatic,
+        }
+    }
+
+    /// The bytes managed's `JsonSerializer` writes for this command: every
+    /// member in declaration order, a missing power as `null`.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = std::format!(
+            "{{\"OperationId\":\"{}\",\"Kind\":{},\"ObservedPowerSource\":",
+            self.operation.hyphenated(),
+            self.kind
+        );
+        match self.observed_power {
+            Some(power) => {
+                let _ = write!(out, "{power}");
+            }
+            None => out.push_str("null"),
+        }
+        let _ = write!(out, ",\"ContinueStop\":{}}}", self.continue_stop);
+        out.into_bytes()
+    }
 }
 
 #[derive(Deserialize)]
@@ -420,6 +654,28 @@ impl OwnerIdentity {
         )
         .into_bytes()
     }
+
+    /// The Service's read of the proxy's identity frame (managed
+    /// `ReadAsync`): both members required, integers only, nothing else. A
+    /// JSON `null` is managed's empty frame. As for a status, a member
+    /// written `-0` is refused where managed reads 0; no proxy writes it.
+    pub fn decode(bytes: &[u8]) -> Result<Self, Refusal> {
+        if bytes.is_empty() || bytes.len() > MAXIMUM_FRAME_BYTES {
+            return Err(Refusal::Invalid);
+        }
+        let wire: IdentityWire = serde_json::from_slice(bytes).map_err(|_| Refusal::of(bytes))?;
+        Ok(Self {
+            pid: wire.pid,
+            start_utc_ticks: wire.start_utc_ticks,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+struct IdentityWire {
+    pid: i32,
+    start_utc_ticks: i64,
 }
 
 /// Managed `WriteAsync`'s frame: the length, then `payload`. `None` for an

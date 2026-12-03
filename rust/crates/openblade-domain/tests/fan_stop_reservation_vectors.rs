@@ -6,10 +6,11 @@
 //! store over a memory file system with the same failures, and the tests
 //! below cover the crash points between its durable steps.
 #![cfg(feature = "fan-stop")]
-use openblade_domain::fan_stop::FanStopSettings;
+use openblade_domain::fan_stop::guardian::{Refusal, Snapshot, status};
 use openblade_domain::fan_stop::reservation::{
-    self, Files, Inspect, OperationId, PENDING, Reservation, StartupDisposition,
+    self, Files, Inspect, OWNER_RESULT, OperationId, PENDING, Reservation, StartupDisposition,
 };
+use openblade_domain::fan_stop::{EndReason, FanStopSettings};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -136,6 +137,10 @@ impl Files for Memory {
         let entry = store.remove(&source).expect("entry");
         store.insert(to.to_owned(), entry);
         Ok(())
+    }
+
+    fn read_owner_result(&self, operation: OperationId, limit: usize) -> io::Result<Vec<u8>> {
+        self.read(&run_entry(operation), limit)
     }
 }
 
@@ -402,4 +407,59 @@ fn oversized_reservations_are_refused() {
     bytes.resize(reservation::MAXIMUM_BYTES + 100, b' ');
     files.insert(PENDING, Entry::File(bytes));
     assert!(reservation::read_reservation(&files, sample().operation_id).is_err());
+}
+
+/// The owner result's entry in the memory store: its run root and name.
+fn run_entry(operation: OperationId) -> String {
+    format!(r"{}\{OWNER_RESULT}", operation.compact())
+}
+
+/// Managed `ReadOwnerResult`: the run's durable terminal status as the
+/// Service compares it with the live one, through the stream codec that
+/// skips a byte order mark, refusing another operation, a claimed exit, an
+/// empty or oversized file and text the codec cannot read.
+#[test]
+fn owner_results_read_back_as_the_service_compares_them() {
+    let operation = OperationId::parse("6f1c2b6e-1d2a-4c55-9a3e-0f3c5a7b9d10").unwrap();
+    let other = OperationId::parse("0f8fad5b-d9cb-469f-a165-70867728950e").unwrap();
+    let completed = status::completed(operation, 5, true, EndReason::CallerRequest, None);
+    let files = Memory::new(Fail::None);
+    let missing = reservation::read_owner_result(&files, operation).unwrap_err();
+    assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+
+    let write = |bytes: Vec<u8>| files.insert(&run_entry(operation), Entry::File(bytes));
+    write(completed.encode());
+    assert_eq!(
+        reservation::read_owner_result(&files, operation).unwrap(),
+        completed
+    );
+    write([b"\xEF\xBB\xBF".as_slice(), &completed.encode()].concat());
+    assert_eq!(
+        reservation::read_owner_result(&files, operation).unwrap(),
+        completed
+    );
+
+    let refusal = |bytes: Vec<u8>| {
+        write(bytes);
+        let error = reservation::read_owner_result(&files, operation).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Refusal>())
+            .copied()
+    };
+    let exited = Snapshot {
+        owner_exited: true,
+        ..completed.clone()
+    };
+    assert_eq!(refusal(exited.encode()), Some(Refusal::Invalid));
+    assert_eq!(refusal(b"{".to_vec()), Some(Refusal::Malformed));
+    assert_eq!(refusal(b"null".to_vec()), Some(Refusal::Invalid));
+    assert_eq!(refusal(Vec::new()), None, "an empty file");
+    assert_eq!(refusal(vec![b' '; 8193]), None, "an oversized file");
+    let foreign = Snapshot {
+        operation: other,
+        ..completed.clone()
+    };
+    assert_eq!(refusal(foreign.encode()), None, "another operation");
 }

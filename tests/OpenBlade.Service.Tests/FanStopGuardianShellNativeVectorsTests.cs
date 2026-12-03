@@ -34,9 +34,16 @@ public sealed class FanStopGuardianShellNativeVectorsTests : IDisposable
         + "first heartbeat arrived. An ownerResult row reserves the operation when reserved is true, then "
         + "records each snapshot step through FanStopGuardianStore.RecordOwnerResult and records whether it "
         + "was accepted (or the exception type) and the owner-result.json text after all steps. An identity "
-        + "row records FanStopGuardianOwnerIdentity's JSON.";
+        + "row records FanStopGuardianOwnerIdentity's JSON. The Service's side follows. A beat row records "
+        + "the FanStopGuardianCommand WindowsFanStopGuardianClient.PumpAsync writes (232-234) for its kind, "
+        + "power and continueStop. A status row decodes its text as RunAsync reads a status frame (166) and "
+        + "applies RunAsync's shape checks without its operation and revision checks (167-170): it records "
+        + "the accepted status as FanStopGuardianTransport's JSON, or the exception type. An identityRead "
+        + "row decodes its text as RunAsync reads the proxy's identity frame (155) and records the identity "
+        + "or the exception type.";
 
-    private static readonly string[] Sections = ["snapshots", "commands", "signals", "ownerResult", "identity"];
+    private static readonly string[] Sections =
+        ["snapshots", "commands", "signals", "ownerResult", "identity", "beats", "statuses", "identityReads"];
     private readonly string root = Path.Combine(Path.GetTempPath(), "OpenBlade.GuardianShellVectors", Guid.NewGuid().ToString("N"));
 
     public void Dispose()
@@ -99,6 +106,28 @@ public sealed class FanStopGuardianShellNativeVectorsTests : IDisposable
         foreach (JsonObject row in Rows("identity"))
         {
             Record(row, "json", Text(new FanStopGuardianOwnerIdentity((int)row["pid"]!, (long)row["startUtcTicks"]!)));
+        }
+
+        foreach (JsonObject row in Rows("beats"))
+        {
+            var power = (int?)row["power"] is int value ? (PowerSource?)value : null;
+            Record(row, "json", Text(new FanStopGuardianCommand(Operation, (FanStopGuardianCommandKind)(int)row["kind"]!,
+                power, (bool)row["continueStop"]!)));
+        }
+
+        foreach (JsonObject row in Rows("statuses"))
+        {
+            (string? status, string? error) = Status((string)row["text"]!);
+            Record(row, "status", status);
+            Record(row, "error", error);
+        }
+
+        foreach (JsonObject row in Rows("identityReads"))
+        {
+            (FanStopGuardianOwnerIdentity? identity, string? error) = Read<FanStopGuardianOwnerIdentity>((string)row["text"]!);
+            Record(row, "identity", identity is null ? null
+                : new JsonObject { ["pid"] = identity.Pid, ["startUtcTicks"] = identity.StartUtcTicks });
+            Record(row, "error", error);
         }
 
         if (!string.IsNullOrEmpty(output))
@@ -203,6 +232,30 @@ public sealed class FanStopGuardianShellNativeVectorsTests : IDisposable
         catch (Exception) { return null; }
         if (command.OperationId != Operation || !Enum.IsDefined(command.Kind)) { return null; }
         return command.Kind == FanStopGuardianCommandKind.Heartbeat && command.ContinueStop ? 1 : 2;
+    }
+
+    // FanStopGuardianTransport.ReadAsync's decode of one frame payload: the value, or
+    // the exception type, an empty (null) frame included.
+    private static (T? Value, string? Error) Read<T>(string text) where T : class
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(Encoding.UTF8.GetBytes(text), FanStopGuardianTransport.Json) is { } value
+                ? (value, null) : (null, nameof(InvalidDataException));
+        }
+        catch (Exception exception) { return (null, exception.GetType().Name); }
+    }
+
+    // RunAsync's status frame and its shape checks (167-170). The operation and
+    // the rising revision are the caller's checks and stay out of these rows.
+    private static (string? Status, string? Error) Status(string text)
+    {
+        (FanStopGuardianSnapshot? next, string? error) = Read<FanStopGuardianSnapshot>(text);
+        if (next is null) { return (null, error); }
+        if (next.OwnerExited || !Enum.IsDefined(next.Phase) || !Enum.IsDefined(next.ConfirmedState)
+            || !Enum.IsDefined(next.EndReason) || next.Reason?.Length > 1024 || next.Failure?.Length > 1024)
+        { return (null, nameof(InvalidDataException)); }
+        return (Text(next), null);
     }
 
     private static JsonArray Signals(JsonObject row)
