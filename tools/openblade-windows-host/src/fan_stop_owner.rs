@@ -46,8 +46,8 @@
 //! The seams the guardian process supplies ([`Host`], [`Clock`], [`Safety`])
 //! carry every operating-system effect: the admission readers, the driver
 //! pin, the byte-port factory, the adapter-power query, the journal files,
-//! the safety sampler worker and the stop signal. Nothing here opens a
-//! device, a file or a process on its own.
+//! the safety sampler worker, the stop signal and the `ReturningToAutomatic`
+//! publication. Nothing here opens a device, a file or a process on its own.
 
 mod platform;
 mod seams;

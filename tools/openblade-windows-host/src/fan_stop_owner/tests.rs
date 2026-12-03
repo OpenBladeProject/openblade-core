@@ -3,10 +3,23 @@
 //! a stepped clock and a scripted safety sampler. Nothing here opens a
 //! device, a driver, a file, a registry key or a service.
 //!
-//! Managed citations are `src/OpenBlade.FanStop.Guardian/Program.cs`
-//! (`ExecuteOwner`), `So6120ServiceDutyPlatform.cs` and
-//! `src/OpenBlade.FanStop.Core/So6120DirectDutySession.cs` /
-//! `So6120OwnedStopSession.cs`.
+//! No managed test drives this composition (managed builds it only inside
+//! the live guardian process), so the orderings are pinned against the
+//! managed source at base 47385a96:
+//! - `OpenBlade.FanStop.Guardian/Program.cs`: identity then `Acquire`
+//!   (210-212), the USB-C read (216), `EnterStopped` (225),
+//!   `BeginOwnedStop` and the coast (236-253), the held loop (259-292),
+//!   `ReturningToAutomatic` before `ReturnToAutomatic` (299-301), the port
+//!   before the pin (304-306), and the catch's Refused/RecoveryRequired
+//!   split with retention (324-359);
+//! - `OpenBlade.FanStop.Core/So6120DirectDutySession.cs`: `FreshAdmission`
+//!   and `Reassess` (181-214), `Fence` with `deferredFence` (225-233), the
+//!   transfer record before I/O (244), the operation fence (293),
+//!   `ClaimEntry`/`ClaimExit` (387-395), `RecordIntent` before
+//!   `WriteAndConfirm` (400-412), `Prepare` and `AdmitPublication`
+//!   (465-480);
+//! - `OpenBlade.FanStop.Core/So6120OwnedStopSession.cs`: `VerifyOwnedStop`
+//!   (104-115).
 
 use super::*;
 use openblade_domain::fan_stop::admission::SourceError;
