@@ -707,7 +707,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     public bool CanRequestHardwareControl => CanControlHardware;
 
     public string UnsupportedLaptopMessage => TrayText.Get(
-        "Save a short identity report, then follow the Synapse Observer guide to help add support for this laptop.");
+        "Save a short identity report, then attach it to a support request to help add support for this laptop.");
 
     public bool IsUnsupportedLaptop =>
         IsConnected
@@ -8415,7 +8415,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 token);
             string message = opened
                 ? TrayText.Format(
-                    "Identity report saved to {0}. Follow the Synapse Observer guide in your browser to collect and submit evidence.",
+                    "Identity report saved to {0}. Attach it to the support request that opened in your browser.",
                     savedPath)
                 : SavedWithoutBrowserMessage(savedPath);
             await dispatcher.InvokeAsync(
@@ -8450,7 +8450,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
         static string SavedWithoutBrowserMessage(string path) =>
             TrayText.Format(
-                "Identity report saved to {0}. Open {1} for steps to collect and submit evidence.",
+                "Identity report saved to {0}. Open {1} and attach it to a support request.",
                 path,
                 UnsupportedLaptopReport.SupportGuideUri);
     }
