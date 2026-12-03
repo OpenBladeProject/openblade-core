@@ -58,6 +58,11 @@ mod pawnio;
 // composed into the owner.
 #[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
 pub mod fan_stop_process;
+// The Service's guardian client contract: the trait its Fan Stop backend
+// drives, the types they share and a scripted client for tests. The Windows
+// client behind it launches the guardian process; nothing here does.
+#[cfg(all(windows, feature = "service-fan-stop-guardian-client-v1"))]
+pub mod fan_stop_client;
 // The guardian store: the Service reads its reservation at start, and the
 // guardian keeps its run roots in it.
 #[cfg(all(

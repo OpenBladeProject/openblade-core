@@ -101,6 +101,14 @@ service-gpu-clock-tuning-v1 = ["service-profile-triggers-v1", "driver-api-trust"
 # observation are fenced. No packaged composition implies it, and both
 # package readers refuse it by name.
 service-fan-stop-v1 = ["service-profiles-v1", "openblade-domain/fan-stop"]
+# The Service's side of an owned Stop (slice 6): the guardian client
+# contract (`fan_stop_client`) and the backend that drives it, which
+# delegates the control hardware to the guardian for one Stop and returns
+# the fans to Auto on every lifecycle path. The guardian owner and its host
+# stay in their own process, so this implies neither of their features, and
+# no packaged composition implies it: both package readers refuse the Fan
+# Stop it extends by name.
+service-fan-stop-guardian-client-v1 = ["service-fan-stop-v1"]
 # The Fan Stop guardian owner (slice 5b): the in-process engine the separate
 # guardian process will host for one owned Stop, over injected seams (byte
 # port factory, admission readers, journal files, power reader, safety
