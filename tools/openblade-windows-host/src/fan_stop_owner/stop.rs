@@ -279,6 +279,19 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
             }
         };
     let controller_session = host.new_guid();
+    // Managed `Guid.NewGuid` cannot fail; the native source can, and the
+    // delegation check covers the Service's operation, not this session.
+    // Refuse an empty session identifier before acquisition.
+    if controller_session == OperationId::EMPTY {
+        return Started::Ended(refused(
+            &Failure::new(
+                "InvalidOperationException",
+                "A fresh controller session identifier was unavailable.",
+            ),
+            0,
+            EndReason::None,
+        ));
+    }
     let identity = Identity::for_service(
         &contract.evidence(),
         request.operation,

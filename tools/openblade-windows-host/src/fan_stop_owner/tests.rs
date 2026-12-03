@@ -223,6 +223,11 @@ struct World {
     delegated: bool,
     service_running: bool,
     developer_marker: Option<String>,
+    /// The host's GUID source fails on these calls (1-based).
+    empty_guids: Vec<u64>,
+    /// The SYSTEM session reads so far, and the first (1-based) that fails.
+    system_session_reads: usize,
+    system_session_fails_at: Option<usize>,
     safety_start: Result<(), String>,
     safety_admitted: bool,
     safety_owned: bool,
@@ -263,6 +268,9 @@ impl World {
             delegated: true,
             service_running: true,
             developer_marker: None,
+            empty_guids: Vec::new(),
+            system_session_reads: 0,
+            system_session_fails_at: None,
             safety_start: Ok(()),
             safety_admitted: true,
             safety_owned: false,
@@ -766,6 +774,13 @@ impl Host for TestHost {
     fn controller_source(&self) -> &dyn ControllerSource {
         self
     }
+    fn system_session(&self) -> bool {
+        let mut world = self.world.borrow_mut();
+        world.system_session_reads += 1;
+        world
+            .system_session_fails_at
+            .is_none_or(|first| world.system_session_reads < first)
+    }
     fn ownership_still_delegated(&mut self) -> bool {
         self.world.borrow().delegated
     }
@@ -774,6 +789,9 @@ impl Host for TestHost {
     }
     fn new_guid(&mut self) -> OperationId {
         self.ids += 1;
+        if self.world.borrow().empty_guids.contains(&self.ids) {
+            return OperationId::EMPTY;
+        }
         OperationId::parse(&format!("00000000-0000-4000-8000-{:012x}", self.ids)).unwrap()
     }
     fn stop_requested(&self) -> bool {
@@ -1170,6 +1188,83 @@ fn acquisition_refusals_open_nothing() {
             "{expected}"
         );
     }
+}
+
+#[test]
+fn every_capture_first_requires_the_system_session() {
+    // Each capture reads the identity once, before its sources. Firmware
+    // selection reads the platform twice first, outside any capture.
+    let (world, started, _) = run(World::admitted());
+    assert!(matches!(started, Started::Holding { .. }));
+    let reads = world.borrow().system_session_reads;
+    assert_eq!(reads + 2, world.borrow().events("capture").len());
+    assert!(reads >= 5, "{reads}");
+
+    // Refused at the first capture: nothing is pinned, opened or recorded.
+    let mut world = World::admitted();
+    world.system_session_fails_at = Some(1);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("(UnauthorizedAccessException): The fan guardian requires"),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(world.borrow().events("capture").len(), 2);
+    assert!(world.borrow().events("pin:").is_empty());
+    assert_untouched(&world);
+
+    // Lost at the USB-C read's capture, the third, after acquisition's two
+    // and the port's open: the read
+    // is refused unsent and no command follows.
+    let mut world = World::admitted();
+    world.system_session_fails_at = Some(3);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("requires a resolved USB-C power source"),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(world.borrow().events("capture").len(), 2 + 2);
+    assert!(world.borrow().position("power:query").is_none());
+    assert_released_without_command(&world);
+}
+
+#[test]
+fn an_empty_identifier_is_never_used() {
+    // The controller session, before acquisition.
+    let mut world = World::admitted();
+    world.empty_guids = vec![1];
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("controller session identifier was unavailable"),
+        "{}",
+        describe(&end)
+    );
+    assert_untouched(&world);
+    assert!(
+        world.borrow().events("pin:").is_empty(),
+        "{:?}",
+        world.borrow().log
+    );
+    assert!(world.borrow().position("safety:start").is_none());
+
+    // A request identifier: the journal refuses to record the request
+    // (`journal::apply`), so nothing is submitted.
+    let mut world = World::admitted();
+    world.empty_guids = vec![2];
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    let world = world.borrow();
+    assert!(
+        world.events("ec:").is_empty(),
+        "{}: {:?}",
+        describe(&end),
+        world.log
+    );
+    assert!(world.events("journal:begin").is_empty(), "{:?}", world.log);
 }
 
 #[test]

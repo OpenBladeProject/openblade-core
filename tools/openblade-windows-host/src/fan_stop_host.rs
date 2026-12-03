@@ -141,8 +141,18 @@ pub fn pin_refusal(failure: PinFailure) -> String {
     }
 }
 
+/// Managed `RequireSystem` with `RequireSystemSession`: the process's
+/// primary token is LocalSystem's (`WindowsIdentity.IsSystem`) in session 0.
+/// The capture's own session read separately requires the process session
+/// to be 0.
+fn local_system_session_zero(identity: &crate::windows_token::Identity) -> bool {
+    identity.primary && identity.session == 0 && identity.sid == "S-1-5-18"
+}
+
 /// A fresh random GUID (managed `Guid.NewGuid`). `CoCreateGuid` draws from
-/// the system RNG; should it ever fail, the empty GUID is returned.
+/// the system RNG; should it ever fail, the empty GUID is returned, which
+/// the owner refuses before acquisition (a controller session) or the
+/// journal refuses before recording (a request or transfer).
 #[allow(unsafe_code)]
 pub fn random_operation_id() -> OperationId {
     use windows_sys::{Win32::System::Com::CoCreateGuid, core::GUID};
@@ -301,6 +311,12 @@ where
 
     fn controller_source(&self) -> &dyn ControllerSource {
         &self.readers
+    }
+
+    fn system_session(&self) -> bool {
+        crate::windows_token::process_token()
+            .and_then(|token| crate::windows_token::Identity::read(&token))
+            .is_ok_and(|identity| local_system_session_zero(&identity))
     }
 
     fn ownership_still_delegated(&mut self) -> bool {

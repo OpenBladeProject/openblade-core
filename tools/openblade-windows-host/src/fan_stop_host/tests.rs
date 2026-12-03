@@ -375,6 +375,26 @@ fn open_and_pin_failures_keep_managed_types_and_messages() {
 }
 
 #[test]
+fn only_local_systems_primary_token_in_session_zero_is_the_system_session() {
+    let identity = |sid: &str, session: u32, primary: bool| crate::windows_token::Identity {
+        sid: sid.to_owned(),
+        authentication: windows_sys::Win32::Foundation::LUID::default(),
+        session,
+        primary,
+    };
+    assert!(local_system_session_zero(&identity("S-1-5-18", 0, true)));
+    for refused in [
+        identity("S-1-5-19", 0, true),
+        identity("S-1-5-20", 0, true),
+        identity("S-1-5-21-1-2-3-1001", 0, true),
+        identity("S-1-5-18", 1, true),
+        identity("S-1-5-18", 0, false),
+    ] {
+        assert!(!local_system_session_zero(&refused), "{}", refused.sid);
+    }
+}
+
+#[test]
 fn guids_keep_their_text_order() {
     let id = windows_sys::core::GUID::from_u128(0x0011_2233_4455_6677_8899_aabb_ccdd_eeff);
     assert_eq!(

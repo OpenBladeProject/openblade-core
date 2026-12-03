@@ -15,7 +15,7 @@ use super::seams::{
 };
 use openblade_domain::fan_stop::admission::SourceError;
 use openblade_domain::fan_stop::admission::capture::{
-    self, CaptureFailure, Controllers, Metadata, Reused, Sources,
+    self, Controllers, Metadata, Reused, Sources,
 };
 use openblade_domain::fan_stop::admission::driver::HeldDriver;
 use openblade_domain::fan_stop::admission::service::{
@@ -33,6 +33,9 @@ const ENTRY_REFUSAL_LIMIT: usize = 640;
 
 /// The owner's mailbox bounds (managed `So6120SessionOptions.Default`).
 pub(super) const MAILBOX_OPTIONS: Options = Options::DEFAULT;
+/// Managed `RequireSystem` and `RequireSystemSession`, as one refusal.
+const SYSTEM_SESSION_REQUIRED: &str =
+    "The fan guardian requires the installed LocalSystem service in session zero.";
 
 /// The mailbox over this owner's port: released only explicitly.
 pub(super) type OwnedMailbox<H> = Kept<Mailbox<<H as Host>::Port>>;
@@ -176,9 +179,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
     }
 
     fn acquire_admitted(&mut self) -> Result<Mailbox<H::Port>, Failure> {
-        let metadata = self
-            .read_metadata()
-            .map_err(|failure| Failure::invalid_operation(failure.message()))?;
+        let metadata = self.read_metadata()?;
         // The run binds the first admitted capture's console session.
         self.console = metadata.stamp.console_session;
         self.require_admission(&metadata)?;
@@ -224,9 +225,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
             .pin_driver(&windows_directory, metadata.driver.file_path.as_deref())
             .map_err(Failure::invalid_operation)?;
         self.pin = Some(Kept::new(pin));
-        let metadata = self
-            .read_metadata()
-            .map_err(|failure| Failure::invalid_operation(failure.message()))?;
+        let metadata = self.read_metadata()?;
         self.require_admission(&metadata)?;
         let pin = self
             .pin
@@ -238,9 +237,15 @@ impl<H: Host, C: Clock> Platform<H, C> {
             .map_err(|refused| Failure::new(refused.kind, refused.message))
     }
 
-    /// Managed `ReadMetadata`: one capture, reusing the pin and the boot EC
-    /// version once both exist.
-    fn read_metadata(&self) -> Result<Metadata, CaptureFailure> {
+    /// Managed `ReadMetadata`: `RequireSystemSession`, then one capture,
+    /// reusing the pin and the boot EC version once both exist.
+    fn read_metadata(&self) -> Result<Metadata, Failure> {
+        if !self.host.system_session() {
+            return Err(Failure::new(
+                "UnauthorizedAccessException",
+                SYSTEM_SESSION_REQUIRED,
+            ));
+        }
         let clock = || self.clock.now();
         let sources = Sources {
             windows: self.host.process_windows(),
@@ -266,6 +271,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
             &sources,
             reused,
         )
+        .map_err(|failure| Failure::invalid_operation(failure.message()))
     }
 
     /// Managed `So6120ServiceDutyPlatform.Assess`, now on the owner's clock.
@@ -297,9 +303,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
     /// Managed `Capture` (`ISo6120SessionEvidenceSource`): a fresh capture
     /// stamped with the run's console session, admitted once.
     fn capture_admitted(&mut self) -> Result<Metadata, Failure> {
-        let mut metadata = self
-            .read_metadata()
-            .map_err(|failure| Failure::invalid_operation(failure.message()))?;
+        let mut metadata = self.read_metadata()?;
         metadata.stamp.console_session = self.console;
         self.require_admission(&metadata)?;
         Ok(metadata)

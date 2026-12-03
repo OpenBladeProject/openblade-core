@@ -157,6 +157,11 @@ pub trait Host {
     fn driver_source(&self) -> &dyn DriverSource;
     fn controller_source(&self) -> &dyn ControllerSource;
 
+    /// Managed `RequireSystemSession`, read afresh before every capture: the
+    /// process token is LocalSystem's primary token in session 0. A failed
+    /// read is `false`.
+    fn system_session(&self) -> bool;
+
     /// The Service still delegates this run: its reservation is unchanged
     /// (managed `() => store.ReadReservation(operation) == reservation`).
     fn ownership_still_delegated(&mut self) -> bool;
