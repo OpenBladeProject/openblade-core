@@ -25,24 +25,6 @@ fn a_set_carries_its_requests_encoded_report_and_a_get_a_zeroed_buffer() {
     assert_eq!(buffer(&get), [0; 4]);
 }
 
-#[test]
-fn a_reply_needs_report_id_zero_and_the_driver_counted_length() {
-    let frame = [0, 1, 2, 3];
-    assert_eq!(report_id_zero_reply(3, &frame), Some(&frame[1..]));
-    assert_eq!(report_id_zero_reply(4, &frame), Some(&frame[1..]));
-    for length in [0, 1, 2, 5] {
-        assert_eq!(report_id_zero_reply(length, &frame), None, "{length}");
-    }
-    assert_eq!(report_id_zero_reply(4, &[1, 1, 2, 3]), None);
-    assert_eq!(report_id_zero_reply(0, &[0u8; 0]), None);
-}
-
-#[test]
-fn the_transport_keeps_the_services_pacing() {
-    assert_eq!(SETTLE, Duration::from_millis(30));
-    assert_eq!(POLL, Duration::from_millis(5));
-}
-
 /// Runs the access-fallback sequence over scripted opens: each call
 /// records its desired access and takes the next result.
 fn open_scripted(

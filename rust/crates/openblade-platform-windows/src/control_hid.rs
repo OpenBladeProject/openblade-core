@@ -58,11 +58,6 @@ use windows_sys::Win32::{
 const IOCTL_HID_SET_FEATURE: u32 = 0x000B0191;
 const IOCTL_HID_GET_FEATURE: u32 = 0x000B0192;
 
-/// The pause between a getter's set and the get that retrieves its reply.
-pub const SETTLE: Duration = Duration::from_millis(30);
-/// The interval at which a pending feature report is polled.
-pub const POLL: Duration = Duration::from_millis(5);
-
 /// The desired access of managed's operational open
 /// (`WindowsRazerHidEvidenceEvaluator.OperationalOpenParameters`).
 const READ_WRITE: u32 = GENERIC_READ | GENERIC_WRITE;
@@ -164,13 +159,6 @@ pub struct HidDescriptor {
 /// report ID first.
 pub trait FeatureReport<const N: usize> {
     fn feature_report(&self) -> [u8; N];
-}
-
-/// The payload of a report-ID-0 feature reply in an `N`-byte buffer: the
-/// HID class driver reports `N - 1` (it omits the ID from its count) or `N`
-/// bytes. `None` for any other length or a nonzero report ID.
-pub fn report_id_zero_reply<const N: usize>(length: usize, frame: &[u8; N]) -> Option<&[u8]> {
-    (N > 0 && (length + 1 == N || length == N) && frame[0] == 0).then(|| &frame[1..])
 }
 
 /// One opened HID collection. Removal is watched from open until drop.

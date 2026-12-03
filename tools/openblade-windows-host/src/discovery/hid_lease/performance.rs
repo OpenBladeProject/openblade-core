@@ -5,8 +5,8 @@ use openblade_protocol::{
     REPORT_LENGTH, RazerReport,
     custom_performance::{CustomPerformanceComponent, CustomPerformanceQuery},
 };
-// The shared control HID transport's pacing and reply framing.
-use openblade_platform_windows::control_hid::{POLL, SETTLE, report_id_zero_reply};
+// The feature-report pacing and reply framing the transport shares.
+use openblade_protocol::feature_report::{POLL, SETTLE, report_id_zero_reply};
 use std::{io, sync::atomic::AtomicBool, time::Duration};
 use tokio::time::{Instant, sleep_until};
 

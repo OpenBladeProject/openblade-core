@@ -25,11 +25,11 @@ use openblade_domain::fan_stop::admission::hid::{
 };
 use openblade_domain::fan_stop::contract::Contract;
 use openblade_platform_windows::control_hid::{
-    FeatureOperation, FeatureReport, HidAccess, HidDescriptor, HidHandle, SETTLE,
-    report_id_zero_reply,
+    FeatureOperation, FeatureReport, HidAccess, HidDescriptor, HidHandle,
 };
 use openblade_platform_windows::fan_stop_admission::WindowsAdmissionReaders;
 use openblade_protocol::REPORT_LENGTH;
+use openblade_protocol::feature_report::{SETTLE, report_id_zero_reply};
 use std::io;
 use std::time::{Duration, Instant};
 
