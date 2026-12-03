@@ -56,6 +56,8 @@ mod pawnio;
 // guardian host keeps its run roots in it.
 #[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
 pub mod fan_stop_owner;
+#[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
+pub mod fan_stop_process;
 #[cfg(all(
     windows,
     any(

@@ -65,7 +65,7 @@ const DRIVER_PATH: &str = r"C:\Windows\System32\Drivers\inpoutx64.sys";
 /// `AdapterPowerState` wire values (`sampler::classify`).
 const ADAPTER_USB_C: i32 = 1;
 const ADAPTER_PLUGGED_IN: i32 = 2;
-const ADAPTER_BATTERY: i32 = 9;
+pub(crate) const ADAPTER_BATTERY: i32 = 9;
 /// Managed record kinds (`Entry::kind`).
 const INTENT_KIND: i32 = 4;
 const TRANSFER_BEGIN_KIND: i32 = 5;
@@ -210,8 +210,8 @@ struct Trigger {
 }
 
 /// Every effect the fakes perform or refuse, in one ordered log.
-struct World {
-    log: Vec<String>,
+pub(crate) struct World {
+    pub(crate) log: Vec<String>,
     now: Rc<Cell<i64>>,
     triggers: Vec<Trigger>,
     controller: Controller,
@@ -236,7 +236,7 @@ struct World {
     safety_end: Option<EndReason>,
     /// The detail of the first `Safety::end`.
     safety_end_detail: Option<String>,
-    adapter: Result<i32, ()>,
+    pub(crate) adapter: Result<i32, ()>,
     /// The channel's detail of a failed adapter query.
     adapter_detail: Option<String>,
     ac_line: u8,
@@ -244,11 +244,11 @@ struct World {
     owner_active: bool,
     pin_held: bool,
     pin_alive: bool,
-    port_calls: usize,
+    pub(crate) port_calls: usize,
     /// Port calls made while no held pin existed: must stay zero.
     port_calls_unpinned: usize,
-    release: Release,
-    stop: bool,
+    pub(crate) release: Release,
+    pub(crate) stop: bool,
     /// The stop signal is raised on this clock wait.
     stop_on_wait: Option<usize>,
     waits: usize,
@@ -270,7 +270,7 @@ enum Unreadable {
 }
 
 impl World {
-    fn admitted() -> Self {
+    pub(crate) fn admitted() -> Self {
         Self {
             log: Vec::new(),
             now: Rc::new(Cell::new(1_000 * SECOND)),
@@ -355,7 +355,7 @@ impl World {
             .is_some_and(|(failing, from)| failing == stage && self.captures >= from)
     }
 
-    fn events(&self, prefix: &str) -> Vec<String> {
+    pub(crate) fn events(&self, prefix: &str) -> Vec<String> {
         self.log
             .iter()
             .filter(|event| event.starts_with(prefix))
@@ -368,12 +368,12 @@ impl World {
     }
 }
 
-type Shared = Rc<RefCell<World>>;
+pub(crate) type Shared = Rc<RefCell<World>>;
 
 // ------------------------------------------------------------------ clock
 
 #[derive(Clone)]
-struct TestClock {
+pub(crate) struct TestClock {
     now: Rc<Cell<i64>>,
     world: Shared,
 }
@@ -397,7 +397,7 @@ impl Clock for TestClock {
 
 // --------------------------------------------------------------- port, pin
 
-struct TestPort {
+pub(crate) struct TestPort {
     world: Shared,
 }
 
@@ -475,7 +475,7 @@ impl BytePort for TestPort {
     }
 }
 
-struct TestPin {
+pub(crate) struct TestPin {
     world: Shared,
 }
 
@@ -502,7 +502,7 @@ impl Drop for TestPin {
 
 // ----------------------------------------------------------------- files
 
-struct TestFiles {
+pub(crate) struct TestFiles {
     world: Shared,
 }
 
@@ -570,7 +570,7 @@ impl Files for TestFiles {
 
 // ---------------------------------------------------------------- safety
 
-struct TestSafety {
+pub(crate) struct TestSafety {
     world: Shared,
 }
 
@@ -627,7 +627,7 @@ impl Safety for TestSafety {
 
 // ------------------------------------------------------------------ host
 
-struct TestHost {
+pub(crate) struct TestHost {
     world: Shared,
     ids: u64,
 }
@@ -887,9 +887,10 @@ impl Host for TestHost {
             world: self.world.clone(),
         })
     }
-    fn returning_to_automatic(&mut self, stopped_confirmed: bool, reason: &str) {
+    fn returning_to_automatic(&mut self, returning: &Returning) {
         self.world.borrow_mut().push(format!(
-            "publish:returning stopped={stopped_confirmed}; {reason}"
+            "publish:returning stopped={}; {}",
+            returning.stopped_observed, returning.reason
         ));
     }
 }
@@ -899,7 +900,7 @@ impl Host for TestHost {
 type Outcome = Started<TestHost, TestClock>;
 type End = Terminal<TestHost, TestClock>;
 
-fn request() -> StopRequest {
+pub(crate) fn request() -> StopRequest {
     StopRequest {
         operation: OperationId::parse("6f1c2b6e-1d2a-4c55-9a3e-0f3c5a7b9d10").unwrap(),
         service_pid: SERVICE_PID,
@@ -968,7 +969,7 @@ fn ec_writes(world: &Shared) -> Vec<String> {
 }
 
 /// Auto's selector handback (`AutoStep::Selector`): a non-FE selector.
-fn auto_handbacks(world: &Shared) -> usize {
+pub(crate) fn auto_handbacks(world: &Shared) -> usize {
     ec_writes(world)
         .iter()
         .filter(|event| event.starts_with("ec:write 1A=") && !event.ends_with("=FE"))
@@ -2235,4 +2236,20 @@ fn terminal_texts_are_cut_by_utf16_units() {
     assert_eq!(truncated("a\u{1F600}b", 3), "a\u{1F600}");
     assert_eq!(truncated("a\u{1F600}b", 4), "a\u{1F600}b");
     assert_eq!(truncated("\u{e9}t\u{e9}", 3), "\u{e9}t\u{e9}");
+}
+
+/// The guardian process shell's view of this world: a host and a clock
+/// over `world`, as [`stop`] receives them.
+pub(crate) fn fixture(world: World) -> (Shared, TestHost, TestClock) {
+    let now = world.now.clone();
+    let world = Rc::new(RefCell::new(world));
+    let host = TestHost {
+        world: world.clone(),
+        ids: 0,
+    };
+    let clock = TestClock {
+        now,
+        world: world.clone(),
+    };
+    (world, host, clock)
 }

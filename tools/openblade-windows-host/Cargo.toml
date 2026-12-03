@@ -108,7 +108,7 @@ service-fan-stop-v1 = ["service-profiles-v1", "openblade-domain/fan-stop"]
 # Service's `fan_stop_guardian` client is only its proxy. It must never be
 # compiled into the Service or the Session Agent: the library refuses it
 # beside either entry, and no packaged composition implies it.
-service-fan-stop-guardian-v1 = ["openblade-domain/fan-stop"]
+service-fan-stop-guardian-v1 = ["openblade-domain/fan-stop", "windows-sys/Win32_System_SystemServices"]
 # The guardian process's Windows host for that owner (slice 5c-2): slice
 # 5a's admission readers, driver pin and typed InpOut mailbox, the run's
 # journal in the protected guardian store, the 07/8C adapter-power query
@@ -282,6 +282,13 @@ required-features = ["installed-service-candidate"]
 name = "openblade-windows-agent-candidate"
 path = "src/installed_agent_main.rs"
 required-features = ["native-agent-entry-compile-check"]
+
+[[bin]]
+name = "openblade-fan-stop-guardian"
+path = "src/fan_stop_guardian_main.rs"
+required-features = ["service-fan-stop-guardian-v1"]
+test = false
+bench = false
 
 [[bin]]
 name = "openblade-scratch-candidate-receipt"

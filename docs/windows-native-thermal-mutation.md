@@ -3830,18 +3830,116 @@ Deviations from managed:
 - The coast's one-second wait reads the caller's stop every 100 ms, where
   managed's wait returns as the stop is raised.
 
-Left to slice 5c: the process shell holds the cross-process owner
-exclusion and the session-zero and SYSTEM checks before the owner runs,
-refuses a duplicate launch as "An SO6120 owner is already active.", and
-handles racing duplicates before journal creation; recording this owner's
-`Refused` for a complete journal collides with the earlier owner's
-`owner-result.json` (managed's `CreateNew` `RecordOwnerResult`); and the
-capture readers recheck the SYSTEM identity at every capture, as managed
-does. The USB-C entry gate and the Balanced baseline are kept for parity
-with managed and document its evidence scope; they are to be revisited
-after attended RZ09-0581 validation. The guardian performs the reviewed
-07/8C adapter-power query itself, under the Service's delegated lease, as
-managed does (AGENTS.md rule 6).
+The capture readers recheck the SYSTEM identity at every capture, as
+managed does; slice 5c-2's Windows host supplies them. The USB-C entry gate
+and the Balanced baseline are kept for parity with managed and document its
+evidence scope; they are to be revisited after attended RZ09-0581
+validation. The guardian performs the reviewed 07/8C adapter-power query
+itself, under the Service's delegated lease, as managed does (AGENTS.md
+rule 6).
+
+### Guardian process shell (slice 5c-1)
+
+`fan_stop_process`, behind the same feature, is managed
+`OpenBlade.FanStop.Guardian`'s `Program` around the owner engine, built as
+the `openblade-fan-stop-guardian` binary and installed, like managed's, as
+`OpenBlade.FanStop.Guardian.exe`. Both package readers refuse the feature
+and its marker by name, and the library refuses to build it beside either
+entry.
+
+- Roles: the **proxy** (`--proxy <pipe> <operation> <store>`) is the
+  Service's direct child. It joins a private job that kills its members
+  when its last handle closes, starts the owner in its own hidden console
+  broken away from that job with exactly three inherited handles (the
+  control pipe's read end and query handles to the job and to itself),
+  writes the owner's identity frame to standard output and sends the
+  Service's liveness (1, or 2 once the Service has exited) every 500 ms
+  until the owner exits. The **owner** (`--owner ... --control --job
+  --caller`) verifies that isolation, connects to the Service's pipe and
+  checks its server against the reserved Service process, waits for both
+  channels' first heartbeat, then runs the engine. It alone holds the
+  exclusion, InpOut, the pin, the journal and the duty session, and it
+  outlives the proxy and the Service.
+- Before acquisition: the caller's stop and the reserved policy, the
+  `Starting` status, LocalSystem in session zero, then
+  `Global\OpenBlade.SO6120.SupervisedDirectDuty` taken without waiting. A
+  second owner, managed or native, is refused there as "An SO6120 owner is
+  already active." before its host exists. The exclusion goes with a
+  confirmed release and stays held after an unresolved outcome.
+- Held loop: the caller's Auto, the caller's loss or the Service's own exit
+  ends Stop through the engine's one Auto; otherwise one admission step, a
+  `Stopped` status whenever the confirmed power source changes, and a
+  500 ms wait that a stop ends early. Losing a channel during the coast
+  also ends in that one Auto. `ReturningToAutomatic` is published before
+  Auto's first write.
+- Caller channels: each lease lapses after 5 s, or 10 s before its first
+  heartbeat; byte 1 renews, byte 2 asks for Auto, anything else, an end of
+  stream or a malformed or foreign command is a loss, and the first reason
+  wins. Statuses go out through a one-slot queue that keeps the newest,
+  each write within 2 s; a failed write loses the Service channel. The
+  terminal status is sent before the owner exits.
+- Terminal result: `Completed` and `Refused` are recorded in
+  `owner-result.json`, created new and written through, before they are
+  published. A recording failure, an earlier owner's result included,
+  publishes `RecoveryRequired` and parks; so does an unresolved engine
+  outcome, with the exclusion, port, pin and journal held for the life of
+  the process. A Service pipe that does not connect within 10 s or whose
+  server is not the reserved Service is recorded as managed's startup
+  refusal, before anything is acquired.
+
+`FanStopGuardianShellNativeVectorsTests` records managed's statuses, Service
+commands, lease steps, owner-result records and identity frame
+(`fan-stop-guardian-shell-vectors.json`); the domain's status builders and
+codecs and the host's leases and store replay them. The scenarios run the
+real engine over its fakes and count Auto's EC selector handbacks. No test
+creates a process, job, pipe or semaphore, or opens InpOut or a HID device.
+
+Deviations from managed:
+
+- Until slice 5c-2's Windows host is composed into the binary, the owner
+  refuses after the exclusion and records that refusal. The shell already
+  builds the three signals that host takes into its `Shell`: the caller's
+  stop, the reservation re-read against the original, and the retained
+  Service's liveness, which the sampler's reader thread may also ask.
+- The proxy writes the identity frame without managed's 5 s deadline on
+  standard output. Slice 6 must keep the Service's own bounded read of
+  that frame (`WindowsFanStopGuardianClient.cs` 154).
+- The installed image and its directory are checked over the rules that
+  apply to them: an inherit-only rule, such as Program Files'
+  `(A;OICIIOID;GA;;;CO)`, grants nothing on the object, and managed, which
+  ignores generic rights, admits it too. An effective grant of a write,
+  delete, ownership or permission right, generic ones included, to an
+  untrusted principal is refused. The store keeps reading every rule, as
+  the Service's startup read does: Setup creates it with a protected
+  SYSTEM and Administrators DACL, which carries no template.
+- The owner connects to the Service's pipe at the identification level,
+  as the other native clients do, so the Service can read its token. It
+  still checks the pipe server's process.
+- A panic after the exclusion is taken publishes `RecoveryRequired` and
+  parks with the exclusion and everything the engine holds; the engine
+  keeps its pin and port through an unwind. Managed refuses an exception
+  it can prove sent no EC command; a panic carries no such proof. The
+  guardian builds with `panic = "unwind"`, the default for this crate.
+- The exclusion is taken after `Starting`, where managed first selects the
+  firmware contract, reading the host family and firmware metadata
+  (`Program.cs` 206-211); here that read follows the exclusion, inside the
+  engine. Neither opens InpOut or a HID device before the exclusion.
+- A `Refused` whose recording fails reports the recording's failure and no
+  progress reason; managed reports the original admission failure.
+- The store path is admitted only already normalized, where managed
+  normalizes it; the Service's image path is compared exactly, where
+  managed ignores case; and session zero is read from the process token.
+- A lost observation of the Service process counts as its exit: the hold
+  ends in Auto, and the proxy stops its pump.
+
+Kept from managed, or more conservative than it:
+
+- An unresolved engine outcome keeps the exclusion held, including a
+  journal found incomplete after a confirmed native release, where managed
+  has already released it in `acquisition.Dispose()`.
+- Any process that can create `Global\OpenBlade.SO6120.SupervisedDirectDuty`
+  first, a standard user's included, makes every owner refuse Stop. Managed
+  has the same exposure; it denies Stop and cannot start one.
 
 ### Guardian Windows host (slice 5c-2)
 

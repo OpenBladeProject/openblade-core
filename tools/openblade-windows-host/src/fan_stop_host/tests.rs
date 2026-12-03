@@ -885,8 +885,8 @@ fn the_host_answers_its_signals_from_the_shell_without_io() {
         stop_requested: Arc::new(move || requested.load(Ordering::SeqCst)),
         ownership_still_delegated: Box::new(|| true),
         original_service_running: Arc::new(|| false),
-        returning_to_automatic: Box::new(move |stopped, reason: &str| {
-            record.lock().unwrap().push((stopped, reason.to_owned()));
+        returning_to_automatic: Box::new(move |returning: &Returning| {
+            record.lock().unwrap().push(returning.clone());
         }),
     };
     let operation = OperationId::parse("00112233-4455-6677-8899-aabbccddeeff").unwrap();
@@ -903,11 +903,14 @@ fn the_host_answers_its_signals_from_the_shell_without_io() {
     assert!(host.stop_requested());
     assert!(host.ownership_still_delegated());
     assert!(!host.original_service_running());
-    host.returning_to_automatic(true, "Caller requested Auto.");
-    assert_eq!(
-        *published.lock().unwrap(),
-        [(true, "Caller requested Auto.".to_owned())]
-    );
+    let returning = Returning {
+        stopped_observed: true,
+        stop_confirmed: true,
+        end_reason: EndReason::CallerRequest,
+        reason: "Caller requested Auto.".to_owned(),
+    };
+    host.returning_to_automatic(&returning);
+    assert_eq!(*published.lock().unwrap(), [returning]);
     // Binding the journal performs no I/O.
     let _files = host.journal_files();
     assert_ne!(host.new_guid(), host.new_guid());

@@ -41,7 +41,7 @@ pub use safety::{SamplerWorker, TemperatureSource};
 pub use temperature::Temperatures;
 
 use crate::fan_stop_owner::{
-    Clock, Host, OpenRefused, PowerQueryFailed, SafetyBinding, VolatileSources,
+    Clock, Host, OpenRefused, PowerQueryFailed, Returning, SafetyBinding, VolatileSources,
 };
 use journal::{GuardianStorage, RunJournal};
 use openblade_domain::fan_stop::FanStopSettings;
@@ -184,9 +184,8 @@ fn guid_operation_id(id: &windows_sys::core::GUID) -> OperationId {
 pub type Signal = Box<dyn FnMut() -> bool>;
 /// A signal the shell answers from any thread.
 pub type SharedSignal = Arc<dyn Fn() -> bool + Send + Sync>;
-/// The shell's status publication: whether stopped fans were confirmed, and
-/// the reason.
-pub type Publish = Box<dyn FnMut(bool, &str)>;
+/// The shell's status publication of what precedes the Auto handback.
+pub type Publish = Box<dyn FnMut(&Returning)>;
 
 /// What the process shell (slice 5c-1) supplies: its signals and its status
 /// publication. The host performs no I/O for any of them.
@@ -201,8 +200,7 @@ pub struct Shell {
     /// start time (managed `OriginalServiceStillRunning`). The sampler's
     /// reader thread calls it too, once per cycle.
     pub original_service_running: SharedSignal,
-    /// Managed `publish(Status(ReturningToAutomatic, ...))`: whether stopped
-    /// fans were confirmed, and the reason.
+    /// Managed `publish(Status(ReturningToAutomatic, ...))`.
     pub returning_to_automatic: Publish,
 }
 
@@ -393,7 +391,7 @@ where
         )
     }
 
-    fn returning_to_automatic(&mut self, stopped_confirmed: bool, reason: &str) {
-        (self.shell.returning_to_automatic)(stopped_confirmed, reason);
+    fn returning_to_automatic(&mut self, returning: &Returning) {
+        (self.shell.returning_to_automatic)(returning);
     }
 }
