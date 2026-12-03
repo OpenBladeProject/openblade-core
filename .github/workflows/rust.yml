@@ -408,6 +408,35 @@ jobs:
           }
           cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --bins --features service-fan-stop-guardian-host-v1 -- -D warnings
 
+      # The Service's guardian client: the guardian client trait's Windows
+      # implementation over scripted seams. Its tests launch no process,
+      # create no pipe and touch no store; the pipe, the proxy launch and the
+      # retained owner are left to attended validation. The lane also builds
+      # what the client shares with the guardian: its command line, the store
+      # and the overlapped transfer.
+      - name: Test and lint the Fan Stop guardian client
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $manifest = '../tools/openblade-windows-host/Cargo.toml'
+          # One run per filter, so a filter that matches no test fails the step.
+          foreach ($filter in @('fan_stop_client::windows', 'fan_stop_client::tests', 'fan_stop_store')) {
+            # Capture the exit code instead of throwing, so the output is printed first.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-client-v1 -- $filter
+            $exit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $output
+            if ($exit -ne 0) {
+              throw "$filter failed in the guardian client build (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok\. [1-9]')) {
+              throw "No $filter tests ran in the guardian client build."
+            }
+          }
+          cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --all-targets --features service-fan-stop-guardian-client-v1 -- -D warnings
+
       # The default test run builds neither candidate. Run the shared-fixture
       # IPC decoder tests in the Service build that admits every request and
       # in an Agent build that reads Service status events and Display

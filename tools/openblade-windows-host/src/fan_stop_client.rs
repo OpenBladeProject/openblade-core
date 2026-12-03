@@ -52,6 +52,7 @@ pub use openblade_domain::fan_stop::{
 use tokio::sync::watch;
 
 pub mod fake;
+pub mod windows;
 
 /// Managed `FanStopUnavailableReason`, with its wire value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
