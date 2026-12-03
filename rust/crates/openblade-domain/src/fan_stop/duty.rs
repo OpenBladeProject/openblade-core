@@ -465,6 +465,49 @@ impl<B: Boundary> DutyOperation<B> {
         Ok(DutyFailure::None)
     }
 
+    /// Managed `So6120DutyWorkflow(operation).Result(failure)` before any
+    /// effect: the operation's flags, no observation and no checkpoint. The
+    /// owned Stop reports a refused entry admission this way
+    /// (`So6120OwnedStopSession.EnterStopped`), without using the entry.
+    pub fn declined(&self, failure: DutyFailure) -> DutyResult {
+        self.result(Workflow::default(), failure)
+    }
+
+    /// Managed `So6120OwnedStopSession.VerifyOwnedStop` past its session
+    /// checks: one expected-controls observation of the latest checkpoint,
+    /// which must show zero actual duty on every fan with FE still active.
+    /// A wrong state fences `StateChanged`; any other stop, a known-unsent
+    /// read included, fences `CommandUnresolved` (managed's catch-all).
+    pub fn verify_owned_stop(&mut self) -> ReadResult {
+        const UNRESOLVED: ReadResult = ReadResult {
+            disposition: Disposition::Unresolved,
+            observation: None,
+        };
+        let mut flow = Workflow {
+            checkpoint: self.latest.clone(),
+            ..Workflow::default()
+        };
+        if flow.checkpoint.is_none() {
+            return UNRESOLVED;
+        }
+        match self.observe_expected(&mut flow) {
+            Ok(observation) if owned_stop_verified(&observation, self.three_channels) => {
+                ReadResult {
+                    disposition: Disposition::Confirmed,
+                    observation: Some(observation),
+                }
+            }
+            Ok(_) => {
+                self.fence(DutyFailure::StateChanged);
+                UNRESOLVED
+            }
+            Err(_) => {
+                self.fence(DutyFailure::CommandUnresolved);
+                UNRESOLVED
+            }
+        }
+    }
+
     fn check_cancellation(&mut self) -> Result<(), Escape> {
         if self.boundary.cancelled() {
             return Err(Escape::Stopped(DutyFailure::Cancelled));

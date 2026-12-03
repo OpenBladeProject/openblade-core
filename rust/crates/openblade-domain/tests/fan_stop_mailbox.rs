@@ -409,3 +409,50 @@ fn an_ambiguous_selector_publish_fences_the_operation_and_the_mailbox() {
     drop(guardian);
     assert_eq!(controller.0.borrow().releases, 1);
 }
+
+/// Managed `So6120OwnedStopSession.VerifyOwnedStop`: one expected-controls
+/// snapshot that must show zero actual duty with FE active; anything else
+/// fences the owned Stop. Before a checkpoint exists nothing is read.
+#[test]
+fn an_owned_stop_is_verified_by_one_snapshot_and_fences_on_change() {
+    let controller = Shared(Rc::new(RefCell::new(Controller::baseline())));
+    let mut operation = guardian(&controller);
+    let unverifiable = operation.verify_owned_stop();
+    assert_eq!(unverifiable.disposition, Disposition::Unresolved);
+    assert_eq!(controller.0.borrow().calls, 0);
+    assert!(!operation.fenced());
+
+    let entry = operation.enter(profile::BALANCED, Duties::STOP, 2);
+    assert!(entry.success() && entry.direct_entry_confirmed);
+    let verified = operation.verify_owned_stop();
+    assert_eq!(verified.disposition, Disposition::Confirmed);
+    let snapshot = verified.observation.unwrap().snapshot;
+    assert_eq!((snapshot.actual1, snapshot.actual2), (0, 0));
+    assert!(!operation.fenced());
+
+    // Duty returns behind the owner: the read is confirmed, the state is
+    // not the owned Stop, and the operation fences without any write.
+    controller.0.borrow_mut().registers[0xB8] = 30;
+    let changed = operation.verify_owned_stop();
+    assert_eq!(changed.disposition, Disposition::Unresolved);
+    assert!(operation.fenced());
+    assert_eq!(operation.restore().failure, DutyFailure::AlreadyUsed);
+    // Nothing was written back: FE and the changed staging remain.
+    let registers = controller.0.borrow().registers;
+    assert_eq!([registers[0x1A], registers[0xB8]], [0xFE, 30]);
+}
+
+/// A refused owned-Stop entry (managed `EnterStopped` when entry admission
+/// declines) reports its failure with no checkpoint and no command.
+#[test]
+fn a_declined_entry_reports_its_failure_without_a_command() {
+    let controller = Shared(Rc::new(RefCell::new(Controller::baseline())));
+    let operation = guardian(&controller);
+    let declined = operation.declined(DutyFailure::AdmissionRefused);
+    assert_eq!(declined.failure, DutyFailure::AdmissionRefused);
+    assert!(!declined.success());
+    assert!(declined.cleanup_checkpoint.is_none());
+    assert!(!declined.commands_fenced && !declined.direct_entry_confirmed);
+    assert!(declined.writes.is_empty() && declined.observations.is_empty());
+    assert_eq!(controller.0.borrow().calls, 0);
+}
