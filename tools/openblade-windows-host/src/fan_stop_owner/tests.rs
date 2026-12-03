@@ -1,0 +1,1305 @@
+//! The owner composition over offline fakes: a scripted EC controller
+//! behind the byte port, scripted admission readers, an in-memory journal,
+//! a stepped clock and a scripted safety sampler. Nothing here opens a
+//! device, a driver, a file, a registry key or a service.
+//!
+//! Managed citations are `src/OpenBlade.FanStop.Guardian/Program.cs`
+//! (`ExecuteOwner`), `So6120ServiceDutyPlatform.cs` and
+//! `src/OpenBlade.FanStop.Core/So6120DirectDutySession.cs` /
+//! `So6120OwnedStopSession.cs`.
+
+use super::*;
+use openblade_domain::fan_stop::admission::SourceError;
+use openblade_domain::fan_stop::admission::capture::{
+    ControllerSource, Controllers, SessionSource, SmbiosSource, SmbiosUnavailable, Stage,
+};
+use openblade_domain::fan_stop::admission::driver::{
+    DRIVER_TARGET, DriverContent, DriverSource, HeldDriver, INPOUT_DRIVER, SERVICE_KERNEL_DRIVER,
+    SERVICE_RUNNING, ServiceState,
+};
+use openblade_domain::fan_stop::admission::hid::{self, HidProbe, HidSource};
+use openblade_domain::fan_stop::admission::host::{
+    Architecture, HostKey, HostSource, PlatformEvidence,
+};
+use openblade_domain::fan_stop::contract::Contract;
+use openblade_domain::fan_stop::journal::{
+    self, Entry, Files, PortResult, Recovery as JournalRecovery, port_effect,
+};
+use openblade_domain::fan_stop::mailbox::{BytePort, MailboxField, PortRaised, Release};
+use openblade_domain::fan_stop::reservation::OperationId;
+use openblade_domain::fan_stop::sampler::{Reading, SafetySnapshot, SessionMetadata};
+use openblade_domain::fan_stop::{EndReason, FanStopSettings};
+use std::cell::{Cell, RefCell};
+use std::io;
+use std::rc::Rc;
+use std::time::Duration;
+
+const SERVICE_PID: i32 = 42;
+/// `DateTime.UnixEpoch.Ticks`.
+const SERVICE_START: i64 = 621_355_968_000_000_000;
+const SECOND: i64 = 10_000_000;
+const DRIVER_PATH: &str = r"C:\Windows\System32\Drivers\inpoutx64.sys";
+/// `AdapterPowerState` wire values (`sampler::classify`).
+const ADAPTER_USB_C: i32 = 1;
+const ADAPTER_PLUGGED_IN: i32 = 2;
+const ADAPTER_BATTERY: i32 = 9;
+/// Managed `Kind.Intent` (`Entry::Intent`'s wire kind).
+const INTENT_KIND: i32 = 4;
+/// The managed owned-Stop entry writes, in order: zero staging, the bit 6
+/// override, then FE last (`So6120DirectDutyCoordinator.EnterCore`).
+const STOP_WRITES: [&str; 4] = [
+    "ec:write B8=00",
+    "ec:write B9=00",
+    "ec:write F0=51",
+    "ec:write 1A=FE",
+];
+
+fn contract() -> &'static Contract {
+    &Contract::ALL[0]
+}
+
+// ------------------------------------------------------------------ world
+
+/// The simulated EC: actual duty follows staging while the direct-duty
+/// selector is active, and the tachometers stop with zero actual duty.
+struct Controller {
+    mailbox: [u8; 256],
+    registers: [u8; 256],
+    index: u8,
+    /// A write to this register is acknowledged but not applied.
+    ignored_write: Option<u8>,
+    /// A write publish to this register performs, then returns a lost
+    /// result.
+    ambiguous_write: Option<u8>,
+}
+
+impl Controller {
+    fn baseline() -> Self {
+        let mut controller = Self {
+            mailbox: [0; 256],
+            registers: [0; 256],
+            index: 0,
+            ignored_write: None,
+            ambiguous_write: None,
+        };
+        for (register, value) in [
+            (0xF0, 0x11),
+            (0xB8, 10),
+            (0xB9, 20),
+            (0xB2, 183),
+            (0xB0, 50),
+            (0xB1, 60),
+            (0x08, 21),
+            (0x09, 22),
+            (0x06, 1),
+        ] {
+            controller.registers[register] = value;
+        }
+        controller
+    }
+
+    /// Completes one command and returns the event it logs.
+    fn publish(&mut self, command: u8) -> String {
+        let target = self.mailbox[0x91];
+        let event = if command == 0xA1 {
+            let value = self.mailbox[0xA0];
+            if self.ignored_write != Some(target) {
+                self.registers[usize::from(target)] = value;
+            }
+            format!("ec:write {target:02X}={value:02X}")
+        } else {
+            format!("ec:read {target:02X}")
+        };
+        if command == 0xA1 {
+            self.settle();
+        }
+        if command == 0xA0 {
+            self.mailbox[0xA0] = self.registers[usize::from(target)];
+        }
+        self.mailbox[0x94] = 0x80;
+        self.mailbox[0x93] = 0;
+        event
+    }
+
+    fn settle(&mut self) {
+        let direct = self.registers[0x1A] == 0xFE;
+        self.registers[0xB0] = if direct { self.registers[0xB8] } else { 50 };
+        self.registers[0xB1] = if direct { self.registers[0xB9] } else { 60 };
+        self.registers[0x08] = if self.registers[0xB0] == 0 { 0 } else { 21 };
+        self.registers[0x09] = if self.registers[0xB1] == 0 { 0 } else { 22 };
+    }
+}
+
+/// Every effect the fakes perform or refuse, in one ordered log.
+struct World {
+    log: Vec<String>,
+    controller: Controller,
+    /// Captures started (managed `ReadMetadata`), counted at the Host stage.
+    captures: usize,
+    /// This stage fails from this capture on.
+    fail_stage: Option<(Stage, usize)>,
+    /// A competing controller is reported from this capture on.
+    competing_from: Option<usize>,
+    delegated: bool,
+    service_running: bool,
+    developer_marker: Option<String>,
+    safety_start: Result<(), String>,
+    safety_admitted: bool,
+    safety_owned: bool,
+    safety_end: Option<EndReason>,
+    adapter: Result<i32, ()>,
+    pin_held: bool,
+    pin_alive: bool,
+    port_calls: usize,
+    /// Port calls made while no held pin existed: must stay zero.
+    port_calls_unpinned: usize,
+    release: Release,
+    stop: bool,
+    /// The stop signal is raised on this clock wait.
+    stop_on_wait: Option<usize>,
+    waits: usize,
+    journal: Option<Vec<u8>>,
+    journal_unreadable: bool,
+    /// The first append of this record kind fails.
+    fail_append: Option<i32>,
+}
+
+impl World {
+    fn admitted() -> Self {
+        Self {
+            log: Vec::new(),
+            controller: Controller::baseline(),
+            captures: 0,
+            fail_stage: None,
+            competing_from: None,
+            delegated: true,
+            service_running: true,
+            developer_marker: None,
+            safety_start: Ok(()),
+            safety_admitted: true,
+            safety_owned: false,
+            safety_end: None,
+            adapter: Ok(ADAPTER_USB_C),
+            pin_held: true,
+            pin_alive: false,
+            port_calls: 0,
+            port_calls_unpinned: 0,
+            release: Release::Closed,
+            stop: false,
+            stop_on_wait: None,
+            waits: 0,
+            journal: None,
+            journal_unreadable: false,
+            fail_append: None,
+        }
+    }
+
+    fn fails(&self, stage: Stage) -> bool {
+        self.fail_stage
+            .is_some_and(|(failing, from)| failing == stage && self.captures >= from)
+    }
+
+    fn events(&self, prefix: &str) -> Vec<String> {
+        self.log
+            .iter()
+            .filter(|event| event.starts_with(prefix))
+            .cloned()
+            .collect()
+    }
+
+    fn position(&self, event: &str) -> Option<usize> {
+        self.log.iter().position(|logged| logged == event)
+    }
+}
+
+type Shared = Rc<RefCell<World>>;
+
+// ------------------------------------------------------------------ clock
+
+#[derive(Clone)]
+struct TestClock {
+    now: Rc<Cell<i64>>,
+    world: Shared,
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> i64 {
+        self.now.get()
+    }
+
+    fn wait(&self, duration: Duration) {
+        let ticks = i64::try_from(duration.as_nanos() / 100).unwrap();
+        self.now.set(self.now.get() + ticks);
+        let mut world = self.world.borrow_mut();
+        world.waits += 1;
+        if world.stop_on_wait == Some(world.waits) {
+            world.stop = true;
+            world.log.push("caller:lost".into());
+        }
+    }
+}
+
+// --------------------------------------------------------------- port, pin
+
+struct TestPort {
+    world: Shared,
+}
+
+impl TestPort {
+    fn call(&self) {
+        let mut world = self.world.borrow_mut();
+        world.port_calls += 1;
+        if !world.pin_alive || !world.pin_held {
+            world.port_calls_unpinned += 1;
+        }
+    }
+}
+
+const fn performed(value: u8, bytes_returned: u32) -> PortResult {
+    PortResult {
+        succeeded: true,
+        bytes_returned,
+        value,
+        native_error: 0,
+        effect: port_effect::PERFORMED,
+    }
+}
+
+impl BytePort for TestPort {
+    fn select(&mut self, field: MailboxField, _: Duration) -> Result<PortResult, PortRaised> {
+        self.call();
+        self.world.borrow_mut().controller.index = field.index();
+        Ok(performed(0, 10))
+    }
+
+    fn read(&mut self, _: Duration) -> Result<PortResult, PortRaised> {
+        self.call();
+        let world = self.world.borrow();
+        let value = world.controller.mailbox[usize::from(world.controller.index)];
+        Ok(performed(value, 1))
+    }
+
+    fn write(&mut self, value: u8, _: Duration) -> Result<PortResult, PortRaised> {
+        self.call();
+        let mut world = self.world.borrow_mut();
+        let controller = &mut world.controller;
+        let index = usize::from(controller.index);
+        controller.mailbox[index] = value;
+        if index != 0x93 {
+            return Ok(performed(0, 10));
+        }
+        let ambiguous =
+            value == 0xA1 && controller.ambiguous_write == Some(controller.mailbox[0x91]);
+        let event = controller.publish(value);
+        world.log.push(event);
+        if ambiguous {
+            return Ok(PortResult {
+                succeeded: false,
+                bytes_returned: 0,
+                value: 0,
+                native_error: 1167,
+                effect: port_effect::MAY_HAVE_PERFORMED,
+            });
+        }
+        Ok(performed(0, 10))
+    }
+
+    fn release(self) -> Release {
+        let mut world = self.world.borrow_mut();
+        world.log.push("port:release".into());
+        world.release
+    }
+}
+
+struct TestPin {
+    world: Shared,
+}
+
+impl HeldDriver for TestPin {
+    fn is_held(&self) -> bool {
+        let world = self.world.borrow();
+        world.pin_alive && world.pin_held
+    }
+    fn path(&self) -> &str {
+        DRIVER_PATH
+    }
+    fn bytes(&self) -> Result<u64, SourceError> {
+        Ok(INPOUT_DRIVER.bytes)
+    }
+}
+
+impl Drop for TestPin {
+    fn drop(&mut self) {
+        let mut world = self.world.borrow_mut();
+        world.pin_alive = false;
+        world.log.push("pin:release".into());
+    }
+}
+
+// ----------------------------------------------------------------- files
+
+struct TestFiles {
+    world: Shared,
+}
+
+fn record_event(entry: &Entry) -> String {
+    match entry {
+        Entry::Intent { mutation, .. } => {
+            format!(
+                "journal:intent {:02X}={:02X}",
+                mutation.register.0, mutation.value
+            )
+        }
+        Entry::TransferBegin(transfer) => match transfer.write_value {
+            Some(value) => format!("journal:begin {:02X}={value:02X}", transfer.register.0),
+            None => format!("journal:begin {:02X}", transfer.register.0),
+        },
+        Entry::Fence { reason, .. } => format!("journal:fence {reason}"),
+        other => format!("journal:kind{}", other.kind()),
+    }
+}
+
+impl Files for TestFiles {
+    fn create_new(&self, header: &[u8]) -> io::Result<()> {
+        let mut world = self.world.borrow_mut();
+        if world.journal.is_some() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        world.journal = Some(header.to_vec());
+        world.log.push("journal:create".into());
+        Ok(())
+    }
+
+    fn append(&self, bytes: &[u8]) -> io::Result<()> {
+        let body = &bytes[4..bytes.len() - 32];
+        let (_, entry) = journal::json::decode(body).unwrap();
+        let mut world = self.world.borrow_mut();
+        if world.fail_append == Some(entry.kind()) {
+            world.fail_append = None;
+            world
+                .log
+                .push(format!("journal:failed kind{}", entry.kind()));
+            return Err(io::Error::other("scripted append failure"));
+        }
+        world.log.push(record_event(&entry));
+        world.journal.as_mut().unwrap().extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn read(&self, _: usize) -> io::Result<Vec<u8>> {
+        let world = self.world.borrow();
+        if world.journal_unreadable {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        world
+            .journal
+            .clone()
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+}
+
+// ---------------------------------------------------------------- safety
+
+struct TestSafety {
+    world: Shared,
+}
+
+impl TestSafety {
+    fn snapshot(&self) -> SafetySnapshot {
+        let world = self.world.borrow();
+        SafetySnapshot {
+            revision: 1,
+            admission_started: 0,
+            temperature_started: 0,
+            completed: 0,
+            owned: world.safety_owned,
+            admitted: world.safety_admitted && world.safety_end.is_none(),
+            reading: Reading {
+                cpu: Some(40),
+                gpu: Some(40),
+                gpu_inactive: false,
+                gpu_powered_down: false,
+            },
+            sample_age: 0,
+            canceled: false,
+            end_reason: world.safety_end.unwrap_or(EndReason::None),
+            thermal_decision: None,
+            detail: None,
+        }
+    }
+}
+
+impl Safety for TestSafety {
+    fn wait_initial(&mut self) -> SafetySnapshot {
+        self.snapshot()
+    }
+    fn begin_owned_stop(&mut self) -> SafetySnapshot {
+        self.world.borrow_mut().safety_owned = true;
+        self.snapshot()
+    }
+    fn read_fresh(&mut self) -> SafetySnapshot {
+        self.snapshot()
+    }
+    fn current(&self) -> SafetySnapshot {
+        self.snapshot()
+    }
+    fn end(&mut self, reason: EndReason, _: &str) {
+        self.world.borrow_mut().safety_end.get_or_insert(reason);
+    }
+    fn stop(&mut self) {
+        self.world.borrow_mut().log.push("safety:stop".into());
+    }
+}
+
+// ------------------------------------------------------------------ host
+
+struct TestHost {
+    world: Shared,
+    ids: u64,
+}
+
+impl TestHost {
+    fn step(&self, stage: Stage) -> Result<(), SourceError> {
+        if self.world.borrow().fails(stage) {
+            Err(SourceError::win32(5))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn smbios_table(major: u8, minor: u8) -> Vec<u8> {
+    let mut structures = vec![0u8; 0x18];
+    structures[1] = 0x18;
+    structures[0x16] = major;
+    structures[0x17] = minor;
+    structures.extend([0, 0, 0x7F, 4, 0, 0, 0, 0]);
+    let mut raw = vec![0, 3, 4, 0];
+    raw.extend(u32::try_from(structures.len()).unwrap().to_le_bytes());
+    raw.extend(structures);
+    raw
+}
+
+impl HostSource for TestHost {
+    fn platform(&self) -> Result<PlatformEvidence, SourceError> {
+        {
+            let mut world = self.world.borrow_mut();
+            world.captures += 1;
+            world.log.push("capture".into());
+        }
+        self.step(Stage::Host)?;
+        Ok(PlatformEvidence {
+            is_windows: true,
+            is_workstation: true,
+            version: (10, 0, 26100, 0),
+            architecture: Architecture::X64,
+        })
+    }
+
+    fn registry(&self, _: HostKey, value: &str) -> Result<Option<String>, SourceError> {
+        Ok(Some(
+            match value {
+                "SystemManufacturer" => contract().manufacturer(),
+                "SystemProductName" => contract().product_name(),
+                _ => "diagnostic",
+            }
+            .into(),
+        ))
+    }
+}
+
+impl SmbiosSource for TestHost {
+    fn raw_table(&self) -> Result<Vec<u8>, SmbiosUnavailable> {
+        if self.world.borrow().fails(Stage::Smbios) {
+            return Err(SmbiosUnavailable { error: Some(87) });
+        }
+        let (major, minor) = contract().ec_version();
+        Ok(smbios_table(
+            u8::try_from(major).unwrap(),
+            u8::try_from(minor).unwrap(),
+        ))
+    }
+}
+
+impl HidSource for TestHost {
+    fn present_paths(&self) -> Result<Vec<String>, SourceError> {
+        self.step(Stage::Hid)?;
+        Ok(vec![format!(
+            r"\\?\hid#vid_{:04x}&pid_{:04x}&mi_03&col01#fixture",
+            contract().vendor_id(),
+            contract().product_id()
+        )])
+    }
+
+    fn probe(&self, _: &str) -> Result<HidProbe, SourceError> {
+        Ok(HidProbe::Identity(hid::control_hid(contract())))
+    }
+}
+
+impl SessionSource for TestHost {
+    fn session(&self) -> Result<SessionMetadata, SourceError> {
+        self.step(Stage::ConsoleAndPower)?;
+        Ok(SessionMetadata {
+            interactive: false,
+            process_session: 0,
+            console_session: 1,
+            ac_line_status: 1,
+        })
+    }
+}
+
+impl DriverSource for TestHost {
+    fn windows_directory(&self) -> Result<String, SourceError> {
+        self.step(Stage::Driver)?;
+        Ok(r"C:\Windows".into())
+    }
+    fn configured_image_path(&self) -> Result<Option<String>, SourceError> {
+        Ok(Some(r"\SystemRoot\System32\drivers\inpoutx64.sys".into()))
+    }
+    fn service(&self) -> Result<ServiceState, SourceError> {
+        Ok(ServiceState {
+            service_type: SERVICE_KERNEL_DRIVER,
+            status: SERVICE_RUNNING,
+        })
+    }
+    fn is_reparse_point(&self, _: &str) -> Result<bool, SourceError> {
+        Ok(false)
+    }
+    fn content(&self, _: &str) -> Result<DriverContent, SourceError> {
+        Ok(DriverContent {
+            bytes: INPOUT_DRIVER.bytes,
+            sha256: Some(INPOUT_DRIVER.sha256.into()),
+        })
+    }
+    fn dos_target(&self) -> Option<String> {
+        Some(DRIVER_TARGET.into())
+    }
+}
+
+impl ControllerSource for TestHost {
+    fn controllers(&self) -> Result<Controllers, SourceError> {
+        self.step(Stage::Controllers)?;
+        let world = self.world.borrow();
+        let competing = world
+            .competing_from
+            .is_some_and(|from| world.captures >= from);
+        Ok(Controllers {
+            detected: if competing {
+                vec!["RazerAppEngine".into()]
+            } else {
+                Vec::new()
+            },
+            open_blade_status: Some(SERVICE_RUNNING),
+            writer_pids: vec![SERVICE_PID],
+        })
+    }
+}
+
+impl Host for TestHost {
+    type Pin = TestPin;
+    type Port = TestPort;
+    type Files = TestFiles;
+    type Safety = TestSafety;
+
+    fn process_windows(&self) -> bool {
+        true
+    }
+    fn process_x64(&self) -> bool {
+        true
+    }
+    fn host_source(&self) -> &dyn HostSource {
+        self
+    }
+    fn smbios_source(&self) -> &dyn SmbiosSource {
+        self
+    }
+    fn hid_source(&self) -> &dyn HidSource {
+        self
+    }
+    fn session_source(&self) -> &dyn SessionSource {
+        self
+    }
+    fn driver_source(&self) -> &dyn DriverSource {
+        self
+    }
+    fn controller_source(&self) -> &dyn ControllerSource {
+        self
+    }
+    fn ownership_still_delegated(&mut self) -> bool {
+        self.world.borrow().delegated
+    }
+    fn original_service_running(&mut self) -> bool {
+        self.world.borrow().service_running
+    }
+    fn new_guid(&mut self) -> OperationId {
+        self.ids += 1;
+        OperationId::parse(&format!("00000000-0000-4000-8000-{:012x}", self.ids)).unwrap()
+    }
+    fn stop_requested(&self) -> bool {
+        self.world.borrow().stop
+    }
+    fn developer_attempt_refusal(&mut self) -> Option<String> {
+        self.world.borrow().developer_marker.clone()
+    }
+    fn pin_driver(
+        &mut self,
+        windows_directory: &str,
+        metadata_file_path: Option<&str>,
+    ) -> Result<TestPin, String> {
+        assert_eq!(windows_directory, r"C:\Windows");
+        assert_eq!(metadata_file_path, Some(DRIVER_PATH));
+        let mut world = self.world.borrow_mut();
+        world.pin_alive = true;
+        world.log.push("pin:acquire".into());
+        Ok(TestPin {
+            world: self.world.clone(),
+        })
+    }
+    fn open_port(&mut self, pin: &TestPin) -> Result<TestPort, String> {
+        assert!(pin.is_held(), "the port opens only from a held pin");
+        self.world.borrow_mut().log.push("port:open".into());
+        Ok(TestPort {
+            world: self.world.clone(),
+        })
+    }
+    fn query_adapter_power(&mut self) -> Result<i32, PowerQueryFailed> {
+        let mut world = self.world.borrow_mut();
+        world.log.push("power:query".into());
+        world.adapter.map_err(|()| PowerQueryFailed {
+            error: "TimeoutException".into(),
+        })
+    }
+    fn journal_files(&mut self) -> TestFiles {
+        TestFiles {
+            world: self.world.clone(),
+        }
+    }
+    fn start_safety(&mut self, _: FanStopSettings) -> Result<TestSafety, String> {
+        let mut world = self.world.borrow_mut();
+        world.log.push("safety:start".into());
+        world.safety_start.clone()?;
+        Ok(TestSafety {
+            world: self.world.clone(),
+        })
+    }
+    fn returning_to_automatic(&mut self, stopped_confirmed: bool, reason: &str) {
+        self.world.borrow_mut().log.push(format!(
+            "publish:returning stopped={stopped_confirmed}; {reason}"
+        ));
+    }
+}
+
+// --------------------------------------------------------------- harness
+
+type Outcome = Started<TestHost, TestClock>;
+type End = Terminal<TestHost, TestClock>;
+
+fn request() -> StopRequest {
+    StopRequest {
+        operation: OperationId::parse("6f1c2b6e-1d2a-4c55-9a3e-0f3c5a7b9d10").unwrap(),
+        service_pid: SERVICE_PID,
+        service_start_utc_ticks: SERVICE_START,
+        settings: FanStopSettings::default(),
+    }
+}
+
+fn run(world: World) -> (Shared, Outcome, Rc<Cell<i64>>) {
+    let now = Rc::new(Cell::new(1_000 * SECOND));
+    let world = Rc::new(RefCell::new(world));
+    let host = TestHost {
+        world: world.clone(),
+        ids: 0,
+    };
+    let clock = TestClock {
+        now: now.clone(),
+        world: world.clone(),
+    };
+    let started = stop(request(), host, clock);
+    (world, started, now)
+}
+
+fn holding(started: Outcome) -> StopOwner<TestHost, TestClock> {
+    match started {
+        Started::Holding { owner, .. } => *owner,
+        Started::Ended(end) => panic!("Stop was not held: {}", describe(&end)),
+    }
+}
+
+fn ended(started: Outcome) -> End {
+    match started {
+        Started::Holding { .. } => panic!("Stop is still held"),
+        Started::Ended(end) => end,
+    }
+}
+
+fn describe(end: &End) -> String {
+    match end {
+        Terminal::Completed {
+            stop_confirmed,
+            end_reason,
+            reason,
+        } => format!("Completed(stop_confirmed={stop_confirmed}; {end_reason:?}; {reason:?})"),
+        Terminal::Refused { detail } => format!("Refused({detail})"),
+        Terminal::RecoveryRequired(recovery) => format!("RecoveryRequired({})", recovery.failure),
+    }
+}
+
+fn refused_detail(end: &End) -> &str {
+    match end {
+        Terminal::Refused { detail } => detail,
+        other => panic!("expected Refused: {}", describe(other)),
+    }
+}
+
+fn recovery(end: &End) -> &Recovery<TestHost, TestClock> {
+    match end {
+        Terminal::RecoveryRequired(recovery) => recovery,
+        other => panic!("expected RecoveryRequired: {}", describe(other)),
+    }
+}
+
+fn ec_writes(world: &Shared) -> Vec<String> {
+    world.borrow().events("ec:write")
+}
+
+/// Auto's selector handback (`AutoStep::Selector`): a non-FE selector.
+fn auto_handbacks(world: &Shared) -> usize {
+    ec_writes(world)
+        .iter()
+        .filter(|event| event.starts_with("ec:write 1A=") && !event.ends_with("=FE"))
+        .count()
+}
+
+/// Refused before acquisition: nothing opened, written or journaled.
+fn assert_untouched(world: &Shared) {
+    let world = world.borrow();
+    assert_eq!(world.port_calls, 0);
+    assert!(world.position("port:open").is_none());
+    assert!(world.journal.is_none());
+}
+
+/// Refused after acquisition: no EC command, the port then the pin
+/// released (managed `session.Dispose()` before `acquisition.Dispose()`).
+fn assert_released_without_command(world: &Shared) {
+    let world = world.borrow();
+    assert!(world.events("ec:").is_empty(), "{:?}", world.log);
+    let port = world.position("port:release").expect("port released");
+    let pin = world.position("pin:release").expect("pin released");
+    assert!(port < pin, "the port closes before the pin is released");
+    assert!(!world.pin_alive);
+}
+
+/// Before every EC write, its durable intent and then its durable transfer
+/// record (managed `RecordIntent` before `WriteAndConfirm`, and
+/// `BeginTransfer` before port I/O).
+fn assert_intent_before_every_write(world: &Shared) {
+    let world = world.borrow();
+    let mut intent: Option<String> = None;
+    let mut begin: Option<String> = None;
+    for event in &world.log {
+        if let Some(write) = event.strip_prefix("ec:write ") {
+            assert_eq!(intent.as_deref(), Some(write), "{:?}", world.log);
+            assert_eq!(begin.as_deref(), Some(write), "{:?}", world.log);
+            intent = None;
+            begin = None;
+        } else if let Some(recorded) = event.strip_prefix("journal:intent ") {
+            assert!(
+                begin.is_none(),
+                "intent after its transfer: {:?}",
+                world.log
+            );
+            intent = Some(recorded.into());
+        } else if let Some(recorded) = event
+            .strip_prefix("journal:begin ")
+            .filter(|recorded| recorded.contains('='))
+        {
+            begin = Some(recorded.into());
+        }
+    }
+}
+
+/// Every EC command (read or write) follows a capture taken after the
+/// previous command (managed `FreshAdmission` in `Prepare` and
+/// `AdmitPublication`).
+fn assert_fresh_capture_before_every_command(world: &Shared) {
+    let world = world.borrow();
+    let mut captured = false;
+    for event in &world.log {
+        if event == "capture" {
+            captured = true;
+        } else if event.starts_with("ec:") {
+            assert!(captured, "{event} reused an admission: {:?}", world.log);
+            captured = false;
+        }
+    }
+}
+
+// ----------------------------------------------------------------- tests
+
+#[test]
+fn stop_holds_and_auto_completes_through_the_typed_mailbox() {
+    let (world, started, now) = run(World::admitted());
+    let mut owner = holding(started);
+    {
+        let world = world.borrow();
+        // Program.cs `ExecuteOwner`: Acquire (sampler, pin, admitted again
+        // with the pin, port), the USB-C read, then the journal.
+        let order = [
+            "safety:start",
+            "pin:acquire",
+            "port:open",
+            "power:query",
+            "journal:create",
+        ]
+        .map(|event| world.position(event).unwrap());
+        assert!(order.is_sorted(), "{:?}", world.log);
+        assert!(world.safety_owned, "BeginOwnedStop precedes held Stop");
+    }
+    assert_eq!(ec_writes(&world), STOP_WRITES);
+    assert_intent_before_every_write(&world);
+    assert_fresh_capture_before_every_command(&world);
+
+    let DutyRead::Confirmed(snapshot) = owner.read_duty() else {
+        panic!("the held Stop verifies");
+    };
+    assert_eq!((snapshot.actual1, snapshot.actual2), (0, 0));
+    assert_eq!((snapshot.tach1, snapshot.tach2), (0, 0));
+
+    // A held step past the two-second power age reads power again
+    // (`PowerObservationDue`, `BeforeHeldStop`).
+    now.set(now.get() + 3 * SECOND);
+    let queries = world.borrow().events("power:query").len();
+    let owner = holding(owner.hold());
+    assert_eq!(world.borrow().events("power:query").len(), queries + 1);
+
+    let end = owner.auto();
+    let Terminal::Completed {
+        stop_confirmed,
+        end_reason,
+        reason,
+    } = &end
+    else {
+        panic!("{}", describe(&end));
+    };
+    assert!(*stop_confirmed);
+    assert_eq!(*end_reason, EndReason::CallerRequest);
+    assert_eq!(*reason, None);
+    // Auto restores the captured controls selector-first.
+    assert_eq!(
+        ec_writes(&world)[4..],
+        [
+            "ec:write 1A=00",
+            "ec:write F0=11",
+            "ec:write B8=0A",
+            "ec:write B9=14"
+        ]
+    );
+    assert_eq!(auto_handbacks(&world), 1);
+    assert_intent_before_every_write(&world);
+    assert_fresh_capture_before_every_command(&world);
+    let world = world.borrow();
+    assert_eq!(world.port_calls_unpinned, 0);
+    assert!(world.position("port:release").unwrap() < world.position("pin:release").unwrap());
+    let inspection = journal::inspect_bytes(world.journal.as_deref().unwrap());
+    assert_eq!(inspection.recovery(), JournalRecovery::Complete);
+}
+
+#[test]
+fn every_capture_stage_refuses_before_acquisition() {
+    for stage in [
+        Stage::Host,
+        Stage::Smbios,
+        Stage::Hid,
+        Stage::ConsoleAndPower,
+        Stage::Driver,
+        Stage::Controllers,
+    ] {
+        let mut world = World::admitted();
+        world.fail_stage = Some((stage, 1));
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        refused_detail(&end);
+        assert_untouched(&world);
+        assert!(
+            world.borrow().position("pin:acquire").is_none(),
+            "{stage:?}"
+        );
+    }
+}
+
+#[test]
+fn refusals_after_the_port_opens_send_no_command() {
+    // Firmware selection reads the platform twice and acquisition captures
+    // twice; the fifth capture is the USB-C read's admission, which
+    // refuses without a query (`ReadPowerSource`). The Smbios stage is not
+    // read again once the pin exists.
+    for stage in [
+        Stage::Host,
+        Stage::Hid,
+        Stage::ConsoleAndPower,
+        Stage::Driver,
+        Stage::Controllers,
+    ] {
+        let mut world = World::admitted();
+        world.fail_stage = Some((stage, 5));
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        assert!(
+            refused_detail(&end).contains("requires a resolved USB-C power source"),
+            "{stage:?}: {}",
+            describe(&end)
+        );
+        assert!(world.borrow().position("power:query").is_none());
+        assert_released_without_command(&world);
+    }
+    // An assessment refusal (a competing controller) at the entry claim:
+    // the session fences before its first transfer (`ClaimEntry`).
+    let mut world = World::admitted();
+    world.competing_from = Some(6);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("cleanup checkpoint"),
+        "{}",
+        describe(&end)
+    );
+    assert_released_without_command(&world);
+    assert_eq!(world.borrow().events("journal:fence").len(), 1);
+}
+
+#[test]
+fn acquisition_refusals_open_nothing() {
+    type Script = fn(&mut World);
+    let cases: [(Script, &str); 5] = [
+        (|world| world.delegated = false, "Stop admission refused"),
+        (
+            |world| world.service_running = false,
+            "Stop admission refused",
+        ),
+        (
+            |world| world.developer_marker = Some("developer attempt".into()),
+            "developer attempt",
+        ),
+        (
+            |world| world.safety_start = Err("Unavailable".into()),
+            "stage=CpuReaderPreparation; outcome=Unavailable",
+        ),
+        (|world| world.safety_admitted = false, "stage=ThermalEntry"),
+    ];
+    for (script, expected) in cases {
+        let mut world = World::admitted();
+        script(&mut world);
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        assert!(
+            refused_detail(&end).contains(expected),
+            "{}",
+            describe(&end)
+        );
+        assert_untouched(&world);
+    }
+}
+
+#[test]
+fn entry_power_must_be_resolved_usb_c() {
+    for adapter in [ADAPTER_PLUGGED_IN, ADAPTER_BATTERY] {
+        let mut world = World::admitted();
+        world.adapter = Ok(adapter);
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        assert!(refused_detail(&end).contains("USB-C"), "{}", describe(&end));
+        assert_released_without_command(&world);
+    }
+    // An adapter query without a typed reply is unresolved: managed keeps
+    // every resource for reconciliation (`NativeOperationUnresolved`).
+    let mut world = World::admitted();
+    world.adapter = Err(());
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    let recovery = recovery(&end);
+    assert!(recovery.retains_port() && recovery.retains_pin());
+    let world = world.borrow();
+    assert!(world.events("ec:").is_empty());
+    assert!(world.position("port:release").is_none());
+    assert!(world.pin_alive);
+}
+
+#[test]
+fn a_failed_intent_record_submits_nothing() {
+    let mut world = World::admitted();
+    world.fail_append = Some(INTENT_KIND);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(ec_writes(&world).is_empty(), "{:?}", world.borrow().log);
+    assert!(!world.borrow().events("ec:read").is_empty());
+    // No mutation was possible, so the release is confirmed and refused.
+    assert!(
+        refused_detail(&end).contains("cleanup checkpoint"),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(auto_handbacks(&world), 0);
+}
+
+#[test]
+fn an_ambiguous_submission_fences_without_replay_or_auto() {
+    let mut world = World::admitted();
+    world.controller.ambiguous_write = Some(0xB9);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    let recovery = recovery(&end);
+    assert!(recovery.retains_port() && recovery.retains_pin());
+    let world = world.borrow();
+    // The ambiguous publish is the last EC command: no replay, no
+    // alternate sequence and no Auto.
+    let ambiguous = world.position("ec:write B9=00").unwrap();
+    assert!(
+        world.log[ambiguous + 1..]
+            .iter()
+            .all(|event| !event.starts_with("ec:"))
+    );
+    assert_eq!(
+        world.events("ec:write"),
+        ["ec:write B8=00", "ec:write B9=00"]
+    );
+    assert!(world.position("port:release").is_none());
+    assert!(world.pin_alive);
+    let inspection = journal::inspect_bytes(world.journal.as_deref().unwrap());
+    assert_eq!(
+        inspection.recovery(),
+        JournalRecovery::ReadOnlyReconciliation
+    );
+    assert!(inspection.fenced);
+}
+
+#[test]
+fn a_readback_mismatch_is_never_confirmed() {
+    let mut world = World::admitted();
+    world.controller.ignored_write = Some(0xB9);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    // The performed write whose readback disagrees is unresolved: the
+    // mailbox fences `CommandUnresolved`, entry stops before the selector,
+    // and no Auto is attempted over an unexplained state.
+    let recovery = recovery(&end);
+    assert!(
+        recovery.failure.contains("CommandUnresolved"),
+        "{}",
+        recovery.failure
+    );
+    assert!(recovery.retains_port() && recovery.retains_pin());
+    assert_eq!(ec_writes(&world), ["ec:write B8=00", "ec:write B9=00"]);
+    assert_eq!(auto_handbacks(&world), 0);
+}
+
+#[test]
+fn caller_loss_while_held_reaches_auto_exactly_once() {
+    let (world, started, _) = run(World::admitted());
+    let owner = holding(started);
+    world.borrow_mut().stop = true;
+    let end = owner.caller_lost();
+    assert!(
+        matches!(
+            end,
+            Terminal::Completed {
+                stop_confirmed: true,
+                end_reason: EndReason::CallerRequest,
+                ..
+            }
+        ),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(auto_handbacks(&world), 1);
+    assert_eq!(ec_writes(&world).len(), 8);
+    // Program.cs publishes `ReturningToAutomatic` with the confirmed state
+    // before `ReturnToAutomatic` sends anything.
+    let world = world.borrow();
+    let published = world
+        .position("publish:returning stopped=true; Auto requested or continuation admission ended.")
+        .unwrap();
+    assert!(published < world.position("ec:write 1A=00").unwrap());
+}
+
+#[test]
+fn caller_loss_during_coast_reaches_auto_exactly_once() {
+    let mut world = World::admitted();
+    // The first clock wait is the coast's first one-second interval.
+    world.stop_on_wait = Some(1);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    let Terminal::Completed {
+        stop_confirmed,
+        end_reason,
+        reason,
+    } = &end
+    else {
+        panic!("{}", describe(&end));
+    };
+    assert!(!stop_confirmed);
+    assert_eq!(*end_reason, EndReason::CallerRequest);
+    assert!(reason.as_deref().unwrap().contains("AutomaticRequired"));
+    assert_eq!(auto_handbacks(&world), 1);
+    let world = world.borrow();
+    let lost = world.position("caller:lost").unwrap();
+    assert_eq!(
+        world.log[..lost]
+            .iter()
+            .filter(|event| event.starts_with("ec:write"))
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn a_fenced_session_never_hands_back_auto() {
+    let (world, started, _) = run(World::admitted());
+    let mut owner = holding(started);
+    // The fans restart behind the owner: verification fences StateChanged.
+    world.borrow_mut().controller.registers[0xB0] = 30;
+    assert_eq!(owner.read_duty(), DutyRead::Unresolved);
+    let calls = world.borrow().port_calls;
+    let end = owner.auto();
+    let recovery = recovery(&end);
+    assert!(recovery.retains_port() && recovery.retains_pin());
+    assert_eq!(
+        world.borrow().port_calls,
+        calls,
+        "no command after the fence"
+    );
+    assert_eq!(auto_handbacks(&world), 0);
+}
+
+#[test]
+fn a_lost_pin_stops_all_port_use() {
+    let (world, started, _) = run(World::admitted());
+    let mut owner = holding(started);
+    world.borrow_mut().pin_held = false;
+    let calls = world.borrow().port_calls;
+    // The duty read's fresh admission fails at the Driver stage.
+    assert_eq!(owner.read_duty(), DutyRead::Unresolved);
+    let end = owner.auto();
+    recovery(&end);
+    let world = world.borrow();
+    assert_eq!(world.port_calls, calls);
+    assert_eq!(world.port_calls_unpinned, 0);
+}
+
+#[test]
+fn a_pin_that_is_not_held_never_opens_the_port() {
+    let mut world = World::admitted();
+    world.pin_held = false;
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    refused_detail(&end);
+    let world = world.borrow();
+    assert!(world.position("port:open").is_none());
+    assert_eq!(world.port_calls, 0);
+    assert!(!world.pin_alive, "the refused pin is released");
+}
+
+#[test]
+fn a_pending_journal_resolves_to_recovery_without_a_write() {
+    // An earlier owner of this run fenced after an ambiguous submission.
+    let mut first = World::admitted();
+    first.controller.ambiguous_write = Some(0xB8);
+    let (first, started, _) = run(first);
+    recovery(&ended(started));
+    let pending = first.borrow().journal.clone().unwrap();
+
+    let mut world = World::admitted();
+    world.journal = Some(pending.clone());
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    let recovery = recovery(&end);
+    assert!(
+        recovery.failure.contains("unresolved"),
+        "{}",
+        recovery.failure
+    );
+    assert!(!recovery.retains_port() && !recovery.retains_pin());
+    {
+        let world = world.borrow();
+        assert_eq!(world.captures, 0);
+        assert!(world.position("pin:acquire").is_none());
+        assert_eq!(world.journal.as_deref(), Some(pending.as_slice()));
+    }
+
+    // An unreadable journal is unresolved too.
+    let mut unreadable = World::admitted();
+    unreadable.journal = Some(Vec::new());
+    unreadable.journal_unreadable = true;
+    let (unreadable, started, _) = run(unreadable);
+    let end = ended(started);
+    self::recovery(&end);
+    assert_eq!(unreadable.borrow().captures, 0);
+}
+
+#[test]
+fn a_completed_journal_is_refused_without_acquisition() {
+    let (first, started, _) = run(World::admitted());
+    assert!(matches!(
+        holding(started).auto(),
+        Terminal::Completed { .. }
+    ));
+    let complete = first.borrow().journal.clone().unwrap();
+    let mut world = World::admitted();
+    world.journal = Some(complete);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(refused_detail(&end).contains("already complete"));
+    assert_eq!(world.borrow().captures, 0);
+}
+
+#[test]
+fn a_power_change_while_held_hands_back_auto() {
+    let (world, started, now) = run(World::admitted());
+    let owner = holding(started);
+    world.borrow_mut().adapter = Ok(ADAPTER_PLUGGED_IN);
+    now.set(now.get() + 3 * SECOND);
+    let end = ended(owner.hold());
+    assert!(
+        matches!(
+            end,
+            Terminal::Completed {
+                end_reason: EndReason::PowerChanged,
+                ..
+            }
+        ),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(auto_handbacks(&world), 1);
+}
+
+#[test]
+fn a_sampler_end_while_held_hands_back_auto() {
+    let (world, started, _) = run(World::admitted());
+    let owner = holding(started);
+    world.borrow_mut().safety_end = Some(EndReason::ThermalThreshold);
+    let end = ended(owner.hold());
+    assert!(
+        matches!(
+            end,
+            Terminal::Completed {
+                end_reason: EndReason::ThermalThreshold,
+                ..
+            }
+        ),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(auto_handbacks(&world), 1);
+}
+
+#[test]
+fn an_unconfirmed_native_release_retains_the_pin() {
+    let mut world = World::admitted();
+    world.release = Release::Failed { native_error: 6 };
+    let (world, started, _) = run(world);
+    let end = holding(started).auto();
+    let recovery = recovery(&end);
+    assert!(recovery.failure.contains("Native release is unresolved"));
+    assert!(recovery.retains_pin() && !recovery.retains_port());
+    assert!(world.borrow().pin_alive);
+}
