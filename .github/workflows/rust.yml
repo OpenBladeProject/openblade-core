@@ -251,9 +251,10 @@ jobs:
           cargo clippy --locked -p openblade-domain --features hyperboost,thermal-history --all-targets --target ${{ matrix.target }} -- -D warnings
 
       # The Fan Stop domain (thermal policy, guardian reservation store, direct-duty
-      # journal and operation, safety sampler, reviewed contracts and the typed EC
-      # mailbox over a scripted byte port) against the vectors the managed Service
-      # and Capture tests record. It is pure: no test runs a real supplier or port.
+      # journal and operation, safety sampler, reviewed contracts, the typed EC
+      # mailbox over a scripted byte port and the guardian admission decisions)
+      # against the vectors the managed Service and Capture tests record. It is
+      # pure: no test runs a real supplier or port.
       - name: Test and lint the domain fan-stop feature
         if: ${{ !matrix.part }}
         run: |
@@ -274,6 +275,18 @@ jobs:
             cargo test --locked -p openblade-platform-windows --features $features --target ${{ matrix.target }}
             cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
+
+      # The workspace build also leaves the Fan Stop guardian admission readers
+      # and driver pin off. Their tests use scripted values and private temporary
+      # files only; none reads the registry, firmware tables, SCM, power or
+      # session state, or opens a device.
+      - name: Test and lint the Windows Fan Stop admission readers
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features fan-stop-admission --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features fan-stop-admission --all-targets --target ${{ matrix.target }} -- -D warnings
 
       - name: Test the macOS discovery pilot
         if: runner.os == 'macOS'
