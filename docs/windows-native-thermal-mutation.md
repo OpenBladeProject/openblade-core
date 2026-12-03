@@ -3875,8 +3875,13 @@ publication. The host performs no I/O for any of them.
   the shared control HID transport (`openblade_platform_windows::control_hid`,
   feature `control-hid-feature-report`), which the Service's firmware and
   matrix leases also use. Each exchange selects the contract's one control
-  collection under the admission HID rule, opens it read/write, requires
-  its described identity, rechecks exclusivity on the opened collection
+  collection under the admission HID rule and opens it as managed's control
+  opener does: read/write, or with zero access when Windows denies that
+  open (`ERROR_ACCESS_DENIED` only), since feature reports need no data
+  access. The Service's firmware lease opens the control collection the
+  same way; its matrix leases stay read/write only, as managed's matrix
+  writer does. Either handle must describe the contract's identity: the
+  exchange requires its described identity, rechecks exclusivity on the opened collection
   before the set and the identity before the get, and keeps managed's 30 ms
   settle and 3 s exchange timeout. A report that does not drain within
   managed's 5 s cleanup window keeps its handle for the process lifetime.

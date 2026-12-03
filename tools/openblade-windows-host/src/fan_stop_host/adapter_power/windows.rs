@@ -4,10 +4,12 @@
 //!
 //! Each exchange selects the exact control collection afresh from the
 //! present HID interfaces under the admission rule (every target path
-//! identified, exactly one control collection), opens it for reading and
-//! writing, and requires the opened collection to describe the contract's
-//! control identity. The query is submitted only after the caller's `admit`
-//! check passes on the opened collection. A set, the managed 30 ms settle,
+//! identified, exactly one control collection) and opens it as managed's
+//! control opener does: read/write, or zero access after that open is
+//! denied with `ERROR_ACCESS_DENIED` (feature reports need no data access).
+//! Whichever access it holds, the opened collection must describe the
+//! contract's control identity, and the query is submitted only after the
+//! caller's `admit` check passes on it. A set, the managed 30 ms settle,
 //! a fresh identity check and a get follow, all within managed's 3 s
 //! exchange timeout and the caller's deadline. The reply must carry report
 //! ID 0 at a length the HID class driver reports for the 91-byte buffer.
@@ -69,19 +71,65 @@ impl AdapterChannel for WindowsAdapterChannel {
         deadline: Instant,
         admit: &mut dyn FnMut() -> bool,
     ) -> Result<[u8; REPORT_LENGTH], ChannelFailure> {
-        let path = select(&WindowsAdmissionReaders, contract).ok_or(OPEN_FAILED)?;
-        let handle = HidHandle::open(&path, HidAccess::ReadWrite).map_err(|_| OPEN_FAILED)?;
-        let mut opened = Opened {
-            handle,
+        exchange_through(
+            &mut Transport,
+            &WindowsAdmissionReaders,
+            contract,
+            query,
+            deadline,
+            admit,
+        )
+    }
+}
+
+/// How an exchange holds the selected collection.
+trait Opener {
+    type Opened: Collection;
+    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<Self::Opened>;
+    /// Ends the exchange's hold on `opened`.
+    fn close(&mut self, opened: Self::Opened);
+}
+
+/// The shared control HID transport.
+struct Transport;
+
+impl Opener for Transport {
+    type Opened = Opened;
+
+    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<Opened> {
+        Ok(Opened {
+            handle: HidHandle::open(path, access)?,
             stuck: false,
-        };
-        let reply = transact(&mut opened, contract, query, deadline, admit);
+        })
+    }
+
+    /// Retires the removal watch; a stuck report or a failed retirement
+    /// keeps the handle for the process lifetime.
+    fn close(&mut self, opened: Opened) {
         let Opened { mut handle, stuck } = opened;
         if stuck || handle.retire().is_err() {
             std::mem::forget(handle);
         }
-        reply
     }
+}
+
+/// One exchange: select the contract's control collection, open it and
+/// run [`transact`] on it, whichever access the open obtained.
+fn exchange_through<O: Opener>(
+    opener: &mut O,
+    source: &dyn HidSource,
+    contract: &Contract,
+    query: &QueryReport,
+    deadline: Instant,
+    admit: &mut dyn FnMut() -> bool,
+) -> Result<[u8; REPORT_LENGTH], ChannelFailure> {
+    let path = select(source, contract).ok_or(OPEN_FAILED)?;
+    let mut opened = opener
+        .open(&path, HidAccess::ReadWriteOrMetadata)
+        .map_err(|_| OPEN_FAILED)?;
+    let reply = transact(&mut opened, contract, query, deadline, admit);
+    opener.close(opened);
+    reply
 }
 
 /// The path of the contract's one control collection, when the present

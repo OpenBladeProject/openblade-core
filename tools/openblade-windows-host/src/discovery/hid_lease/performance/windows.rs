@@ -148,8 +148,10 @@ impl NativePort {
         }
         verify_admission(authorize, admission)?;
         limit.check()?;
-        // Shared OS access is not proof of sole service ownership.
-        let handle = MetadataHandle::open(&selection.hint.path, HidAccess::ReadWrite)?;
+        // Managed's control opener (`WindowsRazerHidSessionOpener` accepts
+        // `ReadyWithAccessFallback`): read/write, or zero access when that
+        // open is denied. `bind` verifies the opened identity either way.
+        let handle = MetadataHandle::open(&selection.hint.path, HidAccess::ReadWriteOrMetadata)?;
         let port = Self {
             lease: Some(Lease {
                 operation: None,
@@ -290,7 +292,8 @@ impl Port for NativePort {
         limit.check()?;
         let identity = super::select_matrix(&WindowsMetadata, limit.cancelled)?;
         limit.check()?;
-        // Shared OS access is not proof of sole service ownership.
+        // Read/write only: managed's matrix opener refuses a collection it
+        // can open only with zero access.
         let handle = MetadataHandle::open(identity.path(), HidAccess::ReadWrite)?;
         identity.verify(&WindowsMetadata, &handle, limit.cancelled)?;
         self.matrix = Some(MatrixLease {
@@ -430,4 +433,32 @@ fn a_mutation_port_that_fails_to_open_is_not_applied() {
     ));
     assert!(worker.contains(".build()\n            else {\n                return Ok(None);"));
     assert!(!worker.contains("limit)?;") && !worker.contains(".build()?"));
+}
+
+/// The firmware lease opens the control collection as managed's control
+/// opener does, with the access fallback the transport tests pin; the
+/// matrix leases keep managed's read/write-only matrix open. `NativePort`
+/// needs a live collection, so this pins the source.
+#[cfg(test)]
+#[test]
+fn only_the_control_lease_falls_back_to_zero_access() {
+    let source = include_str!("windows.rs");
+    let control = &source[source.find("    fn open<A: ObservationProof>(").unwrap()..];
+    let control = &control[..control.find("\n    }\n").unwrap()];
+    assert_eq!(control.matches("HidAccess::").count(), 1);
+    assert!(
+        control.contains(
+            "MetadataHandle::open(&selection.hint.path, HidAccess::ReadWriteOrMetadata)?"
+        )
+    );
+    let fallbacks = |source: &str| source.matches("HidAccess::ReadWriteOrMetadata").count();
+    // This test names it twice more.
+    assert_eq!(fallbacks(source), 3);
+    assert_eq!(fallbacks(include_str!("windows/stream.rs")), 0);
+    assert_eq!(
+        include_str!("windows/stream.rs")
+            .matches("HidAccess::ReadWrite)")
+            .count(),
+        1
+    );
 }

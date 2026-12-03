@@ -42,8 +42,8 @@ use windows_sys::Win32::{
         },
     },
     Foundation::{
-        ERROR_GEN_FAILURE, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_SUCCESS, GENERIC_READ,
-        GENERIC_WRITE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        ERROR_ACCESS_DENIED, ERROR_GEN_FAILURE, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING,
+        ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
     },
     Storage::FileSystem::{
         CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -63,14 +63,90 @@ pub const SETTLE: Duration = Duration::from_millis(30);
 /// The interval at which a pending feature report is polled.
 pub const POLL: Duration = Duration::from_millis(5);
 
-/// The access a [`HidHandle`] is opened with.
+/// The desired access of managed's operational open
+/// (`WindowsRazerHidEvidenceEvaluator.OperationalOpenParameters`).
+const READ_WRITE: u32 = GENERIC_READ | GENERIC_WRITE;
+
+/// The access a [`HidHandle`] is opened with. Every open shares read and
+/// write: shared OS access is not proof of sole ownership, so callers hold
+/// their own process fence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HidAccess {
-    /// Zero access: attributes and capabilities only.
+    /// Zero access.
     Metadata,
-    /// Read and write, for feature reports. Shared OS access is not proof of
-    /// sole ownership; callers hold their own process fence.
+    /// Read and write, or no handle (managed's matrix writer,
+    /// `WindowsPid02E0MatrixFeatureOpener`, which refuses a collection it
+    /// can open only with zero access).
     ReadWrite,
+    /// Read and write; when Windows denies that open with
+    /// `ERROR_ACCESS_DENIED`, and only then, zero access with the same share
+    /// mode and flags. Feature IOCTLs need no data access, so either handle
+    /// carries feature reports. This is managed's control-collection open
+    /// (`WindowsRazerHidEvidenceEvaluator`, `ReadyWithAccessFallback`): the
+    /// usage 1/2 control collection is a Mouse-class device under
+    /// `mouclass`, which Windows opens for its own input, so a read/write
+    /// open of it can be denied.
+    ReadWriteOrMetadata,
+}
+
+/// The access a [`HidHandle`] holds: which open succeeded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HidOpened {
+    /// Zero access, as [`HidAccess::Metadata`] asked.
+    Metadata,
+    /// Read and write.
+    ReadWrite,
+    /// Zero access after the read/write open was denied (managed
+    /// `ReadyWithAccessFallback`).
+    AccessFallback,
+}
+
+/// Both opens of [`HidAccess::ReadWriteOrMetadata`] failed: the denied
+/// read/write open and the zero-access one. An open error carries it as its
+/// inner error, with the zero-access failure's kind.
+#[derive(Debug)]
+pub struct AccessFallbackFailed {
+    pub read_write: io::Error,
+    pub metadata: io::Error,
+}
+
+impl std::fmt::Display for AccessFallbackFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "read/write HID open denied ({}); zero-access open failed ({})",
+            self.read_write, self.metadata
+        )
+    }
+}
+
+impl std::error::Error for AccessFallbackFailed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.metadata)
+    }
+}
+
+/// [`HidAccess::ReadWriteOrMetadata`]'s sequence over `create`, which opens
+/// with a desired access: read/write, then zero access after
+/// `ERROR_ACCESS_DENIED` only.
+fn open_with_access_fallback<H>(
+    mut create: impl FnMut(u32) -> io::Result<H>,
+) -> io::Result<(H, HidOpened)> {
+    let read_write = match create(READ_WRITE) {
+        Ok(handle) => return Ok((handle, HidOpened::ReadWrite)),
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => error,
+        Err(error) => return Err(error),
+    };
+    match create(0) {
+        Ok(handle) => Ok((handle, HidOpened::AccessFallback)),
+        Err(metadata) => Err(io::Error::new(
+            metadata.kind(),
+            AccessFallbackFailed {
+                read_write,
+                metadata,
+            },
+        )),
+    }
 }
 
 /// The opened collection's attributes and capabilities.
@@ -102,37 +178,32 @@ pub struct HidHandle {
     // Stop callbacks before closing the handle registered with ConfigMgr.
     removal: RemovalWatch,
     file: OwnedHandle,
+    opened: HidOpened,
 }
 
 impl HidHandle {
     /// Opens `path` for overlapped I/O, noninheritable, sharing read and
-    /// write, and registers for its removal.
+    /// write, and registers for its removal. Whatever access it holds, the
+    /// caller admits the opened collection through [`Self::describe`].
     pub fn open(path: &str, access: HidAccess) -> io::Result<Self> {
-        let access = match access {
-            HidAccess::Metadata => 0,
-            HidAccess::ReadWrite => GENERIC_READ | GENERIC_WRITE,
-        };
         let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
-        // SAFETY: The path is NUL-terminated. Null security attributes make
-        // the returned overlapped handle noninheritable.
-        let raw = unsafe {
-            CreateFileW(
-                path.as_ptr(),
-                access,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                null(),
-                OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED,
-                null_mut(),
-            )
+        let create = |access| create_file(&path, access);
+        let (file, opened) = match access {
+            HidAccess::Metadata => (create(0)?, HidOpened::Metadata),
+            HidAccess::ReadWrite => (create(READ_WRITE)?, HidOpened::ReadWrite),
+            HidAccess::ReadWriteOrMetadata => open_with_access_fallback(create)?,
         };
-        if raw == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: CreateFileW returned an owned file handle.
-        let file = unsafe { OwnedHandle::from_raw_handle(raw) };
         let removal = RemovalWatch::register(&file)?;
-        Ok(Self { removal, file })
+        Ok(Self {
+            removal,
+            file,
+            opened,
+        })
+    }
+
+    /// The access this handle holds, for diagnostics.
+    pub fn opened(&self) -> HidOpened {
+        self.opened
     }
 
     /// The collection's attributes and capabilities, read from this handle.
@@ -179,6 +250,29 @@ impl HidHandle {
     pub fn retire(&mut self) -> io::Result<()> {
         self.removal.unregister()
     }
+}
+
+/// One `CreateFileW` of the NUL-terminated `path` with `access`: every
+/// open's share mode, disposition and flags.
+fn create_file(path: &[u16], access: u32) -> io::Result<OwnedHandle> {
+    // SAFETY: The path is NUL-terminated. Null security attributes make
+    // the returned overlapped handle noninheritable.
+    let raw = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: CreateFileW returned an owned file handle.
+    Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
 fn blocked(message: &'static str) -> io::Error {

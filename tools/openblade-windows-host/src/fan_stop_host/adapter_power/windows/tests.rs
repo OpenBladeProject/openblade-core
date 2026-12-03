@@ -309,3 +309,111 @@ fn the_exchange_opens_only_the_one_admitted_control_collection() {
         assert_eq!(select(&interfaces, contract()), None);
     }
 }
+
+/// Opens one scripted collection, recording each request; closing keeps
+/// the collection's events.
+struct Opens {
+    collection: Option<io::Result<Scripted>>,
+    requests: Vec<(String, HidAccess)>,
+    closed: Vec<Vec<Event>>,
+}
+
+impl Opens {
+    fn returning(collection: io::Result<Scripted>) -> Self {
+        Self {
+            collection: Some(collection),
+            requests: Vec::new(),
+            closed: Vec::new(),
+        }
+    }
+}
+
+impl Opener for Opens {
+    type Opened = Scripted;
+
+    fn open(&mut self, path: &str, access: HidAccess) -> io::Result<Scripted> {
+        self.requests.push((path.to_owned(), access));
+        self.collection.take().expect("one open per exchange")
+    }
+
+    fn close(&mut self, opened: Scripted) {
+        self.closed.push(opened.events.into_inner());
+    }
+}
+
+fn one_control() -> Interfaces {
+    Interfaces(Ok(vec![
+        (path("mi_00"), identity(6)),
+        (path("mi_02&col01"), identity(2)),
+    ]))
+}
+
+fn exchange(opens: &mut Opens, admit: bool) -> Result<[u8; REPORT_LENGTH], ChannelFailure> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    exchange_through(
+        opens,
+        &one_control(),
+        contract(),
+        &query(),
+        deadline,
+        &mut || admit,
+    )
+}
+
+#[test]
+fn the_exchange_asks_for_managed_control_access_and_admits_what_it_opens() {
+    // The opener stands for either outcome of the access-fallback open: a
+    // zero-access handle after a denied read/write open is described,
+    // admitted and closed exactly as a read/write one.
+    let mut opens = Opens::returning(Ok(Scripted::new()));
+    assert_eq!(exchange(&mut opens, true), Ok([7; REPORT_LENGTH]));
+    assert_eq!(
+        opens.requests,
+        [(path("mi_02&col01"), HidAccess::ReadWriteOrMetadata)]
+    );
+    assert_eq!(
+        opens.closed,
+        [vec![
+            Event::Describe,
+            Event::Set(query().feature_report()),
+            Event::Describe,
+            Event::Get,
+        ]]
+    );
+
+    // A refused admission or a foreign collection sends nothing and is
+    // closed all the same.
+    let mut opens = Opens::returning(Ok(Scripted::new()));
+    assert_eq!(exchange(&mut opens, false), Err(OPEN_FAILED));
+    assert_eq!(opens.closed, [vec![Event::Describe]]);
+
+    let foreign = Scripted::new();
+    foreign.descriptors.borrow_mut().push(Ok(HidDescriptor {
+        usage: 6,
+        ..control()
+    }));
+    let mut opens = Opens::returning(Ok(foreign));
+    assert_eq!(exchange(&mut opens, true), Err(OPEN_FAILED));
+    assert_eq!(opens.closed, [vec![Event::Describe]]);
+}
+
+#[test]
+fn a_failed_open_or_selection_sends_nothing() {
+    let mut opens = Opens::returning(Err(io::Error::other("both opens failed")));
+    assert_eq!(exchange(&mut opens, true), Err(OPEN_FAILED));
+    assert_eq!(opens.requests.len(), 1);
+    assert!(opens.closed.is_empty());
+
+    let mut opens = Opens::returning(Ok(Scripted::new()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let result = exchange_through(
+        &mut opens,
+        &Interfaces(Err(SourceError::IO)),
+        contract(),
+        &query(),
+        deadline,
+        &mut || true,
+    );
+    assert_eq!(result, Err(OPEN_FAILED));
+    assert!(opens.requests.is_empty() && opens.closed.is_empty());
+}
