@@ -328,7 +328,7 @@
     <value>Ignore this firmware mismatch and run anyway</value>
   </data>
   <data name="MainWindow_FirmwareOverride_Warning" xml:space="preserve">
-    <value>Forcing control may send captured commands to firmware they were not validated against. Exact laptop and USB identity checks remain required.</value>
+    <value>Forcing control may send commands to firmware they were not validated against. Exact laptop and USB identity checks remain required.</value>
   </data>
   <data name="MainWindow_FixedFanSpeedSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Fixed fan speed</value>
@@ -2159,7 +2159,7 @@ OpenBlade will recheck and stop running Razer controller services and end the li
     <value>Application audio mode</value>
   </data>
   <data name="MainWindow_ThxAudioCaptureProfile.Content" xml:space="preserve">
-    <value>Capture current audio settings</value>
+    <value>Load current audio settings</value>
   </data>
   <data name="MainWindow_ThxAudioProfileDescription.Text" xml:space="preserve">
     <value>Speaker and headphone settings</value>

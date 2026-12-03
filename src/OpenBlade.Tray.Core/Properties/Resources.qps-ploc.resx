@@ -1566,17 +1566,17 @@
   <data name="Identity report not saved." xml:space="preserve">
     <value>[!! Ídéntítý répórt nót sávéd. ~~~~~~~~ !!]</value>
   </data>
-  <data name="Identity report saved to {0}. Follow the Synapse Observer guide in your browser to collect and submit evidence." xml:space="preserve">
-    <value>[!! Ídéntítý répórt sávéd tó {0}. Fóllów thé Sýnápsé Óbsérvér gúídé ín ýóúr brówsér tó cólléct ánd súbmít évídéncé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="Identity report saved to {0}. Attach it to the support request that opened in your browser." xml:space="preserve">
+    <value>[!! Ídéntítý répórt sávéd tó {0}. Áttách ít tó thé súppórt réqúést thát ópénéd ín ýóúr brówsér. ~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="Identity report saved to {0}. Open {1} for steps to collect and submit evidence." xml:space="preserve">
-    <value>[!! Ídéntítý répórt sávéd tó {0}. Ópén {1} fór stéps tó cólléct ánd súbmít évídéncé. ~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="Identity report saved to {0}. Open {1} and attach it to a support request." xml:space="preserve">
+    <value>[!! Ídéntítý répórt sávéd tó {0}. Ópén {1} ánd áttách ít tó á súppórt réqúést. ~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="Identity report failed: {0}" xml:space="preserve">
     <value>[!! Ídéntítý répórt fáíléd: {0} ~~~~~~~ !!]</value>
   </data>
-  <data name="Save a short identity report, then follow the Synapse Observer guide to help add support for this laptop." xml:space="preserve">
-    <value>[!! Sávé á shórt ídéntítý répórt, thén fóllów thé Sýnápsé Óbsérvér gúídé tó hélp ádd súppórt fór thís láptóp. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="Save a short identity report, then attach it to a support request to help add support for this laptop." xml:space="preserve">
+    <value>[!! Sávé á shórt ídéntítý répórt, thén áttách ít tó á súppórt réqúést tó hélp ádd súppórt fór thís láptóp. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="Boost" xml:space="preserve">
     <value>[!! Bóóst ~~ !!]</value>
@@ -1653,17 +1653,17 @@
   <data name="THX Competitive Mode" xml:space="preserve">
     <value>[!! THX Cómpétítívé Módé ~~~~~~~ !!]</value>
   </data>
-  <data name="Choose EQ presets, then capture." xml:space="preserve">
-    <value>[!! Chóósé ÉQ préséts, thén cáptúré. ~~~~~~~~~~ !!]</value>
+  <data name="Choose EQ presets, then load current settings." xml:space="preserve">
+    <value>[!! Chóósé ÉQ préséts, thén lóád cúrrént séttíngs. ~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="Saved audio settings are available for this power profile." xml:space="preserve">
     <value>[!! Sávéd áúdíó séttíngs áré áváíláblé fór thís pówér prófílé. ~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="Current audio settings captured. Save the profile to keep them." xml:space="preserve">
-    <value>[!! Cúrrént áúdíó séttíngs cáptúréd. Sávé thé prófílé tó kéép thém. ~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="Current audio settings loaded. Save the profile to keep them." xml:space="preserve">
+    <value>[!! Cúrrént áúdíó séttíngs lóádéd. Sávé thé prófílé tó kéép thém. ~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
-  <data name="Choose an EQ preset for both outputs before capturing audio settings." xml:space="preserve">
-    <value>[!! Chóósé án ÉQ prését fór bóth óútpúts béfóré cáptúríng áúdíó séttíngs. ~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  <data name="Choose an EQ preset for both outputs before loading audio settings." xml:space="preserve">
+    <value>[!! Chóósé án ÉQ prését fór bóth óútpúts béfóré lóádíng áúdíó séttíngs. ~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="Close Synapse and THX Spatial Audio before connecting." xml:space="preserve">
     <value>[!! Clósé Sýnápsé ánd THX Spátíál Áúdíó béfóré cónnéctíng. ~~~~~~~~~~~~~~~~~ !!]</value>

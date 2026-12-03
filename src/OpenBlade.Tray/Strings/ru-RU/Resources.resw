@@ -328,7 +328,7 @@
     <value>Игнорировать несовместимость прошивки и продолжить</value>
   </data>
   <data name="MainWindow_FirmwareOverride_Warning" xml:space="preserve">
-    <value>Принудительное управление может отправить прошивке ранее записанные команды, которые на ней не проверялись. Проверка точных идентификаторов ноутбука и USB-устройства по-прежнему обязательна.</value>
+    <value>Принудительное управление может отправить прошивке команды, которые на ней не проверялись. Проверка точных идентификаторов ноутбука и USB-устройства по-прежнему обязательна.</value>
   </data>
   <data name="MainWindow_FixedFanSpeedSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Фиксированная скорость вентиляторов</value>

@@ -1480,17 +1480,17 @@
   <data name="Identity report not saved." xml:space="preserve">
     <value>Identity report not saved.</value>
   </data>
-  <data name="Identity report saved to {0}. Follow the Synapse Observer guide in your browser to collect and submit evidence." xml:space="preserve">
-    <value>Identity report saved to {0}. Follow the Synapse Observer guide in your browser to collect and submit evidence.</value>
+  <data name="Identity report saved to {0}. Attach it to the support request that opened in your browser." xml:space="preserve">
+    <value>Identity report saved to {0}. Attach it to the support request that opened in your browser.</value>
   </data>
-  <data name="Identity report saved to {0}. Open {1} for steps to collect and submit evidence." xml:space="preserve">
-    <value>Identity report saved to {0}. Open {1} for steps to collect and submit evidence.</value>
+  <data name="Identity report saved to {0}. Open {1} and attach it to a support request." xml:space="preserve">
+    <value>Identity report saved to {0}. Open {1} and attach it to a support request.</value>
   </data>
   <data name="Identity report failed: {0}" xml:space="preserve">
     <value>Identity report failed: {0}</value>
   </data>
-  <data name="Save a short identity report, then follow the Synapse Observer guide to help add support for this laptop." xml:space="preserve">
-    <value>Save a short identity report, then follow the Synapse Observer guide to help add support for this laptop.</value>
+  <data name="Save a short identity report, then attach it to a support request to help add support for this laptop." xml:space="preserve">
+    <value>Save a short identity report, then attach it to a support request to help add support for this laptop.</value>
   </data>
   <data name="Boost" xml:space="preserve">
     <value>Boost</value>
@@ -1567,17 +1567,17 @@
   <data name="THX Competitive Mode" xml:space="preserve">
     <value>THX Competitive Mode</value>
   </data>
-  <data name="Choose EQ presets, then capture." xml:space="preserve">
-    <value>Choose EQ presets, then capture.</value>
+  <data name="Choose EQ presets, then load current settings." xml:space="preserve">
+    <value>Choose EQ presets, then load current settings.</value>
   </data>
   <data name="Saved audio settings are available for this power profile." xml:space="preserve">
     <value>Saved audio settings are available for this power profile.</value>
   </data>
-  <data name="Current audio settings captured. Save the profile to keep them." xml:space="preserve">
-    <value>Current audio settings captured. Save the profile to keep them.</value>
+  <data name="Current audio settings loaded. Save the profile to keep them." xml:space="preserve">
+    <value>Current audio settings loaded. Save the profile to keep them.</value>
   </data>
-  <data name="Choose an EQ preset for both outputs before capturing audio settings." xml:space="preserve">
-    <value>Choose an EQ preset for both outputs before capturing audio settings.</value>
+  <data name="Choose an EQ preset for both outputs before loading audio settings." xml:space="preserve">
+    <value>Choose an EQ preset for both outputs before loading audio settings.</value>
   </data>
   <data name="Close Synapse and THX Spatial Audio before connecting." xml:space="preserve">
     <value>Close Synapse and THX Spatial Audio before connecting.</value>
