@@ -16,7 +16,15 @@
 //! or stopping service as unknown. The Fan Stop guardian admits only when no
 //! controller is detected at all, and managed counts every state but
 //! Stopped. The process traversal itself is shared
-//! ([`crate::process_snapshot::visit_processes`]).
+//! ([`crate::process_snapshot::visit_processes`]). The two modules keep
+//! their own alias lists because they group them for different rules; the
+//! managed vectors pin these lists to managed's.
+//!
+//! Like managed's `GetServices`, the enumeration omits a service whose
+//! security descriptor denies this caller `SERVICE_QUERY_STATUS`: such a
+//! controller is not seen here. `controller_presence` looks each alias up
+//! by name for that reason (`service_inventory.rs`); this stage keeps
+//! managed's parity.
 //!
 //! Names compare as managed's `OrdinalIgnoreCase`
 //! ([`same_ordinal_ignoring_case`]), so a case variant managed detects is
@@ -180,53 +188,40 @@ fn buffer_text(buffer: &[u64], text: *const u16) -> Option<String> {
     Some(String::from_utf16_lossy(&rest[..end]))
 }
 
-/// Every Win32 service in any state, as managed's `GetServices`: an SCM
-/// handle with enumerate access, then `EnumServicesStatusExW` at
-/// `SC_ENUM_PROCESS_INFO` for `SERVICE_WIN32` and `SERVICE_STATE_ALL`.
+/// One `EnumServicesStatusExW` call that succeeded or reported
+/// `ERROR_MORE_DATA`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Batch {
+    /// The enumeration is complete.
+    done: bool,
+    /// The bytes the remaining entries need.
+    needed: u32,
+    /// The entries written at the start of the buffer.
+    returned: u32,
+}
+
+/// The enumeration loop over `call`, which fills the buffer from the resume
+/// handle as `EnumServicesStatusExW` does, or returns any error other than
+/// `ERROR_MORE_DATA`.
 ///
-/// Managed ignores the second enumeration's result, so a list that grew
+/// Managed ignores its second enumeration's result, so a list that grew
 /// between its size query and its read is silently cut short. This reads
-/// on with the resume handle until the enumeration completes, and fails
-/// on any other error with its `HRESULT_FROM_WIN32`: it never admits a
-/// partial list.
-fn read_services() -> Result<Vec<ServiceRow>, SourceError> {
-    // SAFETY: null names select the local active database; enumerate only.
-    let raw = unsafe { OpenSCManagerW(null(), null(), SC_MANAGER_ENUMERATE_SERVICE) };
-    if raw.is_null() {
-        // Managed's GetDataBaseHandleWithAccess raises InvalidOperationException.
-        return Err(SourceError {
-            code: COR_E_INVALIDOPERATION,
-        });
-    }
-    let manager = ScHandle(raw);
+/// on with the resume handle until the enumeration completes, and fails on
+/// any other error with its `HRESULT_FROM_WIN32`: it never admits a partial
+/// list.
+fn enumerate_services(
+    mut call: impl FnMut(&mut [u64], &mut u32) -> Result<Batch, u32>,
+) -> Result<Vec<ServiceRow>, SourceError> {
     let mut rows = Vec::new();
     // u64 units keep the returned structures aligned.
     let mut buffer = vec![0u64; 64 * 1024 / 8];
     let mut resume = 0u32;
     for _ in 0..MAX_SERVICE_CALLS {
-        let bytes = u32::try_from(buffer.len() * 8).map_err(|_| SourceError::IO)?;
-        let (mut needed, mut returned) = (0u32, 0u32);
-        // SAFETY: an open manager handle, a writable buffer of `bytes`
-        // bytes, valid outputs and the resume handle; no group filter.
-        let done = unsafe {
-            EnumServicesStatusExW(
-                manager.0,
-                SC_ENUM_PROCESS_INFO,
-                SERVICE_WIN32,
-                SERVICE_STATE_ALL,
-                buffer.as_mut_ptr().cast::<u8>(),
-                bytes,
-                &mut needed,
-                &mut returned,
-                &mut resume,
-                null(),
-            )
-        } != 0;
-        // SAFETY: reads the calling thread's last-error value.
-        let error = if done { 0 } else { unsafe { GetLastError() } };
-        if !done && error != ERROR_MORE_DATA {
-            return Err(SourceError::win32(error));
-        }
+        let Batch {
+            done,
+            needed,
+            returned,
+        } = call(&mut buffer, &mut resume).map_err(SourceError::win32)?;
         let count = usize::try_from(returned).map_err(|_| SourceError::IO)?;
         if count > buffer.len() * 8 / size_of::<ENUM_SERVICE_STATUS_PROCESSW>() {
             return Err(SourceError::IO);
@@ -255,6 +250,51 @@ fn read_services() -> Result<Vec<ServiceRow>, SourceError> {
         }
     }
     Err(SourceError::IO)
+}
+
+/// Every Win32 service in any state, as managed's `GetServices`: an SCM
+/// handle with enumerate access, then `EnumServicesStatusExW` at
+/// `SC_ENUM_PROCESS_INFO` for `SERVICE_WIN32` and `SERVICE_STATE_ALL`.
+fn read_services() -> Result<Vec<ServiceRow>, SourceError> {
+    // SAFETY: null names select the local active database; enumerate only.
+    let raw = unsafe { OpenSCManagerW(null(), null(), SC_MANAGER_ENUMERATE_SERVICE) };
+    if raw.is_null() {
+        // Managed's GetDataBaseHandleWithAccess raises InvalidOperationException.
+        return Err(SourceError {
+            code: COR_E_INVALIDOPERATION,
+        });
+    }
+    let manager = ScHandle(raw);
+    enumerate_services(|buffer, resume| {
+        let bytes = u32::try_from(size_of_val(buffer)).unwrap_or(u32::MAX);
+        let (mut needed, mut returned) = (0u32, 0u32);
+        // SAFETY: an open manager handle, a writable buffer of `bytes`
+        // bytes, valid outputs and the resume handle; no group filter.
+        let done = unsafe {
+            EnumServicesStatusExW(
+                manager.0,
+                SC_ENUM_PROCESS_INFO,
+                SERVICE_WIN32,
+                SERVICE_STATE_ALL,
+                buffer.as_mut_ptr().cast::<u8>(),
+                bytes,
+                &mut needed,
+                &mut returned,
+                resume,
+                null(),
+            )
+        } != 0;
+        // SAFETY: reads the calling thread's last-error value.
+        let error = if done { 0 } else { unsafe { GetLastError() } };
+        if !done && error != ERROR_MORE_DATA {
+            return Err(error);
+        }
+        Ok(Batch {
+            done,
+            needed,
+            returned,
+        })
+    })
 }
 
 /// Managed `ReadControllerMetadata`: processes first, then services.

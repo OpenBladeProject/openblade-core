@@ -44,6 +44,9 @@ fn observe_inventory(
     )
 }
 
+// The Fan Stop Controllers stage keeps its own copy of these names
+// (`fan_stop_admission/controllers.rs`): it treats them by managed's flat
+// alias rules, not this module's per-role ones.
 const ENGINE: &str = "RazerAppEngine";
 const HELPER: &str = "razerwdl";
 const UPDATER: &str = "RGS";

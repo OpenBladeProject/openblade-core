@@ -37,6 +37,21 @@ pub(crate) fn boolean(row: &Json, member: &str) -> bool {
         .unwrap_or_else(|| panic!("{} lacks Boolean {member}", name(row)))
 }
 
+/// A row's array-of-text member.
+pub(crate) fn texts(row: &Json, member: &str) -> Vec<String> {
+    match row.member(member) {
+        Some(Json::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.text()
+                    .unwrap_or_else(|| panic!("{} has a non-text {member} item", name(row)))
+                    .to_owned()
+            })
+            .collect(),
+        _ => panic!("{} lacks text array {member}", name(row)),
+    }
+}
+
 /// A row's array member, if present.
 #[cfg(feature = "fan-stop-port")]
 pub(crate) fn array<'a>(row: &'a Json, member: &str) -> Option<&'a [Json]> {
