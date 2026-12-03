@@ -31,7 +31,7 @@ pub mod safety;
 #[cfg(test)]
 mod tests;
 
-pub use adapter_power::{AdapterChannel, ChannelFailure, QueryReport};
+pub use adapter_power::{AdapterChannel, ChannelFailure, QueryReport, WindowsAdapterChannel};
 pub use safety::{SamplerWorker, TemperatureSource};
 
 use crate::fan_stop_owner::{

@@ -52,6 +52,9 @@ const REVIEWED: [&str; 8] = [
 ];
 static GATES: [Mutex<()>; REVIEWED.len()] = [const { Mutex::new(()) }; REVIEWED.len()];
 
+mod windows;
+pub use windows::WindowsAdapterChannel;
+
 /// The 90-byte 07/8C query, without the OS report-ID prefix. Only this
 /// module builds one.
 pub struct QueryReport([u8; openblade_protocol::REPORT_LENGTH]);
