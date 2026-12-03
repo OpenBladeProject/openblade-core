@@ -280,6 +280,14 @@ impl Runtime {
         if lighting.latched() {
             return Ok(Next::Wake);
         }
+        // Managed writes no frame while its Fan Stop guardian blocks ordinary
+        // hardware (ServiceControlRuntime.cs 14432). The clean reading a
+        // frame needs already ends with the pause; this refuses the frames a
+        // reading taken just before the delegation would still admit.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if self.fan_stop_blocks_hardware() {
+            return Ok(Next::Wake);
+        }
         let observed = |stream: &Stream| ticks(stream.started, now + started.elapsed());
         // Render under the borrow; the frame is written after it ends.
         let report = {

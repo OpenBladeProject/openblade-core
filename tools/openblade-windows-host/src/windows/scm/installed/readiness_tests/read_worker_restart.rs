@@ -30,7 +30,7 @@ fn retired_writes(rig: &Rig) -> usize {
 
 /// Starts an observation whose read job is held on the port, then drops the
 /// observation: the job stays abandoned on the reader until it is released.
-async fn abandon_held_read(rig: &Rig, held: &Arc<AtomicBool>) {
+pub(super) async fn abandon_held_read(rig: &Rig, held: &Arc<AtomicBool>) {
     rig.reader.expire_for_tests();
     let holding = {
         let mut state = rig.port.state.lock().unwrap();
@@ -53,7 +53,7 @@ async fn abandon_held_read(rig: &Rig, held: &Arc<AtomicBool>) {
 }
 
 /// Lets the abandoned read job finish.
-fn release_held_read(rig: &Rig, held: &AtomicBool) {
+pub(super) fn release_held_read(rig: &Rig, held: &AtomicBool) {
     held.store(true, Ordering::Release);
     rig.port.state.lock().unwrap().held_read = None;
 }

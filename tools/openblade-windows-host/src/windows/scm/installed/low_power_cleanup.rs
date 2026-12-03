@@ -135,6 +135,23 @@ impl Runtime {
             feature = "service-profile-triggers-v1"
         ))]
         let end = Instant::now() + remaining;
+        // Managed returns an owned Fan Stop to Auto at the boundary
+        // (`ReleaseFanStopForLifecycleAsync`, ServiceControlRuntime.cs
+        // 13503-13506), after a keyboard attempt its delegation refuses
+        // without a command, and retries the keyboard once the owner has
+        // released. Here the handback goes first, in what the window holds
+        // beyond the keyboard's share, so a prompt owner leaves the keyboard
+        // its whole share and a slow one leaves the keyboard refused, as
+        // managed's first attempt is. The owner's Auto is latched either
+        // way, and its pump reads the low-power gate by itself.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let remaining = {
+            let start = Instant::now();
+            let _ = self
+                .release_fan_stop_for_lifecycle(mailbox, remaining.saturating_sub(KEYBOARD_SHARE))
+                .await;
+            remaining.saturating_sub(start.elapsed())
+        };
         // Managed releases a held display-brightness usage first, while the
         // boundary is still this generation's (`PrepareForLowPowerCoreAsync`).
         // It ends every brightness request's wait and needs no gate, so no

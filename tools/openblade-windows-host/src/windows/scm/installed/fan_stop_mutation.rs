@@ -26,6 +26,19 @@ use crate::service_status::fan_stop::UNAVAILABLE;
 use openblade_domain::fan_stop::eligibility::{Boundary, Eligibility};
 use openblade_domain::profile_set::preferences::FanStopSettings;
 
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_backend.rs"]
+mod backend;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_controller.rs"]
+mod controller;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_firmware.rs"]
+pub(super) mod firmware;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_service.rs"]
+pub(super) mod service;
+
 /// Managed reply texts.
 const MODE_SESSION: &str = "The active Windows session changed before fan-stop dispatch.";
 const SETTINGS_UNAVAILABLE: &str =
@@ -125,6 +138,13 @@ impl Runtime {
         sid: String,
         request: FanStopRequest,
         message: Option<String>,
+        // The status the request observed before it took the gate: the
+        // guardian controller's entry admission. Unused without it.
+        #[cfg_attr(
+            not(feature = "service-fan-stop-guardian-client-v1"),
+            allow(unused_variables)
+        )]
+        status: Snapshot,
     ) -> io::Result<(Outcome, bool)> {
         #[cfg(test)]
         self.entered.set(self.entered.get() + 1);
@@ -149,6 +169,22 @@ impl Runtime {
                 // the projection then shows from the next stored request.
                 if changed {
                     let _ = self.fan_stop_storage(&mailbox, &sid, caller.session)?;
+                }
+                // With a guardian controller the request is its Stop or its
+                // Auto (`service`); its status is published either way.
+                #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+                if let Some(service) = self.fan_stop_service().cloned() {
+                    let outcome = self
+                        .fan_stop_mode(
+                            &service,
+                            &mailbox,
+                            &caller,
+                            &sid,
+                            mode != AUTOMATIC,
+                            &status,
+                        )
+                        .await?;
+                    return Ok((outcome, true));
                 }
                 Ok((
                     Outcome::blocked(message.unwrap_or_else(|| UNAVAILABLE.into())),
@@ -275,11 +311,26 @@ impl Runtime {
         &self,
         projected: Snapshot,
         store: &Storage,
+        #[cfg_attr(
+            not(feature = "service-fan-stop-guardian-client-v1"),
+            allow(unused_variables)
+        )]
+        fresh: &dyn Fresh,
         sid: &str,
         session: u32,
     ) -> io::Result<Snapshot> {
         let settings = store.fan_stop_settings()?;
         let eligibility = self.fan_stop.borrow().view(sid, session);
+        // This pair's next Stop, where a guardian controller could run one.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let projected = match self.fan_stop_service() {
+            Some(service) => {
+                let projected = service.project(projected);
+                let can_stop = self.fan_stop_can_stop(&projected, store, fresh);
+                projected.with_fan_stop_can_stop(can_stop)
+            }
+            None => projected,
+        };
         Ok(projected.with_fan_stop_automation(&settings, &eligibility))
     }
 }

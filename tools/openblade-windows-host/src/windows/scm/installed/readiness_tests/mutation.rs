@@ -10705,3 +10705,6 @@ mod display_brightness;
 #[cfg(feature = "service-fan-stop-v1")]
 #[path = "fan_stop.rs"]
 mod fan_stop;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_guardian.rs"]
+mod fan_stop_guardian;
