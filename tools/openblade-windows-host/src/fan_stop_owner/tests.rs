@@ -253,12 +253,20 @@ struct World {
     stop_on_wait: Option<usize>,
     waits: usize,
     journal: Option<Vec<u8>>,
-    /// The journal read fails with this Win32 error.
-    journal_unreadable: Option<i32>,
+    /// The journal read fails, before or after finding the file.
+    journal_unreadable: Option<Unreadable>,
     /// The first append of this record kind fails.
     fail_append: Option<i32>,
     /// Port calls made before the scripted append failure.
     port_calls_at_failure: Option<usize>,
+}
+
+/// A journal read that fails with a Win32 error: verifying the store or
+/// run root, or opening or reading the file found there.
+#[derive(Clone, Copy, Debug)]
+enum Unreadable {
+    Root(i32),
+    File(i32),
 }
 
 impl World {
@@ -545,8 +553,13 @@ impl Files for TestFiles {
 
     fn read(&self, _: usize) -> io::Result<Vec<u8>> {
         let world = self.world.borrow();
-        if let Some(code) = world.journal_unreadable {
-            return Err(io::Error::from_raw_os_error(code));
+        if let Some(unreadable) = world.journal_unreadable {
+            return Err(match unreadable {
+                Unreadable::Root(code) => io::Error::from_raw_os_error(code),
+                Unreadable::File(code) => {
+                    PresentJournalUnreadable::wrap(io::Error::from_raw_os_error(code))
+                }
+            });
         }
         world
             .journal
@@ -1558,9 +1571,37 @@ fn a_pending_journal_resolves_to_recovery_without_a_write() {
 }
 
 #[test]
-fn a_journal_that_cannot_be_read_is_refused_without_acquisition() {
-    // Managed meets it only at its `CreateNew` open and refuses with the
-    // open's exception; nothing is open here either.
+fn a_present_journal_that_cannot_be_read_needs_recovery_without_acquisition() {
+    // A sharing violation on a file a live owner holds, or a denied open:
+    // the journal may record a submission, so it is reconciled read-only.
+    for code in [32, 5] {
+        let mut world = World::admitted();
+        world.journal = Some(Vec::new());
+        world.journal_unreadable = Some(Unreadable::File(code));
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        let recovery = recovery(&end);
+        assert!(
+            recovery
+                .failure
+                .contains("The run's journal exists but could not be read (")
+                && recovery
+                    .failure
+                    .contains(&io::Error::from_raw_os_error(code).to_string()),
+            "{}",
+            recovery.failure
+        );
+        assert!(!recovery.retains_port() && !recovery.retains_pin());
+        let world = world.borrow();
+        assert_eq!(world.captures, 0);
+        assert!(world.position("pin:acquire").is_none());
+    }
+}
+
+#[test]
+fn a_journal_root_that_cannot_be_read_is_refused_without_acquisition() {
+    // Before any file is found, managed's owner refuses with the cause
+    // (`Program.cs` 219, 322-345); nothing is open here either.
     for (code, kind) in [
         (
             32,
@@ -1572,8 +1613,7 @@ fn a_journal_that_cannot_be_read_is_refused_without_acquisition() {
         ),
     ] {
         let mut world = World::admitted();
-        world.journal = Some(Vec::new());
-        world.journal_unreadable = Some(code);
+        world.journal_unreadable = Some(Unreadable::Root(code));
         let (world, started, _) = run(world);
         let end = ended(started);
         let detail = refused_detail(&end);

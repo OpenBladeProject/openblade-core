@@ -72,6 +72,42 @@ impl PowerQueryFailed {
     }
 }
 
+/// The inner error of a run-journal read ([`Files::read`]) that found the
+/// file and then could not open, check or read it: a journal is present,
+/// possibly a live or earlier owner's. Any other read error happened
+/// before the file was found (the store or the run root).
+#[derive(Debug)]
+pub struct PresentJournalUnreadable(pub std::io::Error);
+
+impl PresentJournalUnreadable {
+    /// `error` as a read error carrying this marker. Its kind is kept,
+    /// except `NotFound`, which would read as no journal.
+    pub fn wrap(error: std::io::Error) -> std::io::Error {
+        let kind = match error.kind() {
+            std::io::ErrorKind::NotFound => std::io::ErrorKind::Other,
+            kind => kind,
+        };
+        std::io::Error::new(kind, Self(error))
+    }
+
+    /// Whether a read error found the journal present.
+    pub fn marks(error: &std::io::Error) -> bool {
+        error.get_ref().is_some_and(|inner| inner.is::<Self>())
+    }
+}
+
+impl std::fmt::Display for PresentJournalUnreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for PresentJournalUnreadable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// What a sampler cycle's volatile admission is bound to: the console
 /// session of the run's first admitted capture (managed
 /// `Binding.ConsoleSession`) and the delegating Service's process.

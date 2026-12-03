@@ -51,6 +51,8 @@ struct Verdicts {
     store: PathBuf,
     run_root: StdMutex<VecDeque<Option<ErrorKind>>>,
     checks: Arc<AtomicUsize>,
+    /// The existing journal's own check refuses with this.
+    journal: Option<ErrorKind>,
 }
 
 impl Verdicts {
@@ -59,6 +61,7 @@ impl Verdicts {
             store: store.0.clone(),
             run_root: StdMutex::new(run_root.iter().copied().collect()),
             checks: Arc::default(),
+            journal: None,
         }
     }
 }
@@ -81,7 +84,7 @@ impl Storage for Verdicts {
     }
 
     fn verify_journal(&self, _: &File) -> io::Result<()> {
-        Ok(())
+        self.journal.map_or(Ok(()), |kind| Err(kind.into()))
     }
 }
 
@@ -131,4 +134,52 @@ fn an_existing_journal_with_a_second_link_is_not_read() {
     fs::hard_link(store.journal(), store.0.join("second-link")).unwrap();
     let error = read(&store).unwrap_err();
     assert_ne!(error.kind(), ErrorKind::NotFound, "{error}");
+    assert!(PresentJournalUnreadable::marks(&error), "{error}");
+}
+
+#[test]
+fn a_journal_another_owner_holds_is_present_but_unreadable() {
+    let store = Store::new();
+    fs::create_dir(store.run_root()).unwrap();
+    fs::write(store.journal(), b"header").unwrap();
+    // Held as a live owner holds its journal: sharing nothing.
+    let _held = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(store.journal())
+        .unwrap();
+    let journal = RunJournal::new(Verdicts::new(&store, &[]), RUN.into());
+    let error = journal.read(16).unwrap_err();
+    assert!(PresentJournalUnreadable::marks(&error), "{error}");
+    assert_ne!(error.kind(), ErrorKind::NotFound, "{error}");
+}
+
+#[test]
+fn an_unverifiable_run_root_is_not_a_present_journal() {
+    let store = Store::new();
+    fs::create_dir(store.run_root()).unwrap();
+    fs::write(store.journal(), b"header").unwrap();
+    let storage = Verdicts::new(&store, &[Some(ErrorKind::PermissionDenied)]);
+    let checks = storage.checks.clone();
+    let error = RunJournal::new(storage, RUN.into()).read(16).unwrap_err();
+    assert_eq!(checks.load(Ordering::Relaxed), 1);
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+    assert!(!PresentJournalUnreadable::marks(&error), "{error}");
+}
+
+#[test]
+fn a_journal_that_fails_its_check_is_present_but_unreadable() {
+    let store = Store::new();
+    fs::create_dir(store.run_root()).unwrap();
+    fs::write(store.journal(), b"header").unwrap();
+    // A refusal that reads as not found must not read as no journal.
+    for kind in [ErrorKind::PermissionDenied, ErrorKind::NotFound] {
+        let storage = Verdicts {
+            journal: Some(kind),
+            ..Verdicts::new(&store, &[])
+        };
+        let error = RunJournal::new(storage, RUN.into()).read(16).unwrap_err();
+        assert!(PresentJournalUnreadable::marks(&error), "{error}");
+        assert_ne!(error.kind(), ErrorKind::NotFound, "{error}");
+    }
 }

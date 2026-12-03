@@ -17,7 +17,7 @@
 //! the caller's stop in [`COAST_STOP_STEP`]s.
 
 use super::platform::{Delegation, Failure, OwnedMailbox, Platform, truncated};
-use super::seams::{Clock, Host};
+use super::seams::{Clock, Host, PresentJournalUnreadable};
 use super::session::{Session, SessionBoundary};
 use core::time::Duration;
 use openblade_domain::fan_stop::admission::service;
@@ -241,8 +241,9 @@ enum Resources<H: Host, C: Clock> {
 /// owner's whole life. A duplicate launch is refused there, as managed's
 /// "An SO6120 owner is already active."; `stop` itself cannot tell a live
 /// owner's journal from an earlier one's without new I/O, so a second call
-/// for a run whose journal exists ends in read-only recovery. Within the
-/// process, the mailbox open refuses a second owner as well.
+/// for a run whose journal exists, readable or not, ends in read-only
+/// recovery unless that journal reads complete. Within the process, the
+/// mailbox open refuses a second owner as well.
 pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> Started<H, C> {
     let progress = Progress::default();
     // Managed checks the caller's stop before any other work.
@@ -377,16 +378,25 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
 }
 
 /// The owner's check of an existing journal in its run root: absent is
-/// clear; a complete one ended this run already; one that cannot be read
-/// is refused; one that reads unresolved needs read-only reconciliation.
+/// clear; a complete one ended this run already; one that is present but
+/// cannot be read, or reads unresolved, needs read-only reconciliation; a
+/// store or run root that cannot be verified is refused.
 fn earlier_journal<H: Host, C: Clock>(files: &impl Files) -> Option<Terminal<H, C>> {
     let bytes = match files.read(journal::MAXIMUM_FILE_BYTES) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-        // Managed meets the same file only at journal creation: its
-        // `FileMode.CreateNew` open fails, and with no EC command sent its
-        // owner refuses (`Program.cs` 219, 322-345). Nothing is open here
-        // either, so a read that fails, a sharing violation or a refused
-        // check included, is refused with its cause, never retried.
+        // A present journal it cannot open, check or read, such as one a
+        // live owner holds unshared, may record a submission: like an
+        // unresolved one, it needs read-only reconciliation, and nothing
+        // is acquired. Managed refuses at its `CreateNew` open instead
+        // (`Program.cs` 219, 322-345); this stays on the conservative side.
+        Err(error) if PresentJournalUnreadable::marks(&error) => {
+            return Some(recovery_without_resources(format!(
+                "The run's journal exists but could not be read ({error}); it needs read-only reconciliation."
+            )));
+        }
+        // Before any journal is found (the store or the run root), with
+        // nothing open and no EC command sent, managed's owner refuses with
+        // the failure's cause (`Program.cs` 219, 322-345); never retried.
         Err(error) => {
             let kind = if error.kind() == io::ErrorKind::PermissionDenied {
                 "UnauthorizedAccessException"

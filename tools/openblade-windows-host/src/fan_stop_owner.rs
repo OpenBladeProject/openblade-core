@@ -85,7 +85,7 @@ mod stop;
 mod tests;
 
 pub use seams::{
-    Clock, Host, OpenRefused, PowerQueryFailed, Safety, SafetyBinding, VolatileSources,
-    observe_volatile_admission,
+    Clock, Host, OpenRefused, PowerQueryFailed, PresentJournalUnreadable, Safety, SafetyBinding,
+    VolatileSources, observe_volatile_admission,
 };
 pub use stop::{Held, Recovery, Started, StopOwner, StopRequest, Terminal, stop};

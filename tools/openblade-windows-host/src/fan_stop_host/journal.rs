@@ -22,8 +22,12 @@
 //! or the file does not exist: the owner treats only that as no earlier
 //! journal. Any other failure, a refused check included, is reported with
 //! another kind, even when the operating system's own error would read as
-//! not found.
+//! not found. A failure after the file is found (its open, its checks or
+//! the read itself) carries [`PresentJournalUnreadable`], so the owner can
+//! tell a present journal it cannot read from a store or run root it
+//! cannot verify.
 
+use crate::fan_stop_owner::PresentJournalUnreadable;
 use crate::windows_protected_path as paths;
 use openblade_domain::fan_stop::journal::{FILE_NAME, Files};
 use std::{
@@ -168,7 +172,8 @@ impl<S: Storage> RunJournal<S> {
     }
 
     /// The existing journal, opened for reading and verified; `None` when
-    /// the store, the run root or the file does not exist.
+    /// the store, the run root or the file does not exist. An error after
+    /// the file is found is [`PresentJournalUnreadable`].
     fn open_existing(&self) -> io::Result<Option<File>> {
         let Some(store) = self.storage.store()? else {
             return Ok(None);
@@ -186,10 +191,13 @@ impl<S: Storage> RunJournal<S> {
         ) {
             Ok(file) => file,
             Err(error) if paths::missing_leaf(&error) => return Ok(None),
-            Err(error) => return Err(error),
+            // Present but not openable, such as a file another owner holds.
+            Err(error) => return Err(PresentJournalUnreadable::wrap(error)),
         };
-        paths::check_regular_file(&file)?;
-        self.storage.verify_journal(&file)?;
+        paths::check_regular_file(&file).map_err(PresentJournalUnreadable::wrap)?;
+        self.storage
+            .verify_journal(&file)
+            .map_err(PresentJournalUnreadable::wrap)?;
         Ok(Some(file))
     }
 }
@@ -236,22 +244,23 @@ impl<S: Storage> Files for RunJournal<S> {
     fn read(&self, limit: usize) -> io::Result<Vec<u8>> {
         let writer = self.writer()?;
         if let Some(file) = writer.as_ref() {
-            return read_bounded(file, limit).map_err(present);
+            return read_bounded(file, limit).map_err(PresentJournalUnreadable::wrap);
         }
         match self.open_existing() {
-            Ok(Some(file)) => read_bounded(&file, limit).map_err(present),
+            Ok(Some(file)) => read_bounded(&file, limit).map_err(PresentJournalUnreadable::wrap),
             Ok(None) => Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "the run's journal does not exist",
             )),
-            Err(error) => Err(present(error)),
+            Err(error) => Err(unverifiable(error)),
         }
     }
 }
 
-/// An error from a present or unverifiable journal: never `NotFound`, which
-/// would read as no earlier journal.
-fn present(error: io::Error) -> io::Error {
+/// An error from a present journal, or from a store or run root that could
+/// not be verified: never `NotFound`, which would read as no earlier
+/// journal.
+fn unverifiable(error: io::Error) -> io::Error {
     if error.kind() == io::ErrorKind::NotFound {
         io::Error::other(error)
     } else {
