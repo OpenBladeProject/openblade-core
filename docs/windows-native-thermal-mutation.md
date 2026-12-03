@@ -3590,9 +3590,9 @@ Deviations from managed:
   `JournalUnresolved` first: the panic cannot say which callback write
   failed, so the command reason is kept.
 
-Still to do: the InpOut `BytePort` and its handle (slice 3's later edge),
-the guardian process and the session that wires `Ledger` to the journal
-(slice 5), and the Service backend (slice 6). Admission is below.
+Still to do: the guardian process shell (slice 5c) and the Service backend
+(slice 6). The InpOut port is slice 5a's, and the owner that wires the
+session's `Ledger` to the journal is below.
 
 ### Guardian admission (domain and readers)
 
@@ -3702,6 +3702,72 @@ Deviations from managed:
   of the Service's admission; neither is ported.
 - The domain owns the SHA-256 dependency, so the platform feature adds
   only Windows SDK modules.
+
+### Guardian owner composition (slice 5b)
+
+`fan_stop_owner` in `tools/openblade-windows-host`, behind the
+`service-fan-stop-guardian-v1` feature that no Service or Agent build may
+enable, composes the owner the separate guardian process hosts for one
+owned Stop. It ports `Program.ExecuteOwner`, `So6120ServiceDutyPlatform`
+(acquisition, per-command admission, the entry and continuation hooks and
+the power reads), `So6120ServiceStopProgress`, and
+`So6120DirectDutySession` with `So6120OwnedStopSession`. The decisions stay
+in `fan_stop::duty`, `mailbox`, `journal`, `admission` and `sampler`; the
+owner only composes them. Every operating-system effect crosses the `Host`,
+`Clock` and `Safety` seams: the admission readers, the driver pin, the
+typed mailbox factory (slice 5a's `fan_stop_port::open_mailbox`, which
+never hands out its InpOut port), the adapter-power query, the journal
+files, the sampler worker, the stop signal and the `ReturningToAutomatic`
+publication.
+
+- Order: the caller's stop, firmware selection, the identity, the stop
+  again, the developer marker, the first admitted capture, the sampler's
+  first proof, the stop again, the pin, a second admitted capture with the
+  pin held, the mailbox, the stop again, the USB-C read, the journal, the
+  journaled direct-zero entry, the coast, then held Stop or Auto.
+- Every command captures and assesses afresh on the owner's one clock;
+  every write has a durable intent and transfer record first; any refused
+  admission, failed record or unresolved transfer fences at once, and Auto
+  is attempted at most once, never after a fence.
+- The terminal rule is managed's catch: no possible mutation, no pending
+  native command and a confirmed release refuse; anything else is
+  `RecoveryRequired`, which keeps the mailbox, the pin and the journal.
+  The mailbox and the pin are released only explicitly: dropping a held
+  owner or a recovery, or unwinding through one, leaks them rather than
+  closing the port or releasing the pin with FE active.
+- A held owner offers `hold`, `auto` and `caller_lost`. The owned-Stop
+  verification read stays crate-private until slice 5c gives it managed's
+  caller, a power transition.
+- Terminal texts are cut at managed's 1024, 900 and 640 UTF-16 code units.
+
+Deviations from managed:
+
+- An existing journal in the run root is inspected before acquisition.
+  Managed refuses it only at journal creation, after opening the port; the
+  owner reports a pending one as recovery and a complete one as refused,
+  with nothing opened.
+- Every verification read is admitted only while Auto stays journalable.
+  The journal is bounded (4096 records, 8 MiB) and each snapshot journals
+  about 53 records. The reserve counts Auto's records from the restore's
+  shape (`DutyOperation::restore_calls`) and prices its bytes from the
+  largest snapshot, write and record already appended, doubled because a
+  later transfer's result grows with the polls the EC needs. A declined
+  verification sends nothing: a read reports it unavailable, the coast and
+  a power transition end Stop through Auto. Managed verifies only a few
+  times per Stop and never reaches the bound.
+- The coast's one-second wait reads the caller's stop every 100 ms, where
+  managed's wait returns as the stop is raised.
+
+Left to slice 5c: the process shell holds the cross-process owner
+exclusion and the session-zero and SYSTEM checks before the owner runs,
+refuses a duplicate launch as "An SO6120 owner is already active.", and
+handles racing duplicates before journal creation; recording this owner's
+`Refused` for a complete journal collides with the earlier owner's
+`owner-result.json` (managed's `CreateNew` `RecordOwnerResult`); and the
+capture readers recheck the SYSTEM identity at every capture, as managed
+does. The USB-C entry gate and the Balanced baseline keep managed's
+evidence scope pending an owner decision, as does which process performs
+the 07/8C adapter-power query.
 
 ## Submission, ambiguity and finite transport lifetime
 
