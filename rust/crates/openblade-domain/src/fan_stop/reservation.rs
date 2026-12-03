@@ -73,6 +73,19 @@ impl OperationId {
         Some(Self(value))
     }
 
+    /// Managed `Guid.TryParseExact(text, "N")`: exactly 32 hex digits, any
+    /// case, as the Service passes an operation to the guardian process.
+    pub fn parse_compact(text: &str) -> Option<Self> {
+        if text.len() != 32 {
+            return None;
+        }
+        text.bytes()
+            .try_fold(0u128, |value, byte| {
+                Some(value << 4 | u128::from(char::from(byte).to_digit(16)?))
+            })
+            .map(Self)
+    }
+
     /// The `N` format: 32 lowercase hex digits, as managed names receipts.
     pub fn compact(&self) -> String {
         std::format!("{:032x}", self.0)

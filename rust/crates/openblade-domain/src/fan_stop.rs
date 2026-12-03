@@ -2,7 +2,8 @@
 //! guardian: managed `FanStopSettings`, the automatic-Stop eligibility and,
 //! with the `fan-stop` feature, `FanStopThermalPolicy`, the guardian
 //! reservation store (`FanStopGuardianStore`), the direct-duty journal
-//! (`So6120DirectDutyJournal`), the direct-duty operation and its session
+//! (`So6120DirectDutyJournal`), the guardian process frames and owner
+//! status (`FanStopGuardianTransport`), the direct-duty operation and its session
 //! rules (`So6120DirectDutyCoordinator`, `So6120DirectDutySession`), the
 //! safety sampler with its admission conditions
 //! (`So6120ServiceSafetySampler`, `So6120ServiceAdmissionPolicies`), the
@@ -19,6 +20,8 @@ pub mod contract;
 #[cfg(feature = "fan-stop")]
 pub mod duty;
 pub mod eligibility;
+#[cfg(feature = "fan-stop")]
+pub mod guardian;
 #[cfg(feature = "fan-stop")]
 pub mod journal;
 #[cfg(feature = "fan-stop")]
