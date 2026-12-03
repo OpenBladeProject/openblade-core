@@ -126,9 +126,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         let version = query.decode(&frame[1..]).ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         Some(version)

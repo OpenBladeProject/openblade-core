@@ -1,5 +1,8 @@
-//! The one place the Service loads NVIDIA's NVML, for the GPU temperature
-//! reader and the GPU clock-offset backend.
+//! The one place a process loads NVIDIA's NVML: the Service, for its GPU
+//! temperature reader and GPU clock-offset backend, and the Fan Stop
+//! guardian, for its safety sampler's GPU temperature. Each compiles this
+//! module into its own crate, so the test builds of both keep the stub of
+//! `load` and never compile the Windows side.
 //!
 //! `%windir%\System32\nvml.dll` is not NVML: it is the display driver
 //! package's `nvml_loader.dll`, a stub whose `nvmlInit_v2` loads
@@ -78,11 +81,21 @@
 //! Once a function of the library may have been called it stays loaded for
 //! the process: a worker that Stop no longer waits for may still be inside a
 //! call.
-// Its callers are the live GPU temperature reader and the clock-offset
-// writer (`service-gpu-clock-tuning-v1`). The allowance is kept for the
-// live readings alone so that every other composition, and every test
-// build, may leave parts of it unused.
-#![cfg_attr(any(test, not(feature = "service-live-readings-v1")), allow(dead_code))]
+// Its callers are the GPU temperature reader (the Service's live readings
+// and the Fan Stop guardian's sampler) and the clock-offset writer
+// (`service-gpu-clock-tuning-v1`). The allowance is kept for the reader
+// alone so that every other composition, and every test build, may leave
+// parts of it unused.
+#![cfg_attr(
+    any(
+        test,
+        not(any(
+            feature = "service-live-readings-v1",
+            feature = "service-fan-stop-guardian-host-v1"
+        ))
+    ),
+    allow(dead_code)
+)]
 #![allow(unsafe_code)]
 
 use crate::driver_trust::{
@@ -105,13 +118,12 @@ use windows_sys::Win32::{
 };
 
 #[cfg(not(test))]
-#[path = "nvml_library_windows.rs"]
 mod windows;
 
 /// `NVML_ERROR_LIBRARY_NOT_FOUND`: nvml.dll or one of the functions a caller
 /// needs is missing, which managed sees as `DllNotFoundException` or
 /// `EntryPointNotFoundException`. A refused library reports it too.
-pub(super) const LIBRARY_NOT_FOUND: i32 = 12;
+pub(crate) const LIBRARY_NOT_FOUND: i32 = 12;
 
 /// The NVIDIA display driver's kernel service.
 const DISPLAY_SERVICE: &str = "nvlddmkm";
@@ -128,11 +140,11 @@ const REFUSAL_LIFETIME: Duration = TRUST_LIFETIME;
 const TRACE_CATEGORY: &str = "OpenBlade.DiagnosticTrace";
 
 /// A loaded nvml.dll whose exports a caller is resolving.
-pub(super) struct Module(HMODULE);
+pub(crate) struct Module(HMODULE);
 
 impl Module {
     /// The export `name`, or None.
-    pub(super) fn symbol(&self, name: &CStr) -> FARPROC {
+    pub(crate) fn symbol(&self, name: &CStr) -> FARPROC {
         // SAFETY: The module is loaded and the name is NUL-terminated.
         unsafe { GetProcAddress(self.0, name.as_ptr().cast()) }
     }
@@ -143,7 +155,7 @@ impl Module {
 /// resolution fails is unloaded again, since none of its functions was
 /// called; a resolved one stays loaded for the process.
 #[cfg(not(test))]
-pub(super) fn load<T>(
+pub(crate) fn load<T>(
     caller: &'static str,
     resolve: impl FnOnce(&Module) -> Option<T>,
 ) -> Option<T> {
@@ -154,31 +166,32 @@ pub(super) fn load<T>(
 }
 
 /// Tests never load nvml.dll: `driver_trust::windows` is not compiled for
-/// them, and the gate is tested through its `Machine`.
+/// them, and the gate is tested through its `Machine`. This holds in each
+/// crate that compiles the module, since each compiles its own copy.
 #[cfg(test)]
-pub(super) fn load<T>(_: &'static str, _: impl FnOnce(&Module) -> Option<T>) -> Option<T> {
+pub(crate) fn load<T>(_: &'static str, _: impl FnOnce(&Module) -> Option<T>) -> Option<T> {
     None
 }
 
 /// Records each new refusal into `sink` (category, message).
 #[cfg(all(not(test), feature = "service-diagnostics-export-v1"))]
-pub(super) fn record_refusals(sink: Sink) {
+pub(crate) fn record_refusals(sink: Sink) {
     GATE.record_into(sink);
 }
 
-/// The Service's one gate.
+/// The process's one gate.
 #[cfg(not(test))]
 static GATE: Gate = Gate::new();
 
 /// A diagnostics line's sink: its category and message.
-pub(super) type Sink = Box<dyn Fn(&str, &str) + Send + Sync>;
+pub(crate) type Sink = Box<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Why the gate refused the library: the step it was at and the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Refusal {
-    pub(super) stage: &'static str,
-    pub(super) reason: &'static str,
-    pub(super) message: String,
+pub(crate) struct Refusal {
+    pub(crate) stage: &'static str,
+    pub(crate) reason: &'static str,
+    pub(crate) message: String,
 }
 
 fn refusal(stage: &'static str, reason: &'static str, message: &str) -> Refusal {
@@ -205,15 +218,15 @@ fn failed(stage: &'static str) -> impl Fn(io::Error) -> Refusal {
 
 /// What tells a replaced file from an unchanged one without reading it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Stamp {
-    pub(super) length: u64,
-    pub(super) created: u64,
-    pub(super) written: u64,
+pub(crate) struct Stamp {
+    pub(crate) length: u64,
+    pub(crate) created: u64,
+    pub(crate) written: u64,
 }
 
 /// The Windows reads, checks and loader calls the gate makes
 /// (`windows::Windows` in production).
-pub(super) trait Machine {
+pub(crate) trait Machine {
     /// A verified library, held unchanged while it lives.
     type Hold;
     /// A loaded module.
@@ -272,7 +285,7 @@ struct Trace {
 
 /// The admission of nvml.dll: the refusals reused while their files are
 /// unchanged, the modules it admitted, and the diagnostics it records.
-pub(super) struct Gate {
+pub(crate) struct Gate {
     /// At most one admission refusal and one resolution refusal per caller,
     /// all for one key.
     refused: Mutex<Vec<Refused>>,
@@ -284,7 +297,7 @@ pub(super) struct Gate {
 }
 
 impl Gate {
-    pub(super) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             refused: Mutex::new(Vec::new()),
             admitted: Mutex::new(Vec::new()),
@@ -298,7 +311,7 @@ impl Gate {
     /// Records each new refusal into `sink`, the next one included even if
     /// it repeats one refused before the sink was composed.
     #[cfg(any(test, feature = "service-diagnostics-export-v1"))]
-    pub(super) fn record_into(&self, sink: Sink) {
+    pub(crate) fn record_into(&self, sink: Sink) {
         *self.trace.lock().unwrap_or_else(PoisonError::into_inner) = Trace {
             sink: Some(sink),
             last: None,
@@ -308,7 +321,7 @@ impl Gate {
     /// The admitted library resolved by `resolve` for `caller`, or why it
     /// was refused. Each refusal is recorded once until it changes; an
     /// admitted load forgets it.
-    pub(super) fn open<M: Machine, T>(
+    pub(crate) fn open<M: Machine, T>(
         &self,
         machine: &M,
         now: Instant,
@@ -626,5 +639,4 @@ fn verify_and_load<M: Machine>(
 }
 
 #[cfg(test)]
-#[path = "nvml_library_tests.rs"]
 mod tests;

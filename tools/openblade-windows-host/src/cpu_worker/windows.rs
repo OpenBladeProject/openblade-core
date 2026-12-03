@@ -1,8 +1,10 @@
 //! Windows transport for the CPU worker: the development protocol fixture
 //! (`cpu-worker-fixture`) and the installed `OpenBlade.CpuTemperature`
-//! helper (`service-live-readings-v1`). Both launch one job-owned child per
-//! generation over the same private pipes. They differ only in the image,
-//! its command line and environment, and the launcher's own admission.
+//! helper (`service-live-readings-v1` for the Service,
+//! `service-fan-stop-guardian-host-v1` for the Fan Stop guardian). Both
+//! launch one job-owned child per generation over the same private pipes.
+//! They differ only in the image, its command line and environment, and the
+//! launcher's own admission.
 
 use std::{
     future::Future,
@@ -97,7 +99,10 @@ enum Directory {
     Fixed(PathBuf),
     /// `%ProgramFiles%\OpenBlade`, resolved again for every launch, so a
     /// failure is a launch fault that is retried, not a lasting absence.
-    #[cfg(feature = "service-live-readings-v1")]
+    #[cfg(any(
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-host-v1"
+    ))]
     Installed,
 }
 
@@ -106,11 +111,39 @@ impl Directory {
         match self {
             #[cfg(any(test, feature = "cpu-worker-fixture"))]
             Self::Fixed(directory) => Ok(directory.clone()),
-            #[cfg(feature = "service-live-readings-v1")]
-            Self::Installed => Ok(crate::service_install_identity::program_files()?
-                .join(crate::service_install_identity::INSTALL_DIRECTORY)),
+            #[cfg(any(
+                feature = "service-live-readings-v1",
+                feature = "service-fan-stop-guardian-host-v1"
+            ))]
+            Self::Installed => installed_directory(),
         }
     }
+}
+
+/// `%ProgramFiles%\OpenBlade`.
+#[cfg(all(
+    not(test),
+    any(
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-host-v1"
+    )
+))]
+fn installed_directory() -> io::Result<PathBuf> {
+    Ok(crate::service_install_identity::program_files()?
+        .join(crate::service_install_identity::INSTALL_DIRECTORY))
+}
+
+/// Tests never launch the installed helper, however they build its
+/// launcher: its directory does not resolve for them.
+#[cfg(all(
+    test,
+    any(
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-host-v1"
+    )
+))]
+fn installed_directory() -> io::Result<PathBuf> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// What one generation launches. The image name is fixed by its launcher
@@ -198,10 +231,16 @@ impl Launcher {
 /// The installed `OpenBlade.CpuTemperature.exe --worker` helper, launched
 /// from the installation directory as managed `WindowsCpuTemperatureChild`
 /// launches it beside the Service.
-#[cfg(feature = "service-live-readings-v1")]
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-host-v1"
+))]
 pub struct InstalledLauncher(Launcher);
 
-#[cfg(feature = "service-live-readings-v1")]
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-host-v1"
+))]
 impl InstalledLauncher {
     /// Managed `WindowsCpuTemperatureChild.Start`'s image.
     pub const IMAGE: &'static str = "OpenBlade.CpuTemperature.exe";

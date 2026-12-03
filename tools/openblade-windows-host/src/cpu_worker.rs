@@ -1,7 +1,8 @@
 //! The managed CPU temperature reader (`WindowsCpuTemperatureReader`) over a
 //! private worker stream. The adapter owns child creation and process exit
 //! observation: the development fixture and the installed helper
-//! (`windows`).
+//! (`windows`), which the Service's live readings and the Fan Stop
+//! guardian's safety sampler both launch.
 //! This module launches no process and calls no sensor itself.
 
 use std::{io, time::Duration};
@@ -16,7 +17,11 @@ use tokio::{
 pub mod protocol;
 #[cfg(all(
     windows,
-    any(feature = "cpu-worker-fixture", feature = "service-live-readings-v1")
+    any(
+        feature = "cpu-worker-fixture",
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-host-v1"
+    )
 ))]
 pub mod windows;
 use protocol::{REPLY_LENGTH, Reply, Sequence, decode_reply};
@@ -244,6 +249,19 @@ where
         }
 
         self.sample_ready(warming, deadline).await
+    }
+
+    /// One sample's temperature, while it is still fresh when it returns:
+    /// aged from its own request and at most `READ_TIMEOUT` old, which
+    /// refuses a reply whose task resumed after that budget. Dropping the
+    /// future is dropping `sample`.
+    pub async fn sample_fresh(
+        &mut self,
+        attach: impl FnOnce() -> io::Result<PrivateChild<S>>,
+    ) -> Option<u8> {
+        let started = Instant::now();
+        let sample = self.sample(attach).await?;
+        sample.celsius_for(started, Instant::now(), READ_TIMEOUT)
     }
 
     async fn sample_ready(&mut self, warming: bool, deadline: Instant) -> Option<Sample> {

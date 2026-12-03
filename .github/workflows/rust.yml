@@ -299,6 +299,17 @@ jobs:
           cargo test --locked -p openblade-platform-windows --features fan-stop-port --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-platform-windows --features fan-stop-port --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The shared control HID feature-report transport is off by default as well.
+      # Its tests use scripted reports only; none opens a HID collection or issues
+      # an IOCTL.
+      - name: Test and lint the Windows control HID transport
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features control-hid-feature-report --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features control-hid-feature-report --all-targets --target ${{ matrix.target }} -- -D warnings
+
       - name: Test the macOS discovery pilot
         if: runner.os == 'macOS'
         run: |
@@ -358,10 +369,21 @@ jobs:
           # signal and pipe ownership. It launches only the test fixture.
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --features cpu-worker-fixture --test cpu_worker_windows -- --include-ignored
 
-      # The Fan Stop guardian owner compiles only in its own feature, which
-      # no Service or Agent build may enable. Its tests drive the owned Stop
-      # over offline fakes; nothing opens InpOut, a HID device or SCM.
-      - name: Test and lint the Fan Stop guardian owner
+      # The Fan Stop guardian owner and its process shell compile only in
+      # their own feature, which no Service or Agent build may enable, with
+      # the guardian binary. Their tests drive the owned Stop and the shell
+      # over offline fakes; nothing opens InpOut, a HID device or SCM, and
+      # no process, job or semaphore is created. The guardian's Windows host
+      # adds slice 5a's port; its tests run the journal in a temporary
+      # directory and the adapter query and sampler over scripted channels
+      # and sources. Its production temperature source reads through the
+      # Service's readers, compiled into the library from the same files, so
+      # their tests run in this build too: the GPU sampler, the NVML gate,
+      # the PawnIO admission, the driver trust and the helper transport, with
+      # the guard that no test names a real supplier
+      # (fan_stop_host::temperature). The binary composes the shell, the
+      # owner and the Windows host; clippy --bins checks it and no step runs it.
+      - name: Test and lint the Fan Stop guardian
         if: runner.os == 'Windows' && !matrix.part
         run: |
           $ErrorActionPreference = 'Stop'
@@ -369,6 +391,22 @@ jobs:
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-v1 -- fan_stop_owner
           cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --features service-fan-stop-guardian-v1 -- -D warnings
+          # One run per filter, so a filter that matches no test fails the step.
+          foreach ($filter in @('fan_stop_owner', 'fan_stop_process', 'fan_stop_host', 'fan_stop_store', 'gpu_sampler', 'nvml_library', 'pawnio', 'driver_trust', 'cpu_worker')) {
+            # Capture the exit code instead of throwing, so the output is printed first.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-host-v1 -- $filter
+            $exit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $output
+            if ($exit -ne 0) {
+              throw "$filter failed in the guardian host build (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok\. [1-9]')) {
+              throw "No $filter tests ran in the guardian host build."
+            }
+          }
+          cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --bins --features service-fan-stop-guardian-host-v1 -- -D warnings
 
       # The default test run builds neither candidate. Run the shared-fixture
       # IPC decoder tests in the Service build that admits every request and
@@ -638,6 +676,11 @@ jobs:
               ($liveReadings + 'firmware_versions'),
               ($liveReadings + 'gpu_temperature'),
               ($liveReadings + 'cpu_temperature'),
+              # The readers shared with the Fan Stop guardian, in the
+              # Service's own build of them.
+              ($liveReadings + 'gpu_sampler'),
+              ($liveReadings + 'nvml_library'),
+              ($liveReadings + 'pawnio'),
               ($liveReadings + 'fan_rpm'),
               ($liveReadings + 'mcu_version'),
               ($liveReadings + 'readiness::tests::observation'),
@@ -645,15 +688,18 @@ jobs:
               ($liveReadingsProfiles + 'live_readings::tests'),
               ($liveReadingsProfiles + 'firmware_versions'),
               ($liveReadingsProfiles + 'gpu_temperature'),
+              ($liveReadingsProfiles + 'gpu_sampler'),
               ($liveReadingsDriverMode + 'live_readings::tests'),
               ($liveReadingsDriverMode + 'firmware_versions'),
               ($liveReadingsDriverMode + 'gpu_temperature'),
+              ($liveReadingsDriverMode + 'gpu_sampler'),
               ($liveReadingsDriverMode + 'fan_rpm'),
               ($liveReadingsDriverMode + 'mcu_version'),
               ($liveReadingsDriverMode + 'driver_mode::tests'),
               ($liveReadingsFans + 'live_readings::tests'),
               ($liveReadingsFans + 'firmware_versions'),
               ($liveReadingsFans + 'gpu_temperature'),
+              ($liveReadingsFans + 'gpu_sampler'),
               ($liveReadingsFans + 'capability_tests'),
               ($export + 'diagnostic_export'),
               ($export + 'readiness::tests::export'),
@@ -695,6 +741,7 @@ jobs:
               ($gpuTuning + 'gpu_clock_tuning'),
               ($gpuTuning + 'thermal_gpu'),
               ($gpuTuning + 'gpu_clock_offsets'),
+              ($gpuTuning + 'nvml_library'),
               ($gpuTuning + 'withdrawal_lane'),
               ($gpuTuning + 'native_package'),
               ($gpuTuning + 'request_triggers'),

@@ -4,7 +4,7 @@
 //!
 //! The counters and the power property are read-only Windows queries that
 //! open no GPU device and call no NVIDIA API. NVML is NVIDIA's user-mode
-//! driver library, loaded through the Service's one NVML loader
+//! driver library, loaded through the process's one NVML loader
 //! (`nvml_library`: the display driver package's implementation, its static
 //! imports from System32 only) and only once the gates have passed,
 //! where managed's first `[DllImport("nvml.dll")]` call loads it. Once
@@ -13,11 +13,11 @@
 //! module is never unloaded under it.
 #![allow(unsafe_code)]
 
-use super::super::super::nvml_library::{self, LIBRARY_NOT_FOUND};
 use super::{
     Enumerated, Factory, Nvml, NvmlSession, POWER_DATA, Power, Probes, Sampler, nvidia_power,
     workload,
 };
+use crate::nvml_library::{self, LIBRARY_NOT_FOUND};
 use openblade_platform_windows::gpu_apps::NvidiaActivityQuery;
 use std::{
     cell::Cell,
@@ -40,7 +40,7 @@ use windows_sys::Win32::{
 const MAX_INSTANCE_ID: usize = 512;
 
 /// The production sampler, built on the worker thread.
-pub(in super::super) fn sampler() -> Factory {
+pub(crate) fn sampler() -> Factory {
     Box::new(|| {
         Sampler::new(
             Box::new(WindowsProbes),

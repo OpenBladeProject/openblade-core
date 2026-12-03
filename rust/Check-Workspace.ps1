@@ -96,12 +96,14 @@ try {
         # sampler and its admission conditions. fan_stop_mailbox pins the reviewed contract
         # catalog and the direct-duty Stop and Auto through the typed EC mailbox. fan_stop_admission
         # reads the managed guardian admission vectors and pins the capture stage and refusal
-        # order. All six compile only with the fan-stop feature.
+        # order. fan_stop_guardian_vectors reads the managed guardian process statuses,
+        # commands and identity frame. All seven compile only with the fan-stop feature.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
-            'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission')
+            'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
+            'fan_stop_guardian_vectors')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
@@ -290,8 +292,9 @@ try {
             # guardian's admission readers and driver pin need the fan-stop domain, whose
             # serde, serde_json and sha2 roots stay the domain's own optional dependencies,
             # and the pure profile-set rules for managed's OrdinalIgnoreCase. fan-stop-port,
-            # the InpOut mailbox port, adds nothing beyond it.
-            if ($platformFeatures -cne 'controller-process-compile-check=windows-sys/Win32_System_Services,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu') {
+            # the InpOut mailbox port, adds nothing beyond it. control-hid-feature-report, the
+            # shared control HID feature-report transport, adds only the HID and ConfigMgr modules.
+            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu') {
                 throw "Unreviewed openblade-platform-windows features: $platformFeatures"
             }
         }

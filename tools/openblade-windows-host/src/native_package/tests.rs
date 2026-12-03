@@ -2556,3 +2556,25 @@ fn a_fan_stop_service_is_not_admitted_by_feature_or_marker() {
     assert!(capabilities(2, "service", &admitted, &marker_only).is_err());
     assert!(capabilities(1, "service", &admitted, &marker_only).is_err());
 }
+
+#[test]
+fn the_fan_stop_guardian_is_never_admitted_by_feature_or_marker() {
+    // The guardian process's owner feature cannot build beside either entry;
+    // a record that claims it anyway is refused by name in either role or
+    // schema, before the Fan Stop service feature.
+    const MARKER: &str = "service-fan-stop-guardian-v1";
+    let profiles = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+    let temporary = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+    assert!(capabilities(2, "service", profiles, temporary).is_ok());
+    let feature = profiles.replace(
+        "service-fan-mutation-v2,",
+        "service-fan-mutation-v2,service-fan-stop-guardian-v1,",
+    );
+    let marked = format!("{temporary},{MARKER}");
+    for role in ["service", "agent"] {
+        for schema in [1, 2] {
+            assert!(capabilities(schema, role, &feature, temporary).is_err());
+            assert!(capabilities(schema, role, profiles, &marked).is_err());
+        }
+    }
+}

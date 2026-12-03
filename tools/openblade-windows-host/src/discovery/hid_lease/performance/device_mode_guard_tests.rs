@@ -19,6 +19,9 @@ use std::{
 /// `RazerReport::create(` or `encode_report(`, with its count. `openblade-ffi`
 /// is managed's encoder and is not linked into the native Service.
 const CONSTRUCTIONS: &[(&str, usize)] = &[
+    // The 07/8C adapter-power getter: the Fan Stop guardian's and the
+    // Service's power read.
+    ("rust/crates/openblade-protocol/src/adapter_power.rs", 1),
     ("rust/crates/openblade-protocol/src/battery.rs", 4),
     (
         "rust/crates/openblade-protocol/src/custom_performance.rs",
@@ -53,10 +56,6 @@ const CONSTRUCTIONS: &[(&str, usize)] = &[
     ),
     (
         "tools/openblade-windows-host/src/discovery/hid_lease/performance.rs",
-        1,
-    ),
-    (
-        "tools/openblade-windows-host/src/discovery/hid_lease/performance/mutation.rs",
         1,
     ),
     // The scripted reply encoder of the test-only mutation fixture.

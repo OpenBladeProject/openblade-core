@@ -32,8 +32,42 @@ pub mod fan_stop_guardian;
 compile_error!(
     "service-fan-stop-guardian-v1 is the guardian process's owner; it never builds into the Service or the Session Agent"
 );
+#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
+pub mod fan_stop_host;
+// The readers the guardian's temperature source shares with the Service:
+// the GPU sampler behind the NVML gate, the CPU temperature helper's PawnIO
+// admission and the installed-driver trust both need. The Service compiles
+// the same files into its own binary (`installed_main.rs`), and the two
+// never build together, so a build holds one copy. Compiling them into the
+// crate that hosts each process keeps their `cfg(test)` stubs in that
+// crate's own tests: no test build of either compiles the NVML loader or
+// WinVerifyTrust.
+#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
+// The Razer API package binding is the Service's display-brightness lane's.
+#[allow(dead_code)]
+mod driver_trust;
 #[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
 pub mod fan_stop_owner;
+#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
+mod gpu_sampler;
+#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
+mod nvml_library;
+#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
+mod pawnio;
+// The guardian process: its proxy and owner roles, with the Windows host
+// composed into the owner.
+#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
+pub mod fan_stop_process;
+// The guardian store: the Service reads its reservation at start, and the
+// guardian keeps its run roots in it.
+#[cfg(all(
+    windows,
+    any(
+        feature = "service-fan-stop-v1",
+        feature = "service-fan-stop-guardian-host-v1"
+    )
+))]
+pub mod fan_stop_store;
 
 #[cfg(windows)]
 pub mod pipe;

@@ -48,20 +48,14 @@ mod fan_stop_startup;
 #[allow(dead_code)]
 #[path = "ownership.rs"]
 pub(super) mod ownership;
-// NVIDIA's NVML: one loader that admits the display driver package's
-// implementation (never the System32 stub) behind its driver-trust gate, for
-// the GPU temperature reader and the clock-offset backend, and that backend,
-// whose Windows writer only `service-gpu-clock-tuning-v1` composes
-// (`thermal_gpu`).
+// NVIDIA's NVML: the clock-offset backend, whose Windows writer only
+// `service-gpu-clock-tuning-v1` composes (`thermal_gpu`). It and the GPU
+// temperature reader load NVML through the one loader that admits the
+// display driver package's implementation (never the System32 stub) behind
+// its driver-trust gate (`crate::nvml_library`).
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "gpu_clock_offsets.rs"]
 mod gpu_clock_offsets;
-#[cfg(any(
-    feature = "service-live-readings-v1",
-    feature = "service-gpu-clock-tuning-v1"
-))]
-#[path = "nvml_library.rs"]
-mod nvml_library;
 // The claimed, budgeted call thread the GPU worker and the display-brightness
 // lane share.
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -452,7 +446,7 @@ fn gate_history() -> std::sync::Arc<crate::diagnostic_export::History> {
         .get_or_init(|| {
             let history = Arc::new(crate::diagnostic_export::History::service());
             let sink = Arc::clone(&history);
-            nvml_library::record_refusals(Box::new(move |category, message| {
+            crate::nvml_library::record_refusals(Box::new(move |category, message| {
                 sink.record_log("Warning", category, message);
             }));
             history

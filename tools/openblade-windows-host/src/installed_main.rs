@@ -21,6 +21,11 @@ mod discovery;
 // feature enabled on its own compiles all of it unused.
 #[cfg_attr(not(feature = "service-brightness-hid-usage-v1"), allow(dead_code))]
 mod driver_trust;
+// The readers the Service shares with the Fan Stop guardian, which compiles
+// the same files into the library (`lib.rs`): the GPU sampler behind the
+// NVML gate, and the CPU temperature helper's PawnIO admission.
+#[cfg(all(windows, feature = "service-live-readings-v1"))]
+mod gpu_sampler;
 #[cfg(windows)]
 #[path = "windows/scm/installed.rs"]
 mod installed;
@@ -28,6 +33,16 @@ mod installed;
 mod loaded_origin;
 #[cfg(windows)]
 mod native_package;
+#[cfg(all(
+    windows,
+    any(
+        feature = "service-live-readings-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    )
+))]
+mod nvml_library;
+#[cfg(all(windows, feature = "service-live-readings-v1"))]
+mod pawnio;
 #[cfg(windows)]
 #[allow(dead_code)] // The Service retains no monitor; the Session Agent's Service client does.
 mod pipe_server_identity;
