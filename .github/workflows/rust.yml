@@ -388,9 +388,20 @@ jobs:
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-v1 -- fan_stop_owner
           cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --features service-fan-stop-guardian-v1 -- -D warnings
-          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-host-v1 -- fan_stop
-          foreach ($filter in @('gpu_sampler', 'nvml_library', 'pawnio', 'driver_trust', 'cpu_worker')) {
-            cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-host-v1 -- $filter
+          # One run per filter, so a filter that matches no test fails the step.
+          foreach ($filter in @('fan_stop', 'gpu_sampler', 'nvml_library', 'pawnio', 'driver_trust', 'cpu_worker')) {
+            # Capture the exit code instead of throwing, so the output is printed first.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-host-v1 -- $filter
+            $exit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $output
+            if ($exit -ne 0) {
+              throw "$filter failed in the guardian host build (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok\. [1-9]')) {
+              throw "No $filter tests ran in the guardian host build."
+            }
           }
           cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --features service-fan-stop-guardian-host-v1 -- -D warnings
 
