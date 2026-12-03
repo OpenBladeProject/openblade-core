@@ -80,6 +80,9 @@ pub(crate) struct State {
     pub(crate) held_write: Option<(usize, Arc<AtomicBool>)>,
     /// Notified each time a held read or write begins to hold.
     pub(crate) holding: Arc<tokio::sync::Notify>,
+    /// Called with each setter's number (1-based) as it is sent, with the
+    /// fixture state locked: a hook that stalls also stalls every reader of
+    /// this state, the test custody's Windows power included.
     pub(crate) before_write: Option<Arc<dyn Fn(usize) + Send + Sync>>,
     // Every transfer completes this long after its submission, on the
     // runtime's clock (paused in the direct Reader tests).
