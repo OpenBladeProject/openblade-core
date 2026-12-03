@@ -1,0 +1,86 @@
+{
+"comment":"Recorded by FanStopPlatformNativeVectorsTests; regenerate with OPENBLADE_REGENERATE_NATIVE_FAN_STOP_PLATFORM_VECTORS set to this directory. The selectable row records every index So6120InpOutBytePort.SelectIndex passes to the native call. A request row records the one native call its operation makes: [control code, input hex, output length or null]. A result row runs its operation over a native call that returns native [succeeded, bytesReturned, error] and writes value to any output, or over a disposed port, and records the So6120PortResult [succeeded, bytesReturned, value, nativeError, effect]. A close row disposes a So6120OwnedInpOutHandle whose close returns [succeeded, error] and records its evidence [state, nativeError]. An hresult row records the HResult of the exception the Hid stage raises: Win32Exception (HidD_GetAttributes, HidD_GetPreparsedData), InvalidOperationException (HidP_GetCaps), IOException with a CONFIGRET, or IOException without one. A process row records So6120WindowsSupervisedMetadata.IsKnownControllerProcess; a service row RazerControllerServiceAliases.MatchesService.",
+"selectable":[
+{"name":"selectable","indices":[144,145,146,147,148,160]}
+],
+"requests":[
+{"name":"select-bank","operation":"select","argument":144,"calls":[[2621448200,"000390",null]]},
+{"name":"select-register","operation":"select","argument":145,"calls":[[2621448200,"000391",null]]},
+{"name":"select-count","operation":"select","argument":146,"calls":[[2621448200,"000392",null]]},
+{"name":"select-command","operation":"select","argument":147,"calls":[[2621448200,"000393",null]]},
+{"name":"select-status","operation":"select","argument":148,"calls":[[2621448200,"000394",null]]},
+{"name":"select-data","operation":"select","argument":160,"calls":[[2621448200,"0003A0",null]]},
+{"name":"select-refused","operation":"select","argument":149,"calls":[]},
+{"name":"read","operation":"read","calls":[[2621448196,"0103",1]]},
+{"name":"write-zero","operation":"write","argument":0,"calls":[[2621448200,"010300",null]]},
+{"name":"write-command","operation":"write","argument":161,"calls":[[2621448200,"0103A1",null]]},
+{"name":"write-max","operation":"write","argument":255,"calls":[[2621448200,"0103FF",null]]}
+],
+"results":[
+{"name":"read-one-byte","operation":"read","native":[true,1,0],"value":90,"result":[true,1,90,0,2]},
+{"name":"read-no-byte","operation":"read","native":[true,0,0],"value":90,"result":[true,0,0,0,1]},
+{"name":"read-two-bytes","operation":"read","native":[true,2,0],"value":90,"result":[true,2,0,0,1]},
+{"name":"read-ten-bytes","operation":"read","native":[true,10,0],"value":90,"result":[true,10,0,0,1]},
+{"name":"read-failed","operation":"read","native":[false,0,31],"value":90,"result":[false,0,0,31,1]},
+{"name":"read-failed-one-byte","operation":"read","native":[false,1,31],"value":90,"result":[false,1,0,31,1]},
+{"name":"write-ten-bytes","operation":"write","argument":7,"native":[true,10,0],"result":[true,10,0,0,2]},
+{"name":"write-no-byte","operation":"write","argument":7,"native":[true,0,0],"result":[true,0,0,0,2]},
+{"name":"write-failed","operation":"write","argument":7,"native":[false,0,1167],"result":[false,0,0,1167,1]},
+{"name":"select-ten-bytes","operation":"select","argument":147,"native":[true,10,0],"result":[true,10,0,0,2]},
+{"name":"select-failed","operation":"select","argument":147,"native":[false,0,5],"result":[false,0,0,5,1]},
+{"name":"select-refused-index","operation":"select","argument":149,"native":[true,10,0],"result":[false,0,0,87,0]},
+{"name":"disposed-select","operation":"select","argument":145,"result":[false,0,0,6,0]},
+{"name":"disposed-read","operation":"read","result":[false,0,0,6,0]},
+{"name":"disposed-write","operation":"write","argument":7,"result":[false,0,0,6,0]}
+],
+"close":[
+{"name":"close-succeeded","native":[true,0],"evidence":[1,0]},
+{"name":"close-failed","native":[false,6],"evidence":[2,6]},
+{"name":"close-failed-other","native":[false,1],"evidence":[2,1]}
+],
+"hresults":[
+{"name":"attributes-access-denied","exception":"Win32Exception","native":5,"hresult":-2147467259},
+{"name":"attributes-not-functioning","exception":"Win32Exception","native":31,"hresult":-2147467259},
+{"name":"preparsed-invalid-parameter","exception":"Win32Exception","native":87,"hresult":-2147467259},
+{"name":"caps-invalid","exception":"InvalidOperationException","hresult":-2146233079},
+{"name":"list-buffer-small","exception":"IOException","configret":26,"hresult":26},
+{"name":"list-invalid-data","exception":"IOException","configret":31,"hresult":31},
+{"name":"list-size-or-terminator","exception":"IOException","hresult":-2146232800}
+],
+"processes":[
+{"name":"engine","process":"RazerAppEngine","known":true},
+{"name":"engine-lower","process":"razerappengine","known":true},
+{"name":"helper-upper","process":"RAZERWDL","known":true},
+{"name":"game-manager","process":"GameManagerService3","known":true},
+{"name":"elevation","process":"razer_elevation_service","known":true},
+{"name":"rgs","process":"RGS","known":true},
+{"name":"rgs-lower","process":"rgs","known":true},
+{"name":"synapse-display","process":"Razer Synapse Service","known":true},
+{"name":"synapse-key","process":"RazerSynapseService","known":true},
+{"name":"chroma-stream","process":"Razer Chroma Stream Server","known":true},
+{"name":"updater-display","process":"Razer Gaming Services Updater","known":true},
+{"name":"writer","process":"OpenBlade.Service","known":false},
+{"name":"with-extension","process":"RazerAppEngine.exe","known":false},
+{"name":"prefix","process":"Razer","known":false},
+{"name":"empty","process":"","known":false},
+{"name":"dotless-i","process":"RazerAppEng\u0131ne","known":false},
+{"name":"dotted-capital-i","process":"RazerAppEng\u0130ne","known":false},
+{"name":"long-s","process":"RazerSynap\u017FeService","known":false},
+{"name":"fullwidth-r","process":"\uFF52azerwdl","known":false},
+{"name":"sharp-s","process":"Razer Synap\u00DFe Service","known":false}
+],
+"services":[
+{"name":"rgs-key","service":"RGS","display":"Anything","matches":true},
+{"name":"rgs-display","service":"Anything","display":"RGS","matches":false},
+{"name":"synapse-by-display","service":"Anything","display":"Razer Synapse Service","matches":true},
+{"name":"synapse-by-key","service":"RazerSynapseService","display":"Anything","matches":true},
+{"name":"synapse-display-as-key","service":"Razer Synapse Service","display":"","matches":true},
+{"name":"openblade","service":"OpenBlade","display":"OpenBlade","matches":false},
+{"name":"rgs-lower-key","service":"rgs","display":"","matches":true},
+{"name":"chroma-lower-display","service":"Anything","display":"razer chroma sdk server","matches":true},
+{"name":"process-only-names","service":"RazerAppEngine","display":"razerwdl","matches":false},
+{"name":"updater-key","service":"Razer Gaming Services Updater","display":"","matches":true},
+{"name":"dotless-i-display","service":"Anything","display":"Razer Synapse Serv\u0131ce","matches":false},
+{"name":"long-s-key","service":"RazerSynap\u017FeService","display":"","matches":false}
+]
+}
