@@ -126,6 +126,74 @@ impl AdapterPowerQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    extern crate std;
+    use std::borrow::ToOwned;
+    use std::collections::BTreeMap;
+    use std::format;
+    use std::string::String;
+    use std::vec::Vec;
+
+    /// Recorded by managed `FanStopAdapterPowerNativeVectorsTests` from
+    /// `AdapterPowerProtocol`.
+    #[derive(serde::Deserialize)]
+    struct Vectors {
+        query: String,
+        states: BTreeMap<String, i32>,
+        synapse: Vec<i32>,
+        levels: Vec<u8>,
+        decoded: Vec<Vec<i32>>,
+    }
+
+    #[test]
+    fn managed_vectors_pin_the_query_the_states_and_every_level_pair() {
+        let vectors: Vectors = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/fan-stop-adapter-power-vectors.json"
+        ))
+        .unwrap();
+        let query: String = AdapterPowerQuery::new(1)
+            .encode()
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect();
+        assert_eq!(query, vectors.query);
+
+        let named = [
+            ("Unknown", state::UNKNOWN),
+            ("UsbCPower100W", state::USB_C_100W),
+            ("FullPower280W", state::FULL_280W),
+            ("FullPower330W", state::FULL_330W),
+            ("UsbCPower45W", state::USB_C_45W),
+            ("UsbCPower60W", state::USB_C_60W),
+            ("UsbCPower65W", state::USB_C_65W),
+            ("UsbCPower80W", state::USB_C_80W),
+            ("UsbCPower90W", state::USB_C_90W),
+            ("Battery", state::BATTERY),
+            ("ExperimentalExternal", state::EXPERIMENTAL_EXTERNAL),
+            ("SufficientExternal", state::SUFFICIENT_EXTERNAL),
+            ("LimitedExternal", state::LIMITED_EXTERNAL),
+        ];
+        let named: BTreeMap<String, i32> = named
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect();
+        assert_eq!(named, vectors.states);
+
+        let mut synapse = state::SYNAPSE_ADAPTER_STATES.to_vec();
+        synapse.sort_unstable();
+        assert_eq!(synapse, vectors.synapse);
+
+        assert_eq!(vectors.decoded.len(), vectors.levels.len());
+        for (row, &actual) in vectors.decoded.iter().zip(&vectors.levels) {
+            assert_eq!(row.len(), vectors.levels.len());
+            for (&expected, &recommended) in row.iter().zip(&vectors.levels) {
+                assert_eq!(
+                    decode_levels(actual, recommended),
+                    expected,
+                    "{actual:#04x} {recommended:#04x}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn levels_follow_synapse_codes_with_0x10_absent() {
