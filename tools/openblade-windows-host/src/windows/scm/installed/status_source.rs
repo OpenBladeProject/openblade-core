@@ -287,6 +287,10 @@ impl ObservedStatus {
         );
         let fan_stop_evidence =
             has_fan_stop_evidence(evidence.as_ref().map(|current| &current.device));
+        // The guardian controller's projection reads the evidence from the
+        // handle it shares with this status (`current_policy`).
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        self.fan_stop_startup.set_evident(fan_stop_evidence);
         // The pending restore the last status reported stands until a
         // journal read establishes another (`HyperBoostStatus::resolved`).
         // Nothing observed establishes none of the members and keeps it,
@@ -524,6 +528,26 @@ pub(super) fn native_status_source(
         {
             inner.fan_stop_startup = mailbox.fan_stop_startup();
             inner.fan_stop_startup.load_windows();
+        }
+        // The guardian controller, over the client that reports the guardian
+        // unavailable until the Windows client is composed here: it starts
+        // nothing, so every Stop is still refused as managed refuses it
+        // without a verified guardian. The controller keeps the store's
+        // disposition as the client read it.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        {
+            use openblade_windows_host::fan_stop_client::Unavailable;
+            let client = Arc::new(Unavailable::new(inner.fan_stop_startup.disposition()));
+            let lifetime = origin.clone();
+            let continuity = super::thermal_mutation::FanStopContinuity::new(move || {
+                lifetime.verify().is_err() || lifetime.lifecycle.low_power_or_unknown()
+            });
+            runtime.compose_fan_stop(
+                client,
+                &mailbox,
+                Arc::new(continuity),
+                super::thermal_mutation::new_fan_stop_operation,
+            );
         }
         GuardedStatus {
             inner,
@@ -907,6 +931,41 @@ impl StatusSource for GuardedStatus {
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn low_power_wake(&self) -> Option<Arc<tokio::sync::Notify>> {
         self.origin.low_power_wake()
+    }
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn fan_stop_wake(&self) -> Option<watch::Receiver<u64>> {
+        Some(self.mutation.as_ref()?.fan_stop_service()?.changes())
+    }
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn maintain_fan_stop(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            // Only fatal admission evidence stops the Service. A changed
+            // controller status is published on the latest one.
+            let maintained = runtime.maintain_fan_stop(&mailbox).await?;
+            if maintained.changed {
+                let latest = publisher.borrow().active.clone();
+                publish_reconciled(&publisher, &mailbox, latest)?;
+            }
+            // A message is one publication's, as a one-shot reply's is: the
+            // projection composes the status message anew each time.
+            if let Some(message) = maintained.message {
+                let latest = publisher.borrow().active.clone();
+                publish_next(&publisher, latest.with_status_message(message))?;
+            }
+            Ok(())
+        }))
+    }
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn release_fan_stop(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            runtime.stop_fan_stop(&mailbox).await;
+            Ok(())
+        }))
     }
     #[cfg(feature = "service-lighting-v1")]
     fn maintain_lighting(&mut self, now: Instant) -> Option<super::Reconciling> {
@@ -1299,8 +1358,9 @@ impl StatusSource for GuardedStatus {
                         .active
                         .fan_stop_message()
                         .map(str::to_owned);
+                    let observed = publisher.borrow().active.clone();
                     let (outcome, changed) = runtime
-                        .fan_stop(mailbox.clone(), caller, sid, request, message)
+                        .fan_stop(mailbox.clone(), caller, sid, request, message, observed)
                         .await?;
                     if !changed {
                         return Ok((outcome, None));

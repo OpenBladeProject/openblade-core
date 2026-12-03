@@ -282,6 +282,18 @@ impl Runtime {
         end: Instant,
     ) -> Option<Outcome> {
         self.brightness.boundary.notify_waiters();
+        // Managed refuses the release while its Fan Stop guardian blocks
+        // ordinary hardware (`ReleaseDisplayBrightnessUsageCoreAsync`,
+        // ServiceControlRuntime.cs 3494-3498) and retries it once the owner
+        // has released (`ServiceControlRuntime.FanStop.cs` 473-481). Here
+        // the owned handback runs before this release at both boundaries
+        // (`Ports::retire`, `prepare_for_low_power`), so a release that is
+        // still refused is one the owner did not finish in time: the usage
+        // stays owed, and nothing is sent.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(pause) = self.fan_stop_pause() {
+            return Some(Outcome::blocked(pause));
+        }
         let until = (Instant::now() + share.min(SHUTDOWN_BUDGET)).min(end);
         let lane = self.brightness.lane.get().map(Arc::as_ref);
         hid::release_owed(&self.brightness.held, lane, until, |held| {

@@ -264,7 +264,8 @@ type Mutation = Pin<
     feature = "service-profile-triggers-v1",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-v1",
-    feature = "service-one-shot-laptop-controls-v1"
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-stop-guardian-client-v1"
 ))]
 type Reconciling = Pin<Box<dyn Future<Output = io::Result<()>> + 'static>>;
 /// An observation's laptop-control reconciliation, which yields whether it
@@ -302,6 +303,24 @@ trait StatusSource {
     // awaited after it is released, as a reconciliation is.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn maintain_driver_mode(&mut self) -> Option<Reconciling> {
+        None
+    }
+    // The guardian client's change count (`fan_stop_client::GuardianClient::changes`),
+    // which wakes the Fan Stop maintenance pass between its intervals.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn fan_stop_wake(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
+    // One Fan Stop maintenance pass (`Runtime::maintain_fan_stop`), taken
+    // under the source lock and awaited after it is released.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn maintain_fan_stop(&mut self) -> Option<Reconciling> {
+        None
+    }
+    // Stop's owned Fan Stop handback (`Runtime::stop_fan_stop`), before the
+    // bounded drain and outside its plan: it has managed's own budget.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn release_fan_stop(&mut self) -> Option<Reconciling> {
         None
     }
     // Notified once for each new suspend generation
@@ -690,11 +709,51 @@ impl Ports {
                 }
             }
         };
+        // The Fan Stop maintenance pass has its own cadence, the guardian
+        // pump's, and wakes on the client's change count: the origin tick's
+        // steps may each take seconds, and the pump reads what this pass
+        // publishes. It takes the source lock only to take its future.
+        let fan_stop = async {
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            {
+                let mut wake = self.source.lock().await.fan_stop_wake();
+                let mut interval = tokio::time::interval(thermal_mutation::FAN_STOP_MAINTENANCE);
+                interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                loop {
+                    match wake.as_mut() {
+                        Some(changes) => tokio::select! {
+                            _ = interval.tick() => {}
+                            changed = changes.changed() => if changed.is_err() {
+                                wake = None;
+                            },
+                        },
+                        None => {
+                            interval.tick().await;
+                        }
+                    }
+                    let mut source = self.source.lock().await;
+                    let pass = source.maintain_fan_stop();
+                    // A Stop ends a pass with its own typed error, as it
+                    // ends the origin tick.
+                    if pass.is_some() {
+                        source.verify_origin()?;
+                    }
+                    drop(source);
+                    if let Some(pass) = pass {
+                        pass.await?;
+                    }
+                }
+            }
+            #[cfg(not(feature = "service-fan-stop-guardian-client-v1"))]
+            std::future::pending::<io::Result<()>>().await
+        };
+        tokio::pin!(fan_stop);
         tokio::pin!(origin_check);
         let outcome = loop {
             tokio::select! {
                 biased;
                 result = &mut origin_check => break (result, false),
+                result = &mut fan_stop => break (result, false),
                 result = &mut lighting_stream => break (result, false),
                 signal = &mut *shutdown => break (signal.map_err(|_| lost_shutdown()), true),
                 result = &mut refresh, if publications.is_some() => break (result, false),
@@ -728,6 +787,17 @@ impl Ports {
         // listener ownership or retirement cannot be confirmed.
         let owned = self.endpoint.listener().and_then(Listener::verify);
         let listener = timeout(DRAIN_TIMEOUT, self.endpoint.retire()).await;
+        // An owned Fan Stop returns to Auto before the drain, under its own
+        // budget (managed `PrepareOwnedFanStopShutdownAsync`): the keyboard
+        // and brightness releases below are refused while its delegation
+        // lasts, and run once it has dropped.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        {
+            let release = self.source.lock().await.release_fan_stop();
+            if let Some(release) = release {
+                let _ = release.await;
+            }
+        }
         let deadline = Instant::now() + SOURCE_DRAIN_TIMEOUT;
         let runtime = timeout_at(deadline, async {
             self.source.lock().await.drain_by(deadline).await
@@ -1254,6 +1324,11 @@ fn reconciles(request: &StatusRequest) -> bool {
                 | StatusRequest::UpdateProfiles { .. }
                 | StatusRequest::ReapplyChangedSettings { .. }
         )
+        // A Fan Stop mode request waits for the guardian owner under the
+        // controller's own budgets (`fan_stop::controller`), which outlast
+        // any request deadline; dropping it would only latch the owner's Auto.
+        || cfg!(feature = "service-fan-stop-guardian-client-v1")
+            && matches!(request, StatusRequest::SetFanStopMode { .. })
 }
 
 /// Serves one mutation request, which runs to its own completion or deadline

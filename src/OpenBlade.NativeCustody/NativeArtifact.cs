@@ -110,6 +110,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // by name too, so no record can carry it into a package.
         if (features.Contains("service-fan-stop-guardian-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-fan-stop-guardian-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("The Fan Stop guardian is not admitted for packaging."); }
+        // The Service's guardian client launches the guardian process and delegates the control
+        // hardware to it for an owned Stop. No packaging stage has admitted it. Refuse its feature
+        // and its capability marker by name, before the Fan Stop it extends.
+        if (features.Contains("service-fan-stop-guardian-client-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-fan-stop-guardian-client-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The Fan Stop guardian client is not admitted for packaging."); }
         // Fan Stop is served with its guardian unavailable: it stores settings and refuses Stop.
         // No packaging stage has admitted it. Refuse its feature and its capability marker by name,
         // before the profiles it extends (docs/windows-rust-development-service.md).

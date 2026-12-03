@@ -1395,6 +1395,13 @@ impl Runtime {
                 ))));
             }
         };
+        // Managed releases an owned Fan Stop before a Fans write
+        // (ServiceControlRuntime.cs 15164 for a scoped intent, 16861 for a
+        // transition), and refuses while its recovery is required.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(refused) = self.release_fan_stop_for_write(&reader, deadline).await {
+            return Ok(Stepped::new(refused, None));
+        }
         // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176 for
         // a scoped intent, 16870 for a transition), then the unsettled journal.
         if let Some(pause) = super::write_pause(&reader, &storage)? {
@@ -1573,6 +1580,7 @@ impl Runtime {
             policy_runtime.project_saved_members(
                 projected,
                 &store,
+                policy_fresh.as_ref(),
                 &policy_sid,
                 caller.session,
                 query,

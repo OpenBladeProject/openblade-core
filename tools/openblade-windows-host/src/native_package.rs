@@ -762,6 +762,18 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The Service's guardian client launches the guardian process and
+    // delegates the control hardware to it for an owned Stop. No packaging
+    // stage has admitted it: refuse its feature and its capability marker by
+    // name, before the Fan Stop it extends.
+    const FAN_STOP_CLIENT: &str = "service-fan-stop-guardian-client-v1";
+    if has(FAN_STOP_CLIENT)
+        || value
+            .split(',')
+            .any(|capability| capability == FAN_STOP_CLIENT)
+    {
+        return Err(deny());
+    }
     // Fan Stop is served with its guardian unavailable: it stores settings
     // and refuses Stop. No packaging stage has admitted it, so refuse its
     // feature and its capability marker by name, before the profiles it

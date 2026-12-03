@@ -1,6 +1,14 @@
 //! Fixture-only replay of the Windows service's Fan Stop guardian ownership.
 //! The effects are typed observations and one fixed Auto signal. There is no
 //! process launcher, wire codec, persistent store, or native access here.
+//!
+//! This is not the Service's policy. The installed Service runs managed's
+//! backend and controller over the guardian client contract
+//! (`fan_stop_client`; `windows/scm/installed/fan_stop_backend.rs` and
+//! `fan_stop_controller.rs`). This replay models the client and the backend
+//! as one machine with its own types, and only the development host's Fan
+//! Stop scenario (`fan_stop_fixture`) still drives it; it is retired when
+//! that scenario is rebuilt over the Service's backend.
 
 use std::num::NonZeroU128;
 

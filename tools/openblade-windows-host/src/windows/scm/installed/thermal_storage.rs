@@ -705,7 +705,11 @@ struct State {
     generation: Option<u64>,
     // The class that latest reading classified (`Storage::observe_power`),
     // current only while the Windows power generation stays `generation`.
-    #[cfg(feature = "service-profile-triggers-v1")]
+    // The Fan Stop entry admission reads it too (`fan_stop::service`).
+    #[cfg(any(
+        feature = "service-profile-triggers-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    ))]
     power: Option<i32>,
     temporary_generation: Option<u64>,
     temporary_fan_generation: Option<u64>,
@@ -833,7 +837,10 @@ impl Storage {
                 #[cfg(feature = "service-lighting-v1")]
                 temporary_lighting_generation: None,
                 generation: None,
-                #[cfg(feature = "service-profile-triggers-v1")]
+                #[cfg(any(
+                    feature = "service-profile-triggers-v1",
+                    feature = "service-fan-stop-guardian-client-v1"
+                ))]
                 power: None,
                 temporary_generation: None,
                 temporary_fan_generation: None,
@@ -991,7 +998,10 @@ impl Storage {
     pub(super) fn observe_power(&self, power: i32, generation: u64) -> io::Result<()> {
         let mut s = self.state.lock().map_err(|_| denied())?;
         s.generation = Some(generation);
-        #[cfg(feature = "service-profile-triggers-v1")]
+        #[cfg(any(
+            feature = "service-profile-triggers-v1",
+            feature = "service-fan-stop-guardian-client-v1"
+        ))]
         {
             s.power = Some(power);
         }
@@ -1012,7 +1022,10 @@ impl Storage {
     /// Windows power is still at that reading's `generation`. A kind change
     /// advances the generation and retires it; a swap between external
     /// classes under unchanged AC presence is not seen here.
-    #[cfg(feature = "service-profile-triggers-v1")]
+    #[cfg(any(
+        feature = "service-profile-triggers-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    ))]
     pub(super) fn observed_power(&self, generation: u64) -> io::Result<Option<i32>> {
         let s = self.state.lock().map_err(|_| denied())?;
         Ok(s.power.filter(|_| s.generation == Some(generation)))

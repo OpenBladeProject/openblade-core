@@ -635,6 +635,15 @@ impl Runtime {
             return stored(idle);
         };
         let unapplied = if changed { RECORDED } else { idle };
+        // Managed releases an owned Fan Stop before the transition's first
+        // write (ServiceControlRuntime.cs 16861).
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(refused) = self.release_fan_stop_for_write(reader, deadline).await {
+            return Ok((
+                Outcome::blocked(format!("{unapplied} {}", refused.message)),
+                None,
+            ));
+        }
         let admission = admit_trigger(
             write_pause(reader, &storage)?,
             fresh.as_ref(),

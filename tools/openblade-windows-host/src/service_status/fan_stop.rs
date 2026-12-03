@@ -21,7 +21,7 @@ use crate::service_frame::invalid;
 pub(crate) const UNAVAILABLE: &str =
     "Fan stop is unavailable: the service backend and controller-loss recovery are not validated.";
 /// Managed `FanStopController.GetStatus` for a device without reviewed evidence.
-const NO_EVIDENCE: &str = "Fan stop has no reviewed evidence for this device.";
+pub(crate) const NO_EVIDENCE: &str = "Fan stop has no reviewed evidence for this device.";
 
 /// Managed `FanStopController`'s status message while startup ownership is
 /// unresolved.
@@ -183,8 +183,11 @@ impl Snapshot {
         settings: &FanStopSettings,
         eligibility: &Eligibility,
     ) -> Self {
-        let (state, reason) = eligibility.project(settings, false);
+        // Managed counts a Stopped or Starting status as a held Stop; without
+        // the guardian client no status reaches either.
         let status = self.fan_stop_mut();
+        let stop_held = matches!(status["state"].as_i64(), Some(2 | 5));
+        let (state, reason) = eligibility.project(settings, stop_held);
         status["settings"] = settings_json(settings);
         status["automationState"] = state.wire().into();
         status["automationPauseReason"] = reason.wire().into();
@@ -203,6 +206,183 @@ impl Snapshot {
     }
 }
 
+/// Managed `FanStopState`.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub(crate) mod state {
+    pub(crate) const UNAVAILABLE: i32 = 0;
+    pub(crate) const INACTIVE: i32 = 1;
+    pub(crate) const STOPPED: i32 = 2;
+    pub(crate) const AUTOMATIC: i32 = 3;
+    pub(crate) const RECOVERY_REQUIRED: i32 = super::RECOVERY_REQUIRED;
+    pub(crate) const STARTING: i32 = 5;
+    pub(crate) const RETURNING_TO_AUTOMATIC: i32 = 6;
+}
+
+/// Managed `FanStopMode`.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub(crate) mod mode {
+    pub(crate) const AUTOMATIC: i32 = 0;
+    pub(crate) const STOP: i32 = 1;
+}
+
+/// What the guardian controller publishes: its `FanStopStatus` members and
+/// the client's availability, from which `Snapshot::with_fan_stop_guardian`
+/// derives managed `FanStopController.GetStatus`.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Guardian {
+    pub(crate) requested_mode: i32,
+    pub(crate) state: i32,
+    pub(crate) can_stop: bool,
+    pub(crate) can_return_to_automatic: bool,
+    pub(crate) normal_fan_control: Option<Value>,
+    pub(crate) message: Option<String>,
+    /// Managed `FanStopUnavailableReason` of the backend, `0` when available.
+    pub(crate) unavailable_reason: i32,
+    /// The backend's own unavailable message, where it has one.
+    pub(crate) unavailable_message: Option<String>,
+}
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+impl Guardian {
+    /// The states managed `GetStatus` publishes whatever the evidence and
+    /// the backend's availability are.
+    pub(crate) fn retained(&self) -> bool {
+        matches!(
+            self.state,
+            state::RECOVERY_REQUIRED
+                | state::STOPPED
+                | state::STARTING
+                | state::RETURNING_TO_AUTOMATIC
+        )
+    }
+}
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+impl Snapshot {
+    /// Managed `FanStopController.GetStatus` and `ProjectFanStopStatus`'s
+    /// `SupportsFanStop`, over what the guardian controller published
+    /// (`ServiceControlRuntime.FanStop.cs:236-256`). A held, starting,
+    /// returning or fenced status is published as it is; otherwise a device
+    /// without reviewed evidence keeps the no-evidence status, an
+    /// unavailable backend publishes its reason with its own message or the
+    /// controller's, and an available one the controller's status. It
+    /// overwrites every member it decides, so a status it already projected
+    /// projects the same.
+    pub(crate) fn with_fan_stop_guardian(mut self, guardian: &Guardian, evident: bool) -> Self {
+        let available = guardian.unavailable_reason == 0;
+        let public = public_status();
+        let status = self.fan_stop_mut();
+        let mut write = |requested_mode: i32,
+                         state: i32,
+                         reason: i32,
+                         can_stop: bool,
+                         can_return: bool,
+                         normal: Value,
+                         message: Value| {
+            status["requestedMode"] = requested_mode.into();
+            status["state"] = state.into();
+            status["unavailableReason"] = reason.into();
+            status["canStop"] = can_stop.into();
+            status["canReturnToAutomatic"] = can_return.into();
+            status["normalFanControl"] = normal;
+            status["message"] = message;
+        };
+        if guardian.retained() || evident && available {
+            write(
+                guardian.requested_mode,
+                guardian.state,
+                0,
+                guardian.can_stop,
+                guardian.can_return_to_automatic,
+                guardian.normal_fan_control.clone().unwrap_or(Value::Null),
+                guardian.message.clone().map_or(Value::Null, Value::from),
+            );
+        } else if evident {
+            write(
+                mode::AUTOMATIC,
+                state::UNAVAILABLE,
+                guardian.unavailable_reason,
+                false,
+                false,
+                Value::Null,
+                guardian
+                    .unavailable_message
+                    .as_deref()
+                    .unwrap_or(UNAVAILABLE)
+                    .into(),
+            );
+        } else {
+            write(
+                mode::AUTOMATIC,
+                state::UNAVAILABLE,
+                UNSUPPORTED_DEVICE,
+                false,
+                false,
+                Value::Null,
+                public["message"].clone(),
+            );
+        }
+        // Capability is the backend's potential; the current admission stays
+        // in `canStop`.
+        if let Some(capabilities) = self.capabilities.as_mut() {
+            let evidence = ["hasFanStopTrialEvidence", "hasFanStopSourceEvidence"]
+                .into_iter()
+                .any(|member| capabilities.get(member).and_then(Value::as_bool) == Some(true));
+            if let Some(supported) = capabilities.get_mut("supportsFanStop") {
+                *supported = (evidence && available).into();
+            }
+        }
+        self
+    }
+
+    /// Managed `FanStopStatus.State`, as published.
+    pub(crate) fn fan_stop_state(&self) -> Option<i64> {
+        self.feature_fields
+            .get("fanStopStatus")?
+            .get("state")?
+            .as_i64()
+    }
+
+    /// Managed `CanStop` for the caller this status is projected for
+    /// (`RefreshAsync`): it describes the next possible activation, so it
+    /// applies only while nothing is held, Inactive or Automatic.
+    pub(crate) fn with_fan_stop_can_stop(mut self, can_stop: bool) -> Self {
+        let idle = [state::INACTIVE, state::AUTOMATIC].map(i64::from);
+        if self
+            .fan_stop_state()
+            .is_some_and(|state| idle.contains(&state))
+        {
+            self.fan_stop_mut()["canStop"] = can_stop.into();
+        }
+        self
+    }
+
+    /// This status with `message` as its message (managed `current with
+    /// { Message = ... }`).
+    pub(crate) fn with_status_message(mut self, message: &str) -> Self {
+        self.message = message.into();
+        self
+    }
+
+    /// Managed `ResolveCurrentFanIntent` as this status publishes it: the
+    /// desired fan control a Stop leaves saved.
+    pub(crate) fn desired_fan_control(&self) -> Option<Value> {
+        self.desired_state.feature_fields.get("fanControl").cloned()
+    }
+
+    /// The confirmed performance preset of a status that still carries its
+    /// last thermal read: managed `ConfirmedState.Performance`. A status
+    /// whose read expired carries none.
+    pub(crate) fn confirmed_preset(&self) -> Option<i32> {
+        let preset = self
+            .confirmed_state
+            .as_ref()?
+            .get("performance")?
+            .as_i64()?;
+        i32::try_from(preset).ok()
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

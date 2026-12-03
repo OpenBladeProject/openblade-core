@@ -152,6 +152,15 @@ mod shortcut;
 pub(super) use fan::FanRequest;
 #[cfg(feature = "service-fan-stop-v1")]
 pub(super) use fan_stop::FanStopRequest;
+#[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
+pub(super) use fan_stop::service::DEFERRED as FAN_STOP_DEFERRED;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+// Only the native composition, which no test builds, composes the controller.
+#[cfg_attr(test, allow(unused_imports))]
+pub(super) use fan_stop::service::{
+    Continuity as FanStopContinuity, MAINTENANCE_INTERVAL as FAN_STOP_MAINTENANCE,
+    new_operation as new_fan_stop_operation,
+};
 #[cfg(feature = "service-performance-shortcut-v1")]
 pub(super) use shortcut::Source as ShortcutSource;
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -554,6 +563,11 @@ pub(super) struct Runtime {
     // Managed's automatic Fan Stop eligibility (`fan_stop::Automation`).
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop: Rc<RefCell<fan_stop::Automation>>,
+    // The guardian controller of an owned Fan Stop (`fan_stop::service`): set
+    // by the native composition and by tests. Unset serves Fan Stop as a
+    // composition without a guardian does.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fan_stop_guardian: Rc<std::cell::OnceCell<Rc<fan_stop::service::Service>>>,
     // The lighting doubt latch, the session layout byte and the owned Static
     // renderer (`lighting::Session`).
     #[cfg(feature = "service-lighting-v1")]
@@ -850,6 +864,8 @@ impl Runtime {
             gpu: Rc::default(),
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop: Rc::default(),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop_guardian: Rc::default(),
             #[cfg(feature = "service-lighting-v1")]
             lighting: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1156,6 +1172,8 @@ impl Runtime {
             gpu,
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop: Rc::default(),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop_guardian: Rc::default(),
             #[cfg(feature = "service-lighting-v1")]
             lighting: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1375,7 +1393,14 @@ impl Runtime {
                 .bind_private_user(&policy_sid);
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
-            runtime.project_saved_members(projected, &store, &policy_sid, session, query)
+            runtime.project_saved_members(
+                projected,
+                &store,
+                fresh.as_ref(),
+                &policy_sid,
+                session,
+                query,
+            )
         })
     }
     /// The private members every retained policy projection carries beside
@@ -1388,16 +1413,17 @@ impl Runtime {
         &self,
         projected: Snapshot,
         store: &Storage,
+        fresh: &dyn Fresh,
         sid: &str,
         session: u32,
         query: i32,
     ) -> io::Result<Snapshot> {
         #[cfg(feature = "service-fan-stop-v1")]
-        let projected = self.project_fan_stop(projected, store, sid, session)?;
+        let projected = self.project_fan_stop(projected, store, fresh, sid, session)?;
         #[cfg(feature = "service-lighting-v1")]
         let projected =
             projected.lighting_intent(store.verified_lighting_override(query)?.as_ref());
-        let _ = (store, sid, session, query);
+        let _ = (store, fresh, sid, session, query);
         Ok(projected)
     }
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
@@ -1545,6 +1571,14 @@ impl Runtime {
             }
         };
         fresh.verify_health()?;
+        // Managed releases an owned Fan Stop before a Performance write
+        // (ServiceControlRuntime.cs 6913 for HyperBoost, 15164 for a scoped
+        // intent, 16861 for a transition), and refuses while its recovery
+        // is required.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(refused) = self.release_fan_stop_for_write(&reader, deadline).await {
+            return Ok(Stepped::new(refused, None));
+        }
         // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176 for
         // a scoped intent, 6921 for HyperBoost, 16870 for a transition), then
         // the unsettled journal.

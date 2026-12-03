@@ -520,6 +520,19 @@ impl Runtime {
         // so either refusal is retried once it clears (`Pending::gpu_pending`,
         // `Pending::paused`).
         let deadline = Instant::now() + crate::service_frame::RECONCILE_BUDGET;
+        // Managed `HandleGuardianPowerBoundaryAsync`: an owned Fan Stop keeps
+        // a boundary to battery or to a supply only its owner may classify,
+        // and the pause below then parks this debt until the owner releases;
+        // a known stronger supply returns the fans to Auto first.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        {
+            use openblade_domain::fan_stop::eligibility::power;
+            let source = match fresh.on_battery() {
+                Some(true) => power::BATTERY,
+                _ => power::EXTERNAL_UNKNOWN,
+            };
+            self.fan_stop_power_boundary(reader, source, deadline).await;
+        }
         let paused = reader.laptop_control_pause().is_some();
         let pause = write_pause(reader, &storage)?;
         let classes =

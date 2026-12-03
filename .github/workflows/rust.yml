@@ -884,6 +884,40 @@ jobs:
             throw "No fenced_startup tests ran."
           }
 
+      # The Service's owned Fan Stop: the backend, the controller and the
+      # hardware delegation over the scripted guardian client, alone and
+      # beside every writer the delegation refuses. No guardian process, pipe
+      # or device is reached.
+      - name: Test the Fan Stop guardian backend and its hardware delegation
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = '../tools/openblade-windows-host/Cargo.toml'
+          $widest = 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'
+          # Capture the exit code instead of throwing, so the output is printed first.
+          $PSNativeCommandUseErrorActionPreference = $false
+          # The client contract and its scripted client, in the library.
+          $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-client-v1 -- fan_stop_client
+          $exit = $LASTEXITCODE
+          $output
+          if ($exit -ne 0) {
+            throw "fan_stop_client failed (exit $exit)."
+          }
+          if (-not ($output -match '^test result: ok. [1-9]')) {
+            throw "No fan_stop_client tests ran."
+          }
+          foreach ($features in @('service-fan-stop-guardian-client-v1', "$widest,service-fan-stop-guardian-client-v1")) {
+            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-service-candidate --features $features -- fan_stop
+            $exit = $LASTEXITCODE
+            $output
+            if ($exit -ne 0) {
+              throw "fan_stop failed with $features (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok. [1-9]')) {
+              throw "No fan_stop tests ran with $features."
+            }
+          }
+
       # Tests compile the installed Agent's endpoints but not its monitor
       # wiring, which only a non-test build selects. Check that build with
       # the GPU endpoint alone and beside Battery and every Display write.
@@ -967,6 +1001,9 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1,service-session-power-relay-v1'),
               # The Fan Stop startup fence beside every writer it holds.
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'),
+              # The Fan Stop guardian backend alone and beside those writers.
+              @('openblade-windows-service-candidate', 'service-fan-stop-guardian-client-v1'),
+              @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-stop-guardian-client-v1'),
               @('openblade-windows-agent-candidate', 'agent-display-brightness-write-v1'),
               @('openblade-windows-agent-candidate', 'agent-display-profile-apply-v1'),
               @('openblade-windows-agent-candidate', 'agent-battery-report-v1'),

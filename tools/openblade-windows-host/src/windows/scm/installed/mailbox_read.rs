@@ -1711,9 +1711,10 @@ impl ReadSource {
                 return Ok(None);
             }
             // Managed `ObserveAsync` returns without observing while its
-            // guardian blocks ordinary hardware (`fan_stop_startup`).
+            // guardian blocks ordinary hardware (`fan_stop_startup`): while
+            // recovery is required, and while the hardware is delegated.
             #[cfg(feature = "service-fan-stop-v1")]
-            if source.fan_stop_startup.fenced() {
+            if source.fan_stop_startup.blocks() {
                 source.decorate(&publisher, None)?;
                 return Ok(None);
             }
@@ -2224,10 +2225,63 @@ impl ReadSource {
         }
         false
     }
+    /// Managed `BlocksOrdinaryHardware`: recovery is required, or the
+    /// hardware is delegated to a Fan Stop guardian; false in a composition
+    /// without the guardian store.
+    #[cfg_attr(not(feature = "service-keyboard-driver-mode-v1"), allow(dead_code))]
+    pub(super) fn fan_stop_blocks(&self) -> bool {
+        #[cfg(feature = "service-fan-stop-v1")]
+        if self.fan_stop_startup.blocks() {
+            return true;
+        }
+        false
+    }
     /// The guardian reservation read at start.
     #[cfg(feature = "service-fan-stop-v1")]
     pub(super) fn fan_stop_startup(&self) -> &super::fan_stop_startup::Startup {
         &self.fan_stop_startup
+    }
+    /// Whether no mutation's settlement is retained unresolved and no
+    /// activation is in doubt: part of managed `TransactionResolved` for a
+    /// Fan Stop admission.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(super) fn settled(&self) -> bool {
+        self.phase.get() != MutationPhase::Fenced && self.unsettled.borrow().is_none()
+    }
+    /// Managed `AcquireFanStopHardwareLeaseAsync`
+    /// (`WindowsVerifiedBladeDeviceProvider.cs:3203-3225`): delegates the
+    /// control hardware to one guardian operation.
+    ///
+    /// The flag is set first, so every later observation, writer and job is
+    /// refused at once (`Startup::blocks`, `laptop_control_pause`, `mutate`,
+    /// `mutate_cleanup_in`). Then the operation in flight drains: this waits
+    /// for the serialization every read and job holds, joins a mutation a
+    /// canceled caller left running and stops the reader. The reader is not
+    /// rebuilt until the delegation drops (`drain_mutation`), after which the
+    /// next observation restarts it with fresh custody.
+    ///
+    /// `Undelegated::InDoubt` is ambiguity: a job that could not be joined,
+    /// a settlement left unresolved or a reader that did not confirm its
+    /// stop may still exchange with the device, or may have submitted.
+    /// Nothing is retried; the caller fences. `Undelegated::Clean` refuses
+    /// with nothing in doubt. Either way, and when this future is dropped
+    /// while it waits, the flag is cleared again.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(super) async fn delegate_fan_stop(
+        &self,
+    ) -> Result<super::fan_stop_startup::Delegation, super::fan_stop_startup::Undelegated> {
+        use super::fan_stop_startup::Undelegated::{Clean, InDoubt};
+        let delegation = self.fan_stop_startup.delegate().ok_or(Clean)?;
+        let _serial = self.operation.lock().await;
+        // A failed integrity check is retained by the custody; the next
+        // request raises it.
+        self.lease.verify_integrity().map_err(|_| Clean)?;
+        if !self.settled() {
+            return Err(InDoubt(deny()));
+        }
+        self.drain_mutation(false).await.map_err(InDoubt)?;
+        self.stop_reader().await.map_err(InDoubt)?;
+        Ok(delegation)
     }
     /// Managed `LaptopControlExecutor.RequiresReconciliation` and its
     /// `PendingMessage`: why every control write pauses while the one-shot
@@ -2300,6 +2354,10 @@ impl ReadSource {
     }
     pub(super) fn current_policy(&self, value: Snapshot) -> io::Result<Snapshot> {
         self.lease.verify_integrity()?;
+        // The guardian controller's status, before the private projection
+        // reads the held Stop from it (`with_fan_stop_automation`).
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let value = self.fan_stop_startup.project(value);
         let value = project_private_policy(
             value,
             crate::service_status::PrivatePolicyFamily::Thermal,
@@ -2375,6 +2433,10 @@ impl ReadSource {
         ("Performance shortcut preview was published.", changed)
     }
     async fn drain_mutation(&self, reconstruct: bool) -> io::Result<()> {
+        // A delegated reader stays stopped: only the guardian owner sends
+        // HID traffic until its lease drops (`delegate_fan_stop`).
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let reconstruct = reconstruct && !self.fan_stop_startup.delegated();
         let active = self.mutation.borrow().clone();
         let mut settlement_error = None;
         if let Some((worker, permit)) = active {
@@ -2460,6 +2522,13 @@ impl ReadSource {
         deadline: Instant,
     ) -> io::Result<Option<crate::discovery::performance::ObservedPerformance>> {
         let _serial = self.operation.lock().await;
+        // Managed refuses every hardware operation while its guardian holds
+        // the delegation (`EnterHardwareOperationAsync`), the owned fan
+        // handback included: only the owner returns its fans to Auto.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if self.fan_stop_startup.delegated() {
+            return Err(deny());
+        }
         // Managed blocks the HyperBoost exit (`SetHyperBoostCoreAsync`,
         // ServiceControlRuntime.cs 6909) and the driver-mode release (13854)
         // while the guardian startup requires recovery; their callers refuse
@@ -2527,6 +2596,12 @@ impl ReadSource {
     ) -> io::Result<Option<crate::discovery::performance::ObservedPerformance>> {
         let factory = self.factories.as_ref().ok_or_else(deny)?;
         let _serial = self.operation.lock().await;
+        // Every writer pauses on the delegation before it gets here
+        // (`laptop_control_pause`); this refuses whatever did not.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if self.fan_stop_startup.delegated() {
+            return Err(deny());
+        }
         // No retained fan pair outlives a write that may change the fans; a
         // 00/04 keyboard write cannot (`changes_fans`).
         #[cfg(feature = "service-live-readings-v1")]

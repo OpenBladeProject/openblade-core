@@ -30,6 +30,19 @@
 //! Nothing here reconciles the store: managed clears the fence only through
 //! the guardian, which this composition does not run, so it lasts for the
 //! process.
+//!
+//! With the guardian client (`service-fan-stop-guardian-client-v1`) the same
+//! handle also carries what an owned Stop adds to that fence (`Hold`):
+//!
+//! - the hardware delegation, managed `fanStopDelegated`
+//!   (`WindowsVerifiedBladeDeviceProvider.cs:3203-3250`): set before the
+//!   mailbox reader drains, cleared only by the lease the backend drops on
+//!   the owner's released receipt. While it is set every writer pauses with
+//!   managed `GuardianHardwareBlockedMessage`, observation stops, and the
+//!   mailbox reader refuses every job, a cleanup included;
+//! - a fence raised after start (managed `FanStopController.Fence`), which
+//!   is never cleared in the process and pauses with its own message;
+//! - the controller's status, which the status projection publishes.
 use crate::service_status::fan_stop::RECOVERY;
 use openblade_domain::fan_stop::reservation::StartupDisposition;
 use std::sync::{
@@ -37,10 +50,20 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub(super) use hold::{Delegation, GUARDIAN_BLOCKED, Undelegated};
+
+#[derive(Debug)]
+struct Shared {
+    disposition: AtomicI32,
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    hold: hold::Hold,
+}
+
 /// The disposition the Service read at start, shared by the status
 /// projection and the mailbox reader's writers.
 #[derive(Clone, Debug)]
-pub(super) struct Startup(Arc<AtomicI32>);
+pub(super) struct Startup(Arc<Shared>);
 
 impl Default for Startup {
     fn default() -> Self {
@@ -50,11 +73,15 @@ impl Default for Startup {
 
 impl Startup {
     pub(super) fn new(disposition: StartupDisposition) -> Self {
-        Self(Arc::new(AtomicI32::new(disposition.wire())))
+        Self(Arc::new(Shared {
+            disposition: AtomicI32::new(disposition.wire()),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            hold: Default::default(),
+        }))
     }
 
     pub(super) fn disposition(&self) -> StartupDisposition {
-        match self.0.load(Ordering::Acquire) {
+        match self.0.disposition.load(Ordering::Acquire) {
             1 => StartupDisposition::Clear,
             2 => StartupDisposition::Unresolved,
             _ => StartupDisposition::Unknown,
@@ -62,17 +89,46 @@ impl Startup {
     }
 
     pub(super) fn set(&self, disposition: StartupDisposition) {
-        self.0.store(disposition.wire(), Ordering::Release);
+        self.0
+            .disposition
+            .store(disposition.wire(), Ordering::Release);
     }
 
-    /// Managed `RequiresRecovery` from startup.
+    /// Managed `RequiresRecovery`: from startup, or from a fence raised
+    /// since.
     pub(super) fn fenced(&self) -> bool {
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if self.0.hold.fence().is_some() {
+            return true;
+        }
         self.disposition() != StartupDisposition::Clear
     }
 
-    /// The message every fenced writer and mode request replies with.
+    /// The message every paused writer and mode request replies with:
+    /// managed's `BlocksOrdinaryHardware` reply, the recovery status message
+    /// while recovery is required and the delegation's otherwise
+    /// (`ServiceControlRuntime.cs:3422-3425`).
     pub(super) fn pause(&self) -> Option<String> {
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        {
+            if let Some(fence) = self.0.hold.fence() {
+                return Some(fence);
+            }
+            if self.disposition() == StartupDisposition::Clear {
+                return self.delegated().then(|| GUARDIAN_BLOCKED.into());
+            }
+        }
         self.fenced().then(|| RECOVERY.into())
+    }
+
+    /// Managed `BlocksOrdinaryHardware`: recovery is required or the
+    /// hardware is delegated to a guardian.
+    pub(super) fn blocks(&self) -> bool {
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if self.delegated() {
+            return true;
+        }
+        self.fenced()
     }
 
     /// Reads the installed store into this handle.
@@ -82,6 +138,125 @@ impl Startup {
         self.set(openblade_domain::fan_stop::reservation::inspect_startup(
             &store,
         ));
+    }
+}
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod hold {
+    use super::Startup;
+    use crate::service_status::fan_stop::Guardian;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    /// Managed `ServiceControlRuntime.GuardianHardwareBlockedMessage`.
+    pub(in super::super) const GUARDIAN_BLOCKED: &str =
+        "Ordinary hardware cleanup is blocked by the active fan guardian delegation.";
+
+    #[derive(Debug, Default)]
+    pub(super) struct Hold {
+        delegated: AtomicBool,
+        evident: AtomicBool,
+        fence: Mutex<Option<String>>,
+        status: Mutex<Option<Guardian>>,
+    }
+
+    impl Hold {
+        pub(super) fn fence(&self) -> Option<String> {
+            self.fence.lock().ok()?.clone()
+        }
+    }
+
+    /// Why the hardware was not delegated (`ReadSource::delegate_fan_stop`).
+    #[derive(Debug)]
+    pub(in super::super) enum Undelegated {
+        /// Nothing is in doubt: the Stop is refused before dispatch.
+        Clean,
+        /// An operation in flight could not be drained, or its submission
+        /// is unresolved.
+        InDoubt(std::io::Error),
+    }
+
+    /// The hardware delegation of one guardian operation (managed's lease,
+    /// `AcquireFanStopHardwareLeaseAsync`): the flag is set while this
+    /// lives, and dropping it is the release.
+    #[derive(Debug)]
+    pub(in super::super) struct Delegation(Startup);
+
+    impl Drop for Delegation {
+        fn drop(&mut self) {
+            self.0.0.hold.delegated.store(false, Ordering::Release);
+        }
+    }
+
+    impl Startup {
+        /// Managed `fanStopDelegated`.
+        pub(in super::super) fn delegated(&self) -> bool {
+            self.0.hold.delegated.load(Ordering::Acquire)
+        }
+
+        /// Sets the delegation flag, which refuses every later hardware
+        /// operation at once; the caller then drains the one in flight.
+        /// `None` while another delegation lives.
+        pub(in super::super) fn delegate(&self) -> Option<Delegation> {
+            self.0
+                .hold
+                .delegated
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .ok()
+                .map(|_| Delegation(self.clone()))
+        }
+
+        /// Managed `FanStopController.Fence`: recovery is required from now
+        /// on, with `message` as the status message. A poisoned lock keeps
+        /// the fence: `fenced` then reads the disposition it forces here.
+        pub(in super::super) fn fence(&self, message: &str) {
+            match self.0.hold.fence.lock() {
+                Ok(mut fence) => *fence = Some(message.into()),
+                Err(_) => self.set(super::StartupDisposition::Unknown),
+            }
+        }
+
+        /// Whether the host matched the model with reviewed Fan Stop
+        /// evidence (`status_source::has_fan_stop_evidence`).
+        pub(in super::super) fn evident(&self) -> bool {
+            self.0.hold.evident.load(Ordering::Acquire)
+        }
+
+        pub(in super::super) fn set_evident(&self, evident: bool) {
+            self.0.hold.evident.store(evident, Ordering::Release);
+        }
+
+        /// The controller's status as it last published it.
+        pub(in super::super) fn status(&self) -> Option<Guardian> {
+            self.0.hold.status.lock().ok()?.clone()
+        }
+
+        /// `value` with the controller's status as managed `GetStatus`
+        /// publishes it (`Snapshot::with_fan_stop_guardian`). A startup
+        /// that was not Clear keeps the recovery status the base carries.
+        pub(in super::super) fn project(
+            &self,
+            value: crate::service_status::Snapshot,
+        ) -> crate::service_status::Snapshot {
+            match self.status() {
+                Some(guardian) if self.disposition() == super::StartupDisposition::Clear => {
+                    value.with_fan_stop_guardian(&guardian, self.evident())
+                }
+                _ => value,
+            }
+        }
+
+        /// Publishes the controller's status; true when it changed.
+        pub(in super::super) fn publish(&self, status: Guardian) -> bool {
+            let Ok(mut held) = self.0.hold.status.lock() else {
+                return false;
+            };
+            let changed = held.as_ref() != Some(&status);
+            *held = Some(status);
+            changed
+        }
     }
 }
 
