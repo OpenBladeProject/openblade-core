@@ -104,9 +104,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         let mode = query.decode(&frame[1..]).ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         Some(mode)
@@ -325,9 +323,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
         limit.wait(SETTLE).await.ok()?;
         attempt.checkpoint(&mut authorize, admission, limit).ok()?;
         let (length, reply) = attempt.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || reply[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &reply)?;
         // The reply must correlate (ID, class, command, status, checksum) and
         // echo the setter arguments byte for byte.
         set.acknowledge(&reply[1..]).ok()?;

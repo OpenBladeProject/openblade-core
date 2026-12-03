@@ -727,9 +727,7 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         acknowledge(&frame[1..])?;
         permit.record(acknowledged).ok()
     }
@@ -1021,17 +1019,7 @@ impl Power {
         }
     }
 }
-fn watts(level: u8) -> Option<u16> {
-    const LEVELS: [u16; 16] = [
-        0, 40, 45, 60, 65, 80, 90, 100, 120, 130, 150, 180, 200, 230, 250, 310,
-    ];
-    match level {
-        0x11 => Some(280),
-        0x12 => Some(330),
-        0x13 => Some(400),
-        _ => LEVELS.get(level as usize).copied(),
-    }
-}
+use openblade_protocol::adapter_power::{AdapterPowerQuery, watts};
 impl<P: Port> Attempt<'_, P, ReadAdmission> {
     pub(super) async fn read_power(
         &mut self,
@@ -1041,18 +1029,18 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         limit: Limit<'_>,
     ) -> Option<Power> {
         self.checkpoint(authorize, admission, limit).ok()?;
-        let query = RazerReport::create(id, 7, 0x8c, &[0, 0]).ok()?;
+        // The protocol crate's shared 07/8C query (the guardian's too).
+        let query = AdapterPowerQuery::new(id);
         let mut frame = [0; FRAME_LENGTH];
         frame[1..].copy_from_slice(&query.encode());
+        let query = query.request();
         self.transfer(Transfer::SendGetter(frame), limit)
             .await
             .ok()?;
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         // A correlated terminal rejection completed the query without wattage;
         // every other validation failure is no reading at all.
         if query.is_completed_rejection(&frame[1..]) {

@@ -8,6 +8,13 @@ publish.workspace = true
 
 [features]
 controller-process-compile-check = ["windows-sys/Win32_System_Services"]
+# The laptop control HID transport: one collection opened by path, its
+# metadata, and overlapped feature reports of caller-typed requests. Callers
+# select and admit the exact collection and review every request they send.
+control-hid-feature-report = [
+    "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
+    "windows-sys/Win32_Devices_HumanInterfaceDevice",
+]
 # Fan Stop guardian admission readers and the reviewed InpOut driver file
 # pin. Queries only: zero-access HID identity opens, no InpOut open, service
 # control or setting change. profile-set supplies managed's OrdinalIgnoreCase.

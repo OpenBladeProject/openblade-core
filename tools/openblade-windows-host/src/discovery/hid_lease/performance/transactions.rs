@@ -29,13 +29,13 @@
 //! quarantines the IDs its journal names whose replies, answered or not, an
 //! earlier process may have left there (`quarantine`).
 
-use openblade_protocol::{REPORT_LENGTH, RazerReport};
+use openblade_protocol::RazerReport;
 use std::{
     hash::{BuildHasher, RandomState},
     sync::{Mutex, MutexGuard},
 };
 
-use super::{FRAME_LENGTH, Frame};
+use super::{Frame, report_id_zero_reply};
 
 // 0 is reserved by the report API and the durable records refuse 255.
 const FIRST: u8 = 1;
@@ -278,8 +278,7 @@ pub(super) fn terminal_reply(sent: &Frame, length: usize, reply: &Frame) -> Opti
     let payload = report.get(8..8 + usize::from(report[5]))?;
     let request = RazerReport::create(id, class, command, payload).ok()?;
     let response = &reply[1..];
-    (matches!(length, REPORT_LENGTH | FRAME_LENGTH)
-        && reply[0] == 0
+    (report_id_zero_reply(length, reply).is_some()
         && (request.validate_response(response, None).is_ok()
             || request.is_completed_rejection(response)))
     .then_some((id, class, command))

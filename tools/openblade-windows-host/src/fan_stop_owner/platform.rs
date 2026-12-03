@@ -9,11 +9,15 @@
 //! (`admission::capture::Stage::fresh_per_submission`).
 
 use super::kept::Kept;
-use super::seams::{Clock, Host, PowerQueryFailed, Safety};
-use openblade_domain::fan_stop::admission::capture::{
-    self, CaptureFailure, Metadata, Reused, Sources,
+use super::seams::{
+    Clock, Host, PowerQueryFailed, Safety, SafetyBinding, VolatileSources,
+    observe_volatile_admission,
 };
-use openblade_domain::fan_stop::admission::driver::{HeldDriver, SERVICE_RUNNING};
+use openblade_domain::fan_stop::admission::SourceError;
+use openblade_domain::fan_stop::admission::capture::{
+    self, Controllers, Metadata, Reused, Sources,
+};
+use openblade_domain::fan_stop::admission::driver::HeldDriver;
 use openblade_domain::fan_stop::admission::service::{
     self, ADMISSION_REFUSED, Assessment, Handoff,
 };
@@ -21,7 +25,7 @@ use openblade_domain::fan_stop::contract::Contract;
 use openblade_domain::fan_stop::eligibility::power;
 use openblade_domain::fan_stop::journal::Identity;
 use openblade_domain::fan_stop::mailbox::{Mailbox, Options};
-use openblade_domain::fan_stop::sampler::{self, SafetySnapshot, VolatileMetadata};
+use openblade_domain::fan_stop::sampler::{self, SafetySnapshot, SessionMetadata};
 use openblade_domain::fan_stop::{EndReason, FanStopSettings};
 
 /// Managed `RefuseEntry`'s diagnostic bound, in UTF-16 code units.
@@ -29,6 +33,9 @@ const ENTRY_REFUSAL_LIMIT: usize = 640;
 
 /// The owner's mailbox bounds (managed `So6120SessionOptions.Default`).
 pub(super) const MAILBOX_OPTIONS: Options = Options::DEFAULT;
+/// Managed `RequireSystem` and `RequireSystemSession`, as one refusal.
+const SYSTEM_SESSION_REQUIRED: &str =
+    "The fan guardian requires the installed LocalSystem service in session zero.";
 
 /// The mailbox over this owner's port: released only explicitly.
 pub(super) type OwnedMailbox<H> = Kept<Mailbox<<H as Host>::Port>>;
@@ -172,9 +179,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
     }
 
     fn acquire_admitted(&mut self) -> Result<Mailbox<H::Port>, Failure> {
-        let metadata = self
-            .read_metadata()
-            .map_err(|failure| Failure::invalid_operation(failure.message()))?;
+        let metadata = self.read_metadata()?;
         // The run binds the first admitted capture's console session.
         self.console = metadata.stamp.console_session;
         self.require_admission(&metadata)?;
@@ -186,9 +191,10 @@ impl<H: Host, C: Clock> Platform<H, C> {
         }
         // A new sensor worker is prepared and live before the fan interface
         // opens; cold readiness never substitutes for a fresh sample.
+        let binding = self.binding();
         let safety = self
             .host
-            .start_safety(self.delegation.settings)
+            .start_safety(self.delegation.settings, binding)
             .map_err(|outcome| {
                 Failure::invalid_operation(service::initial_refusal(
                     "CpuReaderPreparation",
@@ -219,9 +225,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
             .pin_driver(&windows_directory, metadata.driver.file_path.as_deref())
             .map_err(Failure::invalid_operation)?;
         self.pin = Some(Kept::new(pin));
-        let metadata = self
-            .read_metadata()
-            .map_err(|failure| Failure::invalid_operation(failure.message()))?;
+        let metadata = self.read_metadata()?;
         self.require_admission(&metadata)?;
         let pin = self
             .pin
@@ -233,9 +237,15 @@ impl<H: Host, C: Clock> Platform<H, C> {
             .map_err(|refused| Failure::new(refused.kind, refused.message))
     }
 
-    /// Managed `ReadMetadata`: one capture, reusing the pin and the boot EC
-    /// version once both exist.
-    fn read_metadata(&self) -> Result<Metadata, CaptureFailure> {
+    /// Managed `ReadMetadata`: `RequireSystemSession`, then one capture,
+    /// reusing the pin and the boot EC version once both exist.
+    fn read_metadata(&self) -> Result<Metadata, Failure> {
+        if !self.host.system_session() {
+            return Err(Failure::new(
+                "UnauthorizedAccessException",
+                SYSTEM_SESSION_REQUIRED,
+            ));
+        }
         let clock = || self.clock.now();
         let sources = Sources {
             windows: self.host.process_windows(),
@@ -261,6 +271,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
             &sources,
             reused,
         )
+        .map_err(|failure| Failure::invalid_operation(failure.message()))
     }
 
     /// Managed `So6120ServiceDutyPlatform.Assess`, now on the owner's clock.
@@ -292,9 +303,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
     /// Managed `Capture` (`ISo6120SessionEvidenceSource`): a fresh capture
     /// stamped with the run's console session, admitted once.
     fn capture_admitted(&mut self) -> Result<Metadata, Failure> {
-        let mut metadata = self
-            .read_metadata()
-            .map_err(|failure| Failure::invalid_operation(failure.message()))?;
+        let mut metadata = self.read_metadata()?;
         metadata.stamp.console_session = self.console;
         self.require_admission(&metadata)?;
         Ok(metadata)
@@ -332,23 +341,30 @@ impl<H: Host, C: Clock> Platform<H, C> {
     /// admission and reads as unknown. A query that does not return a typed
     /// reply leaves the power path unresolved and is never retried.
     pub(super) fn read_power_source(&mut self) -> Result<i32, PowerQueryFailed> {
-        let admitted = match self.read_metadata() {
-            Ok(metadata) => self.assess(&metadata) == Assessment::InputsMatched,
-            Err(_) => false,
+        // Managed names the exception `RequireAdmission(ReadMetadata())`
+        // threw: the SYSTEM-session check's `UnauthorizedAccessException`,
+        // or `InvalidOperationException` for unavailable metadata or a
+        // refused assessment.
+        let refusal = match self.read_metadata() {
+            Ok(metadata) if self.assess(&metadata) == Assessment::InputsMatched => None,
+            Ok(_) => Some("InvalidOperationException"),
+            Err(failure) => Some(failure.kind),
         };
-        if !admitted {
+        if let Some(exception) = refusal {
             self.power_timestamp = None;
             self.observed_power = power::EXTERNAL_UNKNOWN;
             if let Some(safety) = &mut self.safety {
                 safety.end(
                     EndReason::SafetyCondition,
-                    "Adapter-query admission refused before native submission (InvalidOperationException).",
+                    &format!(
+                        "Adapter-query admission refused before native submission ({exception})."
+                    ),
                 );
             }
             return Ok(power::EXTERNAL_UNKNOWN);
         }
         let started = self.clock.now();
-        match self.host.query_adapter_power() {
+        match self.host.query_adapter_power(self.contract) {
             Ok(state) => {
                 self.observed_power = sampler::classify(state);
                 self.power_timestamp = Some(started);
@@ -376,35 +392,17 @@ impl<H: Host, C: Clock> Platform<H, C> {
 
     /// Managed `ObserveVolatileAdmission` on the owner's worker.
     fn volatile_admission(&mut self) -> Result<sampler::VolatileAdmission, String> {
-        let started = self.clock.now();
-        let session = self
-            .host
-            .session_source()
-            .session()
-            .map_err(|error| format!("hresult=0x{:08X}", error.code))?;
-        let controllers = self
-            .host
-            .controller_source()
-            .controllers()
-            .map_err(|error| format!("hresult=0x{:08X}", error.code))?;
-        let completed = self.clock.now();
-        let metadata = VolatileMetadata {
-            started,
-            completed,
-            session,
-            controller_count: controllers.detected.len(),
-            service_running: controllers.open_blade_status == Some(SERVICE_RUNNING),
-            writer_pids: &controllers.writer_pids,
-        };
-        let now = self.clock.now();
-        let host = &mut self.host;
-        Ok(sampler::volatile_admission(
-            now,
-            &metadata,
-            self.console,
-            self.delegation.service_pid,
-            || host.original_service_running(),
-        ))
+        let binding = self.binding();
+        observe_volatile_admission(&self.clock, &mut HostVolatile(&mut self.host), binding)
+            .map_err(|error| format!("hresult=0x{:08X}", error.code))
+    }
+
+    /// The run's volatile-admission binding.
+    fn binding(&self) -> SafetyBinding {
+        SafetyBinding {
+            console: self.console,
+            service_pid: self.delegation.service_pid,
+        }
     }
 
     /// Managed `RefreshEntryAdmission`: volatile admission, the session,
@@ -598,5 +596,20 @@ fn describe_safety_refusal(sample: &SafetySnapshot) -> String {
     match &sample.detail {
         Some(own) => format!("{own} {detail}"),
         None => detail,
+    }
+}
+
+/// The owner's volatile-admission reads, answered by its host.
+struct HostVolatile<'a, H: Host>(&'a mut H);
+
+impl<H: Host> VolatileSources for HostVolatile<'_, H> {
+    fn session(&self) -> Result<SessionMetadata, SourceError> {
+        self.0.session_source().session()
+    }
+    fn controllers(&self) -> Result<Controllers, SourceError> {
+        self.0.controller_source().controllers()
+    }
+    fn original_service_running(&mut self) -> bool {
+        self.0.original_service_running()
     }
 }

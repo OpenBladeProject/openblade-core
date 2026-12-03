@@ -17,7 +17,7 @@
 //! the caller's stop in [`COAST_STOP_STEP`]s.
 
 use super::platform::{Delegation, Failure, OwnedMailbox, Platform, truncated};
-use super::seams::{Clock, Host};
+use super::seams::{Clock, Host, PresentJournalUnreadable};
 use super::session::{Session, SessionBoundary};
 use core::time::Duration;
 use openblade_domain::fan_stop::admission::service;
@@ -241,8 +241,9 @@ enum Resources<H: Host, C: Clock> {
 /// owner's whole life. A duplicate launch is refused there, as managed's
 /// "An SO6120 owner is already active."; `stop` itself cannot tell a live
 /// owner's journal from an earlier one's without new I/O, so a second call
-/// for a run whose journal exists ends in read-only recovery. Within the
-/// process, the mailbox open refuses a second owner as well.
+/// for a run whose journal exists, readable or not, ends in read-only
+/// recovery unless that journal reads complete. Within the process, the
+/// mailbox open refuses a second owner as well.
 pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> Started<H, C> {
     let progress = Progress::default();
     // Managed checks the caller's stop before any other work.
@@ -279,6 +280,19 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
             }
         };
     let controller_session = host.new_guid();
+    // Managed `Guid.NewGuid` cannot fail; the native source can, and the
+    // delegation check covers the Service's operation, not this session.
+    // Refuse an empty session identifier before acquisition.
+    if controller_session == OperationId::EMPTY {
+        return Started::Ended(refused(
+            &Failure::new(
+                "InvalidOperationException",
+                "A fresh controller session identifier was unavailable.",
+            ),
+            0,
+            EndReason::None,
+        ));
+    }
     let identity = Identity::for_service(
         &contract.evidence(),
         request.operation,
@@ -311,7 +325,7 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
                 "So6120ServicePowerReadException",
                 format!(
                     "The adapter read did not establish a resolved native operation ({}).",
-                    query.error
+                    query.describe()
                 ),
             );
             return Started::Ended(fail(
@@ -364,16 +378,39 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
 }
 
 /// The owner's check of an existing journal in its run root: absent is
-/// clear; a complete one ended this run already; anything else needs
-/// read-only reconciliation.
+/// clear; a complete one ended this run already; one that is present but
+/// cannot be read, or reads unresolved, needs read-only reconciliation; a
+/// store or run root that cannot be verified is refused.
 fn earlier_journal<H: Host, C: Clock>(files: &impl Files) -> Option<Terminal<H, C>> {
     let bytes = match files.read(journal::MAXIMUM_FILE_BYTES) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-        Err(error) => {
+        // A present journal it cannot open, check or read, such as one a
+        // live owner holds unshared, may record a submission: like an
+        // unresolved one, it needs read-only reconciliation, and nothing
+        // is acquired. Managed refuses at its `CreateNew` open instead
+        // (`Program.cs` 219, 322-345); this stays on the conservative side.
+        Err(error) if PresentJournalUnreadable::marks(&error) => {
             return Some(recovery_without_resources(format!(
-                "The run's journal could not be inspected ({:?}); it needs read-only reconciliation.",
-                error.kind()
+                "The run's journal exists but could not be read ({error}); it needs read-only reconciliation."
             )));
+        }
+        // Before any journal is found (the store or the run root), with
+        // nothing open and no EC command sent, managed's owner refuses with
+        // the failure's cause (`Program.cs` 219, 322-345); never retried.
+        Err(error) => {
+            let kind = if error.kind() == io::ErrorKind::PermissionDenied {
+                "UnauthorizedAccessException"
+            } else {
+                "IOException"
+            };
+            return Some(refused(
+                &Failure::new(
+                    kind,
+                    format!("The run's journal could not be inspected: {error}"),
+                ),
+                0,
+                EndReason::None,
+            ));
         }
         Ok(bytes) => bytes,
     };
@@ -634,7 +671,7 @@ impl<H: Host, C: Clock> PowerHooks for Hooks<'_, H, C> {
             .session()
             .platform
             .read_power_source()
-            .map_err(|query| Failure::new("So6120ServicePowerReadException", query.error))
+            .map_err(|query| Failure::new("So6120ServicePowerReadException", query.describe()))
     }
 
     /// Managed `ExecuteOwner`'s verification callback.

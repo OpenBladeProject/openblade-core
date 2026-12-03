@@ -3805,7 +3805,12 @@ Deviations from managed:
 - An existing journal in the run root is inspected before acquisition.
   Managed refuses it only at journal creation, after opening the port; the
   owner reports a pending one as recovery and a complete one as refused,
-  with nothing opened.
+  with nothing opened. A present journal it cannot open, check or read,
+  such as one a live owner holds unshared, is also recovery: it may record
+  a submission, so it is reconciled read-only rather than refused as
+  managed's failed `CreateNew` open is (`Program.cs` 219, 322-345). A
+  store or run root it cannot verify, before any journal is found, is
+  refused with its cause, as managed refuses.
 - A caller's verification read is admitted only while the held Stop's
   remaining verifications and Auto stay journalable. The journal is
   bounded (4096 records, 8 MiB) and each snapshot journals about 53
@@ -3837,6 +3842,116 @@ with managed and document its evidence scope; they are to be revisited
 after attended RZ09-0581 validation. The guardian performs the reviewed
 07/8C adapter-power query itself, under the Service's delegated lease, as
 managed does (AGENTS.md rule 6).
+
+### Guardian Windows host (slice 5c-2)
+
+`fan_stop_host` in `tools/openblade-windows-host`, behind
+`service-fan-stop-guardian-host-v1` (the owner's feature plus slice 5a's
+`fan-stop-port`), is the guardian process's `Host` and `Clock`. The process
+shell (slice 5c-1) builds one per run from the operation, the clock it also
+gives the owner, and a `Shell` of closures: the stop request, the delegated
+reservation, the original Service's liveness and the `ReturningToAutomatic`
+publication. The host performs no I/O for any of them.
+
+- Admission readers, the process facts, the driver pin and the typed
+  mailbox are slice 5a's, unchanged. `SharedPin` shares the pin with
+  5a's `open_mailbox`, which keeps its own share and its process latch;
+  `OwnerActive` and a failed device open keep managed's exception types and
+  messages.
+- The journal lives in the run root `<ProgramData>\OpenBlade\FanStopGuardian\<operation N>`.
+  The store is pinned and verified as the Service verifies it at startup
+  (`fan_stop_store`, shared with the Service). The run root is opened or
+  created relative to the store without following a reparse point, and
+  must be a plain directory that passes managed `VerifyProtectedPath`'s
+  owner and DACL rules. The file is created new and unshared with
+  write-through, rechecked, and every write is flushed before it returns.
+  Reads while the writer is held go through its handle. A read reports
+  not found exactly when the store, the run root or the file is absent;
+  any refused check reports another error.
+- The 07/8C query is the protocol crate's codec under managed
+  `FanStopAdapterPowerReader`'s policy: only the eight reviewed models, each
+  with its own gate; strict controller exclusivity before the open and again
+  immediately before submission; transaction 1 and a 5 s deadline; a
+  correlated, successful two-byte reply only, with no unclassified-response
+  allowance; and a state outside Synapse's classified set reads Unknown.
+  The query reaches the control-collection channel only as a report type
+  nothing else can build.
+- The production channel, `WindowsAdapterChannel`, runs that report over
+  the shared control HID transport (`openblade_platform_windows::control_hid`,
+  feature `control-hid-feature-report`), which the Service's firmware and
+  matrix leases also use. Each exchange selects the contract's one control
+  collection under the admission HID rule and opens it as managed's control
+  opener does: read/write, or with zero access when Windows denies that
+  open (`ERROR_ACCESS_DENIED` only), since feature reports need no data
+  access. The Service's firmware lease opens the control collection the
+  same way; its matrix leases stay read/write only, as managed's matrix
+  writer does. Either handle must describe the contract's identity: the
+  exchange requires it, rechecks exclusivity on the opened collection
+  before the set and the identity before the get, and keeps managed's 30 ms
+  settle and 3 s exchange timeout. As managed does, it checks its deadline
+  immediately before the set and the get and issues neither once the
+  deadline has passed. A report that does not drain within
+  managed's 5 s cleanup window keeps its handle for the process lifetime.
+- Every owner capture first requires the process token to be LocalSystem's
+  primary token in session 0 (managed `RequireSystemSession`,
+  `So6120ServiceDutyPlatform.cs` 204, 400-405), read afresh through
+  `Host::system_session`.
+- A failed `CoCreateGuid` yields the empty GUID. The owner refuses an
+  empty controller session identifier before acquisition, and the journal
+  refuses an empty request or transfer identifier before recording it.
+- The safety sampler is the domain's `SafetySampler` on a worker thread,
+  with each observation (volatile admission, then the temperature read)
+  on a reader thread that owns the temperature source. A cycle outliving
+  the maximum sample age ends Stop; its read is cancelled and awaited, never
+  retried or overlapped, and the source is dropped only after its last
+  read returns.
+
+Deviations from managed:
+
+- Creating a journal refuses a missing store; managed creates it. The
+  Service and setup own the protected store, and the guardian creates
+  nothing above its run root.
+- The run root's owner and DACL are verified when the journal is created,
+  before any hardware command; managed verifies them only when it records
+  the owner result.
+- Machine data is resolved from the ProgramData known folder, not passed
+  by the shell.
+- A driver pin that cannot be read is refused with its Windows error as an
+  `InvalidOperationException`; managed raises the read's own exception.
+- The RZ09-0581 and RZ09-0528 query gates are the guardian process's own;
+  managed shares them with that process's other feature commands, which
+  the guardian does not send.
+- A sampler preparation that outlives its 10 s bound is left to finish on
+  its reader thread, and no cycle starts.
+
+Deviations considered and kept at parity:
+
+- Every query uses transaction 1, as managed's fresh `ValidationRunContext`
+  per read does. A reply that an earlier exchange left in the firmware's
+  mailbox after timing out, in this owner or an earlier one, carries the
+  same transaction and would pass correlation; the Service avoids that with
+  its process-wide transaction pool. Within one owner a failed exchange
+  leaves the power path unresolved, and no later query is sent. Managed has
+  the same exposure, so the guardian keeps parity until physical validation
+  shows whether the firmware retains such a reply.
+
+The owner seams changed with this slice: `start_safety` takes the run's
+volatile-admission binding, which the owner and the sampler both observe
+through `observe_volatile_admission`, `query_adapter_power` takes the
+run's admitted contract, and `Host::system_session` is new.
+
+Not in this slice: the Windows temperature source. The CPU (PawnIO helper)
+and GPU (NVML) readers are Service modules under `service-live-readings-v1`,
+which cannot build beside the guardian, and their test isolation relies on
+`cfg(test)`, which a library does not see when a binary's tests link it.
+The host takes the source as an injected `TemperatureSource`.
+
+The tests run the journal in a temporary directory, with a junction for
+the reparse refusals, and the query, sampler, pin adapter and host signals
+over scripted channels, collections, interface lists, sources, clocks and
+pins. Managed `FanStopAdapterPowerNativeVectorsTests` records the 07/8C
+query, states and level decoding that the protocol crate's tests compare.
+No test opens InpOut, a HID device, PawnIO, NVML or the real guardian store.
 
 ## Submission, ambiguity and finite transport lifetime
 

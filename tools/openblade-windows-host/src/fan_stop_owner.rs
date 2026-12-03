@@ -54,24 +54,26 @@
 //! safety sampler worker, the stop signal and the `ReturningToAutomatic`
 //! publication. Nothing here opens a device, a file or a process on its own.
 //!
+//! Every capture first reads [`Host::system_session`] and refuses as
+//! managed's `RequireSystemSession` does (`So6120ServiceDutyPlatform.cs`
+//! 204, 400-405) unless the process token is LocalSystem's in session 0;
+//! firmware selection's platform reads precede acquisition and are not
+//! captures. An empty controller session identifier is refused before
+//! acquisition; the journal refuses an empty request or transfer identifier
+//! before it is recorded or submitted.
+//!
 //! # Left to slice 5c
 //!
-//! - The process shell holds the cross-process owner exclusion and runs the
-//!   session-zero and SYSTEM checks before [`stop`]; it refuses a duplicate
+//! - The process shell holds the cross-process owner exclusion and runs its
+//!   own session-zero and SYSTEM checks before [`stop`]; it refuses a duplicate
 //!   launch as managed's "An SO6120 owner is already active.". The owner
 //!   cannot tell a live owner's journal from an earlier one's without new
 //!   I/O, and racing duplicates before journal creation are the shell's.
 //! - A complete journal implies an earlier owner's `owner-result.json`:
 //!   recording this owner's `Refused` for it collides with managed's
 //!   `CreateNew` `RecordOwnerResult` (`FanStopGuardianTransport.cs:151`).
-//! - Managed rechecks the SYSTEM identity at every capture
-//!   (`So6120ServiceDutyPlatform.cs` 204, 400-405); the capture readers the
-//!   shell supplies carry that check.
-//! - [`Host::Pin`] must implement `HeldDriver`, but slice 5a's
-//!   `fan_stop_port::open_mailbox` takes `&Arc<PinnedDriver>` and
-//!   `HeldDriver` is implemented only for `PinnedDriver`
-//!   (`fan_stop_admission/pin.rs` 49): the shell needs a newtype over
-//!   `Arc<PinnedDriver>` or a blanket `HeldDriver` impl for `Arc<T>`.
+//! - The Windows `Host` (slice 5c-2) is `crate::fan_stop_host`; its
+//!   [`Host::Pin`] shares slice 5a's `PinnedDriver` with `open_mailbox`.
 
 mod capacity;
 mod kept;
@@ -82,5 +84,8 @@ mod stop;
 #[cfg(test)]
 mod tests;
 
-pub use seams::{Clock, Host, OpenRefused, PowerQueryFailed, Safety};
+pub use seams::{
+    Clock, Host, OpenRefused, PowerQueryFailed, PresentJournalUnreadable, Safety, SafetyBinding,
+    VolatileSources, observe_volatile_admission,
+};
 pub use stop::{Held, Recovery, Started, StopOwner, StopRequest, Terminal, stop};

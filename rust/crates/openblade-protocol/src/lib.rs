@@ -3,11 +3,13 @@
 
 #![no_std]
 
+pub mod adapter_power;
 pub mod battery;
 pub mod custom_performance;
 pub mod device_mode;
 pub mod fan;
 pub mod fan_rpm;
+pub mod feature_report;
 pub mod laptop_control;
 pub mod lighting;
 pub mod mcu_version;

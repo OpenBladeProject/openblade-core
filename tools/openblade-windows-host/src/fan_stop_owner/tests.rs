@@ -56,6 +56,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const SERVICE_PID: i32 = 42;
+/// The console session every capture reports.
+const CONSOLE: u32 = 7;
 /// `DateTime.UnixEpoch.Ticks`.
 const SERVICE_START: i64 = 621_355_968_000_000_000;
 const SECOND: i64 = 10_000_000;
@@ -223,11 +225,20 @@ struct World {
     delegated: bool,
     service_running: bool,
     developer_marker: Option<String>,
+    /// The host's GUID source fails on these calls (1-based).
+    empty_guids: Vec<u64>,
+    /// The SYSTEM session reads so far, and the first (1-based) that fails.
+    system_session_reads: usize,
+    system_session_fails_at: Option<usize>,
     safety_start: Result<(), String>,
     safety_admitted: bool,
     safety_owned: bool,
     safety_end: Option<EndReason>,
+    /// The detail of the first `Safety::end`.
+    safety_end_detail: Option<String>,
     adapter: Result<i32, ()>,
+    /// The channel's detail of a failed adapter query.
+    adapter_detail: Option<String>,
     ac_line: u8,
     /// The mailbox open refuses: another owner is active in the process.
     owner_active: bool,
@@ -242,11 +253,20 @@ struct World {
     stop_on_wait: Option<usize>,
     waits: usize,
     journal: Option<Vec<u8>>,
-    journal_unreadable: bool,
+    /// The journal read fails, before or after finding the file.
+    journal_unreadable: Option<Unreadable>,
     /// The first append of this record kind fails.
     fail_append: Option<i32>,
     /// Port calls made before the scripted append failure.
     port_calls_at_failure: Option<usize>,
+}
+
+/// A journal read that fails with a Win32 error: verifying the store or
+/// run root, or opening or reading the file found there.
+#[derive(Clone, Copy, Debug)]
+enum Unreadable {
+    Root(i32),
+    File(i32),
 }
 
 impl World {
@@ -263,11 +283,16 @@ impl World {
             delegated: true,
             service_running: true,
             developer_marker: None,
+            empty_guids: Vec::new(),
+            system_session_reads: 0,
+            system_session_fails_at: None,
             safety_start: Ok(()),
             safety_admitted: true,
             safety_owned: false,
             safety_end: None,
+            safety_end_detail: None,
             adapter: Ok(ADAPTER_USB_C),
+            adapter_detail: None,
             ac_line: 1,
             owner_active: false,
             pin_held: true,
@@ -279,7 +304,7 @@ impl World {
             stop_on_wait: None,
             waits: 0,
             journal: None,
-            journal_unreadable: false,
+            journal_unreadable: None,
             fail_append: None,
             port_calls_at_failure: None,
         }
@@ -528,8 +553,13 @@ impl Files for TestFiles {
 
     fn read(&self, _: usize) -> io::Result<Vec<u8>> {
         let world = self.world.borrow();
-        if world.journal_unreadable {
-            return Err(io::ErrorKind::PermissionDenied.into());
+        if let Some(unreadable) = world.journal_unreadable {
+            return Err(match unreadable {
+                Unreadable::Root(code) => io::Error::from_raw_os_error(code),
+                Unreadable::File(code) => {
+                    PresentJournalUnreadable::wrap(io::Error::from_raw_os_error(code))
+                }
+            });
         }
         world
             .journal
@@ -583,8 +613,12 @@ impl Safety for TestSafety {
     fn current(&self) -> SafetySnapshot {
         self.snapshot()
     }
-    fn end(&mut self, reason: EndReason, _: &str) {
-        self.world.borrow_mut().safety_end.get_or_insert(reason);
+    fn end(&mut self, reason: EndReason, detail: &str) {
+        let mut world = self.world.borrow_mut();
+        world.safety_end.get_or_insert(reason);
+        world
+            .safety_end_detail
+            .get_or_insert_with(|| detail.to_owned());
     }
     fn stop(&mut self) {
         self.world.borrow_mut().push("safety:stop");
@@ -682,7 +716,7 @@ impl SessionSource for TestHost {
         Ok(SessionMetadata {
             interactive: false,
             process_session: 0,
-            console_session: 1,
+            console_session: CONSOLE,
             ac_line_status: self.world.borrow().ac_line,
         })
     }
@@ -766,6 +800,13 @@ impl Host for TestHost {
     fn controller_source(&self) -> &dyn ControllerSource {
         self
     }
+    fn system_session(&self) -> bool {
+        let mut world = self.world.borrow_mut();
+        world.system_session_reads += 1;
+        world
+            .system_session_fails_at
+            .is_none_or(|first| world.system_session_reads < first)
+    }
     fn ownership_still_delegated(&mut self) -> bool {
         self.world.borrow().delegated
     }
@@ -774,6 +815,9 @@ impl Host for TestHost {
     }
     fn new_guid(&mut self) -> OperationId {
         self.ids += 1;
+        if self.world.borrow().empty_guids.contains(&self.ids) {
+            return OperationId::EMPTY;
+        }
         OperationId::parse(&format!("00000000-0000-4000-8000-{:012x}", self.ids)).unwrap()
     }
     fn stop_requested(&self) -> bool {
@@ -815,11 +859,12 @@ impl Host for TestHost {
         };
         Ok(Mailbox::new(contract, port, options))
     }
-    fn query_adapter_power(&mut self) -> Result<i32, PowerQueryFailed> {
+    fn query_adapter_power(&mut self, _: &'static Contract) -> Result<i32, PowerQueryFailed> {
         let mut world = self.world.borrow_mut();
         world.push("power:query");
         world.adapter.map_err(|()| PowerQueryFailed {
             error: "TimeoutException".into(),
+            detail: world.adapter_detail.clone(),
         })
     }
     fn journal_files(&mut self) -> TestFiles {
@@ -827,7 +872,14 @@ impl Host for TestHost {
             world: self.world.clone(),
         }
     }
-    fn start_safety(&mut self, _: FanStopSettings) -> Result<TestSafety, String> {
+    fn start_safety(
+        &mut self,
+        _: FanStopSettings,
+        binding: SafetyBinding,
+    ) -> Result<TestSafety, String> {
+        assert_eq!(binding.service_pid, SERVICE_PID);
+        // The first admitted capture's console session binds the sampler.
+        assert_eq!(binding.console, CONSOLE);
         let mut world = self.world.borrow_mut();
         world.push("safety:start");
         world.safety_start.clone()?;
@@ -1102,9 +1154,34 @@ fn refusals_after_the_port_opens_send_no_command() {
             "{stage:?}: {}",
             describe(&end)
         );
+        assert_eq!(
+            world.borrow().safety_end_detail.as_deref(),
+            Some(
+                "Adapter-query admission refused before native submission (InvalidOperationException)."
+            ),
+            "{stage:?}"
+        );
         assert!(world.borrow().position("power:query").is_none());
         assert_released_without_command(&world);
     }
+    // A refused assessment at that capture names managed's
+    // `RequireAdmission` exception.
+    let mut world = World::admitted();
+    world.competing_from = Some(5);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("requires a resolved USB-C power source"),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(
+        world.borrow().safety_end_detail.as_deref(),
+        Some(
+            "Adapter-query admission refused before native submission (InvalidOperationException)."
+        )
+    );
+    assert!(world.borrow().position("power:query").is_none());
     // An assessment refusal (a competing controller) at the entry claim:
     // the session fences before its first transfer (`ClaimEntry`).
     let mut world = World::admitted();
@@ -1168,6 +1245,97 @@ fn acquisition_refusals_open_nothing() {
 }
 
 #[test]
+fn every_capture_first_requires_the_system_session() {
+    // Each capture reads the identity once, before its sources. Firmware
+    // selection reads the platform twice first, outside any capture.
+    let (world, started, _) = run(World::admitted());
+    assert!(matches!(started, Started::Holding { .. }));
+    let reads = world.borrow().system_session_reads;
+    assert_eq!(reads + 2, world.borrow().events("capture").len());
+    assert!(reads >= 5, "{reads}");
+
+    // Refused at the first capture: nothing is pinned, opened or recorded.
+    let mut world = World::admitted();
+    world.system_session_fails_at = Some(1);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("(UnauthorizedAccessException): The fan guardian requires"),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(world.borrow().events("capture").len(), 2);
+    assert!(world.borrow().events("pin:").is_empty());
+    assert_untouched(&world);
+
+    // Lost at the USB-C read's capture, the third, after acquisition's two
+    // and the port's open: the read
+    // is refused unsent and no command follows.
+    let mut world = World::admitted();
+    world.system_session_fails_at = Some(3);
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("requires a resolved USB-C power source"),
+        "{}",
+        describe(&end)
+    );
+    assert_eq!(
+        world.borrow().safety_end_detail.as_deref(),
+        Some(
+            "Adapter-query admission refused before native submission (UnauthorizedAccessException)."
+        )
+    );
+    assert_eq!(world.borrow().events("capture").len(), 2 + 2);
+    assert!(world.borrow().position("power:query").is_none());
+    assert_released_without_command(&world);
+}
+
+#[test]
+fn an_empty_identifier_is_never_used() {
+    // The controller session, before acquisition.
+    let mut world = World::admitted();
+    world.empty_guids = vec![1];
+    let (world, started, _) = run(world);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("controller session identifier was unavailable"),
+        "{}",
+        describe(&end)
+    );
+    assert_untouched(&world);
+    assert!(
+        world.borrow().events("pin:").is_empty(),
+        "{:?}",
+        world.borrow().log
+    );
+    assert!(world.borrow().position("safety:start").is_none());
+
+    // The first transfer's identifier, then its first request's: the
+    // journal refuses to record either (`journal::apply`), so nothing is
+    // submitted.
+    for (call, records) in [(2, 0), (3, 1)] {
+        let mut world = World::admitted();
+        world.empty_guids = vec![call];
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        let world = world.borrow();
+        assert!(
+            world.events("ec:").is_empty(),
+            "{call}: {}: {:?}",
+            describe(&end),
+            world.log
+        );
+        assert_eq!(
+            world.events("journal:begin").len(),
+            records,
+            "{:?}",
+            world.log
+        );
+    }
+}
+
+#[test]
 fn entry_power_must_be_resolved_usb_c() {
     for adapter in [ADAPTER_PLUGGED_IN, ADAPTER_BATTERY] {
         let mut world = World::admitted();
@@ -1179,10 +1347,19 @@ fn entry_power_must_be_resolved_usb_c() {
     }
     // An adapter query without a typed reply is unresolved: managed keeps
     // every resource for reconciliation (`NativeOperationUnresolved`).
+    // The channel's open evidence reaches the failure.
     let mut world = World::admitted();
     world.adapter = Err(());
+    world.adapter_detail = Some("control HID opened as ReadyWithAccessFallback".into());
     let (world, started, _) = run(world);
     let end = ended(started);
+    assert!(
+        describe(&end).contains(
+            "native operation (TimeoutException: control HID opened as ReadyWithAccessFallback)."
+        ),
+        "{}",
+        describe(&end)
+    );
     let recovery = recovery(&end);
     assert!(recovery.retains_port() && recovery.retains_pin());
     let world = world.borrow();
@@ -1391,15 +1568,64 @@ fn a_pending_journal_resolves_to_recovery_without_a_write() {
         assert!(world.position("pin:acquire").is_none());
         assert_eq!(world.journal.as_deref(), Some(pending.as_slice()));
     }
+}
 
-    // An unreadable journal is unresolved too.
-    let mut unreadable = World::admitted();
-    unreadable.journal = Some(Vec::new());
-    unreadable.journal_unreadable = true;
-    let (unreadable, started, _) = run(unreadable);
-    let end = ended(started);
-    self::recovery(&end);
-    assert_eq!(unreadable.borrow().captures, 0);
+#[test]
+fn a_present_journal_that_cannot_be_read_needs_recovery_without_acquisition() {
+    // A sharing violation on a file a live owner holds, or a denied open:
+    // the journal may record a submission, so it is reconciled read-only.
+    for code in [32, 5] {
+        let mut world = World::admitted();
+        world.journal = Some(Vec::new());
+        world.journal_unreadable = Some(Unreadable::File(code));
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        let recovery = recovery(&end);
+        assert!(
+            recovery
+                .failure
+                .contains("The run's journal exists but could not be read (")
+                && recovery
+                    .failure
+                    .contains(&io::Error::from_raw_os_error(code).to_string()),
+            "{}",
+            recovery.failure
+        );
+        assert!(!recovery.retains_port() && !recovery.retains_pin());
+        let world = world.borrow();
+        assert_eq!(world.captures, 0);
+        assert!(world.position("pin:acquire").is_none());
+    }
+}
+
+#[test]
+fn a_journal_root_that_cannot_be_read_is_refused_without_acquisition() {
+    // Before any file is found, managed's owner refuses with the cause
+    // (`Program.cs` 219, 322-345); nothing is open here either.
+    for (code, kind) in [
+        (
+            32,
+            "(IOException): The run's journal could not be inspected: ",
+        ),
+        (
+            5,
+            "(UnauthorizedAccessException): The run's journal could not be inspected: ",
+        ),
+    ] {
+        let mut world = World::admitted();
+        world.journal_unreadable = Some(Unreadable::Root(code));
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        let detail = refused_detail(&end);
+        assert!(detail.contains(kind), "{detail}");
+        assert!(
+            detail.contains(&io::Error::from_raw_os_error(code).to_string()),
+            "{detail}"
+        );
+        let world = world.borrow();
+        assert_eq!(world.captures, 0);
+        assert!(world.position("pin:acquire").is_none());
+    }
 }
 
 #[test]

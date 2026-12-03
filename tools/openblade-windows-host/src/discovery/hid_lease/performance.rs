@@ -5,6 +5,8 @@ use openblade_protocol::{
     REPORT_LENGTH, RazerReport,
     custom_performance::{CustomPerformanceComponent, CustomPerformanceQuery},
 };
+// The feature-report pacing and reply framing the transport shares.
+use openblade_protocol::feature_report::{POLL, SETTLE, report_id_zero_reply};
 use std::{io, sync::atomic::AtomicBool, time::Duration};
 use tokio::time::{Instant, sleep_until};
 
@@ -122,8 +124,6 @@ const USAGE: (u16, u16) = (1, 2);
 const FRAME_LENGTH: usize = REPORT_LENGTH + 1;
 const CLASS: u8 = 0x0d;
 const GET_THERMAL: u8 = 0x82;
-const SETTLE: Duration = Duration::from_millis(30);
-const POLL: Duration = Duration::from_millis(5);
 const MAX_OBSERVATION: Duration = Duration::from_secs(3);
 type Frame = [u8; FRAME_LENGTH];
 
@@ -673,9 +673,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
             let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
             // The managed HIDClass path accepts 90 (OS omits the prefix
             // from its count) or 91 bytes in the fixed 91-byte buffer.
-            if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-                return None;
-            }
+            report_id_zero_reply(length, &frame)?;
             let reply = request.validate_response(&frame[1..], Some(4)).ok()?;
             let [1, returned_channel, mode, fan] = reply.as_slice() else {
                 return None;
@@ -754,9 +752,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         // Return CPU success directly: GPU invocation owns its admission check.
         query.decode(&frame[1..]).ok()
     }

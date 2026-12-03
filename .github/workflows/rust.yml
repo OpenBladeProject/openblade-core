@@ -299,6 +299,17 @@ jobs:
           cargo test --locked -p openblade-platform-windows --features fan-stop-port --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-platform-windows --features fan-stop-port --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The shared control HID feature-report transport is off by default as well.
+      # Its tests use scripted reports only; none opens a HID collection or issues
+      # an IOCTL.
+      - name: Test and lint the Windows control HID transport
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features control-hid-feature-report --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features control-hid-feature-report --all-targets --target ${{ matrix.target }} -- -D warnings
+
       - name: Test the macOS discovery pilot
         if: runner.os == 'macOS'
         run: |
@@ -360,7 +371,10 @@ jobs:
 
       # The Fan Stop guardian owner compiles only in its own feature, which
       # no Service or Agent build may enable. Its tests drive the owned Stop
-      # over offline fakes; nothing opens InpOut, a HID device or SCM.
+      # over offline fakes; nothing opens InpOut, a HID device or SCM. The
+      # guardian's Windows host adds slice 5a's port; its tests run the
+      # journal in a temporary directory and the adapter query and sampler
+      # over scripted channels and sources.
       - name: Test and lint the Fan Stop guardian owner
         if: runner.os == 'Windows' && !matrix.part
         run: |
@@ -369,6 +383,8 @@ jobs:
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-v1 -- fan_stop_owner
           cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --features service-fan-stop-guardian-v1 -- -D warnings
+          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-host-v1 -- fan_stop
+          cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --features service-fan-stop-guardian-host-v1 -- -D warnings
 
       # The default test run builds neither candidate. Run the shared-fixture
       # IPC decoder tests in the Service build that admits every request and
