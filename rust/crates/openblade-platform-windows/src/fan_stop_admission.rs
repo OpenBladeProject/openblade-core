@@ -2,18 +2,20 @@
 //! (`openblade_domain::fan_stop::admission`) and the reviewed driver file
 //! pin, behind the `fan-stop-admission` feature.
 //!
-//! [`WindowsAdmissionReaders`] implements the domain's Host, Smbios,
-//! ConsoleAndPower and Driver source traits with the reads managed
-//! `So6120WindowsSupervisedMetadata` and `WindowsHostIdentitySource`
-//! perform: the 64-bit `HKLM` registry view (string values, unexpanded),
-//! `RtlGetVersion` and the native processor architecture, the boot's raw
-//! `RSMB` table, `GetSystemPowerStatus`, the process and active console
-//! sessions and the window station's visibility, the system Windows
-//! directory, the `inpoutx64` service's `ImagePath` and SCM status, the
-//! driver file's attributes and share-read content, and its DOS device
-//! target. Every read is a query: nothing here changes a setting, controls
-//! a service or opens a device. The HID and controller readers belong to
-//! the slices that admit those stages.
+//! [`WindowsAdmissionReaders`] implements every source trait of the domain's
+//! capture (Host, Smbios, Hid, ConsoleAndPower, Driver and Controllers)
+//! with the reads managed `So6120WindowsSupervisedMetadata` and
+//! `WindowsHostIdentitySource` perform: the 64-bit `HKLM` registry view
+//! (string values, unexpanded), `RtlGetVersion` and the native processor
+//! architecture, the boot's raw `RSMB` table, `GetSystemPowerStatus`, the
+//! process and active console sessions and the window station's
+//! visibility, the system Windows directory, the `inpoutx64` service's
+//! `ImagePath` and SCM status, the driver file's attributes and share-read
+//! content, its DOS device target, the present HID interfaces and each
+//! target candidate's identity through a zero-access open (`hid`), and the
+//! running processes and Win32 services (`controllers`). Every read is a
+//! query: nothing here changes a setting, controls a service, or opens a
+//! device with access to its reports or ports.
 //!
 //! [`pin_driver_file`] is managed `So6120NativeAcquisition.PinDriverFile`,
 //! made stricter: every path component is refused when it is a reparse
@@ -23,10 +25,14 @@
 //! The pure helpers below carry each reader's decisions so tests can drive
 //! them without calling the operating system.
 
+mod controllers;
+mod hid;
 mod native;
 mod pin;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod vectors;
 
 pub use native::WindowsAdmissionReaders;
 pub use pin::{PinFailure, PinnedDriver, pin_driver_file};
@@ -51,6 +57,17 @@ const DOS_TARGET_CAPACITY: usize = 512;
 /// The largest registry string read, in bytes. Identity, `ImagePath` and
 /// `InstallationType` values are far shorter; a larger value is refused.
 const MAX_REGISTRY_STRING_BYTES: u32 = 64 * 1024;
+
+/// `E_FAIL`: managed `Win32Exception.HResult`, which `Process.SessionId`
+/// throws when `ProcessIdToSessionId` fails and `ReadIdentity` when a HID
+/// attribute or preparsed-data read fails.
+const E_FAIL: i32 = 0x8000_4005_u32 as i32;
+/// `COR_E_INVALIDOPERATION`: managed `InvalidOperationException.HResult`.
+const COR_E_INVALIDOPERATION: i32 = 0x8013_1509_u32 as i32;
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
 
 fn io_error(error: &std::io::Error) -> SourceError {
     error

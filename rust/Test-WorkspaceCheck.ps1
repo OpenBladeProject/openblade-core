@@ -65,9 +65,9 @@ try {
     $cases += @(
         @{ Path = $windowsManifest; Before = "target.'cfg(windows)'.dependencies"; After = 'dependencies'; Error = 'Conditional, optional or renamed dependencies*' },
         @{ Path = $windowsManifest; Before = 'Win32_Graphics_Gdi'; After = 'Win32_Graphics_Gdi", "Win32_System_Pipes'; Error = 'Conditional, optional or renamed dependencies*' },
-        # Without the domain edge, fan-stop-admission's domain feature must go too, or the
+        # Without the domain edge, fan-stop-admission's domain features must go too, or the
         # manifest no longer parses.
-        @{ Path = $windowsManifest; Before = 'openblade-domain.workspace = true'; After = ''; AlsoBefore = '"openblade-domain/fan-stop",'; AlsoAfter = ''; Error = 'The Windows adapter requires its reviewed Windows-only domain policy dependency*' },
+        @{ Path = $windowsManifest; Before = 'openblade-domain.workspace = true'; After = ''; AlsoBefore = "`"openblade-domain/fan-stop`",`n    `"openblade-domain/profile-set`","; AlsoAfter = ''; Error = 'The Windows adapter requires its reviewed Windows-only domain policy dependency*' },
         @{ Path = $windowsManifest; Before = 'Win32_System_Threading'; After = 'Win32_System_Pipes'; Error = 'Conditional, optional or renamed dependencies*' },
         @{ Path = $windowsManifest; Before = 'unsafe_code = "deny"'; After = 'unsafe_code = "allow"'; Error = 'Required lints.rust policy*' },
         @{ Path = $windowsManifest; Before = '"openblade-domain/fan-stop",'; After = '"openblade-domain/fan-stop", "openblade-domain/thermal-history",'; Error = 'Unreviewed openblade-platform-windows features*' },

@@ -3,17 +3,19 @@
 #![allow(unsafe_code)]
 
 use super::{
-    DOS_TARGET_CAPACITY, MAX_REGISTRY_STRING_BYTES, architecture, decode_registry_string,
-    first_dos_target, io_error, read_firmware_table, user_interactive,
+    DOS_TARGET_CAPACITY, E_FAIL, MAX_REGISTRY_STRING_BYTES, architecture, controllers,
+    decode_registry_string, first_dos_target, hid, io_error, read_firmware_table, user_interactive,
+    wide,
 };
 use openblade_domain::fan_stop::{
     admission::{
-        SessionSource, SmbiosSource, SourceError,
-        capture::SmbiosUnavailable,
+        ControllerSource, SessionSource, SmbiosSource, SourceError,
+        capture::{Controllers, SmbiosUnavailable},
         driver::{
             DRIVER_NAME, DRIVER_SERVICE_KEY, DriverContent, DriverSource, INPOUT_DRIVER,
             ServiceState, sha256_hex,
         },
+        hid::{HidProbe, HidSource},
         host::{HostKey, HostSource, PlatformEvidence},
         smbios::RAW_SMBIOS_PROVIDER,
     },
@@ -65,17 +67,10 @@ use windows_sys::{
 const CURRENT_VERSION_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 /// The longest Windows directory read, in UTF-16 units.
 const MAX_DIRECTORY_UNITS: u32 = 32_768;
-/// `E_FAIL`: managed `Win32Exception.HResult`, which `Process.SessionId`
-/// throws when `ProcessIdToSessionId` fails.
-const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 
 /// The Windows admission readers. It holds nothing; each call reads afresh.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WindowsAdmissionReaders;
-
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
-}
 
 fn last_error() -> SourceError {
     // SAFETY: reads the calling thread's last-error value.
@@ -352,5 +347,21 @@ impl DriverSource for WindowsAdmissionReaders {
             )
         };
         first_dos_target(&target, chars)
+    }
+}
+
+impl HidSource for WindowsAdmissionReaders {
+    fn present_paths(&self) -> Result<Vec<String>, SourceError> {
+        hid::read_present_paths()
+    }
+
+    fn probe(&self, path: &str) -> Result<HidProbe, SourceError> {
+        hid::probe(&hid::WindowsHid, path)
+    }
+}
+
+impl ControllerSource for WindowsAdmissionReaders {
+    fn controllers(&self) -> Result<Controllers, SourceError> {
+        controllers::read()
     }
 }

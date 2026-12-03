@@ -9,10 +9,14 @@ publish.workspace = true
 [features]
 controller-process-compile-check = ["windows-sys/Win32_System_Services"]
 # Fan Stop guardian admission readers and the reviewed InpOut driver file
-# pin. Queries only: no device open, service control or setting change.
+# pin. Queries only: zero-access HID identity opens, no InpOut open, service
+# control or setting change. profile-set supplies managed's OrdinalIgnoreCase.
 fan-stop-admission = [
     "openblade-domain/fan-stop",
+    "openblade-domain/profile-set",
     "windows-sys/Wdk_System_SystemServices",
+    "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
+    "windows-sys/Win32_Devices_HumanInterfaceDevice",
     "windows-sys/Win32_System_Power",
     "windows-sys/Win32_System_Services",
 ]
