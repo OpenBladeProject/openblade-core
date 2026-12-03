@@ -98,7 +98,9 @@ try {
         $savedLock = [IO.File]::ReadAllText((Join-Path $probe 'Cargo.lock'))
         Push-Location $probe
         try {
-            cargo generate-lockfile --offline
+            # Re-resolve only workspace members so registry packages keep their locked
+            # versions; a fresh resolution rejects any locked version later yanked.
+            cargo update --workspace --offline
             if ($LASTEXITCODE -ne 0) { throw 'Negative test lockfile generation failed.' }
         }
         finally { Pop-Location }
