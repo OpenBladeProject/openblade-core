@@ -252,9 +252,9 @@ pub(crate) struct World {
     /// The stop signal is raised on this clock wait.
     stop_on_wait: Option<usize>,
     waits: usize,
-    journal: Option<Vec<u8>>,
+    pub(crate) journal: Option<Vec<u8>>,
     /// The journal read fails, before or after finding the file.
-    journal_unreadable: Option<Unreadable>,
+    pub(crate) journal_unreadable: Option<Unreadable>,
     /// The first append of this record kind fails.
     fail_append: Option<i32>,
     /// Port calls made before the scripted append failure.
@@ -264,7 +264,7 @@ pub(crate) struct World {
 /// A journal read that fails with a Win32 error: verifying the store or
 /// run root, or opening or reading the file found there.
 #[derive(Clone, Copy, Debug)]
-enum Unreadable {
+pub(crate) enum Unreadable {
     Root(i32),
     File(i32),
 }

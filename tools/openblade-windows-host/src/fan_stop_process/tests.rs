@@ -12,7 +12,8 @@ use super::owner::{
 };
 use super::store::{self, RunFiles};
 use crate::fan_stop_owner::tests::{
-    ADAPTER_BATTERY, Shared, TestClock, TestHost, World, auto_handbacks, fixture, request,
+    ADAPTER_BATTERY, Shared, TestClock, TestHost, Unreadable, World, auto_handbacks, fixture,
+    request,
 };
 use crate::fan_stop_owner::{Clock, Failure, Host, StopRequest};
 use core::cell::{Cell, RefCell};
@@ -630,6 +631,92 @@ fn the_result_is_recorded_once() {
         "the colliding Completed is never published"
     );
     assert!(!shell.statuses.phases().contains(&Phase::Completed));
+}
+
+/// An earlier journal in this run's root, as the engine inspects it before
+/// acquisition, reaches the Service as the engine decides, with nothing
+/// acquired: a complete journal is refused, recorded and published; a
+/// present journal it cannot read, or an unresolved one, is published for
+/// read-only reconciliation, never recorded, and parks with the exclusion;
+/// a store or run root it cannot verify is refused, recorded and published.
+#[test]
+fn each_earlier_journal_is_published_as_the_engine_decides() {
+    let complete = {
+        let mut first = Shell::new(World::admitted());
+        first.caller = first.caller.clone().after_pauses(1, Cause::Auto);
+        assert_eq!(ended(first.run()).phase, Phase::Completed);
+        first.world.borrow().journal.clone().unwrap()
+    };
+    let nothing_acquired = |shell: &Shell| {
+        let world = shell.world.borrow();
+        assert!(world.events("pin:").is_empty(), "{:?}", world.log);
+        assert_eq!(world.port_calls, 0);
+    };
+
+    let mut refused = Shell::new(World::admitted());
+    refused.world.borrow_mut().journal = Some(complete.clone());
+    let result = ended(refused.run());
+    assert_eq!(result.phase, Phase::Refused);
+    assert!(
+        result
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("already complete")
+    );
+    assert_eq!(refused.statuses.phases(), [Phase::Starting, Phase::Refused]);
+    assert_eq!(refused.files.creates.get(), 1);
+    assert!(
+        !refused.machine.0.get(),
+        "the refusal releases the exclusion"
+    );
+    nothing_acquired(&refused);
+
+    let mut unresolved = World::admitted();
+    unresolved.journal = Some(complete[..complete.len() - 1].to_vec());
+    let mut unreadable = World::admitted();
+    unreadable.journal = Some(complete.clone());
+    unreadable.journal_unreadable = Some(Unreadable::File(32));
+    for (world, failure) in [
+        (unresolved, "unresolved"),
+        (unreadable, "exists but could not be read"),
+    ] {
+        let mut shell = Shell::new(world);
+        let Exit::Parked(parked) = shell.run() else {
+            panic!("an earlier journal that needs reconciliation parks");
+        };
+        assert_eq!(parked.status.phase, Phase::RecoveryRequired);
+        let published = parked.status.failure.as_deref().unwrap();
+        assert!(published.contains(failure), "{published}");
+        let recovery = parked.recovery.as_ref().unwrap();
+        assert!(!recovery.retains_port() && !recovery.retains_pin());
+        assert!(parked.exclusion.is_some() && shell.machine.0.get());
+        assert_eq!(
+            shell.statuses.phases(),
+            [Phase::Starting, Phase::RecoveryRequired]
+        );
+        assert_eq!(shell.files.creates.get(), 0, "recovery is never recorded");
+        nothing_acquired(&shell);
+    }
+
+    let mut root = World::admitted();
+    root.journal_unreadable = Some(Unreadable::Root(5));
+    let mut unverifiable = Shell::new(root);
+    let result = ended(unverifiable.run());
+    assert_eq!(result.phase, Phase::Refused);
+    assert!(
+        result
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("(UnauthorizedAccessException): The run's journal could not be inspected: ")
+    );
+    assert_eq!(
+        unverifiable.statuses.phases(),
+        [Phase::Starting, Phase::Refused]
+    );
+    assert_eq!(unverifiable.files.creates.get(), 1);
+    nothing_acquired(&unverifiable);
 }
 
 /// This build's owner role, with no Windows host, refuses after the
