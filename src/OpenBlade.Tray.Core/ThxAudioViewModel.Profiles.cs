@@ -16,7 +16,7 @@ public sealed partial class ThxAudioViewModel
     private bool applicationRoutingEnabled;
     private string applicationExecutable = string.Empty;
     private ThxApplicationOutputOption? applicationOutput;
-    private string profileMessageKey = "Choose EQ presets, then capture.";
+    private string profileMessageKey = "Choose EQ presets, then load current settings.";
     private bool profilePersistenceAvailable;
 
     public ObservableCollection<ThxApplicationRuleOption> ApplicationRules { get; } = [];
@@ -127,7 +127,7 @@ public sealed partial class ThxAudioViewModel
         profileDraft = settings;
         loadedProfile = settings;
         profileMessageKey = settings is null
-            ? "Choose EQ presets, then capture."
+            ? "Choose EQ presets, then load current settings."
             : "Saved audio settings are available for this power profile.";
         applicationRoutingEnabled = settings?.ApplicationRoutingEnabled ?? false;
         ApplicationRules.Clear();
@@ -172,11 +172,11 @@ public sealed partial class ThxAudioViewModel
                 if (speakers is not null && headphones is not null)
                 {
                     profileDraft = new(applicationRoutingEnabled, speakers, headphones, []);
-                    profileMessageKey = "Current audio settings captured. Save the profile to keep them.";
+                    profileMessageKey = "Current audio settings loaded. Save the profile to keep them.";
                 }
                 else
                 {
-                    profileMessageKey = "Choose an EQ preset for both outputs before capturing audio settings.";
+                    profileMessageKey = "Choose an EQ preset for both outputs before loading audio settings.";
                 }
             }
             return responses[endpoint];
@@ -193,7 +193,7 @@ public sealed partial class ThxAudioViewModel
         if (updated is null)
         {
             profileDraft = null;
-            profileMessageKey = "Choose an EQ preset for both outputs before capturing audio settings.";
+            profileMessageKey = "Choose an EQ preset for both outputs before loading audio settings.";
             return;
         }
         profileDraft = confirmed.Endpoint == ThxAudioEndpoint.Speakers

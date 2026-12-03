@@ -9,6 +9,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 - When Razer software may be blocking laptop controls, OpenBlade lists what it found and asks whether to stop it. After you confirm, OpenBlade checks laptop access again. ([#1034](https://github.com/OpenBladeProject/openblade-core/pull/1034))
 
+### Changed
+
+- **Help add support** now opens OpenBlade's laptop support request form, where you attach the saved identity report. It no longer sends you to Synapse Observer. ([#1043](https://github.com/OpenBladeProject/openblade-core/pull/1043))
+
 ### Fixed
 
 - Display settings now list every refresh rate the built-in screen supports, such as 60 Hz and 144 Hz on the Blade 14 (2021, RZ09-0370). Before, laptops whose screen does not use the newer DisplayID timing format showed only the current rate. ([#1044](https://github.com/OpenBladeProject/openblade-core/pull/1044))

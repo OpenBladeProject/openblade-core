@@ -328,7 +328,7 @@
     <value>[!! Ígnóré thís fírmwáré mísmátch ánd rún ánýwáý ~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_FirmwareOverride_Warning" xml:space="preserve">
-    <value>[!! Fórcíng cóntról máý sénd cáptúréd cómmánds tó fírmwáré théý wéré nót válídátéd ágáínst. Éxáct láptóp ánd ÚSB ídéntítý chécks rémáín réqúíréd. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+    <value>[!! Fórcíng cóntról máý sénd cómmánds tó fírmwáré théý wéré nót válídátéd ágáínst. Éxáct láptóp ánd ÚSB ídéntítý chécks rémáín réqúíréd. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_FixedFanSpeedSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>[!! Fíxéd fán spééd ~~~~~ !!]</value>
@@ -2159,7 +2159,7 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
     <value>[!! Ápplícátíón áúdíó módé ~~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_ThxAudioCaptureProfile.Content" xml:space="preserve">
-    <value>[!! Cáptúré cúrrént áúdíó séttíngs ~~~~~~~~~~ !!]</value>
+    <value>[!! Lóád cúrrént áúdíó séttíngs ~~~~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_ThxAudioProfileDescription.Text" xml:space="preserve">
     <value>[!! Spéákér ánd héádphóné séttíngs ~~~~~~~~~~ !!]</value>

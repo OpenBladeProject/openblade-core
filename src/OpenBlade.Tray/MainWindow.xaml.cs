@@ -4348,7 +4348,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             {
                 Text = LocalizedResources.Get(
                     "MainWindow_FirmwareOverride_Warning",
-                    "Forcing control may send captured commands to firmware they were not validated against. Exact laptop and USB identity checks remain required."),
+                    "Forcing control may send commands to firmware they were not validated against. Exact laptop and USB identity checks remain required."),
                 TextWrapping = TextWrapping.Wrap,
                 Style = (Style)Root.Resources["SecondaryTextStyle"],
             });
