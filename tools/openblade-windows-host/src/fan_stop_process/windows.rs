@@ -29,6 +29,7 @@ use crate::fan_stop_host::{
 };
 use crate::fan_stop_owner::{Failure, StopRequest};
 use crate::fan_stop_store::{self as guardian_store, verify_protected_directory};
+use crate::guardian_installation;
 use crate::overlapped::transfer;
 use crate::retained_process::{InstanceError, RetainedProcessInstance};
 use crate::windows_protected_path as paths;
@@ -121,7 +122,7 @@ pub fn main() -> i32 {
 }
 
 fn run() -> io::Result<i32> {
-    guardian_store::require_local_system()?;
+    guardian_installation::require_local_system()?;
     let executable = std::env::current_exe()?;
     let directory = executable
         .parent()
@@ -134,7 +135,7 @@ fn run() -> io::Result<i32> {
     {
         return Ok(REFUSED);
     }
-    guardian_store::verify_installed_image(&executable)?;
+    guardian_installation::verify_installed_image(&executable)?;
     let Some(arguments) = std::env::args_os()
         .skip(1)
         .map(|argument| argument.into_string().ok())
@@ -194,7 +195,7 @@ fn run() -> io::Result<i32> {
 /// original process object, LocalSystem in session zero and its start
 /// time. The image path is compared exactly (managed ignores case).
 fn retain_service(image: &Path, reservation: &Reservation) -> io::Result<ServicePeer> {
-    guardian_store::verify_installed_image(image)?;
+    guardian_installation::verify_installed_image(image)?;
     let pid = u32::try_from(reservation.service_pid).map_err(|_| invalid("service pid"))?;
     let created = launch::filetime(reservation.service_start_utc_ticks)
         .ok_or_else(|| invalid("service start"))?;
@@ -660,7 +661,7 @@ impl OwnerSystem for System<'_> {
         let identity = process_token()
             .and_then(|token| Identity::read(&token))
             .map_err(|error| Failure::new(store::exception(&error), error.to_string()))?;
-        if !guardian_store::local_system(&identity) {
+        if !guardian_installation::local_system(&identity) {
             return Err(denied(
                 "The fan guardian requires the installed LocalSystem service.",
             ));

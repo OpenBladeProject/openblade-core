@@ -973,8 +973,10 @@ fn the_shell_host_forwards_every_acquisition_gate() {
 #[test]
 fn each_store_object_is_checked_by_its_own_rule() {
     const SOURCE: &str = include_str!("windows.rs");
-    // The image and file rules the Service's client shares.
+    // The store file rule and the installed image rule the Service's client
+    // shares.
     const SHARED: &str = include_str!("../fan_stop_store.rs");
+    const INSTALLATION: &str = include_str!("../guardian_installation.rs");
     fn body(source: &'static str, start: &str, end: &str) -> &'static str {
         let from = source.find(start).unwrap_or_else(|| panic!("{start}"));
         let length = source[from..].find(end).unwrap();
@@ -984,7 +986,11 @@ fn each_store_object_is_checked_by_its_own_rule() {
     // The guardian's own image and the Service's, each with its directory.
     assert_eq!(calls(SOURCE, "verify_installed_image"), 2);
     assert_eq!(calls(SOURCE, "verify_trusted_image"), 0);
-    let image = body(SHARED, "pub(crate) fn verify_installed_image(", "\n}\n");
+    let image = body(
+        INSTALLATION,
+        "pub(crate) fn verify_installed_image(",
+        "\n}\n",
+    );
     assert_eq!(calls(image, "verify_trusted_image"), 2);
     assert_eq!(calls(SOURCE, "verify_protected_directory"), 2);
     let open = body(SOURCE, "    fn open(path: &Path)", "\n    }\n");

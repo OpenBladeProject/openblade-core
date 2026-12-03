@@ -141,7 +141,7 @@ fn trusted(descriptor: &[u8]) -> Option<bool> {
         reason = "only the guardian and its client verify the guardian image"
     )
 )]
-fn trusted_image(descriptor: &[u8]) -> Option<bool> {
+pub(crate) fn trusted_image(descriptor: &[u8]) -> Option<bool> {
     owned_by_trusted(descriptor, Rules::Effective)
 }
 
@@ -161,73 +161,6 @@ pub(crate) fn verify_protected_directory(directory: &File) -> io::Result<()> {
 pub(crate) fn verify_protected_file(file: &File) -> io::Result<()> {
     paths::check_regular_file(file)?;
     paths::verify_descriptor(file, trusted)
-}
-
-/// Managed `VerifyProtectedPath` on the guardian's installed image or its
-/// directory: a trusted owner and no effective untrusted mutation right.
-#[cfg(any(
-    feature = "service-fan-stop-guardian-host-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
-fn verify_trusted_image(file: &File) -> io::Result<()> {
-    paths::verify_descriptor(file, trusted_image)
-}
-
-/// Managed `RequireSystem`'s identity: LocalSystem in a 64-bit process.
-#[cfg(any(
-    feature = "service-fan-stop-guardian-host-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
-pub(crate) fn local_system(identity: &crate::windows_token::Identity) -> bool {
-    cfg!(target_pointer_width = "64") && identity.sid == "S-1-5-18"
-}
-
-/// Managed `FanStopGuardianTransport.RequireSystem`: LocalSystem in a
-/// 64-bit process. The Service's client and the guardian both require it.
-#[cfg(any(
-    feature = "service-fan-stop-guardian-host-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
-pub(crate) fn require_local_system() -> io::Result<()> {
-    use crate::windows_token::{Identity, process_token};
-    if local_system(&Identity::read(&process_token()?)?) {
-        return Ok(());
-    }
-    Err(paths::denied(
-        "The fan guardian requires the installed LocalSystem service.",
-    ))
-}
-
-/// Managed `VerifyProtectedPath` on an installed image and its directory
-/// (`WindowsFanStopGuardianClient.cs` 38-39, `RetainPeer` 76, and the
-/// guardian's own image and the Service's): the directory pinned from the
-/// drive and verified, then the image opened below it without following a
-/// reparse point, a plain file, and verified.
-#[cfg(any(
-    feature = "service-fan-stop-guardian-host-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
-pub(crate) fn verify_installed_image(image: &std::path::Path) -> io::Result<()> {
-    let local = || {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Guardian paths must be local absolute paths.",
-        )
-    };
-    let parent = image.parent().ok_or_else(local)?;
-    let name = image.file_name().ok_or_else(local)?;
-    let (directory, _ancestors, _) = paths::pin_root(parent)?;
-    verify_trusted_image(&directory)?;
-    let file = paths::open_relative(
-        &directory,
-        name,
-        FILE_GENERIC_READ,
-        FILE_SHARE_READ,
-        FILE_OPEN,
-        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-    )?;
-    paths::check_regular_file(&file)?;
-    verify_trusted_image(&file)
 }
 
 /// Verifies the store file `name` below the held `directory` and reads at

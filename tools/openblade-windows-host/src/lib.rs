@@ -103,6 +103,17 @@ pub mod fan_stop_client;
 ))]
 pub mod fan_stop_store;
 
+// The guardian's installation checks: LocalSystem and the protected installed
+// image, which the guardian and the Service's client both require.
+#[cfg(all(
+    windows,
+    any(
+        feature = "service-fan-stop-guardian-host-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    )
+))]
+mod guardian_installation;
+
 #[cfg(windows)]
 pub mod pipe;
 
