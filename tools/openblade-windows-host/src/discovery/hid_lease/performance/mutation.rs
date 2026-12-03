@@ -1021,17 +1021,7 @@ impl Power {
         }
     }
 }
-fn watts(level: u8) -> Option<u16> {
-    const LEVELS: [u16; 16] = [
-        0, 40, 45, 60, 65, 80, 90, 100, 120, 130, 150, 180, 200, 230, 250, 310,
-    ];
-    match level {
-        0x11 => Some(280),
-        0x12 => Some(330),
-        0x13 => Some(400),
-        _ => LEVELS.get(level as usize).copied(),
-    }
-}
+use openblade_protocol::adapter_power::watts;
 impl<P: Port> Attempt<'_, P, ReadAdmission> {
     pub(super) async fn read_power(
         &mut self,

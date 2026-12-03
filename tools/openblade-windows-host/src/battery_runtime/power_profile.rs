@@ -34,19 +34,9 @@ impl Adapter {
     }
 }
 
-fn watts(level: u8) -> Option<u16> {
-    // AdapterPowerProtocol.GetWatts uses vendor level codes, including 0x11
-    // for 280W after the reserved 0x10 and 310W at 0x0f.
-    const LEVELS: [u16; 16] = [
-        0, 40, 45, 60, 65, 80, 90, 100, 120, 130, 150, 180, 200, 230, 250, 310,
-    ];
-    match level {
-        0x11 => Some(280),
-        0x12 => Some(330),
-        0x13 => Some(400),
-        _ => LEVELS.get(usize::from(level)).copied(),
-    }
-}
+// AdapterPowerProtocol.GetWatts uses vendor level codes, including 0x11
+// for 280W after the reserved 0x10 and 310W at 0x0f.
+use openblade_protocol::adapter_power::watts;
 
 fn decode_adapter([actual, recommended]: [u8; 2]) -> Option<Adapter> {
     let actual = watts(actual)?;

@@ -3,6 +3,7 @@
 
 #![no_std]
 
+pub mod adapter_power;
 pub mod battery;
 pub mod custom_performance;
 pub mod device_mode;
