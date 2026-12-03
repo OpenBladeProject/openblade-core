@@ -396,8 +396,10 @@ See [UI typography](docs/ui-typography.md) for the semantic scale and table use.
    Stop, Auto and read-duty operations of each exact model's reviewed EC mailbox
    contract; keep no generic port API, even inside the guardian. The guardian is
    a separate LocalSystem process that holds InpOut and the duty session. It acts
-   under a hardware lease the Service delegates while it owns duty, never opens
-   the laptop control HID handle, and hands back Auto when its caller is lost.
+   under a hardware lease the Service delegates while it owns duty. Under that
+   lease it may open the laptop control HID only for the exact model's reviewed
+   07/8C adapter-power query, as the managed guardian does, and sends no other
+   HID command. It hands back Auto when its caller is lost.
    Keep durable intent before each submission, readback and stop-on-ambiguity.
    This exception admits no other port, command or model, and grants no
    development-time hardware writes, installs or unattended lifecycle tests.
