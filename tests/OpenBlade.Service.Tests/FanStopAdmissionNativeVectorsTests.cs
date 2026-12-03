@@ -46,11 +46,12 @@ public sealed class FanStopAdmissionNativeVectorsTests
         + "MatchesDriver over the admitted metadata with its overrides. A model row records "
         + "So6120ServiceModelAdmission.Assess for its contract over the journal CreateJournal makes "
         + "(optionally for another contract or service PID) and admitted metadata with host, ec and hid "
-        + "overrides. A firmware row runs CaptureFirmwareForService for its family with a scripted host "
-        + "(a contract's identity or a failure) and version (null, a version or unavailable), then "
-        + "SelectFirmware, and records the selected index or the exception type and whether the version "
-        + "was read, with its message unless it is the scripted IOException. A diagnostics row records "
-        + "So6120ServiceInitialAdmissionDiagnostics.Refusal.";
+        + "overrides; an hid identity is [vendor, product, usage page, usage, feature length] with an "
+        + "optional HID version number. A firmware row runs CaptureFirmwareForService for its family "
+        + "with a scripted host (a contract's identity or a failure) and version (null, a version or "
+        + "unavailable), then SelectFirmware, and records the selected index or the exception type and "
+        + "whether the version was read, with its message unless it is the scripted IOException. A "
+        + "diagnostics row records So6120ServiceInitialAdmissionDiagnostics.Refusal.";
 
     private static readonly string[] Sections =
         ["constants", "host", "currentHost", "smbios", "hidPaths", "hidTarget", "paths", "driver", "model", "firmware",
@@ -345,7 +346,7 @@ public sealed class FanStopAdmissionNativeVectorsTests
     {
         HidHandleIdentity? identity = candidate["identity"] is JsonArray values
             ? new((ushort)(int)values[0]!, (ushort)(int)values[1]!, (ushort)(int)values[2]!, (ushort)(int)values[3]!,
-                (ushort)(int)values[4]!)
+                (ushort)(int)values[4]!, values.Count > 5 ? (ushort)(int)values[5]! : (ushort)0)
             : null;
         return new((string?)candidate["path"] ?? PathFor(contract), identity, (int?)candidate["openError"]);
     }
