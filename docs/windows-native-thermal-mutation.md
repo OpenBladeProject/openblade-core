@@ -3805,7 +3805,9 @@ Deviations from managed:
 - An existing journal in the run root is inspected before acquisition.
   Managed refuses it only at journal creation, after opening the port; the
   owner reports a pending one as recovery and a complete one as refused,
-  with nothing opened.
+  with nothing opened. One it cannot read, such as a file another process
+  holds, is refused with its cause, as managed refuses when its
+  `CreateNew` open of that file fails (`Program.cs` 219, 322-345).
 - A caller's verification read is admitted only while the held Stop's
   remaining verifications and Auto stay journalable. The journal is
   bounded (4096 records, 8 MiB) and each snapshot journals about 53

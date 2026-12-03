@@ -341,17 +341,24 @@ impl<H: Host, C: Clock> Platform<H, C> {
     /// admission and reads as unknown. A query that does not return a typed
     /// reply leaves the power path unresolved and is never retried.
     pub(super) fn read_power_source(&mut self) -> Result<i32, PowerQueryFailed> {
-        let admitted = match self.read_metadata() {
-            Ok(metadata) => self.assess(&metadata) == Assessment::InputsMatched,
-            Err(_) => false,
+        // Managed names the exception `RequireAdmission(ReadMetadata())`
+        // threw: the SYSTEM-session check's `UnauthorizedAccessException`,
+        // or `InvalidOperationException` for unavailable metadata or a
+        // refused assessment.
+        let refusal = match self.read_metadata() {
+            Ok(metadata) if self.assess(&metadata) == Assessment::InputsMatched => None,
+            Ok(_) => Some("InvalidOperationException"),
+            Err(failure) => Some(failure.kind),
         };
-        if !admitted {
+        if let Some(exception) = refusal {
             self.power_timestamp = None;
             self.observed_power = power::EXTERNAL_UNKNOWN;
             if let Some(safety) = &mut self.safety {
                 safety.end(
                     EndReason::SafetyCondition,
-                    "Adapter-query admission refused before native submission (InvalidOperationException).",
+                    &format!(
+                        "Adapter-query admission refused before native submission ({exception})."
+                    ),
                 );
             }
             return Ok(power::EXTERNAL_UNKNOWN);

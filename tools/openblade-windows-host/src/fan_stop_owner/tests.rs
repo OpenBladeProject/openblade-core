@@ -232,6 +232,8 @@ struct World {
     safety_admitted: bool,
     safety_owned: bool,
     safety_end: Option<EndReason>,
+    /// The detail of the first `Safety::end`.
+    safety_end_detail: Option<String>,
     adapter: Result<i32, ()>,
     ac_line: u8,
     /// The mailbox open refuses: another owner is active in the process.
@@ -247,7 +249,8 @@ struct World {
     stop_on_wait: Option<usize>,
     waits: usize,
     journal: Option<Vec<u8>>,
-    journal_unreadable: bool,
+    /// The journal read fails with this Win32 error.
+    journal_unreadable: Option<i32>,
     /// The first append of this record kind fails.
     fail_append: Option<i32>,
     /// Port calls made before the scripted append failure.
@@ -275,6 +278,7 @@ impl World {
             safety_admitted: true,
             safety_owned: false,
             safety_end: None,
+            safety_end_detail: None,
             adapter: Ok(ADAPTER_USB_C),
             ac_line: 1,
             owner_active: false,
@@ -287,7 +291,7 @@ impl World {
             stop_on_wait: None,
             waits: 0,
             journal: None,
-            journal_unreadable: false,
+            journal_unreadable: None,
             fail_append: None,
             port_calls_at_failure: None,
         }
@@ -536,8 +540,8 @@ impl Files for TestFiles {
 
     fn read(&self, _: usize) -> io::Result<Vec<u8>> {
         let world = self.world.borrow();
-        if world.journal_unreadable {
-            return Err(io::ErrorKind::PermissionDenied.into());
+        if let Some(code) = world.journal_unreadable {
+            return Err(io::Error::from_raw_os_error(code));
         }
         world
             .journal
@@ -591,8 +595,12 @@ impl Safety for TestSafety {
     fn current(&self) -> SafetySnapshot {
         self.snapshot()
     }
-    fn end(&mut self, reason: EndReason, _: &str) {
-        self.world.borrow_mut().safety_end.get_or_insert(reason);
+    fn end(&mut self, reason: EndReason, detail: &str) {
+        let mut world = self.world.borrow_mut();
+        world.safety_end.get_or_insert(reason);
+        world
+            .safety_end_detail
+            .get_or_insert_with(|| detail.to_owned());
     }
     fn stop(&mut self) {
         self.world.borrow_mut().push("safety:stop");
@@ -1125,9 +1133,29 @@ fn refusals_after_the_port_opens_send_no_command() {
             "{stage:?}: {}",
             describe(&end)
         );
+        assert_eq!(
+            world.borrow().safety_end_detail.as_deref(),
+            Some(
+                "Adapter-query admission refused before native submission (InvalidOperationException)."
+            ),
+            "{stage:?}"
+        );
         assert!(world.borrow().position("power:query").is_none());
         assert_released_without_command(&world);
     }
+    // A refused assessment at that capture names managed's
+    // `RequireAdmission` exception.
+    let mut world = World::admitted();
+    world.competing_from = Some(5);
+    let (world, started, _) = run(world);
+    ended(started);
+    assert_eq!(
+        world.borrow().safety_end_detail.as_deref(),
+        Some(
+            "Adapter-query admission refused before native submission (InvalidOperationException)."
+        )
+    );
+    assert!(world.borrow().position("power:query").is_none());
     // An assessment refusal (a competing controller) at the entry claim:
     // the session fences before its first transfer (`ClaimEntry`).
     let mut world = World::admitted();
@@ -1225,6 +1253,12 @@ fn every_capture_first_requires_the_system_session() {
         refused_detail(&end).contains("requires a resolved USB-C power source"),
         "{}",
         describe(&end)
+    );
+    assert_eq!(
+        world.borrow().safety_end_detail.as_deref(),
+        Some(
+            "Adapter-query admission refused before native submission (UnauthorizedAccessException)."
+        )
     );
     assert_eq!(world.borrow().events("capture").len(), 2 + 2);
     assert!(world.borrow().position("power:query").is_none());
@@ -1499,15 +1533,37 @@ fn a_pending_journal_resolves_to_recovery_without_a_write() {
         assert!(world.position("pin:acquire").is_none());
         assert_eq!(world.journal.as_deref(), Some(pending.as_slice()));
     }
+}
 
-    // An unreadable journal is unresolved too.
-    let mut unreadable = World::admitted();
-    unreadable.journal = Some(Vec::new());
-    unreadable.journal_unreadable = true;
-    let (unreadable, started, _) = run(unreadable);
-    let end = ended(started);
-    self::recovery(&end);
-    assert_eq!(unreadable.borrow().captures, 0);
+#[test]
+fn a_journal_that_cannot_be_read_is_refused_without_acquisition() {
+    // Managed meets it only at its `CreateNew` open and refuses with the
+    // open's exception; nothing is open here either.
+    for (code, kind) in [
+        (
+            32,
+            "(IOException): The run's journal could not be inspected: ",
+        ),
+        (
+            5,
+            "(UnauthorizedAccessException): The run's journal could not be inspected: ",
+        ),
+    ] {
+        let mut world = World::admitted();
+        world.journal = Some(Vec::new());
+        world.journal_unreadable = Some(code);
+        let (world, started, _) = run(world);
+        let end = ended(started);
+        let detail = refused_detail(&end);
+        assert!(detail.contains(kind), "{detail}");
+        assert!(
+            detail.contains(&io::Error::from_raw_os_error(code).to_string()),
+            "{detail}"
+        );
+        let world = world.borrow();
+        assert_eq!(world.captures, 0);
+        assert!(world.position("pin:acquire").is_none());
+    }
 }
 
 #[test]

@@ -377,16 +377,30 @@ pub fn stop<H: Host, C: Clock>(request: StopRequest, mut host: H, clock: C) -> S
 }
 
 /// The owner's check of an existing journal in its run root: absent is
-/// clear; a complete one ended this run already; anything else needs
-/// read-only reconciliation.
+/// clear; a complete one ended this run already; one that cannot be read
+/// is refused; one that reads unresolved needs read-only reconciliation.
 fn earlier_journal<H: Host, C: Clock>(files: &impl Files) -> Option<Terminal<H, C>> {
     let bytes = match files.read(journal::MAXIMUM_FILE_BYTES) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        // Managed meets the same file only at journal creation: its
+        // `FileMode.CreateNew` open fails, and with no EC command sent its
+        // owner refuses (`Program.cs` 219, 322-345). Nothing is open here
+        // either, so a read that fails, a sharing violation or a refused
+        // check included, is refused with its cause, never retried.
         Err(error) => {
-            return Some(recovery_without_resources(format!(
-                "The run's journal could not be inspected ({:?}); it needs read-only reconciliation.",
-                error.kind()
-            )));
+            let kind = if error.kind() == io::ErrorKind::PermissionDenied {
+                "UnauthorizedAccessException"
+            } else {
+                "IOException"
+            };
+            return Some(refused(
+                &Failure::new(
+                    kind,
+                    format!("The run's journal could not be inspected: {error}"),
+                ),
+                0,
+                EndReason::None,
+            ));
         }
         Ok(bytes) => bytes,
     };
