@@ -77,11 +77,12 @@ const REPLY_MARGIN: Duration = Duration::from_millis(500);
 /// Managed `PerformancePreset.Balanced`.
 const BALANCED: i32 = 1;
 
-/// Managed's history texts (`PublishFanStopOutcome`, 359-377).
+/// Managed's history text (`PublishFanStopOutcome`, 359-377).
 const CONFIRMED_BEFORE_CLEANUP: &str =
     "Stop was independently confirmed before subsequent cleanup or cancellation.";
-#[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
-const DEFERRED: &str = "The guardian retains Stop while verifying its owned state on the lower-power source; destination profile application is deferred.";
+/// Managed's status message while a Stop is kept across a boundary to a
+/// known lower supply (`HandleGuardianPowerBoundaryAsync`, 90-95).
+pub(in super::super::super) const DEFERRED: &str = "The guardian retains Stop while verifying its owned state on the lower-power source; destination profile application is deferred.";
 
 /// What the heartbeat pump reads (`fan_stop_client::Continuation`): the
 /// admission the runtime last published and when, and the conditions that
@@ -228,6 +229,16 @@ pub(in super::super) fn power_boundary(
     }
 }
 
+/// What a maintenance pass leaves to publish.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in super::super::super) struct Maintained {
+    /// The controller's published status changed.
+    pub(in super::super::super) changed: bool,
+    /// A status message the pass owes (managed `PublishIfChanged` with a
+    /// `Message`).
+    pub(in super::super::super) message: Option<&'static str>,
+}
+
 /// The guardian controller as the Service runtime holds it.
 pub(in super::super::super) struct Service {
     guardian: Guardian,
@@ -242,6 +253,8 @@ pub(in super::super::super) struct Service {
     recorded: RefCell<(i32, Option<String>)>,
     /// Managed `guardianDeferredPowerTransition`.
     deferred_power: Cell<bool>,
+    /// A deferral whose status message the next maintenance pass publishes.
+    deferral_owed: Cell<bool>,
 }
 
 impl Service {
@@ -273,6 +286,7 @@ impl Service {
             synchronized_generation: Cell::new(0),
             recorded: RefCell::new((state::INACTIVE, None)),
             deferred_power: Cell::new(false),
+            deferral_owed: Cell::new(false),
         })
     }
 
@@ -289,6 +303,18 @@ impl Service {
     /// The client's change count, which wakes the maintenance pass.
     pub(in super::super::super) fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.guardian.changes()
+    }
+
+    /// Publishes what the pump reads for the owned operation, or nothing
+    /// while the hardware is not delegated: managed's continuation is active
+    /// only then. `captured` is the owner pair's capture verdict, taken only
+    /// when an admission is published.
+    fn publish_continuity(&self, captured: impl FnOnce() -> bool) {
+        let admission = self
+            .hold
+            .delegated()
+            .then(|| owned_admission(self, captured()));
+        self.continuity.publish(admission);
     }
 
     /// Managed `PublishFanStopOutcome`: the history of a confirmed Stop and
@@ -460,7 +486,12 @@ impl Context for Request<'_> {
             power_in_scope: supply == Some(power::USB_C),
             temperature_safe: true,
             ownership_confirmed: false,
+            // Managed `!pendingWriteConfirmations.HasPending`
+            // (`ServiceControlRuntime.FanStop.cs` 194-196) includes an
+            // unconfirmed lighting write (`ServiceControlRuntime.cs`
+            // 15389-15400): the latched lighting doubt here.
             transaction_resolved: !self.service.hold.fenced()
+                && self.captured.runtime.lighting_resolved()
                 && reader.settled()
                 && reader.one_shot_control_pause().is_none()
                 && !self
@@ -492,9 +523,7 @@ impl Context for Request<'_> {
     }
 
     fn leased(&self) {
-        self.captured
-            .runtime
-            .publish_continuity(self.service, self.captured.reader);
+        self.service.publish_continuity(|| self.captured.admitted());
     }
 }
 
@@ -505,26 +534,30 @@ struct Owned<'a> {
     captured: Captured<'a>,
 }
 
+/// Managed `ReadFanStopContinuationAdmission` and the delegated branch of
+/// `ReadFanStopServiceAdmissionAsync`, where `captured` is whether the
+/// owner pair's write capture still holds.
+fn owned_admission(service: &Service, captured: bool) -> Admission {
+    let delegated = service.hold.delegated();
+    let recovery = service.hold.fenced();
+    Admission {
+        exact_device_verified: service.hold.evident(),
+        controllers_absent: captured,
+        power_known: true,
+        session_admitted: captured,
+        system_active: captured && delegated && !recovery && !service.continuity.ended(),
+        profile_in_scope: true,
+        power_in_scope: true,
+        temperature_safe: true,
+        ownership_confirmed: delegated && !recovery,
+        transaction_resolved: !recovery,
+        observed_power: None,
+    }
+}
+
 impl Owned<'_> {
-    /// Managed `ReadFanStopContinuationAdmission` and the delegated branch
-    /// of `ReadFanStopServiceAdmissionAsync`.
     fn owned_admission(&self) -> Admission {
-        let captured = self.captured.admitted();
-        let delegated = self.service.hold.delegated();
-        let recovery = self.service.hold.fenced();
-        Admission {
-            exact_device_verified: self.service.hold.evident(),
-            controllers_absent: captured,
-            power_known: true,
-            session_admitted: captured,
-            system_active: captured && delegated && !recovery && !self.service.continuity.ended(),
-            profile_in_scope: true,
-            power_in_scope: true,
-            temperature_safe: true,
-            ownership_confirmed: delegated && !recovery,
-            transaction_resolved: !recovery,
-            observed_power: None,
-        }
+        owned_admission(self.service, self.captured.admitted())
     }
 }
 
@@ -559,6 +592,23 @@ impl Context for Owned<'_> {
 }
 
 impl Runtime {
+    /// Whether no lighting write is left unconfirmed; true in a composition
+    /// without lighting.
+    fn lighting_resolved(&self) -> bool {
+        #[cfg(feature = "service-lighting-v1")]
+        if self.lighting_doubt_latched() {
+            return false;
+        }
+        true
+    }
+
+    /// Managed's reply while its guardian blocks ordinary hardware
+    /// (`Startup::pause`), for a writer that holds no reader.
+    #[cfg_attr(not(feature = "service-brightness-hid-usage-v1"), allow(dead_code))]
+    pub(in super::super) fn fan_stop_pause(&self) -> Option<String> {
+        self.fan_stop_service()?.hold.pause()
+    }
+
     /// Managed `BlocksOrdinaryHardware`, for a writer that holds no reader.
     #[cfg_attr(not(feature = "service-lighting-v1"), allow(dead_code))]
     pub(in super::super) fn fan_stop_blocks_hardware(&self) -> bool {
@@ -671,29 +721,9 @@ impl Runtime {
             status,
         };
         let reply = service.guardian.set_mode(stop, &context).await;
-        self.publish_continuity(service, reader);
+        service.publish_continuity(|| context.captured.admitted());
         self.publish_fan_stop(service);
         Ok(outcome(reply))
-    }
-
-    /// Publishes what the pump reads for the owned operation, or nothing
-    /// while there is none.
-    fn publish_continuity(&self, service: &Service, reader: &ReadSource) {
-        let owner = service.owner.borrow();
-        let owned = Owned {
-            service,
-            captured: Captured::new(
-                self,
-                reader,
-                owner
-                    .as_ref()
-                    .map(|(sid, session)| (sid.as_str(), *session)),
-            ),
-        };
-        // Managed's continuation is active only while the hardware is
-        // delegated; a released operation has nothing to continue.
-        let admission = service.hold.delegated().then(|| owned.owned_admission());
-        service.continuity.publish(admission);
     }
 
     /// Managed `ReleaseFanStopCoreAsync`: the owned handback, forced. The
@@ -716,7 +746,7 @@ impl Runtime {
             ),
         };
         let reply = service.guardian.reconcile(true, &owned, budget).await;
-        self.publish_continuity(service, reader);
+        service.publish_continuity(|| owned.captured.admitted());
         self.publish_fan_stop(service);
         reply
     }
@@ -856,8 +886,11 @@ impl Runtime {
         ) {
             Boundary::None => false,
             Boundary::Deferred => {
+                // Managed publishes the deferral as the status message for a
+                // known supply; an unclassified one is left to the owner
+                // without a message.
                 if !service.deferred_power.replace(true) && source != power::EXTERNAL_UNKNOWN {
-                    self.record_fan_stop("Applied", DEFERRED);
+                    service.deferral_owed.set(true);
                 }
                 self.publish_fan_stop(service);
                 true
@@ -882,36 +915,38 @@ impl Runtime {
     pub(in super::super::super) async fn maintain_fan_stop(
         &self,
         mailbox: &MailboxSource,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Maintained> {
+        let idle = Maintained::default();
         let Some(service) = self.fan_stop_service() else {
-            return Ok(false);
+            return Ok(idle);
         };
         let MailboxSource::Reader(reader) = mailbox else {
-            return Ok(false);
+            return Ok(idle);
         };
         verify_retained_failure(&self.fatal)?;
+        // One capture serves the pass: what the pump reads and the owned
+        // reconciliation ask the same question within its reuse window. An
+        // idle pass takes none.
+        let owner = service.owner.borrow().clone();
+        let owned = Owned {
+            service,
+            captured: Captured::new(
+                self,
+                reader,
+                owner
+                    .as_ref()
+                    .map(|(sid, session)| (sid.as_str(), *session)),
+            ),
+        };
         // The pump's input is refreshed without the gate: a request holding
         // it for the owner's confirmation must not starve the heartbeat.
-        self.publish_continuity(service, reader);
+        service.publish_continuity(|| owned.captured.admitted());
         // A holder of the gate is a request or a pass that observes the
         // owner itself; this pass runs again at the next interval.
         let Ok(_serial) = self.gate.try_lock() else {
-            return Ok(false);
+            return Ok(idle);
         };
-        // An idle pass only observes: nothing is captured for an owner that
-        // holds nothing.
         if service.guardian.observe().blocks_ordinary_thermal_writes() {
-            let owner = service.owner.borrow().clone();
-            let owned = Owned {
-                service,
-                captured: Captured::new(
-                    self,
-                    reader,
-                    owner
-                        .as_ref()
-                        .map(|(sid, session)| (sid.as_str(), *session)),
-                ),
-            };
             let force = !owned.continuation_admitted();
             service
                 .guardian
@@ -922,9 +957,13 @@ impl Runtime {
             // The deferred destination profile is the lifecycle debt the
             // paused trigger kept; it runs at its next attempt.
             service.deferred_power.set(false);
+            service.deferral_owed.set(false);
         }
-        self.publish_continuity(service, reader);
-        Ok(self.publish_fan_stop(service))
+        service.publish_continuity(|| owned.captured.admitted());
+        Ok(Maintained {
+            changed: self.publish_fan_stop(service),
+            message: service.deferral_owed.take().then_some(DEFERRED),
+        })
     }
 
     /// Managed `CanStop` for the caller a status is projected for

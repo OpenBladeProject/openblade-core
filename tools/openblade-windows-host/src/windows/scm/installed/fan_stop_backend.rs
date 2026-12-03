@@ -60,6 +60,9 @@ pub(super) struct Backend {
     /// An Auto asked for while the Stop's dispatch was pending: the client
     /// does not know the operation yet, so it is forwarded once it does.
     auto_held: bool,
+    /// The client's reply to a held Auto that `dispatch` forwarded, until
+    /// the controller reads it.
+    held_auto_reply: Option<Submission>,
     fenced: bool,
     dispatch_pending: bool,
     lease: Option<Lease>,
@@ -78,6 +81,7 @@ impl Backend {
             accepted: None,
             auto_requested: false,
             auto_held: false,
+            held_auto_reply: None,
             fenced: false,
             dispatch_pending: false,
             lease: None,
@@ -255,10 +259,17 @@ impl Backend {
         self.dispatch_pending = false;
         if std::mem::take(&mut self.auto_held) {
             // The one Auto of this operation, now that the client has it.
+            // Its reply is the controller's to judge, as a direct one is.
             self.auto_requested = true;
-            self.client.request_auto(self.operation);
+            self.held_auto_reply = Some(self.client.request_auto(self.operation));
         }
         result
+    }
+
+    /// The client's reply to the held Auto the last `dispatch` forwarded,
+    /// once.
+    pub(super) fn take_held_auto_reply(&mut self) -> Option<Submission> {
+        self.held_auto_reply.take()
     }
 
     /// Managed `DisposeAsync`'s first half: the client refuses later starts

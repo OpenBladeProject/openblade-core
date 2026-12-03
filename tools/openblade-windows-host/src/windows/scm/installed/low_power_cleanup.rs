@@ -30,16 +30,20 @@
 //! guard. Managed's SCM callback returns at once; its Session Agent relay
 //! waits the same way for the Service (`SessionPowerTransitionRelay.cs:101-108`).
 //!
-//! The fans are not touched. AGENTS.md rule 1 names only the keyboard's
-//! Normal release at a low-power boundary, and managed restores fans there
-//! only for a Battery Saver fan stop it owns (`OwnsBatterySaverFanStop`,
-//! `ServiceControlRuntime.cs:13069-13087`, property at :21049). Native has
-//! no Fan Stop yet (`openblade_domain::profile_set::policy`), so owned manual
-//! fans stay as they are through the suspend and owned Stop hands them back.
-//! TODO(fan-stop): when Fan Stop lands, restore an owned Battery Saver fan
-//! stop here, after the keyboard, as managed does, under this generation's
-//! cleanup admission. Managed's fan stop restore has no Windows-AC-only
-//! pre-check; do not copy the one owned Stop's handback recipe needs.
+//! Ordinary manual fans are not touched. AGENTS.md rule 1 names only the
+//! keyboard's Normal release at a low-power boundary, so owned manual fans
+//! stay as they are through the suspend and owned Stop hands them back.
+//!
+//! An owned Fan Stop is different: its guardian holds the control hardware,
+//! so with the guardian client (`service-fan-stop-guardian-client-v1`) the
+//! boundary first returns it to Auto (`release_fan_stop_for_lifecycle`,
+//! managed `ReleaseFanStopForLifecycleAsync`), and the keyboard and the
+//! brightness usage are released once the owner has dropped its lease.
+//!
+//! Managed also restores a Battery Saver fan stop it owns here
+//! (`OwnsBatterySaverFanStop`, `ServiceControlRuntime.cs:13069-13087`,
+//! property at :21049). Battery Saver fan stop is not admitted on RZ09-0581
+//! (`fan_stop_mutation`), so native owns none and restores none.
 use super::keyboard::{Boundary, Release};
 use super::*;
 use crate::origin_lifetime::HoldArm;

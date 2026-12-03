@@ -373,6 +373,12 @@ fn an_auto_during_the_dispatch_is_held_and_forwarded_once_the_client_has_the_ope
         ]
     );
     assert!(rig.client.auto_latched());
+    // The client's reply to it is kept for the controller, once.
+    assert_eq!(
+        rig.backend.take_held_auto_reply(),
+        Some(Submission::Submitted)
+    );
+    assert_eq!(rig.backend.take_held_auto_reply(), None);
     // It is this operation's one Auto.
     assert_eq!(rig.backend.submit_auto(), Submission::Submitted);
     assert_eq!(rig.autos(), 1);
@@ -397,6 +403,24 @@ fn an_auto_during_the_dispatch_is_held_and_forwarded_once_the_client_has_the_ope
     assert_eq!(rig.autos(), 1);
     assert_eq!(rig.backend.submit_auto(), Submission::Submitted);
     assert_eq!(rig.autos(), 2);
+}
+
+#[test]
+fn a_held_auto_s_reply_is_not_discarded() {
+    for reply in [Submission::Uncertain, Submission::NotSubmitted] {
+        let mut rig = Rig::new();
+        rig.client.script_auto(reply);
+        let dispatch = rig.backend.begin_stop().unwrap();
+        assert_eq!(rig.backend.submit_auto(), Submission::Submitted);
+        let lease = rig.lease();
+        assert_eq!(rig.backend.dispatch(dispatch, lease), Submission::Submitted);
+        assert_eq!(rig.backend.take_held_auto_reply(), Some(reply));
+        assert_eq!(rig.autos(), 1);
+    }
+    // A dispatch without a held Auto has no reply to judge.
+    let mut rig = Rig::new();
+    rig.stop();
+    assert_eq!(rig.backend.take_held_auto_reply(), None);
 }
 
 #[test]

@@ -721,3 +721,283 @@ async fn history_records_each_transition_with_managed_s_wording() {
     }
     guarded.rig.stop().await;
 }
+
+/// A permit that authorizes nothing and counts what the lane asks of it.
+struct Probe {
+    fan: bool,
+    asked: AtomicUsize,
+}
+
+impl Probe {
+    fn new(fan: bool) -> Arc<Self> {
+        Arc::new(Self {
+            fan,
+            asked: AtomicUsize::new(0),
+        })
+    }
+}
+
+impl crate::discovery::performance::mutation::Permit for Probe {
+    fn authorize(&self) -> Option<ReadAdmission> {
+        self.asked.fetch_add(1, Ordering::AcqRel);
+        None
+    }
+    fn is_fan(&self) -> bool {
+        self.fan
+    }
+    fn cleanup(&self) -> bool {
+        self.asked.fetch_add(1, Ordering::AcqRel);
+        true
+    }
+    fn resolve(
+        &self,
+        _: i32,
+        _: crate::discovery::performance::ObservedPerformance,
+        _: &AtomicBool,
+    ) -> io::Result<Option<openblade_domain::thermal_mutation::Destination>> {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+    fn record(&self, _: openblade_domain::thermal_mutation::Progress) -> io::Result<()> {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+}
+
+/// The mailbox reader's own refusal, behind every writer's pause: while the
+/// hardware is delegated neither lane reads a permit's admission, an owned
+/// fan handback's included, and nothing reaches the device. Without the
+/// delegation both lanes get as far as that admission.
+#[tokio::test]
+async fn the_reader_refuses_every_job_and_cleanup_while_delegated() {
+    use crate::installed::readiness::mailbox_read::CleanupScope;
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    // A write activates the cleanup lane, so a cleanup permit reaches its
+    // admission unless something refuses it first.
+    let written = guarded.rig.set(50, value(2, 1)).await;
+    assert_eq!(written["result"]["status"], 1, "{written}");
+    let deadline = || tokio::time::Instant::now() + Duration::from_secs(2);
+    let lease = guarded
+        .rig
+        .reader
+        .delegate_fan_stop()
+        .await
+        .expect("a delegation");
+    let exchanges = guarded.mailbox_exchanges();
+    let job = Probe::new(false);
+    assert!(
+        guarded
+            .rig
+            .reader
+            .mutate(job.clone(), deadline())
+            .await
+            .is_err()
+    );
+    assert_eq!(job.asked.load(Ordering::Acquire), 0, "a job's admission");
+    for fan in [false, true] {
+        let cleanup = Probe::new(fan);
+        let refused = guarded
+            .rig
+            .reader
+            .mutate_cleanup_in(cleanup.clone(), CleanupScope::OwnedStop, deadline())
+            .await;
+        assert!(refused.is_err(), "{fan}");
+        assert_eq!(cleanup.asked.load(Ordering::Acquire), 0, "{fan}");
+    }
+    assert_eq!(guarded.mailbox_exchanges(), exchanges);
+    assert!(guarded.hold().delegated());
+
+    drop(lease);
+    // The same permits now reach their admission, which refuses them.
+    let job = Probe::new(false);
+    assert!(
+        guarded
+            .rig
+            .reader
+            .mutate(job.clone(), deadline())
+            .await
+            .is_err()
+    );
+    assert!(job.asked.load(Ordering::Acquire) > 0);
+    let cleanup = Probe::new(true);
+    let refused = guarded
+        .rig
+        .reader
+        .mutate_cleanup_in(cleanup.clone(), CleanupScope::OwnedStop, deadline())
+        .await;
+    assert!(refused.is_err());
+    assert!(cleanup.asked.load(Ordering::Acquire) > 0);
+    guarded.rig.stop().await;
+}
+
+#[cfg(feature = "service-lighting-v1")]
+mod lighting {
+    use super::*;
+
+    const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
+    const STATIC_GREEN: &str = r#"{"effect":1,"color":{"red":71,"green":225,"blue":12},"brightness":10,"parameters":{"kind":"static","color":{"red":71,"green":225,"blue":12}},"logoMode":null}"#;
+
+    async fn set(rig: &Rig, n: u8, settings: &str) -> Value {
+        let request = format!(
+            r#"{{"operation":"setLightingOverride","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
+        )
+        .into_bytes();
+        rig.request_payload("setLightingOverride", request, USER, SID)
+            .await["result"]
+            .clone()
+    }
+
+    /// A rig whose lighting doubt is latched by a frame that may have been
+    /// submitted.
+    async fn doubted() -> Guarded {
+        let guarded = guarded();
+        fresh_observe(&guarded.rig).await;
+        guarded.rig.port.state.lock().unwrap().lighting = [0x40, 1, 0];
+        set(&guarded.rig, 101, STATIC).await;
+        guarded.rig.port.state.lock().unwrap().matrix_fail = Some(2);
+        set(&guarded.rig, 102, STATIC_GREEN).await;
+        assert!(guarded.rig.runtime.lighting_latched_for_tests());
+        fresh_observe(&guarded.rig).await;
+        guarded.classify(power::USB_C);
+        guarded
+    }
+
+    fn exchanges(guarded: &Guarded) -> (usize, usize) {
+        let state = guarded.rig.port.state.lock().unwrap();
+        (state.lighting_sent.len(), state.sent.len())
+    }
+
+    /// A latched lighting doubt resolves read-only without the record's
+    /// pause, so the delegation refuses the lighting request itself: managed's
+    /// guardian-blocked reply, and not one exchange.
+    #[tokio::test]
+    async fn a_latched_lighting_doubt_is_not_resolved_while_delegated() {
+        let guarded = doubted().await;
+        let lease = guarded
+            .rig
+            .reader
+            .delegate_fan_stop()
+            .await
+            .expect("a delegation");
+        let before = exchanges(&guarded);
+        assert_eq!(
+            set(&guarded.rig, 103, STATIC).await,
+            json!({"status": 2, "message": GUARDIAN_BLOCKED})
+        );
+        assert_eq!(exchanges(&guarded), before);
+        assert!(guarded.rig.runtime.lighting_latched_for_tests());
+        drop(lease);
+        // Once the owner has released, the doubt resolves as before.
+        let resolved = set(&guarded.rig, 104, STATIC).await;
+        assert_ne!(resolved["message"], GUARDIAN_BLOCKED, "{resolved}");
+        assert!(exchanges(&guarded) != before);
+        guarded.rig.stop().await;
+    }
+
+    /// An unconfirmed lighting write is a pending write confirmation: a Stop
+    /// requested over it dispatches nothing and fences, as managed does.
+    #[tokio::test]
+    async fn a_stop_over_a_latched_lighting_doubt_fences() {
+        let guarded = doubted().await;
+        let reply = guarded.rig.request(mode(1, 1)).await["result"].clone();
+        assert_eq!(
+            reply,
+            json!({"status": 2, "message": "Guardian startup or transaction ownership is unresolved."})
+        );
+        assert!(guarded.client.calls().is_empty());
+        let hold = guarded.hold();
+        assert!(hold.fenced() && !hold.delegated());
+        guarded.rig.stop().await;
+    }
+}
+
+/// The display-brightness release at a boundary is refused with managed's
+/// guardian-blocked reply while the hardware is delegated, and runs again
+/// once the owner has released.
+#[cfg(feature = "service-brightness-hid-usage-v1")]
+#[tokio::test]
+async fn the_brightness_release_is_refused_while_delegated() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    guarded.stop(1).await;
+    let end = || tokio::time::Instant::now() + Duration::from_millis(300);
+    let refused = guarded
+        .rig
+        .runtime
+        .release_display_brightness(Duration::from_millis(300), end())
+        .await
+        .expect("a refusal");
+    assert_eq!(
+        (refused.status, refused.message.as_str()),
+        (2, GUARDIAN_BLOCKED)
+    );
+    guarded.client.complete_on_auto(true);
+    guarded.rig.request(mode(2, 0)).await;
+    let released = guarded
+        .rig
+        .runtime
+        .release_display_brightness(Duration::from_millis(300), end())
+        .await;
+    assert!(released.is_none_or(|outcome| outcome.message != GUARDIAN_BLOCKED));
+    guarded.rig.stop().await;
+}
+
+/// A Stop kept across a boundary to a known lower supply is published as
+/// managed's status message by the next maintenance pass; a supply only
+/// the owner may classify publishes none.
+#[tokio::test]
+async fn a_deferred_power_boundary_is_published_as_the_status_message() {
+    use crate::installed::readiness::thermal_mutation::FAN_STOP_DEFERRED;
+    for (source, published) in [(power::BATTERY, true), (power::EXTERNAL_UNKNOWN, false)] {
+        let guarded = guarded();
+        fresh_observe(&guarded.rig).await;
+        guarded.stop(1).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+        assert!(
+            guarded
+                .rig
+                .runtime
+                .fan_stop_power_boundary(&guarded.rig.reader, source, deadline)
+                .await
+        );
+        // The message is this publication's, as managed's is: the next
+        // projection composes its own.
+        let publications = guarded.rig.source.lock().await.publications().unwrap();
+        guarded.maintain().await;
+        let status = serde_json::to_value(&publications.borrow().active).unwrap();
+        assert_eq!(
+            status["message"] == FAN_STOP_DEFERRED,
+            published,
+            "{source}: {}",
+            status["message"]
+        );
+        assert_eq!(status["fanStopStatus"]["state"], 2);
+        // It is owed once.
+        guarded.maintain().await;
+        guarded.maintain().await;
+        guarded.client.complete_on_auto(true);
+        guarded.rig.request(mode(2, 0)).await;
+        guarded.rig.stop().await;
+    }
+}
+
+/// Manual fans leave no confirmed preset on this model, so a Stop cannot
+/// begin over fans the Service set: the ordinary fan ownership managed
+/// retires at a confirmed Stop (`AdvanceFanAuthorityEpoch`) cannot exist
+/// when one is confirmed here.
+#[tokio::test]
+async fn a_stop_cannot_begin_over_manual_fans() {
+    let guarded = guarded();
+    guarded.rig.port.state.lock().unwrap().fans = [1; 2];
+    let observed = fresh_observe(&guarded.rig).await;
+    assert!(
+        observed["status"]["confirmedState"]["performance"].is_null(),
+        "{observed}"
+    );
+    assert_eq!(
+        guarded.rig.request(mode(1, 1)).await["result"],
+        json!({"status": 2, "message": "Fresh device, controller, power, session and thermal admission is required."})
+    );
+    assert!(guarded.client.calls().is_empty());
+    assert!(!guarded.hold().blocks());
+    guarded.rig.stop().await;
+}

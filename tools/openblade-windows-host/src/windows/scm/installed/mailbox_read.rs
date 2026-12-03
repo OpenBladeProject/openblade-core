@@ -2225,6 +2225,17 @@ impl ReadSource {
         }
         false
     }
+    /// Managed `BlocksOrdinaryHardware`: recovery is required, or the
+    /// hardware is delegated to a Fan Stop guardian; false in a composition
+    /// without the guardian store.
+    #[cfg_attr(not(feature = "service-keyboard-driver-mode-v1"), allow(dead_code))]
+    pub(super) fn fan_stop_blocks(&self) -> bool {
+        #[cfg(feature = "service-fan-stop-v1")]
+        if self.fan_stop_startup.blocks() {
+            return true;
+        }
+        false
+    }
     /// The guardian reservation read at start.
     #[cfg(feature = "service-fan-stop-v1")]
     pub(super) fn fan_stop_startup(&self) -> &super::fan_stop_startup::Startup {

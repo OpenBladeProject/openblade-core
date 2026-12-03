@@ -385,6 +385,30 @@ async fn an_auto_during_the_wait_for_the_lease_reaches_the_client_once_after_dis
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_held_auto_the_client_does_not_take_fences() {
+    for reply in [Submission::Uncertain, Submission::NotSubmitted] {
+        let rig = Rig::new();
+        rig.hardware.grant.set(Grant::Held);
+        rig.client.script_auto(reply);
+        let (stop, ()) = tokio::join!(rig.guardian.set_mode(true, &rig.probe), async {
+            sleep(Duration::from_millis(50)).await;
+            rig.guardian.abandon();
+            rig.hardware.release.notify_one();
+        });
+        // The forwarded Auto's reply is judged as a direct request's is.
+        assert_eq!(rig.log(), ["acquire", "lease", "start", "auto"]);
+        assert_eq!(
+            stop,
+            Reply::blocked("Guardian Auto request is unresolved; no replay is permitted.")
+        );
+        assert!(rig.hold.fenced(), "{reply:?}");
+        assert_eq!(rig.released(), 0, "the lease is kept");
+        rig.guardian.abandon();
+        assert_eq!(rig.count("auto"), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_confirmation_that_expires_fences() {
     let rig = Rig::new();
     let started = Instant::now();

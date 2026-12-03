@@ -944,9 +944,16 @@ impl StatusSource for GuardedStatus {
         Some(Box::pin(async move {
             // Only fatal admission evidence stops the Service. A changed
             // controller status is published on the latest one.
-            if runtime.maintain_fan_stop(&mailbox).await? {
+            let maintained = runtime.maintain_fan_stop(&mailbox).await?;
+            if maintained.changed {
                 let latest = publisher.borrow().active.clone();
                 publish_reconciled(&publisher, &mailbox, latest)?;
+            }
+            // A message is one publication's, as a one-shot reply's is: the
+            // projection composes the status message anew each time.
+            if let Some(message) = maintained.message {
+                let latest = publisher.borrow().active.clone();
+                publish_next(&publisher, latest.with_status_message(message))?;
             }
             Ok(())
         }))

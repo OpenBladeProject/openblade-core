@@ -358,6 +358,13 @@ impl Snapshot {
         self
     }
 
+    /// This status with `message` as its message (managed `current with
+    /// { Message = ... }`).
+    pub(crate) fn with_status_message(mut self, message: &str) -> Self {
+        self.message = message.into();
+        self
+    }
+
     /// Managed `ResolveCurrentFanIntent` as this status publishes it: the
     /// desired fan control a Stop leaves saved.
     pub(crate) fn desired_fan_control(&self) -> Option<Value> {

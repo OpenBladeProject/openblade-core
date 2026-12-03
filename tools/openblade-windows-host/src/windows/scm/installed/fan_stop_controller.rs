@@ -596,11 +596,18 @@ impl Guardian {
         };
         let dispatch = pending.dispatch.take().expect("an undispatched Stop");
         context.leased();
-        Ok(self
-            .controller
-            .borrow_mut()
-            .backend
-            .dispatch(dispatch, lease))
+        let (submission, held_auto) = {
+            let mut controller = self.controller.borrow_mut();
+            let submission = controller.backend.dispatch(dispatch, lease);
+            (submission, controller.backend.take_held_auto_reply())
+        };
+        // An Auto held during the lease wait was forwarded with the start.
+        // Its reply is judged as a direct request's is (629-637): anything
+        // but a submitted one fences, unless the owner already released.
+        if held_auto.is_some_and(|reply| reply != Submission::Submitted) {
+            self.unresolved_auto();
+        }
+        Ok(submission)
     }
 
     /// Managed's mandatory confirmation after a submitted Stop (587-617):
@@ -664,17 +671,10 @@ impl Guardian {
         }
         let result = self.controller.borrow_mut().backend.submit_auto();
         if result != Submission::Submitted {
-            // The owner can complete by itself between the cached status and
-            // the request. Its exact terminal proof resolves that race
-            // without another signal or an inferred Auto value.
-            let view = self.observe();
-            if !view.requires_recovery && self.snapshot().released() {
-                return Reply::applied(self.controller.borrow().message_or(""));
-            }
-            return self.controller.borrow_mut().fence(
-                "Guardian Auto request is unresolved; no replay is permitted.",
-                None,
-            );
+            return match self.unresolved_auto() {
+                Some(fenced) => fenced,
+                None => Reply::applied(self.controller.borrow().message_or("")),
+            };
         }
         {
             let mut controller = self.controller.borrow_mut();
@@ -762,14 +762,24 @@ impl Guardian {
             controller.status.can_return_to_automatic = true;
         } else {
             drop(controller);
-            let view = self.observe();
-            if !view.requires_recovery && !self.snapshot().released() {
-                self.controller.borrow_mut().fence(
-                    "Guardian Auto request is unresolved; no replay is permitted.",
-                    None,
-                );
-            }
+            self.unresolved_auto();
         }
+    }
+
+    /// An Auto request the client did not take as submitted (managed
+    /// 629-637). The owner can complete by itself between the cached status
+    /// and the request, and its exact terminal proof resolves that race
+    /// without another signal or an inferred Auto value: `None` then.
+    /// Anything else fences, and the fence's reply is returned.
+    fn unresolved_auto(&self) -> Option<Reply> {
+        let view = self.observe();
+        if !view.requires_recovery && self.snapshot().released() {
+            return None;
+        }
+        Some(self.controller.borrow_mut().fence(
+            "Guardian Auto request is unresolved; no replay is permitted.",
+            None,
+        ))
     }
 }
 

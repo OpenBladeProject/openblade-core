@@ -152,6 +152,8 @@ mod shortcut;
 pub(super) use fan::FanRequest;
 #[cfg(feature = "service-fan-stop-v1")]
 pub(super) use fan_stop::FanStopRequest;
+#[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
+pub(super) use fan_stop::service::DEFERRED as FAN_STOP_DEFERRED;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 // Only the native composition, which no test builds, composes the controller.
 #[cfg_attr(test, allow(unused_imports))]
