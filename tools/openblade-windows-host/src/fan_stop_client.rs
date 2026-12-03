@@ -51,6 +51,9 @@ pub use openblade_domain::fan_stop::{
 };
 use tokio::sync::watch;
 
+// The scripted client, for this library's tests and, through the
+// test-support feature a test build enables, the Service candidate's.
+#[cfg(any(test, feature = "fan-stop-client-test-support"))]
 pub mod fake;
 
 /// Managed `FanStopUnavailableReason`, with its wire value.
