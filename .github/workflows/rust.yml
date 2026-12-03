@@ -381,8 +381,9 @@ jobs:
       # their tests run in this build too: the GPU sampler, the NVML gate,
       # the PawnIO admission, the driver trust and the helper transport, with
       # the guard that no test names a real supplier
-      # (fan_stop_host::temperature).
-      - name: Test and lint the Fan Stop guardian owner and process shell
+      # (fan_stop_host::temperature). The binary composes the shell, the
+      # owner and the Windows host; clippy --bins checks it and no step runs it.
+      - name: Test and lint the Fan Stop guardian
         if: runner.os == 'Windows' && !matrix.part
         run: |
           $ErrorActionPreference = 'Stop'
