@@ -750,6 +750,18 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The Fan Stop guardian owner holds InpOut and the duty session in its
+    // own process (`fan_stop_process`); the library refuses to build it
+    // beside either entry. Refuse its feature and marker by name too, so no
+    // record can carry it into a package.
+    const FAN_STOP_GUARDIAN: &str = "service-fan-stop-guardian-v1";
+    if has(FAN_STOP_GUARDIAN)
+        || value
+            .split(',')
+            .any(|capability| capability == FAN_STOP_GUARDIAN)
+    {
+        return Err(deny());
+    }
     // Fan Stop is served with its guardian unavailable: it stores settings
     // and refuses Stop. No packaging stage has admitted it, so refuse its
     // feature and its capability marker by name, before the profiles it
