@@ -3592,8 +3592,8 @@ Deviations from managed:
 
 The InpOut `BytePort` and its handle are below (guardian port), and so is
 the owner that wires the session's `Ledger` to the journal, and the
-guardian process that composes them. Still to do: the Service backend
-(slice 6).
+guardian process that composes them. The Service backend is below (the
+Service's owned Fan Stop).
 Admission is below.
 
 ### Guardian admission (domain and readers)
@@ -3898,9 +3898,11 @@ creates a process, job, pipe or semaphore, or opens InpOut or a HID device.
 
 Deviations from managed:
 
-- The proxy writes the identity frame without managed's 5 s deadline on
-  standard output. Slice 6 must keep the Service's own bounded read of
-  that frame (`WindowsFanStopGuardianClient.cs` 154).
+- The proxy writes the identity frame without a deadline of its own on
+  standard output. The Service's client bounds its read of that frame and
+  the pipe connection together at managed's 15 s
+  (`WindowsFanStopGuardianClient.cs` 154); the 5 s there is
+  `FanStopController.ConfirmationBudget`, which is not this bound.
 - The installed image and its directory are checked over the rules that
   apply to them: an inherit-only rule, such as Program Files'
   `(A;OICIIOID;GA;;;CO)`, grants nothing on the object, and managed, which
@@ -4201,8 +4203,109 @@ no device. They check the shared clock and operation, the refusal of a
 host for another run, a caller's stop ending the sampler's preparation,
 and a lost caller ending in exactly one Auto.
 
-Still to do in slice 6: the Service's launcher and its bounded read of the
-identity frame, and a diagnostics sink for the NVML gate's refusals.
+The Service's backend is the next section. Its launcher and bounded read
+of the identity frame are the Windows client's (slice 6b); a diagnostics
+sink for the NVML gate's refusals is still to do.
+
+## The Service's owned Fan Stop (slice 6c)
+
+`service-fan-stop-guardian-client-v1` (which implies `service-fan-stop-v1`
+and neither guardian feature) ports managed's Service side of an owned Stop:
+`IFanStopGuardianClient`, `GuardianFanStopBackend`, the guardian paths of
+`FanStopController`, and `ServiceControlRuntime.FanStop.cs`. Both package
+readers refuse its feature and its capability marker by name.
+
+| Module | Managed source | What it owns |
+| --- | --- | --- |
+| `fan_stop_client` (library) | `FanStopGuardianClient.cs` | The client trait, `Admission`, `Submission`, the pump's `Continuation`, the `Unavailable` client and a scripted client for tests. |
+| `fan_stop_backend` | `GuardianFanStopBackend.cs` | Operation identity, the hardware lease, monotonic evidence, the permanent fence, one Auto per operation. |
+| `fan_stop_controller` | `FanStopController.cs` 392-417, 446-657 | The status, a manual Stop or Auto, the owned handback and its reconciliation. |
+| `fan_stop_service` | `ServiceControlRuntime.FanStop.cs` | The request, the maintenance pass, the lifecycle releases, the power boundary and what the pump reads. |
+| `fan_stop_firmware` | `FanStopFirmwareAvailability.cs` | Whether a reviewed contract exists for the host and its EC firmware. |
+| `fan_stop_startup` | `WindowsVerifiedBladeDeviceProvider.cs` 3195-3250 | The startup fence, the delegation flag and a fence raised later, shared by every writer. |
+
+The production composition builds the controller over
+`fan_stop_client::Unavailable`, so a Stop is still refused as managed
+refuses it without a verified guardian. The Windows client (slice 6b) and
+the Windows sources of `fan_stop_firmware::availability` are composed where
+that client is.
+
+Hardware delegation. `ReadSource::delegate_fan_stop` sets the delegation
+flag first and then waits for the serialization every read and job holds,
+joins a mutation a cancelled caller left running, and stops the reader.
+While the flag is set every writer pauses with managed
+`GuardianHardwareBlockedMessage` (`laptop_control_pause`), observation
+returns without a read, the lighting stream writes no frame, and `mutate`
+and `mutate_cleanup_in` refuse every permit, the owned fan handback
+included. The reader is rebuilt only by the first observation after the
+lease drops. A job that cannot be joined, a settlement left unresolved or a
+reader that does not confirm its stop refuses the delegation in doubt:
+nothing is replayed, nothing is dispatched, and Fan Stop requires recovery
+for the rest of the process. The backend drops the lease only on the
+owner's released receipt.
+
+The fence is one state on the handle the startup read already shared:
+Clear, delegated, or recovery required. Recovery is required when the
+startup disposition was not Clear, and from any fence raised later (an
+unresolved dispatch or Auto, evidence that regressed, an unowned operation,
+an expired Stop confirmation, an unresolved transaction at a Stop request).
+Nothing in the process clears it.
+
+Returning to Auto. A Stop or Auto request waits for the owner under
+managed's bounds (45 s for the Stop confirmation, 60 s for a handback), so
+`setFanStopMode` is not cancelled at the request deadline. Each of these
+ends in one latched Auto request, never repeated:
+
+- a Performance or Fans write, and a profile transition
+  (`release_fan_stop_for_write`), within what the write's deadline leaves;
+- Service stop (`Ports::retire`), before the bounded drain and under its own
+  60 s, after which the client is closed and its run waited for so the
+  handback is archived. The Stop wait hint is extended while the hardware
+  is delegated (`scm_host::stop_wait_hint`);
+- a low-power boundary (`prepare_for_low_power`), in what the notice window
+  holds beyond the keyboard's share;
+- the maintenance pass, when the capture of the pair that started the Stop
+  no longer admits it, or the Service is stopping, or the low-power gate is
+  set;
+- a dropped Stop request, as managed's cancelled one.
+
+A power boundary to battery, or to a supply only the owner may classify,
+keeps the Stop: the lifecycle trigger's debt stays paused by the delegation
+and runs once the owner releases. A known stronger supply releases first.
+
+Deviations from managed:
+
+- The pump's admission is published by the maintenance pass every 500 ms
+  and refused when older than 3 s; managed reads volatile fields at each
+  beat. The Service's stop and the low-power gate are read on the pump's
+  thread.
+- The entry admission takes the confirmed preset from the read the request
+  made, and the supply from the class the pair's last write step read from
+  the adapter while Windows power is unchanged; managed reads the adapter.
+  The owner classifies the adapter itself before it acquires anything.
+- The owned admission keeps the profile, the power scope and the
+  transaction as admitted at entry: the native status drops its confirmed
+  state when observation stops.
+- `canStop` is published for the pair a status is projected for, once a
+  request has bound that pair's projection.
+- Managed's idle maintenance fences when an admission reports an unresolved
+  transaction. Here only a Stop request and an owned reconciliation do; an
+  idle pass withholds `canStop`.
+- An explicit Auto waits at most 60 s, where managed waits on its listener.
+- `observeState` while the hardware is delegated replies that no fresh
+  observation is available; managed returns its cached status.
+- The status keeps Windows' power classification while delegated; managed
+  publishes the owner's adapter reading (`ObserveGuardianPowerSource`).
+- Managed's fan authority epoch has no native counterpart; a confirmed Stop
+  is recorded in history only.
+- A system shutdown allows the Service about 5 s. A Stop still held then is
+  handed back by the owner on its own, and the next start finds its
+  reservation unresolved.
+
+Left for later: automatic Stop entry, Resume automatic Stop, the Battery
+Saver fan stop restore at a low-power boundary, the guardian's NVML refusal
+diagnostics, and retiring the fixture replay `fan_stop_guardian.rs` once the
+development host's Fan Stop scenario is rebuilt over this backend.
 
 ## Submission, ambiguity and finite transport lifetime
 

@@ -171,9 +171,9 @@ impl Admission {
 ///
 /// The pump calls it on its own thread before every beat, about every
 /// 500 ms. `None`, or an admission whose [`Admission::can_stop`] is false,
-/// turns that beat and every later one into Automatic; otherwise the beat is
-/// a heartbeat carrying `observed_power`. Managed treats a throwing callback
-/// as `None`.
+/// turns that beat into the one Automatic frame, which is latched: nothing
+/// later continues the Stop. Otherwise the beat is a heartbeat carrying
+/// `observed_power`. Managed treats a throwing callback as `None`.
 ///
 /// An implementation reads published values only: no device, mailbox or OS
 /// query, no lock the runtime thread holds across an await, and no wait. It
@@ -241,7 +241,8 @@ pub trait GuardianClient: Send + Sync + 'static {
     fn start(&self, operation: OperationId, settings: FanStopSettings) -> Submission;
 
     /// Managed `RequestAutoAsync`: latches Auto for `operation`, which the
-    /// pump then sends on every beat. `NotSubmitted` for an empty operation
+    /// pump then sends once: the owner stops reading after it, so nothing
+    /// more is written to its pipe. `NotSubmitted` for an empty operation
     /// or one that is not the snapshot's; `Uncertain` when the snapshot is
     /// unresolved; otherwise `Submitted`. Repeating it changes nothing, and
     /// no caller cancellation withdraws it.
