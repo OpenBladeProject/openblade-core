@@ -37,40 +37,108 @@ const TRUSTED: [&[u8]; 3] = [
     paths::TRUSTED_INSTALLER,
 ];
 
+/// Which Allow rules a check reads.
+#[cfg_attr(
+    not(feature = "service-fan-stop-guardian-host-v1"),
+    allow(
+        dead_code,
+        reason = "only the guardian verifies store files and its images"
+    )
+)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Rules {
+    /// Explicit, inherited and inherit-only rules alike: the store's rule.
+    All,
+    /// Only rules that apply to the object itself, since an inherit-only
+    /// rule grants nothing on it: the installed image's rule.
+    Effective,
+}
+
 /// Whether the self-relative `descriptor`'s DACL grants no untrusted
-/// principal a mutation right (`MUTATION`), as managed's
-/// `GetAccessRules(true, true)` reads it: explicit, inherited and
-/// inherit-only Allow rules alike. The directory policy leaves an
-/// inherit-only grant to the child that inherits it; this refuses it on the
-/// directory itself. `None`, which refuses too, for a descriptor it cannot
-/// parse.
-fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
-    fn word(bytes: &[u8], at: usize) -> Option<u16> {
-        Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-    }
-    fn dword(bytes: &[u8], at: usize) -> Option<u32> {
-        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-    }
+/// principal a mutation right (`MUTATION`) through `rules`. `None`, which
+/// refuses too, for a descriptor it cannot parse.
+fn no_untrusted_mutation(descriptor: &[u8], rules: Rules) -> Option<bool> {
     // SE_SELF_RELATIVE and SE_DACL_PRESENT.
-    if word(descriptor, 2)? & 0x8004 != 0x8004 {
+    if paths::word(descriptor, 2)? & 0x8004 != 0x8004 {
         return None;
     }
-    let acl = descriptor.get(usize::try_from(dword(descriptor, 16)?).ok()?..)?;
-    let acl = acl.get(..usize::from(word(acl, 2)?))?;
+    let acl = descriptor.get(usize::try_from(paths::dword(descriptor, 16)?).ok()?..)?;
+    let acl = acl.get(..usize::from(paths::word(acl, 2)?))?;
     let mut aces = acl.get(8..)?;
-    for _ in 0..word(acl, 4)? {
-        let length = usize::from(word(aces, 2)?);
+    for _ in 0..paths::word(acl, 4)? {
+        let length = usize::from(paths::word(aces, 2)?);
         let ace = aces.get(..length)?;
         let trustee = ace.get(8..)?;
         let trustee = trustee.get(..8 + 4 * usize::from(*trustee.get(1)?))?;
+        let applies = rules == Rules::All || *ace.get(1)? & paths::INHERIT_ONLY_ACE == 0;
         // ACCESS_ALLOWED_ACE_TYPE; the directory policy refuses every other
         // kind but a deny.
-        if *ace.first()? == 0 && dword(ace, 4)? & MUTATION != 0 && !TRUSTED.contains(&trustee) {
+        if applies
+            && *ace.first()? == 0
+            && paths::dword(ace, 4)? & MUTATION != 0
+            && !TRUSTED.contains(&trustee)
+        {
             return Some(false);
         }
         aces = aces.get(length..)?;
     }
     Some(true)
+}
+
+/// The store's DACL rule, as managed's `GetAccessRules(true, true)` reads
+/// it: explicit, inherited and inherit-only Allow rules alike. The
+/// directory policy leaves an inherit-only grant to the child that inherits
+/// it; this refuses it on the directory itself. Setup creates the store
+/// with a protected SYSTEM and Administrators DACL, which carries no
+/// template.
+fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
+    no_untrusted_mutation(descriptor, Rules::All)
+}
+
+/// A trusted owner, and no mutation right for an untrusted principal
+/// through `rules`.
+#[cfg_attr(
+    not(feature = "service-fan-stop-guardian-host-v1"),
+    allow(
+        dead_code,
+        reason = "only the guardian verifies store files and its images"
+    )
+)]
+fn owned_by_trusted(descriptor: &[u8], rules: Rules) -> Option<bool> {
+    let owner = paths::sid(paths::section(descriptor, 4)?)?;
+    if !TRUSTED.contains(&owner) {
+        return Some(false);
+    }
+    no_untrusted_mutation(descriptor, rules)
+}
+
+/// Managed's whole `VerifyProtectedPath` rule on a store file: a trusted
+/// owner and the store's DACL rule.
+#[cfg_attr(
+    not(feature = "service-fan-stop-guardian-host-v1"),
+    allow(
+        dead_code,
+        reason = "only the guardian verifies store files and its images"
+    )
+)]
+fn trusted(descriptor: &[u8]) -> Option<bool> {
+    owned_by_trusted(descriptor, Rules::All)
+}
+
+/// The same check on an installed image and its directory, over the rules
+/// that apply to the object itself. Program Files carries inherit-only
+/// templates such as `(A;OICIIOID;GA;;;CO)`, which grant nothing on the
+/// directory and which managed accepts; an effective grant, generic rights
+/// included, is refused as before. The store never takes this rule.
+#[cfg_attr(
+    not(feature = "service-fan-stop-guardian-host-v1"),
+    allow(
+        dead_code,
+        reason = "only the guardian verifies store files and its images"
+    )
+)]
+fn trusted_image(descriptor: &[u8]) -> Option<bool> {
+    owned_by_trusted(descriptor, Rules::Effective)
 }
 
 /// Managed `VerifyProtectedPath(path, directory: true)` on a held handle: a
@@ -81,6 +149,22 @@ pub(crate) fn verify_protected_directory(directory: &File) -> io::Result<()> {
     paths::directory_info(directory)?;
     paths::verify_security(directory, Policy::Directory { extra_rights: 0 })?;
     paths::verify_descriptor(directory, grants_no_untrusted_mutation)
+}
+
+/// Managed `VerifyProtectedPath(path, directory: false)` on a held store
+/// file: a plain file with one link, not a reparse point, with a trusted
+/// owner and the store's DACL rule.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
+pub(crate) fn verify_protected_file(file: &File) -> io::Result<()> {
+    paths::check_regular_file(file)?;
+    paths::verify_descriptor(file, trusted)
+}
+
+/// Managed `VerifyProtectedPath` on the guardian's installed image or its
+/// directory: a trusted owner and no effective untrusted mutation right.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
+pub(crate) fn verify_trusted_image(file: &File) -> io::Result<()> {
+    paths::verify_descriptor(file, trusted_image)
 }
 
 /// `<ProgramData>\OpenBlade`, pinned from its drive down: the root takes
@@ -285,5 +369,109 @@ mod tests {
         assert_eq!(grants_no_untrusted_mutation(&absent), None);
         let full = descriptor(&[(0, 0, read, USERS)]);
         assert_eq!(grants_no_untrusted_mutation(&full[..full.len() - 1]), None);
+    }
+
+    const SYSTEM: &[u8] = paths::SYSTEM;
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+
+    /// A self-relative descriptor with `owner` and an Allow (0) or Deny (1)
+    /// `(kind, flags, mask, trustee)` DACL.
+    fn owned(owner: &[u8], aces: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
+        let dacl = 20 + owner.len();
+        let size = 8 + aces.iter().map(|ace| 8 + ace.3.len()).sum::<usize>();
+        let mut bytes = vec![1, 0, 0x04, 0x80];
+        for offset in [20, 0, 0, dacl] {
+            bytes.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+        }
+        bytes.extend_from_slice(owner);
+        bytes.extend_from_slice(&[2, 0]);
+        bytes.extend_from_slice(&u16::try_from(size).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&u16::try_from(aces.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        for &(kind, flags, mask, trustee) in aces {
+            bytes.extend_from_slice(&[kind, flags]);
+            bytes.extend_from_slice(&u16::try_from(8 + trustee.len()).unwrap().to_le_bytes());
+            bytes.extend_from_slice(&mask.to_le_bytes());
+            bytes.extend_from_slice(trustee);
+        }
+        bytes
+    }
+
+    /// `C:\Program Files\OpenBlade` as Windows creates it: owner Administrators,
+    /// with the inherited Program Files ACL, including the inherit-only
+    /// `(A;OICIIOID;GA;;;CO)` and `(A;OICIIOID;GXGR;;;BU)` templates.
+    const PROGRAM_FILES: &[u8] = &[
+        1, 0, 4, 128, 20, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 5,
+        32, 0, 0, 0, 32, 2, 0, 0, 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0, 2, 0, 84, 1, 13, 0, 0, 0, 0,
+        16, 40, 0, 255, 1, 31, 0, 1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132,
+        194, 203, 92, 108, 35, 109, 87, 0, 119, 110, 192, 2, 100, 135, 0, 26, 40, 0, 0, 0, 0, 16,
+        1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35,
+        109, 87, 0, 119, 110, 192, 2, 100, 135, 0, 16, 20, 0, 255, 1, 31, 0, 1, 1, 0, 0, 0, 0, 0,
+        5, 18, 0, 0, 0, 0, 27, 20, 0, 0, 0, 0, 16, 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0, 0, 16, 24,
+        0, 255, 1, 31, 0, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0, 0, 27, 24, 0, 0, 0, 0,
+        16, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0, 0, 16, 24, 0, 169, 0, 18, 0, 1, 2, 0,
+        0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0, 0, 0, 27, 24, 0, 0, 0, 0, 160, 1, 2, 0, 0, 0, 0, 0,
+        5, 32, 0, 0, 0, 33, 2, 0, 0, 0, 27, 20, 0, 0, 0, 0, 16, 1, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0,
+        0, 16, 24, 0, 169, 0, 18, 0, 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1, 0, 0, 0, 0, 27, 24, 0,
+        0, 0, 0, 160, 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1, 0, 0, 0, 0, 16, 24, 0, 169, 0, 18, 0,
+        1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0, 0, 27, 24, 0, 0, 0, 0, 160, 1, 2, 0, 0, 0,
+        0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0,
+    ];
+
+    /// The installed image's directory is admitted over the rules that apply
+    /// to it, as managed admits it; the store keeps reading every rule.
+    #[test]
+    fn the_program_files_directory_is_a_trusted_image_directory() {
+        assert_eq!(trusted_image(PROGRAM_FILES), Some(true));
+        assert_eq!(
+            trusted(PROGRAM_FILES),
+            Some(false),
+            "the store rule refuses the inherit-only CREATOR OWNER template"
+        );
+        // The same ACL under an untrusted owner (Users) is refused by both.
+        let mut users_owner = PROGRAM_FILES.to_vec();
+        users_owner[32] = 33;
+        assert_eq!(trusted_image(&users_owner), Some(false));
+        assert_eq!(trusted(&users_owner), Some(false));
+    }
+
+    #[test]
+    fn an_effective_untrusted_write_refuses_an_image() {
+        let read = 0x0012_00a9;
+        for (flags, mask) in [
+            (0, GENERIC_WRITE),
+            (0, GENERIC_ALL),
+            (0x10, 0x0000_0002),
+            (0, 0x0001_0000),
+            (0, 0x0004_0000),
+            (0, 0x0008_0000),
+        ] {
+            let aces: &[(u8, u8, u32, &[u8])] =
+                &[(0, 0, 0x001f_01ff, SYSTEM), (0, flags, mask, USERS)];
+            assert_eq!(
+                trusted_image(&owned(SYSTEM, aces)),
+                Some(false),
+                "{flags:#x} {mask:#x}"
+            );
+        }
+        for aces in [
+            &[(0, 0, read, USERS)][..],
+            &[(0, INHERIT_ONLY, GENERIC_ALL, USERS)],
+            &[(1, 0, GENERIC_ALL, USERS)],
+            &[(0, 0, GENERIC_ALL, SYSTEM)],
+        ] {
+            assert_eq!(trusted_image(&owned(SYSTEM, aces)), Some(true), "{aces:?}");
+        }
+        // The store refuses the inherit-only grant the image admits.
+        let template = owned(SYSTEM, &[(0, INHERIT_ONLY, GENERIC_ALL, USERS)]);
+        assert_eq!(trusted(&template), Some(false));
+        // An untrusted owner, or a descriptor that does not parse, is refused.
+        assert_eq!(
+            trusted_image(&owned(USERS, &[(0, 0, read, USERS)])),
+            Some(false)
+        );
+        let whole = owned(SYSTEM, &[(0, 0, read, USERS)]);
+        assert_eq!(trusted_image(&whole[..whole.len() - 1]), None);
     }
 }

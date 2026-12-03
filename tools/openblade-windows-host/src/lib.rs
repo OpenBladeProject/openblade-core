@@ -46,18 +46,20 @@ pub mod fan_stop_host;
 // The Razer API package binding is the Service's display-brightness lane's.
 #[allow(dead_code)]
 mod driver_trust;
+#[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
+pub mod fan_stop_owner;
 #[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
 mod gpu_sampler;
 #[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
 mod nvml_library;
 #[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
 mod pawnio;
-// The guardian store: the Service reads its reservation at start, and the
-// guardian host keeps its run roots in it.
-#[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
-pub mod fan_stop_owner;
-#[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
+// The guardian process: its proxy and owner roles, with the Windows host
+// composed into the owner.
+#[cfg(all(windows, feature = "service-fan-stop-guardian-host-v1"))]
 pub mod fan_stop_process;
+// The guardian store: the Service reads its reservation at start, and the
+// guardian keeps its run roots in it.
 #[cfg(all(
     windows,
     any(

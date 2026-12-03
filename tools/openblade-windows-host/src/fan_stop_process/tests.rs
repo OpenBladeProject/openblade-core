@@ -15,7 +15,6 @@ use crate::fan_stop_owner::tests::{
     ADAPTER_BATTERY, Shared, TestClock, TestHost, World, auto_handbacks, fixture, request,
 };
 use crate::fan_stop_owner::{Clock, Failure, Host, StopRequest};
-use crate::windows_protected_path::guardian;
 use core::cell::{Cell, RefCell};
 use core::time::Duration;
 use openblade_domain::fan_stop::guardian::{Phase, Snapshot, status};
@@ -1275,119 +1274,6 @@ fn the_outbox_keeps_the_newest_and_drains_before_it_ends() {
     let (first, second) = writer.join().unwrap();
     assert_eq!(first.map(|sent| sent.revision), Some(4));
     assert_eq!(second, None);
-}
-
-// ------------------------------------------------------------ trust rules
-
-const USERS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0, 0];
-const SYSTEM: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
-const OBJECT_CONTAINER_INHERIT_ONLY: u8 = 0x0b;
-const GENERIC_ALL: u32 = 0x1000_0000;
-const GENERIC_WRITE: u32 = 0x4000_0000;
-
-/// A self-relative descriptor with `owner` and an Allow (0) or Deny (1)
-/// `(kind, flags, mask, trustee)` DACL.
-fn descriptor(owner: &[u8], aces: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
-    let dacl = 20 + owner.len();
-    let size = 8 + aces.iter().map(|ace| 8 + ace.3.len()).sum::<usize>();
-    let mut bytes = vec![1, 0, 0x04, 0x80];
-    for offset in [20, 0, 0, dacl] {
-        bytes.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
-    }
-    bytes.extend_from_slice(owner);
-    bytes.extend_from_slice(&[2, 0]);
-    bytes.extend_from_slice(&u16::try_from(size).unwrap().to_le_bytes());
-    bytes.extend_from_slice(&u16::try_from(aces.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    for &(kind, flags, mask, trustee) in aces {
-        bytes.extend_from_slice(&[kind, flags]);
-        bytes.extend_from_slice(&u16::try_from(8 + trustee.len()).unwrap().to_le_bytes());
-        bytes.extend_from_slice(&mask.to_le_bytes());
-        bytes.extend_from_slice(trustee);
-    }
-    bytes
-}
-
-/// `C:\Program Files\OpenBlade` as Windows creates it: owner Administrators,
-/// with the inherited Program Files ACL, including the inherit-only
-/// `(A;OICIIOID;GA;;;CO)` and `(A;OICIIOID;GXGR;;;BU)` templates.
-const PROGRAM_FILES: &[u8] = &[
-    1, 0, 4, 128, 20, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0,
-    0, 0, 32, 2, 0, 0, 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0, 2, 0, 84, 1, 13, 0, 0, 0, 0, 16, 40, 0,
-    255, 1, 31, 0, 1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92,
-    108, 35, 109, 87, 0, 119, 110, 192, 2, 100, 135, 0, 26, 40, 0, 0, 0, 0, 16, 1, 6, 0, 0, 0, 0,
-    0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35, 109, 87, 0, 119, 110,
-    192, 2, 100, 135, 0, 16, 20, 0, 255, 1, 31, 0, 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0, 0, 27, 20,
-    0, 0, 0, 0, 16, 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0, 0, 16, 24, 0, 255, 1, 31, 0, 1, 2, 0, 0,
-    0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0, 0, 27, 24, 0, 0, 0, 0, 16, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0,
-    0, 0, 32, 2, 0, 0, 0, 16, 24, 0, 169, 0, 18, 0, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0,
-    0, 0, 27, 24, 0, 0, 0, 0, 160, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0, 0, 0, 27, 20, 0,
-    0, 0, 0, 16, 1, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 16, 24, 0, 169, 0, 18, 0, 1, 2, 0, 0, 0, 0,
-    0, 15, 2, 0, 0, 0, 1, 0, 0, 0, 0, 27, 24, 0, 0, 0, 0, 160, 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0,
-    1, 0, 0, 0, 0, 16, 24, 0, 169, 0, 18, 0, 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0, 0,
-    27, 24, 0, 0, 0, 0, 160, 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0,
-];
-
-/// The installed image's directory is admitted over the rules that apply
-/// to it, as managed admits it; the store keeps reading every rule.
-#[test]
-fn the_program_files_directory_is_a_trusted_image_directory() {
-    assert_eq!(guardian::trusted_image(PROGRAM_FILES), Some(true));
-    assert_eq!(
-        guardian::trusted(PROGRAM_FILES),
-        Some(false),
-        "the store rule refuses the inherit-only CREATOR OWNER template"
-    );
-    // The same ACL under an untrusted owner (Users) is refused by both.
-    let mut users_owner = PROGRAM_FILES.to_vec();
-    users_owner[32] = 33;
-    assert_eq!(guardian::trusted_image(&users_owner), Some(false));
-    assert_eq!(guardian::trusted(&users_owner), Some(false));
-}
-
-#[test]
-fn an_effective_untrusted_write_refuses_an_image() {
-    let read = 0x0012_00a9;
-    for (flags, mask) in [
-        (0, GENERIC_WRITE),
-        (0, GENERIC_ALL),
-        (0x10, 0x0000_0002),
-        (0, 0x0001_0000),
-        (0, 0x0004_0000),
-        (0, 0x0008_0000),
-    ] {
-        let aces: &[(u8, u8, u32, &[u8])] = &[(0, 0, 0x001f_01ff, SYSTEM), (0, flags, mask, USERS)];
-        assert_eq!(
-            guardian::trusted_image(&descriptor(SYSTEM, aces)),
-            Some(false),
-            "{flags:#x} {mask:#x}"
-        );
-    }
-    for aces in [
-        &[(0, 0, read, USERS)][..],
-        &[(0, OBJECT_CONTAINER_INHERIT_ONLY, GENERIC_ALL, USERS)],
-        &[(1, 0, GENERIC_ALL, USERS)],
-        &[(0, 0, GENERIC_ALL, SYSTEM)],
-    ] {
-        assert_eq!(
-            guardian::trusted_image(&descriptor(SYSTEM, aces)),
-            Some(true),
-            "{aces:?}"
-        );
-    }
-    // The store refuses the inherit-only grant the image admits.
-    let template = descriptor(
-        SYSTEM,
-        &[(0, OBJECT_CONTAINER_INHERIT_ONLY, GENERIC_ALL, USERS)],
-    );
-    assert_eq!(guardian::trusted(&template), Some(false));
-    // An untrusted owner, or a descriptor that does not parse, is refused.
-    assert_eq!(
-        guardian::trusted_image(&descriptor(USERS, &[(0, 0, read, USERS)])),
-        Some(false)
-    );
-    let whole = descriptor(SYSTEM, &[(0, 0, read, USERS)]);
-    assert_eq!(guardian::trusted_image(&whole[..whole.len() - 1]), None);
 }
 
 // ------------------------------------------------------------ the owner

@@ -90,10 +90,13 @@ mod stop;
 #[cfg(test)]
 pub(crate) mod tests;
 
+// The process shell's refusals before the engine runs.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) use platform::Failure;
 pub use seams::{
     Clock, Host, OpenRefused, PowerQueryFailed, PresentJournalUnreadable, Returning, Safety,
     SafetyBinding, VolatileSources, observe_volatile_admission,
 };
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) use stop::refused;
 pub use stop::{Held, Recovery, Started, StopOwner, StopRequest, Terminal, stop};

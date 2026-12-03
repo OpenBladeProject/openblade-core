@@ -2240,6 +2240,7 @@ fn terminal_texts_are_cut_by_utf16_units() {
 
 /// The guardian process shell's view of this world: a host and a clock
 /// over `world`, as [`stop`] receives them.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) fn fixture(world: World) -> (Shared, TestHost, TestClock) {
     let now = world.now.clone();
     let world = Rc::new(RefCell::new(world));

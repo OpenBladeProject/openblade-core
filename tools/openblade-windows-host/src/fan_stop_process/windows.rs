@@ -8,12 +8,13 @@
 //! The owner's ordering and the meaning of its signals are in the
 //! offline-tested modules beside this one: the leases, the exclusion's
 //! lifetime, what a Service observation means, the statuses channel, the
-//! command line and the trust rules. This file makes the operating-system
-//! calls and the checks that need live handles: the image and store
-//! descriptors, the owner's isolation, the control pipe, the pipe server's
-//! process, the token session and the semaphore. Those are left to
-//! attended validation. Nothing here opens the InpOut driver or a HID
-//! device: the owner's host does, after the shell's exclusion is held.
+//! command line; the store and image trust rules are `fan_stop_store`'s.
+//! This file makes the operating-system calls and the checks that need live
+//! handles: the image and store descriptors, the owner's isolation, the
+//! control pipe, the pipe server's process, the token session and the
+//! semaphore. Those are left to attended validation. Nothing here opens the
+//! InpOut driver or a HID device: the owner's host does, after the shell's
+//! exclusion is held.
 #![allow(unsafe_code)]
 
 use super::handles::{Handles, Observed, ServiceProcess};
@@ -24,8 +25,11 @@ use super::owner::{Exit, Owner, OwnerSystem, record_startup_refusal};
 use super::store::{self, OWNER_RESULT, RunFiles};
 use super::unavailable;
 use crate::fan_stop_owner::{Failure, StopRequest};
+use crate::fan_stop_store::{
+    verify_protected_directory, verify_protected_file, verify_trusted_image,
+};
 use crate::retained_process::{InstanceError, RetainedProcessInstance};
-use crate::windows_protected_path::{self as paths, guardian};
+use crate::windows_protected_path as paths;
 use crate::windows_token::{Identity, process_token};
 use core::time::Duration;
 use openblade_domain::fan_stop::guardian::{self as wire, OwnerIdentity};
@@ -198,16 +202,6 @@ fn require_system() -> io::Result<()> {
     ))
 }
 
-/// The store rule on a store entry.
-fn trusted(file: &File) -> io::Result<()> {
-    paths::verify_descriptor(file, guardian::trusted)
-}
-
-/// The image rule on the installed image and its directory.
-fn trusted_image(file: &File) -> io::Result<()> {
-    paths::verify_descriptor(file, guardian::trusted_image)
-}
-
 /// Managed `VerifyProtectedPath` on an image and its directory: the
 /// directory pinned from the drive, then the image opened below it.
 fn verify_image(image: &Path) -> io::Result<()> {
@@ -218,7 +212,7 @@ fn verify_image(image: &Path) -> io::Result<()> {
         .file_name()
         .ok_or_else(|| invalid("Guardian paths must be local absolute paths."))?;
     let (directory, _ancestors, _) = paths::pin_root(parent)?;
-    trusted_image(&directory)?;
+    verify_trusted_image(&directory)?;
     let file = paths::open_relative(
         &directory,
         name,
@@ -228,7 +222,7 @@ fn verify_image(image: &Path) -> io::Result<()> {
         FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
     )?;
     paths::check_regular_file(&file)?;
-    trusted_image(&file)
+    verify_trusted_image(&file)
 }
 
 /// Managed `RetainPeer` for the reserved Service: its installed image, the
@@ -288,8 +282,7 @@ struct Store {
 impl Store {
     fn open(path: &Path) -> io::Result<Self> {
         let (directory, ancestors, _) = paths::pin_root(path)?;
-        paths::directory_info(&directory)?;
-        trusted(&directory)?;
+        verify_protected_directory(&directory)?;
         Ok(Self {
             directory,
             _ancestors: ancestors,
@@ -305,8 +298,7 @@ impl Store {
             disposition,
             FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
         )?;
-        paths::directory_info(&root)?;
-        trusted(&root)?;
+        verify_protected_directory(&root)?;
         Ok(root)
     }
 }
@@ -321,8 +313,7 @@ impl RunFiles for Store {
             FILE_OPEN,
             FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
         )?;
-        paths::check_regular_file(&file)?;
-        trusted(&file)?;
+        verify_protected_file(&file)?;
         let mut bytes = Vec::new();
         file.take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1))
             .read_to_end(&mut bytes)?;
