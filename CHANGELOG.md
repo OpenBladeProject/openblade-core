@@ -13,6 +13,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 - Experimental Razer-driver media keys no longer stop working when the laptop freezes briefly around a display or power change on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528) and Blade 18 (2023, RZ09-0484). OpenBlade restarts its key helper on its own. ([#1035](https://github.com/OpenBladeProject/openblade-core/pull/1035))
 
+- Experimental fan Stop on Blade 16 (2026, RZ09-0581) no longer refuses to start when the keyboard reports a nonzero HID firmware version. ([#1039](https://github.com/OpenBladeProject/openblade-core/pull/1039))
+
 ## [0.78.1-nightly.119] - 2026-11-30
 
 ### Added
