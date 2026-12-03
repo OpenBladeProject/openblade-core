@@ -844,6 +844,13 @@ fn per_command_assessment_refuses_in_managed_order() {
             Assessment::StaleMetadata
         );
     }
+    // A negative start refuses even within the age bound.
+    let mut early = metadata(&Contract::ALL[0], 0);
+    early.started = -1;
+    assert_eq!(
+        assess_at(0, false, &early, &mut ScriptedHandoff::new()),
+        Assessment::StaleMetadata
+    );
     let mut boundary = admitted.clone();
     boundary.started = now - service::MAXIMUM_METADATA_AGE;
     assert_eq!(
@@ -916,6 +923,12 @@ fn per_command_handoff_matches_managed() {
 
     let mut other = admitted.clone();
     other.controllers.writer_pids = vec![SERVICE_PID, 7];
+    let mut handoff = ScriptedHandoff::new();
+    assert_eq!(assess_at(now, false, &other, &mut handoff), handoff_refused);
+    assert_eq!(handoff.asked, ["delegated"]);
+    // One writer that is not the original refuses before the original is
+    // asked about.
+    other.controllers.writer_pids = vec![7];
     let mut handoff = ScriptedHandoff::new();
     assert_eq!(assess_at(now, false, &other, &mut handoff), handoff_refused);
     assert_eq!(handoff.asked, ["delegated"]);
@@ -1418,6 +1431,80 @@ fn an_unconfigured_or_reparse_driver_is_measured_no_further() {
     }
 }
 
+/// A Driver stage source with a given Windows directory and measurement.
+struct DriverOnly {
+    windows: &'static str,
+    content: DriverContent,
+}
+
+impl DriverSource for DriverOnly {
+    fn windows_directory(&self) -> Result<String, SourceError> {
+        Ok(self.windows.into())
+    }
+
+    fn configured_image_path(&self) -> Result<Option<String>, SourceError> {
+        Ok(Some(r"\SystemRoot\System32\drivers\inpoutx64.sys".into()))
+    }
+
+    fn service(&self) -> Result<ServiceState, SourceError> {
+        Ok(ServiceState {
+            service_type: SERVICE_KERNEL_DRIVER,
+            status: SERVICE_RUNNING,
+        })
+    }
+
+    fn is_reparse_point(&self, _: &str) -> Result<bool, SourceError> {
+        Ok(false)
+    }
+
+    fn content(&self, _: &str) -> Result<DriverContent, SourceError> {
+        Ok(self.content.clone())
+    }
+
+    fn dos_target(&self) -> Option<String> {
+        Some(DRIVER_TARGET.into())
+    }
+}
+
+#[test]
+fn driver_metadata_needs_a_qualified_windows_directory_and_a_reviewed_length_digest() {
+    let reviewed = DriverContent {
+        bytes: INPOUT_DRIVER.bytes,
+        sha256: Some(INPOUT_DRIVER.sha256.into()),
+    };
+    let metadata = driver::read_metadata(
+        &DriverOnly {
+            windows: r"C:\Windows",
+            content: reviewed.clone(),
+        },
+        None,
+    )
+    .unwrap();
+    assert!(driver::matches_driver(&metadata));
+    // Managed's ReadDriverMetadata throws IOException before any read.
+    for windows in ["Windows", "", r"\Windows"] {
+        let source = DriverOnly {
+            windows,
+            content: reviewed.clone(),
+        };
+        assert_eq!(
+            driver::read_metadata(&source, None),
+            Err(SourceError::IO),
+            "{windows}"
+        );
+    }
+    // A digest reported beside another length is not kept.
+    let other_length = DriverOnly {
+        windows: r"C:\Windows",
+        content: DriverContent {
+            bytes: 100,
+            sha256: Some(INPOUT_DRIVER.sha256.into()),
+        },
+    };
+    let metadata = driver::read_metadata(&other_length, None).unwrap();
+    assert_eq!((metadata.bytes, metadata.sha256), (Some(100), None));
+}
+
 // ---------------------------------------------------------------- pin rules
 
 #[test]
@@ -1468,6 +1555,15 @@ fn pin_path_and_content_rules() {
     );
     assert_eq!(
         driver::pin_content(&review, review.bytes, &content[1..]),
+        Err(PinRefusal::ContentDiffers)
+    );
+    // A short read never passes, even when its digest is the review's.
+    let short = driver::DriverReview {
+        bytes: review.bytes + 1,
+        sha256: review.sha256,
+    };
+    assert_eq!(
+        driver::pin_content(&short, short.bytes, content),
         Err(PinRefusal::ContentDiffers)
     );
     let mut altered = *content;
