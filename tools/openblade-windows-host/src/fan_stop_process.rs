@@ -48,11 +48,12 @@
 //! # Seams for slice 6
 //!
 //! The Service's launcher passes `--proxy <pipe> <operation N> <store>`
-//! after it reserves the run, reads the [`OwnerIdentity`] frame from the
-//! proxy's standard output, serves the named pipe the owner connects to
-//! (Heartbeat and Automatic commands in, statuses out), and archives the
-//! reservation only after it observes the owner's exit and reads
-//! `owner-result.json` back.
+//! after it reserves the run, where `<store>` is the fixed guardian store
+//! under machine data: the shell refuses any other. It reads the
+//! [`OwnerIdentity`] frame from the proxy's standard output, serves the
+//! named pipe the owner connects to (Heartbeat and Automatic commands in,
+//! statuses out), and archives the reservation only after it observes the
+//! owner's exit and reads `owner-result.json` back.
 //!
 //! [`OwnerIdentity`]: openblade_domain::fan_stop::guardian::OwnerIdentity
 

@@ -145,7 +145,10 @@ impl<H: Host, C: Clock> Retained<H, C> {
 /// [`StopOwner::read_duty`]'s result.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "slice 5c adds the managed-equivalent caller")
+    expect(
+        dead_code,
+        reason = "the process shell has no caller for it; none until slice 6"
+    )
 )]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DutyRead {
@@ -598,7 +601,10 @@ impl<H: Host, C: Clock> StopOwner<H, C> {
     /// as [`DutyRead::Declined`] (`capacity::reserve`).
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "slice 5c adds the managed-equivalent caller")
+        expect(
+            dead_code,
+            reason = "the process shell has no caller for it; none until slice 6"
+        )
     )]
     pub(crate) fn read_duty(&mut self) -> DutyRead {
         let run = &mut self.run;

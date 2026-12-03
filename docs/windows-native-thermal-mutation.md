@@ -3841,7 +3841,8 @@ rule 6).
 
 ### Guardian process shell (slice 5c-1)
 
-`fan_stop_process`, behind the same feature, is managed
+`fan_stop_process`, behind `service-fan-stop-guardian-host-v1` (the
+owner's feature with the Windows host below), is managed
 `OpenBlade.FanStop.Guardian`'s `Program` around the owner engine, built as
 the `openblade-fan-stop-guardian` binary and installed, like managed's, as
 `OpenBlade.FanStop.Guardian.exe`. Both package readers refuse the feature
@@ -4171,18 +4172,25 @@ terminal rule are the engine's.
 - The shell runs only over the fixed guardian store,
   `<ProgramData>\OpenBlade\FanStopGuardian`, where the host keeps the run's
   journal. A `<store>` argument naming another directory, even a
-  protected one, is refused with managed's startup refusal (exit 2), before
-  anything is acquired. Managed accepts any protected directory named
-  `FanStopGuardian`; slice 6 passes the fixed store.
+  protected one, is refused as an invalid argument (exit 2), before
+  anything is read or recorded. Managed admits any protected directory
+  named `FanStopGuardian`; the guardian is deliberately stricter, and
+  slice 6 passes the fixed store.
 - The store is checked by one rule, `fan_stop_store`'s, which the Service
   also uses: every ACE counts, inherit-only ones included. The image and
   its directory keep slice 5c-1's effective-rule check, and the
   reservation file (`pending.json`) keeps managed's owner and DACL rule.
 - An earlier journal in the run root is published as the engine decides
-  it: a complete one as `Refused` and recorded; a pending, truncated or
-  unreadable one as `RecoveryRequired`, parked with the exclusion held and
-  nothing recorded; a store or run root that cannot be verified as
-  `Refused` with its cause. None of them acquires anything.
+  it, and none of them acquires anything:
+  - a complete one as `Refused`, recorded while no earlier
+    `owner-result.json` exists;
+  - a pending, truncated or unreadable one as `RecoveryRequired`, parked
+    with the exclusion held and nothing recorded;
+  - a store that cannot be verified as `Refused` with its cause, recorded;
+  - a run root that cannot be verified as `RecoveryRequired`, parked with
+    the exclusion released: recording the refusal creates and checks the
+    same root and fails, as managed's does (`FanStopGuardianTransport.cs`
+    148-150, `Program.cs` 332-359).
 - The binary requires `service-fan-stop-guardian-host-v1`. That feature
   still does not imply `installed-service-candidate` and cannot build with
   a Service or Agent feature.
