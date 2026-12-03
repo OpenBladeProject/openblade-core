@@ -23,19 +23,19 @@ use super::lease::{Channel, Signals};
 use super::outbox::Outbox;
 use super::owner::{Exit, Owner, OwnerSystem, record_startup_refusal};
 use super::store::{self, OWNER_RESULT, RunFiles};
+use crate::child_process::{Child, Console};
 use crate::fan_stop_host::{
     MonotonicClock, Shell, Temperatures, WindowsAdapterChannel, WindowsHost,
 };
 use crate::fan_stop_owner::{Failure, StopRequest};
-use crate::fan_stop_store::{
-    self as guardian_store, verify_protected_directory, verify_protected_file, verify_trusted_image,
-};
+use crate::fan_stop_store::{self as guardian_store, verify_protected_directory};
+use crate::overlapped::transfer;
 use crate::retained_process::{InstanceError, RetainedProcessInstance};
 use crate::windows_protected_path as paths;
 use crate::windows_token::{Identity, process_token};
 use core::time::Duration;
 use openblade_domain::fan_stop::guardian::{self as wire, OwnerIdentity};
-use openblade_domain::fan_stop::reservation::{OperationId, Reservation};
+use openblade_domain::fan_stop::reservation::{OperationId, PENDING, Reservation};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -48,22 +48,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF,
-    FILE_OPEN_REPARSE_POINT, FILE_WRITE_THROUGH,
+    FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT,
 };
 use windows_sys::Win32::Foundation::{
-    DuplicateHandle, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_IO_PENDING,
-    ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, GetHandleInformation, GetLastError, HANDLE,
-    HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    DuplicateHandle, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE,
+    GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_TYPE_PIPE, GetFileType, OPEN_EXISTING, ReadFile,
-    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
+    CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_TYPE_PIPE, GetFileType, OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -72,12 +69,9 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe, WaitNamedPipeW};
 use windows_sys::Win32::System::SystemServices::JOB_OBJECT_QUERY;
 use windows_sys::Win32::System::Threading::{
-    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, CreateEventW, CreateProcessW, CreateSemaphoreW,
-    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
-    GetExitCodeProcess, GetProcessId, GetProcessTimes, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, ReleaseSemaphore,
-    STARTF_USESHOWWINDOW, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, CreateSemaphoreW, GetCurrentProcess,
+    GetExitCodeProcess, GetProcessId, GetProcessTimes, INFINITE, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, ReleaseSemaphore, WaitForSingleObject,
 };
 
 /// Managed `Main`'s exit codes: refused arguments, and any failure.
@@ -127,7 +121,7 @@ pub fn main() -> i32 {
 }
 
 fn run() -> io::Result<i32> {
-    require_system()?;
+    guardian_store::require_local_system()?;
     let executable = std::env::current_exe()?;
     let directory = executable
         .parent()
@@ -140,7 +134,7 @@ fn run() -> io::Result<i32> {
     {
         return Ok(REFUSED);
     }
-    verify_image(&executable)?;
+    guardian_store::verify_installed_image(&executable)?;
     let Some(arguments) = std::env::args_os()
         .skip(1)
         .map(|argument| argument.into_string().ok())
@@ -196,50 +190,11 @@ fn run() -> io::Result<i32> {
     }
 }
 
-/// Managed `FanStopGuardianTransport.RequireSystem`'s identity: LocalSystem
-/// in a 64-bit process.
-fn local_system(identity: &Identity) -> bool {
-    cfg!(target_pointer_width = "64") && identity.sid == "S-1-5-18"
-}
-
-/// Managed `FanStopGuardianTransport.RequireSystem`.
-fn require_system() -> io::Result<()> {
-    if local_system(&Identity::read(&process_token()?)?) {
-        return Ok(());
-    }
-    Err(paths::denied(
-        "The fan guardian requires the installed LocalSystem service.",
-    ))
-}
-
-/// Managed `VerifyProtectedPath` on an image and its directory: the
-/// directory pinned from the drive, then the image opened below it.
-fn verify_image(image: &Path) -> io::Result<()> {
-    let parent = image
-        .parent()
-        .ok_or_else(|| invalid("Guardian paths must be local absolute paths."))?;
-    let name = image
-        .file_name()
-        .ok_or_else(|| invalid("Guardian paths must be local absolute paths."))?;
-    let (directory, _ancestors, _) = paths::pin_root(parent)?;
-    verify_trusted_image(&directory)?;
-    let file = paths::open_relative(
-        &directory,
-        name,
-        FILE_GENERIC_READ,
-        FILE_SHARE_READ,
-        FILE_OPEN,
-        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-    )?;
-    paths::check_regular_file(&file)?;
-    verify_trusted_image(&file)
-}
-
 /// Managed `RetainPeer` for the reserved Service: its installed image, the
 /// original process object, LocalSystem in session zero and its start
 /// time. The image path is compared exactly (managed ignores case).
 fn retain_service(image: &Path, reservation: &Reservation) -> io::Result<ServicePeer> {
-    verify_image(image)?;
+    guardian_store::verify_installed_image(image)?;
     let pid = u32::try_from(reservation.service_pid).map_err(|_| invalid("service pid"))?;
     let created = launch::filetime(reservation.service_start_utc_ticks)
         .ok_or_else(|| invalid("service start"))?;
@@ -315,19 +270,7 @@ impl Store {
 
 impl RunFiles for Store {
     fn read_pending(&self, limit: usize) -> io::Result<Vec<u8>> {
-        let file = paths::open_relative(
-            &self.directory,
-            OsStr::new("pending.json"),
-            FILE_GENERIC_READ,
-            FILE_SHARE_READ,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-        )?;
-        verify_protected_file(&file)?;
-        let mut bytes = Vec::new();
-        file.take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1))
-            .read_to_end(&mut bytes)?;
-        Ok(bytes)
+        guardian_store::read_protected_file(&self.directory, PENDING, limit)
     }
 
     fn create_run_root(&self, operation: OperationId) -> io::Result<()> {
@@ -336,16 +279,7 @@ impl RunFiles for Store {
 
     fn create_owner_result(&self, operation: OperationId, bytes: &[u8]) -> io::Result<()> {
         let root = self.run_root(operation, FILE_OPEN)?;
-        let mut file = paths::open_relative(
-            &root,
-            OsStr::new(OWNER_RESULT),
-            FILE_GENERIC_WRITE,
-            FILE_SHARE_READ,
-            FILE_CREATE,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_WRITE_THROUGH,
-        )?;
-        file.write_all(bytes)?;
-        file.sync_all()
+        guardian_store::create_protected_file(&root, OWNER_RESULT, bytes)
     }
 }
 
@@ -512,14 +446,6 @@ fn start_owner(
     control: &OwnedHandle,
     lifetime: &CallerLifetime,
 ) -> io::Result<(OwnedHandle, u32)> {
-    let image = executable
-        .to_str()
-        .ok_or_else(|| invalid("The guardian executable must have a fully qualified path."))?;
-    let mut line: Vec<String> = vec![image.into()];
-    line.extend(arguments.iter().cloned());
-    let line = launch::command_line(&line)
-        .ok_or_else(|| invalid("A guardian argument cannot contain a null character."))?;
-    let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
     let handles = [
         control.as_raw_handle(),
         lifetime.job.as_raw_handle(),
@@ -531,54 +457,15 @@ fn start_owner(
             return Err(invalid("Guardian handles must be inheritable."));
         }
     }
-    let image = wide(executable.as_os_str());
-    let mut size = 0usize;
-    // SAFETY: the sizing call writes only size.
-    let sized = unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size) };
-    // SAFETY: GetLastError reads this thread's error.
-    if sized != 0 || unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER || size == 0 {
-        return Err(io::Error::last_os_error());
+    Child {
+        image: executable,
+        arguments,
+        inherit: &handles,
+        console: Console::Hidden,
+        flags: CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB,
+        directory: None,
     }
-    let mut storage = vec![0u64; size.div_ceil(8)];
-    let list: LPPROC_THREAD_ATTRIBUTE_LIST = storage.as_mut_ptr().cast();
-    // SAFETY: the list has the reported, aligned capacity, is deleted once
-    // after initialization, and the handle array outlives CreateProcessW.
-    unsafe {
-        check(InitializeProcThreadAttributeList(list, 1, 0, &mut size))?;
-        let started = (|| {
-            check(UpdateProcThreadAttribute(
-                list,
-                0,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                handles.as_ptr().cast(),
-                size_of_val(&handles),
-                null_mut(),
-                null(),
-            ))?;
-            let mut startup = STARTUPINFOEXW::default();
-            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-            startup.StartupInfo.dwFlags = STARTF_USESHOWWINDOW;
-            startup.StartupInfo.wShowWindow = 0; // SW_HIDE
-            startup.lpAttributeList = list;
-            let mut process = PROCESS_INFORMATION::default();
-            check(CreateProcessW(
-                image.as_ptr(),
-                line.as_mut_ptr(),
-                null(),
-                null(),
-                1,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB,
-                null(),
-                null(),
-                (&raw const startup).cast(),
-                &mut process,
-            ))?;
-            drop(owned(process.hThread));
-            Ok((owned(process.hProcess)?, process.dwProcessId))
-        })();
-        DeleteProcThreadAttributeList(list);
-        started
-    }
+    .spawn()
 }
 
 /// The owner's start time as managed's `StartTime.ToUniversalTime().Ticks`.
@@ -670,51 +557,6 @@ fn verify_control(control: &OwnedHandle) -> io::Result<()> {
     readable_pipe(control.as_raw_handle())?;
     // SAFETY: control is a live handle this process owns.
     check(unsafe { SetHandleInformation(control.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) })
-}
-
-/// One overlapped transfer on `pipe`, waited for to completion so the
-/// `OVERLAPPED` outlives it; `deadline` cancels it first.
-fn transfer(
-    pipe: &File,
-    buffer: &mut [u8],
-    write: bool,
-    deadline: Option<Duration>,
-) -> io::Result<usize> {
-    let handle = pipe.as_raw_handle();
-    // SAFETY: a fresh manual-reset event, owned here.
-    let event = owned(unsafe { CreateEventW(null(), 1, 0, null()) })?;
-    let mut overlapped = OVERLAPPED {
-        hEvent: event.as_raw_handle(),
-        ..Default::default()
-    };
-    let length = u32::try_from(buffer.len()).map_err(|_| invalid("transfer"))?;
-    // SAFETY: buffer and overlapped stay alive and unmoved until
-    // GetOverlappedResult below has waited for the operation to finish.
-    unsafe {
-        let started = if write {
-            WriteFile(handle, buffer.as_ptr(), length, null_mut(), &mut overlapped)
-        } else {
-            ReadFile(
-                handle,
-                buffer.as_mut_ptr(),
-                length,
-                null_mut(),
-                &mut overlapped,
-            )
-        };
-        if started == 0 && GetLastError() != ERROR_IO_PENDING {
-            return Err(io::Error::last_os_error());
-        }
-        if let Some(deadline) = deadline {
-            let milliseconds = u32::try_from(deadline.as_millis()).unwrap_or(INFINITE - 1);
-            if WaitForSingleObject(event.as_raw_handle(), milliseconds) != WAIT_OBJECT_0 {
-                CancelIoEx(handle, &overlapped);
-            }
-        }
-        let mut done = 0u32;
-        check(GetOverlappedResult(handle, &overlapped, &mut done, 1))?;
-        Ok(done as usize)
-    }
 }
 
 fn read_exact(pipe: &File, buffer: &mut [u8]) -> io::Result<()> {
@@ -818,7 +660,7 @@ impl OwnerSystem for System<'_> {
         let identity = process_token()
             .and_then(|token| Identity::read(&token))
             .map_err(|error| Failure::new(store::exception(&error), error.to_string()))?;
-        if !local_system(&identity) {
+        if !guardian_store::local_system(&identity) {
             return Err(denied(
                 "The fan guardian requires the installed LocalSystem service.",
             ));

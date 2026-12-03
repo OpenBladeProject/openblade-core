@@ -15,8 +15,20 @@
 //! Nothing on the way can be replaced between a check and the open below it.
 
 use crate::windows_protected_path::{self as paths, Policy};
-use openblade_domain::fan_stop::reservation::DIRECTORY;
+use openblade_domain::fan_stop::reservation::{
+    DIRECTORY, Files, Inspect, OWNER_RESULT, OperationId,
+};
+use std::io::{Read as _, Write as _};
+use std::path::PathBuf;
 use std::{ffi::OsStr, fs::File, io};
+use windows_sys::Wdk::Storage::FileSystem::{
+    FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF,
+    FILE_OPEN_REPARSE_POINT, FILE_WRITE_THROUGH,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, READ_CONTROL, SYNCHRONIZE,
+};
 
 /// Managed `VerifyProtectedPath`'s rule check (FanStopGuardianTransport.cs
 /// 106-113): the rights no Allow rule of an untrusted principal may grant,
@@ -39,10 +51,13 @@ const TRUSTED: [&[u8]; 3] = [
 
 /// Which Allow rules a check reads.
 #[cfg_attr(
-    not(feature = "service-fan-stop-guardian-host-v1"),
+    not(any(
+        feature = "service-fan-stop-guardian-host-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    )),
     allow(
         dead_code,
-        reason = "only the guardian verifies store files and its images"
+        reason = "only the guardian and its client verify the guardian image"
     )
 )]
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -97,13 +112,6 @@ fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
 
 /// A trusted owner, and no mutation right for an untrusted principal
 /// through `rules`.
-#[cfg_attr(
-    not(feature = "service-fan-stop-guardian-host-v1"),
-    allow(
-        dead_code,
-        reason = "only the guardian verifies store files and its images"
-    )
-)]
 fn owned_by_trusted(descriptor: &[u8], rules: Rules) -> Option<bool> {
     let owner = paths::sid(paths::section(descriptor, 4)?)?;
     if !TRUSTED.contains(&owner) {
@@ -114,13 +122,6 @@ fn owned_by_trusted(descriptor: &[u8], rules: Rules) -> Option<bool> {
 
 /// Managed's whole `VerifyProtectedPath` rule on a store file: a trusted
 /// owner and the store's DACL rule.
-#[cfg_attr(
-    not(feature = "service-fan-stop-guardian-host-v1"),
-    allow(
-        dead_code,
-        reason = "only the guardian verifies store files and its images"
-    )
-)]
 fn trusted(descriptor: &[u8]) -> Option<bool> {
     owned_by_trusted(descriptor, Rules::All)
 }
@@ -131,10 +132,13 @@ fn trusted(descriptor: &[u8]) -> Option<bool> {
 /// directory and which managed accepts; an effective grant, generic rights
 /// included, is refused as before. The store never takes this rule.
 #[cfg_attr(
-    not(feature = "service-fan-stop-guardian-host-v1"),
+    not(any(
+        feature = "service-fan-stop-guardian-host-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    )),
     allow(
         dead_code,
-        reason = "only the guardian verifies store files and its images"
+        reason = "only the guardian and its client verify the guardian image"
     )
 )]
 fn trusted_image(descriptor: &[u8]) -> Option<bool> {
@@ -154,7 +158,6 @@ pub(crate) fn verify_protected_directory(directory: &File) -> io::Result<()> {
 /// Managed `VerifyProtectedPath(path, directory: false)` on a held store
 /// file: a plain file with one link, not a reparse point, with a trusted
 /// owner and the store's DACL rule.
-#[cfg(feature = "service-fan-stop-guardian-host-v1")]
 pub(crate) fn verify_protected_file(file: &File) -> io::Result<()> {
     paths::check_regular_file(file)?;
     paths::verify_descriptor(file, trusted)
@@ -162,9 +165,108 @@ pub(crate) fn verify_protected_file(file: &File) -> io::Result<()> {
 
 /// Managed `VerifyProtectedPath` on the guardian's installed image or its
 /// directory: a trusted owner and no effective untrusted mutation right.
-#[cfg(feature = "service-fan-stop-guardian-host-v1")]
-pub(crate) fn verify_trusted_image(file: &File) -> io::Result<()> {
+#[cfg(any(
+    feature = "service-fan-stop-guardian-host-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+fn verify_trusted_image(file: &File) -> io::Result<()> {
     paths::verify_descriptor(file, trusted_image)
+}
+
+/// Managed `RequireSystem`'s identity: LocalSystem in a 64-bit process.
+#[cfg(any(
+    feature = "service-fan-stop-guardian-host-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+pub(crate) fn local_system(identity: &crate::windows_token::Identity) -> bool {
+    cfg!(target_pointer_width = "64") && identity.sid == "S-1-5-18"
+}
+
+/// Managed `FanStopGuardianTransport.RequireSystem`: LocalSystem in a
+/// 64-bit process. The Service's client and the guardian both require it.
+#[cfg(any(
+    feature = "service-fan-stop-guardian-host-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+pub(crate) fn require_local_system() -> io::Result<()> {
+    use crate::windows_token::{Identity, process_token};
+    if local_system(&Identity::read(&process_token()?)?) {
+        return Ok(());
+    }
+    Err(paths::denied(
+        "The fan guardian requires the installed LocalSystem service.",
+    ))
+}
+
+/// Managed `VerifyProtectedPath` on an installed image and its directory
+/// (`WindowsFanStopGuardianClient.cs` 38-39, `RetainPeer` 76, and the
+/// guardian's own image and the Service's): the directory pinned from the
+/// drive and verified, then the image opened below it without following a
+/// reparse point, a plain file, and verified.
+#[cfg(any(
+    feature = "service-fan-stop-guardian-host-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+pub(crate) fn verify_installed_image(image: &std::path::Path) -> io::Result<()> {
+    let local = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Guardian paths must be local absolute paths.",
+        )
+    };
+    let parent = image.parent().ok_or_else(local)?;
+    let name = image.file_name().ok_or_else(local)?;
+    let (directory, _ancestors, _) = paths::pin_root(parent)?;
+    verify_trusted_image(&directory)?;
+    let file = paths::open_relative(
+        &directory,
+        name,
+        FILE_GENERIC_READ,
+        FILE_SHARE_READ,
+        FILE_OPEN,
+        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+    )?;
+    paths::check_regular_file(&file)?;
+    verify_trusted_image(&file)
+}
+
+/// Verifies the store file `name` below the held `directory` and reads at
+/// most `limit + 1` bytes of it: managed's `VerifyProtectedPath` then
+/// `FileMode.Open`, on one handle.
+pub(crate) fn read_protected_file(
+    directory: &File,
+    name: &str,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
+    let file = paths::open_relative(
+        directory,
+        OsStr::new(name),
+        FILE_GENERIC_READ,
+        FILE_SHARE_READ,
+        FILE_OPEN,
+        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+    )?;
+    verify_protected_file(&file)?;
+    let mut bytes = Vec::new();
+    file.take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Creates the store file `name` below the held `directory` with `bytes`,
+/// refusing an existing entry, and makes it durable before it returns:
+/// managed's `FileMode.CreateNew` with `WriteThrough` and `Flush(true)`.
+pub(crate) fn create_protected_file(directory: &File, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let mut file = paths::open_relative(
+        directory,
+        OsStr::new(name),
+        FILE_GENERIC_WRITE,
+        FILE_SHARE_READ,
+        FILE_CREATE,
+        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_WRITE_THROUGH,
+    )?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// `<ProgramData>\OpenBlade`, pinned from its drive down: the root takes
@@ -177,12 +279,16 @@ pub(crate) struct MachineData {
 }
 
 impl MachineData {
-    pub(crate) fn pin() -> io::Result<Self> {
-        let path = crate::service_install_identity::known_folder(
+    /// `<ProgramData>OpenBlade`, unverified.
+    fn path() -> io::Result<PathBuf> {
+        Ok(crate::service_install_identity::known_folder(
             &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
         )?
-        .join("OpenBlade");
-        let (root, ancestors, _) = paths::pin_root(&path)?;
+        .join("OpenBlade"))
+    }
+
+    pub(crate) fn pin() -> io::Result<Self> {
+        let (root, ancestors, _) = paths::pin_root(&Self::path()?)?;
         paths::require_ntfs(&root)?;
         paths::verify_security(&root, Policy::ROOT)?;
         for (i, parent) in ancestors.iter().enumerate() {
@@ -226,6 +332,179 @@ pub(crate) fn open_protected_directory(parent: &File, name: &str) -> io::Result<
 /// `Directory.Exists`).
 pub fn open_store() -> io::Result<Option<File>> {
     MachineData::pin()?.directory(DIRECTORY)
+}
+
+/// The Service's side of the guardian store (managed `FanStopGuardianStore`
+/// as `WindowsFanStopGuardianClient` uses it, `FanStopGuardianTransport.cs`
+/// 157-223): the startup inspection, the reservation before a launch, its
+/// completed or not-started receipt, and the owner's terminal result. The
+/// schema and transitions are `openblade_domain::fan_stop::reservation`'s.
+///
+/// Every call pins machine data and verifies the store afresh, as managed
+/// verifies each path it touches; each file is then opened relative to the
+/// held store, without following a reparse point, and verified on its own
+/// handle before it is read or renamed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReservationStore;
+
+impl ReservationStore {
+    /// `<ProgramData>\OpenBlade\FanStopGuardian` as the guardian's command
+    /// line names it, the only store it admits.
+    pub fn path() -> io::Result<PathBuf> {
+        Ok(MachineData::path()?.join(DIRECTORY))
+    }
+
+    fn open(self) -> io::Result<File> {
+        open_store()?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "The guardian store does not exist.",
+            )
+        })
+    }
+}
+
+impl Inspect for ReservationStore {
+    fn verify_store(&self) -> io::Result<bool> {
+        Ok(open_store()?.is_some())
+    }
+
+    /// Managed enumerates every entry and compares names ignoring case;
+    /// opening the name would follow the directory's own case rule. The
+    /// names looked up are ASCII, and against an ASCII name
+    /// `OrdinalIgnoreCase` is ASCII case folding.
+    fn contains(&self, name: &str) -> io::Result<bool> {
+        let mut found = false;
+        each_name(&self.open()?, |entry| {
+            found |= String::from_utf16(entry).is_ok_and(|entry| entry.eq_ignore_ascii_case(name));
+        })?;
+        Ok(found)
+    }
+}
+
+impl Files for ReservationStore {
+    fn create_store(&self) -> io::Result<()> {
+        let machine = MachineData::pin()?;
+        let store = paths::open_relative(
+            &machine.root,
+            OsStr::new(DIRECTORY),
+            FILE_GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_OPEN_IF,
+            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+        )?;
+        verify_protected_directory(&store)
+    }
+
+    fn create_new(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        create_protected_file(&self.open()?, name, bytes)
+    }
+
+    fn read(&self, name: &str, limit: usize) -> io::Result<Vec<u8>> {
+        read_protected_file(&self.open()?, name, limit)
+    }
+
+    /// Managed `File.Move`, on the verified source's own handle: a rename
+    /// within the store that refuses an existing target.
+    fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        let file = paths::open_relative(
+            &self.open()?,
+            OsStr::new(from),
+            DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ,
+            FILE_OPEN,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+        )?;
+        verify_protected_file(&file)?;
+        paths::rename_same_directory(&file, to, false)
+    }
+
+    fn read_owner_result(&self, operation: OperationId, limit: usize) -> io::Result<Vec<u8>> {
+        let root =
+            open_protected_directory(&self.open()?, &operation.compact())?.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "The guardian run root does not exist.",
+                )
+            })?;
+        read_protected_file(&root, OWNER_RESULT, limit)
+    }
+}
+
+/// Calls `visit` with each entry name of the held `directory`, read through
+/// that handle.
+#[allow(unsafe_code)] // The handle-relative directory enumeration.
+fn each_name(directory: &File, mut visit: impl FnMut(&[u16])) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::ERROR_NO_MORE_FILES,
+        Storage::FileSystem::{
+            FILE_ID_BOTH_DIR_INFO, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
+            GetFileInformationByHandleEx,
+        },
+    };
+
+    let short = || io::Error::new(io::ErrorKind::InvalidData, "short directory entry");
+    let mut buffer = vec![0u64; 8192];
+    let mut class = FileIdBothDirectoryRestartInfo;
+    loop {
+        // SAFETY: directory owns a live directory handle; the aligned
+        // allocation is writable and its exact byte capacity is supplied.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                directory.as_raw_handle(),
+                class,
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * 8) as u32,
+            )
+        };
+        if ok == 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                return Ok(());
+            }
+            return Err(error);
+        }
+        class = FileIdBothDirectoryInfo;
+        // SAFETY: buffer owns this many initialized bytes while it is parsed.
+        let bytes =
+            unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), buffer.len() * 8) };
+        let dword = |entry: &[u8], at: usize| {
+            entry
+                .get(at..at + 4)
+                .map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]) as usize)
+                .ok_or_else(short)
+        };
+        let start = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
+        let mut offset = 0;
+        loop {
+            let entry = bytes.get(offset..).ok_or_else(short)?;
+            let next = dword(entry, 0)?;
+            let length = dword(
+                entry,
+                std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileNameLength),
+            )?;
+            if length % 2 != 0 {
+                return Err(short());
+            }
+            let name: Vec<u16> = entry
+                .get(start..start + length)
+                .ok_or_else(short)?
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|v| u16::from_le_bytes(*v))
+                .collect();
+            visit(&name);
+            if next == 0 {
+                break;
+            }
+            if next < start + length {
+                return Err(short());
+            }
+            offset = offset.checked_add(next).ok_or_else(short)?;
+        }
+    }
 }
 
 /// Whether the held `directory` is the guardian store under machine data
