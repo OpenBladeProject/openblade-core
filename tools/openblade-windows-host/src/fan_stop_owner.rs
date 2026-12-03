@@ -42,9 +42,10 @@
 //! Auto and caller loss consume the owner, so Auto is attempted at most once,
 //! and dropping a held owner releases nothing. There is no register, port or
 //! mailbox field API. The owned-Stop verification read stays crate-private
-//! until slice 5c gives it managed's caller (a power transition), and every
-//! verification is refused unsent once it would leave the journal too little
-//! room for Auto.
+//! until slice 5c gives it managed's caller (a power transition). Unlike
+//! managed's own, bounded verifications, a caller's read is refused unsent
+//! once it would leave the journal too little room for the held Stop's
+//! remaining verifications and Auto.
 //!
 //! The seams the guardian process supplies ([`Host`], [`Clock`], [`Safety`])
 //! carry every operating-system effect: the admission readers, the driver
@@ -66,6 +67,11 @@
 //! - Managed rechecks the SYSTEM identity at every capture
 //!   (`So6120ServiceDutyPlatform.cs` 204, 400-405); the capture readers the
 //!   shell supplies carry that check.
+//! - [`Host::Pin`] must implement `HeldDriver`, but slice 5a's
+//!   `fan_stop_port::open_mailbox` takes `&Arc<PinnedDriver>` and
+//!   `HeldDriver` is implemented only for `PinnedDriver`
+//!   (`fan_stop_admission/pin.rs` 49): the shell needs a newtype over
+//!   `Arc<PinnedDriver>` or a blanket `HeldDriver` impl for `Arc<T>`.
 
 mod capacity;
 mod kept;

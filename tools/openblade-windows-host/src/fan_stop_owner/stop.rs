@@ -155,9 +155,12 @@ pub(crate) enum DutyRead {
     /// will report recovery without any further command.
     Unresolved,
     /// No owned Stop is available to verify (managed's
-    /// `InvalidOperationException`), or the read would leave the journal
-    /// too little room for Auto; nothing was sent.
+    /// `InvalidOperationException`); nothing was sent.
     Unavailable,
+    /// The journal reserve declined the read: it would leave too little
+    /// room for the held Stop's remaining verifications and Auto. Nothing
+    /// was sent and Stop stays held.
+    Declined,
 }
 
 /// Managed `So6120ServiceStopProgress`.
@@ -539,21 +542,38 @@ impl<H: Host, C: Clock> StopOwner<H, C> {
     /// Managed runs this verification only occasionally, on a power
     /// transition; sustained monitoring is [`StopOwner::hold`], which
     /// consumes no journal or mailbox capacity. Each read journals a full
-    /// snapshot, so a read that would leave too little room for Auto is
-    /// refused unsent as [`DutyRead::Unavailable`].
+    /// snapshot and, unlike managed's own verifications, nothing bounds how
+    /// often a caller asks, so a read that would leave too little room for
+    /// the held Stop's remaining verifications and Auto is refused unsent
+    /// as [`DutyRead::Declined`] (`capacity::reserve`).
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "slice 5c adds the managed-equivalent caller")
     )]
     pub(crate) fn read_duty(&mut self) -> DutyRead {
-        match self.run.verify_owned_stop() {
-            Ok(Some(ReadResult {
+        let run = &mut self.run;
+        if !run.owned_stop_verifiable() {
+            return DutyRead::Unavailable;
+        }
+        let calls = run.operation.restore_calls();
+        if !run.operation.boundary().admits_caller_read(calls) {
+            return DutyRead::Declined;
+        }
+        match run.verify_owned_stop() {
+            Ok(ReadResult {
                 disposition: Disposition::Confirmed,
                 observation: Some(observation),
-            })) => DutyRead::Confirmed(observation.snapshot),
-            Ok(Some(_)) => DutyRead::Unresolved,
-            Ok(None) | Err(_) => DutyRead::Unavailable,
+            }) => DutyRead::Confirmed(observation.snapshot),
+            Ok(_) => DutyRead::Unresolved,
+            Err(_) => DutyRead::Unavailable,
         }
+    }
+
+    /// The most one owned Auto appends, as the reserve prices it now.
+    #[cfg(test)]
+    pub(super) fn auto_price(&self) -> super::capacity::Price {
+        let operation = &self.run.operation;
+        operation.boundary().auto_price(operation.restore_calls())
     }
 
     /// One iteration of managed's held-Stop loop: continuation admission,
@@ -617,12 +637,9 @@ impl<H: Host, C: Clock> PowerHooks for Hooks<'_, H, C> {
             .map_err(|query| Failure::new("So6120ServicePowerReadException", query.error))
     }
 
-    /// Managed `ExecuteOwner`'s verification callback. A verification the
-    /// Auto reserve declines leaves Stop unverified, so Stop ends.
+    /// Managed `ExecuteOwner`'s verification callback.
     fn verify_owned_stopped(&mut self) -> Result<bool, Failure> {
-        let Some(verification) = self.run.verify_owned_stop()? else {
-            return Ok(false);
-        };
+        let verification = self.run.verify_owned_stop()?;
         let Some(observation) = verification
             .observation
             .filter(|_| verification.disposition == Disposition::Confirmed)
@@ -766,9 +783,7 @@ impl<H: Host, C: Clock> Run<H, C> {
             if !self.before_coast_observation()? || !self.session().continue_stop_admitted() {
                 return Ok(CoastResult::AutomaticRequired);
             }
-            let Some(verified) = self.verify_owned_stop()? else {
-                return Ok(CoastResult::AutomaticRequired);
-            };
+            let verified = self.verify_owned_stop()?;
             if let Some(coast) = coast_step(&verified, false) {
                 return Ok(coast);
             }
@@ -791,21 +806,27 @@ impl<H: Host, C: Clock> Run<H, C> {
         self.stop_requested()
     }
 
+    /// Whether a confirmed owned Stop is available to verify.
+    fn owned_stop_verifiable(&mut self) -> bool {
+        !self.session().blocked() && self.operation.latest().is_some()
+    }
+
     /// Managed `VerifyOwnedStop`: refused unsent while the session is
-    /// blocked or no confirmed Stop exists. `None`, also unsent, when the
-    /// snapshot would leave the journal too little room for Auto.
-    fn verify_owned_stop(&mut self) -> Result<Option<ReadResult>, Failure> {
-        if self.session().blocked() || self.operation.latest().is_none() {
+    /// blocked or no confirmed Stop exists.
+    ///
+    /// The owner's own verifications are not reserve-gated, as managed's
+    /// are not: their number is bounded (`COAST_OBSERVATIONS` in the coast,
+    /// then at most `capacity::HELD_VERIFICATIONS` power downgrades), so a
+    /// verification never costs Auto its journal through repetition. Only a
+    /// caller's read ([`StopOwner::read_duty`]) is unbounded and reserved.
+    fn verify_owned_stop(&mut self) -> Result<ReadResult, Failure> {
+        if !self.owned_stop_verifiable() {
             return Err(Failure::new(
                 "InvalidOperationException",
                 "No confirmed owned Stop is available to verify.",
             ));
         }
-        let calls = self.operation.restore_calls();
-        if !self.operation.boundary().admits_verification(calls) {
-            return Ok(None);
-        }
-        Ok(Some(self.operation.verify_owned_stop()))
+        Ok(self.operation.verify_owned_stop())
     }
 
     /// `ExecuteOwner` after Stop: the end reason, then managed

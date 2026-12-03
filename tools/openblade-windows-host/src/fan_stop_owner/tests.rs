@@ -23,7 +23,7 @@
 //! - `OpenBlade.FanStop.Guardian/So6120ServiceDutyPlatform.cs`: `Acquire`'s
 //!   stop check (76) and its admission between the pin and the port (154).
 
-use super::platform::truncated;
+use super::platform::{MAILBOX_OPTIONS, truncated};
 use super::stop::DutyRead;
 use super::*;
 use openblade_domain::fan_stop::admission::SourceError;
@@ -40,6 +40,7 @@ use openblade_domain::fan_stop::admission::host::{
 };
 use openblade_domain::fan_stop::admission::service::ADMISSION_REFUSED;
 use openblade_domain::fan_stop::contract::Contract;
+use openblade_domain::fan_stop::duty::OWNED_STOP_AUTO_LIMIT;
 use openblade_domain::fan_stop::journal::{
     self, Entry, Files, PortResult, Recovery as JournalRecovery, port_effect,
 };
@@ -94,6 +95,16 @@ struct Controller {
     /// A write publish to this register performs, then returns a lost
     /// result.
     ambiguous_write: Option<u8>,
+    /// Reads of the command byte each command needs before it clears (0
+    /// or 1: at once). Every further poll waits the poll interval.
+    polls: usize,
+    /// The next commands each need this many polls instead, once.
+    slow_once: Vec<usize>,
+    /// Polls the published command still needs.
+    pending: usize,
+    /// Reads of the first tachometer that still report a coasting fan
+    /// under zero actual direct duty.
+    coasting_reads: usize,
 }
 
 impl Controller {
@@ -104,6 +115,10 @@ impl Controller {
             index: 0,
             ignored_write: None,
             ambiguous_write: None,
+            polls: 0,
+            slow_once: Vec::new(),
+            pending: 0,
+            coasting_reads: 0,
         };
         for (register, value) in [
             (0xF0, 0x11),
@@ -138,9 +153,23 @@ impl Controller {
         }
         if command == 0xA0 {
             self.mailbox[0xA0] = self.registers[usize::from(target)];
+            if target == 0x08
+                && self.coasting_reads > 0
+                && self.registers[0x1A] == 0xFE
+                && self.registers[0xB0] == 0
+            {
+                self.coasting_reads -= 1;
+                self.mailbox[0xA0] = 12;
+            }
         }
         self.mailbox[0x94] = 0x80;
-        self.mailbox[0x93] = 0;
+        let polls = if self.slow_once.is_empty() {
+            self.polls
+        } else {
+            self.slow_once.remove(0)
+        };
+        self.pending = polls.saturating_sub(1);
+        self.mailbox[0x93] = if self.pending > 0 { command } else { 0 };
         event
     }
 
@@ -216,6 +245,8 @@ struct World {
     journal_unreadable: bool,
     /// The first append of this record kind fails.
     fail_append: Option<i32>,
+    /// Port calls made before the scripted append failure.
+    port_calls_at_failure: Option<usize>,
 }
 
 impl World {
@@ -250,6 +281,7 @@ impl World {
             journal: None,
             journal_unreadable: false,
             fail_append: None,
+            port_calls_at_failure: None,
         }
     }
 
@@ -373,8 +405,16 @@ impl BytePort for TestPort {
 
     fn read(&mut self, _: Duration) -> Result<PortResult, PortRaised> {
         self.call();
-        let world = self.world.borrow();
-        let value = world.controller.mailbox[usize::from(world.controller.index)];
+        let mut world = self.world.borrow_mut();
+        let controller = &mut world.controller;
+        let index = usize::from(controller.index);
+        let value = controller.mailbox[index];
+        if index == 0x93 && controller.pending > 0 {
+            controller.pending -= 1;
+            if controller.pending == 0 {
+                controller.mailbox[0x93] = 0;
+            }
+        }
         Ok(performed(value, 1))
     }
 
@@ -475,6 +515,7 @@ impl Files for TestFiles {
         let mut world = self.world.borrow_mut();
         if world.fail_append == Some(entry.kind()) {
             world.fail_append = None;
+            world.port_calls_at_failure = Some(world.port_calls);
             world
                 .log
                 .push(format!("journal:failed kind{}", entry.kind()));
@@ -1440,48 +1481,205 @@ fn ec_commands(world: &Shared) -> usize {
     world.borrow().events("ec:").len()
 }
 
-/// Verification reads stop, unsent, while Auto still fits the journal: any
-/// number of reads leaves Auto journaled and complete.
-#[test]
-fn verification_reads_never_cost_auto_its_journal() {
-    let (world, started, _) = run(World::admitted());
-    let mut owner = holding(started);
+/// Reads a held Stop's duty until the reserve declines: how many it
+/// confirmed, and how the last one ended.
+fn read_until_declined(owner: &mut StopOwner<TestHost, TestClock>) -> (usize, DutyRead) {
     let mut confirmed = 0;
-    let declined = loop {
+    loop {
         match owner.read_duty() {
             DutyRead::Confirmed(_) => confirmed += 1,
-            other => break other,
+            other => return (confirmed, other),
         }
         assert!(confirmed < 200, "the reserve never declined a read");
-    };
-    assert_eq!(declined, DutyRead::Unavailable);
-    assert!(confirmed > 0);
-    // A declined read sends and records nothing, however often it is asked.
-    let (commands, bytes, calls) = (
-        ec_commands(&world),
-        journal_bytes(&world),
-        world.borrow().port_calls,
-    );
-    assert_eq!(owner.read_duty(), DutyRead::Unavailable);
-    assert_eq!(
-        (
+    }
+}
+
+/// A USB-C to battery downgrade: managed's power monitor verifies the held
+/// Stop at its next refresh.
+fn downgrade_to_battery(world: &Shared, now: &Cell<i64>) {
+    let mut world = world.borrow_mut();
+    world.adapter = Ok(ADAPTER_BATTERY);
+    world.ac_line = 0;
+    now.set(now.get() + 3 * SECOND);
+}
+
+/// Caller reads stop, unsent and with Stop still held, while the held
+/// Stop's remaining verifications and Auto still fit the journal: any
+/// number of reads leaves both journaled. The admitted count is pinned per
+/// EC speed, since it moves with every priced cost (snapshot, write and
+/// record).
+#[test]
+fn verification_reads_never_cost_auto_its_journal() {
+    for (polls, admitted) in [(1, 10), (4, 3)] {
+        let mut world = World::admitted();
+        world.controller.polls = polls;
+        let (world, started, now) = run(world);
+        let mut owner = holding(started);
+        let (confirmed, declined) = read_until_declined(&mut owner);
+        assert_eq!(
+            (confirmed, declined),
+            (admitted, DutyRead::Declined),
+            "{polls}"
+        );
+        // A declined read sends and records nothing, however often it is
+        // asked.
+        let (commands, bytes, calls) = (
             ec_commands(&world),
             journal_bytes(&world),
-            world.borrow().port_calls
-        ),
-        (commands, bytes, calls)
+            world.borrow().port_calls,
+        );
+        assert_eq!(owner.read_duty(), DutyRead::Declined);
+        assert_eq!(
+            (
+                ec_commands(&world),
+                journal_bytes(&world),
+                world.borrow().port_calls
+            ),
+            (commands, bytes, calls)
+        );
+        // The held Stop's own verification still runs after the refusal.
+        downgrade_to_battery(&world, &now);
+        let owner = holding(owner.hold());
+        assert!(ec_commands(&world) > commands, "{polls}");
+        let end = owner.auto();
+        assert!(
+            matches!(end, Terminal::Completed { .. }),
+            "{polls}: {}",
+            describe(&end)
+        );
+        assert_eq!(auto_handbacks(&world), 1);
+        let inspection = journal::inspect_bytes(world.borrow().journal.as_deref().unwrap());
+        assert_eq!(inspection.recovery(), JournalRecovery::Complete);
+    }
+}
+
+/// One owned Stop over a slow EC: entry with every command needing `polls`
+/// polls (the first commands `slow_once` instead) and a coast that needs
+/// all four observations, then a USB-C to battery downgrade while held, then
+/// Auto. The world when Stop held through both and Auto completed;
+/// otherwise how it ended.
+fn slow_ec_cycle(polls: usize, slow_once: &[usize], zero_staging: bool) -> Result<Shared, String> {
+    let mut world = World::admitted();
+    world.controller.polls = polls;
+    world.controller.slow_once = slow_once.to_vec();
+    // One coasting tachometer read belongs to entry's PWM observation;
+    // three more keep the coast observing to its fourth attempt.
+    world.controller.coasting_reads = 4;
+    if zero_staging {
+        world.controller.registers[0xB8] = 0;
+        world.controller.registers[0xB9] = 0;
+    }
+    let (world, started, now) = run(world);
+    let owner = match started {
+        Started::Holding { owner, .. } => owner,
+        Started::Ended(end) => return Err(describe(&end)),
+    };
+    assert_eq!(world.borrow().controller.coasting_reads, 0);
+    downgrade_to_battery(&world, &now);
+    let before = ec_commands(&world);
+    let owner = match owner.hold() {
+        Started::Holding { owner, .. } => owner,
+        Started::Ended(end) => return Err(describe(&end)),
+    };
+    assert!(ec_commands(&world) > before, "the downgrade was verified");
+    match owner.auto() {
+        Terminal::Completed {
+            stop_confirmed: true,
+            ..
+        } => Ok(world),
+        end => Err(describe(&end)),
+    }
+}
+
+/// Managed's own verifications are never reserve-gated: at the slowest EC
+/// whose entry and Auto still fit their budgets, Stop holds through all four
+/// coast observations and the downgrade verification, and Auto completes
+/// with its journal. One more poll per command and a budget, not the
+/// journal, ends the run. The shapes are the delta review's D2/D8 (every
+/// command slow), D14 (the zero-staging baseline the attended RZ09-0581
+/// trials recorded, whose entry writes only F0 and 1A) and D9 (one very
+/// slow command in the baseline snapshot).
+#[test]
+fn managed_verifications_hold_stop_at_the_slowest_in_budget_ec() {
+    for (polls, slow_once, zero_staging, one_more) in [
+        // One more poll and entry's 45 s budget declines a Stop write.
+        (18, &[][..], false, Some("Stop entry did not complete")),
+        // One more poll and Auto's 60 s budget declines its handback.
+        (32, &[][..], true, Some("Auto handback is unresolved")),
+        (1, &[120][..], false, None),
+    ] {
+        let case = format!("{polls} polls, slow {slow_once:?}, zero staging {zero_staging}");
+        let world = slow_ec_cycle(polls, slow_once, zero_staging)
+            .unwrap_or_else(|end| panic!("{case}: {end}"));
+        assert_eq!(auto_handbacks(&world), 1, "{case}");
+        let inspection = journal::inspect_bytes(world.borrow().journal.as_deref().unwrap());
+        assert_eq!(inspection.recovery(), JournalRecovery::Complete, "{case}");
+        if let Some(budget) = one_more {
+            let end = slow_ec_cycle(polls + 1, slow_once, zero_staging).err();
+            assert!(
+                end.as_deref().is_some_and(|end| end.contains(budget)),
+                "{case}: {end:?}"
+            );
+        }
+    }
+}
+
+/// The bytes one caller read journals when every command needs `polls`
+/// polls, and the commands it publishes.
+fn read_cost(polls: usize) -> (usize, usize) {
+    let (world, started, _) = run(World::admitted());
+    let mut owner = holding(started);
+    world.borrow_mut().controller.polls = polls;
+    let (bytes, commands) = (journal_bytes(&world), ec_commands(&world));
+    assert!(
+        matches!(owner.read_duty(), DutyRead::Confirmed(_)),
+        "{polls}"
     );
+    (
+        journal_bytes(&world) - bytes,
+        ec_commands(&world) - commands,
+    )
+}
+
+/// `capacity::BYTE_MARGIN`'s justification, from the constants it rests on.
+///
+/// Auto's journal grows over the fastest EC's only through polls, and each
+/// further poll first waits the poll interval. Auto's transfers are
+/// declined once `OWNED_STOP_AUTO_LIMIT` has elapsed, and the last one
+/// admitted runs to its transaction deadline, so at most
+/// `(limit + transaction timeout) / poll interval` full-interval polls fit,
+/// plus one shorter final wait per command. The reserve, priced from the
+/// fastest EC's costs (the least it ever is), must cover that Auto: a
+/// longer budget or a shorter poll interval fails here.
+#[test]
+fn the_byte_margin_covers_the_slowest_auto_its_budget_allows() {
+    let (world, started, _) = run(World::admitted());
+    let owner = holding(started);
+    let reserved = owner.auto_price().bytes;
+    let (bytes, commands) = (journal_bytes(&world), ec_commands(&world));
     let end = owner.auto();
     assert!(
         matches!(end, Terminal::Completed { .. }),
         "{}",
         describe(&end)
     );
-    assert_eq!(auto_handbacks(&world), 1);
-    let inspection = journal::inspect_bytes(world.borrow().journal.as_deref().unwrap());
-    assert_eq!(inspection.recovery(), JournalRecovery::Complete);
+    let fastest_auto = journal_bytes(&world) - bytes;
+    let auto_commands = ec_commands(&world) - commands;
+    // One further poll's journal bytes, measured where poll ledgers are long.
+    let (shorter, read_commands) = read_cost(99);
+    let (longer, _) = read_cost(100);
+    let per_poll = (longer - shorter).div_ceil(read_commands);
+    let window = Duration::from_nanos(OWNED_STOP_AUTO_LIMIT.unsigned_abs() * 100)
+        + MAILBOX_OPTIONS.transaction_timeout();
+    let polls = usize::try_from(window.as_nanos() / MAILBOX_OPTIONS.poll_interval().as_nanos())
+        .unwrap()
+        + auto_commands;
+    let slowest_auto = fastest_auto + polls * per_poll;
+    assert!(
+        reserved >= slowest_auto,
+        "reserved {reserved} < {slowest_auto} ({fastest_auto} + {polls} polls x {per_poll})"
+    );
 }
-
 /// Dropping a held owner (or unwinding through it) releases neither its
 /// port nor its pin, and sends nothing: FE stays owned (P2).
 #[test]
@@ -1512,7 +1710,8 @@ fn dropping_a_recovery_releases_nothing() {
 }
 
 /// A failed durable record of a write's transfer start, prepared request or
-/// publication submits nothing (P3 for entry, P4 for Auto's selector).
+/// publication submits nothing (P3 for entry, P4 for Auto's selector): no
+/// port call follows it, as managed `Store` throws before any staging.
 #[test]
 fn a_failed_transfer_record_submits_nothing() {
     for (intent, begin, write, entry) in [
@@ -1529,12 +1728,16 @@ fn a_failed_transfer_record_submits_nothing() {
             false,
         ),
     ] {
-        for (after, kind) in [
-            (intent, TRANSFER_BEGIN_KIND),
-            (begin, REQUEST_PREPARED_KIND),
-            (begin, PUBLICATION_KIND),
+        // The write's own transfer start follows its pre-write snapshot's
+        // observation record (kind 3), not the intent directly.
+        let observed = "journal:kind3";
+        let prepared = "journal:kind6";
+        for (after, kind, preceding) in [
+            (&[intent, observed][..], TRANSFER_BEGIN_KIND, observed),
+            (&[begin][..], REQUEST_PREPARED_KIND, begin),
+            (&[begin][..], PUBLICATION_KIND, prepared),
         ] {
-            let world = World::admitted().after(&[after], Effect::FailAppend(kind));
+            let world = World::admitted().after(after, Effect::FailAppend(kind));
             let (world, started, _) = run(world);
             let end = if entry {
                 ended(started)
@@ -1543,6 +1746,20 @@ fn a_failed_transfer_record_submits_nothing() {
             };
             let failed = world.borrow().events("journal:failed");
             assert_eq!(failed, [format!("journal:failed kind{kind}")], "{write}");
+            {
+                let world = world.borrow();
+                let at = world.position(&failed[0]).unwrap();
+                let last = world.log[..at]
+                    .iter()
+                    .rev()
+                    .find(|event| *event != "capture");
+                assert_eq!(last.map(String::as_str), Some(preceding), "{write} {kind}");
+                assert_eq!(
+                    world.port_calls_at_failure,
+                    Some(world.port_calls),
+                    "{write} {kind}"
+                );
+            }
             assert!(world.borrow().position(write).is_none(), "{write} {kind}");
             assert_eq!(auto_handbacks(&world), 0, "{write} {kind}");
             if !entry {

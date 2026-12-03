@@ -257,17 +257,23 @@ impl<H: Host, C: Clock> SessionBoundary<H, C> {
         }
     }
 
-    /// Whether one more verification snapshot still leaves the journal
-    /// room for the most an owned Auto (`calls`) appends.
-    pub(super) fn admits_verification(&self, calls: RestoreCalls) -> bool {
+    /// Whether a caller's read, one more snapshot, still leaves the journal
+    /// room for the held Stop's remaining verifications and the most an
+    /// owned Auto (`calls`) appends.
+    pub(super) fn admits_caller_read(&self, calls: RestoreCalls) -> bool {
         let costs = &self.session.costs;
         let commands = self.mailbox.snapshot_commands();
         capacity::admits(
             self.session.journal.records(),
             self.session.journal.bytes(),
             capacity::snapshot(costs, commands),
-            capacity::auto(costs, calls, commands),
+            capacity::reserve(costs, calls, commands),
         )
+    }
+
+    #[cfg(test)]
+    pub(super) fn auto_price(&self, calls: RestoreCalls) -> capacity::Price {
+        capacity::auto(&self.session.costs, calls, self.mailbox.snapshot_commands())
     }
 
     /// A mailbox fence blocks the session with the same reason.

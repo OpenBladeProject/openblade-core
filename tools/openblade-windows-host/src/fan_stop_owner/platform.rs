@@ -27,6 +27,9 @@ use openblade_domain::fan_stop::{EndReason, FanStopSettings};
 /// Managed `RefuseEntry`'s diagnostic bound, in UTF-16 code units.
 const ENTRY_REFUSAL_LIMIT: usize = 640;
 
+/// The owner's mailbox bounds (managed `So6120SessionOptions.Default`).
+pub(super) const MAILBOX_OPTIONS: Options = Options::DEFAULT;
+
 /// The mailbox over this owner's port: released only explicitly.
 pub(super) type OwnedMailbox<H> = Kept<Mailbox<<H as Host>::Port>>;
 
@@ -226,7 +229,7 @@ impl<H: Host, C: Clock> Platform<H, C> {
             .filter(|pin| pin.is_held())
             .ok_or_else(|| Failure::invalid_operation(ADMISSION_REFUSED))?;
         self.host
-            .open_mailbox(pin, self.contract, Options::DEFAULT)
+            .open_mailbox(pin, self.contract, MAILBOX_OPTIONS)
             .map_err(|refused| Failure::new(refused.kind, refused.message))
     }
 

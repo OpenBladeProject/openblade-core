@@ -1,29 +1,45 @@
-//! The journal capacity an owned Auto needs, kept back from every other
-//! journaled operation.
+//! The journal capacity an owned Auto needs, kept back from the caller's
+//! verification reads.
 //!
 //! The journal is bounded (`journal::MAXIMUM_RECORDS` and
-//! `MAXIMUM_FILE_BYTES`) and a full one refuses Auto's records, so an
-//! owned Stop could otherwise spend the capacity its own handback needs.
-//! Managed has no caller-driven duty read and runs `VerifyOwnedStop` only a
-//! few times (`So6120OwnedStopSession.cs` 93-115), so it never meets this
-//! bound. Here every verification read is admitted only when Auto's
-//! complete record sequence still fits after it.
+//! `MAXIMUM_FILE_BYTES`) and a full one refuses Auto's records. The owner's
+//! own verifications are managed's and bounded in number: at most four in
+//! the coast (`So6120OwnedStopSession.cs` 86-110) and one per power
+//! downgrade while held ([`HELD_VERIFICATIONS`]). Managed runs them against
+//! the same bounds without a reserve, and so does this owner. A caller's
+//! read (`StopOwner::read_duty`) has no such bound, so it is admitted only
+//! when the held Stop's remaining verifications and Auto's complete record
+//! sequence still fit after it.
 //!
 //! Records are counted from the restore's shape
 //! (`duty::DutyOperation::restore_calls`) and the session's one record per
 //! ledger call. Bytes are priced from the largest snapshot, write and record
 //! this journal has already appended, since Auto repeats entry's operations
-//! over the same mailbox and contract. A transfer's result record grows with
-//! the polls the EC needs (up to the options' poll bound), so a later one
-//! can outgrow every earlier one: the byte price carries [`BYTE_MARGIN`].
+//! over the same mailbox and contract, times [`BYTE_MARGIN`].
 
 use openblade_domain::fan_stop::duty::RestoreCalls;
 use openblade_domain::fan_stop::journal;
 use openblade_domain::fan_stop::mailbox::published_commands;
 
-/// The factor on every priced byte: a later transfer that needs up to as
-/// many polls again as the most this journal has seen still fits.
+/// The factor on every priced byte.
+///
+/// A transfer's result record grows with the polls its pending command
+/// needs, so Auto can outgrow every cost this journal has seen. Time bounds
+/// that growth, not the poll limit: Auto's transfers are declined once
+/// `duty::OWNED_STOP_AUTO_LIMIT` has elapsed, and each further poll first
+/// waits the mailbox's poll interval. At the owner's mailbox options, the
+/// polls that fit that budget add less than one more Auto at the fastest
+/// EC, so twice the costs (which never fall below the fastest EC's) covers
+/// the slowest Auto the budget allows. The owner's tests derive that Auto
+/// from the budget and the poll interval and pin this margin against it
+/// (`the_byte_margin_covers_the_slowest_auto_its_budget_allows`). Pricing
+/// the largest poll ledger instead (`max_polls` per command) would put Auto
+/// alone above the journal's bound.
 const BYTE_MARGIN: usize = 2;
+/// Managed's power monitor verifies the held Stop only on a downgrade, and
+/// an upgrade or an unknown source ends Stop (`sampler::transition`), so
+/// over the three power ranks a held Stop verifies at most twice.
+pub(super) const HELD_VERIFICATIONS: usize = 2;
 /// Auto's durable completion (`Entry::Complete`), which the owner appends
 /// after the restore.
 const COMPLETION_RECORDS: usize = 1;
@@ -94,6 +110,17 @@ pub(super) fn auto(costs: &Costs, calls: RestoreCalls, snapshot_commands: usize)
     }
 }
 
+/// What a caller's read must leave: the held Stop's remaining
+/// verifications, then the most one owned Auto appends.
+pub(super) fn reserve(costs: &Costs, calls: RestoreCalls, snapshot_commands: usize) -> Price {
+    let verification = snapshot(costs, snapshot_commands);
+    let auto = auto(costs, calls, snapshot_commands);
+    Price {
+        records: HELD_VERIFICATIONS * verification.records + auto.records,
+        bytes: HELD_VERIFICATIONS * verification.bytes + auto.bytes,
+    }
+}
+
 /// Whether `price` and then `reserve` still fit a journal of `records`
 /// records and `bytes` bytes.
 pub(super) fn admits(records: i64, bytes: usize, price: Price, reserve: Price) -> bool {
@@ -133,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_is_priced_from_the_restore_shape_and_the_largest_costs() {
+    fn auto_and_the_reserve_are_priced_from_the_restore_shape_and_the_largest_costs() {
         let mut costs = Costs::default();
         costs.snapshot(130);
         costs.snapshot(100);
@@ -151,12 +178,15 @@ mod tests {
         assert_eq!(snapshot(&costs, 13), price(53, 260));
         // One claim, fifteen snapshots, four writes of six records, four
         // intents, four checkpoints, the completion and a fence.
+        let auto_price = price(
+            1 + 15 * 53 + 4 * 6 + 4 + 4 + 1 + 1,
+            2 * (15 * 130 + 4 * 20 + 11 * 19),
+        );
+        assert_eq!(auto(&costs, calls, 13), auto_price);
+        // Two held verifications ahead of Auto.
         assert_eq!(
-            auto(&costs, calls, 13),
-            price(
-                1 + 15 * 53 + 4 * 6 + 4 + 4 + 1 + 1,
-                2 * (15 * 130 + 4 * 20 + 11 * 19)
-            )
+            reserve(&costs, calls, 13),
+            price(2 * 53 + auto_price.records, 2 * 260 + auto_price.bytes)
         );
     }
 }
