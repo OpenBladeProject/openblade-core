@@ -275,3 +275,6 @@ fn read_bounded(file: &File, limit: usize) -> io::Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod tests;

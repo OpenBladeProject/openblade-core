@@ -54,6 +54,8 @@ static GATES: [Mutex<()>; REVIEWED.len()] = [const { Mutex::new(()) }; REVIEWED.
 
 mod windows;
 pub use windows::WindowsAdapterChannel;
+#[cfg(test)]
+mod guard_tests;
 
 /// The 90-byte 07/8C query, without the OS report-ID prefix. Only this
 /// module builds one.

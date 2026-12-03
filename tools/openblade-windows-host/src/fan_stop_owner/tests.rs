@@ -56,6 +56,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const SERVICE_PID: i32 = 42;
+/// The console session every capture reports.
+const CONSOLE: u32 = 7;
 /// `DateTime.UnixEpoch.Ticks`.
 const SERVICE_START: i64 = 621_355_968_000_000_000;
 const SECOND: i64 = 10_000_000;
@@ -698,7 +700,7 @@ impl SessionSource for TestHost {
         Ok(SessionMetadata {
             interactive: false,
             process_session: 0,
-            console_session: 1,
+            console_session: CONSOLE,
             ac_line_status: self.world.borrow().ac_line,
         })
     }
@@ -859,6 +861,8 @@ impl Host for TestHost {
         binding: SafetyBinding,
     ) -> Result<TestSafety, String> {
         assert_eq!(binding.service_pid, SERVICE_PID);
+        // The first admitted capture's console session binds the sampler.
+        assert_eq!(binding.console, CONSOLE);
         let mut world = self.world.borrow_mut();
         world.push("safety:start");
         world.safety_start.clone()?;
