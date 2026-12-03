@@ -372,7 +372,10 @@ async fn a_refused_admission_launches_nothing() {
 /// The installed launcher keeps the admission it is given, so every launch
 /// of the installed helper runs it first. Checked without launching: a lost
 /// admission would otherwise start the real installed image.
-#[cfg(feature = "service-live-readings-v1")]
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-host-v1"
+))]
 #[test]
 fn the_installed_launcher_keeps_its_admission() {
     let launcher = InstalledLauncher::new(Arc::new(|| Err(io::Error::from_raw_os_error(1060))));
@@ -383,6 +386,20 @@ fn the_installed_launcher_keeps_its_admission() {
         .as_ref()
         .expect("the admission was dropped");
     assert_eq!(admit().unwrap_err().raw_os_error(), Some(1060));
+}
+
+/// No test build resolves the installed helper's directory, so a launcher
+/// a test builds for it, with or without an admission, launches nothing.
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-host-v1"
+))]
+#[test]
+fn the_installed_directory_does_not_resolve_in_a_test_build() {
+    assert_eq!(
+        Directory::Installed.resolve().unwrap_err().kind(),
+        io::ErrorKind::Unsupported
+    );
 }
 
 /// The command line is the fixed image name and its fixed arguments.

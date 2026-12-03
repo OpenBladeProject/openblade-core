@@ -16,8 +16,8 @@
 //! until its refusal lifetime ends (`nvml_library::REFUSAL_LIFETIME`).
 #![allow(unsafe_code)]
 
-use super::super::nvml_library::{self, LIBRARY_NOT_FOUND};
 use super::{ClockOffset, NAME_CAPACITY, Nvml};
+use crate::nvml_library::{self, LIBRARY_NOT_FOUND};
 use std::ffi::c_void;
 
 type Init = unsafe extern "C" fn() -> i32;

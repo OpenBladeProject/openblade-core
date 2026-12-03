@@ -1,8 +1,8 @@
 //! The PawnIO admission over a fake machine, against managed
 //! `PawnIoRuntimeAdmission`'s outcomes.
 use super::{
-    Binding, Configuration, Installation, Machine, Service, inspect, normalize_driver_path,
-    verify_available,
+    Binding, Configuration, Installation, Machine, Service, admission, inspect,
+    normalize_driver_path, verify_available,
 };
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
 
@@ -371,4 +371,26 @@ fn a_service_without_its_device_is_otherwise_refused() {
 
     machine.pawnio().state = 1;
     assert!(refusal(&machine).contains("registered but its Root\\PawnIO device is missing"));
+}
+
+/// A launcher's admission inspects its machine afresh at every launch and
+/// refuses with the inspection's reason; an admitted launch carries nothing.
+#[test]
+fn the_launch_admission_inspects_afresh_and_refuses_with_the_reason() {
+    let machine = Fake::installed();
+    let calls = machine.calls.clone();
+    let admit = admission(machine);
+    admit().unwrap();
+    let inspected = calls.borrow().len();
+    assert!(inspected > 0);
+    admit().unwrap();
+    assert_eq!(calls.borrow().len(), 2 * inspected);
+
+    let absent = admission(Fake::absent());
+    for _ in 0..2 {
+        assert_eq!(
+            absent().unwrap_err().to_string(),
+            "PawnIO is not installed."
+        );
+    }
 }

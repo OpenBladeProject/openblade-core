@@ -25,10 +25,14 @@
 //!    PawnIO is absent. Any other missing device is refused.
 //! 5. The service must be running.
 //!
-//! Managed runs these checks inside the helper, on its first request. The
-//! native Service also runs them before it launches the helper, which still
-//! runs its own. The driver's file version is managed provenance only and is
-//! not read here.
+//! Managed runs these checks inside the helper, on its first request. A
+//! native process that launches the helper, the Service for its live
+//! readings or the Fan Stop guardian for its safety sampler, also runs them
+//! before each launch ([`admission`]), and the helper still runs its own.
+//! Each of the two compiles this module into its own crate, and no test
+//! build of either compiles the Windows machine (`windows`), so no test can
+//! query the SCM, the registry or a device node, however it names it. The
+//! driver's file version is managed provenance only and is not read here.
 
 use crate::driver_trust::paths::{
     combine, eq_ci, file_name, full_path, is_fully_qualified, parent, resolve_image, starts_with_ci,
@@ -36,17 +40,22 @@ use crate::driver_trust::paths::{
 use std::io;
 
 #[cfg(windows)]
-#[path = "pawnio_windows.rs"]
+mod registry;
+// Tests reach the admission through their own `Machine`: the Windows one
+// does not exist for them.
+#[cfg(all(windows, not(test)))]
 mod windows;
-#[cfg(windows)]
-pub(super) use windows::Windows;
+#[cfg(all(windows, not(test)))]
+pub(crate) use windows::Windows;
 
 /// The kernel service and the device's service binding.
-pub(super) const SERVICE: &str = "PawnIO";
+pub(crate) const SERVICE: &str = "PawnIO";
 /// The device instances' registry parent, under HKLM.
-pub(super) const DEVICES: &str = r"SYSTEM\CurrentControlSet\Enum\ROOT\PawnIO";
+#[cfg_attr(test, allow(dead_code))] // Read by the Windows machine alone.
+pub(crate) const DEVICES: &str = r"SYSTEM\CurrentControlSet\Enum\ROOT\PawnIO";
 /// The vendor installer's uninstall registration, under HKLM.
-pub(super) const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO";
+#[cfg_attr(test, allow(dead_code))] // Read by the Windows machine alone.
+pub(crate) const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO";
 /// The device's reviewed hardware ID.
 const HARDWARE_ID: &str = r"Root\PawnIO";
 /// `SERVICE_KERNEL_DRIVER`.
@@ -64,29 +73,29 @@ const CR_NO_SUCH_DEVNODE: u32 = 0x0D;
 
 /// The service configuration members admission reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Configuration {
-    pub(super) service_type: u32,
-    pub(super) start_type: u32,
-    pub(super) image_path: String,
+pub(crate) struct Configuration {
+    pub(crate) service_type: u32,
+    pub(crate) start_type: u32,
+    pub(crate) image_path: String,
 }
 
 /// One device instance's binding values: `Service` (a string) and
 /// `HardwareID` (a multi-string), each None when absent or of another type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Binding {
-    pub(super) service: Option<String>,
-    pub(super) hardware_ids: Option<Vec<String>>,
+pub(crate) struct Binding {
+    pub(crate) service: Option<String>,
+    pub(crate) hardware_ids: Option<Vec<String>>,
 }
 
 /// The opened `PawnIO` service.
-pub(super) trait Service {
+pub(crate) trait Service {
     fn configuration(&self) -> io::Result<Configuration>;
     /// `QueryServiceStatus`'s current state.
     fn state(&self) -> io::Result<u32>;
 }
 
 /// The Windows reads admission makes, injectable so tests never call Windows.
-pub(super) trait Machine {
+pub(crate) trait Machine {
     type Service: Service;
     /// `%windir%`.
     fn windows(&self) -> io::Result<String>;
@@ -114,9 +123,9 @@ pub(super) trait Machine {
 /// An admitted installation (managed `PawnIoInstallation`, without its
 /// file version).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Installation {
-    pub(super) started: bool,
-    pub(super) content_identity: String,
+pub(crate) struct Installation {
+    pub(crate) started: bool,
+    pub(crate) content_identity: String,
 }
 
 fn invalid_data(message: impl Into<String>) -> io::Error {
@@ -127,9 +136,16 @@ fn refused(message: impl Into<String>) -> io::Error {
     io::Error::other(message.into())
 }
 
+/// The check a launcher of the CPU temperature helper runs before every
+/// launch: `verify_available` on `machine`, afresh each time. A refusal
+/// launches nothing.
+pub(crate) fn admission(machine: impl Machine) -> impl Fn() -> io::Result<()> {
+    move || verify_available(&machine).map(drop)
+}
+
 /// Managed `VerifyAvailable`: an installed, trusted and started PawnIO, or
 /// the reason it is not.
-pub(super) fn verify_available(machine: &impl Machine) -> io::Result<Installation> {
+pub(crate) fn verify_available(machine: &impl Machine) -> io::Result<Installation> {
     let installation = inspect(machine)?.ok_or_else(|| refused("PawnIO is not installed."))?;
     if !installation.started {
         return Err(refused(
@@ -141,7 +157,7 @@ pub(super) fn verify_available(machine: &impl Machine) -> io::Result<Installatio
 
 /// Managed `Inspect`: the installation, None when PawnIO is absent, or the
 /// reason a present installation is refused.
-pub(super) fn inspect(machine: &impl Machine) -> io::Result<Option<Installation>> {
+pub(crate) fn inspect(machine: &impl Machine) -> io::Result<Option<Installation>> {
     let Some(service) = machine.service()? else {
         // A partial vendor installation must not look absent.
         let registered = machine.uninstall_registered()?;
@@ -175,7 +191,7 @@ pub(super) fn inspect(machine: &impl Machine) -> io::Result<Option<Installation>
 /// Managed `NormalizeDriverPath`: the image, resolved without process
 /// environment variables, as `PawnIO.sys` in a `pawnio.inf_amd64_*` package
 /// directly under the DriverStore's FileRepository.
-pub(super) fn normalize_driver_path(image_path: &str, windows: &str) -> io::Result<String> {
+pub(crate) fn normalize_driver_path(image_path: &str, windows: &str) -> io::Result<String> {
     let path = resolve_image(image_path, windows, false).map_err(invalid_data)?;
     let root = format!(
         "{}\\",
@@ -319,5 +335,4 @@ fn locate_present_devices(
 }
 
 #[cfg(test)]
-#[path = "pawnio_tests.rs"]
 mod tests;

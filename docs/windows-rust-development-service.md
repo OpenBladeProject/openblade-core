@@ -2363,7 +2363,8 @@ supervises the installed helper with the same supervisor and transport
   The directory is resolved for each launch, so a failure there is a failed
   start, retried after the back-off.
 - **PawnIO admission.** Before every launch the Service runs a port of
-  managed `PawnIoRuntimeAdmission.VerifyAvailable` (`installed/pawnio.rs`):
+  managed `PawnIoRuntimeAdmission.VerifyAvailable` (`pawnio.rs`, which the
+  Fan Stop guardian also compiles):
   SCM Connect and service QueryConfig/QueryStatus, a demand-start kernel
   driver bound to `PawnIO.sys` in a `pawnio.inf_amd64_*` DriverStore
   package, `PawnIO.cat` trusted under the Microsoft Windows Hardware
