@@ -1,5 +1,5 @@
 {
-"comment":"Recorded by FanStopPlatformNativeVectorsTests; regenerate with OPENBLADE_REGENERATE_NATIVE_FAN_STOP_PLATFORM_VECTORS set to this directory. The selectable row records every index So6120InpOutBytePort.SelectIndex passes to the native call. A request row records the one native call its operation makes: [control code, input hex, output length or null]. A result row runs its operation over a native call that returns native [succeeded, bytesReturned, error] and writes value to any output, or over a disposed port, and records the So6120PortResult [succeeded, bytesReturned, value, nativeError, effect]. A close row disposes a So6120OwnedInpOutHandle whose close returns [succeeded, error] and records its evidence [state, nativeError]. An hresult row records the HResult of the exception the Hid stage raises: Win32Exception (HidD_GetAttributes, HidD_GetPreparsedData), InvalidOperationException (HidP_GetCaps), IOException with a CONFIGRET, or IOException without one. A process row records So6120WindowsSupervisedMetadata.IsKnownControllerProcess; a service row RazerControllerServiceAliases.MatchesService.",
+"comment":"Recorded by FanStopPlatformNativeVectorsTests; regenerate with OPENBLADE_REGENERATE_NATIVE_FAN_STOP_PLATFORM_VECTORS set to this directory. The selectable row records every index So6120InpOutBytePort.SelectIndex passes to the native call. A request row records the one native call its operation makes: [control code, input hex, output length or null]. A result row runs its operation over a native call that returns native [succeeded, bytesReturned, error] and writes value to any output, or over a disposed port, and records the So6120PortResult [succeeded, bytesReturned, value, nativeError, effect]. A close row disposes a So6120OwnedInpOutHandle whose close returns [succeeded, error] and records its evidence [state, nativeError]. An hresult row records the HResult of the exception the Hid stage raises: Win32Exception (HidD_GetAttributes, HidD_GetPreparsedData), InvalidOperationException (HidP_GetCaps), IOException with a CONFIGRET, or IOException without one. A process row records So6120WindowsSupervisedMetadata.IsKnownControllerProcess; a service row RazerControllerServiceAliases.MatchesService. A list row records the ordinally sorted values of the private name set its member names and whether that set ignores case ordinally.",
 "selectable":[
 {"name":"selectable","indices":[144,145,146,147,148,160]}
 ],
@@ -82,5 +82,10 @@
 {"name":"updater-key","service":"Razer Gaming Services Updater","display":"","matches":true},
 {"name":"dotless-i-display","service":"Anything","display":"Razer Synapse Serv\u0131ce","matches":false},
 {"name":"long-s-key","service":"RazerSynap\u017FeService","display":"","matches":false}
+],
+"lists":[
+{"name":"known-aliases","member":"RazerControllerServiceAliases.KnownAliases","values":["Razer Chroma SDK Diagnostic Service","Razer Chroma SDK Server","Razer Chroma SDK Service","Razer Chroma Stream Server","Razer Gaming Services Updater","Razer Synapse Service","RazerSynapseService"],"ignoresCase":true},
+{"name":"internal-name-only-aliases","member":"RazerControllerServiceAliases.InternalNameOnlyAliases","values":["RGS"],"ignoresCase":true},
+{"name":"controller-processes","member":"So6120WindowsSupervisedMetadata.AdditionalControllerProcesses","values":["GameManagerService3","RazerAppEngine","razer_elevation_service","razerwdl"],"ignoresCase":true}
 ]
 }

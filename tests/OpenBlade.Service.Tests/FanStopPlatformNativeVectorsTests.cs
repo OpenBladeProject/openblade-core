@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -32,10 +33,11 @@ public sealed class FanStopPlatformNativeVectorsTests
         + "Win32Exception (HidD_GetAttributes, HidD_GetPreparsedData), InvalidOperationException "
         + "(HidP_GetCaps), IOException with a CONFIGRET, or IOException without one. A process row records "
         + "So6120WindowsSupervisedMetadata.IsKnownControllerProcess; a service row "
-        + "RazerControllerServiceAliases.MatchesService.";
+        + "RazerControllerServiceAliases.MatchesService. A list row records the ordinally sorted values of "
+        + "the private name set its member names and whether that set ignores case ordinally.";
 
     private static readonly string[] Sections =
-        ["selectable", "requests", "results", "close", "hresults", "processes", "services"];
+        ["selectable", "requests", "results", "close", "hresults", "processes", "services", "lists"];
 
     [Fact]
     public void NativeFanStopPlatformVectors_MatchManagedPort()
@@ -115,6 +117,20 @@ public sealed class FanStopPlatformNativeVectorsTests
         {
             Record(row, "matches", RazerControllerServiceAliases.MatchesService(
                 (string)row["service"]!, (string)row["display"]!));
+        }
+        foreach (JsonObject row in Rows("lists"))
+        {
+            string[] member = ((string)row["member"]!).Split('.');
+            Type owner = member[0] switch
+            {
+                nameof(RazerControllerServiceAliases) => typeof(RazerControllerServiceAliases),
+                nameof(So6120WindowsSupervisedMetadata) => typeof(So6120WindowsSupervisedMetadata),
+                string other => throw new InvalidDataException(other),
+            };
+            var set = (HashSet<string>)owner.GetField(member[1], BindingFlags.NonPublic | BindingFlags.Static)!
+                .GetValue(null)!;
+            Record(row, "values", new JsonArray([.. set.Order(StringComparer.Ordinal).Select(value => (JsonNode)value)]));
+            Record(row, "ignoresCase", ReferenceEquals(set.Comparer, StringComparer.OrdinalIgnoreCase));
         }
 
         if (!string.IsNullOrEmpty(output))
