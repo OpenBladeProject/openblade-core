@@ -137,9 +137,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, reply) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || reply[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &reply)?;
         let value = query.decode(&reply[1..]).ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         Some(value)
@@ -204,9 +202,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
         limit.wait(SETTLE).await.ok()?;
         attempt.checkpoint(&mut authorize, admission, limit).ok()?;
         let (length, reply) = attempt.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || reply[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &reply)?;
         if set.request().is_completed_rejection(&reply[1..]) {
             job.record(OneShotStep::Rejected);
             attempt.completed = true;

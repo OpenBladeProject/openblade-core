@@ -1,0 +1,492 @@
+//! The laptop control HID transport, behind the `control-hid-feature-report`
+//! feature: one HID collection opened by interface path, its metadata, and
+//! overlapped feature reports.
+//!
+//! Callers select the exact collection and compare [`HidHandle::describe`]
+//! with their reviewed identity (vendor, product, usage page, usage and the
+//! contract's feature report length); this module admits nothing itself. A
+//! set sends only a [`FeatureReport`], which callers implement for their own
+//! typed requests, each encoding its reviewed report. There is no raw
+//! report API and no input or output report path.
+//!
+//! [`FeatureOperation`] owns its buffer, event and `OVERLAPPED` from issue
+//! to terminal completion: one dropped while outstanding leaks its storage
+//! instead of freeing memory Windows may still write. A caller that cannot
+//! prove completion keeps (forgets) its handle and operation, as the Service
+//! does. [`HidHandle`] stops its removal callbacks before closing the
+//! handle, and [`HidHandle::retire`] reports whether that unregistration
+//! succeeded.
+#![allow(unsafe_code)]
+
+use std::{
+    cell::UnsafeCell,
+    ffi::c_void,
+    io,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr::{NonNull, null, null_mut},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Devices::{
+        DeviceAndDriverInstallation::{
+            CM_MapCrToWin32Err, CM_NOTIFY_ACTION, CM_NOTIFY_ACTION_DEVICEQUERYREMOVE,
+            CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE, CM_NOTIFY_ACTION_DEVICEREMOVEPENDING,
+            CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_0_1,
+            CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE, CM_Register_Notification,
+            CM_Unregister_Notification, CR_SUCCESS, HCMNOTIFICATION,
+        },
+        HumanInterfaceDevice::{
+            HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData,
+            HidD_GetAttributes, HidD_GetPreparsedData, HidP_GetCaps, PHIDP_PREPARSED_DATA,
+        },
+    },
+    Foundation::{
+        ERROR_GEN_FAILURE, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_SUCCESS, GENERIC_READ,
+        GENERIC_WRITE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    },
+    Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    },
+    System::{
+        IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
+        Threading::{CreateEventW, WaitForSingleObject},
+    },
+};
+
+// HID class transport requests for one feature report.
+const IOCTL_HID_SET_FEATURE: u32 = 0x000B0191;
+const IOCTL_HID_GET_FEATURE: u32 = 0x000B0192;
+
+/// The pause between a getter's set and the get that retrieves its reply.
+pub const SETTLE: Duration = Duration::from_millis(30);
+/// The interval at which a pending feature report is polled.
+pub const POLL: Duration = Duration::from_millis(5);
+
+/// The access a [`HidHandle`] is opened with.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HidAccess {
+    /// Zero access: attributes and capabilities only.
+    Metadata,
+    /// Read and write, for feature reports. Shared OS access is not proof of
+    /// sole ownership; callers hold their own process fence.
+    ReadWrite,
+}
+
+/// The opened collection's attributes and capabilities.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HidDescriptor {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub feature_report_byte_length: u16,
+    pub version_number: u16,
+}
+
+/// A request a caller encodes as one complete `N`-byte feature report,
+/// report ID first.
+pub trait FeatureReport<const N: usize> {
+    fn feature_report(&self) -> [u8; N];
+}
+
+/// The payload of a report-ID-0 feature reply in an `N`-byte buffer: the
+/// HID class driver reports `N - 1` (it omits the ID from its count) or `N`
+/// bytes. `None` for any other length or a nonzero report ID.
+pub fn report_id_zero_reply<const N: usize>(length: usize, frame: &[u8; N]) -> Option<&[u8]> {
+    (N > 0 && (length + 1 == N || length == N) && frame[0] == 0).then(|| &frame[1..])
+}
+
+/// One opened HID collection. Removal is watched from open until drop.
+pub struct HidHandle {
+    // Stop callbacks before closing the handle registered with ConfigMgr.
+    removal: RemovalWatch,
+    file: OwnedHandle,
+}
+
+impl HidHandle {
+    /// Opens `path` for overlapped I/O, noninheritable, sharing read and
+    /// write, and registers for its removal.
+    pub fn open(path: &str, access: HidAccess) -> io::Result<Self> {
+        let access = match access {
+            HidAccess::Metadata => 0,
+            HidAccess::ReadWrite => GENERIC_READ | GENERIC_WRITE,
+        };
+        let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
+        // SAFETY: The path is NUL-terminated. Null security attributes make
+        // the returned overlapped handle noninheritable.
+        let raw = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                null_mut(),
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreateFileW returned an owned file handle.
+        let file = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let removal = RemovalWatch::register(&file)?;
+        Ok(Self { removal, file })
+    }
+
+    /// The collection's attributes and capabilities, read from this handle.
+    /// Fails if its removal was observed before or after the reads.
+    pub fn describe(&self) -> io::Result<HidDescriptor> {
+        self.removal.check()?;
+        let raw = self.file.as_raw_handle();
+        let mut attributes = HIDD_ATTRIBUTES {
+            Size: size_of::<HIDD_ATTRIBUTES>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: The handle is borrowed for the call; the output is initialized.
+        if !unsafe { HidD_GetAttributes(raw, &mut attributes) } {
+            return Err(io::Error::last_os_error());
+        }
+
+        let mut preparsed = 0;
+        // SAFETY: The handle is still live and the output is writable.
+        if !unsafe { HidD_GetPreparsedData(raw, &mut preparsed) } {
+            return Err(io::Error::last_os_error());
+        }
+        if preparsed == 0 {
+            return Err(blocked("missing HID preparsed data"));
+        }
+        let preparsed = PreparsedData(preparsed);
+        let mut caps = HIDP_CAPS::default();
+        // SAFETY: PreparsedData owns this pointer through the call.
+        if unsafe { HidP_GetCaps(preparsed.0, &mut caps) } != HIDP_STATUS_SUCCESS {
+            return Err(blocked("failed to read HID caps"));
+        }
+        self.removal.check()?;
+        Ok(HidDescriptor {
+            vendor_id: attributes.VendorID,
+            product_id: attributes.ProductID,
+            usage_page: caps.UsagePage,
+            usage: caps.Usage,
+            feature_report_byte_length: caps.FeatureReportByteLength,
+            version_number: attributes.VersionNumber,
+        })
+    }
+
+    /// Unregisters the removal watch, draining its callbacks; the handle
+    /// closes on drop. An error keeps the watch's context allocated.
+    pub fn retire(&mut self) -> io::Result<()> {
+        self.removal.unregister()
+    }
+}
+
+fn blocked(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, message)
+}
+
+/// One overlapped feature report of `N` bytes: a set of a
+/// [`FeatureReport`], or a get into a zeroed buffer.
+pub struct FeatureOperation<const N: usize> {
+    storage: NonNull<Storage<N>>,
+    sending: bool,
+    synchronous: bool,
+    cancel_requested: bool,
+    outstanding: bool,
+}
+
+impl<const N: usize> FeatureOperation<N> {
+    /// A set of `report`, prepared but not issued: an error here sent
+    /// nothing.
+    pub fn set(report: &impl FeatureReport<N>) -> io::Result<Self> {
+        Self::new(report.feature_report(), true)
+    }
+
+    /// A get, prepared but not issued: an error here sent nothing.
+    pub fn get() -> io::Result<Self> {
+        Self::new([0; N], false)
+    }
+
+    fn storage(&self) -> &Storage<N> {
+        // SAFETY: this allocation is owned by the operation and kept through
+        // terminal completion. Win32 can only access its UnsafeCell fields.
+        unsafe { self.storage.as_ref() }
+    }
+
+    fn new(buffer: [u8; N], sending: bool) -> io::Result<Self> {
+        // SAFETY: An unnamed, private, manual-reset event owned by this operation.
+        let event = unsafe { CreateEventW(null(), 1, 0, null()) };
+        if event.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: Successful CreateEventW returned an owned handle.
+        let event = unsafe { OwnedHandle::from_raw_handle(event) };
+        Ok(Self {
+            storage: NonNull::new(Box::into_raw(Box::new(Storage {
+                buffer: UnsafeCell::new(buffer),
+                overlapped: UnsafeCell::new(OVERLAPPED {
+                    hEvent: event.as_raw_handle(),
+                    ..OVERLAPPED::default()
+                }),
+                event,
+            })))
+            .expect("Box has a nonnull allocation"),
+            sending,
+            synchronous: false,
+            cancel_requested: false,
+            outstanding: false,
+        })
+    }
+
+    /// Issues the IOCTL on `handle`. An error is the driver's refusal of a
+    /// call that reached it.
+    pub fn issue(&mut self, handle: &HidHandle) -> io::Result<()> {
+        let raw = handle.file.as_raw_handle();
+        let storage = self.storage();
+        let length = N as u32;
+        let frame = storage.buffer.get().cast();
+        // SAFETY: The caller's retained handle is live. The stable
+        // allocation owns buffer, event and OVERLAPPED until terminal completion.
+        let result = unsafe {
+            if self.sending {
+                DeviceIoControl(
+                    raw,
+                    IOCTL_HID_SET_FEATURE,
+                    frame,
+                    length,
+                    null_mut(),
+                    0,
+                    null_mut(),
+                    storage.overlapped.get(),
+                )
+            } else {
+                DeviceIoControl(
+                    raw,
+                    IOCTL_HID_GET_FEATURE,
+                    null(),
+                    0,
+                    frame,
+                    length,
+                    null_mut(),
+                    storage.overlapped.get(),
+                )
+            }
+        };
+        if result == 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                return Err(error);
+            }
+        }
+        self.synchronous = result != 0;
+        self.outstanding = true;
+        Ok(())
+    }
+
+    /// The terminal result of `slot`'s operation on `handle`, taking it, or
+    /// `None` while it is still pending. Never blocks.
+    pub fn complete(
+        handle: &HidHandle,
+        slot: &mut Option<Self>,
+    ) -> Option<io::Result<(usize, [u8; N])>> {
+        let operation = slot.as_ref()?;
+        // SAFETY: The operation owns this event throughout the nonblocking wait.
+        if !operation.synchronous
+            && unsafe { WaitForSingleObject(operation.storage().event.as_raw_handle(), 0) }
+                != WAIT_OBJECT_0
+        {
+            return None;
+        }
+        let mut bytes = 0;
+        // SAFETY: All operation storage and the original handle are still live.
+        let ok = unsafe {
+            GetOverlappedResult(
+                handle.file.as_raw_handle(),
+                operation.storage().overlapped.get(),
+                &mut bytes,
+                0,
+            )
+        };
+        let error = if ok == 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_IO_INCOMPLETE as i32) {
+                return None;
+            }
+            Some(error)
+        } else {
+            None
+        };
+        let mut operation = slot.take().expect("operation was polled");
+        operation.outstanding = false;
+        Some(match error {
+            Some(error) => Err(error),
+            // SAFETY: Terminal completion returned the buffer to this owner.
+            None => Ok((bytes as usize, unsafe { *operation.storage().buffer.get() })),
+        })
+    }
+
+    /// Requests cancellation of `slot`'s operation on `handle`, once.
+    pub fn cancel(handle: &HidHandle, slot: &mut Option<Self>) {
+        let Some(operation) = slot.as_mut() else {
+            return;
+        };
+        if operation.cancel_requested {
+            return;
+        }
+        operation.cancel_requested = true;
+        // SAFETY: Targets the operation on its original handle. All storage
+        // remains owned even when cancellation races with completion or fails.
+        unsafe {
+            CancelIoEx(
+                handle.file.as_raw_handle(),
+                operation.storage().overlapped.get(),
+            )
+        };
+    }
+
+    /// Blocks until `slot`'s operation completes, polling every [`POLL`],
+    /// or until `deadline`, leaving it in `slot` (`None`).
+    pub fn wait(
+        handle: &HidHandle,
+        slot: &mut Option<Self>,
+        deadline: Instant,
+    ) -> Option<io::Result<(usize, [u8; N])>> {
+        loop {
+            if let Some(completion) = Self::complete(handle, slot) {
+                return Some(completion);
+            }
+            let now = Instant::now();
+            if slot.is_none() || now >= deadline {
+                return None;
+            }
+            std::thread::sleep(POLL.min(deadline - now));
+        }
+    }
+
+    /// Cancels `slot`'s operation and waits until `until` for its terminal
+    /// completion: whether none remains outstanding. One that does keeps its
+    /// storage, and its caller must keep the handle.
+    pub fn drain(handle: &HidHandle, slot: &mut Option<Self>, until: Instant) -> bool {
+        Self::cancel(handle, slot);
+        Self::wait(handle, slot, until);
+        slot.is_none()
+    }
+}
+
+impl<const N: usize> Drop for FeatureOperation<N> {
+    fn drop(&mut self) {
+        if !self.outstanding {
+            // SAFETY: The operation is the sole owner of this allocation.
+            // Win32 never acquired it, or terminal completion returned it.
+            unsafe { drop(Box::from_raw(self.storage.as_ptr())) };
+        }
+    }
+}
+
+struct Storage<const N: usize> {
+    buffer: UnsafeCell<[u8; N]>,
+    overlapped: UnsafeCell<OVERLAPPED>,
+    event: OwnedHandle,
+}
+
+struct PreparsedData(PHIDP_PREPARSED_DATA);
+
+impl Drop for PreparsedData {
+    fn drop(&mut self) {
+        // SAFETY: This pointer came from HidD_GetPreparsedData and is freed once.
+        unsafe { HidD_FreePreparsedData(self.0) };
+    }
+}
+
+struct RemovalWatch {
+    registration: HCMNOTIFICATION,
+    revoked: *mut AtomicBool,
+}
+
+impl RemovalWatch {
+    fn register(file: &OwnedHandle) -> io::Result<Self> {
+        let mut filter = CM_NOTIFY_FILTER {
+            cbSize: size_of::<CM_NOTIFY_FILTER>() as u32,
+            FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE,
+            ..Default::default()
+        };
+        filter.u.DeviceHandle = CM_NOTIFY_FILTER_0_1 {
+            hTarget: file.as_raw_handle(),
+        };
+        let revoked = Box::into_raw(Box::new(AtomicBool::new(false)));
+        let mut registration = null_mut();
+        // SAFETY: The callback sees only a stable atomic, which remains
+        // allocated until unregistration completes.
+        let result = unsafe {
+            CM_Register_Notification(&filter, revoked.cast(), Some(notify), &mut registration)
+        };
+        if result != CR_SUCCESS {
+            // SAFETY: No registration owns the context on failure.
+            unsafe { drop(Box::from_raw(revoked)) };
+            // SAFETY: Both arguments are scalar error codes.
+            let error = unsafe { CM_MapCrToWin32Err(result, ERROR_GEN_FAILURE) };
+            return Err(io::Error::from_raw_os_error(error as i32));
+        }
+        Ok(Self {
+            registration,
+            revoked,
+        })
+    }
+
+    fn check(&self) -> io::Result<()> {
+        // A retired watch observes nothing, so it proves nothing either.
+        // SAFETY: A registered watch's allocation lives until unregistration.
+        if self.registration.is_null() || unsafe { (*self.revoked).load(Ordering::Acquire) } {
+            return Err(blocked("opened HID removal was observed"));
+        }
+        Ok(())
+    }
+
+    fn unregister(&mut self) -> io::Result<()> {
+        if self.registration.is_null() {
+            return Ok(());
+        }
+        // SAFETY: The callback only touches its atomic. It never waits on
+        // this thread or accesses the file handle.
+        let result = unsafe { CM_Unregister_Notification(self.registration) };
+        if result != CR_SUCCESS {
+            // SAFETY: Both arguments are scalar error codes.
+            let error = unsafe { CM_MapCrToWin32Err(result, ERROR_GEN_FAILURE) };
+            return Err(io::Error::from_raw_os_error(error as i32));
+        }
+        self.registration = null_mut();
+        // SAFETY: Unregistration drained callbacks.
+        unsafe { drop(Box::from_raw(self.revoked)) };
+        Ok(())
+    }
+}
+
+impl Drop for RemovalWatch {
+    fn drop(&mut self) {
+        // Keep the callback context alive if retirement fails.
+        let _ = self.unregister();
+    }
+}
+
+unsafe extern "system" fn notify(
+    _registration: HCMNOTIFICATION,
+    context: *const c_void,
+    action: CM_NOTIFY_ACTION,
+    _data: *const CM_NOTIFY_EVENT_DATA,
+    _data_size: u32,
+) -> u32 {
+    if matches!(
+        action,
+        CM_NOTIFY_ACTION_DEVICEQUERYREMOVE
+            | CM_NOTIFY_ACTION_DEVICEREMOVEPENDING
+            | CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE
+    ) {
+        // SAFETY: The registered context is an AtomicBool, retained until
+        // unregistration drains all callbacks.
+        unsafe { (*context.cast::<AtomicBool>()).store(true, Ordering::Release) };
+    }
+    ERROR_SUCCESS
+}
+
+#[cfg(test)]
+mod tests;

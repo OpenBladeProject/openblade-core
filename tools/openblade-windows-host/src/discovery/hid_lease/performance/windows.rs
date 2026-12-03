@@ -1,5 +1,7 @@
 //! Private Win32 composition. Construct and retire the lease on the observation thread.
-#![allow(unsafe_code)]
+//! The firmware lease and the matrix lease use the shared control HID
+//! transport (`openblade_platform_windows::control_hid`); this module keeps
+//! the Service's own process fences, transaction pool and admission.
 
 use super::{
     Admission, Authorize, Frame, Limit, ObservationProof, Port, ReadAdmission, Reader, Selection,
@@ -9,26 +11,21 @@ use crate::discovery::{
     hid_lease::{LeaseIdentity, windows::MetadataHandle},
     windows::WindowsMetadata,
 };
-use std::{
-    cell::UnsafeCell,
-    io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
-    ptr::{NonNull, null, null_mut},
-    sync::atomic::AtomicBool,
-};
-use windows_sys::Win32::{
-    Foundation::{
-        ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, WAIT_OBJECT_0,
-    },
-    System::{
-        IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
-        Threading::{CreateEventW, WaitForSingleObject},
-    },
-};
+use openblade_platform_windows::control_hid::{FeatureOperation, FeatureReport, HidAccess};
+use std::{io, sync::atomic::AtomicBool};
 
-// The first is a HID transport request carrying the reviewed firmware getter.
-const IOCTL_HID_SET_FEATURE: u32 = 0x000B0191;
-const IOCTL_HID_GET_FEATURE: u32 = 0x000B0192;
+/// A frame the performance reader or the lighting encoder built from a
+/// reviewed typed request (`Transfer`, `MatrixReport`).
+struct Encoded<const N: usize>([u8; N]);
+
+impl<const N: usize> FeatureReport<N> for Encoded<N> {
+    fn feature_report(&self) -> [u8; N] {
+        self.0
+    }
+}
+
+type Operation<const N: usize> = FeatureOperation<N>;
+
 static OCCUPIED: AtomicBool = AtomicBool::new(false);
 // Matrix feature I/O in this process, one report at a time: held from a
 // report's issue until its terminal completion, by a render job's matrix
@@ -96,165 +93,6 @@ struct MatrixLease {
     identity: super::super::RoleIdentity,
 }
 
-struct Operation<const N: usize> {
-    storage: NonNull<Storage<N>>,
-    synchronous: bool,
-    cancel_requested: bool,
-    outstanding: bool,
-}
-
-impl<const N: usize> Operation<N> {
-    fn storage(&self) -> &Storage<N> {
-        // SAFETY: this allocation is owned by the operation and kept through
-        // terminal completion. Win32 can only access its UnsafeCell fields.
-        unsafe { self.storage.as_ref() }
-    }
-
-    /// Starts one overlapped feature IOCTL on `raw`: a set from `buffer`, or
-    /// a get into it. An error from the operation's own storage sent nothing
-    /// (`new`); one from the IOCTL is the driver's refusal of a call that
-    /// reached it (`issue`).
-    fn start(raw: RawHandle, sending: bool, buffer: [u8; N]) -> io::Result<Self> {
-        let mut operation = Self::new(buffer)?;
-        operation.issue(raw, sending)?;
-        Ok(operation)
-    }
-
-    /// The operation's buffer, event and OVERLAPPED, before any IOCTL: an
-    /// error here sent nothing.
-    fn new(buffer: [u8; N]) -> io::Result<Self> {
-        // SAFETY: An unnamed, private, manual-reset event owned by this operation.
-        let event = unsafe { CreateEventW(null(), 1, 0, null()) };
-        if event.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: Successful CreateEventW returned an owned handle.
-        let event = unsafe { OwnedHandle::from_raw_handle(event) };
-        Ok(Self {
-            storage: NonNull::new(Box::into_raw(Box::new(Storage {
-                buffer: UnsafeCell::new(buffer),
-                overlapped: UnsafeCell::new(OVERLAPPED {
-                    hEvent: event.as_raw_handle(),
-                    ..OVERLAPPED::default()
-                }),
-                event,
-            })))
-            .expect("Box has a nonnull allocation"),
-            synchronous: false,
-            cancel_requested: false,
-            outstanding: false,
-        })
-    }
-
-    /// Issues the IOCTL on `raw`: a set from the buffer, or a get into it.
-    /// An error is the driver's refusal of the call, which reached it.
-    fn issue(&mut self, raw: RawHandle, sending: bool) -> io::Result<()> {
-        let storage = self.storage();
-        let length = N as u32;
-        let frame = storage.buffer.get().cast();
-        // SAFETY: The caller's retained lease owns the handle. The stable
-        // allocation owns buffer, event and OVERLAPPED until terminal completion.
-        let result = unsafe {
-            if sending {
-                DeviceIoControl(
-                    raw,
-                    IOCTL_HID_SET_FEATURE,
-                    frame,
-                    length,
-                    null_mut(),
-                    0,
-                    null_mut(),
-                    storage.overlapped.get(),
-                )
-            } else {
-                DeviceIoControl(
-                    raw,
-                    IOCTL_HID_GET_FEATURE,
-                    null(),
-                    0,
-                    frame,
-                    length,
-                    null_mut(),
-                    storage.overlapped.get(),
-                )
-            }
-        };
-        if result == 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
-                return Err(error);
-            }
-        }
-        self.synchronous = result != 0;
-        self.outstanding = true;
-        Ok(())
-    }
-
-    /// The terminal result of `slot`'s operation on `raw`, taking it, or
-    /// `None` while it is still pending.
-    fn complete(raw: RawHandle, slot: &mut Option<Self>) -> Option<io::Result<(usize, [u8; N])>> {
-        let operation = slot.as_ref()?;
-        // SAFETY: The operation owns this event throughout the nonblocking wait.
-        if !operation.synchronous
-            && unsafe { WaitForSingleObject(operation.storage().event.as_raw_handle(), 0) }
-                != WAIT_OBJECT_0
-        {
-            return None;
-        }
-        let mut bytes = 0;
-        // SAFETY: All operation storage and the original handle are still live.
-        let ok = unsafe {
-            GetOverlappedResult(raw, operation.storage().overlapped.get(), &mut bytes, 0)
-        };
-        let error = if ok == 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(ERROR_IO_INCOMPLETE as i32) {
-                return None;
-            }
-            Some(error)
-        } else {
-            None
-        };
-        let mut operation = slot.take().expect("operation was polled");
-        operation.outstanding = false;
-        Some(match error {
-            Some(error) => Err(error),
-            // SAFETY: Terminal completion returned the buffer to this owner.
-            None => Ok((bytes as usize, unsafe { *operation.storage().buffer.get() })),
-        })
-    }
-
-    /// Requests cancellation of `slot`'s operation on `raw`, once.
-    fn cancel(raw: RawHandle, slot: &mut Option<Self>) {
-        let Some(operation) = slot.as_mut() else {
-            return;
-        };
-        if operation.cancel_requested {
-            return;
-        }
-        operation.cancel_requested = true;
-        // SAFETY: Targets the operation on its original handle. All storage
-        // remains owned even when cancellation races with completion or fails.
-        unsafe { CancelIoEx(raw, operation.storage().overlapped.get()) };
-    }
-}
-
-impl<const N: usize> Drop for Operation<N> {
-    fn drop(&mut self) {
-        if !self.outstanding {
-            // SAFETY: The operation is the sole owner of this allocation.
-            // Win32 never acquired it, or terminal completion returned it.
-            unsafe { drop(Box::from_raw(self.storage.as_ptr())) };
-        }
-    }
-}
-
-struct Storage<const N: usize> {
-    buffer: UnsafeCell<[u8; N]>,
-    overlapped: UnsafeCell<OVERLAPPED>,
-    event: OwnedHandle,
-}
-
 use super::worker::{Job, Reading, Worker};
 
 pub(crate) fn native_worker(
@@ -311,7 +149,7 @@ impl NativePort {
         verify_admission(authorize, admission)?;
         limit.check()?;
         // Shared OS access is not proof of sole service ownership.
-        let handle = MetadataHandle::open(&selection.hint.path, GENERIC_READ | GENERIC_WRITE)?;
+        let handle = MetadataHandle::open(&selection.hint.path, HidAccess::ReadWrite)?;
         let port = Self {
             lease: Some(Lease {
                 operation: None,
@@ -372,34 +210,30 @@ impl Port for NativePort {
         if lease.operation.is_some() {
             return Err(blocked("firmware HID operation still outstanding"));
         }
-        let sending = !matches!(transfer, Transfer::ReceiveReply);
-        let buffer = match transfer {
-            Transfer::SendGetter(frame) => frame,
-            #[cfg(feature = "service-thermal-mutation-v1")]
-            Transfer::SendMutation(frame) => frame,
-            Transfer::ReceiveReply => [0; super::FRAME_LENGTH],
-        };
         limit.check()?;
-        lease.operation = Some(Operation::start(
-            lease.handle.as_raw_handle(),
-            sending,
-            buffer,
-        )?);
+        let mut operation = match transfer {
+            Transfer::SendGetter(frame) => Operation::set(&Encoded(frame)),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            Transfer::SendMutation(frame) => Operation::set(&Encoded(frame)),
+            Transfer::ReceiveReply => Operation::get(),
+        }?;
+        operation.issue(&lease.handle)?;
+        lease.operation = Some(operation);
         Ok(())
     }
 
     fn poll(&mut self) -> Option<io::Result<(usize, Frame)>> {
         let lease = self.lease.as_mut()?;
-        Operation::complete(lease.handle.as_raw_handle(), &mut lease.operation)
+        Operation::complete(&lease.handle, &mut lease.operation)
     }
 
     fn cancel(&mut self) {
         if let Some(lease) = self.lease.as_mut() {
-            Operation::cancel(lease.handle.as_raw_handle(), &mut lease.operation);
+            Operation::cancel(&lease.handle, &mut lease.operation);
         }
         #[cfg(feature = "service-lighting-v1")]
         if let Some(matrix) = self.matrix.as_mut() {
-            Operation::cancel(matrix.handle.as_raw_handle(), &mut matrix.operation);
+            Operation::cancel(&matrix.handle, &mut matrix.operation);
         }
     }
 
@@ -457,7 +291,7 @@ impl Port for NativePort {
         let identity = super::select_matrix(&WindowsMetadata, limit.cancelled)?;
         limit.check()?;
         // Shared OS access is not proof of sole service ownership.
-        let handle = MetadataHandle::open(identity.path(), GENERIC_READ | GENERIC_WRITE)?;
+        let handle = MetadataHandle::open(identity.path(), HidAccess::ReadWrite)?;
         identity.verify(&WindowsMetadata, &handle, limit.cancelled)?;
         self.matrix = Some(MatrixLease {
             operation: None,
@@ -483,7 +317,7 @@ impl Port for NativePort {
             .verify(&WindowsMetadata, &matrix.handle, limit.cancelled)
             .map_err(|_| Unwritten::Unsent)?;
         limit.check().map_err(|_| Unwritten::Unsent)?;
-        let mut operation = Operation::new(*report).map_err(|_| Unwritten::Unsent)?;
+        let mut operation = Operation::set(&Encoded(*report)).map_err(|_| Unwritten::Unsent)?;
         if MATRIX_IO
             .compare_exchange(
                 false,
@@ -497,10 +331,7 @@ impl Port for NativePort {
         }
         // Managed poisons its writer on any native matrix failure: a call
         // the driver refused may still have reached the keyboard.
-        if operation
-            .issue(matrix.handle.as_raw_handle(), true)
-            .is_err()
-        {
+        if operation.issue(&matrix.handle).is_err() {
             MATRIX_IO.store(false, std::sync::atomic::Ordering::Release);
             return Err(Unwritten::InDoubt);
         }
@@ -511,7 +342,7 @@ impl Port for NativePort {
     #[cfg(feature = "service-lighting-v1")]
     fn poll_matrix(&mut self) -> Option<io::Result<()>> {
         let matrix = self.matrix.as_mut()?;
-        let completion = Operation::complete(matrix.handle.as_raw_handle(), &mut matrix.operation)?;
+        let completion = Operation::complete(&matrix.handle, &mut matrix.operation)?;
         MATRIX_IO.store(false, std::sync::atomic::Ordering::Release);
         Some(completion.map(|_| ()))
     }

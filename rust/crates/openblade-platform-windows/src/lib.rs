@@ -6,6 +6,8 @@ pub mod application;
 pub mod battery_report;
 pub mod brightness;
 pub mod color_profile;
+#[cfg(feature = "control-hid-feature-report")]
+pub mod control_hid;
 pub mod controller_presence;
 pub mod display;
 #[cfg(feature = "fan-stop-admission")]

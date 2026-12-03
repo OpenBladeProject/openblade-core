@@ -295,7 +295,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_System_Memory"] }
 
 [target.'cfg(windows)'.dependencies]
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
-openblade-platform-windows = { path = '../../rust/crates/openblade-platform-windows', features = ["scripted-display", "scripted-gpu", "foreground-watcher-replay"] }
+openblade-platform-windows = { path = '../../rust/crates/openblade-platform-windows', features = ["control-hid-feature-report", "scripted-display", "scripted-gpu", "foreground-watcher-replay"] }
 windows-sys = { version = "=0.61.2", features = [
     "Wdk_Foundation",
     "Wdk_System_Threading",

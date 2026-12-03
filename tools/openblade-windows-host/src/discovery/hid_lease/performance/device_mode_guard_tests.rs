@@ -19,6 +19,8 @@ use std::{
 /// `RazerReport::create(` or `encode_report(`, with its count. `openblade-ffi`
 /// is managed's encoder and is not linked into the native Service.
 const CONSTRUCTIONS: &[(&str, usize)] = &[
+    // The Fan Stop guardian's 07/8C adapter-power getter.
+    ("rust/crates/openblade-protocol/src/adapter_power.rs", 1),
     ("rust/crates/openblade-protocol/src/battery.rs", 4),
     (
         "rust/crates/openblade-protocol/src/custom_performance.rs",

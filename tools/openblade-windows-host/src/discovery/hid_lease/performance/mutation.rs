@@ -727,9 +727,7 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         acknowledge(&frame[1..])?;
         permit.record(acknowledged).ok()
     }
@@ -1040,9 +1038,7 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         // A correlated terminal rejection completed the query without wattage;
         // every other validation failure is no reading at all.
         if query.is_completed_rejection(&frame[1..]) {
