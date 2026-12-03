@@ -53,6 +53,20 @@ impl EndReason {
     pub const fn wire(self) -> i32 {
         self as i32
     }
+
+    /// The reason a wire value names, or `None` for one managed's
+    /// `Enum.IsDefined` refuses.
+    pub const fn from_wire(value: i32) -> Option<Self> {
+        Some(match value {
+            0 => Self::None,
+            1 => Self::ThermalThreshold,
+            2 => Self::SafetyCondition,
+            3 => Self::PowerChanged,
+            4 => Self::SessionChanged,
+            5 => Self::CallerRequest,
+            _ => return None,
+        })
+    }
 }
 
 /// `TimeSpan.TicksPerSecond`: the domain clock counts 100 ns ticks.

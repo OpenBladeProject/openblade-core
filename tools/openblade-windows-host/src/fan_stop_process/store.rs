@@ -11,7 +11,7 @@ use openblade_domain::fan_stop::reservation::{MAXIMUM_BYTES, OperationId, Reserv
 use std::io;
 
 /// The result's name in the run root.
-pub const OWNER_RESULT: &str = "owner-result.json";
+pub use openblade_domain::fan_stop::reservation::OWNER_RESULT;
 
 /// The store's files the owner touches. The host pins and verifies each
 /// path (managed `VerifyProtectedPath`).
