@@ -44,6 +44,21 @@ public sealed class FanStopServiceModelAdmissionTests
     }
 
     [Fact]
+    public void ControlCollectionFirmwareVersionDoesNotBlockAdmission()
+    {
+        foreach (FanStopModelContract contract in FanStopModelContract.All)
+        {
+            So6120SupervisedMetadata metadata = Metadata(contract);
+            So6120HidMetadata control = metadata.HidCandidates[0];
+            metadata = metadata with
+            {
+                HidCandidates = [control with { Identity = control.Identity!.Value with { VersionNumber = 0x0200 } }],
+            };
+            Assert.Equal(So6120AdmissionAssessment.InputsMatched, Assess(contract, Journal(contract), metadata));
+        }
+    }
+
+    [Fact]
     public void GuardianChoosesAnIntendedFirmwareCandidateFromFreshReportedVersion()
     {
         foreach (FanStopModelContract contract in FanStopModelContract.All)
