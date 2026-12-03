@@ -3955,14 +3955,18 @@ through the readers the Service's live readings use.
 - Each reader runs on a thread the source owns. The supervisor's runtime
   keeps observing its helper between samples, and the GPU thread ends a
   held NVML session at the end of its lease, as managed's timer does. A
-  read asks both readers at once and returns when both have replied.
-- The cycle's cancellation stops the GPU sample after the step it is in. A
-  started CPU sample keeps its own 1 s bound. A cancelled read is no
+  read asks both readers at once and returns when both have replied. A
+  source whose readers could not start keeps the cause, and its
+  preparation and every read fail with it.
+- Both readers watch the cycle's own cancellation flag, which the sampler
+  shares with its source. It stops the GPU sample after the step it is in.
+  A started CPU sample keeps its own 1 s bound. A cancelled read is no
   reading.
 - Dropping the source ends both threads after the read they are in: the
   NVML session ends, and the helper's job closes, which ends a helper that
-  still runs. The owner's thread never reads a sensor or waits for one, so
-  no reading delays the return to Automatic.
+  still runs. The CPU thread first waits for a launch still in flight. The
+  owner's thread never reads a sensor or waits for one, so no reading
+  delays the return to Automatic.
 - No value is judged in the source. An incomplete, implausible or stale
   reading is the domain thermal policy's to refuse, and a cycle past its
   bound is the sampler worker's.
@@ -3979,27 +3983,46 @@ for its sample and what it publishes (`installed::gpu_temperature`,
 `driver-api-trust` and D3DKMT for the readers. It still does not imply
 `installed-service-candidate`.
 
-Test isolation follows from that layout. Each crate's test build compiles
-its own copy of the readers with their `cfg(test)` stubs: the NVML loader
-returns no library, its Windows side, WinVerifyTrust and the process-wide
-gate and trust cache are not compiled, and the PawnIO catalog check is
-unsupported. A library module linked by a binary's tests would have lost
-those stubs. What remains is the set of production constructors a test
-must not call: the PawnIO machine (read-only SCM, registry and device-node
-queries), the installed helper's launcher and the Windows GPU probes.
-`fan_stop_host::temperature`'s tests scan every source file of the host
-crate and pin, for each of them, the exact files that may name it and how
-often, that each stub is in place, and that the readers are private
-modules of the two crate roots only. `Temperatures::installed` has no
-caller until the guardian's process shell composes it.
+Test isolation follows from that layout: each crate's test build compiles
+its own copy of the readers, so `cfg(test)` decides what exists in it. A
+library module linked by a binary's tests would not see that binary's
+`cfg(test)`. No test build of either crate compiles:
+
+- the NVML loader's Windows side, its process-wide gate and its `load`,
+  which returns no library there;
+- WinVerifyTrust and the trust cache (`driver_trust::windows`);
+- the PawnIO machine: its SCM, registry and device-node reads;
+- the Windows GPU probes and the NVML calls behind them;
+- the production sources that compose these: `Temperatures::installed`
+  and the Service's installed CPU reader and GPU sampler.
+
+So a test cannot reach those suppliers however it names them. In the
+library's test build the installed helper's directory also does not
+resolve, so a launcher a test builds for it, by its constructor or field
+by field, launches nothing.
+
+Two names stay guarded by text alone, because a test target that links
+the library is not the library's own test build: `InstalledLauncher::new`
+from the Service binary's tests and the integration tests, and
+`Temperatures::installed` from any target built with the guardian host
+feature. `fan_stop_host::temperature`'s tests scan every source file of
+the host crate and pin the exact files that may name each way in and how
+often, that each exclusion above is in place, and that the readers are
+private modules of the two crate roots only. `Temperatures::installed` has
+no caller until the guardian's process shell composes it.
 
 Deviations from managed:
 
 - The CPU and GPU reads of one cycle run side by side; managed reads the
   workload, the CPU and then the GPU in turn. No value differs.
-- The cancellation of a cycle is relayed to the readers within 20 ms and
-  does not interrupt a started CPU sample; managed's token cancels it and
-  retires the helper.
+- The cancellation of a cycle does not interrupt a started CPU sample,
+  which ends within its own 1 s bound and keeps a healthy helper; managed's
+  token cancels it and retires the helper. A cycle is cancelled only once
+  it has timed out or the sampler stops, so nothing uses that sample.
+- A refusal of the NVML gate is not recorded: the guardian has no
+  diagnostics sink yet, where the Service records it in its history. The
+  GPU temperature is then absent, as for a missing library. Recording it
+  is left to slice 6.
 - The native gates stay stricter than managed's, as for the Service: the
   NVML library is admitted by its own gate, PawnIO is also checked before
   each launch, and a session whose lease ends within 250 ms ends before a
