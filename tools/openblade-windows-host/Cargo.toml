@@ -113,11 +113,20 @@ service-fan-stop-guardian-v1 = ["openblade-domain/fan-stop"]
 # 5a's admission readers, driver pin and typed InpOut mailbox, the run's
 # journal in the protected guardian store, the 07/8C adapter-power query
 # policy over an injected control-collection channel, and the safety
-# sampler worker over an injected temperature source. It sends no HID
+# sampler worker over an injected temperature source. Its production
+# source reads the CPU temperature from the installed helper behind the
+# PawnIO admission and the GPU temperature from NVML behind its gate, the
+# readers the Service's live readings use, compiled from the same files;
+# they need the installed-driver trust and D3DKMT. It sends no HID
 # command but 07/8C and adds no port API. Like the owner, it never builds
 # into the Service or the Session Agent, and no packaged composition
 # implies it.
-service-fan-stop-guardian-host-v1 = ["service-fan-stop-guardian-v1", "openblade-platform-windows/fan-stop-port"]
+service-fan-stop-guardian-host-v1 = [
+    "service-fan-stop-guardian-v1",
+    "openblade-platform-windows/fan-stop-port",
+    "driver-api-trust",
+    "windows-sys/Wdk_Graphics_Direct3D",
+]
 # updateProfiles: the typed managed ProfileSet, validated for exact RZ09-0581
 # and committed as the managed aggregate. Saving profiles applies no hardware.
 service-profiles-v1 = ["service-temporary-charge-v1", "openblade-domain/profile-set"]

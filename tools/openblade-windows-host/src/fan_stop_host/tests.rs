@@ -418,9 +418,9 @@ fn the_clock_is_monotonic_and_never_unset() {
 
 // ------------------------------------------------------------------ sampler
 
-const CONSOLE: u32 = 1;
+pub(super) const CONSOLE: u32 = 1;
 const SERVICE_PID: i32 = 42;
-const BINDING: SafetyBinding = SafetyBinding {
+pub(super) const BINDING: SafetyBinding = SafetyBinding {
     console: CONSOLE,
     service_pid: SERVICE_PID,
 };
@@ -510,8 +510,8 @@ const COOL: Reading = Reading {
 };
 
 /// Volatile reads: the bound console unless `console` says otherwise.
-struct Volatile {
-    console: u32,
+pub(super) struct Volatile {
+    pub(super) console: u32,
 }
 
 impl SessionSource for Volatile {
@@ -560,7 +560,7 @@ fn start_with(
     (worker, log)
 }
 
-fn eventually(mut done: impl FnMut() -> bool) {
+pub(super) fn eventually(mut done: impl FnMut() -> bool) {
     for _ in 0..400 {
         if done() {
             return;
@@ -570,7 +570,7 @@ fn eventually(mut done: impl FnMut() -> bool) {
     panic!("condition not reached");
 }
 
-fn ended(snapshot: &SafetySnapshot, reason: EndReason) -> bool {
+pub(super) fn ended(snapshot: &SafetySnapshot, reason: EndReason) -> bool {
     !snapshot.admitted && snapshot.end_reason == reason
 }
 

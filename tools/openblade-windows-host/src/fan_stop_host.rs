@@ -18,7 +18,9 @@
 //!   control HID transport on the exact control collection;
 //! - the safety sampler ([`safety`]) is the domain's `SafetySampler` driven
 //!   by a worker and a reader thread, over an injected [`TemperatureSource`]
-//!   and the volatile admission the owner itself uses.
+//!   and the volatile admission the owner itself uses: in production
+//!   [`Temperatures`] ([`temperature`]), the installed CPU temperature helper
+//!   and NVML through the readers the Service's live readings use.
 //!
 //! The process shell (slice 5c-1) owns every signal: the stop request, the
 //! delegated reservation, the original Service's liveness and the status
@@ -30,11 +32,13 @@
 pub mod adapter_power;
 pub mod journal;
 pub mod safety;
+pub mod temperature;
 #[cfg(test)]
 mod tests;
 
 pub use adapter_power::{AdapterChannel, ChannelFailure, QueryReport, WindowsAdapterChannel};
 pub use safety::{SamplerWorker, TemperatureSource};
+pub use temperature::Temperatures;
 
 use crate::fan_stop_owner::{
     Clock, Host, OpenRefused, PowerQueryFailed, SafetyBinding, VolatileSources,
