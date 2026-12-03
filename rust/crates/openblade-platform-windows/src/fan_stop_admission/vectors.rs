@@ -37,6 +37,24 @@ pub(crate) fn boolean(row: &Json, member: &str) -> bool {
         .unwrap_or_else(|| panic!("{} lacks Boolean {member}", name(row)))
 }
 
+/// A row's array member, if present.
+#[cfg(feature = "fan-stop-port")]
+pub(crate) fn array<'a>(row: &'a Json, member: &str) -> Option<&'a [Json]> {
+    match row.member(member)? {
+        Json::Array(items) => Some(items),
+        _ => panic!("{} has a non-array {member}", name(row)),
+    }
+}
+
+/// An array item as an integer.
+#[cfg(feature = "fan-stop-port")]
+pub(crate) fn item(value: &Json) -> i64 {
+    value
+        .integer(i64::MIN, i64::MAX)
+        .or_else(|| value.boolean().map(i64::from))
+        .expect("an integer or Boolean item")
+}
+
 pub(crate) fn name(row: &Json) -> &str {
     row.member("name")
         .and_then(Json::text)

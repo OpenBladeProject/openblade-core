@@ -20,6 +20,10 @@ fan-stop-admission = [
     "windows-sys/Win32_System_Power",
     "windows-sys/Win32_System_Services",
 ]
+# The Fan Stop guardian's typed EC mailbox over the pinned InpOut driver:
+# the one feature that opens \\.\inpoutx64 and issues its reviewed byte
+# IOCTLs on the fixed 0x300/0x301 pair. No other port or IOCTL exists.
+fan-stop-port = ["fan-stop-admission"]
 scripted-display = []
 # Production manual HDR writer (SET_HDR_STATE). Never implied by scripted-display.
 display-hdr-write = []
