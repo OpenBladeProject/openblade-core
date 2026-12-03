@@ -640,6 +640,28 @@ public sealed class WindowsNativeEpochTests
     }
 
     [Fact]
+    public void FanStopGuardianClientIsNotAdmittedByFeatureOrMarker()
+    {
+        string source = new('a', 40);
+        const string message = "The Fan Stop guardian client is not admitted for packaging.";
+        // The Service's guardian client extends Fan Stop with an owned Stop. No packaging stage has
+        // admitted it: a record carrying its feature or its marker is refused by name.
+        const string admitted = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+        const string temporary = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+        Assert.Equal("service-temporary-charge-v1", NativeArtifact.Inspect(
+            [.. Image("service", schema: 2, features: admitted, capabilities: temporary)], "service", source).StartupPolicy);
+        string feature = admitted.Replace("service-fan-mutation-v2,", "service-fan-mutation-v2,service-fan-stop-guardian-client-v1,", StringComparison.Ordinal);
+        var byFeature = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
+            [.. Image("service", schema: 2, features: feature, capabilities: temporary)], "service", source));
+        Assert.Equal(message, byFeature.Message);
+        var byMarker = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
+            [.. Image("service", schema: 2, features: admitted, capabilities: temporary + ",service-fan-stop-guardian-client-v1")], "service", source));
+        Assert.Equal(message, byMarker.Message);
+        Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
+            [.. Image("agent", schema: 2, features: feature, capabilities: temporary)], "agent", source));
+    }
+
+    [Fact]
     public void FanStopGuardianIsNotAdmittedByFeatureOrMarker()
     {
         string source = new('a', 40);

@@ -218,6 +218,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor its guardian client, which runs an owned Stop.
+        let capabilities = if role == "service" && has("service-fan-stop-guardian-client-v1") {
+            format!("{capabilities},service-fan-stop-guardian-client-v1")
+        } else {
+            capabilities
+        };
         // Nor GPU clock tuning, which writes NVIDIA driver state through NVML.
         let capabilities = if role == "service" && has("service-gpu-clock-tuning-v1") {
             format!("{capabilities},service-gpu-clock-tuning-v1")
