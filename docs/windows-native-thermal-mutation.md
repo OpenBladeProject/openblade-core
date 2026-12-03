@@ -3883,9 +3883,11 @@ publication. The host performs no I/O for any of them.
   access. The Service's firmware lease opens the control collection the
   same way; its matrix leases stay read/write only, as managed's matrix
   writer does. Either handle must describe the contract's identity: the
-  exchange requires its described identity, rechecks exclusivity on the opened collection
+  exchange requires it, rechecks exclusivity on the opened collection
   before the set and the identity before the get, and keeps managed's 30 ms
-  settle and 3 s exchange timeout. A report that does not drain within
+  settle and 3 s exchange timeout. As managed does, it checks its deadline
+  immediately before the set and the get and issues neither once the
+  deadline has passed. A report that does not drain within
   managed's 5 s cleanup window keeps its handle for the process lifetime.
 - Every owner capture first requires the process token to be LocalSystem's
   primary token in session 0 (managed `RequireSystemSession`,
@@ -3918,6 +3920,17 @@ Deviations from managed:
   the guardian does not send.
 - A sampler preparation that outlives its 10 s bound is left to finish on
   its reader thread, and no cycle starts.
+
+Deviations considered and kept at parity:
+
+- Every query uses transaction 1, as managed's fresh `ValidationRunContext`
+  per read does. A reply that an earlier exchange left in the firmware's
+  mailbox after timing out, in this owner or an earlier one, carries the
+  same transaction and would pass correlation; the Service avoids that with
+  its process-wide transaction pool. Within one owner a failed exchange
+  leaves the power path unresolved, and no later query is sent. Managed has
+  the same exposure, so the guardian keeps parity until physical validation
+  shows whether the firmware retains such a reply.
 
 The owner seams changed with this slice: `start_safety` takes the run's
 volatile-admission binding, which the owner and the sampler both observe

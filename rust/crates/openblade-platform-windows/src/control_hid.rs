@@ -4,18 +4,19 @@
 //!
 //! Callers select the exact collection and compare [`HidHandle::describe`]
 //! with their reviewed identity (vendor, product, usage page, usage and the
-//! contract's feature report length); this module admits nothing itself. A
-//! set sends only a [`FeatureReport`], which callers implement for their own
-//! typed requests, each encoding its reviewed report. There is no raw
-//! report API and no input or output report path.
+//! contract's feature report length); this module admits nothing itself,
+//! neither a collection nor a command. A set sends a [`FeatureReport`], which
+//! each caller implements for its own typed requests; the caller's review of
+//! those requests is the only command gate. There is no input or output
+//! report path.
 //!
 //! [`FeatureOperation`] owns its buffer, event and `OVERLAPPED` from issue
-//! to terminal completion: one dropped while outstanding leaks its storage
-//! instead of freeing memory Windows may still write. A caller that cannot
-//! prove completion keeps (forgets) its handle and operation, as the Service
-//! does. [`HidHandle`] stops its removal callbacks before closing the
-//! handle, and [`HidHandle::retire`] reports whether that unregistration
-//! succeeded.
+//! to terminal completion, bound to the handle it was issued on: one
+//! dropped while outstanding leaks its storage instead of freeing memory
+//! Windows may still write. A caller that cannot prove completion keeps
+//! (forgets) its handle and operation, as the Service does. [`HidHandle`]
+//! stops its removal callbacks before closing the handle, and
+//! [`HidHandle::retire`] reports whether that unregistration succeeded.
 #![allow(unsafe_code)]
 
 use std::{

@@ -44,7 +44,7 @@ const TRUSTED: [&[u8]; 3] = [
 /// inherit-only grant to the child that inherits it; this refuses it on the
 /// directory itself. `None`, which refuses too, for a descriptor it cannot
 /// parse.
-pub fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
+fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
     fn word(bytes: &[u8], at: usize) -> Option<u16> {
         Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
     }
