@@ -108,7 +108,7 @@ service-fan-stop-v1 = ["service-profiles-v1", "openblade-domain/fan-stop"]
 # Service's `fan_stop_guardian` client is only its proxy. It must never be
 # compiled into the Service or the Session Agent: the library refuses it
 # beside either entry, and no packaged composition implies it.
-service-fan-stop-guardian-v1 = ["openblade-domain/fan-stop"]
+service-fan-stop-guardian-v1 = ["openblade-domain/fan-stop", "windows-sys/Win32_System_SystemServices"]
 # updateProfiles: the typed managed ProfileSet, validated for exact RZ09-0581
 # and committed as the managed aggregate. Saving profiles applies no hardware.
 service-profiles-v1 = ["service-temporary-charge-v1", "openblade-domain/profile-set"]

@@ -2,6 +2,7 @@
 //! (`OpenBlade.FanStop.Guardian/Program.cs` 25-45) and the proxy's owner
 //! command line (`So6120GuardianProcess.AppendArgument`, 253-272).
 
+use super::handles::Observed;
 use openblade_domain::fan_stop::reservation::OperationId;
 
 /// The installed guardian image's name (managed `Program.cs` 20-21). The
@@ -90,7 +91,7 @@ pub fn parse(args: &[String]) -> Option<Role> {
     }
     // Managed refuses `Guid.Empty`.
     let operation = OperationId::parse_compact(&args[2])
-        .filter(|operation| operation.compact().bytes().any(|digit| digit != b'0'))?;
+        .filter(|operation| *operation != OperationId::EMPTY)?;
     let pipe = &args[1];
     if !pipe.starts_with(PIPE_PREFIX)
         || pipe.encode_utf16().count() > PIPE_UNITS
@@ -183,18 +184,32 @@ pub fn command_line<S: AsRef<str>>(arguments: &[S]) -> Option<String> {
     Some(line)
 }
 
-/// The proxy's liveness byte every 500 ms (`Program.cs` 72): Auto once the
-/// Service has exited, a renewal while it runs.
-pub const fn proxy_signal(service_exited: bool) -> u8 {
-    if service_exited { 2 } else { 1 }
+/// The proxy's liveness byte every 500 ms (`Program.cs` 72): a renewal
+/// while the Service runs, Auto once it has exited, and none once its
+/// evidence is lost: the pump ends and the owner reads the control pipe's
+/// end (managed's `catch`).
+pub const fn proxy_signal(service: Observed) -> Option<u8> {
+    match service {
+        Observed::Running => Some(1),
+        Observed::Exited => Some(2),
+        Observed::Lost => None,
+    }
 }
+
+/// .NET `DateTime` ticks at the Windows `FILETIME` epoch, 1601-01-01.
+const FILETIME_EPOCH: u64 = 504_911_232_000_000_000;
 
 /// .NET `DateTime` UTC ticks for a Windows `FILETIME` (managed
 /// `Process.StartTime.ToUniversalTime().Ticks`).
 pub const fn utc_ticks(filetime: u64) -> Option<i64> {
-    const EPOCH: u64 = 504_911_232_000_000_000;
-    match filetime.checked_add(EPOCH) {
+    match filetime.checked_add(FILETIME_EPOCH) {
         Some(ticks) if ticks <= i64::MAX as u64 => Some(ticks as i64),
         _ => None,
     }
+}
+
+/// The inverse of [`utc_ticks`]: the reserved Service's start time as the
+/// `FILETIME` its process reports.
+pub fn filetime(utc_ticks: i64) -> Option<u64> {
+    u64::try_from(utc_ticks).ok()?.checked_sub(FILETIME_EPOCH)
 }

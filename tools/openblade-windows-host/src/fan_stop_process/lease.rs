@@ -193,8 +193,8 @@ impl Signals {
         }
     }
 
-    fn now(&self) -> i64 {
-        ticks(self.origin.elapsed())
+    fn elapsed(&self) -> Duration {
+        self.origin.elapsed()
     }
 
     fn lock(&self) -> MutexGuard<'_, Pair> {
@@ -204,9 +204,13 @@ impl Signals {
     /// A channel's byte; `false` once that channel has stopped, when its
     /// reader returns.
     pub fn receive(&self, channel: Channel, byte: u8) -> bool {
-        let now = self.now();
+        self.receive_at(channel, byte, self.elapsed())
+    }
+
+    /// [`Signals::receive`] at `elapsed` since this process's origin.
+    pub(super) fn receive_at(&self, channel: Channel, byte: u8, elapsed: Duration) -> bool {
         let mut pair = self.lock();
-        let renewed = pair.lease(channel).receive(byte, now);
+        let renewed = pair.lease(channel).receive(byte, ticks(elapsed));
         drop(pair);
         self.changed.notify_all();
         renewed
@@ -219,7 +223,12 @@ impl Signals {
 
     /// Managed's 50 ms watchdog tick on both leases.
     pub fn check(&self) {
-        let now = self.now();
+        self.check_at(self.elapsed());
+    }
+
+    /// [`Signals::check`] at `elapsed` since this process's origin.
+    pub(super) fn check_at(&self, elapsed: Duration) {
+        let now = ticks(elapsed);
         let mut pair = self.lock();
         pair.service.check(now);
         pair.proxy.check(now);

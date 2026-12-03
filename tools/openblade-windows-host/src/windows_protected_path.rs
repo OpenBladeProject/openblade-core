@@ -945,6 +945,8 @@ pub(crate) fn retain_descriptor(file: &File) -> io::Result<LocalDescriptor> {
     feature = "service-fan-stop-guardian-v1"
 ))]
 pub(crate) mod guardian {
+    use super::{ADMINISTRATORS, INHERIT_ONLY_ACE, SYSTEM, TRUSTED_INSTALLER, dword, word};
+
     /// Managed `VerifyProtectedPath`'s rule check (FanStopGuardianTransport.cs
     /// 106-113): the rights no Allow rule of an untrusted principal may grant,
     /// `Write | Delete | DeleteSubdirectoriesAndFiles | ChangePermissions |
@@ -958,28 +960,22 @@ pub(crate) mod guardian {
         | 0x1000_0000 // GENERIC_ALL.
         | 0x4000_0000; // GENERIC_WRITE.
     /// Managed's trusted principals: SYSTEM, Administrators, TrustedInstaller.
-    pub(crate) const TRUSTED: [&[u8]; 3] = [
-        &[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0],
-        &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0],
-        &[
-            1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35,
-            109, 87, 0, 119, 110, 192, 2, 100, 135,
-        ],
-    ];
+    pub(crate) const TRUSTED: [&[u8]; 3] = [SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER];
+
+    /// Which Allow rules a check reads.
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    enum Rules {
+        /// Explicit, inherited and inherit-only rules alike.
+        All,
+        /// Only rules that apply to the object itself: an inherit-only rule
+        /// grants nothing on it.
+        Effective,
+    }
 
     /// Whether the self-relative `descriptor`'s DACL grants no untrusted
-    /// principal a mutation right (`MUTATION`), as managed's
-    /// `GetAccessRules(true, true)` reads it: explicit, inherited and
-    /// inherit-only Allow rules alike. The directory policy leaves an
-    /// inherit-only grant to the child that inherits it; this refuses it on the
-    /// store itself. `None`, which refuses too, for a descriptor it cannot parse.
-    pub(crate) fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
-        fn word(bytes: &[u8], at: usize) -> Option<u16> {
-            Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-        }
-        fn dword(bytes: &[u8], at: usize) -> Option<u32> {
-            Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-        }
+    /// principal a mutation right (`MUTATION`) through `rules`. `None`, which
+    /// refuses too, for a descriptor it cannot parse.
+    fn no_untrusted_mutation(descriptor: &[u8], rules: Rules) -> Option<bool> {
         // SE_SELF_RELATIVE and SE_DACL_PRESENT.
         if word(descriptor, 2)? & 0x8004 != 0x8004 {
             return None;
@@ -992,9 +988,14 @@ pub(crate) mod guardian {
             let ace = aces.get(..length)?;
             let trustee = ace.get(8..)?;
             let trustee = trustee.get(..8 + 4 * usize::from(*trustee.get(1)?))?;
+            let applies = rules == Rules::All || *ace.get(1)? & INHERIT_ONLY_ACE == 0;
             // ACCESS_ALLOWED_ACE_TYPE; the directory policy refuses every other
             // kind but a deny.
-            if *ace.first()? == 0 && dword(ace, 4)? & MUTATION != 0 && !TRUSTED.contains(&trustee) {
+            if applies
+                && *ace.first()? == 0
+                && dword(ace, 4)? & MUTATION != 0
+                && !TRUSTED.contains(&trustee)
+            {
                 return Some(false);
             }
             aces = aces.get(length..)?;
@@ -1002,17 +1003,45 @@ pub(crate) mod guardian {
         Some(true)
     }
 
-    /// The whole managed check on one retained handle's descriptor: a
-    /// trusted owner, and no mutation right for an untrusted principal.
-    /// Managed checks reparse points on the path separately; the callers'
-    /// handle-relative opens refuse them.
+    /// The store's rule, as managed's `GetAccessRules(true, true)` reads it:
+    /// explicit, inherited and inherit-only Allow rules alike. The directory
+    /// policy leaves an inherit-only grant to the child that inherits it;
+    /// this refuses it on the store itself. Setup creates the store with a
+    /// protected SYSTEM and Administrators DACL, which carries no template.
+    #[allow(
+        dead_code,
+        reason = "the installed Service binary includes this file and calls it at startup"
+    )]
+    pub(crate) fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
+        no_untrusted_mutation(descriptor, Rules::All)
+    }
+
+    /// A trusted owner, and no mutation right for an untrusted principal
+    /// through `rules`. Managed checks reparse points on the path
+    /// separately; the callers' handle-relative opens refuse them.
     #[cfg_attr(not(feature = "service-fan-stop-guardian-v1"), allow(dead_code))]
-    pub(crate) fn trusted(descriptor: &[u8]) -> Option<bool> {
+    fn owned_by_trusted(descriptor: &[u8], rules: Rules) -> Option<bool> {
         let owner = super::sid(super::section(descriptor, 4)?)?;
         if !TRUSTED.contains(&owner) {
             return Some(false);
         }
-        grants_no_untrusted_mutation(descriptor)
+        no_untrusted_mutation(descriptor, rules)
+    }
+
+    /// The whole managed check on a store entry's retained handle.
+    #[cfg_attr(not(feature = "service-fan-stop-guardian-v1"), allow(dead_code))]
+    pub(crate) fn trusted(descriptor: &[u8]) -> Option<bool> {
+        owned_by_trusted(descriptor, Rules::All)
+    }
+
+    /// The same check on an installed image and its directory, over the
+    /// rules that apply to the object itself. Program Files carries
+    /// inherit-only templates such as `(A;OICIIOID;GA;;;CO)`, which grant
+    /// nothing on the directory and which managed accepts; an effective
+    /// grant, generic rights included, is refused as before.
+    #[cfg_attr(not(feature = "service-fan-stop-guardian-v1"), allow(dead_code))]
+    pub(crate) fn trusted_image(descriptor: &[u8]) -> Option<bool> {
+        owned_by_trusted(descriptor, Rules::Effective)
     }
 }
 

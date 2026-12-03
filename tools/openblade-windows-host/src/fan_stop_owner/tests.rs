@@ -63,7 +63,7 @@ const DRIVER_PATH: &str = r"C:\Windows\System32\Drivers\inpoutx64.sys";
 /// `AdapterPowerState` wire values (`sampler::classify`).
 const ADAPTER_USB_C: i32 = 1;
 const ADAPTER_PLUGGED_IN: i32 = 2;
-const ADAPTER_BATTERY: i32 = 9;
+pub(crate) const ADAPTER_BATTERY: i32 = 9;
 /// Managed record kinds (`Entry::kind`).
 const INTENT_KIND: i32 = 4;
 const TRANSFER_BEGIN_KIND: i32 = 5;
@@ -184,7 +184,7 @@ impl Controller {
 
 /// A scripted change the world applies once.
 #[derive(Clone, Debug)]
-pub(crate) enum Effect {
+enum Effect {
     /// The caller is lost.
     Stop,
     /// The clock jumps ahead by these ticks.
@@ -228,7 +228,7 @@ pub(crate) struct World {
     safety_owned: bool,
     safety_end: Option<EndReason>,
     pub(crate) adapter: Result<i32, ()>,
-    pub(crate) ac_line: u8,
+    ac_line: u8,
     /// The mailbox open refuses: another owner is active in the process.
     owner_active: bool,
     pin_held: bool,
@@ -239,7 +239,7 @@ pub(crate) struct World {
     pub(crate) release: Release,
     pub(crate) stop: bool,
     /// The stop signal is raised on this clock wait.
-    pub(crate) stop_on_wait: Option<usize>,
+    stop_on_wait: Option<usize>,
     waits: usize,
     journal: Option<Vec<u8>>,
     journal_unreadable: bool,
@@ -286,7 +286,7 @@ impl World {
     }
 
     /// Scripts `effect` for once `events` have been logged in order.
-    pub(crate) fn after(mut self, events: &[&'static str], effect: Effect) -> Self {
+    fn after(mut self, events: &[&'static str], effect: Effect) -> Self {
         self.triggers.push(Trigger {
             events: events.to_vec(),
             seen: 0,
@@ -338,7 +338,7 @@ impl World {
             .collect()
     }
 
-    pub(crate) fn position(&self, event: &str) -> Option<usize> {
+    fn position(&self, event: &str) -> Option<usize> {
         self.log.iter().position(|logged| logged == event)
     }
 }
@@ -912,7 +912,7 @@ fn recovery(end: &End) -> &Recovery<TestHost, TestClock> {
     }
 }
 
-pub(crate) fn ec_writes(world: &Shared) -> Vec<String> {
+fn ec_writes(world: &Shared) -> Vec<String> {
     world.borrow().events("ec:write")
 }
 

@@ -5,16 +5,22 @@
 //! job) and the owner's side of `FanStopGuardianTransport` and
 //! `FanStopGuardianStore`.
 //!
-//! Every decision is in the offline-tested modules beside this one; this
-//! file only performs the operating-system calls. Nothing here opens the
-//! InpOut driver or a HID device: the owner's host does, after the shell's
-//! exclusion is held.
+//! The owner's ordering and the meaning of its signals are in the
+//! offline-tested modules beside this one: the leases, the exclusion's
+//! lifetime, what a Service observation means, the statuses channel, the
+//! command line and the trust rules. This file makes the operating-system
+//! calls and the checks that need live handles: the image and store
+//! descriptors, the owner's isolation, the control pipe, the pipe server's
+//! process, the token session and the semaphore. Those are left to
+//! attended validation. Nothing here opens the InpOut driver or a HID
+//! device: the owner's host does, after the shell's exclusion is held.
 #![allow(unsafe_code)]
 
-use super::handles::{Handles, ServiceProcess};
+use super::handles::{Handles, Observed, ServiceProcess};
 use super::launch::{self, Role, Run};
 use super::lease::{Channel, Signals};
-use super::owner::{Exit, Owner, OwnerSystem, Publish, record_startup_refusal};
+use super::outbox::Outbox;
+use super::owner::{Exit, Owner, OwnerSystem, record_startup_refusal};
 use super::store::{self, OWNER_RESULT, RunFiles};
 use super::unavailable;
 use crate::fan_stop_owner::{Failure, StopRequest};
@@ -22,17 +28,17 @@ use crate::retained_process::{InstanceError, RetainedProcessInstance};
 use crate::windows_protected_path::{self as paths, guardian};
 use crate::windows_token::{Identity, process_token};
 use core::time::Duration;
-use openblade_domain::fan_stop::guardian::{self as wire, OwnerIdentity, Snapshot};
+use openblade_domain::fan_stop::guardian::{self as wire, OwnerIdentity};
 use openblade_domain::fan_stop::reservation::{OperationId, Reservation};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
 use windows_sys::Wdk::Storage::FileSystem::{
@@ -47,8 +53,8 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_TYPE_PIPE, GetFileType, OPEN_EXISTING, ReadFile, SECURITY_SQOS_PRESENT,
-    WriteFile,
+    FILE_SHARE_WRITE, FILE_TYPE_PIPE, GetFileType, OPEN_EXISTING, ReadFile,
+    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows_sys::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -58,6 +64,7 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe, WaitNamedPipeW};
+use windows_sys::Win32::System::SystemServices::JOB_OBJECT_QUERY;
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, CreateEventW, CreateProcessW, CreateSemaphoreW,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
@@ -175,9 +182,15 @@ fn run() -> io::Result<i32> {
     }
 }
 
+/// Managed `FanStopGuardianTransport.RequireSystem`'s identity: LocalSystem
+/// in a 64-bit process.
+fn local_system(identity: &Identity) -> bool {
+    cfg!(target_pointer_width = "64") && identity.sid == "S-1-5-18"
+}
+
 /// Managed `FanStopGuardianTransport.RequireSystem`.
 fn require_system() -> io::Result<()> {
-    if cfg!(target_pointer_width = "64") && Identity::read(&process_token()?)?.sid == "S-1-5-18" {
+    if local_system(&Identity::read(&process_token()?)?) {
         return Ok(());
     }
     Err(paths::denied(
@@ -185,8 +198,14 @@ fn require_system() -> io::Result<()> {
     ))
 }
 
+/// The store rule on a store entry.
 fn trusted(file: &File) -> io::Result<()> {
     paths::verify_descriptor(file, guardian::trusted)
+}
+
+/// The image rule on the installed image and its directory.
+fn trusted_image(file: &File) -> io::Result<()> {
+    paths::verify_descriptor(file, guardian::trusted_image)
 }
 
 /// Managed `VerifyProtectedPath` on an image and its directory: the
@@ -199,7 +218,7 @@ fn verify_image(image: &Path) -> io::Result<()> {
         .file_name()
         .ok_or_else(|| invalid("Guardian paths must be local absolute paths."))?;
     let (directory, _ancestors, _) = paths::pin_root(parent)?;
-    trusted(&directory)?;
+    trusted_image(&directory)?;
     let file = paths::open_relative(
         &directory,
         name,
@@ -209,7 +228,7 @@ fn verify_image(image: &Path) -> io::Result<()> {
         FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
     )?;
     paths::check_regular_file(&file)?;
-    trusted(&file)
+    trusted_image(&file)
 }
 
 /// Managed `RetainPeer` for the reserved Service: its installed image, the
@@ -218,9 +237,7 @@ fn verify_image(image: &Path) -> io::Result<()> {
 fn retain_service(image: &Path, reservation: &Reservation) -> io::Result<ServicePeer> {
     verify_image(image)?;
     let pid = u32::try_from(reservation.service_pid).map_err(|_| invalid("service pid"))?;
-    let created = u64::try_from(reservation.service_start_utc_ticks)
-        .ok()
-        .and_then(|ticks| ticks.checked_sub(504_911_232_000_000_000))
+    let created = launch::filetime(reservation.service_start_utc_ticks)
         .ok_or_else(|| invalid("service start"))?;
     let mut instance = RetainedProcessInstance::capture_expected(pid, created, image, 0)?;
     instance
@@ -229,40 +246,33 @@ fn retain_service(image: &Path, reservation: &Reservation) -> io::Result<Service
     Ok(ServicePeer(Mutex::new(Some(instance))))
 }
 
-impl ServiceProcess for ServicePeer {
-    fn running(&self) -> bool {
-        self.exited() == Some(false)
-    }
-}
-
 /// The retained original Service process. A lost or failed observation is
 /// final: the peer is never reopened.
 struct ServicePeer(Mutex<Option<RetainedProcessInstance>>);
 
-impl ServicePeer {
-    /// `Some(true)` once it has exited, `None` when its evidence was lost.
-    fn exited(&self) -> Option<bool> {
+impl ServiceProcess for ServicePeer {
+    fn observe(&self) -> Observed {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let instance = held.as_mut()?;
+        let Some(instance) = held.as_mut() else {
+            return Observed::Lost;
+        };
         match instance.check_live() {
-            Ok(()) => Some(false),
-            Err(InstanceError::Exited) => Some(true),
+            Ok(()) => Observed::Running,
+            Err(InstanceError::Exited) => Observed::Exited,
             Err(InstanceError::Denied(_)) => {
                 *held = None;
-                None
+                Observed::Lost
             }
         }
     }
+}
 
+impl ServicePeer {
     /// Managed `PeerPid(pipe) == ServicePid && !service.HasExited`.
     fn serves(&self, pipe: &File) -> bool {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        held.as_mut().is_some_and(|instance| {
-            // SAFETY: pipe owns the live connection handle for this borrow.
-            let handle =
-                unsafe { std::os::windows::io::BorrowedHandle::borrow_raw(pipe.as_raw_handle()) };
-            instance.check_pipe_server(handle).is_ok()
-        })
+        held.as_mut()
+            .is_some_and(|instance| instance.check_pipe_server(pipe.as_handle()).is_ok())
     }
 }
 
@@ -366,10 +376,10 @@ fn run_proxy(run: &Run, executable: &Path, service: ServicePeer) -> io::Result<i
             while !stop.load(Ordering::Acquire) {
                 // A lost Service observation ends the pump; the owner then
                 // reads the control pipe's end (managed's `catch`).
-                let Some(exited) = service.exited() else {
+                let Some(signal) = launch::proxy_signal(service.observe()) else {
                     return;
                 };
-                if write.write_all(&[launch::proxy_signal(exited)]).is_err() {
+                if write.write_all(&[signal]).is_err() {
                     return;
                 }
                 thread::sleep(PUMP);
@@ -424,9 +434,6 @@ struct CallerLifetime {
     job: OwnedHandle,
     caller: OwnedHandle,
 }
-
-/// `JOB_OBJECT_QUERY`: the owner reads the job's limits and membership.
-const JOB_OBJECT_QUERY: u32 = 0x0004;
 
 const REQUIRED_JOB_FLAGS: u32 = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
 
@@ -562,7 +569,7 @@ fn start_owner(
                 EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB,
                 null(),
                 null(),
-                &raw const startup.StartupInfo,
+                (&raw const startup).cast(),
                 &mut process,
             ))?;
             drop(owned(process.hThread));
@@ -748,7 +755,9 @@ fn write_frame(pipe: &File, payload: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Managed `NamedPipeClientStream.ConnectAsync` within `deadline`.
+/// Managed `NamedPipeClientStream.ConnectAsync` within `deadline`, at the
+/// identification level the other native clients use, so the Service can
+/// read this owner's token. The caller still checks the server's process.
 fn connect(name: &str, deadline: Instant) -> Result<File, &'static str> {
     let path = wide(OsStr::new(&format!(r"\\.\pipe\{name}")));
     loop {
@@ -760,7 +769,7 @@ fn connect(name: &str, deadline: Instant) -> Result<File, &'static str> {
                 0,
                 null(),
                 OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT,
+                FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                 null_mut(),
             )
         };
@@ -782,52 +791,6 @@ fn connect(name: &str, deadline: Instant) -> Result<File, &'static str> {
             Some(ERROR_FILE_NOT_FOUND) => thread::sleep(left.min(Duration::from_millis(50))),
             _ => return Err(store::exception(&error)),
         }
-    }
-}
-
-/// Managed's statuses channel: capacity one, the oldest unsent status
-/// dropped, and a single writer.
-#[derive(Clone, Default)]
-struct Outbox(Arc<(Mutex<Slot>, Condvar)>);
-
-#[derive(Default)]
-struct Slot {
-    pending: Option<Snapshot>,
-    closed: bool,
-}
-
-impl Outbox {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Slot> {
-        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn close(&self) {
-        self.lock().closed = true;
-        self.0.1.notify_all();
-    }
-
-    fn next(&self) -> Option<Snapshot> {
-        let mut slot = self.lock();
-        loop {
-            if let Some(status) = slot.pending.take() {
-                return Some(status);
-            }
-            if slot.closed {
-                return None;
-            }
-            slot = self.0.1.wait(slot).unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-}
-
-impl Publish for Outbox {
-    fn publish(&self, snapshot: Snapshot) {
-        let mut slot = self.lock();
-        if !slot.closed {
-            slot.pending = Some(snapshot);
-        }
-        drop(slot);
-        self.0.1.notify_all();
     }
 }
 
@@ -854,7 +817,7 @@ impl OwnerSystem for System<'_> {
         let identity = process_token()
             .and_then(|token| Identity::read(&token))
             .map_err(|error| Failure::new(store::exception(&error), error.to_string()))?;
-        if !cfg!(target_pointer_width = "64") || identity.sid != "S-1-5-18" {
+        if !local_system(&identity) {
             return Err(denied(
                 "The fan guardian requires the installed LocalSystem service.",
             ));
@@ -883,10 +846,8 @@ impl OwnerSystem for System<'_> {
         }
     }
 
-    /// A lost observation counts as an exit: the Service it guards can no
-    /// longer be proven present, and the Stop it reserved ends in Auto.
-    fn service_exited(&mut self) -> bool {
-        self.service.exited() != Some(false)
+    fn service(&mut self) -> Observed {
+        self.service.observe()
     }
 }
 
@@ -900,7 +861,7 @@ fn run_owner(
 ) -> i32 {
     let startup = Instant::now() + STARTUP;
     let pipe = match connect(&run.pipe, startup) {
-        Ok(pipe) if service.serves(&pipe) && service.exited() == Some(false) => pipe,
+        Ok(pipe) if service.serves(&pipe) && service.running() => pipe,
         refused => {
             let error = refused.err().unwrap_or("InvalidDataException");
             return match record_startup_refusal(&files, run.operation, error) {

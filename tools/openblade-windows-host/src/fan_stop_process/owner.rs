@@ -10,12 +10,14 @@
 //! holding, the caller's Auto and the caller's loss, each of which consumes
 //! the held owner, so Auto is attempted at most once.
 
+use super::handles::Observed;
 use super::lease::{Caller, Cause};
 use super::store::{self, RunFiles};
 use crate::fan_stop_owner::{
     self as engine, Clock, Failure, Host, OpenRefused, PowerQueryFailed, Recovery, Returning,
     Started, StopOwner, StopRequest, Terminal,
 };
+use core::any::Any;
 use core::cell::Cell;
 use core::time::Duration;
 use openblade_domain::fan_stop::EndReason;
@@ -31,6 +33,7 @@ use openblade_domain::fan_stop::guardian::{Snapshot, status, truncated};
 use openblade_domain::fan_stop::mailbox::{Mailbox, Options};
 use openblade_domain::fan_stop::reservation::OperationId;
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
 
 /// Managed's held-loop wait (`stop.WaitHandle.WaitOne(500 ms)`, 291).
@@ -39,6 +42,10 @@ pub const HOLD_INTERVAL: Duration = Duration::from_millis(500);
 /// Managed `So6120ServiceDutyPlatform.Acquire`'s refusal of a second owner
 /// (92).
 pub const OWNER_ACTIVE: &str = "An SO6120 owner is already active.";
+
+/// The failure type a panic after acquisition reports, in place of
+/// managed's exception type name.
+pub const PANIC: &str = "Panic";
 
 /// The refusal while this build composes no Windows host for the owner.
 pub const NO_HOST: &str = "The guardian's Windows host is not composed into this build.";
@@ -65,9 +72,9 @@ pub trait OwnerSystem {
     /// or native, holds it.
     fn try_exclusion(&mut self) -> Result<Option<Self::Exclusion>, Failure>;
 
-    /// The retained original Service process has exited (managed
+    /// The retained original Service process as observed now (managed
     /// `service.HasExited`, 270 and 295).
-    fn service_exited(&mut self) -> bool;
+    fn service(&mut self) -> Observed;
 }
 
 /// Status revisions and publication, shared by the shell and the engine's
@@ -216,7 +223,9 @@ pub struct Parked<X, H: Host, K: Caller, P: Publish, C: Clock> {
     /// recording failure after a confirmed release has already released it
     /// (managed releases it in `acquisition.Dispose()`, 307).
     pub exclusion: Option<X>,
-    /// The engine's unresolved owner, with its port, pin and journal.
+    /// The engine's unresolved owner, with its port, pin and journal. `None`
+    /// after a recording failure, and after a panic, whose unwind left the
+    /// engine's pin and port retained in `Kept`.
     pub recovery: Option<Box<ShellRecovery<H, K, P, C>>>,
     /// The `RecoveryRequired` status published.
     pub status: Snapshot,
@@ -291,25 +300,34 @@ where
                 return run.conclude(engine::refused(&failure, 0, EndReason::None), None);
             }
         };
-        let (host, clock) = match make() {
-            Ok(made) => made,
-            Err(failure) => {
-                return run.conclude(
-                    engine::refused(&failure, 0, EndReason::None),
-                    Some(exclusion),
-                );
-            }
-        };
-        let host = ShellHost {
-            inner: host,
-            caller: caller.clone(),
-            status: run.status.clone(),
-        };
-        let terminal = match engine::stop(request, host, clock) {
-            Started::Holding { owner, power } => run.hold(*owner, power, &mut system, &caller),
-            Started::Ended(terminal) => terminal,
-        };
-        run.conclude(terminal, Some(exclusion))
+        // Acquisition has begun: a panic from here on parks with the
+        // exclusion and whatever the unwind retained (managed's catch,
+        // 324-361). The engine keeps its pin and port in `Kept`, which never
+        // releases on drop. Only the status revision and the publication are
+        // used after a panic, and neither is left half-updated.
+        let mut exclusion = Some(exclusion);
+        let owned = panic::catch_unwind(AssertUnwindSafe(|| {
+            let (host, clock) = match make() {
+                Ok(made) => made,
+                Err(failure) => {
+                    return run.conclude(
+                        engine::refused(&failure, 0, EndReason::None),
+                        exclusion.take(),
+                    );
+                }
+            };
+            let host = ShellHost {
+                inner: host,
+                caller: caller.clone(),
+                status: run.status.clone(),
+            };
+            let terminal = match engine::stop(request, host, clock) {
+                Started::Holding { owner, power } => run.hold(*owner, power, &mut system, &caller),
+                Started::Ended(terminal) => terminal,
+            };
+            run.conclude(terminal, exclusion.take())
+        }));
+        owned.unwrap_or_else(|panic| run.panicked(panic.as_ref(), exclusion))
     }
 }
 
@@ -352,7 +370,7 @@ impl<F: RunFiles, P: Publish> Run<F, P> {
             }
             // The Service's own exit ends Stop even before a channel
             // reports it (managed 270, 295).
-            if system.service_exited() {
+            if !system.service().running() {
                 return owner.caller_lost();
             }
             match owner.hold() {
@@ -421,6 +439,40 @@ impl<F: RunFiles, P: Publish> Run<F, P> {
                 }))
             }
         }
+    }
+
+    /// A panic after acquisition began. Unlike managed's catch, which can
+    /// prove from its session that no EC command was sent and then refuse,
+    /// a panic carries no such evidence: the run is left for read-only
+    /// reconciliation, published and never recorded, and the process parks
+    /// with `exclusion` if the unwind had not yet passed it on.
+    fn panicked<X, H: Host, K: Caller, C: Clock>(
+        &self,
+        payload: &(dyn Any + Send),
+        exclusion: Option<X>,
+    ) -> Exit<X, H, K, P, C> {
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("The owner panicked.");
+        let failure = truncated(&format!(
+            "Owned fan session needs read-only reconciliation ({PANIC}): {message}"
+        ));
+        let published = status::recovery(
+            self.status.operation,
+            self.status.next(),
+            false,
+            EndReason::None,
+            None,
+            failure,
+        );
+        self.status.publish(published.clone());
+        Exit::Parked(Box::new(Parked {
+            exclusion,
+            recovery: None,
+            status: published,
+        }))
     }
 
     /// `PublishTerminal` (195-199): the result is durable before the

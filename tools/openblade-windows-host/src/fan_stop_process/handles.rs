@@ -16,10 +16,33 @@ pub type Signal = Box<dyn FnMut() -> bool>;
 /// A signal the shell answers from any thread.
 pub type SharedSignal = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// One observation of the original Service process.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Observed {
+    /// The same process still runs.
+    Running,
+    /// It has exited.
+    Exited,
+    /// Its evidence was lost: it can no longer be proven present.
+    Lost,
+}
+
+impl Observed {
+    /// Only a process seen running is running: a lost observation ends
+    /// Stop as an exit does, since the Stop it reserved can no longer be
+    /// tied to it.
+    pub const fn running(self) -> bool {
+        matches!(self, Self::Running)
+    }
+}
+
 /// The original Service process as the shell retained it.
 pub trait ServiceProcess: Send + Sync {
-    /// The same process still runs. A lost observation is not running.
-    fn running(&self) -> bool;
+    fn observe(&self) -> Observed;
+
+    fn running(&self) -> bool {
+        self.observe().running()
+    }
 }
 
 /// The three signals the Windows host takes, ready to move into its shell.

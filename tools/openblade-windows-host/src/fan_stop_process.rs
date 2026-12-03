@@ -30,13 +30,16 @@
 //!   the caller's stop as the hold loop reads it.
 //! - [`owner`]: `ExecuteOwner`'s surroundings: cancellation and policy
 //!   checks, session zero and LocalSystem, the exclusion, the held loop,
-//!   statuses, and the terminal result recorded before it is published.
+//!   statuses, the terminal result recorded before it is published, and a
+//!   panic after acquisition parked as unresolved.
 //! - [`store`]: the reservation read and the one `owner-result.json`.
 //! - [`launch`]: the command line both roles admit and the owner's quoting.
 //! - [`handles`]: the three signals slice 5c-2's Windows host takes into its
 //!   `Shell`, built from the caller lifetime, the retained Service and the
-//!   store.
-//! - `windows`: the operating-system calls; nothing there decides.
+//!   store. Also what one observation of the Service means.
+//! - [`outbox`]: the one-slot statuses channel to the Service.
+//! - `windows`: the operating-system calls and the checks that need live
+//!   handles.
 //! - `unavailable`: the owner's host until slice 5c-2's Windows host is
 //!   composed into the binary.
 //!
@@ -54,6 +57,7 @@
 pub(crate) mod handles;
 pub(crate) mod launch;
 pub(crate) mod lease;
+pub(crate) mod outbox;
 pub(crate) mod owner;
 pub(crate) mod store;
 pub(crate) mod unavailable;

@@ -2,15 +2,20 @@
 //! scenario runs the real `fan_stop_owner` engine, so an Auto counted here
 //! is an EC selector handback the engine wrote.
 
-use super::handles::{Handles, ServiceProcess};
+use super::handles::{Handles, Observed, ServiceProcess};
 use super::launch::{self, Role, Run};
+use super::lease::Channel;
 use super::lease::{Caller, Cause, Lease, Signals, StopReason};
-use super::owner::{Exit, HOLD_INTERVAL, NO_HOST, OWNER_ACTIVE, Owner, OwnerSystem, Publish};
+use super::outbox::Outbox;
+use super::owner::{
+    Exit, HOLD_INTERVAL, NO_HOST, OWNER_ACTIVE, Owner, OwnerSystem, PANIC, Publish,
+};
 use super::store::{self, RunFiles};
 use crate::fan_stop_owner::tests::{
-    Shared, TestClock, TestHost, World, auto_handbacks, fixture, request,
+    ADAPTER_BATTERY, Shared, TestClock, TestHost, World, auto_handbacks, fixture, request,
 };
-use crate::fan_stop_owner::{Clock, Failure, Host};
+use crate::fan_stop_owner::{Clock, Failure, Host, StopRequest};
+use crate::windows_protected_path::guardian;
 use core::cell::{Cell, RefCell};
 use core::time::Duration;
 use openblade_domain::fan_stop::guardian::{Phase, Snapshot, status};
@@ -21,6 +26,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
 
 const VECTORS: &str = include_str!("../../tests/data/fan-stop-guardian-shell-vectors.json");
 
@@ -43,6 +50,10 @@ struct CallerState {
     pauses: Cell<usize>,
     /// Raised once this many pauses have passed.
     script: Cell<Option<(usize, Cause)>>,
+    /// The adapter answers this from this pause on.
+    adapter: Cell<Option<(usize, i32)>>,
+    /// This pause panics.
+    panic_at: Cell<Option<usize>>,
     clock: RefCell<Option<TestClock>>,
     world: Shared,
 }
@@ -53,6 +64,8 @@ impl TestCaller {
             cause: Cell::new(None),
             pauses: Cell::new(0),
             script: Cell::new(None),
+            adapter: Cell::new(None),
+            panic_at: Cell::new(None),
             clock: RefCell::new(None),
             world: world.clone(),
         }))
@@ -60,6 +73,16 @@ impl TestCaller {
 
     fn after_pauses(self, pauses: usize, cause: Cause) -> Self {
         self.0.script.set(Some((pauses, cause)));
+        self
+    }
+
+    fn adapter_after(self, pauses: usize, adapter: i32) -> Self {
+        self.0.adapter.set(Some((pauses, adapter)));
+        self
+    }
+
+    fn panicking_at(self, pauses: usize) -> Self {
+        self.0.panic_at.set(Some(pauses));
         self
     }
 
@@ -94,6 +117,16 @@ impl Caller for TestCaller {
         {
             self.raise(cause);
         }
+        if let Some((at, adapter)) = self.0.adapter.get()
+            && at == pauses
+        {
+            self.0.world.borrow_mut().adapter = Ok(adapter);
+        }
+        assert_ne!(
+            self.0.panic_at.get(),
+            Some(pauses),
+            "the caller fake panicked"
+        );
     }
 }
 
@@ -142,8 +175,8 @@ struct TestSystem {
     machine: Machine,
     world: Shared,
     session: Result<(), Failure>,
-    /// The Service is seen exited from this `service_exited` call on.
-    service_exits_at: Option<usize>,
+    /// The Service is observed so from this observation on; running before.
+    service_from: Option<(usize, Observed)>,
     service_checks: usize,
 }
 
@@ -153,7 +186,7 @@ impl TestSystem {
             machine: machine.clone(),
             world: world.clone(),
             session: Ok(()),
-            service_exits_at: None,
+            service_from: None,
             service_checks: 0,
         }
     }
@@ -179,10 +212,12 @@ impl OwnerSystem for TestSystem {
         }))
     }
 
-    fn service_exited(&mut self) -> bool {
+    fn service(&mut self) -> Observed {
         self.service_checks += 1;
-        self.service_exits_at
-            .is_some_and(|at| self.service_checks >= at)
+        match self.service_from {
+            Some((at, observed)) if self.service_checks >= at => observed,
+            _ => Observed::Running,
+        }
     }
 }
 
@@ -292,6 +327,7 @@ struct Shell {
     statuses: Statuses,
     caller: TestCaller,
     made: Rc<Cell<bool>>,
+    request: StopRequest,
 }
 
 impl Shell {
@@ -314,6 +350,7 @@ impl Shell {
             host: Some((host, clock)),
             caller,
             made: Rc::default(),
+            request: request(),
             world,
         }
     }
@@ -336,7 +373,7 @@ impl Shell {
             TestSystem::new(&self.machine, &self.world),
         );
         Owner {
-            request: request(),
+            request: self.request,
             system,
             files: &self.files,
             publish: self.statuses.clone(),
@@ -351,6 +388,15 @@ impl Shell {
             .log
             .iter()
             .position(|logged| logged == event)
+            .unwrap_or_else(|| panic!("{event} missing: {:?}", world.log))
+    }
+
+    fn last_position(&self, event: &str) -> usize {
+        let world = self.world.borrow();
+        world
+            .log
+            .iter()
+            .rposition(|logged| logged == event)
             .unwrap_or_else(|| panic!("{event} missing: {:?}", world.log))
     }
 }
@@ -445,7 +491,7 @@ fn losing_the_caller_during_the_coast_hands_back_once() {
 #[test]
 fn the_services_exit_ends_the_hold() {
     let mut shell = Shell::new(World::admitted());
-    shell.system.service_exits_at = Some(3);
+    shell.system.service_from = Some((3, Observed::Exited));
     let result = ended(shell.run());
     assert_eq!(result.phase, Phase::Completed);
     assert_eq!(result.end_reason, EndReason::CallerRequest);
@@ -594,9 +640,9 @@ fn the_unavailable_host_refuses_after_the_exclusion() {
     let mut shell = Shell::new(World::admitted());
     let result = ended(shell.run_with(|| {
         super::unavailable::make(Handles {
-            stop_requested: std::sync::Arc::new(|| false),
+            stop_requested: Arc::new(|| false),
             ownership_still_delegated: Box::new(|| true),
-            original_service_running: std::sync::Arc::new(|| true),
+            original_service_running: Arc::new(|| true),
         })
     }));
     assert_eq!(result.phase, Phase::Refused);
@@ -608,6 +654,8 @@ fn the_unavailable_host_refuses_after_the_exclusion() {
             .ends_with(&format!("(InvalidOperationException): {NO_HOST}"))
     );
     assert!(shell.position("exclusion:take") < shell.position("exclusion:release"));
+    // A Refused lets the exclusion go before its result is recorded.
+    assert!(shell.position("exclusion:release") < shell.position("files:owner-result"));
     assert!(!shell.machine.0.get());
     assert_eq!(shell.files.creates.get(), 1);
 }
@@ -967,8 +1015,9 @@ fn command_lines_quote_like_managed() {
 
 #[test]
 fn the_proxy_signals_and_identity_ticks_match_managed() {
-    assert_eq!(launch::proxy_signal(false), 1);
-    assert_eq!(launch::proxy_signal(true), 2);
+    assert_eq!(launch::proxy_signal(Observed::Running), Some(1));
+    assert_eq!(launch::proxy_signal(Observed::Exited), Some(2));
+    assert_eq!(launch::proxy_signal(Observed::Lost), None);
     // FILETIME 0 is 1601-01-01, .NET tick 504911232000000000.
     assert_eq!(launch::utc_ticks(0), Some(504_911_232_000_000_000));
     assert_eq!(launch::utc_ticks(u64::MAX), None);
@@ -994,11 +1043,11 @@ impl RunFiles for PendingFile {
     }
 }
 
-struct TestService(std::sync::atomic::AtomicBool);
+struct TestService(std::sync::Mutex<Observed>);
 
 impl ServiceProcess for TestService {
-    fn running(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    fn observe(&self) -> Observed {
+        *self.0.lock().unwrap()
     }
 }
 
@@ -1010,8 +1059,8 @@ fn the_host_signals_come_from_the_caller_store_and_service() {
         service_start_utc_ticks: 621_355_968_000_000_000,
         settings: FanStopSettings::default(),
     };
-    let signals = std::sync::Arc::new(Signals::new());
-    let service = std::sync::Arc::new(TestService(true.into()));
+    let signals = Arc::new(Signals::new());
+    let service = Arc::new(TestService(Observed::Running.into()));
     let files = Rc::new(PendingFile(RefCell::new(Some(reservation.encode()))));
     let Handles {
         stop_requested,
@@ -1038,9 +1087,452 @@ fn the_host_signals_come_from_the_caller_store_and_service() {
     *files.0.borrow_mut() = Some(reservation.encode());
     assert!(ownership_still_delegated());
 
-    service.0.store(false, std::sync::atomic::Ordering::SeqCst);
-    assert!(!original_service_running());
+    // An exited Service, and one whose evidence was lost, are not running.
+    for observed in [Observed::Exited, Observed::Lost] {
+        *service.0.lock().unwrap() = observed;
+        assert!(!original_service_running(), "{observed:?}");
+    }
 
     signals.cancel();
     assert!(stop_requested());
+}
+
+/// Only a Service seen running is running: a lost observation ends Stop as
+/// an exit does.
+#[test]
+fn a_lost_service_observation_ends_the_hold() {
+    assert!(Observed::Running.running());
+    assert!(!Observed::Exited.running());
+    assert!(!Observed::Lost.running());
+
+    let mut shell = Shell::new(World::admitted());
+    shell.system.service_from = Some((2, Observed::Lost));
+    let result = ended(shell.run());
+    assert_eq!(result.phase, Phase::Completed);
+    assert_eq!(result.end_reason, EndReason::CallerRequest);
+    assert_eq!(auto_handbacks(&shell.world), 1);
+    assert_eq!(shell.world.borrow().events("shell:pause").len(), 1);
+}
+
+// ------------------------------------------------------- the real caller
+
+const SECOND: Duration = Duration::from_secs(1);
+
+/// Both first heartbeats at the process's origin.
+fn renewed() -> Signals {
+    let signals = Signals::new();
+    assert!(signals.receive_at(Channel::Service, 1, Duration::ZERO));
+    assert!(signals.receive_at(Channel::Proxy, 1, Duration::ZERO));
+    signals
+}
+
+/// A lost channel, or an undefined byte, is the caller's loss.
+#[test]
+fn a_lost_channel_stops_the_owner() {
+    for channel in [Channel::Service, Channel::Proxy] {
+        let signals = renewed();
+        assert_eq!(signals.stopped(), None);
+        signals.disconnected(channel);
+        assert_eq!(signals.stopped(), Some(Cause::Lost), "{channel:?}");
+
+        let signals = renewed();
+        assert!(!signals.receive(channel, 7));
+        assert_eq!(signals.stopped(), Some(Cause::Lost), "{channel:?}");
+    }
+}
+
+/// An explicit Auto from either channel is the caller's Auto, and outranks
+/// a loss on the other.
+#[test]
+fn an_explicit_auto_is_the_callers_auto() {
+    for (auto, lost) in [
+        (Channel::Service, Channel::Proxy),
+        (Channel::Proxy, Channel::Service),
+    ] {
+        let signals = renewed();
+        assert!(!signals.receive(auto, 2));
+        assert_eq!(signals.stopped(), Some(Cause::Auto), "{auto:?}");
+
+        let signals = renewed();
+        signals.disconnected(lost);
+        assert_eq!(signals.stopped(), Some(Cause::Lost));
+        assert!(!signals.receive(auto, 2));
+        assert_eq!(signals.stopped(), Some(Cause::Auto), "{auto:?}");
+    }
+}
+
+/// Managed `WhenAll(FirstHeartbeat)`: both channels, in either order.
+#[test]
+fn the_handshake_needs_both_first_heartbeats() {
+    for (first, second) in [
+        (Channel::Service, Channel::Proxy),
+        (Channel::Proxy, Channel::Service),
+    ] {
+        let signals = Signals::new();
+        assert!(!signals.await_first_heartbeats(Duration::ZERO));
+        assert!(signals.receive(first, 1));
+        assert!(!signals.await_first_heartbeats(Duration::from_millis(20)));
+        assert!(signals.receive(second, 1));
+        assert!(signals.await_first_heartbeats(Duration::ZERO));
+        assert_eq!(signals.stopped(), None);
+    }
+    // A stop ends the wait at once.
+    let signals = Signals::new();
+    signals.cancel();
+    let started = Instant::now();
+    assert!(!signals.await_first_heartbeats(10 * SECOND));
+    assert!(started.elapsed() < 5 * SECOND);
+    assert_eq!(signals.stopped(), Some(Cause::Lost));
+}
+
+/// The watchdog lapses each channel's lease on its own: five seconds after
+/// its last renewal, ten before its first heartbeat.
+#[test]
+fn the_watchdog_lapses_either_lease() {
+    for (lapsing, renewing) in [
+        (Channel::Proxy, Channel::Service),
+        (Channel::Service, Channel::Proxy),
+    ] {
+        let signals = renewed();
+        assert!(signals.receive_at(renewing, 1, 4 * SECOND));
+        signals.check_at(4 * SECOND);
+        assert_eq!(signals.stopped(), None);
+        signals.check_at(6 * SECOND);
+        assert_eq!(signals.stopped(), Some(Cause::Lost), "{lapsing:?}");
+
+        // The other channel renews every four seconds; this one never
+        // sends its first heartbeat.
+        let signals = Signals::new();
+        for at in [0, 4, 8] {
+            assert!(signals.receive_at(renewing, 1, at * SECOND));
+        }
+        signals.check_at(9 * SECOND);
+        assert_eq!(signals.stopped(), None, "the startup lease");
+        assert!(signals.receive_at(renewing, 1, 10 * SECOND));
+        signals.check_at(11 * SECOND);
+        assert_eq!(signals.stopped(), Some(Cause::Lost), "{lapsing:?}");
+    }
+}
+
+/// A stop ends the hold loop's wait early; without one it runs out.
+#[test]
+fn a_stop_ends_the_pause() {
+    let signals = Signals::new();
+    signals.cancel();
+    let started = Instant::now();
+    signals.pause(10 * SECOND);
+    assert!(started.elapsed() < 5 * SECOND);
+
+    let signals = Arc::new(renewed());
+    let lost = {
+        let signals = signals.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            signals.disconnected(Channel::Service);
+        })
+    };
+    let started = Instant::now();
+    signals.pause(10 * SECOND);
+    assert!(started.elapsed() < 5 * SECOND);
+    lost.join().unwrap();
+    assert_eq!(signals.stopped(), Some(Cause::Lost));
+
+    let signals = renewed();
+    let started = Instant::now();
+    signals.pause(Duration::from_millis(50));
+    assert!(started.elapsed() >= Duration::from_millis(50));
+}
+
+// --------------------------------------------------------------- statuses
+
+fn snapshot(revision: i64) -> Snapshot {
+    status::starting(operation(), revision)
+}
+
+/// The channel keeps the newest unsent status, and a close still drains
+/// it: the terminal status is sent before the owner exits.
+#[test]
+fn the_outbox_keeps_the_newest_and_drains_before_it_ends() {
+    let outbox = Outbox::default();
+    outbox.publish(snapshot(1));
+    outbox.publish(snapshot(2));
+    outbox.close();
+    outbox.publish(snapshot(3));
+    assert_eq!(outbox.next().map(|sent| sent.revision), Some(2));
+    assert_eq!(outbox.next(), None);
+
+    // A writer waiting on an empty outbox takes the next status, and is
+    // released by the close.
+    let outbox = Outbox::default();
+    let writer = {
+        let outbox = outbox.clone();
+        std::thread::spawn(move || (outbox.next(), outbox.next()))
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    outbox.publish(snapshot(4));
+    std::thread::sleep(Duration::from_millis(50));
+    outbox.close();
+    let (first, second) = writer.join().unwrap();
+    assert_eq!(first.map(|sent| sent.revision), Some(4));
+    assert_eq!(second, None);
+}
+
+// ------------------------------------------------------------ trust rules
+
+const USERS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0, 0];
+const SYSTEM: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
+const OBJECT_CONTAINER_INHERIT_ONLY: u8 = 0x0b;
+const GENERIC_ALL: u32 = 0x1000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+
+/// A self-relative descriptor with `owner` and an Allow (0) or Deny (1)
+/// `(kind, flags, mask, trustee)` DACL.
+fn descriptor(owner: &[u8], aces: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
+    let dacl = 20 + owner.len();
+    let size = 8 + aces.iter().map(|ace| 8 + ace.3.len()).sum::<usize>();
+    let mut bytes = vec![1, 0, 0x04, 0x80];
+    for offset in [20, 0, 0, dacl] {
+        bytes.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+    }
+    bytes.extend_from_slice(owner);
+    bytes.extend_from_slice(&[2, 0]);
+    bytes.extend_from_slice(&u16::try_from(size).unwrap().to_le_bytes());
+    bytes.extend_from_slice(&u16::try_from(aces.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    for &(kind, flags, mask, trustee) in aces {
+        bytes.extend_from_slice(&[kind, flags]);
+        bytes.extend_from_slice(&u16::try_from(8 + trustee.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&mask.to_le_bytes());
+        bytes.extend_from_slice(trustee);
+    }
+    bytes
+}
+
+/// `C:\Program Files\OpenBlade` as Windows creates it: owner Administrators,
+/// with the inherited Program Files ACL, including the inherit-only
+/// `(A;OICIIOID;GA;;;CO)` and `(A;OICIIOID;GXGR;;;BU)` templates.
+const PROGRAM_FILES: &[u8] = &[
+    1, 0, 4, 128, 20, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0,
+    0, 0, 32, 2, 0, 0, 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0, 2, 0, 84, 1, 13, 0, 0, 0, 0, 16, 40, 0,
+    255, 1, 31, 0, 1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92,
+    108, 35, 109, 87, 0, 119, 110, 192, 2, 100, 135, 0, 26, 40, 0, 0, 0, 0, 16, 1, 6, 0, 0, 0, 0,
+    0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35, 109, 87, 0, 119, 110,
+    192, 2, 100, 135, 0, 16, 20, 0, 255, 1, 31, 0, 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0, 0, 27, 20,
+    0, 0, 0, 0, 16, 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0, 0, 16, 24, 0, 255, 1, 31, 0, 1, 2, 0, 0,
+    0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0, 0, 27, 24, 0, 0, 0, 0, 16, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0,
+    0, 0, 32, 2, 0, 0, 0, 16, 24, 0, 169, 0, 18, 0, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0,
+    0, 0, 27, 24, 0, 0, 0, 0, 160, 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0, 0, 0, 27, 20, 0,
+    0, 0, 0, 16, 1, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 16, 24, 0, 169, 0, 18, 0, 1, 2, 0, 0, 0, 0,
+    0, 15, 2, 0, 0, 0, 1, 0, 0, 0, 0, 27, 24, 0, 0, 0, 0, 160, 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0,
+    1, 0, 0, 0, 0, 16, 24, 0, 169, 0, 18, 0, 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0, 0,
+    27, 24, 0, 0, 0, 0, 160, 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0,
+];
+
+/// The installed image's directory is admitted over the rules that apply
+/// to it, as managed admits it; the store keeps reading every rule.
+#[test]
+fn the_program_files_directory_is_a_trusted_image_directory() {
+    assert_eq!(guardian::trusted_image(PROGRAM_FILES), Some(true));
+    assert_eq!(
+        guardian::trusted(PROGRAM_FILES),
+        Some(false),
+        "the store rule refuses the inherit-only CREATOR OWNER template"
+    );
+    // The same ACL under an untrusted owner (Users) is refused by both.
+    let mut users_owner = PROGRAM_FILES.to_vec();
+    users_owner[32] = 33;
+    assert_eq!(guardian::trusted_image(&users_owner), Some(false));
+    assert_eq!(guardian::trusted(&users_owner), Some(false));
+}
+
+#[test]
+fn an_effective_untrusted_write_refuses_an_image() {
+    let read = 0x0012_00a9;
+    for (flags, mask) in [
+        (0, GENERIC_WRITE),
+        (0, GENERIC_ALL),
+        (0x10, 0x0000_0002),
+        (0, 0x0001_0000),
+        (0, 0x0004_0000),
+        (0, 0x0008_0000),
+    ] {
+        let aces: &[(u8, u8, u32, &[u8])] = &[(0, 0, 0x001f_01ff, SYSTEM), (0, flags, mask, USERS)];
+        assert_eq!(
+            guardian::trusted_image(&descriptor(SYSTEM, aces)),
+            Some(false),
+            "{flags:#x} {mask:#x}"
+        );
+    }
+    for aces in [
+        &[(0, 0, read, USERS)][..],
+        &[(0, OBJECT_CONTAINER_INHERIT_ONLY, GENERIC_ALL, USERS)],
+        &[(1, 0, GENERIC_ALL, USERS)],
+        &[(0, 0, GENERIC_ALL, SYSTEM)],
+    ] {
+        assert_eq!(
+            guardian::trusted_image(&descriptor(SYSTEM, aces)),
+            Some(true),
+            "{aces:?}"
+        );
+    }
+    // The store refuses the inherit-only grant the image admits.
+    let template = descriptor(
+        SYSTEM,
+        &[(0, OBJECT_CONTAINER_INHERIT_ONLY, GENERIC_ALL, USERS)],
+    );
+    assert_eq!(guardian::trusted(&template), Some(false));
+    // An untrusted owner, or a descriptor that does not parse, is refused.
+    assert_eq!(
+        guardian::trusted_image(&descriptor(USERS, &[(0, 0, read, USERS)])),
+        Some(false)
+    );
+    let whole = descriptor(SYSTEM, &[(0, 0, read, USERS)]);
+    assert_eq!(guardian::trusted_image(&whole[..whole.len() - 1]), None);
+}
+
+// ------------------------------------------------------------ the owner
+
+/// A confirmed power source change while held is republished as Stopped
+/// (Program.cs 280-289).
+#[test]
+fn a_power_change_while_held_is_republished() {
+    let mut shell = Shell::new(World::admitted());
+    shell.caller = shell
+        .caller
+        .clone()
+        .adapter_after(1, ADAPTER_BATTERY)
+        .after_pauses(12, Cause::Auto);
+    let result = ended(shell.run());
+    assert_eq!(
+        result.phase,
+        Phase::Completed,
+        "{:?}",
+        shell.world.borrow().log
+    );
+    let sent = shell.statuses.sent.borrow();
+    let stopped: Vec<Option<i32>> = sent
+        .iter()
+        .filter(|status| status.phase == Phase::Stopped)
+        .map(|status| status.observed_power)
+        .collect();
+    assert_eq!(stopped.len(), 2, "{stopped:?}");
+    assert_ne!(stopped[0], stopped[1]);
+    assert_eq!(auto_handbacks(&shell.world), 1);
+}
+
+/// Managed refuses an ill-formed Stop policy before any status, the
+/// session check, the exclusion or a host (202-204).
+#[test]
+fn an_ill_formed_policy_is_refused_before_starting() {
+    let mut shell = Shell::new(World::admitted());
+    shell.request.settings.end_mode = 99;
+    let result = ended(shell.run());
+    assert_eq!(result.phase, Phase::Refused);
+    assert!(
+        result
+            .reason
+            .as_deref()
+            .unwrap()
+            .ends_with("(InvalidDataException): Guardian reservation has an invalid Stop policy.")
+    );
+    assert_eq!(shell.statuses.phases(), [Phase::Refused]);
+    assert!(!shell.made.get());
+    assert!(shell.world.borrow().events("system:").is_empty());
+    assert!(shell.world.borrow().events("exclusion:").is_empty());
+    assert_eq!(shell.files.creates.get(), 1);
+}
+
+/// A Refused whose recording fails reports the recording's failure and no
+/// progress reason, after the exclusion has gone with the refusal.
+#[test]
+fn a_failed_refused_record_reports_the_recording_failure() {
+    let mut shell = Shell::new(World::admitted());
+    let earlier = status::refused(operation(), 2, EndReason::None, "first".into());
+    (&shell.files).create_run_root(operation()).unwrap();
+    (&shell.files)
+        .create_owner_result(operation(), &earlier.encode())
+        .unwrap();
+    let Exit::Parked(parked) = shell.run_with(|| {
+        super::unavailable::make(Handles {
+            stop_requested: Arc::new(|| false),
+            ownership_still_delegated: Box::new(|| true),
+            original_service_running: Arc::new(|| true),
+        })
+    }) else {
+        panic!("a colliding record parks");
+    };
+    assert_eq!(parked.status.phase, Phase::RecoveryRequired);
+    assert_eq!(
+        parked.status.failure.as_deref(),
+        Some(
+            "Owned fan session needs read-only reconciliation (IOException): The file already exists."
+        )
+    );
+    assert_eq!(parked.status.reason, None);
+    assert!(!parked.status.stop_confirmed);
+    assert!(parked.exclusion.is_none() && !shell.machine.0.get());
+    // The run's own attempt to record follows the release.
+    assert!(shell.position("exclusion:release") < shell.last_position("files:owner-result"));
+    assert_eq!(
+        shell.statuses.phases(),
+        [Phase::Starting, Phase::RecoveryRequired]
+    );
+}
+
+fn assert_panic_parked<X, H: Host, C: Clock>(
+    shell: &Shell,
+    exit: Exit<X, H, TestCaller, Statuses, C>,
+    message: &str,
+) {
+    let Exit::Parked(parked) = exit else {
+        panic!("a panic after acquisition parks");
+    };
+    assert!(parked.exclusion.is_some() && shell.machine.0.get());
+    assert!(shell.world.borrow().events("exclusion:release").is_empty());
+    assert_eq!(parked.status.phase, Phase::RecoveryRequired);
+    assert!(parked.status.unresolved);
+    let failure = parked.status.failure.as_deref().unwrap();
+    assert!(
+        failure.starts_with(&format!(
+            "Owned fan session needs read-only reconciliation ({PANIC}): "
+        )) && failure.contains(message),
+        "{failure}"
+    );
+    assert_eq!(
+        shell.statuses.phases().last(),
+        Some(&Phase::RecoveryRequired)
+    );
+    assert_eq!(shell.files.creates.get(), 0, "published, never recorded");
+    assert_eq!(auto_handbacks(&shell.world), 0, "no speculative Auto");
+}
+
+/// A panic while Stop is held parks with the exclusion, the pin and the
+/// port: nothing is released by the unwind (managed's catch, 324-361).
+#[test]
+fn a_panic_while_held_parks_holding_everything() {
+    let mut shell = Shell::new(World::admitted());
+    shell.caller = shell.caller.clone().panicking_at(2);
+    let exit = shell.run();
+    assert_panic_parked(&shell, exit, "the caller fake panicked");
+    assert_eq!(
+        shell.statuses.phases(),
+        [Phase::Starting, Phase::Stopped, Phase::RecoveryRequired]
+    );
+    let world = shell.world.borrow();
+    assert!(world.events("pin:release").is_empty());
+    assert!(world.events("port:release").is_empty());
+}
+
+/// A panic building the host, after the exclusion, parks with it too.
+#[test]
+fn a_panic_making_the_host_parks_with_the_exclusion() {
+    let mut shell = Shell::new(World::admitted());
+    let exit = shell.run_with(|| -> Result<(TestHost, TestClock), Failure> {
+        panic!("the host fake panicked")
+    });
+    assert_panic_parked(&shell, exit, "the host fake panicked");
+    assert_eq!(
+        shell.statuses.phases(),
+        [Phase::Starting, Phase::RecoveryRequired]
+    );
 }
