@@ -184,7 +184,7 @@ impl Controller {
 
 /// A scripted change the world applies once.
 #[derive(Clone, Debug)]
-enum Effect {
+pub(crate) enum Effect {
     /// The caller is lost.
     Stop,
     /// The clock jumps ahead by these ticks.
@@ -208,8 +208,8 @@ struct Trigger {
 }
 
 /// Every effect the fakes perform or refuse, in one ordered log.
-struct World {
-    log: Vec<String>,
+pub(crate) struct World {
+    pub(crate) log: Vec<String>,
     now: Rc<Cell<i64>>,
     triggers: Vec<Trigger>,
     controller: Controller,
@@ -227,19 +227,19 @@ struct World {
     safety_admitted: bool,
     safety_owned: bool,
     safety_end: Option<EndReason>,
-    adapter: Result<i32, ()>,
-    ac_line: u8,
+    pub(crate) adapter: Result<i32, ()>,
+    pub(crate) ac_line: u8,
     /// The mailbox open refuses: another owner is active in the process.
     owner_active: bool,
     pin_held: bool,
     pin_alive: bool,
-    port_calls: usize,
+    pub(crate) port_calls: usize,
     /// Port calls made while no held pin existed: must stay zero.
     port_calls_unpinned: usize,
-    release: Release,
-    stop: bool,
+    pub(crate) release: Release,
+    pub(crate) stop: bool,
     /// The stop signal is raised on this clock wait.
-    stop_on_wait: Option<usize>,
+    pub(crate) stop_on_wait: Option<usize>,
     waits: usize,
     journal: Option<Vec<u8>>,
     journal_unreadable: bool,
@@ -250,7 +250,7 @@ struct World {
 }
 
 impl World {
-    fn admitted() -> Self {
+    pub(crate) fn admitted() -> Self {
         Self {
             log: Vec::new(),
             now: Rc::new(Cell::new(1_000 * SECOND)),
@@ -286,7 +286,7 @@ impl World {
     }
 
     /// Scripts `effect` for once `events` have been logged in order.
-    fn after(mut self, events: &[&'static str], effect: Effect) -> Self {
+    pub(crate) fn after(mut self, events: &[&'static str], effect: Effect) -> Self {
         self.triggers.push(Trigger {
             events: events.to_vec(),
             seen: 0,
@@ -330,7 +330,7 @@ impl World {
             .is_some_and(|(failing, from)| failing == stage && self.captures >= from)
     }
 
-    fn events(&self, prefix: &str) -> Vec<String> {
+    pub(crate) fn events(&self, prefix: &str) -> Vec<String> {
         self.log
             .iter()
             .filter(|event| event.starts_with(prefix))
@@ -338,17 +338,17 @@ impl World {
             .collect()
     }
 
-    fn position(&self, event: &str) -> Option<usize> {
+    pub(crate) fn position(&self, event: &str) -> Option<usize> {
         self.log.iter().position(|logged| logged == event)
     }
 }
 
-type Shared = Rc<RefCell<World>>;
+pub(crate) type Shared = Rc<RefCell<World>>;
 
 // ------------------------------------------------------------------ clock
 
 #[derive(Clone)]
-struct TestClock {
+pub(crate) struct TestClock {
     now: Rc<Cell<i64>>,
     world: Shared,
 }
@@ -372,7 +372,7 @@ impl Clock for TestClock {
 
 // --------------------------------------------------------------- port, pin
 
-struct TestPort {
+pub(crate) struct TestPort {
     world: Shared,
 }
 
@@ -450,7 +450,7 @@ impl BytePort for TestPort {
     }
 }
 
-struct TestPin {
+pub(crate) struct TestPin {
     world: Shared,
 }
 
@@ -477,7 +477,7 @@ impl Drop for TestPin {
 
 // ----------------------------------------------------------------- files
 
-struct TestFiles {
+pub(crate) struct TestFiles {
     world: Shared,
 }
 
@@ -540,7 +540,7 @@ impl Files for TestFiles {
 
 // ---------------------------------------------------------------- safety
 
-struct TestSafety {
+pub(crate) struct TestSafety {
     world: Shared,
 }
 
@@ -593,7 +593,7 @@ impl Safety for TestSafety {
 
 // ------------------------------------------------------------------ host
 
-struct TestHost {
+pub(crate) struct TestHost {
     world: Shared,
     ids: u64,
 }
@@ -835,9 +835,10 @@ impl Host for TestHost {
             world: self.world.clone(),
         })
     }
-    fn returning_to_automatic(&mut self, stopped_confirmed: bool, reason: &str) {
+    fn returning_to_automatic(&mut self, returning: &Returning) {
         self.world.borrow_mut().push(format!(
-            "publish:returning stopped={stopped_confirmed}; {reason}"
+            "publish:returning stopped={}; {}",
+            returning.stopped_observed, returning.reason
         ));
     }
 }
@@ -847,7 +848,7 @@ impl Host for TestHost {
 type Outcome = Started<TestHost, TestClock>;
 type End = Terminal<TestHost, TestClock>;
 
-fn request() -> StopRequest {
+pub(crate) fn request() -> StopRequest {
     StopRequest {
         operation: OperationId::parse("6f1c2b6e-1d2a-4c55-9a3e-0f3c5a7b9d10").unwrap(),
         service_pid: SERVICE_PID,
@@ -911,12 +912,12 @@ fn recovery(end: &End) -> &Recovery<TestHost, TestClock> {
     }
 }
 
-fn ec_writes(world: &Shared) -> Vec<String> {
+pub(crate) fn ec_writes(world: &Shared) -> Vec<String> {
     world.borrow().events("ec:write")
 }
 
 /// Auto's selector handback (`AutoStep::Selector`): a non-FE selector.
-fn auto_handbacks(world: &Shared) -> usize {
+pub(crate) fn auto_handbacks(world: &Shared) -> usize {
     ec_writes(world)
         .iter()
         .filter(|event| event.starts_with("ec:write 1A=") && !event.ends_with("=FE"))
@@ -2009,4 +2010,20 @@ fn terminal_texts_are_cut_by_utf16_units() {
     assert_eq!(truncated("a\u{1F600}b", 3), "a\u{1F600}");
     assert_eq!(truncated("a\u{1F600}b", 4), "a\u{1F600}b");
     assert_eq!(truncated("\u{e9}t\u{e9}", 3), "\u{e9}t\u{e9}");
+}
+
+/// The guardian process shell's view of this world: a host and a clock
+/// over `world`, as [`stop`] receives them.
+pub(crate) fn fixture(world: World) -> (Shared, TestHost, TestClock) {
+    let now = world.now.clone();
+    let world = Rc::new(RefCell::new(world));
+    let host = TestHost {
+        world: world.clone(),
+        ids: 0,
+    };
+    let clock = TestClock {
+        now,
+        world: world.clone(),
+    };
+    (world, host, clock)
 }

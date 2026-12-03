@@ -261,6 +261,13 @@ path = "src/installed_agent_main.rs"
 required-features = ["native-agent-entry-compile-check"]
 
 [[bin]]
+name = "openblade-fan-stop-guardian"
+path = "src/fan_stop_guardian_main.rs"
+required-features = ["service-fan-stop-guardian-v1"]
+test = false
+bench = false
+
+[[bin]]
 name = "openblade-scratch-candidate-receipt"
 path = "tests/fixtures/candidate_receipt.rs"
 required-features = ["scratch-candidate-receipt"]

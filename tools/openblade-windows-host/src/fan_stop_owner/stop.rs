@@ -17,7 +17,7 @@
 //! the caller's stop in [`COAST_STOP_STEP`]s.
 
 use super::platform::{Delegation, Failure, OwnedMailbox, Platform, truncated};
-use super::seams::{Clock, Host};
+use super::seams::{Clock, Host, Returning};
 use super::session::{Session, SessionBoundary};
 use core::time::Duration;
 use openblade_domain::fan_stop::admission::service;
@@ -405,7 +405,7 @@ fn recovery_without_resources<H: Host, C: Clock>(failure: String) -> Terminal<H,
 }
 
 /// Managed's `Refused` publication for a clean failure.
-fn refused<H: Host, C: Clock>(
+pub(crate) fn refused<H: Host, C: Clock>(
     failure: &Failure,
     resolved_commands: i32,
     end_reason: EndReason,
@@ -846,11 +846,16 @@ impl<H: Host, C: Clock> Run<H, C> {
         let (_, rule) = self.session().platform.safety_end();
         self.progress.record_thermal_exit(self.end_reason, rule);
         // Program.cs publishes `ReturningToAutomatic` before `ReturnToAutomatic`.
-        let (stopped, reason) = (self.stopped_observed, self.progress.returning_reason());
+        let returning = Returning {
+            stopped_observed: self.stopped_observed,
+            stop_confirmed: self.progress.stop_confirmed,
+            end_reason: self.end_reason,
+            reason: self.progress.returning_reason(),
+        };
         self.session()
             .platform
             .host
-            .returning_to_automatic(stopped, &reason);
+            .returning_to_automatic(&returning);
         // Managed `BeginInvocation`: a fenced session admits no Auto.
         if self.session().blocked() {
             return self.fail(Failure::new(

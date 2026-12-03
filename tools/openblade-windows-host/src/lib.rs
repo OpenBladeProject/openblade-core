@@ -34,6 +34,8 @@ compile_error!(
 );
 #[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
 pub mod fan_stop_owner;
+#[cfg(all(windows, feature = "service-fan-stop-guardian-v1"))]
+pub mod fan_stop_process;
 
 #[cfg(windows)]
 pub mod pipe;

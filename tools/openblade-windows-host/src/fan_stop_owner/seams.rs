@@ -164,9 +164,23 @@ pub trait Host {
     fn start_safety(&mut self, settings: FanStopSettings) -> Result<Self::Safety, String>;
 
     /// Managed `publish(Status(ReturningToAutomatic, ...))` before the Auto
-    /// handback: whether stopped fans were confirmed and the returning
-    /// reason. The shell publishes it; it performs no device I/O.
-    fn returning_to_automatic(&mut self, stopped_confirmed: bool, reason: &str);
+    /// handback (`Program.cs` 295-301). The process shell publishes it
+    /// (`fan_stop_process`); it performs no device I/O.
+    fn returning_to_automatic(&mut self, returning: &Returning);
+}
+
+/// What `Program.cs` 299-301 publishes before the Auto handback.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Returning {
+    /// Stopped fans were observed and no later verification contradicted
+    /// them (managed `stoppedObserved`): the status's confirmed state.
+    pub stopped_observed: bool,
+    /// A coast observation ever confirmed stopped fans (managed
+    /// `progress.StopConfirmed`).
+    pub stop_confirmed: bool,
+    pub end_reason: EndReason,
+    /// Managed `progress.ReturningReason`.
+    pub reason: String,
 }
 
 /// The mailbox pacing of an owned Stop: the owner's clock, no cancellation.

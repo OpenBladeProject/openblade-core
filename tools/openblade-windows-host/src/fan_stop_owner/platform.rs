@@ -36,13 +36,13 @@ pub(super) type OwnedMailbox<H> = Kept<Mailbox<<H as Host>::Port>>;
 /// A refusal raised before or during acquisition: managed's exception type
 /// name and message, as the owner's terminal result reports them.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Failure {
-    pub(super) kind: &'static str,
-    pub(super) message: String,
+pub(crate) struct Failure {
+    pub(crate) kind: &'static str,
+    pub(crate) message: String,
 }
 
 impl Failure {
-    pub(super) fn new(kind: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: &'static str, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -54,7 +54,7 @@ impl Failure {
     }
 
     /// Managed's `stop.ThrowIfCancellationRequested()`.
-    pub(super) fn canceled() -> Self {
+    pub(crate) fn canceled() -> Self {
         Self::new("OperationCanceledException", "The operation was canceled.")
     }
 }

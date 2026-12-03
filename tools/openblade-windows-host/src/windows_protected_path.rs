@@ -938,6 +938,84 @@ pub(crate) fn retain_descriptor(file: &File) -> io::Result<LocalDescriptor> {
     Ok(descriptor)
 }
 
+/// Managed `FanStopGuardianTransport.VerifyProtectedPath`, shared by the
+/// Service's startup read of the guardian store and the guardian process.
+#[cfg(any(
+    feature = "installed-service-candidate",
+    feature = "service-fan-stop-guardian-v1"
+))]
+pub(crate) mod guardian {
+    /// Managed `VerifyProtectedPath`'s rule check (FanStopGuardianTransport.cs
+    /// 106-113): the rights no Allow rule of an untrusted principal may grant,
+    /// `Write | Delete | DeleteSubdirectoriesAndFiles | ChangePermissions |
+    /// TakeOwnership`, and the generic rights an inherit-only grant carries
+    /// unmapped, which map to them on the child they apply to.
+    pub(crate) const MUTATION: u32 = 0x0000_0116 // Write: WriteData, AppendData, WriteEA, WriteAttributes.
+        | 0x0000_0040 // DeleteSubdirectoriesAndFiles.
+        | 0x0001_0000 // Delete.
+        | 0x0004_0000 // ChangePermissions.
+        | 0x0008_0000 // TakeOwnership.
+        | 0x1000_0000 // GENERIC_ALL.
+        | 0x4000_0000; // GENERIC_WRITE.
+    /// Managed's trusted principals: SYSTEM, Administrators, TrustedInstaller.
+    pub(crate) const TRUSTED: [&[u8]; 3] = [
+        &[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0],
+        &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0],
+        &[
+            1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35,
+            109, 87, 0, 119, 110, 192, 2, 100, 135,
+        ],
+    ];
+
+    /// Whether the self-relative `descriptor`'s DACL grants no untrusted
+    /// principal a mutation right (`MUTATION`), as managed's
+    /// `GetAccessRules(true, true)` reads it: explicit, inherited and
+    /// inherit-only Allow rules alike. The directory policy leaves an
+    /// inherit-only grant to the child that inherits it; this refuses it on the
+    /// store itself. `None`, which refuses too, for a descriptor it cannot parse.
+    pub(crate) fn grants_no_untrusted_mutation(descriptor: &[u8]) -> Option<bool> {
+        fn word(bytes: &[u8], at: usize) -> Option<u16> {
+            Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+        }
+        fn dword(bytes: &[u8], at: usize) -> Option<u32> {
+            Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+        }
+        // SE_SELF_RELATIVE and SE_DACL_PRESENT.
+        if word(descriptor, 2)? & 0x8004 != 0x8004 {
+            return None;
+        }
+        let acl = descriptor.get(usize::try_from(dword(descriptor, 16)?).ok()?..)?;
+        let acl = acl.get(..usize::from(word(acl, 2)?))?;
+        let mut aces = acl.get(8..)?;
+        for _ in 0..word(acl, 4)? {
+            let length = usize::from(word(aces, 2)?);
+            let ace = aces.get(..length)?;
+            let trustee = ace.get(8..)?;
+            let trustee = trustee.get(..8 + 4 * usize::from(*trustee.get(1)?))?;
+            // ACCESS_ALLOWED_ACE_TYPE; the directory policy refuses every other
+            // kind but a deny.
+            if *ace.first()? == 0 && dword(ace, 4)? & MUTATION != 0 && !TRUSTED.contains(&trustee) {
+                return Some(false);
+            }
+            aces = aces.get(length..)?;
+        }
+        Some(true)
+    }
+
+    /// The whole managed check on one retained handle's descriptor: a
+    /// trusted owner, and no mutation right for an untrusted principal.
+    /// Managed checks reparse points on the path separately; the callers'
+    /// handle-relative opens refuse them.
+    #[cfg_attr(not(feature = "service-fan-stop-guardian-v1"), allow(dead_code))]
+    pub(crate) fn trusted(descriptor: &[u8]) -> Option<bool> {
+        let owner = super::sid(super::section(descriptor, 4)?)?;
+        if !TRUSTED.contains(&owner) {
+            return Some(false);
+        }
+        grants_no_untrusted_mutation(descriptor)
+    }
+}
+
 /// The temporary directory in its long final-path spelling. `pin_root`
 /// refuses a short alias such as `RUNNER~1`, which `std::env::temp_dir`
 /// returns on some hosts, so fixtures that it pins start from this.
