@@ -3909,19 +3909,18 @@ Deviations from managed:
 - The RZ09-0581 and RZ09-0528 query gates are the guardian process's own;
   managed shares them with that process's other feature commands, which
   the guardian does not send.
-- A sampler preparation that outlives its 10 s bound is left to finish on
-  its reader thread, and no cycle starts.
+- A sampler preparation that outlives its 10 s bound, or that a stop
+  request ends, is left to finish on its reader thread, and no cycle
+  starts. The stop request is polled every 50 ms; managed's token cancels
+  the wait at once.
 
 The owner seams changed with this slice: `start_safety` takes the run's
 volatile-admission binding, which the owner and the sampler both observe
 through `observe_volatile_admission`, `query_adapter_power` takes the
 run's admitted contract, and `Host::system_session` is new.
 
-Not in this slice: the Windows temperature source. The CPU (PawnIO helper)
-and GPU (NVML) readers are Service modules under `service-live-readings-v1`,
-which cannot build beside the guardian, and their test isolation relies on
-`cfg(test)`, which a library does not see when a binary's tests link it.
-The host takes the source as an injected `TemperatureSource`.
+The host takes its temperature source as an injected `TemperatureSource`.
+The production source is the next section's.
 
 The tests run the journal in a temporary directory, with a junction for
 the reparse refusals, and the query, sampler, pin adapter and host signals
@@ -3929,6 +3928,88 @@ over scripted channels, collections, interface lists, sources, clocks and
 pins. Managed `FanStopAdapterPowerNativeVectorsTests` records the 07/8C
 query, states and level decoding that the protocol crate's tests compare.
 No test opens InpOut, a HID device, PawnIO, NVML or the real guardian store.
+
+### Guardian temperature source (slice 5d)
+
+`fan_stop_host::temperature::Temperatures` is the production
+`TemperatureSource`: managed `SafeWindowsFanTemperatureSource` as
+`So6120ServiceDutyPlatform.CreateTemperatureSource` builds it. It reads
+through the readers the Service's live readings use.
+
+- CPU: the installed `OpenBlade.CpuTemperature.exe --worker` helper in its
+  kill-on-close job, behind the read-only PawnIO admission before every
+  launch, under managed's reader (`cpu_worker::Supervisor`,
+  `InstalledLauncher`, `pawnio::admission`). `prepare` is `PrepareAsync`:
+  the Ready exchange within 10 s, never a temperature. A sample is one
+  exchange within 1 s, aged from its own request
+  (`Supervisor::sample_fresh`, which the Service's reader also uses).
+  Nothing is cached.
+- GPU: NVML behind the workload and D-state reads (`gpu_sampler`), through
+  `ReadAsync`, or `ReadForFanStopAsync` in the Custom end mode. The sampler
+  takes managed `ReadCoreAsync`'s three flags as its reader:
+  `ReadForFanStopAsync` reads an idle D0 GPU at once and never renews the
+  NVML session, borrowing a lease another reader holds and ending a session
+  it opened itself. A sample also reports managed's `GpuInactive` (the
+  counters report no workload) and `GpuPoweredDown` (D3 and no reported
+  workload; a D-state that changed under the read is Unknown, not D3).
+- Each reader runs on a thread the source owns. The supervisor's runtime
+  keeps observing its helper between samples, and the GPU thread ends a
+  held NVML session at the end of its lease, as managed's timer does. A
+  read asks both readers at once and returns when both have replied.
+- The cycle's cancellation stops the GPU sample after the step it is in. A
+  started CPU sample keeps its own 1 s bound. A cancelled read is no
+  reading.
+- Dropping the source ends both threads after the read they are in: the
+  NVML session ends, and the helper's job closes, which ends a helper that
+  still runs. The owner's thread never reads a sensor or waits for one, so
+  no reading delays the return to Automatic.
+- No value is judged in the source. An incomplete, implausible or stale
+  reading is the domain thermal policy's to refuse, and a cycle past its
+  bound is the sampler worker's.
+
+One implementation, two hosts. The Service is hosted by its binary and the
+guardian by the library, and the two never build together. The shared
+readers (`driver_trust`, `pawnio`, `nvml_library`, `gpu_sampler`) are
+private modules declared at both crate roots from the same files; the
+helper transport (`cpu_worker`) is the library's. A build therefore
+compiles each reader once, into the crate that hosts its process. The
+Service's own modules keep only its scheduling: the wait of an observation
+for its sample and what it publishes (`installed::gpu_temperature`,
+`installed::cpu_temperature`). `service-fan-stop-guardian-host-v1` gains
+`driver-api-trust` and D3DKMT for the readers. It still does not imply
+`installed-service-candidate`.
+
+Test isolation follows from that layout. Each crate's test build compiles
+its own copy of the readers with their `cfg(test)` stubs: the NVML loader
+returns no library, its Windows side, WinVerifyTrust and the process-wide
+gate and trust cache are not compiled, and the PawnIO catalog check is
+unsupported. A library module linked by a binary's tests would have lost
+those stubs. What remains is the set of production constructors a test
+must not call: the PawnIO machine (read-only SCM, registry and device-node
+queries), the installed helper's launcher and the Windows GPU probes.
+`fan_stop_host::temperature`'s tests scan every source file of the host
+crate and pin, for each of them, the exact files that may name it and how
+often, that each stub is in place, and that the readers are private
+modules of the two crate roots only. `Temperatures::installed` has no
+caller until the guardian's process shell composes it.
+
+Deviations from managed:
+
+- The CPU and GPU reads of one cycle run side by side; managed reads the
+  workload, the CPU and then the GPU in turn. No value differs.
+- The cancellation of a cycle is relayed to the readers within 20 ms and
+  does not interrupt a started CPU sample; managed's token cancels it and
+  retires the helper.
+- The native gates stay stricter than managed's, as for the Service: the
+  NVML library is admitted by its own gate, PawnIO is also checked before
+  each launch, and a session whose lease ends within 250 ms ends before a
+  sample starts.
+
+Managed `ServiceControlRuntimeTests.NativeGpuTemperatureVectors` records
+the sampler rows for all three readers, with both flags, and the native
+replay compares them step by step. The source's tests run the real
+supervisor, sampler, reader threads and sampler worker over in-memory
+helpers and a fake NVML.
 
 ## Submission, ambiguity and finite transport lifetime
 
