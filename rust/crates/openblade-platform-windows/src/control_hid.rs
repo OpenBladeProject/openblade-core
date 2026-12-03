@@ -17,6 +17,11 @@
 //! (forgets) its handle and operation, as the Service does. [`HidHandle`]
 //! stops its removal callbacks before closing the handle, and
 //! [`HidHandle::retire`] reports whether that unregistration succeeded.
+//!
+//! The Fan Stop admission's zero-access identity reader
+//! (`fan_stop_admission::hid`) stays separate: it opens without
+//! `FILE_FLAG_OVERLAPPED` and without a removal watch, and maps its
+//! failures to managed's HRESULT classes rather than to [`io::Error`].
 #![allow(unsafe_code)]
 
 use std::{
@@ -62,6 +67,29 @@ const IOCTL_HID_GET_FEATURE: u32 = 0x000B0192;
 /// The desired access of managed's operational open
 /// (`WindowsRazerHidEvidenceEvaluator.OperationalOpenParameters`).
 const READ_WRITE: u32 = GENERIC_READ | GENERIC_WRITE;
+
+/// One `CreateFileW` request. Managed's `OperationalOpenParameters` and
+/// `MetadataOnlyOpenParameters` differ only in their desired access.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct OpenParameters {
+    desired_access: u32,
+    share_mode: u32,
+    disposition: u32,
+    flags: u32,
+}
+
+impl OpenParameters {
+    /// Every open shares read and write, opens an existing collection and
+    /// is overlapped.
+    const fn with_access(desired_access: u32) -> Self {
+        Self {
+            desired_access,
+            share_mode: FILE_SHARE_READ | FILE_SHARE_WRITE,
+            disposition: OPEN_EXISTING,
+            flags: FILE_FLAG_OVERLAPPED,
+        }
+    }
+}
 
 /// The access a [`HidHandle`] is opened with. Every open shares read and
 /// write: shared OS access is not proof of sole ownership, so callers hold
@@ -122,18 +150,33 @@ impl std::error::Error for AccessFallbackFailed {
     }
 }
 
-/// [`HidAccess::ReadWriteOrMetadata`]'s sequence over `create`, which opens
-/// with a desired access: read/write, then zero access after
+/// The opens `access` asks for, each through `create`: one open for
+/// [`HidAccess::Metadata`] and [`HidAccess::ReadWrite`]; for
+/// [`HidAccess::ReadWriteOrMetadata`], read/write, then zero access after
 /// `ERROR_ACCESS_DENIED` only.
-fn open_with_access_fallback<H>(
-    mut create: impl FnMut(u32) -> io::Result<H>,
+fn open_as<H>(
+    access: HidAccess,
+    mut create: impl FnMut(OpenParameters) -> io::Result<H>,
 ) -> io::Result<(H, HidOpened)> {
-    let read_write = match create(READ_WRITE) {
+    match access {
+        HidAccess::Metadata => Ok((create(OpenParameters::with_access(0))?, HidOpened::Metadata)),
+        HidAccess::ReadWrite => Ok((
+            create(OpenParameters::with_access(READ_WRITE))?,
+            HidOpened::ReadWrite,
+        )),
+        HidAccess::ReadWriteOrMetadata => open_with_access_fallback(create),
+    }
+}
+
+fn open_with_access_fallback<H>(
+    mut create: impl FnMut(OpenParameters) -> io::Result<H>,
+) -> io::Result<(H, HidOpened)> {
+    let read_write = match create(OpenParameters::with_access(READ_WRITE)) {
         Ok(handle) => return Ok((handle, HidOpened::ReadWrite)),
         Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => error,
         Err(error) => return Err(error),
     };
-    match create(0) {
+    match create(OpenParameters::with_access(0)) {
         Ok(handle) => Ok((handle, HidOpened::AccessFallback)),
         Err(metadata) => Err(io::Error::new(
             metadata.kind(),
@@ -176,12 +219,7 @@ impl HidHandle {
     /// caller admits the opened collection through [`Self::describe`].
     pub fn open(path: &str, access: HidAccess) -> io::Result<Self> {
         let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
-        let create = |access| create_file(&path, access);
-        let (file, opened) = match access {
-            HidAccess::Metadata => (create(0)?, HidOpened::Metadata),
-            HidAccess::ReadWrite => (create(READ_WRITE)?, HidOpened::ReadWrite),
-            HidAccess::ReadWriteOrMetadata => open_with_access_fallback(create)?,
-        };
+        let (file, opened) = open_as(access, |parameters| create_file(&path, parameters))?;
         let removal = RemovalWatch::register(&file)?;
         Ok(Self {
             removal,
@@ -241,19 +279,18 @@ impl HidHandle {
     }
 }
 
-/// One `CreateFileW` of the NUL-terminated `path` with `access`: every
-/// open's share mode, disposition and flags.
-fn create_file(path: &[u16], access: u32) -> io::Result<OwnedHandle> {
+/// One `CreateFileW` of the NUL-terminated `path` with `parameters`.
+fn create_file(path: &[u16], parameters: OpenParameters) -> io::Result<OwnedHandle> {
     // SAFETY: The path is NUL-terminated. Null security attributes make
-    // the returned overlapped handle noninheritable.
+    // the returned handle noninheritable.
     let raw = unsafe {
         CreateFileW(
             path.as_ptr(),
-            access,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            parameters.desired_access,
+            parameters.share_mode,
             null(),
-            OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED,
+            parameters.disposition,
+            parameters.flags,
             null_mut(),
         )
     };
@@ -331,49 +368,31 @@ impl<const N: usize> FeatureOperation<N> {
     /// or a refusal to issue an operation again while it is outstanding:
     /// Windows still owns its buffer and `OVERLAPPED`.
     pub fn issue(&mut self, handle: &HidHandle) -> io::Result<()> {
+        let (storage, sending) = (self.storage, self.sending);
+        self.issue_with(handle, |raw| {
+            // SAFETY: The operation keeps this allocation through terminal
+            // completion; Win32 only accesses its UnsafeCell fields.
+            let storage = unsafe { storage.as_ref() };
+            submit(raw, storage, sending)
+        })
+    }
+
+    /// [`Self::issue`] around `submit`, which issues the IOCTL on the raw
+    /// handle and reports whether it completed synchronously: refuses a
+    /// second issue while one is outstanding and, once `submit` succeeds,
+    /// binds the operation to `handle`.
+    fn issue_with(
+        &mut self,
+        handle: &HidHandle,
+        submit: impl FnOnce(RawHandle) -> io::Result<bool>,
+    ) -> io::Result<()> {
         if self.outstanding {
             return Err(io::Error::other(
                 "the feature report is already outstanding",
             ));
         }
         let raw = handle.file.as_raw_handle();
-        let storage = self.storage();
-        let length = N as u32;
-        let frame = storage.buffer.get().cast();
-        // SAFETY: The caller's retained handle is live. The stable
-        // allocation owns buffer, event and OVERLAPPED until terminal completion.
-        let result = unsafe {
-            if self.sending {
-                DeviceIoControl(
-                    raw,
-                    IOCTL_HID_SET_FEATURE,
-                    frame,
-                    length,
-                    null_mut(),
-                    0,
-                    null_mut(),
-                    storage.overlapped.get(),
-                )
-            } else {
-                DeviceIoControl(
-                    raw,
-                    IOCTL_HID_GET_FEATURE,
-                    null(),
-                    0,
-                    frame,
-                    length,
-                    null_mut(),
-                    storage.overlapped.get(),
-                )
-            }
-        };
-        if result == 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
-                return Err(error);
-            }
-        }
-        self.synchronous = result != 0;
+        self.synchronous = submit(raw)?;
         self.outstanding = true;
         self.issued_on = Some(raw);
         Ok(())
@@ -490,10 +509,51 @@ impl<const N: usize> FeatureOperation<N> {
     }
 }
 
+/// Issues one feature IOCTL over `storage` on `raw`: whether it completed
+/// synchronously, or the driver's refusal. Pending is not an error.
+fn submit<const N: usize>(raw: RawHandle, storage: &Storage<N>, sending: bool) -> io::Result<bool> {
+    let length = N as u32;
+    let frame = storage.buffer.get().cast();
+    // SAFETY: The caller's retained handle is live. The stable allocation
+    // owns buffer, event and OVERLAPPED until terminal completion.
+    let result = unsafe {
+        if sending {
+            DeviceIoControl(
+                raw,
+                IOCTL_HID_SET_FEATURE,
+                frame,
+                length,
+                null_mut(),
+                0,
+                null_mut(),
+                storage.overlapped.get(),
+            )
+        } else {
+            DeviceIoControl(
+                raw,
+                IOCTL_HID_GET_FEATURE,
+                null(),
+                0,
+                frame,
+                length,
+                null_mut(),
+                storage.overlapped.get(),
+            )
+        }
+    };
+    if result == 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+            return Err(error);
+        }
+    }
+    Ok(result != 0)
+}
+
 /// `remaining`, rounded up to whole milliseconds so a wait never returns
 /// early and spins, and kept below `INFINITE`.
 fn wait_milliseconds(remaining: Duration) -> u32 {
-    u32::try_from(remaining.as_micros().div_ceil(1000))
+    u32::try_from(remaining.as_nanos().div_ceil(1_000_000))
         .unwrap_or(u32::MAX)
         .min(INFINITE - 1)
 }
