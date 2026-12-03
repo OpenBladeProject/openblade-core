@@ -144,6 +144,12 @@ impl<F: Files> Journal<F> {
         self.state.sequence
     }
 
+    /// The file's durable length so far: its header and every framed record.
+    /// An append is refused once it would pass [`MAXIMUM_FILE_BYTES`].
+    pub fn bytes(&self) -> usize {
+        self.length
+    }
+
     pub fn files(&self) -> &F {
         &self.files
     }

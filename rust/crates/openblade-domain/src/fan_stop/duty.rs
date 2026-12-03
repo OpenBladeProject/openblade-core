@@ -214,6 +214,11 @@ impl<B: Boundary> DutyOperation<B> {
     pub fn latest(&self) -> Option<&Checkpoint> {
         self.latest.as_ref()
     }
+    /// The most boundary calls this operation's [`DutyOperation::restore`]
+    /// makes.
+    pub fn restore_calls(&self) -> RestoreCalls {
+        RestoreCalls::most(self.three_channels)
+    }
     /// Set by any unresolved outcome; no later command is admitted.
     pub fn fenced(&self) -> bool {
         self.fenced
@@ -875,6 +880,36 @@ pub fn owned_stop_entry_allowed(
 /// are bounded by entry admission; Auto transfers by the 60 s Auto budget.
 pub fn owned_stop_transaction_allowed(restoring: bool, auto_elapsed: Option<i64>) -> bool {
     !restoring || auto_elapsed.is_some_and(|elapsed| elapsed < OWNED_STOP_AUTO_LIMIT)
+}
+
+/// The boundary calls one complete [`DutyOperation::restore`] makes at most,
+/// in managed `So6120DirectDutyAutoExit.Restore`'s shape: one exit claim; an
+/// expected observation before the selector, after it and after the other
+/// fields; and for every owned field that changes, its intent, a pre-write
+/// and an admitted observation, one submission, a confirming observation
+/// and one checkpoint. An owner that must keep Auto journalable prices these
+/// calls in its own records ([`DutyOperation::restore_calls`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RestoreCalls {
+    pub claims: usize,
+    pub observations: usize,
+    pub intents: usize,
+    pub submissions: usize,
+    pub checkpoints: usize,
+}
+
+impl RestoreCalls {
+    /// Every owned field changes: the most calls a restore makes.
+    fn most(three_channels: bool) -> Self {
+        let fields = Controls::handback_order(three_channels).len();
+        Self {
+            claims: 1,
+            observations: 3 + 3 * fields,
+            intents: fields,
+            submissions: fields,
+            checkpoints: fields,
+        }
+    }
 }
 
 /// Managed `ObserveStoppedCoast`'s bound: at most four observations, one

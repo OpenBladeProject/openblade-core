@@ -16,7 +16,7 @@ use openblade_domain::fan_stop::journal::{
 };
 use openblade_domain::fan_stop::mailbox::{
     AutoStep, BytePort, Interrupt, Ledger, Mailbox, MailboxField, Options, Pacing, PortRaised,
-    Prerequisites, Release, StopStep,
+    Prerequisites, Release, StopStep, published_commands,
 };
 use openblade_domain::fan_stop::reservation::OperationId;
 use serde_json::{Value, json};
@@ -91,6 +91,8 @@ struct Controller {
     ambiguous_publish: Option<usize>,
     /// The publish that wrote the direct-duty selector.
     selector_publish: Option<usize>,
+    /// Fan 1's actual duty reads this whatever its staging.
+    stuck_actual: Option<u8>,
     calls: usize,
     releases: usize,
 }
@@ -104,6 +106,7 @@ impl Controller {
             publishes: 0,
             ambiguous_publish: None,
             selector_publish: None,
+            stuck_actual: None,
             calls: 0,
             releases: 0,
         };
@@ -132,7 +135,9 @@ impl Controller {
             }
         }
         let direct = self.registers[0x1A] == 0xFE;
-        self.registers[0xB0] = if direct { self.registers[0xB8] } else { 50 };
+        self.registers[0xB0] =
+            self.stuck_actual
+                .unwrap_or(if direct { self.registers[0xB8] } else { 50 });
         self.registers[0xB1] = if direct { self.registers[0xB9] } else { 60 };
         if command == 0xA0 {
             self.mailbox[0xA0] = self.registers[target];
@@ -203,6 +208,10 @@ impl BytePort for Shared {
 struct Session {
     next_id: u64,
     outcomes: Vec<TransferOutcome>,
+    prepares: usize,
+    publications: usize,
+    /// Every prepare is refused, so each command is known unsent.
+    refuse_prepare: bool,
 }
 
 impl Prerequisites for Session {
@@ -211,9 +220,11 @@ impl Prerequisites for Session {
         OperationId::parse(&format!("00000000-0000-0000-0000-{:012x}", self.next_id)).unwrap()
     }
     fn prepare(&mut self, _: &MailboxRequest) -> Result<bool, Interrupt> {
-        Ok(true)
+        self.prepares += 1;
+        Ok(!self.refuse_prepare)
     }
     fn admit_publication(&mut self, _: &MailboxRequest) -> Result<bool, Interrupt> {
+        self.publications += 1;
         Ok(true)
     }
 }
@@ -249,6 +260,18 @@ struct Guardian {
     owner: Owner,
     sequence: i64,
     restoring: bool,
+    calls: Calls,
+    fences: Vec<DutyFailure>,
+}
+
+/// The duty boundary calls a test counts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Calls {
+    claims: usize,
+    observations: usize,
+    intents: usize,
+    submissions: usize,
+    checkpoints: usize,
 }
 
 impl Boundary for Guardian {
@@ -259,10 +282,12 @@ impl Boundary for Guardian {
         Ok(true)
     }
     fn claim_exit(&mut self, _: &Checkpoint) -> Result<bool, Raised> {
+        self.calls.claims += 1;
         self.restoring = true;
         Ok(true)
     }
     fn read_duty(&mut self) -> Result<ReadResult, Raised> {
+        self.calls.observations += 1;
         let read = self.mailbox.read_duty(&mut self.session, &mut self.pacing);
         self.sequence += 1;
         Ok(ReadResult {
@@ -273,12 +298,14 @@ impl Boundary for Guardian {
         })
     }
     fn record_intent(&mut self, _: &Owner, _: &Mutation, _: &Observation) -> Result<bool, Raised> {
+        self.calls.intents += 1;
         Ok(true)
     }
     fn admit_write(&mut self, _: &Owner, _: &Mutation) -> Result<bool, Raised> {
         Ok(true)
     }
     fn submit(&mut self, mutation: &Mutation, _: &Observation) -> Result<WriteResult, Raised> {
+        self.calls.submissions += 1;
         let (session, pacing) = (&mut self.session, &mut self.pacing);
         Ok(if self.restoring {
             let step = AutoStep::for_mutation(mutation.register, mutation.value).ok_or(Raised)?;
@@ -297,9 +324,11 @@ impl Boundary for Guardian {
         Ok(true)
     }
     fn record_checkpoint(&mut self, _: &Checkpoint) -> Result<bool, Raised> {
+        self.calls.checkpoints += 1;
         Ok(true)
     }
-    fn record_fence(&mut self, _: &Owner, _: DutyFailure) -> Result<bool, Raised> {
+    fn record_fence(&mut self, _: &Owner, reason: DutyFailure) -> Result<bool, Raised> {
+        self.fences.push(reason);
         Ok(true)
     }
 }
@@ -321,6 +350,8 @@ fn guardian(controller: &Shared) -> DutyOperation<Guardian> {
         owner: owner.clone(),
         sequence: 0,
         restoring: false,
+        calls: Calls::default(),
+        fences: Vec::new(),
     };
     DutyOperation::new(owner, boundary, false)
 }
@@ -436,10 +467,96 @@ fn an_owned_stop_is_verified_by_one_snapshot_and_fences_on_change() {
     let changed = operation.verify_owned_stop();
     assert_eq!(changed.disposition, Disposition::Unresolved);
     assert!(operation.fenced());
+    assert_eq!(operation.boundary().fences, [DutyFailure::StateChanged]);
     assert_eq!(operation.restore().failure, DutyFailure::AlreadyUsed);
     // Nothing was written back: FE and the changed staging remain.
     let registers = controller.0.borrow().registers;
     assert_eq!([registers[0x1A], registers[0xB8]], [0xFE, 30]);
+}
+
+/// `VerifyOwnedStop`'s wrong-state arm: the owned controls with FE still
+/// active, but a fan running, fence `StateChanged` without any write.
+#[test]
+fn an_owned_stop_with_running_duty_fences_state_changed() {
+    let controller = Shared(Rc::new(RefCell::new(Controller::baseline())));
+    let mut operation = guardian(&controller);
+    assert!(
+        operation
+            .enter(profile::BALANCED, Duties::STOP, 2)
+            .direct_entry_confirmed
+    );
+    controller.0.borrow_mut().stuck_actual = Some(30);
+    let selector = controller.0.borrow().selector_publish;
+    let verified = operation.verify_owned_stop();
+    assert_eq!(verified.disposition, Disposition::Unresolved);
+    assert!(verified.observation.is_none());
+    assert!(operation.fenced());
+    assert_eq!(operation.boundary().fences, [DutyFailure::StateChanged]);
+    let controller = controller.0.borrow();
+    assert_eq!(controller.selector_publish, selector);
+    assert_eq!(
+        [controller.registers[0x1A], controller.registers[0xB8]],
+        [0xFE, 0]
+    );
+}
+
+/// `VerifyOwnedStop`'s catch-all arm: a verification read that is known
+/// unsent still fences, as `CommandUnresolved`, and publishes nothing.
+#[test]
+fn an_unsent_verification_read_fences_command_unresolved() {
+    let controller = Shared(Rc::new(RefCell::new(Controller::baseline())));
+    let mut operation = guardian(&controller);
+    assert!(
+        operation
+            .enter(profile::BALANCED, Duties::STOP, 2)
+            .direct_entry_confirmed
+    );
+    operation.boundary_mut().session.refuse_prepare = true;
+    let publishes = controller.0.borrow().publishes;
+    let verified = operation.verify_owned_stop();
+    assert_eq!(verified.disposition, Disposition::Unresolved);
+    assert!(operation.fenced());
+    assert_eq!(
+        operation.boundary().fences,
+        [DutyFailure::CommandUnresolved]
+    );
+    assert_eq!(controller.0.borrow().publishes, publishes);
+}
+
+/// The restore makes exactly the calls [`DutyOperation::restore_calls`]
+/// prices when every owned field changes, and each of its transfers
+/// publishes the commands `mailbox::published_commands` counts: the shape
+/// an owner prices to keep Auto journalable.
+#[test]
+fn a_restore_makes_the_calls_its_owner_prices() {
+    let controller = Shared(Rc::new(RefCell::new(Controller::baseline())));
+    let mut operation = guardian(&controller);
+    assert!(
+        operation
+            .enter(profile::BALANCED, Duties::STOP, 2)
+            .success()
+    );
+    let guardian = operation.boundary_mut();
+    guardian.calls = Calls::default();
+    let (prepares, publications) = (guardian.session.prepares, guardian.session.publications);
+    assert_eq!(operation.restore().failure, DutyFailure::None);
+    let priced = operation.restore_calls();
+    let guardian = operation.boundary();
+    assert_eq!(
+        guardian.calls,
+        Calls {
+            claims: priced.claims,
+            observations: priced.observations,
+            intents: priced.intents,
+            submissions: priced.submissions,
+            checkpoints: priced.checkpoints,
+        }
+    );
+    let commands =
+        priced.observations * guardian.mailbox.snapshot_commands() * published_commands(false)
+            + priced.submissions * published_commands(true);
+    assert_eq!(guardian.session.prepares - prepares, commands);
+    assert_eq!(guardian.session.publications - publications, commands);
 }
 
 /// A refused owned-Stop entry (managed `EnterStopped` when entry admission
