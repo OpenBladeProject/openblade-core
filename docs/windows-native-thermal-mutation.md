@@ -4244,11 +4244,21 @@ nothing is replayed, nothing is dispatched, and Fan Stop requires recovery
 for the rest of the process. The backend drops the lease only on the
 owner's released receipt.
 
+What the writers' pause does not reach is refused by name. A lighting
+request is refused before the read-only resolution of a latched doubt, the
+keyboard maintenance step returns before it reads or neutralizes anything,
+and the display-brightness release at a boundary replies managed's
+guardian-blocked message and stays owed. Both boundaries return the owned
+Stop to Auto before they release the keyboard and the brightness usage, so
+a release still refused is one the owner did not finish in time.
+
 The fence is one state on the handle the startup read already shared:
 Clear, delegated, or recovery required. Recovery is required when the
 startup disposition was not Clear, and from any fence raised later (an
 unresolved dispatch or Auto, evidence that regressed, an unowned operation,
-an expired Stop confirmation, an unresolved transaction at a Stop request).
+an expired Stop confirmation, an unresolved transaction at a Stop request,
+which includes a latched lighting doubt, as managed's pending write
+confirmation does).
 Nothing in the process clears it.
 
 Returning to Auto. A Stop or Auto request waits for the owner under
@@ -4271,7 +4281,9 @@ ends in one latched Auto request, never repeated:
 
 A power boundary to battery, or to a supply only the owner may classify,
 keeps the Stop: the lifecycle trigger's debt stays paused by the delegation
-and runs once the owner releases. A known stronger supply releases first.
+and runs once the owner releases. For a known supply the next maintenance
+pass publishes managed's deferral message as the status message of one
+publication. A known stronger supply releases first.
 
 Deviations from managed:
 
@@ -4296,16 +4308,24 @@ Deviations from managed:
   observation is available; managed returns its cached status.
 - The status keeps Windows' power classification while delegated; managed
   publishes the owner's adapter reading (`ObserveGuardianPowerSource`).
-- Managed's fan authority epoch has no native counterpart; a confirmed Stop
-  is recorded in history only.
+- Managed retires ordinary manual-fan ownership at a confirmed Stop
+  (`AdvanceFanAuthorityEpoch`). Native does not: on RZ09-0581 manual fans
+  leave no confirmed preset, so the entry admission, which needs a confirmed
+  Balanced one, refuses a Stop while the Service's manual fans are in
+  effect. An ownership record left over fans that something else returned to
+  Automatic is kept; Stop's handback then finds nothing to change.
+- An Auto asked for while a Stop is still taking its hardware lease is held
+  and forwarded once the client has the operation; managed serializes the
+  two under its operation gate.
 - A system shutdown allows the Service about 5 s. A Stop still held then is
   handed back by the owner on its own, and the next start finds its
   reservation unresolved.
 
-Left for later: automatic Stop entry, Resume automatic Stop, the Battery
-Saver fan stop restore at a low-power boundary, the guardian's NVML refusal
-diagnostics, and retiring the fixture replay `fan_stop_guardian.rs` once the
-development host's Fan Stop scenario is rebuilt over this backend.
+Left for later: automatic Stop entry, Resume automatic Stop, the guardian's
+NVML refusal diagnostics, and a read-only adapter query for the entry
+admission. The fixture replay `fan_stop_guardian.rs` still coexists with
+this backend, driven only by the development host's Fan Stop scenario; its
+retirement is decided when the Windows client is composed.
 
 ## Submission, ambiguity and finite transport lifetime
 
