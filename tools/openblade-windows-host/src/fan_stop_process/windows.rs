@@ -156,8 +156,10 @@ fn run() -> io::Result<i32> {
     };
     let files = Store::open(Path::new(&run.store))?;
     // The host keeps this run's journal in the guardian store the Service
-    // inspects, so the store the arguments name must be that directory. Any
-    // other is refused as managed refuses a store path it cannot admit.
+    // inspects, so the store the arguments name must be that directory.
+    // Managed admits any protected directory with the store's name; this is
+    // deliberately stricter. Any other is refused as an argument (exit 2),
+    // before anything is read or recorded.
     if !guardian_store::is_guardian_store(&files.directory)? {
         return Ok(REFUSED);
     }
@@ -857,10 +859,7 @@ type Composed = WindowsHost<WindowsAdapterChannel, fn() -> Temperatures>;
 /// installed CPU helper and NVML, and the 07/8C query on the exact control
 /// collection under the delegated lease.
 #[cfg(not(test))]
-fn windows_host(
-    request: &StopRequest,
-    shell: Shell,
-) -> Result<(Composed, MonotonicClock), Failure> {
+fn owner_host(request: &StopRequest, shell: Shell) -> Result<(Composed, MonotonicClock), Failure> {
     Ok(super::host::windows_host(
         request,
         shell,
@@ -870,9 +869,11 @@ fn windows_host(
 }
 
 /// No test build composes the installed temperature source
-/// (`fan_stop_host::temperature`), so this one refuses.
+/// (`fan_stop_host::temperature`), so this one refuses. This is why the
+/// owner's `make` stays fallible: a refusal after the exclusion is
+/// recorded like any other.
 #[cfg(test)]
-fn windows_host(_: &StopRequest, _: Shell) -> Result<(Composed, MonotonicClock), Failure> {
+fn owner_host(_: &StopRequest, _: Shell) -> Result<(Composed, MonotonicClock), Failure> {
     Err(Failure::new(
         "InvalidOperationException",
         "No test build composes the guardian's installed temperature source.",
@@ -968,7 +969,7 @@ fn run_owner(
         caller: signals.clone(),
     };
     let shell = handles::shell(signals, service.clone(), files, reservation);
-    match owner.execute(|request| windows_host(request, shell)) {
+    match owner.execute(|request| owner_host(request, shell)) {
         Exit::Ended(_) => {
             outbox.close();
             // The terminal status is sent before the owner exits.

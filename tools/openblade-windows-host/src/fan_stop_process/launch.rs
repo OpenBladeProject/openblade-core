@@ -3,7 +3,7 @@
 //! command line (`So6120GuardianProcess.AppendArgument`, 253-272).
 
 use super::handles::Observed;
-use openblade_domain::fan_stop::reservation::OperationId;
+use openblade_domain::fan_stop::reservation::{DIRECTORY, OperationId};
 
 /// The installed guardian image's name (managed `Program.cs` 20-21). The
 /// native build installs under the same name.
@@ -12,9 +12,6 @@ pub const IMAGE_NAME: &str = "OpenBlade.FanStop.Guardian.exe";
 /// The Service image the reservation's process must run (managed
 /// `Program.cs` 31-32): beside the guardian.
 pub const SERVICE_IMAGE_NAME: &str = "OpenBlade.Service.exe";
-
-/// The store's own directory name (managed `FanStopGuardianStore`).
-pub const STORE_DIRECTORY: &str = "FanStopGuardian";
 
 /// Managed's pipe-name prefix and its bound in UTF-16 units.
 const PIPE_PREFIX: &str = "OpenBlade.FanStop.";
@@ -80,7 +77,7 @@ fn store_path(path: &str) -> bool {
         })
         && components
             .last()
-            .is_some_and(|last| last.eq_ignore_ascii_case(STORE_DIRECTORY))
+            .is_some_and(|last| last.eq_ignore_ascii_case(DIRECTORY))
 }
 
 /// Managed's argument admission after the image checks (`Program.cs`

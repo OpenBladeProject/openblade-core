@@ -676,15 +676,15 @@ fn the_test_builds_compile_no_real_supplier() {
     // Its one caller is production-only too: the test build's twin refuses.
     has(
         GUARDIAN_COMPOSITION,
-        "#[cfg(not(test))]\nfn windows_host(\n",
+        "#[cfg(not(test))]\nfn owner_host(request: &StopRequest, shell: Shell)",
     );
     has(
         GUARDIAN_COMPOSITION,
-        "#[cfg(test)]\nfn windows_host(_: &StopRequest, _: Shell) -> Result<(Composed, MonotonicClock), Failure> {\n    Err(",
+        "#[cfg(test)]\nfn owner_host(_: &StopRequest, _: Shell) -> Result<(Composed, MonotonicClock), Failure> {\n    Err(",
     );
     assert_eq!(
         sources[GUARDIAN_COMPOSITION]
-            .matches("fn windows_host(")
+            .matches("fn owner_host(")
             .count(),
         2
     );
