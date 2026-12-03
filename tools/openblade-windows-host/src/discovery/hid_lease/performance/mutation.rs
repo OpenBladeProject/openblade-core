@@ -1019,7 +1019,7 @@ impl Power {
         }
     }
 }
-use openblade_protocol::adapter_power::watts;
+use openblade_protocol::adapter_power::{AdapterPowerQuery, watts};
 impl<P: Port> Attempt<'_, P, ReadAdmission> {
     pub(super) async fn read_power(
         &mut self,
@@ -1029,9 +1029,11 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         limit: Limit<'_>,
     ) -> Option<Power> {
         self.checkpoint(authorize, admission, limit).ok()?;
-        let query = RazerReport::create(id, 7, 0x8c, &[0, 0]).ok()?;
+        // The protocol crate's shared 07/8C query (the guardian's too).
+        let query = AdapterPowerQuery::new(id);
         let mut frame = [0; FRAME_LENGTH];
         frame[1..].copy_from_slice(&query.encode());
+        let query = query.request();
         self.transfer(Transfer::SendGetter(frame), limit)
             .await
             .ok()?;
