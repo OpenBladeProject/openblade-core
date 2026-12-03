@@ -1152,7 +1152,12 @@ fn refusals_after_the_port_opens_send_no_command() {
     let mut world = World::admitted();
     world.competing_from = Some(5);
     let (world, started, _) = run(world);
-    ended(started);
+    let end = ended(started);
+    assert!(
+        refused_detail(&end).contains("requires a resolved USB-C power source"),
+        "{}",
+        describe(&end)
+    );
     assert_eq!(
         world.borrow().safety_end_detail.as_deref(),
         Some(
