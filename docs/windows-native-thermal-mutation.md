@@ -3896,8 +3896,29 @@ Deviations from managed:
   builds the three signals that host takes into its `Shell`: the caller's
   stop, the reservation re-read against the original, and the retained
   Service's liveness, which the sampler's reader thread may also ask.
-- The exclusion is taken after `Starting`, where managed selects the
-  firmware contract first; neither reads or opens anything in between.
+- The proxy writes the identity frame without managed's 5 s deadline on
+  standard output. Slice 6 must keep the Service's own bounded read of
+  that frame (`WindowsFanStopGuardianClient.cs` 154).
+- The installed image and its directory are checked over the rules that
+  apply to them: an inherit-only rule, such as Program Files'
+  `(A;OICIIOID;GA;;;CO)`, grants nothing on the object, and managed, which
+  ignores generic rights, admits it too. An effective grant of a write,
+  delete, ownership or permission right, generic ones included, to an
+  untrusted principal is refused. The store keeps reading every rule, as
+  the Service's startup read does: Setup creates it with a protected
+  SYSTEM and Administrators DACL, which carries no template.
+- The owner connects to the Service's pipe at the identification level,
+  as the other native clients do, so the Service can read its token. It
+  still checks the pipe server's process.
+- A panic after the exclusion is taken publishes `RecoveryRequired` and
+  parks with the exclusion and everything the engine holds; the engine
+  keeps its pin and port through an unwind. Managed refuses an exception
+  it can prove sent no EC command; a panic carries no such proof. The
+  guardian builds with `panic = "unwind"`, the default for this crate.
+- The exclusion is taken after `Starting`, where managed first selects the
+  firmware contract, reading the host family and firmware metadata
+  (`Program.cs` 206-211); here that read follows the exclusion, inside the
+  engine. Neither opens InpOut or a HID device before the exclusion.
 - A `Refused` whose recording fails reports the recording's failure and no
   progress reason; managed reports the original admission failure.
 - The store path is admitted only already normalized, where managed
@@ -3905,6 +3926,15 @@ Deviations from managed:
   managed ignores case; and session zero is read from the process token.
 - A lost observation of the Service process counts as its exit: the hold
   ends in Auto, and the proxy stops its pump.
+
+Kept from managed, or more conservative than it:
+
+- An unresolved engine outcome keeps the exclusion held, including a
+  journal found incomplete after a confirmed native release, where managed
+  has already released it in `acquisition.Dispose()`.
+- Any process that can create `Global\OpenBlade.SO6120.SupervisedDirectDuty`
+  first, a standard user's included, makes every owner refuse Stop. Managed
+  has the same exposure; it denies Stop and cannot start one.
 
 ## Submission, ambiguity and finite transport lifetime
 
