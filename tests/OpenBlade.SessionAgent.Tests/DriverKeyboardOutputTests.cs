@@ -120,13 +120,115 @@ public sealed class DriverKeyboardOutputTests
         Assert.True(rig.Output.TryReleaseDelivered());
         Assert.Empty(rig.HeldInWindows);
 
-        var focus = new Rig();
-        Assert.True(focus.Function.Handle(new(0x3F, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
-        focus.Decision = DriverOutputDecision.TargetChanged;
-        Assert.False(focus.Function.Handle(new(0x3F, false), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
-        Assert.True(focus.Function.OutputUncertain);
-        Assert.False(focus.Exit().MayRelease);
+        // Any other refusal of a forwarded function-row key stays uncertain.
+        var other = new Rig();
+        Assert.True(other.Function.Handle(new(0x3F, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        other.FunctionDecision = DriverOutputDecision.TargetChanged;
+        Assert.False(other.Function.Handle(new(0x3F, false), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        Assert.True(other.Function.OutputUncertain);
+        Assert.False(other.Exit().MayRelease);
     }
+
+    [Fact]
+    public void AForwardedFunctionKeyFollowsFocusWhileTheSnapTapTargetChanged()
+    {
+        // Alt+F4: F4 down reaches the old window, which closes before F4 up is sent.
+        var rig = new Rig { FunctionDecision = DriverOutputDecision.Allowed };
+        Assert.True(rig.Function.Handle(new(0x3E, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        rig.Decision = DriverOutputDecision.TargetChanged;
+        Assert.True(rig.Function.Handle(new(0x3E, false), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        Assert.False(rig.Function.Faulted);
+        Assert.False(rig.Function.OutputUncertain);
+        Assert.Empty(rig.HeldInWindows);
+        Assert.Equal(0, rig.Output.DeliveredCount);
+
+        // A/D output stays bound to its target.
+        Assert.False(rig.Snap.Handle(ADown));
+        Assert.Empty(rig.HeldInWindows);
+    }
+
+    [Fact]
+    public void AStopReleasesADeliveredFunctionKeyAfterFocusMovedButNotAnAdKey()
+    {
+        var rig = new Rig { FunctionDecision = DriverOutputDecision.Allowed };
+        Assert.True(rig.Function.Handle(new(0x3E, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        rig.Decision = DriverOutputDecision.TargetChanged;
+        Assert.True(rig.Output.TryReleaseDelivered());
+        Assert.Empty(rig.HeldInWindows);
+
+        var mixed = new Rig { FunctionDecision = DriverOutputDecision.Allowed };
+        Assert.True(mixed.Snap.Handle(ADown));
+        Assert.True(mixed.Function.Handle(new(0x3E, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        mixed.Decision = DriverOutputDecision.TargetChanged;
+        Assert.False(mixed.Output.TryReleaseDelivered());
+        Assert.False(mixed.Output.ReleaseUncertain);
+        // A's refusal is decided before submission, so F4 is still released after it.
+        Assert.Equal(new ushort[] { 0x1E }, mixed.HeldInWindows);
+        Assert.Equal(1, mixed.Output.DeliveredCount);
+    }
+
+    [Fact]
+    public void AFunctionKeyDeferredByTheTransportUsesItsOwnDecisionToNameTheStop()
+    {
+        // The stop arrives during the send's admission while the A/D target also moved.
+        var rig = new Rig { FunctionDecision = DriverOutputDecision.Allowed, Decision = DriverOutputDecision.TargetChanged };
+        rig.DeferFunctionAs = DriverOutputDecision.StopRequested;
+        Assert.False(rig.Function.Handle(new(0x3F, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        Assert.True(rig.Output.FunctionStopRefused);
+        Assert.Equal((ushort)0x3F, rig.Output.FunctionRefusedDown);
+        Assert.Empty(rig.Submitted);
+    }
+
+    [Fact]
+    public void TheWorkerWiringBindsOnlyAdOutputToTheTargetAndChecksTheStopAtSubmission()
+    {
+        bool stopping = false;
+        bool stopRequested = false;
+        var sent = new List<(SnapTapKeyStroke Stroke, bool? FinalCheck)>();
+        DriverKeyboardOutput output = SnapTapDriverLoop.CreateOutput(() => DriverOutputDecision.TargetChanged,
+            () => stopping, () => stopRequested, (stroke, canSubmit) =>
+            {
+                bool? allowed = canSubmit?.Invoke();
+                if (allowed == false) { throw new KeyboardSubmissionDeferredException(); }
+                sent.Add((stroke, allowed));
+            });
+
+        Assert.Equal(DriverOutputDecision.TargetChanged, output.Send(ADown));
+        output.SendFunctionRow(new(0x3E, true));
+        // The final check is the stop-only decision, not the A/D transport default.
+        Assert.Equal((new SnapTapKeyStroke(0x3E, true), (bool?)true), Assert.Single(sent));
+
+        stopRequested = true;
+        Assert.Throws<KeyboardSubmissionDeferredException>(() => output.SendFunctionRow(new(0x3E, false)));
+        Assert.True(output.FunctionStopRefused);
+        stopping = true;
+        output.SendFunctionRow(new(0x3E, false));
+        Assert.Equal(0, output.DeliveredCount);
+    }
+
+    [Theory]
+    [InlineData(true, false, false, false, false, 0, true)]
+    [InlineData(false, false, false, false, false, 0, false)]
+    [InlineData(true, true, false, false, false, 0, false)]
+    [InlineData(true, false, true, false, false, 0, false)]
+    [InlineData(true, false, false, true, false, 0, false)]
+    [InlineData(true, false, false, false, true, 0, false)]
+    [InlineData(true, false, false, false, false, 1, false)]
+    public void AForegroundLossPausesOnlyAfterADrainedCertainStop(bool loss, bool failed, bool session, bool snap,
+        bool function, int delivered, bool expected)
+    {
+        DiagnosticFailure failure = new("SnapTapWorker", "Run", "InputLoop", "x", false);
+        Assert.Equal(expected, SnapTapDriverLoop.CanTakeForegroundPause(loss, failed, session ? failure : null,
+            snap ? failure : null, function ? failure : null, delivered));
+    }
+
+    [Theory]
+    [InlineData(false, false, (int)DriverOutputDecision.Allowed)]
+    [InlineData(false, true, (int)DriverOutputDecision.StopRequested)]
+    [InlineData(true, true, (int)DriverOutputDecision.Allowed)]
+    [InlineData(true, false, (int)DriverOutputDecision.Allowed)]
+    public void FunctionRowOutputIsRefusedOnlyByTheStop(bool stopping, bool stopRequested, int expected) =>
+        Assert.Equal((DriverOutputDecision)expected, SnapTapDriverLoop.FunctionRowOutputDecision(stopping, stopRequested));
 
     [Fact]
     public void AnyOtherFailureKeepsTheStopFailed()
@@ -231,9 +333,14 @@ public sealed class DriverKeyboardOutputTests
     {
         internal Rig()
         {
-            Output = new DriverKeyboardOutput(() => Submitted.Count >= RefuseAfter ? DriverOutputDecision.StopRequested : Decision, stroke =>
+            Action<SnapTapKeyStroke> submit = stroke =>
             {
                 if (FailSubmit) { throw new IOException("uncertain"); }
+                if (DeferFunctionAs is { } functionLate && stroke.ScanCode is not (0x1E or 0x20))
+                {
+                    FunctionDecision = functionLate;
+                    throw new KeyboardSubmissionDeferredException();
+                }
                 if (DeferSubmitAs is { } late)
                 {
                     // The transport's own final check refuses before DeviceIoControl.
@@ -243,13 +350,22 @@ public sealed class DriverKeyboardOutputTests
                 Submitted.Add(stroke);
                 if (stroke.IsDown) { HeldInWindows.Add(stroke.ScanCode); }
                 else { HeldInWindows.Remove(stroke.ScanCode); }
-            });
+            };
+            // The function-row decision follows Decision unless a test sets its own,
+            // as the production loop's focus-independent decision does.
+            Output = new DriverKeyboardOutput(Decide, submit,
+                () => FunctionDecision is { } function && Submitted.Count < RefuseAfter ? function : Decide(), submit);
             Snap = new SnapTapDriverInputProcessor(Output.SendBatch);
             Assert.True(Snap.Enable());
             Function = new FunctionRowDriverInputProcessor(Output.SendFunctionRow, _ => { }, () => { });
         }
 
+        private DriverOutputDecision Decide() =>
+            Submitted.Count >= RefuseAfter ? DriverOutputDecision.StopRequested : Decision;
+
         internal DriverOutputDecision Decision { get; set; } = DriverOutputDecision.Allowed;
+        internal DriverOutputDecision? FunctionDecision { get; set; }
+        internal DriverOutputDecision? DeferFunctionAs { get; set; }
         internal int RefuseAfter { get; set; } = int.MaxValue;
         internal bool FailSubmit { get; set; }
         internal DriverOutputDecision? DeferSubmitAs { get; set; }
