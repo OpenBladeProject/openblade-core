@@ -488,9 +488,10 @@ async fn a_supply_increase_pauses_automatic_stop_and_a_decrease_does_not() {
 /// the adapter class a write step reads reaches the power boundary when the
 /// step reads it, before any later request captures the eligibility. A
 /// Resume right after the write arms and stays armed, and the class the
-/// step read is the baseline the next one compares with. The reader's own
-/// class stays the limited adapter under unchanged Windows AC, so only the
-/// step reads the full one.
+/// step read is the baseline the next one compares with. The write drops
+/// the reader's kept class
+/// (`fan_stop_guardian::can_stop::a_write_or_a_delegation_drops_the_kept_class`),
+/// so only the step's queued reading can carry the full adapter there.
 #[tokio::test]
 async fn a_write_step_s_adapter_reading_reaches_the_power_boundary_first() {
     let guarded = armed().await;
@@ -505,7 +506,7 @@ async fn a_write_step_s_adapter_reading_reaches_the_power_boundary_first() {
     guarded.adapter(FULL);
     let reply = guarded.rig.set(1, value(2, 1)).await;
     assert_eq!(reply["result"]["status"], 1, "{reply}");
-    assert_eq!(guarded.kept(), Some(power::USB_C));
+    assert_eq!(guarded.kept(), None);
     assert_eq!(automation(&guarded).await, (json!(2), json!(2)));
     let reply = guarded.rig.request(resume(2)).await;
     assert_eq!(reply["result"]["message"], RESUME_WAITING);
