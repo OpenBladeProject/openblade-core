@@ -1,14 +1,19 @@
-# Native Service keyboard lighting (slices L1 to L3)
+# Native Service keyboard lighting (slices L1 to L4a)
 
 A Service built with `service-lighting-v1` serves `setLightingOverride` on
 exact RZ09-0581 (`1532:02E0`). Slice L1 admits the keyboard Off with every
 logo mode. Slice L2 adds the keyboard matrix on its second HID collection and
 the Static effect, drawn by a Service-owned renderer with managed's 5 s
 keepalive. Slice L3 adds the animated effects on a Service-owned frame
-stream, `stepKeyboardBrightness` and `setLightingRefreshRate`. The feature is
-source-reviewed against managed and the reviewed capture evidence, has
-software failure and recovery tests, and has not been run on a laptop. Both
-package readers refuse it by name, so no packaged image carries it.
+stream, `stepKeyboardBrightness` and `setLightingRefreshRate`. Slice L4a
+(`service-lighting-policy-v1`) adds the lighting policy status members, the
+typed bodies of the nine lighting policy and host-input requests, managed's
+refusals for the four it refuses on this model, and the OpenBlade keyboard
+lighting control mode ([The lighting policy](#the-lighting-policy-slice-l4a)).
+The features are source-reviewed against managed and the reviewed capture
+evidence, have software failure and recovery tests, and have not been run on
+a laptop. Both package readers refuse each by name, so no packaged image
+carries them.
 
 ## Commands and admission
 
@@ -544,13 +549,102 @@ Also stricter:
   older schema, or lighting that managed's visibility normalization changes)
   and preserves its bytes for managed.
 
+## The lighting policy (slice L4a)
+
+`service-lighting-policy-v1` implies `service-lighting-v1` and
+`service-profiles-v1`. It sends no command: each request below refuses,
+saves a preference or publishes status. The shared rules are in
+`openblade_domain::lighting_policy`; the host reads the published status,
+the low-power gate and the saved preferences
+(`installed/lighting_policy.rs`, `service_status/lighting_policy.rs`).
+
+### Status members
+
+Every status carries managed's lighting policy members:
+
+| Member | Native value |
+|---|---|
+| `lightingRendererOwnership` | the renderer this process owns, by managed's `OwnershipFor`; None while the device is unverified or once a low-power boundary ended the renderer |
+| `lightingSuppressions` | `[]`: native has no suppression yet |
+| `keyboardLightingControlMode` | the saved mode in the owner's view, OpenBlade otherwise |
+| `alwaysOverrideExternalLightingChanges` | the saved policy in the owner's view, false otherwise |
+| `lightingRefreshRate` | the saved rate when the published capabilities list it, otherwise 30 Hz; 30 Hz outside the owner's view |
+
+The owner's view reads the committed preferences once per projection
+(`Runtime::project_lighting_preferences`); a foreign user's view, the inactive
+publication and a status without a private projection keep managed's
+inactive-session values (`ControlRequestHandler.ProjectStatus`).
+
+### Requests
+
+The nine operations decode to typed bodies with managed's codec rules
+(`IpcMessageCodec.IsWellFormed`). A malformed body closes the connection.
+Four are served:
+
+| Request | Reply on exact RZ09-0581 |
+|---|---|
+| `setIndependentLightingOverride` | Blocked, "The exact model has no independent lighting contract." No gate. |
+| `pushUniformLightingFrame` | Blocked: standby, then the delegation, then unavailable controls, then "Uniform host-rendered lighting is unavailable for this laptop." No gate. |
+| `setKeyboardLightingControlMode(WindowsDynamicLighting)` | Blocked, "Windows Dynamic Lighting is not available for this keyboard.", before the saved mode is compared |
+| `setKeyboardLightingControlMode(OpenBlade)` | under the gate: Stored "already" unless the saved mode delegates; otherwise the mode is saved, the other preferences kept, and the status published |
+| `reportWindowsDynamicLightingAdvisory` | under the gate: the control session, then Blocked "does not match the verified laptop", since the exact model is not a listed LampArray model |
+
+`setExternalLightingOverridePolicy`, `setLightingSuppression`,
+`pulseReactiveKey`, `pushAmbientLightingFrame` and `setPlaybackMuteIndicator`
+are decoded and refused in every composition, so they keep managed's
+unsupported reply until their slices land. A ladder that would admit a
+request to a backend native does not have replies managed's unsupported text
+and changes nothing; no native capability record reaches one.
+
+Managed's codec rows, runtime replies, status members and renderer ownership
+are recorded by `ServiceControlRuntimeTests.NativeLightingPolicyVectors` in
+`tools/openblade-windows-host/tests/data/lighting-policy-vectors.json` and
+replayed by `service_status/lighting_ops_tests.rs` and
+`readiness_tests/lighting_policy.rs`.
+
+### Differences from managed
+
+- Native reads member names in camelCase and numbers as JSON numbers only,
+  where managed's web defaults read any case and quoted numbers
+  (`mode/pascal-case`, `uniform/quoted-red`).
+- Native has no active-user SID apart from the caller's token: a report from
+  another user of the control session is answered as the active user's
+  (`advisory/other-user`), where managed refuses it with the session text. A
+  caller outside the control session is closed without a reply, as every
+  native mutation is (`advisory/lost-session`).
+- The uniform ladder reads the delegation and the controls from the latest
+  published status, as managed reads its cached status. Native publishes
+  `deviceVerified` only with the status a device-reading mutation publishes,
+  until the next metadata refresh, and every native status is write-blocked
+  between fresh reads, since each write takes fresh admission. A uniform
+  frame therefore stops at the controls step ("blocked while laptop controls
+  are unavailable") where managed's unblocked cache reaches the capability
+  (`uniform/color` in the verified scenario); both are Blocked before any
+  device. Native publishes the saved mode only in the owner's private
+  projection, so a delegated keyboard without one is refused as unavailable
+  controls rather than as delegated. Unknown or unclassified external power
+  reads as unavailable controls, where managed may admit fresh unclassified
+  evidence and then refuse on the capability.
+- A status without the owner's private projection (before the first
+  mutation after a start, or when the projection failed) carries the
+  inactive-session preference values, where managed shows the saved
+  preferences.
+- The control mode compares the committed preferences, which read as
+  managed's defaults while the configuration is quarantined, so a fenced
+  aggregate replies "already" as managed does after a quarantined load.
+  Managed, quarantined after it loaded the delegation, replies Blocked with
+  the quarantine text. A request capture the mode cannot take (a competing
+  controller, a locked session) is refused before the save, where managed
+  saves.
+
 ## Guards
 
 `lighting_guard_tests.rs` fails when non-test source names a lighting setter,
 the matrix frame encoder or the handshake outside its codec, the recipe and
 the semantic admission, builds a lighting job outside `lighting_mutation.rs`,
 changes the class, query or setter IDs the codecs build, or enables
-`lighting-setters` from another feature.
+`lighting-setters` from another feature. It also fails when a lighting policy
+file names a report, setter, job, frame, renderer handle or write permit.
 
 ## Validation still needed
 
@@ -586,10 +680,10 @@ is composed, run the checks in both modes.
 ## Follow-ups
 
 - Reactive, Ripple, AmbientAwareness, AudioMeter, Sequence, the Session
-  Agent frame operations, lighting suppression, the restore loop, Dynamic
-  Lighting and `setExternalLightingOverridePolicy`.
+  Agent frame operations (`pulseReactiveKey`, `pushAmbientLightingFrame`,
+  `setPlaybackMuteIndicator`), lighting suppression, the restore loop, the
+  Dynamic Lighting advisory observation and `setExternalLightingOverridePolicy`.
 - Lighting in power-source transitions and profile reconciliation, the
-  periodic lighting read, managed's low-power Off and resume restore, and the
-  published renderer ownership.
+  periodic lighting read, and managed's low-power Off and resume restore.
 - The native fixture-manifest corpus for lighting must land before lighting
   joins a packaged tuple or makes the Tray path reachable.
