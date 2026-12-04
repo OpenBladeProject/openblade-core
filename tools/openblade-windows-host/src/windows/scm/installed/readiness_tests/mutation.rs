@@ -21,6 +21,9 @@ mod lifecycle_ops;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_override.rs"]
 mod lighting_override;
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "lighting_policy.rs"]
+mod lighting_policy;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_stream.rs"]
 mod lighting_stream;

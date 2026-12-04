@@ -1,0 +1,512 @@
+//! The lighting policy slice (L4a) through the installed dispatcher on exact
+//! RZ09-0581: managed's refusal ladders for `setIndependentLightingOverride`,
+//! `pushUniformLightingFrame`, `setKeyboardLightingControlMode` and
+//! `reportWindowsDynamicLightingAdvisory`, the OpenBlade control mode, and
+//! the lighting policy status members in every view. Managed's replies and
+//! members are replayed from `tests/data/lighting-policy-vectors.json`.
+//! Every case asserts that a policy request writes nothing to the mailbox or
+//! the keyboard.
+//!
+//! Native publishes a verified status when a mutation has read the device,
+//! and the next metadata refresh (any `getStatus`) publishes the retained,
+//! unverified status again; until then it is managed's unverified scenario.
+//! A Balanced performance override (`verify`) is the rig's verifying
+//! mutation. Every native published status is write-blocked between fresh
+//! reads, so the uniform ladder, which reads that status as managed reads
+//! its cache, stops at the controls step (`CONTROLS_UNAVAILABLE`).
+use super::*;
+
+const VECTORS: &str = include_str!("../../../../../tests/data/lighting-policy-vectors.json");
+const PREFERENCES: &str = "battery-preferences.json";
+const RECORD: &str = "battery-configuration.commit.json.recovery-required";
+const MEMBERS: [&str; 5] = [
+    "lightingRendererOwnership",
+    "lightingSuppressions",
+    "keyboardLightingControlMode",
+    "alwaysOverrideExternalLightingChanges",
+    "lightingRefreshRate",
+];
+const ALREADY: &str = "OpenBlade already controls keyboard lighting.";
+const SAVED: &str =
+    "OpenBlade keyboard lighting control is enabled. No lighting change was applied.";
+const UNAVAILABLE_WDL: &str = "Windows Dynamic Lighting is not available for this keyboard.";
+const MISMATCH: &str = "The Windows Dynamic Lighting report does not match the verified laptop.";
+const CONTROLS_UNAVAILABLE: &str =
+    "Uniform lighting is blocked while laptop controls are unavailable.";
+const DELEGATED: &str = "Keyboard lighting is delegated to Windows Dynamic Lighting. OpenBlade did not write the keyboard.";
+const FOREIGN: &str = "S-1-5-21-111-222-333-1002";
+
+fn request(n: u8, operation: &str, body: Value) -> Value {
+    let mut request = json!({
+        "operation": operation,
+        "version": 91,
+        "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
+    });
+    let members = request.as_object_mut().unwrap();
+    members.extend(body.as_object().unwrap().clone());
+    request
+}
+
+fn mode(n: u8, mode: i32) -> Value {
+    request(n, "setKeyboardLightingControlMode", json!({ "mode": mode }))
+}
+
+/// The request a reply row names, as the recorder's runtime call makes it.
+fn named(n: u8, name: &str) -> Value {
+    match name {
+        "independent/brightness" => request(
+            n,
+            "setIndependentLightingOverride",
+            json!({"value":{"value":{"brightness":50},"lifetime":1}}),
+        ),
+        "independent/cleared" => {
+            request(n, "setIndependentLightingOverride", json!({"value":null}))
+        }
+        "uniform/color" => request(
+            n,
+            "pushUniformLightingFrame",
+            json!({"frame":{"color":{"red":1,"green":2,"blue":3}}}),
+        ),
+        "mode/windowsDynamicLighting" => mode(n, 1),
+        "mode/openBlade" => mode(n, 0),
+        advisory => {
+            assert!(advisory.starts_with("advisory/"), "{advisory}");
+            request(
+                n,
+                "reportWindowsDynamicLightingAdvisory",
+                json!({"modelNumber":"RZ09-0528","advisory":2}),
+            )
+        }
+    }
+}
+
+/// Committed profiles and preferences with the given lighting members.
+fn files_with(mode: i32, always_override: bool, refresh_rate: i32) -> MemoryFiles {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let mut document = files.document(PREFERENCES);
+    let preferences = &mut document["preferences"];
+    preferences["keyboardLightingControlMode"] = json!(mode);
+    preferences["alwaysOverrideExternalLightingChanges"] = json!(always_override);
+    preferences["lightingRefreshRate"] = json!(refresh_rate);
+    files.put(PREFERENCES, document);
+    files.commit_configuration();
+    files
+}
+
+fn saved(files: &MemoryFiles) -> Value {
+    let preferences = &files.document(PREFERENCES)["preferences"];
+    json!([
+        preferences["keyboardLightingControlMode"],
+        preferences["alwaysOverrideExternalLightingChanges"],
+        preferences["lightingRefreshRate"],
+    ])
+}
+
+/// What the rig has written: mailbox writes, lighting setters and matrix
+/// frames. A policy request changes none of them.
+fn written(rig: &Rig) -> (usize, usize, usize) {
+    let port = rig.port.state.lock().unwrap();
+    (
+        port.writes,
+        port.lighting_sent.iter().filter(|sent| sent.2).count(),
+        port.matrix_frames.len(),
+    )
+}
+
+/// Publishes a verified status through the rig's Balanced performance
+/// override, which reads the device first; the published owner's status,
+/// which a `getStatus` would refresh to the retained one. The override's
+/// own write is part of every later baseline.
+async fn verify(rig: &Rig) -> Value {
+    let set = rig.set(90, value(2, 1)).await;
+    assert_eq!(set["result"]["status"], 1, "{set}");
+    let status = published(rig).await;
+    assert_eq!(status["deviceVerified"], true, "{status}");
+    assert_eq!(status["writesBlocked"], true, "{status}");
+    status
+}
+
+/// The lighting policy members of a status document.
+fn members(status: &Value) -> Value {
+    Value::Object(
+        MEMBERS
+            .iter()
+            .map(|member| ((*member).to_owned(), status[*member].clone()))
+            .collect(),
+    )
+}
+
+fn reply(response: &Value) -> (i64, &str) {
+    let result = &response["result"];
+    (
+        result["status"].as_i64().unwrap(),
+        result["message"].as_str().unwrap(),
+    )
+}
+
+/// The status another user of the console session reads.
+async fn foreign_status(rig: &Rig) -> Value {
+    rig.request_as(
+        json!({"operation":"getStatus","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}),
+        USER,
+        FOREIGN,
+    )
+    .await["status"]
+        .clone()
+}
+
+/// The inactive publication, which no interactive caller owns.
+async fn inactive_status(rig: &Rig) -> Value {
+    let publications = rig.source.lock().await.publications().unwrap();
+    serde_json::to_value(&publications.borrow().inactive).unwrap()
+}
+
+/// The active publication: the owner's view.
+async fn published(rig: &Rig) -> Value {
+    let publications = rig.source.lock().await.publications().unwrap();
+    serde_json::to_value(&publications.borrow().active).unwrap()
+}
+
+/// One framed exchange from `caller`; empty when the Service closes without
+/// answering.
+async fn exchange_as(rig: &Rig, request: &Value, caller: Caller) -> Vec<u8> {
+    let (mut client, server) = duplex(65536);
+    let source = rig.source.clone();
+    let publications = source.lock().await.publications();
+    let served = serve_connection(
+        Box::new(SidStream {
+            inner: test_stream(server, caller, Fault::None),
+            sid: SID.to_owned(),
+        }),
+        source,
+        publications,
+        Rc::new(Subscriptions::new(2)),
+    );
+    let payload = serde_json::to_vec(request).unwrap();
+    let exchange = async {
+        crate::service_frame::write_payload(&mut client, &payload)
+            .await
+            .unwrap();
+        let mut reply = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut client, &mut reply)
+            .await
+            .unwrap();
+        reply
+    };
+    let (served, reply) = tokio::join!(served, exchange);
+    assert!(
+        !matches!(served, Err(ExchangeError::Runtime(_))),
+        "a client fault never fails the Service"
+    );
+    reply
+}
+
+/// Replays one scenario's reply rows on a fresh rig each. Native has no
+/// active-user SID apart from the caller's own token, so a report from
+/// another user of the control session reads as the active user's
+/// (`advisory/other-user`); and a caller that lost the control session is
+/// closed without a reply, as every native mutation is, where managed
+/// answers Blocked (`advisory/lost-session`). A verified native status is
+/// still write-blocked, so a uniform frame stops at the controls step where
+/// managed's unblocked cache reaches the capability (`uniform/color`); both
+/// refuse before any device.
+async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
+    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+    let mut replayed = 0;
+    for row in vectors["replies"].as_array().unwrap() {
+        if row["scenario"] != scenario {
+            continue;
+        }
+        let name = row["request"].as_str().unwrap();
+        assert_eq!(row["lightingWrites"], 0, "{name}");
+        let files = files_with(0, false, 0);
+        let rig = Rig::new(files.clone());
+        // Managed's unverified scenario has no device: the rig's published
+        // status stays unverified until a mutation reads the device.
+        if scenario != "unverified" {
+            verify(&rig).await;
+        }
+        setup(&rig);
+        let prior = files.bytes.lock().unwrap().clone();
+        let before = written(&rig);
+        let request = named(1, name);
+        if name == "advisory/lost-session" {
+            let other = Caller {
+                control_session: Some(9),
+                ..USER
+            };
+            assert!(
+                exchange_as(&rig, &request, other).await.is_empty(),
+                "{name}"
+            );
+        } else {
+            let response = rig.request(request).await;
+            let expected = match name {
+                "advisory/other-user" => MISMATCH,
+                "uniform/color" if scenario == "verified" => CONTROLS_UNAVAILABLE,
+                _ => row["message"].as_str().unwrap(),
+            };
+            assert_eq!(
+                reply(&response),
+                (row["status"].as_i64().unwrap(), expected),
+                "{name}"
+            );
+        }
+        assert_eq!(*files.bytes.lock().unwrap(), prior, "{name}");
+        assert_eq!(saved(&files)[0], row["mode"], "{name}");
+        assert_eq!(written(&rig), before, "{name}");
+        replayed += 1;
+        rig.stop().await;
+    }
+    replayed
+}
+
+#[tokio::test]
+async fn managed_verified_replies_replay_through_the_dispatcher() {
+    assert_eq!(replay("verified", |_| {}).await, 8);
+}
+
+/// Before a mutation reads the device the published status is unverified,
+/// which managed's ladders read as unavailable controls and no verified
+/// model.
+#[tokio::test]
+async fn managed_unverified_replies_replay_through_the_dispatcher() {
+    assert_eq!(replay("unverified", |_| {}).await, 8);
+}
+
+/// Managed refuses a uniform frame during standby before anything else; the
+/// other ladders do not read the low-power gate.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn managed_standby_replies_replay_through_the_dispatcher() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+    const SUSPEND: u32 = 4;
+    let replayed = replay("standby", |rig| {
+        let custody = rig.custody.clone();
+        rig.runtime
+            .read_low_power(move || custody.lifecycle.low_power());
+        rig.custody.lifecycle.ingress(POWER, SUSPEND);
+    })
+    .await;
+    assert_eq!(replayed, 8);
+}
+
+/// The members managed publishes, in the owner's view and in the views of a
+/// foreign user and of the inactive publication, unverified and verified.
+#[tokio::test]
+async fn status_members_match_managed_in_every_view() {
+    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+    let scenario = |name: &str| {
+        vectors["status"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["scenario"] == name)
+            .unwrap()
+            .clone()
+    };
+    let rig = Rig::new(files_with(0, false, 0));
+    for (name, verified) in [("unverified", false), ("verified", true)] {
+        let expected = scenario(name);
+        let own = if verified {
+            verify(&rig).await
+        } else {
+            rig.get().await["status"].clone()
+        };
+        assert_eq!(own["deviceVerified"], verified, "{name}");
+        assert_eq!(members(&own), expected["active"], "{name}");
+        assert_eq!(
+            members(&foreign_status(&rig).await),
+            expected["inactiveSession"],
+            "{name}"
+        );
+        assert_eq!(
+            members(&inactive_status(&rig).await),
+            expected["notInteractive"],
+            "{name}"
+        );
+    }
+    rig.stop().await;
+}
+
+/// The saved preferences show only in the owner's view, with the refresh
+/// rate the capabilities list (`ProjectCommittedLightingPreferences`);
+/// every other view keeps managed's inactive-session values.
+#[tokio::test]
+async fn saved_preferences_show_only_in_the_owners_view() {
+    let rig = Rig::new(files_with(1, true, 1));
+    let own = verify(&rig).await;
+    let rates = own["capabilities"]["supportedLightingRefreshRates"].clone();
+    assert_eq!(rates, json!([0, 1]), "the exact model lists 60 Hz");
+    assert_eq!(
+        members(&own),
+        json!({
+            "lightingRendererOwnership": 0,
+            "lightingSuppressions": [],
+            "keyboardLightingControlMode": 1,
+            "alwaysOverrideExternalLightingChanges": true,
+            "lightingRefreshRate": 1,
+        })
+    );
+    // The retained status a refresh publishes keeps the owner's projection.
+    let refreshed = rig.get().await["status"].clone();
+    assert_eq!(refreshed["deviceVerified"], false);
+    assert_eq!(members(&refreshed), members(&own));
+    let masked = json!({
+        "lightingRendererOwnership": 0,
+        "lightingSuppressions": [],
+        "keyboardLightingControlMode": 0,
+        "alwaysOverrideExternalLightingChanges": false,
+        "lightingRefreshRate": 0,
+    });
+    assert_eq!(members(&foreign_status(&rig).await), masked);
+    assert_eq!(members(&inactive_status(&rig).await), masked);
+    rig.stop().await;
+}
+
+/// Managed reads the delegation from its cached status, so a delegated
+/// keyboard refuses a uniform frame with the delegation reply; taking the
+/// keyboard back saves the mode, keeps the other preferences, publishes it,
+/// and survives a restart.
+#[tokio::test]
+async fn the_openblade_mode_is_saved_published_and_kept_across_a_restart() {
+    let files = files_with(1, true, 1);
+    let rig = Rig::new(files.clone());
+    assert_eq!(verify(&rig).await["keyboardLightingControlMode"], 1);
+    let before = written(&rig);
+    let uniform = rig.request(named(1, "uniform/color")).await;
+    assert_eq!(reply(&uniform), (2, DELEGATED));
+
+    let taken = rig.request(mode(2, 0)).await;
+
+    assert_eq!(reply(&taken), (0, SAVED));
+    assert_eq!(saved(&files), json!([0, true, 1]));
+    let status = published(&rig).await;
+    assert_eq!(status["keyboardLightingControlMode"], 0);
+    assert_eq!(status["alwaysOverrideExternalLightingChanges"], true);
+    assert_eq!(status["deviceVerified"], true, "the device stays verified");
+    let status = rig.get().await;
+    assert_eq!(status["status"]["keyboardLightingControlMode"], 0);
+    let uniform = rig.request(named(3, "uniform/color")).await;
+    assert_eq!(reply(&uniform), (2, CONTROLS_UNAVAILABLE));
+    assert_eq!(written(&rig), before);
+    rig.stop().await;
+
+    // A restart reloads the saved mode: a reply other than "already" would
+    // mean the delegated mode came back.
+    let restarted = Rig::restarted(files.clone());
+    let prior = files.bytes.lock().unwrap().clone();
+    let before = written(&restarted);
+    assert_eq!(reply(&restarted.request(mode(4, 0)).await), (0, ALREADY));
+    assert_eq!(*files.bytes.lock().unwrap(), prior);
+    assert_eq!(saved(&files), json!([0, true, 1]));
+    assert_eq!(written(&restarted), before);
+    restarted.stop().await;
+}
+
+/// Managed refuses delegation without a LampArray before it compares the
+/// saved mode, so even a keyboard already delegated is refused, and nothing
+/// is read or written.
+#[tokio::test]
+async fn delegation_needs_a_lamp_array_before_the_saved_mode_is_compared() {
+    for saved_mode in [0, 1] {
+        let files = files_with(saved_mode, false, 0);
+        let rig = Rig::new(files.clone());
+        verify(&rig).await;
+        let prior = files.bytes.lock().unwrap().clone();
+        let before = written(&rig);
+        // The rig counts preference reads with the triggers.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let reads = files.preferences_reads.load(Ordering::Acquire);
+        let response = rig.request(mode(1, 1)).await;
+        assert_eq!(reply(&response), (2, UNAVAILABLE_WDL), "{saved_mode}");
+        assert_eq!(*files.bytes.lock().unwrap(), prior);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        assert_eq!(
+            files.preferences_reads.load(Ordering::Acquire),
+            reads,
+            "the refusal reads no preferences"
+        );
+        assert_eq!(written(&rig), before);
+        rig.stop().await;
+    }
+}
+
+/// Managed compares its in-memory preferences, which hold its defaults
+/// while the configuration is quarantined, so a fenced aggregate replies
+/// "already" and is left as it is.
+#[tokio::test]
+async fn a_quarantined_configuration_is_left_as_it_is() {
+    let files = files_with(1, false, 0);
+    let rig = Rig::new(files.clone());
+    verify(&rig).await;
+    files
+        .bytes
+        .lock()
+        .unwrap()
+        .insert(RECORD.into(), b"{}".to_vec());
+    let prior = files.bytes.lock().unwrap().clone();
+    let before = written(&rig);
+    assert_eq!(reply(&rig.request(mode(1, 0)).await), (0, ALREADY));
+    assert_eq!(*files.bytes.lock().unwrap(), prior);
+    assert_eq!(written(&rig), before);
+    rig.stop().await;
+}
+
+/// A caller outside the control session is closed without a reply and
+/// saves nothing, as every native mutation is.
+#[tokio::test]
+async fn only_the_control_session_takes_the_keyboard_back() {
+    let files = files_with(1, false, 0);
+    let rig = Rig::new(files.clone());
+    verify(&rig).await;
+    let prior = files.bytes.lock().unwrap().clone();
+    let before = written(&rig);
+    let other = Caller { session: 8, ..USER };
+    assert!(exchange_as(&rig, &mode(1, 0), other).await.is_empty());
+    assert_eq!(*files.bytes.lock().unwrap(), prior);
+    assert_eq!(saved(&files), json!([1, false, 0]));
+    assert_eq!(written(&rig), before);
+    rig.stop().await;
+}
+
+/// The runtime keeps its own session gate behind the dispatcher's, which
+/// closes these callers first: a caller outside the control session, or not
+/// interactive, is refused before the capture and saves nothing.
+#[tokio::test]
+async fn the_runtime_refuses_a_caller_outside_the_control_session() {
+    use crate::installed::readiness::thermal_mutation::LightingPolicyRequest;
+    use openblade_domain::lighting_policy::ControlMode;
+    const ACTIVE_USER: &str = "The active interactive Windows user is required.";
+    let files = files_with(1, false, 0);
+    let rig = Rig::new(files.clone());
+    let prior = files.bytes.lock().unwrap().clone();
+    let before = written(&rig);
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    let view = crate::service_status::LightingView::default;
+    for caller in [
+        Caller {
+            control_session: Some(9),
+            ..USER
+        },
+        Caller {
+            logon: Logon::RemoteInteractive,
+            ..USER
+        },
+    ] {
+        let request = LightingPolicyRequest::ControlMode(ControlMode::OpenBlade);
+        let (outcome, changed) = rig
+            .runtime
+            .lighting_policy(&mailbox, caller, SID, request, &view)
+            .await
+            .unwrap();
+        assert_eq!(
+            (outcome.status, outcome.message.as_str(), changed),
+            (2, ACTIVE_USER, false)
+        );
+    }
+    assert_eq!(*files.bytes.lock().unwrap(), prior);
+    assert_eq!(written(&rig), before);
+    rig.stop().await;
+}
