@@ -1263,7 +1263,8 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
     ) {
         return RECIPE_BUDGET;
     }
-    // So does a Fan Stop request, which writes no hardware either.
+    // So does a Fan Stop request, which writes no hardware either; a
+    // guardian Stop's entry reads the adapter within it.
     #[cfg(feature = "service-fan-stop-v1")]
     if matches!(
         request,

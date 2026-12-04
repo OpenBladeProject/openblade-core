@@ -65,6 +65,10 @@ mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use one_shot::{OneShotJob, OneShotStep};
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod adapter_power;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub(crate) use adapter_power::AdapterPowerJob;
 #[cfg(any(test, feature = "service-live-readings-v1"))]
 mod fan_rpm;
 #[cfg(any(test, feature = "service-live-readings-v1"))]

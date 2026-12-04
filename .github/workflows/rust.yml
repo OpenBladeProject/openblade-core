@@ -886,8 +886,9 @@ jobs:
 
       # The Service's owned Fan Stop: the backend, the controller and the
       # hardware delegation over the scripted guardian client, alone and
-      # beside every writer the delegation refuses. No guardian process, pipe
-      # or device is reached.
+      # beside every writer the delegation refuses. The adapter_power filter adds
+      # the HID worker's 07/8C entry query. No guardian process, pipe or
+      # device is reached.
       - name: Test the Fan Stop guardian backend and its hardware delegation
         if: runner.os == 'Windows' && !matrix.part
         run: |
@@ -907,14 +908,14 @@ jobs:
             throw "No fan_stop_client tests ran."
           }
           foreach ($features in @('service-fan-stop-guardian-client-v1', "$widest,service-fan-stop-guardian-client-v1")) {
-            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-service-candidate --features $features -- fan_stop
+            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-service-candidate --features $features -- fan_stop adapter_power
             $exit = $LASTEXITCODE
             $output
             if ($exit -ne 0) {
-              throw "fan_stop failed with $features (exit $exit)."
+              throw "fan_stop or adapter_power failed with $features (exit $exit)."
             }
             if (-not ($output -match '^test result: ok. [1-9]')) {
-              throw "No fan_stop tests ran with $features."
+              throw "No fan_stop or adapter_power tests ran with $features."
             }
           }
 

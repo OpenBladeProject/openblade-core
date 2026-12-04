@@ -16,9 +16,21 @@ use openblade_windows_host::fan_stop_client::{
 const STOPPED: &str = "Guardian Stop independently confirmed.";
 const RETURNED: &str = "Firmware Auto, durable cleanup and native release confirmed.";
 const EXPIRED: &str = "The independent fan-stop Auto cleanup budget expired; retained ownership or recovery state requires attention.";
+/// The adapter levels a 07/8C query reads as a limited (USB-C) and a full
+/// adapter, against the fixture's recommended level 15.
+const LIMITED: u8 = 10;
+const FULL: u8 = 15;
+/// A port fault, given the index of the next 07/8C read.
+type Fault = fn(&mut crate::discovery::performance::mutation_fixture::State, usize);
+
+/// Managed's reply to a Stop its entry admission refuses.
+fn refused_reply() -> Value {
+    json!({"status": 2, "message": "Fresh device, controller, power, session and thermal admission is required."})
+}
 
 /// A framed rig with the guardian controller composed over the scripted
-/// client, on a Balanced device whose adapter the last step read as USB-C.
+/// client, on a Balanced device whose adapter is limited and the last step
+/// read as USB-C.
 struct Guarded {
     rig: Rig,
     client: Arc<Client>,
@@ -33,7 +45,7 @@ fn guarded() -> Guarded {
     let rig = Rig::new(files);
     {
         let mut state = rig.port.state.lock().unwrap();
-        state.actual = 10;
+        state.actual = LIMITED;
         state.selectors = [0; 2];
         state.fans = [0; 2];
     }
@@ -140,6 +152,43 @@ impl Guarded {
     fn mailbox_exchanges(&self) -> usize {
         self.rig.port.state.lock().unwrap().sent.len()
     }
+
+    /// The level the next 07/8C query reads as the adapter's actual power.
+    fn adapter(&self, actual: u8) {
+        self.rig.port.state.lock().unwrap().actual = actual;
+    }
+
+    /// The class `classify` left, at the current Windows power generation.
+    fn stale(&self) -> Option<i32> {
+        let generation = Fresh::power_generation(self.rig.custody.as_ref()).unwrap();
+        self.rig.storage.observed_power(generation).unwrap()
+    }
+
+    fn power_reads(&self) -> usize {
+        self.rig.port.state.lock().unwrap().power_reads
+    }
+
+    /// The 07/8C queries and the requests sent so far.
+    fn since(&self) -> (usize, usize) {
+        (self.power_reads(), self.mailbox_exchanges())
+    }
+
+    /// Since `since` returned `(reads, sent)`: one 07/8C query, and every
+    /// other request a getter, so nothing was written.
+    fn queried_once(&self, reads: usize, sent: usize) {
+        let s = self.rig.port.state.lock().unwrap();
+        assert_eq!(s.power_reads, reads + 1);
+        let since = &s.sent[sent..];
+        assert!(
+            since.iter().all(|(_, command, ..)| command & 0x80 != 0),
+            "{since:?}"
+        );
+        let queries = since
+            .iter()
+            .filter(|(class, command, ..)| (*class, *command) == (7, 0x8c))
+            .count();
+        assert_eq!(queries, 1, "{since:?}");
+    }
 }
 
 /// Before any Stop the controller publishes what the next request could do:
@@ -167,18 +216,172 @@ async fn an_available_guardian_publishes_inactive_and_the_next_stop() {
     assert!(!guarded.hold().blocks());
     assert_eq!(guarded.rig.reader.laptop_control_pause(), None);
 
-    // On a full adapter, or one never classified, the next Stop is refused
-    // and the status says so.
+    // On a full adapter, or one never classified, the status projects no
+    // Stop, and the Stop request, which reads the adapter, is refused.
     guarded.classify(power::PLUGGED_IN);
+    guarded.adapter(FULL);
     let fan_stop = guarded.fan_stop().await;
     assert_eq!(fan_stop["canStop"], false, "{fan_stop}");
     let refused = guarded.rig.request(mode(1, 1)).await["result"].clone();
-    assert_eq!(
-        refused,
-        json!({"status": 2, "message": "Fresh device, controller, power, session and thermal admission is required."})
-    );
+    assert_eq!(refused, refused_reply());
     assert!(guarded.client.calls().is_empty());
     assert!(!guarded.hold().blocks());
+    guarded.rig.stop().await;
+}
+
+/// A Stop reads the adapter afresh (managed `ResolveCurrentPowerSourceAsync`)
+/// with one 07/8C query and no other exchange beyond the request's own
+/// observation, and enters on its USB-C class whatever class a write step
+/// last left; a full adapter or Windows battery refuses it. The query
+/// records no class.
+#[tokio::test]
+async fn a_stop_enters_on_a_fresh_adapter_reading_not_the_class_a_write_left() {
+    for (stale, actual, admitted) in [
+        // No USB-C write since the adapter changed: the read admits it.
+        (power::PLUGGED_IN, LIMITED, true),
+        (power::EXTERNAL_UNKNOWN, LIMITED, true),
+        // A USB-C class a write left does not admit a full adapter.
+        (power::USB_C, FULL, false),
+    ] {
+        let guarded = guarded();
+        fresh_observe(&guarded.rig).await;
+        guarded.classify(stale);
+        guarded.adapter(actual);
+        let (reads, sent) = guarded.since();
+        let reply = if admitted {
+            guarded.stop(1).await
+        } else {
+            guarded.rig.request(mode(1, 1)).await["result"].clone()
+        };
+        if admitted {
+            assert_eq!(reply, json!({"status": 1, "message": STOPPED}), "{stale}");
+            assert_eq!(guarded.starts(), 1);
+        } else {
+            assert_eq!(reply, refused_reply(), "{stale}");
+            assert!(guarded.client.calls().is_empty());
+        }
+        guarded.queried_once(reads, sent);
+        assert_eq!(guarded.stale(), Some(stale), "the query records nothing");
+        guarded.rig.stop().await;
+    }
+
+    // Windows battery is answered without a query.
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    guarded.rig.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
+    let (reads, _) = guarded.since();
+    assert_eq!(
+        guarded.rig.request(mode(1, 1)).await["result"],
+        refused_reply()
+    );
+    assert_eq!(guarded.power_reads(), reads);
+    assert!(guarded.client.calls().is_empty());
+    guarded.rig.stop().await;
+}
+
+/// A query whose reply is not read, or that classifies nothing, refuses the
+/// Stop with managed's reply: nothing is dispatched or delegated, the query
+/// is not sent again, and nothing is recorded or fenced. The next Stop reads
+/// afresh and enters.
+#[tokio::test]
+async fn an_adapter_query_that_fails_refuses_the_stop_without_a_retry() {
+    let faults: [(&str, Fault); 4] = [
+        ("timeout", |s, next| s.power_timeout = Some(next)),
+        ("malformed", |s, _| {
+            // The checksum (report byte 88).
+            s.power_edit = Some(Arc::new(|frame: &mut [u8; 91]| frame[89] ^= 0xff));
+        }),
+        // A correlated FAILED reply classifies nothing.
+        ("rejected", |s, _| s.power_status = 3),
+        // Past the request's 6 s deadline.
+        ("late", |s, next| {
+            s.power_stall = Some((next, Duration::from_secs(7)));
+        }),
+    ];
+    for (name, fault) in faults {
+        let guarded = guarded();
+        fresh_observe(&guarded.rig).await;
+        let (reads, sent) = guarded.since();
+        fault(&mut guarded.rig.port.state.lock().unwrap(), reads + 1);
+        assert_eq!(
+            guarded.rig.request(mode(1, 1)).await["result"],
+            refused_reply(),
+            "{name}"
+        );
+        guarded.queried_once(reads, sent);
+        assert!(guarded.client.calls().is_empty(), "{name}");
+        let hold = guarded.hold();
+        assert!(!hold.blocks() && !hold.fenced(), "{name}");
+        assert_eq!(guarded.stale(), Some(power::USB_C), "{name}");
+
+        {
+            let mut s = guarded.rig.port.state.lock().unwrap();
+            s.power_timeout = None;
+            s.power_edit = None;
+            s.power_status = 0;
+            s.power_stall = None;
+        }
+        fresh_observe(&guarded.rig).await;
+        assert_eq!(
+            guarded.stop(2).await,
+            json!({"status": 1, "message": STOPPED}),
+            "{name}"
+        );
+        guarded.rig.stop().await;
+    }
+}
+
+/// The query runs under the request's deadline: a reply that takes most of
+/// it is still read.
+#[tokio::test]
+async fn an_adapter_query_may_take_what_the_request_deadline_leaves() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    let (reads, sent) = guarded.since();
+    guarded.rig.port.state.lock().unwrap().power_stall = Some((reads + 1, Duration::from_secs(4)));
+    assert_eq!(
+        guarded.stop(1).await,
+        json!({"status": 1, "message": STOPPED})
+    );
+    guarded.queried_once(reads, sent);
+    guarded.rig.stop().await;
+}
+
+/// The entry's query itself is never issued while the hardware is fenced or
+/// delegated: the reader's own refusal holds the delegation, and the
+/// recovery fence holds the query before the reader.
+#[tokio::test]
+async fn the_entry_query_is_never_issued_while_fenced_or_delegated() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    let fresh: Arc<dyn Fresh> = guarded.rig.custody.clone();
+    let query = || {
+        guarded.rig.runtime.fan_stop_entry_power(
+            &guarded.rig.reader,
+            fresh.clone(),
+            tokio::time::Instant::now() + Duration::from_secs(2),
+        )
+    };
+    // Without either, one query reads the adapter.
+    let (reads, sent) = guarded.since();
+    assert_eq!(query().await.unwrap(), Some(power::USB_C));
+    guarded.queried_once(reads, sent);
+
+    let lease = guarded
+        .rig
+        .reader
+        .delegate_fan_stop()
+        .await
+        .expect("a delegation");
+    let exchanges = guarded.mailbox_exchanges();
+    assert_eq!(query().await.unwrap(), None);
+    assert_eq!(guarded.mailbox_exchanges(), exchanges);
+    drop(lease);
+
+    guarded.hold().set(StartupDisposition::Unresolved);
+    let exchanges = guarded.mailbox_exchanges();
+    assert_eq!(query().await.unwrap(), None);
+    assert_eq!(guarded.mailbox_exchanges(), exchanges);
     guarded.rig.stop().await;
 }
 

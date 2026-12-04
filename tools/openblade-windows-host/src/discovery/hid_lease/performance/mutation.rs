@@ -90,6 +90,12 @@ pub(crate) trait Permit: Send + Sync {
     fn one_shot(&self) -> Option<&super::OneShotJob> {
         None
     }
+    /// The read-only adapter-power job this permit carries, if it is one
+    /// (`Reader::apply_adapter_power`). Its result travels through the job.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn adapter_power(&self) -> Option<&super::AdapterPowerJob> {
+        None
+    }
     /// Admits a lighting job at class `power`, which the job classified under
     /// its own admission (`Reader::lighting_power`), and stores its intent:
     /// whether the intent was stored, and so whether the job may continue.
@@ -439,6 +445,13 @@ impl<P: Port> Reader<P, ReadAdmission> {
         #[cfg(feature = "service-one-shot-laptop-controls-v1")]
         if let Some(job) = permit.one_shot() {
             self.apply_one_shot(permit, job, limit).await;
+            return None;
+        }
+        // The Fan Stop entry's adapter-power query sends no setter and
+        // reads no thermal state.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(job) = permit.adapter_power() {
+            self.apply_adapter_power(permit, job, limit).await;
             return None;
         }
         if let Some(enabled) = permit.temporary_target() {
