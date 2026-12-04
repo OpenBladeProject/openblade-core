@@ -61,13 +61,14 @@ pub(in super::super::super::super) const MONITOR_INTERVAL: Duration = Duration::
 /// What the entry reading at Due may take (Q7), as a request's deadline
 /// bounds its own; the owner's confirmation then has its own budget.
 const ENTRY_BUDGET: Duration = Duration::from_secs(5);
-/// What a run's decision waits for the operation gate. A stream frame
-/// holds it for one write (at most its 500 ms budget) and a brightness
-/// step for one usage write, each at a cadence the one-second monitor
-/// interval is a multiple of, so a decision that skipped one would meet it
-/// again a second later, and two skipped decisions restart the interval
-/// (the gap rule). A longer holder, a request through its confirmation,
-/// still skips the decision.
+/// What a run's decision waits for the operation gate: a stream frame's
+/// `FRAME_BUDGET` (`lighting_stream.rs`), the longest a frame holds it. A
+/// brightness step holds it for one usage write. Both recur at a cadence
+/// the one-second monitor interval is a multiple of, so in the worst case
+/// a decision that skipped one can meet it again a second later, and two
+/// skipped decisions restart the interval (the gap rule): an animated
+/// effect can delay the entry. A longer holder, a request through its
+/// confirmation, still skips the decision.
 const DECISION_WAIT: Duration = Duration::from_millis(500);
 
 /// A temperature sample the monitor awaits: `None` when its workers did

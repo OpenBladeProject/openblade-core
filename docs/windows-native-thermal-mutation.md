@@ -4928,11 +4928,12 @@ operation gate from its `try_lock` to its write's completion, at most its
 500 ms `FRAME_BUDGET` (`lighting_stream.rs`), at 30 or 60 Hz; a
 brightness step holds it for one usage write and its repeats queue on it
 (`display_brightness_mutation.rs`). One second is a whole number of frame
-intervals at both rates, so a decision that met a frame meets the same
-phase a second later, and two skipped decisions restart the interval (the
-gap rule: the next sample starts more than `MAXIMUM_SAMPLE_AGE` after the
-last one counted). An animated effect could therefore keep automatic Stop
-from ever entering. The test fixtures complete a frame or a usage write
+intervals at both rates, so in the worst case a decision that met a frame
+can meet the same phase a second later, when the sample latency and the
+run's start do not shift it, and two skipped decisions restart the
+interval (the gap rule: the next sample starts more than
+`MAXIMUM_SAMPLE_AGE` after the last one counted). An animated effect can
+therefore delay automatic Stop, for as long as the phase holds. The test fixtures complete a frame or a usage write
 at once and no physical run has timed one, so the hold is not measured;
 the frame budget bounds it. The decision therefore waits for the gate up
 to that bound (`DECISION_WAIT`), within the sample's maximum age, rather

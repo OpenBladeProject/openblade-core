@@ -922,18 +922,20 @@ async fn a_stop_confirmed_during_the_sample_voids_it() {
 /// A stream frame or a brightness step holds the operation gate for one
 /// write, at a cadence the monitor's interval is a multiple of: the
 /// decision waits for it briefly (`DECISION_WAIT`), so it is decided on. A
-/// holder longer than that skips the decision.
+/// holder longer than that skips the decision, and so does one longer than
+/// what the sample's maximum age leaves after a 1.8 s sample (0.2 s).
 #[tokio::test]
 async fn the_decision_waits_briefly_for_the_gate() {
     let warm = Reading {
         cpu: Some(90),
         ..COOL
     };
-    for (held, decided) in [(50, true), (900, false)] {
+    // (sample latency in tenths of a second, gate held in ms, decided)
+    for (latency, held, decided) in [(0, 50, true), (0, 900, false), (18, 350, false)] {
         let m = waiting().await;
         m.sample(1).await;
         assert_eq!(m.cool_since(), Some(0));
-        m.step(Step::Read(Some(warm), 0));
+        m.step(Step::Read(Some(warm), latency * SECOND / 10));
         m.advance(1);
         let gate = m.rig.runtime.hold_mutation_gate();
         let run = m.begin().await;
@@ -947,6 +949,48 @@ async fn the_decision_waits_briefly_for_the_gate() {
         assert_eq!(m.cool_since(), expected, "{held}");
         m.rig.stop().await;
     }
+}
+
+/// The decision's wait for the gate counts toward the sample's age: its
+/// completion is stamped once the gate is held, so a sample whose wait
+/// took it past `MAXIMUM_SAMPLE_AGE` is judged late and restarts the
+/// interval.
+#[tokio::test]
+async fn the_wait_for_the_gate_counts_toward_the_sample_s_age() {
+    let m = waiting().await;
+    m.sample(1).await;
+    m.advance(1);
+    let gate = m.rig.runtime.hold_mutation_gate();
+    let run = m.begin().await;
+    let script = m.script.clone();
+    let (ran, ()) = tokio::join!(run, async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        // 2.5 s pass on the monitor's clock while the run waits.
+        script.clock.set(script.clock.get() + 25 * SECOND / 10);
+        drop(gate);
+    });
+    ran.unwrap();
+    assert_eq!((m.samples(), m.cool_since()), (3, None));
+    m.rig.stop().await;
+}
+
+/// Fatal admission evidence the entry reading at Due finds ends the run
+/// with that error, as it ends a request: nothing is dispatched.
+#[tokio::test]
+async fn fatal_evidence_found_by_the_entry_at_due_ends_the_run() {
+    let m = waiting().await;
+    m.sample(2).await;
+    let custody = m.rig.custody.clone();
+    m.rig.port.state.lock().unwrap().on_power = Some(Arc::new(move |_| {
+        custody.fatal_health.store(true, Ordering::Release);
+    }));
+    m.advance(1);
+    let run = m.begin().await;
+    let Err(error) = m.confirming(run).await else {
+        panic!("the run ended without an error");
+    };
+    assert!(is_fatal_admission(&error), "{error}");
+    assert_eq!(m.starts(), 0);
 }
 
 /// The readiness loop over this source: an entry reading at Due that does
