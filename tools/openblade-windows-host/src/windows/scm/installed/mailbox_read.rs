@@ -1730,10 +1730,12 @@ impl ReadSource {
         #[cfg(feature = "service-live-readings-v1")]
         let live = live_readings::requested();
         // Only an ObserveState's observation carries the `canStop` supply
-        // query: the projection it refreshes is what the tray reads. The
-        // convergence loop's own read carries none.
+        // query: the projection it refreshes is what the tray reads. So
+        // does the Fan Stop maintenance pass's read for it, which asks for
+        // no live reading. The convergence loop's own read carries none.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-        let serves_status = crate::service_status::serving_observe_state();
+        let serves_status =
+            crate::service_status::serving_observe_state() || fan_stop_supply::refreshing();
         Box::pin(async move {
             if source.lease.authorize().is_none() {
                 source.decorate(&publisher, None)?;
@@ -2152,15 +2154,20 @@ impl ReadSource {
     }
 }
 
-/// Whether a write may change the fans, so a retained fan speed pair must
-/// not outlive it. A 00/04 keyboard write cannot, and neither can a keyboard
-/// lighting job, whose only setters are 03/03, 03/00 and 03/02, nor the Fan
-/// Stop entry reading, which sends none.
+/// Whether a write may change the thermal pair, its fans or its profile, so
+/// neither a retained fan speed pair nor the Fan Stop supply class, kept as
+/// evidence of a Balanced pair, may outlive it. A 00/04 keyboard write
+/// cannot, and neither can a keyboard lighting job, whose only setters are
+/// 03/03, 03/00 and 03/02 (its keepalive runs every 5 s), nor the Fan Stop
+/// entry reading, which sends none.
 #[cfg(all(
-    feature = "service-live-readings-v1",
+    any(
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    ),
     feature = "service-thermal-mutation-v1"
 ))]
-fn changes_fans(permit: &dyn crate::discovery::performance::mutation::Permit) -> bool {
+fn changes_pair(permit: &dyn crate::discovery::performance::mutation::Permit) -> bool {
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     if permit.device_mode().is_some() {
         return false;
@@ -2340,6 +2347,8 @@ impl ReadSource {
     ) -> Result<super::fan_stop_startup::Delegation, super::fan_stop_startup::Undelegated> {
         use super::fan_stop_startup::Undelegated::{Clean, InDoubt};
         let delegation = self.fan_stop_startup.delegate().ok_or(Clean)?;
+        // The owner may change the pair and the supply before it hands back.
+        self.fan_stop_supply.clear();
         let _serial = self.operation.lock().await;
         // A failed integrity check is retained by the custody; the next
         // request raises it.
@@ -2608,12 +2617,11 @@ impl ReadSource {
         if self.fan_stop_fenced() && !permit.is_fan() {
             return Err(deny());
         }
-        // No retained fan pair outlives a write that may change the fans; a
-        // 00/04 keyboard write cannot (`changes_fans`).
-        #[cfg(feature = "service-live-readings-v1")]
-        if changes_fans(&*permit) {
-            self.live.mutating();
-        }
+        #[cfg(any(
+            feature = "service-live-readings-v1",
+            feature = "service-fan-stop-guardian-client-v1"
+        ))]
+        self.mutating(&*permit);
         self.lease.verify_integrity()?;
         self.drain_mutation(false).await?;
         self.stop_reader().await?;
@@ -2650,6 +2658,22 @@ impl ReadSource {
             }
         }
     }
+    /// Drops what a write that may change the thermal pair (`changes_pair`)
+    /// leaves stale, before it can submit: the retained fan speed pair and
+    /// the Fan Stop supply class kept as evidence of a Balanced pair.
+    #[cfg(any(
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    ))]
+    fn mutating(&self, permit: &dyn crate::discovery::performance::mutation::Permit) {
+        if !changes_pair(permit) {
+            return;
+        }
+        #[cfg(feature = "service-live-readings-v1")]
+        self.live.mutating();
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        self.fan_stop_supply.clear();
+    }
     /// Joins active mutation work and stops the reader. The next read restarts
     /// it (`stop_reader`), so the caller may return without a mutation.
     pub(super) async fn drain_active(&self) -> io::Result<()> {
@@ -2670,12 +2694,11 @@ impl ReadSource {
         if self.fan_stop_startup.delegated() {
             return Err(deny());
         }
-        // No retained fan pair outlives a write that may change the fans; a
-        // 00/04 keyboard write cannot (`changes_fans`).
-        #[cfg(feature = "service-live-readings-v1")]
-        if changes_fans(&*permit) {
-            self.live.mutating();
-        }
+        #[cfg(any(
+            feature = "service-live-readings-v1",
+            feature = "service-fan-stop-guardian-client-v1"
+        ))]
+        self.mutating(&*permit);
         #[cfg(test)]
         if self.registration_pause.get() != 0 {
             self.registration_pause.set(2);

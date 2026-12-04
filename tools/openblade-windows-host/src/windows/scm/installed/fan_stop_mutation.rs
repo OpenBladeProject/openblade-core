@@ -183,6 +183,14 @@ impl Automation {
             _ => false,
         }
     }
+    /// The pair whose armed eligibility automatic Stop waits on, if any.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn armed_owner(&self) -> Option<(String, u32)> {
+        self.eligibility
+            .armed()
+            .then(|| self.owner.clone())
+            .flatten()
+    }
     /// Managed `ObserveAutomaticFanStopCompletion` for the guardian's
     /// accepted `snapshot` while it has an operation.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]

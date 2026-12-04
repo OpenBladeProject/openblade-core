@@ -953,14 +953,14 @@ impl StatusSource for GuardedStatus {
         Some(self.mutation.as_ref()?.fan_stop_service()?.changes())
     }
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-    fn maintain_fan_stop(&mut self) -> Option<super::Reconciling> {
+    fn maintain_fan_stop(&mut self, subscribed: bool) -> Option<super::Reconciling> {
         let runtime = self.mutation.clone()?;
         let publisher = self.inner.publisher.clone()?;
         let mailbox = self.mailbox.clone();
         Some(Box::pin(async move {
             // Only fatal admission evidence stops the Service. A changed
             // controller status is published on the latest one.
-            let maintained = runtime.maintain_fan_stop(&mailbox).await?;
+            let maintained = runtime.maintain_fan_stop(&mailbox, subscribed).await?;
             if maintained.changed {
                 let latest = publisher.borrow().active.clone();
                 publish_reconciled(&publisher, &mailbox, latest)?;
@@ -970,6 +970,22 @@ impl StatusSource for GuardedStatus {
             if let Some(message) = maintained.message {
                 let latest = publisher.borrow().active.clone();
                 publish_next(&publisher, latest.with_status_message(message))?;
+            }
+            // The `canStop` supply read: one observation on the read lane,
+            // as the convergence loop's own read is made, carrying the
+            // supply query and no live reading. A busy reader skips it; a
+            // failed or late read is no reading.
+            if maintained.observe {
+                use super::mailbox_read::fan_stop_supply::{REFRESH_BUDGET, scope_fan_stop_supply};
+                let deadline = Instant::now() + REFRESH_BUDGET;
+                let current = publisher.borrow().active.clone();
+                let observe =
+                    scope_fan_stop_supply(|| mailbox.observe(current, deadline, publisher.clone()));
+                if let Ok(Err(error)) = timeout_at(deadline, observe).await
+                    && super::thermal_mutation::is_fatal_admission(&error)
+                {
+                    return Err(error);
+                }
             }
             Ok(())
         }))

@@ -1201,7 +1201,7 @@ impl Permit for RefusedFanPermit {
 }
 
 /// The Fan Stop entry reading sends no setter, so it keeps a retained pair
-/// that a write would drop (`changes_fans`): the failed pair below still
+/// that a write would drop (`changes_pair`): the failed pair below still
 /// publishes the retained 3200 RPM.
 #[cfg(all(
     feature = "service-thermal-mutation-v1",

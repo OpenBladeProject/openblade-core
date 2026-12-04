@@ -178,29 +178,35 @@ async fn one_query_follows_the_thermal_read_on_the_read_job() {
 }
 
 /// The query is sent only for a pair in the Stop's scope, after a thermal
-/// read that completed, and only on Windows AC.
+/// read that completed, and only on Windows AC. A pair out of scope is
+/// reported as such, whatever Windows reports, so the Service drops the
+/// class it kept.
 #[tokio::test(start_paused = true)]
 async fn only_a_pair_in_scope_on_windows_ac_is_queried() {
-    for (selectors, fans, performance) in [
-        ([2, 2], [0, 0], ObservedPerformance::PerformanceAutomatic),
-        // Balanced with manual fans reports no preset.
-        ([0, 0], [1, 1], ObservedPerformance::FixedMaximum),
-    ] {
-        let fixture = adapter(10, 15);
-        {
-            let mut s = fixture.state.lock().unwrap();
-            s.selectors = selectors;
-            s.fans = fans;
-        }
-        assert_eq!(
-            job(&fixture, BUDGET).await,
-            Outcome {
-                performance: Some(performance),
-                supply: SupplyRead::NotRequested,
-                sends: 0
+    for windows in [Some(false), Some(true)] {
+        for (selectors, fans, performance) in [
+            ([2, 2], [0, 0], ObservedPerformance::PerformanceAutomatic),
+            // Balanced with manual fans reports no preset.
+            ([0, 0], [1, 1], ObservedPerformance::FixedMaximum),
+        ] {
+            let fixture = adapter(10, 15);
+            {
+                let mut s = fixture.state.lock().unwrap();
+                s.selectors = selectors;
+                s.fans = fans;
+                s.windows_on_battery = Some(windows);
             }
-        );
-        assert_eq!(sent(&fixture), PAIR);
+            assert_eq!(
+                job(&fixture, BUDGET).await,
+                Outcome {
+                    performance: Some(performance),
+                    supply: SupplyRead::OutOfScope,
+                    sends: 0
+                },
+                "{windows:?}"
+            );
+            assert_eq!(sent(&fixture), PAIR, "{windows:?}");
+        }
     }
     // A pair whose two channels disagree is not a reading.
     let fixture = adapter(10, 15);

@@ -18,7 +18,10 @@
 //!
 //! Only on an observation that serves an ObserveState
 //! (`StatusRequest::scope_observe_state`), the read whose status carries the
-//! projection: the convergence loop's own read carries none. Then only where
+//! projection, or on the one read the Fan Stop maintenance pass makes for
+//! this query ([`scope_fan_stop_supply`]) while a status subscriber exists
+//! or the console owner's automatic Stop is armed; the convergence loop's
+//! own read carries none. Then only where
 //! `canStop` can be true: the guardian controller could run a Stop
 //! (`Schedule::admits`: Fan Stop evidence, an available backend, nothing
 //! owned or blocking), the reader is neither delegated nor fenced
@@ -44,10 +47,15 @@
 //! power, and a Windows change by the reply keeps no class. A query that was
 //! never sent changes nothing.
 //!
-//! # Age
+//! # Age and scope
 //!
 //! A class older than [`MAXIMUM_AGE`], or read at another Windows power
-//! generation, projects no Stop.
+//! generation, projects no Stop. The class is the projection's evidence that
+//! the pair was in the Stop's scope, so it outlives the status's own
+//! retention of the thermal read: a job that read a pair out of scope
+//! (`SupplyRead::OutOfScope`), a write that may change the pair
+//! (`ReadSource::mutate`) and a delegation to the guardian each drop it
+//! ([`Supply::clear`]).
 use super::query_backoff::Backoff;
 use crate::discovery::performance::{ObservedPerformance, SupplyQuery, SupplyRead, SupplySends};
 use std::{
@@ -69,6 +77,31 @@ const SLOWEST_TRAY_CADENCE: Duration = Duration::from_secs(10);
 /// cadence, so a class is replaced before it ages out while the tray
 /// observes, and none outlives three missed intervals.
 pub(in super::super) const MAXIMUM_AGE: Duration = INTERVAL.saturating_add(SLOWEST_TRAY_CADENCE);
+/// The deadline of the maintenance pass's own read, the convergence loop's
+/// (`OBSERVE_BUDGET`). It cannot delay what the guardian pump reads: the
+/// read is made only while nothing is delegated, and holds the operation
+/// lock a delegation waits for.
+pub(in super::super) const REFRESH_BUDGET: Duration = Duration::from_secs(5);
+
+tokio::task_local! {
+    /// Set while the maintenance pass creates its read for this query.
+    static REFRESHING: ();
+}
+
+/// Runs `observe` as the maintenance pass's read for this query: the
+/// observation it creates carries the query as an ObserveState's does, and
+/// no live reading, which only an ObserveState asks for. A read source
+/// reads the scope while its observation is created, so it need not cover
+/// the returned future.
+pub(in super::super) fn scope_fan_stop_supply<R>(observe: impl FnOnce() -> R) -> R {
+    REFRESHING.sync_scope((), observe)
+}
+
+/// Whether the observation being created is the maintenance pass's read for
+/// this query ([`scope_fan_stop_supply`]).
+pub(super) fn refreshing() -> bool {
+    REFRESHING.try_with(|()| ()).is_ok()
+}
 
 /// Windows power as a request capture reads it (`Fresh::on_battery`,
 /// `Fresh::power_generation`). `on_battery` is also read on the worker
@@ -156,14 +189,10 @@ impl Supply {
     pub(super) fn query(&self, now: Instant) -> Option<Asked> {
         self.account(false, now);
         let schedule = self.schedule.get()?;
-        let power = self.power.get()?;
-        if !self.backoff.get().due(now)
-            || self.sent.get().is_some_and(|sent| now < sent + INTERVAL)
-            || !(schedule.admits)()
-            || power.on_battery() != Some(false)
-        {
+        if !self.due(now) || !(schedule.admits)() {
             return None;
         }
+        let power = self.power.get()?;
         let generation = power.generation()?;
         let probe = power.clone();
         Some(Asked {
@@ -176,9 +205,29 @@ impl Supply {
         })
     }
 
+    /// Whether a job starting at `now` would send the query as far as this
+    /// source decides it: the interval since the last sent query has
+    /// elapsed, no failure's back-off lasts, and Windows reports AC. The
+    /// controller decides the rest (`Schedule::admits`). It accounts
+    /// nothing, so it may be asked while a job is in flight.
+    pub(in super::super) fn due(&self, now: Instant) -> bool {
+        self.backoff.get().due(now)
+            && self.sent.get().is_none_or(|sent| now >= sent + INTERVAL)
+            && self
+                .power
+                .get()
+                .is_some_and(|power| power.on_battery() == Some(false))
+    }
+
+    /// Drops the kept class: what it was read on may have changed.
+    pub(super) fn clear(&self) {
+        self.reading.set(None);
+    }
+
     /// Records what the job `asked` brought back at `now`: `NotRequested`
     /// when it brought back no reading. A class is kept only while Windows
-    /// still reports AC at the generation sampled before the job.
+    /// still reports AC at the generation sampled before the job; a pair
+    /// out of scope drops the one kept.
     pub(super) fn settle(&self, asked: Asked, read: SupplyRead, now: Instant) {
         let answered = matches!(read, SupplyRead::Classified(_) | SupplyRead::WindowsChanged);
         let sent = self.account(answered, now);
@@ -198,7 +247,8 @@ impl Supply {
                     (schedule.observe)(class);
                 }
             }
-            _ if sent => self.reading.set(None),
+            SupplyRead::OutOfScope => self.clear(),
+            _ if sent => self.clear(),
             _ => {}
         }
     }
@@ -232,7 +282,7 @@ impl Supply {
         if sent {
             self.sent.set(Some(now));
             if !answered {
-                self.reading.set(None);
+                self.clear();
             }
         }
         sent
