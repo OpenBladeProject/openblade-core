@@ -5026,7 +5026,7 @@ Managed's order, native's replies:
 
 | Managed | Native |
 |---|---|
-| Not the active interactive session | The endpoint refuses such a caller first and closes without a reply. The runtime keeps its own check and answers Blocked, "Another Windows session currently controls OpenBlade hardware." |
+| Not the active interactive session | The runtime's own check answers Blocked, "Another Windows session currently controls OpenBlade hardware." |
 | `ConfigurationQuarantinedException` | Blocked, managed's quarantine text, with the aggregate untouched |
 | Saved | Stored, "OpenBlade will allow this exact laptop model to run on untested firmware." or "OpenBlade will require the tested firmware baseline." |
 
@@ -5048,7 +5048,7 @@ admitted configuration only. A competing controller or the low-power gate
 therefore refuses nothing. It keeps `capture`'s fences against another user's
 fan or temporary-charge owner, whose cached store it must not evict
 (`fan_cross_user`, `temporary_cross_user`), and it skips `capture`'s release
-of an ended temporary-charge owner, which writes the device.
+of an ended temporary-charge owner (a journal reservation, not the device).
 
 The thermal policy requests keep `capture_intent`, whose competing-controller
 and unknown-power refusals are a documented deviation of theirs
@@ -5064,8 +5064,9 @@ saved value, and every other view, the inactive publication, another user's
 status and an unavailable projection included, reads `false`, as managed's
 `ProjectStatus` does. Like the other private members it appears once the
 user's projection exists, which the request itself retains, so a value managed
-saved shows after the user's first request. Before that the member is absent
-and decodes as `false`. The reply is followed by a new revision carrying the
+saved shows after the user's first storing request (an override, thermal or
+profile save, not `getStatus` or `observeState`, which leave the member
+absent after a restart). Until then it decodes as `false`. The reply is followed by a new revision carrying the
 value. `firmwareCompatibility` stays unpublished (see "Retired managed
 operations" in the Service guide).
 
@@ -5088,6 +5089,16 @@ operations" in the Service guide).
 6. The member reads `false` wherever the user's private projection cannot be
    built (a competing controller refuses its capture), as every private member
    does, while the save itself is unaffected.
+7. A SYSTEM caller gets Blocked with the inactive-session text, where managed
+   admits LocalSystem as Active and stores (`InteractiveSessionAuthority.cs`
+   43-46). No shipped LocalSystem client sends this request, and native admits
+   mutations from the interactive control session only.
+8. A store that cannot be opened, or a missing Reader, answers the capture
+   reason ("Saved configuration or the current session is unavailable") or the
+   custody text, where managed has no such step; the quarantine text is only
+   for a preserved aggregate.
+9. No publication follows a quarantine refusal, where managed publishes its
+   status. The refusal changes nothing a status carries.
 
 The feature implies `service-profiles-v1`, whose store holds the aggregate,
 and adds the capability marker `service-firmware-override-v1` last. Both

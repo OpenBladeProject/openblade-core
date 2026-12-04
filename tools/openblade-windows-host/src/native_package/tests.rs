@@ -993,9 +993,9 @@ fn a_one_shot_laptop_control_service_is_not_admitted_by_feature_or_marker() {
 
 #[test]
 fn a_firmware_override_service_is_not_admitted_by_feature_or_marker() {
-    // The features and marker build.rs gives the admitted temporary-charge
-    // composition built with service-firmware-override-v1. Packaging has not
-    // admitted a native Service that saves the user's configuration, so the
+    // A reduced stand-in for a build with service-firmware-override-v1: a real
+    // build also carries service-profiles-v1, which this omits so the override's
+    // own refusal is the one asserted. Packaging has not admitted a native Service that saves the user's configuration, so the
     // reader refuses the image by name, and refuses the feature or a forged
     // marker alone.
     const MARKER: &str = "service-firmware-override-v1";

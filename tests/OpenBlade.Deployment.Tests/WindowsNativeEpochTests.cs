@@ -942,8 +942,8 @@ public sealed class WindowsNativeEpochTests
     [Fact]
     public void FirmwareCompatibilityOverrideIsNotAdmittedByFeatureOrMarker()
     {
-        // The features and marker build.rs gives the admitted temporary-charge composition built with
-        // service-firmware-override-v1. Packaging has not admitted a native Service that saves the user's
+        // A reduced stand-in for a build with service-firmware-override-v1: a real build also carries
+        // service-profiles-v1, which this omits so the override's own refusal is asserted. Packaging has not admitted a native Service that saves the user's
         // configuration, so the image is refused by name, and the feature or a forged marker alone is
         // refused too.
         const string marker = "service-firmware-override-v1";

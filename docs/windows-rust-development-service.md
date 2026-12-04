@@ -1912,7 +1912,7 @@ come only from FirmwareSmoke.
 | `setExperimentalFeatures` | Retired on every model: always Blocked, "Experimental support is enabled automatically for recognized laptops." |
 | `resumeExperimentalWrites` | Needs the experimental backend; the production factory builds this model, so it is always Blocked |
 | `observeCpuTuning`, `setCpuTuning`, `restoreCpuTuning` | The model has no CPU capability, so each is Blocked at admission (the AMD tuning journals belong to other models) |
-| `validatePadlessHyperBoostLifecycle`, `validateThermalExternalDrift` | A release Service never authorizes them: the assembly markers default to false |
+| `validatePadlessHyperBoostLifecycle`, `validateThermalExternalDrift` | A release Service never authorizes them: the managed assembly markers default to false and only developer builds set them (`build/Publish.ps1` for LocalDev, `build/Build-PadlessHyperBoostLifecycleValidation.ps1`) |
 | `clearLocalDimming` | `localDimming.supportsClear` is false, so it is Blocked; no Clear command is admitted for this model |
 
 Differences from managed that stay, because the refusal is not observable to a
