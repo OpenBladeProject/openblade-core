@@ -140,13 +140,16 @@ identity evidence, including the primary report for the late-2019 variant.
 
 ## Admission and recovery
 
-Close Synapse before changing controls. Exact Razer manufacturer and product name
+Close Synapse before changing controls. Running Razer software does not stop
+OpenBlade from recognizing the laptop or reading its state: these models use the
+same advisory controller policy as the physically validated models, and the
+service's own write gates decide which changes wait. Exact Razer manufacturer and product name
 checks in both Windows registry sources, exact USB identity, responding interface,
 and model-specific report geometry remain required. The reviewed vendor transport
 uses 91-byte HID feature reports including the report ID and 90 protocol bytes.
 Matching that geometry alone does not admit another model.
 
-Every mutation retains fresh controller, power, session and ownership checks,
+Every mutation retains the service's fresh controller, power, session and ownership checks,
 independent readback where supported, durable restoration and stop-on-ambiguity
 handling. Failed or uncertain submission pauses controls; recovery reads the
 current state without replaying the request. See

@@ -135,36 +135,6 @@ public sealed partial class ExperimentalBladeFactoryTests
         model.ProductId == 0x02C5 ? capabilities.Blade14KeyboardEdition : capabilities.Blade18KeyboardLayoutId;
 
     [Theory]
-    [InlineData(0x02C5)]
-    [InlineData(0x02A0)]
-    public async Task KeyboardLayoutGuardRefusalBeforeTheGet_IsNotCachedAndTheNextSessionReads(int productId)
-    {
-        ExperimentalBladeModel model = ExperimentalBladeModels.All.Single(item => item.ProductId == productId);
-        var native = new Native(1) { ProductId = model.ProductId };
-        var guard = new Guard();
-        int gets = 0;
-        // A detection failure appears after interface admission and before the layout GET.
-        var io = new Io { AfterGet = () => { if (++gets == 2) { guard.Fail = true; } } };
-        var factory = new ExperimentalBladeFactory(model, new Identity(model.ProductName), native,
-            guard, io, () => PowerSource.ExternalUnknown);
-
-        HidSessionResult<IProductionBatteryPort> refused = await factory.OpenAsync(CancellationToken.None);
-        if (refused.Value is ExperimentalBladePort refusedPort)
-        {
-            Assert.Null(KeyboardLayoutValue(model, refusedPort.Capabilities));
-            await refusedPort.DisposeAsync();
-        }
-        Assert.DoesNotContain((byte)0x86, io.Commands);
-        guard.Fail = false;
-
-        await using ExperimentalBladePort later = Assert.IsType<ExperimentalBladePort>(
-            (await factory.OpenAsync(CancellationToken.None)).Value);
-        Assert.Equal((byte)12, KeyboardLayoutValue(model, later.Capabilities));
-        Assert.Equal((byte)12, KeyboardLayoutValue(model, factory.Capabilities));
-        Assert.Equal(1, io.Commands.Count(command => command == 0x86));
-    }
-
-    [Theory]
     [InlineData(0x02C5, HidSessionFailureKind.Exhausted, HidSessionFailurePhase.SharedGateAdmission, null, false, false)]
     [InlineData(0x02A0, HidSessionFailureKind.Timeout, HidSessionFailurePhase.SharedGateAdmission, null, false, false)]
     [InlineData(0x02C5, HidSessionFailureKind.ConflictDetectionFailed, HidSessionFailurePhase.Guard, null, false, false)]
