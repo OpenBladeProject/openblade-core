@@ -4397,19 +4397,22 @@ Deviations from managed:
     early (`Supply::refresh_due`): no back-off, and 4 s
     (`INTERVAL - REFRESH_LEAD`) since the last sent query and since the
     last job that settled the query or the last maintenance read that
-    started, whatever either brought back. So it lands before the retained
-    status expires, and a subscriber sees no expiry between reads; it runs
-    about once per interval, and a pair out of scope, for which the query
-    sends nothing, or a read that brought nothing back is not read again at
-    the next pass. A client's own read renews the retention and defers it.
+    started or could not start, whatever either brought back. So it lands
+    before the retained status expires, and a subscriber sees no expiry
+    between reads; it runs about once per interval, and a pair out of
+    scope, for which the query sends nothing, a read that brought nothing
+    back, an owner whose capture refuses the read or a fenced reader is not
+    tried again at the next pass (`Supply::bound_refresh`), so that capture
+    is taken once per bound. Only a busy read lane leaves the read owed. A
+    client's own read renews the retention and defers it.
     The read is one `observe` on the read lane, as the convergence loop's
     read is made, bounded by 5 s (`REFRESH_BUDGET`). It takes the reader's
     serialization with `try_lock`: a busy reader skips it until the next
     pass, and the holder's read renews the retention. An `observeState`
     that finds this read holding the lane waits for it
-    (`Supply::refresh_released`) and then reads, instead of being refused
-    as for any other busy read; this read waits on nothing an observation
-    holds. It never stops the reader.
+    (`ReadSource::enter_observation`) and then reads, instead of being
+    refused as for any other busy read; this read waits on nothing an
+    observation holds. It never stops the reader.
   - Maintenance read side effects. The read is a full observation of the
     exact device, published as the convergence loop's is, and kept that
     way: its publication is what keeps the retained status from expiring,
@@ -4426,7 +4429,8 @@ Deviations from managed:
     evidence. It is kept only from a Balanced pair of the exact device on
     Windows AC, at most `MAXIMUM_AGE` old and at the same Windows power
     generation, and it is dropped by any job that read a pair out of scope,
-    whether or not it carried the query (`Supply::observed`), so a fresh
+    an observation, a write or the Stop entry reading, whether or not it
+    carried the query (`Supply::observed`), so a fresh
     status with no preset (Balanced with manual fans, a fixed maximum, an
     observed HyperBoost) shows no Stop over such a pair; before every write
     that may change the pair (`ReadSource::mutating`: every mutation job
