@@ -1016,6 +1016,17 @@ impl Runtime {
     pub(super) fn read_console(&self, probe: impl Fn() -> Option<(String, u32)> + 'static) {
         assert!(self.console.set(Box::new(probe)).is_ok());
     }
+    /// Holds the mutation gate, as a request in flight does.
+    #[cfg(all(
+        test,
+        any(
+            feature = "service-profile-triggers-v1",
+            feature = "service-fan-stop-v1"
+        )
+    ))]
+    pub(super) fn hold_mutation_gate(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.gate.try_lock().unwrap()
+    }
     /// Reads owned HyperBoost's pad and journal from `probes`
     /// (`Runtime::hyperboost`); they may be set once.
     #[cfg(all(test, feature = "service-hyperboost-v1"))]
@@ -1576,6 +1587,14 @@ impl Runtime {
             }
         };
         fresh.verify_health()?;
+        // Managed pauses an armed automatic Fan Stop at a Performance
+        // mutation once its session check passes (`ExecuteScopedMutationAsync`,
+        // ServiceControlRuntime.cs 14899-14900; `CyclePerformanceShortcutAsync`,
+        // 3971). Saved intent's reconciliation and HyperBoost change no mode.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if !stores_nothing {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+        }
         // Managed releases an owned Fan Stop before a Performance write
         // (ServiceControlRuntime.cs 6913 for HyperBoost, 15164 for a scoped
         // intent, 16861 for a transition), and refuses while its recovery

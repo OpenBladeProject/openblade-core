@@ -727,9 +727,15 @@ pub(super) struct Storage {
     user_sid: String,
     files: Box<dyn Files>,
     state: Mutex<State>,
+    /// Takes each power class a step reads (`observe_power`): the
+    /// automatic Fan Stop power boundary, set once by the runtime's capture.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    power_observer: std::sync::OnceLock<PowerObserver>,
     #[cfg(test)]
     battery_append_hook: Mutex<Option<AppendHook>>,
 }
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub(super) type PowerObserver = Box<dyn Fn(i32) + Send + Sync>;
 #[cfg(test)]
 type AppendHook = Arc<dyn Fn(&str) + Send + Sync>;
 fn pending_reason_locked(s: &State) -> &'static str {
@@ -811,6 +817,8 @@ impl Storage {
         Ok(Arc::new(Self {
             #[cfg(test)]
             battery_append_hook: Mutex::new(None),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            power_observer: std::sync::OnceLock::new(),
             same_path,
             user_sid: user_sid.into(),
             files,
@@ -1006,7 +1014,17 @@ impl Storage {
         });
         #[cfg(feature = "service-lighting-v1")]
         lighting::observe_power(s, power, generation);
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(observer) = self.power_observer.get() {
+            observer(power);
+        }
         Ok(())
+    }
+    /// Reports every later `observe_power` class to the observer `observer`
+    /// makes, unless this store already reports to one.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(super) fn report_power(&self, observer: impl FnOnce() -> PowerObserver) {
+        self.power_observer.get_or_init(observer);
     }
     /// The power class the latest step classified (`observe_power`) while
     /// Windows power is still at that reading's `generation`. A kind change

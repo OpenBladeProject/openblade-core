@@ -5,9 +5,10 @@
 //! in the production composition while its Fan Stop guardian is unavailable
 //! (`WindowsFanStopGuardianClient` that cannot verify the guardian).
 //!
-//! No request touches hardware. Managed's guardian backend refuses both
-//! modes while it is unavailable, and never resumes automatic Stop; this
-//! composition has no guardian, so it replies the same. While the guardian
+//! Without a guardian no request touches hardware. Managed's guardian
+//! backend refuses both modes while it is unavailable, and never resumes
+//! automatic Stop; this composition has no guardian, so it replies the same
+//! (`service` serves both with one). While the guardian
 //! reservation read at start is not Clear (`fan_stop_startup`), a mode
 //! request replies with the published recovery message and a settings
 //! change is refused. Fan Stop settings and
@@ -20,6 +21,17 @@
 //! store failure replies `Failed` with the store's reason, where managed's
 //! exception ends the request without a result (as the thermal policy
 //! requests do; see `policy`).
+//!
+//! # Automatic Stop eligibility
+//!
+//! [`Automation`] is managed's eligibility and every pause site applies to
+//! it through [`Runtime::fan_stop_boundary`], with or without a guardian:
+//! without one nothing can enter automatic Stop, so a pause changes only
+//! the published automation state and pause reason, as managed's does. A
+//! request's session check, activation, Automatic pause and the eligibility
+//! an enable or resume arms against are taken before the operation gate,
+//! as managed's ingress takes them, so a boundary raised while the request
+//! waits makes that arm fail.
 use super::*;
 use crate::installed::readiness::thermal_storage::PreferencesSave;
 use crate::service_status::fan_stop::UNAVAILABLE;
@@ -50,8 +62,19 @@ const SETTINGS_RECOVERY: &str =
     "Fan Stop recovery must be resolved before its settings can change.";
 const SETTINGS_ALREADY: &str = "Fan Stop settings are already saved.";
 const SETTINGS_SAVED: &str = "Fan Stop settings saved.";
+const SETTINGS_PAUSED: &str =
+    "Fan Stop settings saved; Automatic Stop remains paused after a concurrent control boundary.";
+/// Managed's refusal when the session changed while a settings save waited
+/// for an owned Stop's handback.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+const SETTINGS_SESSION: &str =
+    "The active Windows session changed before Fan Stop settings could be saved.";
 const RESUME_BLOCKED: &str =
     "Automatic Stop cannot resume in the current session or recovery state.";
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+const RESUME_WAITING: &str = "Automatic Stop is waiting for a new cool interval.";
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+const RESUME_RACED: &str = "A control boundary changed while Automatic Stop was resuming; resume again from the active session.";
 const BATTERY_SESSION: &str =
     "The active Windows session changed before the fan preference could be saved.";
 const BATTERY_UNSUPPORTED: &str = "Battery Saver fan stop is unavailable on this device.";
@@ -78,20 +101,37 @@ pub(in super::super) enum FanStopRequest {
     BatterySaver(bool),
 }
 
-/// Managed `AutomaticFanStopEligibility` (the domain `Eligibility`) and the
-/// pair it belongs to. Managed keeps one for the process and pauses it with
-/// `SessionChanged` at every user activation, so the pair that last acted
-/// owns it and any other pair sees that pause.
+/// Managed's automatic Fan Stop state for the process: the eligibility
+/// (`AutomaticFanStopEligibility`, the domain `Eligibility`), the pair it
+/// belongs to, the supply its power boundary compares against and the
+/// guardian operation whose release it last observed. Every pause site
+/// changes it through [`Runtime::fan_stop_boundary`] or one of the methods
+/// here, so this is its one owner.
 ///
-/// Managed also pauses an armed eligibility at mode changes, power changes
-/// and lifecycle boundaries (`Boundary`). Here nothing can arm Stop entry,
-/// so those pauses change no behaviour and are not applied; they would
-/// change only the published state and pause reason (see the guide's
-/// deviations).
+/// Managed keeps one eligibility and pauses it with `SessionChanged` at
+/// every user activation, so the pair that last acted owns it and any other
+/// pair sees that pause. Native keys the owner on the user and the session
+/// (managed keys it on the user alone): a second session of the same user
+/// sees the pause too, which fails safe.
 #[derive(Debug, Default)]
 pub(super) struct Automation {
     owner: Option<(String, u32)>,
     eligibility: Eligibility,
+    /// The last known supply class, managed's `ActivePowerSource` as
+    /// `PauseAutomaticFanStopForPowerIncrease` reads it. An unclassified
+    /// supply leaves it, where managed's passes through `ExternalUnknown`.
+    /// Only a guardian's maintenance pass observes the supply.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    power: Option<i32>,
+    /// Managed `completedAutomaticFanStopOperation`.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    completed: Option<openblade_windows_host::fan_stop_client::OperationId>,
+    /// The 07/8C classes read since the last maintenance pass, by a write
+    /// step (`Storage::observe_power`) or the reader's supply query, on
+    /// whatever thread read them; the pass feeds them to the power boundary
+    /// in order (`observe_power`).
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    readings: Arc<Readings>,
 }
 
 impl Automation {
@@ -109,19 +149,101 @@ impl Automation {
         }
         eligibility
     }
-    /// Managed's activation pause, when `sid` in `session` did not act last.
-    fn activate(&mut self, sid: &str, session: u32) {
-        if !self.owns(sid, session) {
-            self.owner = Some((sid.to_owned(), session));
-            self.eligibility.at(Boundary::Activation);
+    /// Managed's activation pause, when `sid` in `session` did not act last;
+    /// true when the published mode or reason changed.
+    fn activate(&mut self, sid: &str, session: u32) -> bool {
+        if self.owns(sid, session) {
+            return false;
         }
+        self.owner = Some((sid.to_owned(), session));
+        self.at(Boundary::Activation)
     }
-    /// Applies `change`; true when the published mode or reason changed.
-    fn change(&mut self, change: impl FnOnce(&mut Eligibility)) -> bool {
+    /// Managed `BeginSessionAdmission` for an admitted request: a pair other
+    /// than the owner pauses an armed eligibility.
+    fn admit(&mut self, sid: &str, session: u32) -> bool {
+        !self.owns(sid, session) && self.at(Boundary::Session)
+    }
+    /// Applies one pause site; true when the published mode or reason
+    /// changed.
+    fn at(&mut self, boundary: Boundary) -> bool {
         let before = (self.eligibility.mode(), self.eligibility.reason());
-        change(&mut self.eligibility);
+        self.eligibility.at(boundary);
         before != (self.eligibility.mode(), self.eligibility.reason())
     }
+    /// Managed `PauseAutomaticFanStopForPowerIncrease` for a classified
+    /// `source`, which becomes the baseline. An unclassified one feeds
+    /// nothing and keeps the last known baseline.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn observe_power(&mut self, source: i32) -> bool {
+        if openblade_domain::fan_stop::eligibility::power::strength(source) == 0 {
+            return false;
+        }
+        match self.power.replace(source) {
+            Some(from) if from != source => self.at(Boundary::Power { from, to: source }),
+            _ => false,
+        }
+    }
+    /// Managed `ObserveAutomaticFanStopCompletion` for the guardian's
+    /// accepted `snapshot` while it has an operation.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn observe_completion(
+        &mut self,
+        snapshot: &openblade_windows_host::fan_stop_client::Snapshot,
+    ) -> bool {
+        use openblade_windows_host::fan_stop_client::Phase;
+        let mut changed = false;
+        if snapshot.unresolved || snapshot.failure.is_some() {
+            changed |= self.at(Boundary::Safety);
+        }
+        if !snapshot.released() || self.completed == Some(snapshot.operation) {
+            return changed;
+        }
+        self.completed = Some(snapshot.operation);
+        changed
+            | self.at(Boundary::Released {
+                completed: snapshot.phase == Phase::Completed,
+                end_reason: snapshot.end_reason,
+            })
+    }
+}
+
+/// The 07/8C classes read off the runtime thread since the last pass, at
+/// most [`Readings::CAPACITY`]; a fuller queue drops its oldest.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[derive(Debug, Default)]
+pub(super) struct Readings(std::sync::Mutex<std::collections::VecDeque<i32>>);
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+impl Readings {
+    /// Far more than the readings one maintenance interval can take.
+    const CAPACITY: usize = 16;
+
+    pub(super) fn push(&self, class: i32) {
+        if let Ok(mut queue) = self.0.lock() {
+            if queue.back() == Some(&class) {
+                return;
+            }
+            if queue.len() == Self::CAPACITY {
+                queue.pop_front();
+            }
+            queue.push_back(class);
+        }
+    }
+
+    fn take(&self) -> std::collections::VecDeque<i32> {
+        self.0
+            .lock()
+            .map(|mut queue| std::mem::take(&mut *queue))
+            .unwrap_or_default()
+    }
+}
+
+/// What a request settled at managed's ingress, before the operation gate:
+/// whether its activation or pause changed the published state, and the
+/// eligibility an enable or resume arms against.
+struct Ingress {
+    changed: bool,
+    expected: Eligibility,
 }
 
 /// Managed `ProjectFanStopStatus` cannot read a caller's session; a caller
@@ -131,6 +253,43 @@ fn controls_session(caller: &Caller) -> bool {
 }
 
 impl Runtime {
+    /// Applies one managed pause site to the automatic Fan Stop eligibility;
+    /// true when the published automation state or pause reason changed.
+    pub(super) fn fan_stop_boundary(&self, boundary: Boundary) -> bool {
+        self.fan_stop.borrow_mut().at(boundary)
+    }
+
+    /// Managed `ActivateUserAsync`'s pause for a pair that becomes the
+    /// active one without a Fan Stop request: the console user at a
+    /// lifecycle activation.
+    #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
+    pub(super) fn activate_fan_stop(&self, sid: &str, session: u32) -> bool {
+        self.fan_stop.borrow_mut().activate(sid, session)
+    }
+
+    /// Has `storage` report each power class its steps read
+    /// (`Storage::observe_power`) to the power boundary, as managed's
+    /// `ChangePowerSourceCore` raises it for every typed request that
+    /// classifies a supply (its test
+    /// `AutomaticFanStopPowerIncreaseDiscoveredByBatteryRequestAlsoPauses`).
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(super) fn report_fan_stop_power(&self, storage: &Storage) {
+        storage.report_power(|| {
+            let readings = self.fan_stop.borrow().readings.clone();
+            Box::new(move |class| readings.push(class))
+        });
+    }
+
+    /// Managed `BeginUserAdmission` (`ServiceControlRuntime.cs` 1370-1397)
+    /// for an admitted mutation request of any kind: a caller holding the
+    /// control session as a pair other than the one that last acted pauses
+    /// an armed eligibility. The caller's own request publishes after it.
+    pub(in super::super) fn admit_fan_stop_pair(&self, caller: &Caller, sid: &str) {
+        if controls_session(caller) {
+            self.fan_stop.borrow_mut().admit(sid, caller.session);
+        }
+    }
+
     /// The reply, and whether the published Fan Stop projection changed.
     /// `status` is the status the request observed before it took the gate:
     /// whether the entry admission may read the device, and the published
@@ -143,8 +302,8 @@ impl Runtime {
         sid: String,
         request: FanStopRequest,
         status: Snapshot,
-        // The request's deadline, which bounds the guardian entry reading.
-        // Unused without it.
+        // The request's deadline, which bounds the guardian entry reading
+        // and a settings handback. Unused without a guardian.
         #[cfg_attr(
             not(feature = "service-fan-stop-guardian-client-v1"),
             allow(unused_variables)
@@ -153,22 +312,22 @@ impl Runtime {
     ) -> io::Result<(Outcome, bool)> {
         #[cfg(test)]
         self.entered.set(self.entered.get() + 1);
+        // Managed's ingress runs before the operation gate, so a boundary
+        // raised while this request waits for the gate pauses after it, and
+        // an arm captured here then fails.
+        let ingress = self.fan_stop_ingress(&caller, &sid, request);
         // One mutation at a time, as managed's operation gate allows.
         let _serial = self.gate.lock().await;
         verify_retained_failure(&self.fatal)?;
-        let blocked = |message: &str| Ok((Outcome::blocked(message), false));
+        let ingress = match ingress {
+            Ok(ingress) => ingress,
+            Err(refusal) => return Ok((Outcome::blocked(refusal), false)),
+        };
+        let changed = ingress.changed;
         match request {
             FanStopRequest::Mode(mode) => {
-                if !controls_session(&caller) {
-                    return blocked(MODE_SESSION);
-                }
-                // Managed pauses automatic Stop before an Automatic request
-                // is dispatched, whatever the backend then replies.
-                let changed = mode == AUTOMATIC && {
-                    let mut automation = self.fan_stop.borrow_mut();
-                    automation.activate(&sid, caller.session);
-                    automation.change(|eligibility| eligibility.at(Boundary::ManualAuto))
-                };
+                #[cfg(not(feature = "service-fan-stop-guardian-client-v1"))]
+                let _ = mode;
                 // The pause shows in this caller's projection, as managed
                 // publishes it. A refused capture leaves managed's reply;
                 // the projection then shows from the next stored request.
@@ -197,59 +356,26 @@ impl Runtime {
                     changed,
                 ))
             }
-            // Managed requires an available backend before anything else.
-            FanStopRequest::Resume => blocked(RESUME_BLOCKED),
+            FanStopRequest::Resume => {
+                #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+                if let Some(service) = self.fan_stop_service().cloned() {
+                    return self.resume_fan_stop(&service, &mailbox, &sid, caller.session, ingress);
+                }
+                // Managed requires an available backend before anything else.
+                Ok((Outcome::blocked(RESUME_BLOCKED), changed))
+            }
             FanStopRequest::Settings(settings) => {
-                if !controls_session(&caller) {
-                    return blocked(SETTINGS_UNAVAILABLE);
-                }
-                let storage = match self.fan_stop_storage(&mailbox, &sid, caller.session)? {
-                    Ok(storage) => storage,
-                    Err(refusal) => return Ok((refusal, false)),
-                };
-                // Managed captures the eligibility before the operation gate,
-                // after the activation that admitted this caller.
-                let expected = {
-                    let mut automation = self.fan_stop.borrow_mut();
-                    automation.activate(&sid, caller.session);
-                    automation.eligibility
-                };
-                // Managed refuses an inadmissible configuration, then
-                // recovery (`RequiresRecovery`), before it compares.
-                if mailbox.fan_stop_startup().fenced() {
-                    return blocked(if storage.configuration_admitted()? {
-                        SETTINGS_RECOVERY
-                    } else {
-                        SETTINGS_UNAVAILABLE
-                    });
-                }
-                let previous = storage.fan_stop_settings()?;
-                let saved = match storage.save_fan_stop_settings(settings) {
-                    Ok(saved) => saved,
-                    Err(error) if is_fatal_admission(&error) => return Err(error),
-                    Err(error) => PreferencesSave::Rejected(unreadable(&error)),
-                };
-                Ok(match saved {
-                    PreferencesSave::Unchanged(_) => (stored(SETTINGS_ALREADY), false),
-                    PreferencesSave::Stored(_) => {
-                        let mut automation = self.fan_stop.borrow_mut();
-                        if !settings.automatic_enabled {
-                            automation.eligibility.disable();
-                        } else if !previous.automatic_enabled {
-                            // Nothing can intervene: the operation gate is held.
-                            let armed = automation.eligibility.arm(expected);
-                            debug_assert!(armed);
-                        }
-                        (stored(SETTINGS_SAVED), true)
-                    }
-                    PreferencesSave::Rejected(message) => (failed(message), false),
-                    PreferencesSave::Quarantined => (Outcome::blocked(SETTINGS_UNAVAILABLE), false),
-                })
+                self.save_fan_stop_settings(
+                    &mailbox,
+                    &sid,
+                    caller.session,
+                    settings,
+                    ingress,
+                    deadline,
+                )
+                .await
             }
             FanStopRequest::BatterySaver(enabled) => {
-                if !controls_session(&caller) {
-                    return blocked(BATTERY_SESSION);
-                }
                 let storage = match self.fan_stop_storage(&mailbox, &sid, caller.session)? {
                     Ok(storage) => storage,
                     Err(refusal) => return Ok((refusal, false)),
@@ -258,11 +384,12 @@ impl Runtime {
                 // refuses the capability; RZ09-0581 has no Battery Saver
                 // fan stop (`SupportsBatterySaverFanStop` false).
                 if enabled {
-                    return blocked(if storage.configuration_admitted()? {
+                    let refusal = if storage.configuration_admitted()? {
                         BATTERY_UNSUPPORTED
                     } else {
                         QUARANTINE_BLOCKED
-                    });
+                    };
+                    return Ok((Outcome::blocked(refusal), false));
                 }
                 let saved = match storage.save_battery_saver_fan_stop(enabled) {
                     Ok(saved) => saved,
@@ -277,6 +404,155 @@ impl Runtime {
                 })
             }
         }
+    }
+
+    /// Managed's ingress for a Fan Stop request: the session check, the
+    /// activation that admits this caller, an Automatic request's pause
+    /// (`SetFanStopModeAsync`), and the eligibility a settings save or a
+    /// resume captures before the gate. A refusal is the request's reply
+    /// and changes nothing.
+    fn fan_stop_ingress(
+        &self,
+        caller: &Caller,
+        sid: &str,
+        request: FanStopRequest,
+    ) -> Result<Ingress, &'static str> {
+        if !controls_session(caller) {
+            return Err(match request {
+                FanStopRequest::Mode(_) => MODE_SESSION,
+                FanStopRequest::Settings(_) => SETTINGS_UNAVAILABLE,
+                FanStopRequest::Resume => RESUME_BLOCKED,
+                FanStopRequest::BatterySaver(_) => BATTERY_SESSION,
+            });
+        }
+        let mut automation = self.fan_stop.borrow_mut();
+        let shown = |automation: &Automation| {
+            let eligibility = automation.view(sid, caller.session);
+            (eligibility.mode(), eligibility.reason())
+        };
+        let before = shown(&automation);
+        match request {
+            // Managed pauses automatic Stop before an Automatic request is
+            // dispatched, whatever the backend then replies.
+            FanStopRequest::Mode(AUTOMATIC) => {
+                automation.activate(sid, caller.session);
+                automation.at(Boundary::ManualAuto);
+            }
+            FanStopRequest::Settings(_) | FanStopRequest::Resume => {
+                automation.activate(sid, caller.session);
+            }
+            FanStopRequest::Mode(_) | FanStopRequest::BatterySaver(_) => {}
+        }
+        Ok(Ingress {
+            changed: shown(&automation) != before,
+            expected: automation.eligibility,
+        })
+    }
+
+    /// Managed `SetFanStopSettingsAsync` under the operation gate, after
+    /// its ingress.
+    async fn save_fan_stop_settings(
+        &self,
+        mailbox: &MailboxSource,
+        sid: &str,
+        session: u32,
+        settings: FanStopSettings,
+        ingress: Ingress,
+        #[cfg_attr(
+            not(feature = "service-fan-stop-guardian-client-v1"),
+            allow(unused_variables)
+        )]
+        deadline: Instant,
+    ) -> io::Result<(Outcome, bool)> {
+        let Ingress { changed, expected } = ingress;
+        let storage = match self.fan_stop_storage(mailbox, sid, session)? {
+            Ok(storage) => storage,
+            Err(refusal) => return Ok((refusal, changed)),
+        };
+        // Managed refuses an inadmissible configuration, then recovery
+        // (`RequiresRecovery`), before it compares.
+        if mailbox.fan_stop_startup().fenced() {
+            let refusal = if storage.configuration_admitted()? {
+                SETTINGS_RECOVERY
+            } else {
+                SETTINGS_UNAVAILABLE
+            };
+            return Ok((Outcome::blocked(refusal), changed));
+        }
+        let previous = storage.fan_stop_settings()?;
+        // An owned Stop runs under the thermal policy it started with:
+        // managed hands it back before it saves a different one.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if thermal_policy_changed(&previous, &settings)
+            && let Some(refused) = self
+                .release_fan_stop_for_settings(mailbox, sid, session, deadline)
+                .await?
+        {
+            return Ok((refused, true));
+        }
+        let saved = match storage.save_fan_stop_settings(settings) {
+            Ok(saved) => saved,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) => PreferencesSave::Rejected(unreadable(&error)),
+        };
+        Ok(match saved {
+            PreferencesSave::Unchanged(_) => (stored(SETTINGS_ALREADY), changed),
+            PreferencesSave::Stored(_) => {
+                let mut automation = self.fan_stop.borrow_mut();
+                // The save is synchronous under the gate, so the session
+                // managed checks again after it is the one checked before.
+                let message = if !settings.automatic_enabled {
+                    automation.eligibility.disable();
+                    SETTINGS_SAVED
+                } else if !previous.automatic_enabled && !automation.eligibility.arm(expected) {
+                    // A boundary since the ingress, while this request
+                    // waited for the gate or for a handback.
+                    SETTINGS_PAUSED
+                } else {
+                    SETTINGS_SAVED
+                };
+                (stored(message), true)
+            }
+            PreferencesSave::Rejected(message) => (failed(message), changed),
+            PreferencesSave::Quarantined => {
+                let paused = self.fan_stop_boundary(Boundary::Quarantine);
+                (Outcome::blocked(SETTINGS_UNAVAILABLE), changed || paused)
+            }
+        })
+    }
+
+    /// Managed `ResumeAutomaticFanStopAsync` with a guardian controller,
+    /// under the operation gate after its ingress. Resume needs the
+    /// backend, not the device's Fan Stop evidence, as managed's does;
+    /// without that evidence the eligibility arms but no automatic Stop can
+    /// enter, since every Stop admission requires it.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn resume_fan_stop(
+        &self,
+        service: &service::Service,
+        mailbox: &MailboxSource,
+        sid: &str,
+        session: u32,
+        ingress: Ingress,
+    ) -> io::Result<(Outcome, bool)> {
+        let Ingress { changed, expected } = ingress;
+        let storage = match self.fan_stop_storage(mailbox, sid, session)? {
+            Ok(storage) => storage,
+            Err(refusal) => return Ok((refusal, changed)),
+        };
+        let view = service.view();
+        if !storage.configuration_admitted()?
+            || !storage.fan_stop_settings()?.automatic_enabled
+            || view.requires_recovery
+            || !view.backend_available
+        {
+            return Ok((Outcome::blocked(RESUME_BLOCKED), changed));
+        }
+        Ok(if self.fan_stop.borrow_mut().eligibility.arm(expected) {
+            (stored(RESUME_WAITING), true)
+        } else {
+            (Outcome::blocked(RESUME_RACED), changed)
+        })
     }
 
     /// The caller's store under the request capture, with its projection
@@ -355,12 +631,33 @@ fn failed(message: String) -> Outcome {
     }
 }
 
+/// Managed's `thermalChanged`: whether `next` changes the policy an owned
+/// Stop runs under (`SetFanStopSettingsAsync`).
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+fn thermal_policy_changed(previous: &FanStopSettings, next: &FanStopSettings) -> bool {
+    previous.end_mode != next.end_mode
+        || previous.cpu_limit_celsius != next.cpu_limit_celsius
+        || previous.gpu_limit_celsius != next.gpu_limit_celsius
+        || previous.seconds_above_limit != next.seconds_above_limit
+        || previous.cpu_immediate_cutoff_celsius != next.cpu_immediate_cutoff_celsius
+        || previous.gpu_immediate_cutoff_celsius != next.gpu_immediate_cutoff_celsius
+}
+
 /// Every error a store save returns comes from a read before its
 /// transaction, so nothing was written.
 fn unreadable(error: &io::Error) -> String {
     format!(
         "The requested intent was rejected: The saved configuration could not be read: {error}. The saved configuration is unchanged."
     )
+}
+
+#[cfg(test)]
+impl Runtime {
+    /// The automatic Stop eligibility `sid` in `session` sees, read without
+    /// the operation gate a waiting request queues on.
+    pub(in super::super) fn fan_stop_view_for_tests(&self, sid: &str, session: u32) -> Eligibility {
+        self.fan_stop.borrow().view(sid, session)
+    }
 }
 
 #[cfg(test)]
@@ -383,7 +680,7 @@ mod tests {
         automation.activate("S-1", 1);
         assert_eq!(shown(&automation, "S-1", 1), session_changed);
         let expected = automation.eligibility;
-        assert!(automation.change(|eligibility| assert!(eligibility.arm(expected))));
+        assert!(automation.eligibility.arm(expected));
         assert_eq!(shown(&automation, "S-1", 1), armed);
         // Another session, or another user, sees its own activation pause,
         // and acting pauses the owner's arming.
@@ -397,17 +694,145 @@ mod tests {
         // Every change advances the generation, so an arm captured before
         // it fails, as managed's compare-and-exchange does.
         assert!(!automation.eligibility.arm(expected));
-        let manual = |eligibility: &mut Eligibility| eligibility.at(Boundary::ManualAuto);
-        assert!(automation.change(manual));
-        assert!(!automation.change(manual));
+        assert!(automation.at(Boundary::ManualAuto));
+        assert!(!automation.at(Boundary::ManualAuto));
         assert_eq!(
             shown(&automation, "S-1", 1),
             (Mode::Paused, PauseReason::ManualAuto)
         );
-        assert!(automation.change(Eligibility::disable));
+        automation.eligibility.disable();
         assert_eq!(
             shown(&automation, "S-1", 1),
             (Mode::Disabled, PauseReason::None)
+        );
+    }
+
+    /// Managed `BeginSessionAdmission`: another pair pauses an armed
+    /// eligibility and keeps it owned; the owner's own requests do not.
+    #[test]
+    fn another_pair_s_admission_pauses_an_armed_eligibility() {
+        let mut automation = Automation::default();
+        automation.activate("S-1", 1);
+        let expected = automation.eligibility;
+        assert!(automation.eligibility.arm(expected));
+        assert!(!automation.admit("S-1", 1));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Armed, PauseReason::None)
+        );
+        assert!(automation.admit("S-2", 1));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Paused, PauseReason::SessionChanged)
+        );
+        // Paused stays paused, but the generation still advances.
+        let paused = automation.eligibility;
+        assert!(!automation.admit("S-1", 2));
+        assert_ne!(automation.eligibility, paused);
+    }
+
+    /// The power boundary pauses an armed eligibility on a known increase
+    /// only, and an unclassified supply keeps the last known baseline.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    #[test]
+    fn the_power_baseline_pauses_on_a_known_increase_only() {
+        use openblade_domain::fan_stop::eligibility::power;
+        let armed = |automation: &mut Automation| {
+            let expected = automation.eligibility;
+            assert!(automation.eligibility.arm(expected));
+        };
+        let mut automation = Automation::default();
+        automation.activate("S-1", 1);
+        armed(&mut automation);
+        // The first known class sets the baseline and pauses nothing.
+        assert!(!automation.observe_power(power::USB_C));
+        // A decrease does not pause.
+        assert!(!automation.observe_power(power::BATTERY));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Armed, PauseReason::None)
+        );
+        // Unknown feeds nothing: Battery stays the baseline, so the next
+        // known class is compared against it and its increase pauses.
+        assert!(!automation.observe_power(power::EXTERNAL_UNKNOWN));
+        assert_eq!(automation.power, Some(power::BATTERY));
+        assert!(automation.observe_power(power::USB_C));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Paused, PauseReason::PowerChanged)
+        );
+        // An equal class is no boundary.
+        armed(&mut automation);
+        let before = automation.eligibility;
+        assert!(!automation.observe_power(power::USB_C));
+        assert_eq!(automation.eligibility, before);
+    }
+
+    /// Managed `ObserveAutomaticFanStopCompletion`: an unresolved or
+    /// failed guardian status pauses for safety, and each released
+    /// operation is observed once; only a completed thermal exit keeps the
+    /// eligibility.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    #[test]
+    fn each_released_operation_is_observed_once_by_how_it_ended() {
+        use openblade_domain::fan_stop::{
+            EndReason,
+            guardian::{Snapshot, status},
+            reservation::OperationId,
+        };
+        let operation = |n: u8| {
+            OperationId::parse(&format!("0f8fad5b-d9cb-469f-a165-7086772895{n:02x}")).unwrap()
+        };
+        let armed = |automation: &mut Automation| {
+            let expected = automation.eligibility;
+            assert!(automation.eligibility.arm(expected));
+        };
+        let safety = (Mode::Paused, PauseReason::SafetyCondition);
+        let mut automation = Automation::default();
+        automation.activate("S-1", 1);
+        armed(&mut automation);
+        let failed = status::recovery(
+            operation(1),
+            1,
+            true,
+            EndReason::None,
+            None,
+            "failed".into(),
+        );
+        assert!(automation.observe_completion(&failed));
+        assert_eq!(shown(&automation, "S-1", 1), safety);
+
+        armed(&mut automation);
+        let thermal = Snapshot {
+            owner_exited: true,
+            ..status::completed(operation(2), 2, true, EndReason::ThermalThreshold, None)
+        };
+        assert!(thermal.released());
+        assert!(!automation.observe_completion(&thermal));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Armed, PauseReason::None)
+        );
+
+        // A refusal is no completion, whatever its end reason.
+        let refused = Snapshot {
+            owner_exited: true,
+            ..status::refused(
+                operation(3),
+                3,
+                EndReason::ThermalThreshold,
+                "refused".into(),
+            )
+        };
+        assert!(refused.released());
+        assert!(automation.observe_completion(&refused));
+        assert_eq!(shown(&automation, "S-1", 1), safety);
+        // Observed once: arming again is not paused by the same operation.
+        armed(&mut automation);
+        assert!(!automation.observe_completion(&refused));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Armed, PauseReason::None)
         );
     }
 }

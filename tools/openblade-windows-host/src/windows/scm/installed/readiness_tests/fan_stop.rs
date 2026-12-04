@@ -659,3 +659,6 @@ async fn a_fenced_startup_refuses_non_fan_cleanup_and_admits_the_fan_handback() 
     assert_eq!(rig.port.state.lock().unwrap().sent.len(), sent);
     rig.stop().await;
 }
+
+#[path = "fan_stop_automation.rs"]
+mod automation;

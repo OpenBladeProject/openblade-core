@@ -1308,6 +1308,10 @@ impl Runtime {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        // Every store a writer reads through reports its steps' adapter
+        // readings to automatic Fan Stop's power boundary.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        self.report_fan_stop_power(&captured.0);
         #[cfg(any(
             feature = "service-keyboard-driver-mode-v1",
             all(
@@ -1395,6 +1399,14 @@ impl Runtime {
                 ))));
             }
         };
+        // Managed pauses an armed automatic Fan Stop at a Fans mutation once
+        // its session check passes (`ExecuteScopedMutationAsync`,
+        // ServiceControlRuntime.cs 14899-14900). Saved intent's
+        // reconciliation changes no mode.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if reconcile.is_none() {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+        }
         // Managed releases an owned Fan Stop before a Fans write
         // (ServiceControlRuntime.cs 15164 for a scoped intent, 16861 for a
         // transition), and refuses while its recovery is required.

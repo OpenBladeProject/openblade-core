@@ -298,19 +298,40 @@ impl Runtime {
         let low = self.gate() == Gate::Low;
         let now = Instant::now();
         let prior = self.lifecycle.borrow().clone();
-        let (console, activation) =
+        let (console, activated) =
             self.observe_console(prior.as_ref().map(|tick| &tick.console), epoch, low, now);
-        let (causes, expired, mut pending) = match &prior {
+        let activation = activated.is_some();
+        let (causes, slept, expired, mut pending) = match &prior {
             // The first tick has no transition to compare, only the console
             // user's activation.
-            None => (Causes::default(), false, None),
+            None => (Causes::default(), false, false, None),
             Some(prior) => {
                 let causes = Causes::between(prior.mark, mark);
                 let slept = now.saturating_duration_since(prior.at) >= SLEPT;
                 let expired = self.renew_or_expire_lease(causes.boundary || slept || low);
-                (causes, expired, prior.pending)
+                (causes, slept, expired, prior.pending)
             }
         };
+        // Managed's automatic Fan Stop pauses at the same transitions: a
+        // gate boundary or a gap only a sleep explains
+        // (`BeginResumeValidationAsync`, ServiceControlRuntime.cs 13679), a
+        // lease expiry (`ExpireApplicationContextAsync`, 2364) and the
+        // console user's activation (`ActivateUserAsync`, 1699).
+        #[cfg(feature = "service-fan-stop-v1")]
+        {
+            use openblade_domain::fan_stop::eligibility::Boundary;
+            if causes.boundary || slept {
+                self.fan_stop_boundary(Boundary::Session);
+            }
+            if expired {
+                self.fan_stop_boundary(Boundary::Mode);
+            }
+            if let Some((sid, session)) = &activated {
+                self.activate_fan_stop(sid, *session);
+            }
+        }
+        #[cfg(not(feature = "service-fan-stop-v1"))]
+        let _ = slept;
         // The last gate boundary, for the resume window of a later power
         // change (`Pending::resume`).
         let boundary = if causes.boundary {
@@ -419,47 +440,48 @@ impl Runtime {
 
     /// Reads the console user when it may have changed: at the first tick,
     /// after the write epoch moved, and every `UNNAMED_POLL` while none is
-    /// known. Says whether a user other than the last one activated is now
-    /// the console user. In low power it reads nothing: no attempt runs
-    /// there, and the notice that clears the gate also moves the epoch, so
-    /// the first clear tick reads. Test composition without a console probe
-    /// activates no one.
+    /// known. Gives the console pair when a user other than the last one
+    /// activated is now the console user. In low power it reads nothing: no
+    /// attempt runs there, and the notice that clears the gate also moves the
+    /// epoch, so the first clear tick reads. Test composition without a
+    /// console probe activates no one.
     fn observe_console(
         &self,
         prior: Option<&Console>,
         epoch: Option<u64>,
         low: bool,
         now: Instant,
-    ) -> (Console, bool) {
+    ) -> (Console, Option<(String, u32)>) {
         let last = prior.cloned().unwrap_or_default();
         let Some(read) = self.console.get() else {
-            return (last, false);
+            return (last, None);
         };
         let current = last.read.is_some_and(|(read, at)| {
             read == epoch && (last.known || now.saturating_duration_since(at) < UNNAMED_POLL)
         });
         if low || current {
-            return (last, false);
+            return (last, None);
         }
         let read_at = Some((epoch, now));
-        let Some((sid, _)) = read() else {
+        let Some((sid, session)) = read() else {
             return (
                 Console {
                     known: false,
                     read: read_at,
                     ..last
                 },
-                false,
+                None,
             );
         };
-        let activation = last.activated.as_deref() != Some(sid.as_str());
+        let activated =
+            (last.activated.as_deref() != Some(sid.as_str())).then(|| (sid.clone(), session));
         (
             Console {
                 known: true,
                 activated: Some(sid),
                 read: read_at,
             },
-            activation,
+            activated,
         )
     }
 
@@ -706,12 +728,6 @@ impl Runtime {
     #[cfg(test)]
     pub(in super::super::super) fn lifecycle_unnamed_poll() -> std::time::Duration {
         UNNAMED_POLL
-    }
-
-    /// Holds the mutation gate, as a request in flight does.
-    #[cfg(test)]
-    pub(in super::super::super) fn hold_mutation_gate(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.gate.try_lock().unwrap()
     }
 }
 

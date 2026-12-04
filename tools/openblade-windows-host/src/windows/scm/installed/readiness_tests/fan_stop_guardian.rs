@@ -756,6 +756,7 @@ async fn a_second_composition_is_refused_and_changes_nothing() {
             guarded.hold(),
             guarded.continuity.clone(),
             operation,
+            |_| {},
         )
         .is_none()
     );
@@ -2026,3 +2027,6 @@ async fn a_stop_cannot_begin_over_manual_fans() {
     assert!(!guarded.hold().blocks());
     guarded.rig.stop().await;
 }
+
+#[path = "fan_stop_guardian_automation.rs"]
+mod automation;

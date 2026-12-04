@@ -121,6 +121,11 @@ impl Runtime {
             return Ok(());
         }
         prepared.generation.set(Some(transition.generation));
+        // Managed pauses an armed automatic Fan Stop at every low-power
+        // boundary first (`PrepareForLowPowerCoreAsync`,
+        // ServiceControlRuntime.cs 13448), with or without a guardian.
+        #[cfg(feature = "service-fan-stop-v1")]
+        self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Session);
         let age = self
             .notice_age
             .get()

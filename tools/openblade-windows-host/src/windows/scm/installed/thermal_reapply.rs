@@ -247,6 +247,13 @@ impl Runtime {
             .lock()
             .map_err(|_| io::Error::from(io::ErrorKind::Other))?
             .external();
+        // Managed pauses an armed automatic Fan Stop when a reapply targets
+        // Performance or Fans (`ReapplyChangedSettingsAsync`,
+        // ServiceControlRuntime.cs 3969-3971).
+        #[cfg(feature = "service-fan-stop-v1")]
+        if external.contains(&PERFORMANCE) || external.contains(&FANS) {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+        }
         if external.is_empty() {
             return Ok(Reapplied::reply(STORED, UNCHANGED));
         }
