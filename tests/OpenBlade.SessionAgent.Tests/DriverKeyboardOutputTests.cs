@@ -184,26 +184,39 @@ public sealed class DriverKeyboardOutputTests
     {
         bool stopping = false;
         bool stopRequested = false;
+        bool stopDuringAdmission = false;
+        DriverOutputDecision adDecision = DriverOutputDecision.Allowed;
         var sent = new List<(SnapTapKeyStroke Stroke, bool? FinalCheck)>();
-        DriverKeyboardOutput output = SnapTapDriverLoop.CreateOutput(() => DriverOutputDecision.TargetChanged,
+        DriverKeyboardOutput output = SnapTapDriverLoop.CreateOutput(() => adDecision,
             () => stopping, () => stopRequested, (stroke, canSubmit) =>
             {
+                // The final check runs after the send's admission, when a stop may have arrived.
+                if (stopDuringAdmission) { stopRequested = true; }
                 bool? allowed = canSubmit?.Invoke();
                 if (allowed == false) { throw new KeyboardSubmissionDeferredException(); }
                 sent.Add((stroke, allowed));
             });
 
-        Assert.Equal(DriverOutputDecision.TargetChanged, output.Send(ADown));
+        // A/D keeps the transport's construction-time target check.
+        Assert.Equal(DriverOutputDecision.Allowed, output.Send(ADown));
+        Assert.Equal((ADown, (bool?)null), Assert.Single(sent));
+        adDecision = DriverOutputDecision.TargetChanged;
+        Assert.Equal(DriverOutputDecision.TargetChanged, output.Send(AUp));
+
         output.SendFunctionRow(new(0x3E, true));
         // The final check is the stop-only decision, not the A/D transport default.
-        Assert.Equal((new SnapTapKeyStroke(0x3E, true), (bool?)true), Assert.Single(sent));
+        Assert.Equal((new SnapTapKeyStroke(0x3E, true), (bool?)true), sent[^1]);
+        Assert.Equal(2, sent.Count);
 
-        stopRequested = true;
+        stopDuringAdmission = true;
         Assert.Throws<KeyboardSubmissionDeferredException>(() => output.SendFunctionRow(new(0x3E, false)));
         Assert.True(output.FunctionStopRefused);
+        Assert.Equal(2, sent.Count);
+        stopDuringAdmission = false;
         stopping = true;
         output.SendFunctionRow(new(0x3E, false));
-        Assert.Equal(0, output.DeliveredCount);
+        Assert.Equal(1, output.DeliveredCount);
+        Assert.True(output.IsDelivered(0x1E));
     }
 
     [Theory]

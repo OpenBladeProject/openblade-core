@@ -485,7 +485,9 @@ internal static class SnapTapDriverSupervisor
     }
 
     // Two worker pauses are clean: a focus loss in the input loop, and a hook or
-    // subscription enable refused before submission during hook setup. Neither submitted output.
+    // subscription enable refused before submission during hook setup. Neither leaves output
+    // uncertain: the focus-loss pause may follow drained function keys, but only after they
+    // were released and nothing the worker delivered is still down (CanTakeForegroundPause).
     internal static bool IsCleanPause(
         int exitCode, SnapTapRuntimeStatus? status, int processId, DateTimeOffset startedAt) =>
         exitCode == SnapTapDriverLoop.CleanPauseExitCode
