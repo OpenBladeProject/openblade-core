@@ -48,6 +48,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/hyperboost-journal-vectors.json" Link="hyperboost-journal-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-vectors.json" Link="fan-stop-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-domain-vectors.json" Link="fan-stop-domain-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-automatic-vectors.json" Link="fan-stop-automatic-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-reservation-vectors.json" Link="fan-stop-reservation-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-guardian-shell-vectors.json" Link="fan-stop-guardian-shell-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-admission-vectors.json" Link="fan-stop-admission-vectors.json" CopyToOutputDirectory="PreserveNewest" />

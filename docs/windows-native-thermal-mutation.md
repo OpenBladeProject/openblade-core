@@ -3275,6 +3275,36 @@ guardian (the `fan-stop` domain feature). `FanStopDomainNativeVectorsTests`
 records both through managed into `tests/data/fan-stop-domain-vectors.json`,
 and `openblade-domain/tests/fan_stop_vectors.rs` replays every row.
 
+`fan_stop::automatic` ports the automatic Stop cool timer and cool predicate
+of `MaintainAutomaticFanStopAsync` (`ServiceControlRuntime.FanStopAutomation.cs`)
+from its epoch check on. `CoolTimer::reset` is `ResetAutomaticFanStopTimer`;
+`CoolTimer::observe` takes one acquisition (reading, start and completion
+ticks, whether its deadline fired) and the current eligibility generation.
+It resets the timer when the generation differs from the one it belongs to,
+resets it on a sample `IsValidSample` refuses, restarts the cool interval
+when the sample started before the last one completed or more than 2 s
+after it (the read's own latency is never counted as a gap), and reports `Due`,
+resetting itself, once valid samples have been cool for
+`secondsBelowLimits`. Cool is CPU below its limit, GPU below its limit
+unless powered down, and, in the Auto end mode, an inactive GPU. The host
+keeps every precondition (settings, eligibility, power, admission, session,
+lifecycle) and calls `reset` where managed resets; the Service does not use
+the timer yet. Two differences in shape, not behaviour: managed's separate
+epoch check before the read is folded into `observe`, which is equivalent
+because the eligibility must be unchanged across the read for `observe` to
+run at all; and the sample's age is computed from the acquisition's ticks,
+so the host passes no age of its own.
+`ServiceControlRuntimeTests.FanStopAutomaticNativeVectors` drives the real
+runtime through the automatic Fan Stop harness (one `MaintainFanCurveAsync`
+pass per step, manual clock, scripted temperatures, each row in its own
+configuration directory) and records the timer's private state after every
+pass into `tests/data/fan-stop-automatic-vectors.json`;
+`openblade-domain/tests/fan_stop_automatic_vectors.rs` replays every row.
+Managed resets the timer whenever it arms, so the rows reach its epoch
+check by replacing the eligibility with an armed one of the next
+generation; the canceled-read row waits for managed's real 2 s sample
+deadline.
+
 ### Startup fence
 
 Managed computes `StartupDisposition = store.InspectStartup()` even when the

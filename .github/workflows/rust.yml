@@ -252,15 +252,31 @@ jobs:
 
       # The Fan Stop domain (thermal policy, guardian reservation store, direct-duty
       # journal and operation, safety sampler, reviewed contracts, the typed EC
-      # mailbox over a scripted byte port and the guardian admission decisions)
-      # against the vectors the managed Service and Capture tests record. It is
-      # pure: no test runs a real supplier or port.
+      # mailbox over a scripted byte port, the guardian admission decisions and
+      # the automatic Stop cool timer) against the vectors the managed Service
+      # and Capture tests record. It is pure: no test runs a real supplier or port.
       - name: Test and lint the domain fan-stop feature
         if: ${{ !matrix.part }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --locked -p openblade-domain --features fan-stop --target ${{ matrix.target }}
+          # The cool timer's unit tests and managed replay, one run each, so a
+          # selection that matches no test fails the step.
+          foreach ($selection in @(@('--lib', '--', 'fan_stop::automatic'), @('--test', 'fan_stop_automatic_vectors'))) {
+            # Capture the exit code instead of throwing, so the output is printed first.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = cargo test --locked -p openblade-domain --features fan-stop --target ${{ matrix.target }} @selection
+            $exit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $output
+            if ($exit -ne 0) {
+              throw "$selection failed in the domain fan-stop build (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok\. [1-9]')) {
+              throw "No $selection tests ran in the domain fan-stop build."
+            }
+          }
           cargo clippy --locked -p openblade-domain --features fan-stop --all-targets --target ${{ matrix.target }} -- -D warnings
 
       # The workspace build leaves the production Session GPU close backend

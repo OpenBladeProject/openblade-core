@@ -97,13 +97,14 @@ try {
         # catalog and the direct-duty Stop and Auto through the typed EC mailbox. fan_stop_admission
         # reads the managed guardian admission vectors and pins the capture stage and refusal
         # order. fan_stop_guardian_vectors reads the managed guardian process statuses,
-        # commands and identity frame. All seven compile only with the fan-stop feature.
+        # commands and identity frame. fan_stop_automatic_vectors reads the managed automatic
+        # Stop cool-timer vectors. All eight compile only with the fan-stop feature.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
             'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
-            'fan_stop_guardian_vectors')
+            'fan_stop_guardian_vectors', 'fan_stop_automatic_vectors')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
