@@ -717,7 +717,8 @@ impl Runtime {
     }
 
     /// The private Fan Stop projection of `sid` in `session`: the saved
-    /// settings and managed's automation state for them.
+    /// settings and managed's automation state for them, and the Stop its
+    /// pair could enter next.
     pub(super) fn project_fan_stop(
         &self,
         projected: Snapshot,
@@ -730,8 +731,6 @@ impl Runtime {
         sid: &str,
         session: u32,
     ) -> io::Result<Snapshot> {
-        let settings = store.fan_stop_settings()?;
-        let eligibility = self.fan_stop.borrow().view(sid, session);
         // This pair's next Stop, where a guardian controller could run one.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         let projected = match self.fan_stop_service() {
@@ -742,6 +741,40 @@ impl Runtime {
             }
             None => projected,
         };
+        self.project_saved_fan_stop(projected, store, sid, session)
+    }
+
+    /// The same projection for a status read whose write capture admits
+    /// nothing, in low power. Managed's status shows the active user's saved
+    /// settings and automation state there (`ProjectAutomaticFanStop`), so
+    /// this shows them too. It only reads: no `canStop` is projected, so a
+    /// Stop is never offered, and every write gate is unchanged.
+    pub(super) fn project_fan_stop_read_only(
+        &self,
+        projected: Snapshot,
+        store: &Storage,
+        sid: &str,
+        session: u32,
+    ) -> io::Result<Snapshot> {
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let projected = match self.fan_stop_service() {
+            Some(service) => service.project(projected).with_fan_stop_can_stop(false),
+            None => projected,
+        };
+        self.project_saved_fan_stop(projected, store, sid, session)
+    }
+
+    /// Managed `ProjectAutomaticFanStop` over `projected`: `sid`'s saved
+    /// settings and the automation state `session`'s eligibility shows.
+    fn project_saved_fan_stop(
+        &self,
+        projected: Snapshot,
+        store: &Storage,
+        sid: &str,
+        session: u32,
+    ) -> io::Result<Snapshot> {
+        let settings = store.fan_stop_settings()?;
+        let eligibility = self.fan_stop.borrow().view(sid, session);
         Ok(projected.with_fan_stop_automation(&settings, &eligibility))
     }
 }

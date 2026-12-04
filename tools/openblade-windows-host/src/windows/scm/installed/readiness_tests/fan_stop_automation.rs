@@ -271,3 +271,123 @@ async fn a_low_power_boundary_pauses_an_armed_stop() {
         rig.stop().await;
     }
 }
+
+/// Where a status read's write capture admits nothing, and what puts the rig
+/// there. A locked session and a competing controller refuse the storage-only
+/// capture as well in production, so neither is a case here: the status keeps
+/// the defaults there.
+#[derive(Clone, Copy, Debug)]
+enum Refused {
+    /// A suspend the capture does not refuse: it is `Ok`, authorizes nothing.
+    Unadmitted,
+    /// A suspend the production-shaped capture refuses outright. Only the
+    /// storage-only capture (`capture_saved`) then reads the saved members.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    LowPower,
+}
+
+impl Refused {
+    fn enter(self, rig: &Rig) {
+        use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
+        // PBT_APMSUSPEND.
+        const SUSPEND: u32 = 4;
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if matches!(self, Self::LowPower) {
+            rig.custody.scoped_fresh.store(true, Ordering::Release);
+        }
+        rig.custody
+            .lifecycle
+            .ingress(SERVICE_CONTROL_POWEREVENT, SUSPEND);
+    }
+}
+
+fn every_refusal() -> Vec<Refused> {
+    vec![
+        Refused::Unadmitted,
+        #[cfg(feature = "service-profile-triggers-v1")]
+        Refused::LowPower,
+    ]
+}
+
+/// Managed `ProjectAutomaticFanStop` projects the active user's saved
+/// settings and automation state whatever the write admission, so a status
+/// read in low power shows them, where it showed the defaults.
+#[tokio::test]
+async fn a_status_outside_an_admitted_capture_shows_the_saved_settings_and_automation() {
+    for refused in every_refusal() {
+        let rig = armed(Rig::new(files())).await;
+        let before = fan_stop(&rig).await;
+        refused.enter(&rig);
+        let status = fan_stop(&rig).await;
+        assert_eq!(status["settings"], before["settings"], "{refused:?}");
+        assert_eq!(status["settings"]["automaticEnabled"], true, "{refused:?}");
+        assert_eq!(status["settings"]["secondsBelowLimits"], 3, "{refused:?}");
+        assert_eq!(
+            (&status["automationState"], &status["automationPauseReason"]),
+            (&json!(1), &json!(0)),
+            "{refused:?}"
+        );
+        assert_eq!(status["canStop"], false, "{refused:?}");
+        no_hardware(&rig);
+        rig.stop().await;
+    }
+}
+
+/// The projection shows what the eligibility holds: a paused Stop reads as
+/// paused with its reason.
+#[tokio::test]
+async fn a_status_outside_an_admitted_capture_shows_a_paused_automation() {
+    for refused in every_refusal() {
+        let rig = armed(Rig::new(files())).await;
+        rig.request(mode(1, json!(0))).await;
+        assert_eq!(owner_view(&rig), (Mode::Paused, PauseReason::ManualAuto));
+        refused.enter(&rig);
+        assert_eq!(automation(&rig).await, (json!(2), json!(1)), "{refused:?}");
+        rig.stop().await;
+    }
+}
+
+/// Another pair's view of the same status stays redacted: the saved
+/// settings and automation belong to the user whose capture retained them.
+#[tokio::test]
+async fn another_pair_s_status_outside_an_admitted_capture_stays_redacted() {
+    let get = json!({"operation": "getStatus", "version": 91, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000097"});
+    for refused in every_refusal() {
+        let rig = armed(Rig::new(files())).await;
+        refused.enter(&rig);
+        let own = rig.request(get.clone()).await;
+        assert_eq!(
+            own["status"]["fanStopStatus"]["settings"]["automaticEnabled"], true,
+            "{refused:?}"
+        );
+        let other = rig.request_as(get.clone(), USER, OTHER).await;
+        let public = public_status();
+        for member in ["settings", "automationState", "automationPauseReason"] {
+            assert_eq!(
+                other["status"]["fanStopStatus"][member], public[member],
+                "{refused:?} {member}"
+            );
+        }
+        assert_eq!(
+            other["status"]["fanStopStatus"]["canStop"], false,
+            "{refused:?}"
+        );
+        no_hardware(&rig);
+        rig.stop().await;
+    }
+}
+
+/// The projection admits nothing: a write in the same state is refused as it
+/// was, and nothing reaches the mailbox.
+#[tokio::test]
+async fn a_write_outside_an_admitted_capture_is_still_refused() {
+    for refused in every_refusal() {
+        let rig = armed(Rig::new(files())).await;
+        refused.enter(&rig);
+        automation(&rig).await;
+        let reply = rig.set(1, value(2, 1)).await;
+        assert_eq!(reply["result"]["status"], 2, "{refused:?} {reply}");
+        no_hardware(&rig);
+        rig.stop().await;
+    }
+}

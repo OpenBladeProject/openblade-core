@@ -1266,6 +1266,25 @@ impl Runtime {
         }
         captured
     }
+    /// The store of a status read whose write capture was refused: the
+    /// storage-only capture, whose `Fresh` authorizes no read or write, so
+    /// only the saved members are projected from it. It keeps every check of
+    /// the write capture but the lifecycle epoch, so it succeeds in low power
+    /// alone: a locked session or a competing controller refuses it too, and
+    /// the status keeps the defaults there.
+    #[cfg(all(
+        feature = "service-fan-stop-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn capture_saved(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<Arc<Storage>> {
+        self.capture_scoped(sid, session, custody, false, Capture::Storage)
+            .map(|(store, _)| store)
+    }
     // Only explicit typed TFC false can select fresh same-SID recovery. This
     // never renews the old automatic proof or bypasses the shared fan fence.
     pub(super) fn capture_temporary_cancel(
