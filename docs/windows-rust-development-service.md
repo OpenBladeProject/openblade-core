@@ -1575,6 +1575,18 @@ entry would be lost when managed takes over. Admitting the feature needs that
 family in managed first. The feature is source-reviewed and has not been run
 on a laptop; its attended RZ09-0581 validation is a separate step.
 
+#### Firmware compatibility override
+
+A Service built with `service-firmware-override-v1` serves
+`setFirmwareCompatibilityOverride` on exact RZ09-0581: it saves the user's
+`allowUntestedFirmware` preference with managed's two reply texts, its
+quarantine refusal and the active-session check, and publishes the value to the
+active user. It touches no device, and on this model the value changes no
+admission. The save needs no lifecycle, power or controller admission. See
+[Firmware compatibility override](windows-native-thermal-mutation.md#firmware-compatibility-override-service-firmware-override-v1)
+for the deviations. Both package readers refuse the feature and its marker by
+name.
+
 #### Disconnected requests
 
 A client that disconnects cancels no mutation request, as managed runs every
