@@ -708,6 +708,25 @@ impl Storage {
         }))
     }
 
+    /// The committed lighting preferences managed projects into status
+    /// (`ProjectCommittedLightingPreferences`), `None` where the aggregate is
+    /// quarantined or absent: managed then reads its defaults, which the
+    /// masked members already hold. The validator admits only defined modes.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    pub(in super::super) fn lighting_preferences(
+        &self,
+    ) -> io::Result<Option<crate::service_status::LightingPreferences>> {
+        use openblade_domain::lighting_policy::ControlMode;
+        Ok(self.admitted_preferences()?.map(|preferences| {
+            crate::service_status::LightingPreferences {
+                control_mode: ControlMode::from_wire(preferences.keyboard_lighting_control_mode)
+                    .unwrap_or_default(),
+                always_override: preferences.always_override_external_lighting_changes,
+                refresh_rate: preferences.lighting_refresh_rate,
+            }
+        }))
+    }
+
     /// The saved `LightingRefreshRate`, `None` where the preferences are not
     /// admitted (managed's defaults: 30 Hz).
     #[cfg(feature = "service-lighting-v1")]

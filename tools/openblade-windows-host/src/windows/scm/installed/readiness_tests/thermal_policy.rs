@@ -310,11 +310,12 @@ async fn only_the_owners_view_reads_the_saved_policy() {
     // The owner's projection alone: each other view that derived the
     // member would read the saved policy once more. The same projection
     // reads the saved Fan Stop settings when that composition serves them.
+    // And, with the lighting policy, the committed lighting preferences once.
     let expected = if cfg!(feature = "service-fan-stop-v1") {
         7
     } else {
         5
-    };
+    } + usize::from(cfg!(feature = "service-lighting-policy-v1"));
     assert_eq!(reads, expected, "preferences reads for one publication");
     rig.stop().await;
 }

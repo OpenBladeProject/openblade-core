@@ -190,6 +190,8 @@ mod keyboard;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_mutation.rs"]
 mod lighting;
+#[cfg(feature = "service-lighting-policy-v1")]
+pub(super) use lighting::LightingPolicyRequest;
 #[cfg(all(test, feature = "service-lighting-v1"))]
 pub(super) use lighting::Next as StreamNext;
 #[cfg(feature = "service-lighting-v1")]
@@ -1356,6 +1358,10 @@ impl Runtime {
         Rc::new(move |base| {
             verify_retained_failure(&runtime.fatal)?;
             let base = base.without_private_policy();
+            // Managed's renderer ownership is public: every view carries it,
+            // whether or not this user's policy can be read.
+            #[cfg(feature = "service-lighting-policy-v1")]
+            let base = base.with_lighting_ownership(runtime.lighting_ownership());
             let (store, fresh) = match runtime.capture(&policy_sid, session, custody.clone()) {
                 Ok(value) => value,
                 Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -1425,7 +1431,8 @@ impl Runtime {
     }
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
-    /// managed's Fan Stop automation and the lighting override at `query`.
+    /// managed's Fan Stop automation, the lighting override at `query` and
+    /// the committed lighting preferences.
     /// The caller has compared the override document with `store`'s bytes
     /// (`Storage::current_override`), so the lighting member is the typed
     /// value the store holds.
@@ -1443,6 +1450,8 @@ impl Runtime {
         #[cfg(feature = "service-lighting-v1")]
         let projected =
             projected.lighting_intent(store.verified_lighting_override(query)?.as_ref());
+        #[cfg(feature = "service-lighting-policy-v1")]
+        let projected = self.project_lighting_preferences(projected, store)?;
         let _ = (store, fresh, sid, session, query);
         Ok(projected)
     }

@@ -1,0 +1,294 @@
+//! Managed's lighting policy operations on exact RZ09-0581 (slice L4a):
+//! the typed refusal ladders managed runs for the four operations it
+//! refuses on this model, the OpenBlade keyboard lighting control mode, and
+//! the status members they publish (`service_status::lighting_policy`).
+//!
+//! | Request | Managed | Native |
+//! |---|---|---|
+//! | `setIndependentLightingOverride` | IndependentLighting.cs 20-24: no gate, the published capability | the same, `independent_override` |
+//! | `pushUniformLightingFrame` | ServiceControlRuntime.cs 5497-5534: no gate, the low-power gate, the delegation and the cached status | the same, `uniform_frame` |
+//! | `setKeyboardLightingControlMode(WindowsDynamicLighting)` | 3739-3745: under the gate, the published LampArray capability | the same refusal before the gate: it reads nothing the gate orders |
+//! | `setKeyboardLightingControlMode(OpenBlade)` | 3726-3851: under the gate, compare, save, publish | the same under the gate and the request capture (`keep_openblade_control`) |
+//! | `reportWindowsDynamicLightingAdvisory` | WindowsDynamicLighting.cs 69-91: under the gate, the session, then the verified listed model | the same, `advisory_report` |
+//!
+//! None of them reaches the lighting job, the renderer or a store other
+//! than the preferences: the exact model has no independent lighting
+//! contract, uniform frame or LampArray, so each ladder ends in managed's
+//! refusal there. A ladder that would admit a request to a backend native
+//! does not have (a capability no native record publishes) replies
+//! managed's unsupported text and changes nothing.
+//!
+//! Deviations, each named by a test: the uniform ladder reads unknown or
+//! unclassified external power as unavailable controls, where managed may
+//! admit fresh unclassified evidence and then refuse on the capability; and
+//! a capture the control mode cannot take (a competing controller, a locked
+//! session) is refused before the save, where managed saves in memory.
+use super::*;
+use crate::{
+    installed::readiness::thermal_storage::PreferencesSave,
+    service_status::{LightingView, Snapshot, StatusRequest},
+};
+use openblade_domain::lighting_policy::{self as policy, ControlMode, Ownership, Reply};
+
+/// A served lighting policy request (`StatusRequest::serves`).
+pub(in super::super::super) enum PolicyRequest {
+    Independent,
+    Uniform,
+    ControlMode(ControlMode),
+    Advisory { model: String },
+}
+
+impl PolicyRequest {
+    /// The policy request a decoded lighting policy request names. The
+    /// codec admitted its body (`StatusRequest::validate`).
+    pub(in super::super::super) fn of(request: &StatusRequest) -> Option<Self> {
+        Some(match request {
+            StatusRequest::SetIndependentLightingOverride { .. } => Self::Independent,
+            StatusRequest::PushUniformLightingFrame { .. } => Self::Uniform,
+            StatusRequest::SetKeyboardLightingControlMode { .. } => {
+                Self::ControlMode(request.lighting_control_mode()?)
+            }
+            StatusRequest::ReportWindowsDynamicLightingAdvisory { model_number, .. } => {
+                Self::Advisory {
+                    model: model_number.clone(),
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// Managed's unsupported-operation text, for a ladder that admits a request
+/// to a backend native does not implement.
+const NO_BACKEND: &str = "IPC request operation is unsupported.";
+/// Native's refusal when the request capture cannot read the saved
+/// preferences, as a thermal policy request words it.
+const PREFERENCES_UNAVAILABLE: &str = "Saved configuration or the current session is unavailable";
+
+fn reply(reply: Reply) -> Outcome {
+    Outcome {
+        status: reply.status as u8,
+        message: reply.message.into(),
+    }
+}
+
+fn no_backend() -> Outcome {
+    Outcome {
+        status: FAILED,
+        message: NO_BACKEND.into(),
+    }
+}
+
+/// Managed `LightingRendererOwnershipState` of a native renderer.
+fn ownership(effect: Effect) -> Ownership {
+    match effect {
+        Effect::Static => Ownership::Static,
+        Effect::Spectrum => Ownership::Spectrum,
+        Effect::Breathing { .. } => Ownership::Breathing,
+        Effect::Wave { .. } => Ownership::Wave,
+        Effect::Wheel { .. } => Ownership::Wheel,
+        Effect::Tidal { .. } => Ownership::Tidal,
+        Effect::Starlight { .. } => Ownership::Starlight,
+        Effect::Fire => Ownership::Fire,
+    }
+}
+
+impl Runtime {
+    /// The renderer this process owns, as managed publishes it: none once a
+    /// low-power boundary ended it, even before a tick retires it.
+    pub(in super::super) fn lighting_ownership(&self) -> Ownership {
+        if self.crossed_low_power() {
+            return Ownership::None;
+        }
+        self.lighting
+            .renderer()
+            .map_or(Ownership::None, |renderer| ownership(renderer.effect))
+    }
+
+    /// The committed lighting preferences in the active client's view of a
+    /// policy projection (`project_saved_members`). Other views keep the
+    /// masked values and read nothing.
+    pub(in super::super) fn project_lighting_preferences(
+        &self,
+        projected: Snapshot,
+        store: &Storage,
+    ) -> io::Result<Snapshot> {
+        if !projected.carries_lighting_preferences() {
+            return Ok(projected);
+        }
+        let preferences = store.lighting_preferences()?;
+        Ok(projected.with_lighting_preferences(preferences))
+    }
+
+    /// One served lighting policy request: its reply, and whether the saved
+    /// preferences changed, so the status is published again. `status`
+    /// reads the latest published status where managed reads its cached one.
+    pub(in super::super::super) async fn lighting_policy(
+        &self,
+        mailbox: &MailboxSource,
+        caller: Caller,
+        sid: &str,
+        request: PolicyRequest,
+        status: &dyn Fn() -> LightingView,
+    ) -> io::Result<(Outcome, bool)> {
+        verify_retained_failure(&self.fatal)?;
+        let refused = |outcome: Outcome| Ok((outcome, false));
+        match request {
+            // The ladder admits nothing the exact model's record publishes.
+            PolicyRequest::Independent => refused(
+                policy::independent_override(status().supports_independent)
+                    .map_or_else(no_backend, reply),
+            ),
+            PolicyRequest::Uniform => refused(
+                policy::uniform_frame(status().uniform(self.lighting_low_power()))
+                    .map_or_else(no_backend, reply),
+            ),
+            PolicyRequest::ControlMode(mode) => {
+                if let Some(refusal) = policy::control_mode_refusal(mode, status().lamp_array) {
+                    return refused(reply(refusal));
+                }
+                match mode {
+                    ControlMode::OpenBlade => {
+                        self.keep_openblade_control(mailbox, caller, sid).await
+                    }
+                    // Native has no LampArray backend to delegate to.
+                    ControlMode::WindowsDynamicLighting => refused(no_backend()),
+                }
+            }
+            PolicyRequest::Advisory { model } => {
+                let _serial = self.gate.lock().await;
+                verify_retained_failure(&self.fatal)?;
+                let controls = caller.logon == Logon::Interactive
+                    && caller.control_session == Some(caller.session);
+                let verified = status().verified_model;
+                refused(
+                    policy::advisory_report(controls, verified.as_deref(), &model)
+                        // Native records no observation: no listed model is
+                        // admitted natively.
+                        .map_or_else(no_backend, reply),
+                )
+            }
+        }
+    }
+
+    /// Managed `SetKeyboardLightingControlModeAsync(OpenBlade)`: under the
+    /// gate, Stored "already" unless the committed preferences delegate the
+    /// keyboard, otherwise save the mode, leaving the override policy, and
+    /// publish. Managed compares its in-memory preferences, which are its
+    /// defaults while the configuration is quarantined, so a quarantined
+    /// aggregate replies "already" too.
+    async fn keep_openblade_control(
+        &self,
+        mailbox: &MailboxSource,
+        caller: Caller,
+        sid: &str,
+    ) -> io::Result<(Outcome, bool)> {
+        const MODE: ControlMode = ControlMode::OpenBlade;
+        let _serial = self.gate.lock().await;
+        verify_retained_failure(&self.fatal)?;
+        let refused = |outcome: Outcome| Ok((outcome, false));
+        if caller.logon != Logon::Interactive || caller.control_session != Some(caller.session) {
+            return refused(Outcome::blocked(ACTIVE_USER));
+        }
+        let MailboxSource::Reader(reader) = mailbox else {
+            return refused(Outcome::blocked(CUSTODY));
+        };
+        reader.custody().verify_integrity()?;
+        let unavailable =
+            |error: io::Error| Outcome::blocked(format!("{PREFERENCES_UNAVAILABLE}: {error}"));
+        let (storage, fresh) = match self.capture_intent(sid, caller.session, reader.custody()) {
+            Ok(captured) => captured,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) => return refused(unavailable(error)),
+        };
+        fresh.verify_health()?;
+        // The projection a preference save retains, so this user's
+        // preferences show in status.
+        reader.retain_policy(self.thermal_policy(sid.into(), caller.session, reader.custody()));
+        match storage.lighting_delegated() {
+            Ok(true) => {}
+            Ok(false) => return refused(reply(policy::control_mode_unchanged(MODE))),
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) => return refused(unavailable(error)),
+        }
+        let saved = match storage.save_lighting_preferences(|preferences| {
+            let changed = preferences.keyboard_lighting_control_mode != MODE.wire();
+            preferences.keyboard_lighting_control_mode = MODE.wire();
+            changed
+        }) {
+            Ok(saved) => saved,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) => {
+                PreferencesSave::Rejected(format!("The requested intent was rejected: {error}"))
+            }
+        };
+        Ok(match saved {
+            PreferencesSave::Stored(_) => (reply(policy::control_mode_saved(MODE)), true),
+            PreferencesSave::Unchanged(_) => (reply(policy::control_mode_unchanged(MODE)), false),
+            PreferencesSave::Quarantined => {
+                (Outcome::blocked(policy::CONFIGURATION_QUARANTINED), false)
+            }
+            PreferencesSave::Rejected(message) => (
+                Outcome {
+                    status: FAILED,
+                    message,
+                },
+                false,
+            ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    const VECTORS: &str = include_str!("../../../../tests/data/lighting-policy-vectors.json");
+
+    /// Managed `ProductionLightingPort.OwnershipFor` of every effect a native
+    /// renderer draws; the others (Off, Reactive, Ripple and the host-rendered
+    /// effects) have no native renderer yet.
+    #[test]
+    fn a_renderer_publishes_managed_ownership() {
+        let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+        let rgb = Default::default();
+        let mut replayed = 0;
+        for row in vectors["ownership"].as_array().unwrap() {
+            let effect = match row["effect"].as_str().unwrap() {
+                "Static" => Effect::Static,
+                "Spectrum" => Effect::Spectrum,
+                "Breathing" => Effect::Breathing {
+                    mode: ColorMode::Random,
+                    primary: None,
+                    secondary: None,
+                },
+                "Wave" => Effect::Wave { rightward: true },
+                "Wheel" => Effect::Wheel {
+                    counterclockwise: false,
+                },
+                "Tidal" => Effect::Tidal {
+                    primary: rgb,
+                    secondary: rgb,
+                    random: false,
+                    rightward: true,
+                },
+                "Starlight" => Effect::Starlight {
+                    mode: ColorMode::Single,
+                    primary: Some(rgb),
+                    secondary: None,
+                    duration: 5_000_000,
+                },
+                "Fire" => Effect::Fire,
+                _ => continue,
+            };
+            assert_eq!(
+                i64::from(ownership(effect).wire()),
+                row["ownership"].as_i64().unwrap(),
+                "{row}"
+            );
+            replayed += 1;
+        }
+        assert_eq!(replayed, 8);
+    }
+}

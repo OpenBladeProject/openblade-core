@@ -130,7 +130,7 @@ mod tests {
     }
 
     // One valid request per variant: each decodes wherever it is compiled.
-    fn variants() -> [StatusRequest; 29] {
+    fn variants() -> [StatusRequest; 38] {
         let id = || ID.to_owned();
         let version = PROTOCOL_VERSION;
         [
@@ -289,6 +289,61 @@ mod tests {
                     enabled: Some(true),
                     function_key_mode: None,
                 },
+            },
+            StatusRequest::SetExternalLightingOverridePolicy {
+                version,
+                request_id: id(),
+                enabled: true,
+            },
+            StatusRequest::SetIndependentLightingOverride {
+                version,
+                request_id: id(),
+                value: None,
+            },
+            StatusRequest::SetKeyboardLightingControlMode {
+                version,
+                request_id: id(),
+                mode: 0,
+            },
+            StatusRequest::SetLightingSuppression {
+                version,
+                request_id: id(),
+                reason: 0,
+                suppressed: true,
+            },
+            StatusRequest::PulseReactiveKey {
+                version,
+                request_id: id(),
+                pulse: crate::service_status::ReactiveKeyPulse {
+                    matrix_slot: 1,
+                    observed_timestamp: None,
+                },
+            },
+            StatusRequest::PushAmbientLightingFrame {
+                version,
+                request_id: id(),
+                rgb_bytes: crate::service_status::AmbientFrame::new(
+                    [0; crate::service_status::lighting_ops::AMBIENT_BYTES],
+                )
+                .unwrap(),
+            },
+            StatusRequest::PushUniformLightingFrame {
+                version,
+                request_id: id(),
+                frame: crate::service_status::UniformFrame {
+                    color: crate::service_status::lighting_ops::Rgb::default(),
+                },
+            },
+            StatusRequest::SetPlaybackMuteIndicator {
+                version,
+                request_id: id(),
+                muted: true,
+            },
+            StatusRequest::ReportWindowsDynamicLightingAdvisory {
+                version,
+                request_id: id(),
+                model_number: "RZ09-0528".into(),
+                advisory: 2,
             },
         ]
     }

@@ -12,10 +12,18 @@ pub(crate) use profiles::ProfilesBody;
 #[path = "service_status/lighting.rs"]
 mod lighting;
 pub(crate) use lighting::LightingBody;
+#[path = "service_status/lighting_ops.rs"]
+mod lighting_ops;
 #[path = "service_status/one_shot.rs"]
 mod one_shot;
+pub(crate) use lighting_ops::{AmbientFrame, IndependentOverride, ReactiveKeyPulse, UniformFrame};
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "service_status/lighting_policy.rs"]
+mod lighting_policy;
 #[cfg(feature = "service-lighting-v1")]
 pub(crate) use lighting::{LightingOverride, PERSISTENT as LIGHTING_PERSISTENT};
+#[cfg(feature = "service-lighting-policy-v1")]
+pub(crate) use lighting_policy::{LightingPreferences, LightingView};
 pub(crate) use one_shot::OneShotLaptopControl;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(crate) use one_shot::OneShotStatus;
@@ -285,6 +293,69 @@ pub(crate) enum StatusRequest {
         #[serde(deserialize_with = "object")]
         value: OneShotLaptopControl,
     },
+    /// Managed `SetExternalLightingOverridePolicyRequest`.
+    SetExternalLightingOverridePolicy {
+        version: i32,
+        request_id: String,
+        enabled: bool,
+    },
+    /// Managed `SetIndependentLightingOverrideRequest`: null, or a
+    /// well-formed `ManualOverride<IndependentLightingSettings>`.
+    SetIndependentLightingOverride {
+        version: i32,
+        request_id: String,
+        #[serde(deserialize_with = "nullable_object")]
+        value: Option<IndependentOverride>,
+    },
+    /// Managed `SetKeyboardLightingControlModeRequest`: a
+    /// `KeyboardLightingControlMode` wire value, defined once validated.
+    SetKeyboardLightingControlMode {
+        version: i32,
+        request_id: String,
+        mode: i32,
+    },
+    /// Managed `SetLightingSuppressionRequest`: a defined
+    /// `LightingSuppressionReason` once validated.
+    SetLightingSuppression {
+        version: i32,
+        request_id: String,
+        reason: i32,
+        suppressed: bool,
+    },
+    /// Managed `PulseReactiveKeyRequest`.
+    PulseReactiveKey {
+        version: i32,
+        request_id: String,
+        #[serde(deserialize_with = "object")]
+        pulse: ReactiveKeyPulse,
+    },
+    /// Managed `PushAmbientLightingFrameRequest`.
+    PushAmbientLightingFrame {
+        version: i32,
+        request_id: String,
+        rgb_bytes: AmbientFrame,
+    },
+    /// Managed `PushUniformLightingFrameRequest`: a non-null frame.
+    PushUniformLightingFrame {
+        version: i32,
+        request_id: String,
+        #[serde(deserialize_with = "object")]
+        frame: UniformFrame,
+    },
+    /// Managed `SetPlaybackMuteIndicatorRequest`.
+    SetPlaybackMuteIndicator {
+        version: i32,
+        request_id: String,
+        muted: bool,
+    },
+    /// Managed `ReportWindowsDynamicLightingAdvisoryRequest`: a reportable
+    /// advisory for a listed LampArray model once validated.
+    ReportWindowsDynamicLightingAdvisory {
+        version: i32,
+        request_id: String,
+        model_number: String,
+        advisory: i32,
+    },
     ObserveState {
         include_live_readings: bool,
         #[serde(default = "all_live_readings")]
@@ -416,7 +487,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 29] = [
+    pub(crate) const OPERATIONS: [&'static str; 38] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -446,6 +517,15 @@ impl StatusRequest {
         "stepKeyboardBrightness",
         "setLightingRefreshRate",
         "applyOneShotLaptopControl",
+        "setExternalLightingOverridePolicy",
+        "setIndependentLightingOverride",
+        "setKeyboardLightingControlMode",
+        "setLightingSuppression",
+        "pulseReactiveKey",
+        "pushAmbientLightingFrame",
+        "pushUniformLightingFrame",
+        "setPlaybackMuteIndicator",
+        "reportWindowsDynamicLightingAdvisory",
     ];
 
     #[cfg(all(test, feature = "installed-service-candidate"))]
@@ -480,6 +560,15 @@ impl StatusRequest {
             Self::StepKeyboardBrightness { .. } => 26,
             Self::SetLightingRefreshRate { .. } => 27,
             Self::ApplyOneShotLaptopControl { .. } => 28,
+            Self::SetExternalLightingOverridePolicy { .. } => 29,
+            Self::SetIndependentLightingOverride { .. } => 30,
+            Self::SetKeyboardLightingControlMode { .. } => 31,
+            Self::SetLightingSuppression { .. } => 32,
+            Self::PulseReactiveKey { .. } => 33,
+            Self::PushAmbientLightingFrame { .. } => 34,
+            Self::PushUniformLightingFrame { .. } => 35,
+            Self::SetPlaybackMuteIndicator { .. } => 36,
+            Self::ReportWindowsDynamicLightingAdvisory { .. } => 37,
         }]
     }
 
@@ -504,7 +593,11 @@ impl StatusRequest {
         const SHUTDOWN: bool = cfg!(feature = "service-lifecycle-shutdown-v1");
         const RELAY: bool = cfg!(feature = "service-session-power-relay-v1");
         const ONE_SHOT: bool = cfg!(feature = "service-one-shot-laptop-controls-v1");
-        const COMPILED: [bool; 29] = [
+        const LIGHTING_POLICY: bool = cfg!(feature = "service-lighting-policy-v1");
+        // A lighting operation whose slice has not landed keeps the typed
+        // unsupported reply whatever the composition (`lighting_ops`).
+        const LATER: bool = false;
+        const COMPILED: [bool; 38] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -534,6 +627,15 @@ impl StatusRequest {
             LIGHTING && PROFILES,
             LIGHTING && PROFILES,
             ONE_SHOT,
+            LATER,
+            LIGHTING_POLICY,
+            LIGHTING_POLICY,
+            LATER,
+            LATER,
+            LATER,
+            LIGHTING_POLICY,
+            LATER,
+            LIGHTING_POLICY,
         ];
         Self::OPERATIONS
             .iter()
@@ -751,6 +853,51 @@ impl StatusRequest {
                 version,
                 request_id,
                 ..
+            }
+            | Self::SetExternalLightingOverridePolicy {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetIndependentLightingOverride {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetKeyboardLightingControlMode {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetLightingSuppression {
+                version,
+                request_id,
+                ..
+            }
+            | Self::PulseReactiveKey {
+                version,
+                request_id,
+                ..
+            }
+            | Self::PushAmbientLightingFrame {
+                version,
+                request_id,
+                ..
+            }
+            | Self::PushUniformLightingFrame {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetPlaybackMuteIndicator {
+                version,
+                request_id,
+                ..
+            }
+            | Self::ReportWindowsDynamicLightingAdvisory {
+                version,
+                request_id,
+                ..
             } => (*version, request_id),
             Self::ExportDiagnostics {
                 version,
@@ -934,6 +1081,7 @@ impl StatusRequest {
         {
             return Err(invalid("lighting refresh rate is undefined"));
         }
+        self.validate_lighting_policy()?;
         // Managed `IpcMessageCodec`: a value that `IsWellFormed`.
         if let Self::ApplyOneShotLaptopControl { value, .. } = self {
             if !cfg!(feature = "service-one-shot-laptop-controls-v1") {
@@ -1589,6 +1737,7 @@ impl Snapshot {
         }
         .with_unknown_keyboard_driver_mode()
         .with_public_fan_stop()
+        .with_public_lighting_policy()
     }
     /// Managed `PadlessHyperBoostEligibility`, `HyperBoostRestorePending` and
     /// `HyperBoostBlockingControllers`, which the managed contract already
@@ -1663,6 +1812,16 @@ impl Snapshot {
         not(feature = "service-keyboard-driver-mode-read-v1")
     ))]
     fn with_unknown_keyboard_driver_mode(self) -> Self {
+        self
+    }
+    /// Managed publishes the lighting policy members in every status
+    /// (`lighting_policy`). Without that composition they stay absent and
+    /// decode as managed's defaults.
+    #[cfg(all(
+        feature = "installed-service-candidate",
+        not(feature = "service-lighting-policy-v1")
+    ))]
+    fn with_public_lighting_policy(self) -> Self {
         self
     }
     #[cfg(all(windows, feature = "installed-service-candidate"))]
@@ -2465,6 +2624,10 @@ impl Snapshot {
         #[cfg(feature = "service-fan-stop-v1")]
         result.without_fan_stop_automation();
         result.lighting_override = None;
+        // Managed reports the committed lighting preferences only to the
+        // active client (`ControlRequestHandler.ProjectStatus`).
+        #[cfg(feature = "service-lighting-policy-v1")]
+        result.mask_lighting_preferences();
         result.full_charge_override = false;
         result.writes_blocked = true;
         result.diagnostics.private = None;
@@ -2670,6 +2833,8 @@ impl Snapshot {
             result.lighting_override = self.lighting_override.clone();
             result.desired_state.lighting = self.desired_state.lighting.clone();
         }
+        #[cfg(feature = "service-lighting-policy-v1")]
+        self.copy_lighting_preferences(&mut result);
         result.diagnostics.private = self.diagnostics.private.clone();
         // Both accepted fan/performance deltas reaching this shared rebase
         // reconstructed and decoded private profiles before returning a status.
