@@ -543,9 +543,9 @@ pub(super) fn native_status_source(
             };
             use openblade_windows_host::fan_stop_client::{self, Continuation};
             let lifetime = origin.clone();
-            let continuity = Arc::new(super::thermal_mutation::FanStopContinuity::new(
-                move || lifetime.verify().is_err() || lifetime.lifecycle.low_power_or_unknown(),
-            ));
+            let continuity = Arc::new(super::thermal_mutation::FanStopContinuity::new(move || {
+                lifetime.verify().is_err() || lifetime.lifecycle.low_power_or_unknown()
+            }));
             let pump = continuity.clone();
             let client = fan_stop_client::windows::installed(
                 inner.fan_stop_startup.disposition(),
