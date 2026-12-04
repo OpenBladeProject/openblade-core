@@ -1,13 +1,21 @@
 //! `canStop` past the status's own retention of the thermal read: the
 //! reader's kept supply class is the projection's scope evidence, dropped
-//! by a pair out of scope, a write that may change the pair and a
-//! delegation, and the Fan Stop maintenance pass keeps it fresh on the
-//! read lane while a status subscriber exists or the console owner's
-//! automatic Stop is armed.
+//! by any read of a pair out of scope, a write that may change the pair and
+//! a delegation, and the Fan Stop maintenance pass keeps it fresh on the
+//! read lane while the console owner's automatic Stop is armed, landing
+//! before the retained status expires and at most once per bound whatever
+//! the read brought back. A pair no projection decided `canStop` for shows
+//! none.
 use super::*;
 use crate::installed::readiness::mailbox_read::RETENTION_WINDOW;
+use crate::installed::readiness::mailbox_read::fan_stop_supply::{
+    REFRESH_LEAD, scope_fan_stop_supply,
+};
 
 const SAVED: &str = "Fan Stop settings saved.";
+const OTHER: &str = "S-1-5-21-111-222-333-1002";
+/// How long after a read the next maintenance read is owed.
+const OWED: Duration = INTERVAL.saturating_sub(REFRESH_LEAD);
 
 /// Enables automatic Stop for the caller, which arms it.
 async fn arm(guarded: &Guarded) {
@@ -20,6 +28,10 @@ async fn arm(guarded: &Guarded) {
     assert_eq!(status["automationState"], 1, "armed");
 }
 
+fn observe_state(n: u32) -> Value {
+    json!({"operation": "observeState", "version": 91, "requestId": format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"), "includeLiveReadings": false, "requestedLiveReadings": 0, "effectiveLiveReadings": 0})
+}
+
 impl Guarded {
     /// The supply queries, 07/8C reads and requests sent so far.
     fn traffic(&self) -> (u64, usize, usize) {
@@ -30,14 +42,46 @@ impl Guarded {
         )
     }
 
-    /// One maintenance pass that, since `before` (`traffic`), made the
-    /// supply read on the reader that was already observing: getters only,
-    /// one 07/8C among them, no fan speed query (no live reading), and a
-    /// fresh USB-C class kept.
-    async fn refreshes(&self, subscribed: bool) {
+    /// Ages the supply state and the retained thermal read by `by`, as
+    /// that much time passing would.
+    fn age(&self, by: Duration) {
+        self.age_supply(by);
+        self.rig.reader.age_retained_for_tests(by);
+    }
+
+    /// Holds the reader's next read exchange until it is released.
+    fn hold_next_read(&self) -> (Arc<AtomicBool>, Arc<tokio::sync::Notify>) {
+        let held = Arc::new(AtomicBool::new(false));
+        let mut s = self.rig.port.state.lock().unwrap();
+        s.held_read = Some(held.clone());
+        (held, s.holding.clone())
+    }
+
+    fn release(&self, held: &AtomicBool) {
+        held.store(true, Ordering::Release);
+        self.rig.port.state.lock().unwrap().held_read = None;
+    }
+
+    /// Republishes as the subscription refresh loop does at this instant,
+    /// and asserts the status did not expire: it still carries a preset.
+    async fn republish(&self, name: &str) {
+        self.rig
+            .source
+            .lock()
+            .await
+            .refresh_publications()
+            .await
+            .unwrap();
+        assert!(self.status().await.confirmed_preset().is_some(), "{name}");
+    }
+
+    /// One maintenance pass that made the supply read on the reader that
+    /// was already observing: getters only, one 07/8C among them, no fan
+    /// speed query (no live reading), and a fresh USB-C class kept.
+    async fn refreshes(&self) {
         let worker = self.rig.reader.read_worker_for_tests();
         let (sends, reads, sent) = self.traffic();
-        self.maintain_for(subscribed).await;
+        self.maintain().await;
         self.queried_once(reads, sent);
         assert_eq!(self.supply_sends(), sends + 1);
         let s = self.rig.port.state.lock().unwrap();
@@ -57,17 +101,31 @@ impl Guarded {
 
     /// Maintenance that owes no supply read, and whose pass sends nothing to
     /// the device.
-    async fn reads_nothing(&self, subscribed: bool, name: &str) {
+    async fn reads_nothing(&self, name: &str) {
         let before = self.traffic();
         let maintained = self
             .rig
             .runtime
-            .maintain_fan_stop(&self.mailbox, subscribed)
+            .maintain_fan_stop(&self.mailbox)
             .await
             .unwrap();
         assert!(!maintained.observe, "{name}");
-        self.maintain_for(subscribed).await;
+        self.maintain().await;
         assert_eq!(self.traffic(), before, "{name}");
+    }
+
+    /// A read created as the maintenance pass creates its own, already out
+    /// of time: the worker brings nothing back. Whether it read.
+    async fn refresh_out_of_time(&self) -> bool {
+        let deadline = tokio::time::Instant::now();
+        let observation = scope_fan_stop_supply(|| {
+            self.rig
+                .source
+                .try_lock()
+                .expect("the source is free")
+                .observe_performance(USER, deadline)
+        });
+        observation.await.unwrap().is_some()
     }
 }
 
@@ -111,31 +169,40 @@ async fn can_stop_outlives_the_status_s_retention_and_its_stop_is_admitted() {
     guarded.rig.stop().await;
 }
 
-/// A status that still carries a preset must agree: a Performance pair an
-/// observation published without a query (within the interval) projects no
-/// Stop over a kept USB-C class. The next due query reads the pair out of
-/// scope and drops the class, so its status expiring projects none either.
+/// Any read of a pair out of the Stop's scope drops the kept USB-C class,
+/// whether or not it carried the supply query (here within its interval):
+/// a Performance pair, whose preset refuses anyway, and Balanced with
+/// manual fans, which publishes no preset, so only the class stood between
+/// it and a `canStop` whose Stop the entry would refuse.
 #[tokio::test]
-async fn a_published_preset_out_of_scope_projects_no_stop() {
-    let guarded = guarded();
-    bind(&guarded).await;
-    fresh_observe(&guarded.rig).await;
-    assert_eq!(guarded.can_stop().await, true);
-    let sends = guarded.supply_sends();
-    guarded.rig.port.state.lock().unwrap().selectors = [2; 2];
-    assert!(guarded.observes().await);
-    assert_eq!(guarded.supply_sends(), sends, "not due");
-    assert_eq!(guarded.status().await.confirmed_preset(), Some(2));
-    assert_eq!(guarded.kept(), Some(power::USB_C));
-    assert_eq!(guarded.can_stop().await, false);
-
-    guarded.age_supply(INTERVAL);
-    assert!(guarded.observes().await);
-    assert_eq!(guarded.supply_sends(), sends, "nothing sent out of scope");
-    assert_eq!(guarded.kept(), None);
-    guarded.rig.reader.expire_for_tests();
-    assert_eq!(guarded.can_stop().await, false);
-    guarded.rig.stop().await;
+async fn a_pair_read_out_of_scope_drops_the_kept_class() {
+    let faults: [(&str, Fault); 2] = [
+        ("performance", |s, _| s.selectors = [2; 2]),
+        ("manual fans", |s, _| s.fans = [1; 2]),
+    ];
+    for (name, fault) in faults {
+        let guarded = guarded();
+        bind(&guarded).await;
+        fresh_observe(&guarded.rig).await;
+        assert_eq!(guarded.can_stop().await, true);
+        let sends = guarded.supply_sends();
+        fault(&mut guarded.rig.port.state.lock().unwrap(), 0);
+        assert!(guarded.observes().await);
+        assert_eq!(guarded.supply_sends(), sends, "{name}: not due");
+        assert_eq!(guarded.kept(), None, "{name}");
+        assert_eq!(guarded.can_stop().await, false, "{name}");
+        let sent = guarded.mailbox_exchanges();
+        assert_eq!(
+            guarded.rig.request(mode(1, 1)).await["result"],
+            refused_reply(),
+            "{name}"
+        );
+        if guarded.status().await.confirmed_preset().is_none() {
+            assert_eq!(guarded.mailbox_exchanges(), sent, "{name}: unread");
+        }
+        assert!(guarded.client.calls().is_empty(), "{name}");
+        guarded.rig.stop().await;
+    }
 }
 
 /// A write that may change the pair drops the kept class before it
@@ -171,49 +238,97 @@ async fn a_write_or_a_delegation_drops_the_kept_class() {
     guarded.rig.stop().await;
 }
 
-/// The maintenance pass reads the supply for a status subscriber, at most
-/// once per `INTERVAL`, on the reader that was already observing, with no
-/// live reading. With no subscriber and automatic Stop off it reads
-/// nothing, however old the class.
+/// A delegation taken while an observation is in flight drops the class
+/// that observation keeps: it clears once it holds the read lane, after
+/// the observation settled.
 #[tokio::test]
-async fn the_maintenance_pass_refreshes_the_supply_for_a_subscriber() {
+async fn a_delegation_drops_the_class_an_observation_in_flight_keeps() {
     let guarded = guarded();
     bind(&guarded).await;
     fresh_observe(&guarded.rig).await;
     guarded.age_supply(INTERVAL);
-    guarded.reads_nothing(false, "no consumer").await;
-    for _ in 0..2 {
-        guarded.refreshes(true).await;
-        guarded.reads_nothing(true, "just read").await;
-        guarded.age_supply(INTERVAL - Duration::from_secs(1));
-        guarded.reads_nothing(true, "within the interval").await;
-        guarded.age_supply(Duration::from_secs(1));
+    let (held, holding) = guarded.hold_next_read();
+    let observation = guarded.observes();
+    tokio::pin!(observation);
+    tokio::select! {
+        _ = &mut observation => panic!("the held observation completed"),
+        () = holding.notified() => {}
     }
-    guarded.age_supply(MAXIMUM_AGE);
-    guarded.reads_nothing(false, "no consumer").await;
+    let delegation = guarded.rig.reader.delegate_fan_stop();
+    tokio::pin!(delegation);
+    std::future::poll_fn(|cx| {
+        assert!(
+            delegation.as_mut().poll(cx).is_pending(),
+            "waits for the lane"
+        );
+        std::task::Poll::Ready(())
+    })
+    .await;
+    guarded.release(&held);
+    assert!(observation.await, "the observation read");
+    let lease = delegation.await.expect("a delegation");
     assert_eq!(guarded.kept(), None);
-    assert!(guarded.client.calls().is_empty());
+    drop(lease);
+    guarded.rig.stop().await;
+}
+
+/// `canStop` is the pair's own: a status for another user, or for the
+/// owner outside the console session, whose Stop the entry admission would
+/// refuse, offers none while the owner's does.
+#[tokio::test]
+async fn another_pair_s_status_offers_no_stop() {
+    let guarded = guarded();
+    bind(&guarded).await;
+    fresh_observe(&guarded.rig).await;
+    assert_eq!(guarded.can_stop().await, true);
+    let get = json!({"operation": "getStatus", "version": 91, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
+    let elsewhere = Caller {
+        session: 8,
+        control_session: Some(7),
+        ..USER
+    };
+    for (name, caller, sid) in [
+        ("another user", USER, OTHER),
+        ("another session", elsewhere, SID),
+    ] {
+        let reply = guarded.rig.request_as(get.clone(), caller, sid).await;
+        let status = &reply["status"];
+        if !status.is_null() {
+            assert_eq!(status["fanStopStatus"]["canStop"], false, "{name}");
+        }
+    }
+    assert_eq!(guarded.can_stop().await, true, "the owner's");
     guarded.rig.stop().await;
 }
 
 /// The maintenance pass reads the supply while the console owner's
-/// automatic Stop is armed, with no subscriber; once a boundary pauses it,
-/// it reads nothing again. The class it keeps reaches the power boundary
-/// once, at the next pass: a stronger adapter pauses automatic Stop.
+/// automatic Stop is armed, on the reader that was already observing, with
+/// no live reading; with automatic Stop off it reads nothing however old
+/// the class, and once a boundary pauses it, nothing again. The class it
+/// keeps reaches the power boundary once, at the next pass: a stronger
+/// adapter pauses automatic Stop.
 #[tokio::test]
 async fn the_maintenance_pass_refreshes_the_supply_while_automatic_stop_is_armed() {
     let guarded = guarded();
+    bind(&guarded).await;
+    fresh_observe(&guarded.rig).await;
+    guarded.age(MAXIMUM_AGE);
+    guarded.reads_nothing("automatic off").await;
+    assert_eq!(guarded.kept(), None);
+    guarded.rig.stop().await;
+
+    let guarded = self::guarded();
     fresh_observe(&guarded.rig).await;
     arm(&guarded).await;
     guarded.maintain().await;
-    guarded.age_supply(INTERVAL);
-    guarded.refreshes(false).await;
-    guarded.reads_nothing(false, "within the interval").await;
+    guarded.age(OWED);
+    guarded.refreshes().await;
+    guarded.reads_nothing("just read").await;
     // An explicit Auto pauses it (ManualAuto).
     guarded.rig.request(mode(3, 0)).await;
     assert_eq!(guarded.fan_stop().await["automationState"], 2);
-    guarded.age_supply(INTERVAL);
-    guarded.reads_nothing(false, "paused").await;
+    guarded.age(OWED);
+    guarded.reads_nothing("paused").await;
     guarded.rig.stop().await;
 
     // The power boundary sees the class the pass's own read keeps.
@@ -222,7 +337,7 @@ async fn the_maintenance_pass_refreshes_the_supply_while_automatic_stop_is_armed
     arm(&guarded).await;
     guarded.maintain().await;
     guarded.adapter(FULL);
-    guarded.age_supply(INTERVAL);
+    guarded.age(OWED);
     let (sends, reads, sent) = guarded.traffic();
     guarded.maintain().await;
     guarded.queried_once(reads, sent);
@@ -244,8 +359,138 @@ async fn the_maintenance_pass_refreshes_the_supply_while_automatic_stop_is_armed
     guarded.rig.stop().await;
 }
 
+/// While armed, each maintenance read lands `REFRESH_LEAD` before the
+/// retained thermal read it renews expires, so the status a subscriber is
+/// sent never expires between reads, and the reads run once per
+/// `INTERVAL - REFRESH_LEAD`. A client's own read renews the retention and
+/// defers the next one.
+#[tokio::test]
+async fn an_armed_refresh_lands_before_the_retained_status_expires() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    arm(&guarded).await;
+    guarded.maintain().await;
+    for _ in 0..3 {
+        guarded.reads_nothing("just read").await;
+        guarded.age(OWED / 2);
+        guarded.republish("halfway").await;
+        guarded.reads_nothing("within the interval").await;
+        guarded.age(OWED - OWED / 2);
+        let until = guarded.rig.reader.retained_until().unwrap();
+        guarded.refreshes().await;
+        let read = guarded.rig.reader.last_completed_for_tests().unwrap();
+        assert!(read < until, "read before the retained one expired");
+        guarded.republish("renewed").await;
+    }
+    guarded.age(OWED);
+    assert!(guarded.observes().await);
+    guarded
+        .reads_nothing("a client's read renewed the retention")
+        .await;
+    guarded.age(OWED);
+    guarded.refreshes().await;
+    guarded.rig.stop().await;
+}
+
+/// The maintenance read is bounded whatever it brought back: a pair out of
+/// scope, for which the query sends nothing, and a read the worker refused
+/// out of time, which renewed no retention, are not read again at the next
+/// pass, only once the bound has passed.
+#[tokio::test]
+async fn the_maintenance_read_is_bounded_whatever_it_brought_back() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    arm(&guarded).await;
+    guarded.maintain().await;
+    guarded.rig.port.state.lock().unwrap().selectors = [2; 2];
+    guarded.age(OWED);
+    let (sends, _, sent) = guarded.traffic();
+    guarded.maintain().await;
+    assert!(guarded.mailbox_exchanges() > sent, "read");
+    assert_eq!(guarded.supply_sends(), sends, "nothing sent out of scope");
+    for _ in 0..4 {
+        guarded.reads_nothing("out of scope").await;
+    }
+    guarded.rig.stop().await;
+
+    let guarded = self::guarded();
+    fresh_observe(&guarded.rig).await;
+    arm(&guarded).await;
+    guarded.maintain().await;
+    guarded.age(INTERVAL);
+    guarded.rig.reader.expire_for_tests();
+    let before = guarded.traffic();
+    assert!(!guarded.refresh_out_of_time().await);
+    assert_eq!(guarded.traffic(), before, "nothing read");
+    for _ in 0..4 {
+        guarded.reads_nothing("nothing brought back").await;
+    }
+    guarded.age(OWED);
+    guarded.refreshes().await;
+    guarded.rig.stop().await;
+}
+
+/// A maintenance read that finds another read holding the lane skips,
+/// sending nothing; the holder's read renews the retention, so the next
+/// one is owed only as that read nears expiry.
+#[tokio::test]
+async fn the_maintenance_read_skips_a_busy_reader() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    arm(&guarded).await;
+    guarded.maintain().await;
+    guarded.age(OWED);
+    let (held, holding) = guarded.hold_next_read();
+    let observation = guarded.observes_unscoped();
+    tokio::pin!(observation);
+    tokio::select! {
+        _ = &mut observation => panic!("the held observation completed"),
+        () = holding.notified() => {}
+    }
+    let before = guarded.traffic();
+    guarded.maintain().await;
+    assert_eq!(guarded.traffic(), before, "skipped");
+    guarded.release(&held);
+    assert!(observation.await);
+    guarded.reads_nothing("renewed by the holder").await;
+    guarded.age(OWED);
+    guarded.refreshes().await;
+    guarded.rig.stop().await;
+}
+
+/// An ObserveState that arrives while the maintenance read holds the read
+/// lane waits for it, then reads and is answered.
+#[tokio::test]
+async fn an_observe_state_waits_for_the_maintenance_read() {
+    let guarded = guarded();
+    bind(&guarded).await;
+    fresh_observe(&guarded.rig).await;
+    arm(&guarded).await;
+    guarded.maintain().await;
+    guarded.age(OWED);
+    let (held, holding) = guarded.hold_next_read();
+    let pass = guarded.maintain();
+    tokio::pin!(pass);
+    tokio::select! {
+        () = &mut pass => panic!("the held maintenance read completed"),
+        () = holding.notified() => {}
+    }
+    let request = guarded.rig.request(observe_state(7));
+    tokio::pin!(request);
+    tokio::select! {
+        reply = &mut request => panic!("answered while the read is held: {reply}"),
+        () = &mut pass => panic!("the held maintenance read completed"),
+        () = tokio::time::sleep(Duration::from_millis(200)) => {}
+    }
+    guarded.release(&held);
+    let (reply, ()) = tokio::join!(request, pass);
+    assert_eq!(reply["success"], true, "{reply}");
+    assert!(reply["status"]["confirmedState"].is_object(), "{reply}");
+    guarded.rig.stop().await;
+}
+
 /// The maintenance pass never reads while the reader is fenced or
-/// delegated, subscriber or not, nor where no Stop could be admitted.
+/// delegated, nor where no Stop could be admitted.
 #[tokio::test]
 async fn the_maintenance_pass_never_reads_while_fenced_or_delegated() {
     type Case = (&'static str, fn(&Guarded));
@@ -260,9 +505,9 @@ async fn the_maintenance_pass_never_reads_while_fenced_or_delegated() {
         let guarded = guarded();
         fresh_observe(&guarded.rig).await;
         arm(&guarded).await;
-        guarded.age_supply(INTERVAL);
+        guarded.age(OWED);
         gate(&guarded);
-        guarded.reads_nothing(true, name).await;
+        guarded.reads_nothing(name).await;
         guarded.rig.stop().await;
     }
 
@@ -275,8 +520,8 @@ async fn the_maintenance_pass_never_reads_while_fenced_or_delegated() {
         .delegate_fan_stop()
         .await
         .expect("a delegation");
-    guarded.age_supply(INTERVAL);
-    guarded.reads_nothing(true, "delegated").await;
+    guarded.age(OWED);
+    guarded.reads_nothing("delegated").await;
     drop(lease);
     guarded.rig.stop().await;
 }

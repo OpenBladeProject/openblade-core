@@ -312,11 +312,9 @@ trait StatusSource {
         None
     }
     // One Fan Stop maintenance pass (`Runtime::maintain_fan_stop`), taken
-    // under the source lock and awaited after it is released. `subscribed`
-    // is whether a status subscriber exists, for whom the pass keeps the
-    // `canStop` supply fresh.
+    // under the source lock and awaited after it is released.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-    fn maintain_fan_stop(&mut self, _subscribed: bool) -> Option<Reconciling> {
+    fn maintain_fan_stop(&mut self) -> Option<Reconciling> {
         None
     }
     // Stop's owned Fan Stop handback (`Runtime::stop_fan_stop`), before the
@@ -734,7 +732,7 @@ impl Ports {
                         }
                     }
                     let mut source = self.source.lock().await;
-                    let pass = source.maintain_fan_stop(subscriptions.has_subscribers());
+                    let pass = source.maintain_fan_stop();
                     // A Stop ends a pass with its own typed error, as it
                     // ends the origin tick.
                     if pass.is_some() {

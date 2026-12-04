@@ -181,12 +181,7 @@ impl Guarded {
     }
 
     async fn maintain(&self) {
-        self.maintain_for(false).await;
-    }
-
-    /// One maintenance pass, with a status subscriber when `subscribed`.
-    async fn maintain_for(&self, subscribed: bool) {
-        let pass = self.rig.source.lock().await.maintain_fan_stop(subscribed);
+        let pass = self.rig.source.lock().await.maintain_fan_stop();
         pass.expect("a maintenance pass").await.unwrap();
     }
 

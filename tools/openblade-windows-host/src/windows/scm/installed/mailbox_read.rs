@@ -1669,6 +1669,13 @@ impl ReadSource {
     pub(super) fn last_completed_for_tests(&self) -> Option<Instant> {
         self.last.borrow().as_ref().map(|(_, at)| *at)
     }
+    /// Moves the retained thermal read `by` into the past.
+    #[cfg(test)]
+    pub(super) fn age_retained_for_tests(&self, by: std::time::Duration) {
+        if let Some((_, at)) = self.last.borrow_mut().as_mut() {
+            *at -= by;
+        }
+    }
     #[cfg(test)]
     pub(super) fn expire_for_tests(&self) {
         if let Some((_, at)) = self.last.borrow_mut().as_mut() {
@@ -1734,8 +1741,9 @@ impl ReadSource {
         // does the Fan Stop maintenance pass's read for it, which asks for
         // no live reading. The convergence loop's own read carries none.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-        let serves_status =
-            crate::service_status::serving_observe_state() || fan_stop_supply::refreshing();
+        let observe_state = crate::service_status::serving_observe_state();
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let refreshing = fan_stop_supply::refreshing();
         Box::pin(async move {
             if source.lease.authorize().is_none() {
                 source.decorate(&publisher, None)?;
@@ -1754,9 +1762,18 @@ impl ReadSource {
             // Waiting here can deadlock a caller holding an earlier observation
             // while asking whether another read can enter. Mutation still owns
             // serialization and actual transport retirement.
+            #[cfg(not(feature = "service-fan-stop-guardian-client-v1"))]
             let Ok(_serial) = source.operation.try_lock() else {
                 return Ok(None);
             };
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            let Some(_serial) = source.enter_observation(observe_state).await else {
+                return Ok(None);
+            };
+            // Declared after the lane, so dropped first: on this thread no
+            // waiting ObserveState runs between the two.
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            let _refresh = refreshing.then(|| source.fan_stop_supply.hold_refresh());
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.drain_mutation(true).await?;
             let worker = source.worker.borrow().clone();
@@ -1800,13 +1817,18 @@ impl ReadSource {
                 .firmware
                 .mcu_query(|| source.lease.resume_generation());
             // The 07/8C adapter query for the Fan Stop `canStop` rides this
-            // job for an ObserveState, after the thermal read, only while a
-            // Stop could be admitted on Windows AC, at most once per interval
-            // and not while a failure's back-off lasts (`fan_stop_supply`).
+            // job for an ObserveState or the Fan Stop maintenance read, after
+            // the thermal read, only while a Stop could be admitted on Windows
+            // AC, at most once per interval and not while a failure's
+            // back-off lasts (`fan_stop_supply`).
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-            let supply = serves_status
-                .then(|| source.fan_stop_supply.query(Instant::now()))
-                .flatten();
+            let supply = if refreshing {
+                source.fan_stop_supply.refresh_query(Instant::now())
+            } else if observe_state {
+                source.fan_stop_supply.query(Instant::now())
+            } else {
+                None
+            };
             // The worker runs one job at a time, so this orders the readings.
             let started = Instant::now();
             #[cfg(not(any(
@@ -1854,6 +1876,12 @@ impl ReadSource {
                     _ => crate::discovery::performance::SupplyRead::NotRequested,
                 };
                 source.fan_stop_supply.settle(asked, read, Instant::now());
+            }
+            // Any job that read a pair out of the Stop's scope drops the kept
+            // class, whether or not it carried the query.
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            if let Ok(Some(reading)) = &result {
+                source.fan_stop_supply.observed(reading.performance);
             }
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
             if let Some(asked) = asked {
@@ -2311,6 +2339,33 @@ impl ReadSource {
     pub(super) fn fan_stop_supply(&self) -> Rc<fan_stop_supply::Supply> {
         self.fan_stop_supply.clone()
     }
+    /// The read lane for one observation job, or `None` while another job
+    /// holds it: an observation never queues for it (`observe_at`). An
+    /// ObserveState (`observe_state`) that finds the Fan Stop maintenance
+    /// read holding it waits for that read, which waits on nothing an
+    /// observation holds, and tries once more.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    async fn enter_observation(
+        &self,
+        observe_state: bool,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if let Ok(serial) = self.operation.try_lock() {
+            return Some(serial);
+        }
+        if observe_state && self.fan_stop_supply.refresh_released().await {
+            return self.operation.try_lock().ok();
+        }
+        None
+    }
+    /// When the status's retained thermal read expires
+    /// (`RETENTION_WINDOW`), passed or not; `None` before any read.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(super) fn retained_until(&self) -> Option<Instant> {
+        self.last
+            .borrow()
+            .as_ref()
+            .map(|(_, completed)| *completed + RETENTION_WINDOW)
+    }
     /// The read worker observations run on now.
     #[cfg(test)]
     pub(super) fn read_worker_for_tests(&self) -> Worker<ReadAdmission> {
@@ -2347,9 +2402,11 @@ impl ReadSource {
     ) -> Result<super::fan_stop_startup::Delegation, super::fan_stop_startup::Undelegated> {
         use super::fan_stop_startup::Undelegated::{Clean, InDoubt};
         let delegation = self.fan_stop_startup.delegate().ok_or(Clean)?;
-        // The owner may change the pair and the supply before it hands back.
-        self.fan_stop_supply.clear();
         let _serial = self.operation.lock().await;
+        // The owner may change the pair and the supply before it hands back.
+        // Cleared once the lane is held, so an observation in flight when
+        // the flag was set cannot keep a class after it.
+        self.fan_stop_supply.clear();
         // A failed integrity check is retained by the custody; the next
         // request raises it.
         self.lease.verify_integrity().map_err(|_| Clean)?;

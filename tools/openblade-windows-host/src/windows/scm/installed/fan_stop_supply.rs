@@ -19,9 +19,9 @@
 //! Only on an observation that serves an ObserveState
 //! (`StatusRequest::scope_observe_state`), the read whose status carries the
 //! projection, or on the one read the Fan Stop maintenance pass makes for
-//! this query ([`scope_fan_stop_supply`]) while a status subscriber exists
-//! or the console owner's automatic Stop is armed; the convergence loop's
-//! own read carries none. Then only where
+//! this query ([`scope_fan_stop_supply`]) while the console owner's
+//! automatic Stop is armed; the convergence loop's own read carries none.
+//! Then only where
 //! `canStop` can be true: the guardian controller could run a Stop
 //! (`Schedule::admits`: Fan Stop evidence, an available backend, nothing
 //! owned or blocking), the reader is neither delegated nor fenced
@@ -32,6 +32,15 @@
 //! lasts. The job brackets the query with Windows AC as the entry reading
 //! does, and this source keeps its class only when the Windows power
 //! generation is the one sampled before the job.
+//!
+//! The maintenance read is owed [`REFRESH_LEAD`] early ([`Supply::refresh_due`]),
+//! so it lands before the status's retained thermal read expires, and at
+//! most once per that shortened interval since the last job that settled the
+//! query, whatever it brought back, or the last maintenance read that
+//! started: a pair out of scope, which sends nothing, or a read that brings
+//! nothing back is not read again at the next pass. An ObserveState that
+//! finds that read holding the read lane waits for it rather than being
+//! refused ([`Supply::refresh_released`]).
 //!
 //! # Failure
 //!
@@ -52,10 +61,14 @@
 //! A class older than [`MAXIMUM_AGE`], or read at another Windows power
 //! generation, projects no Stop. The class is the projection's evidence that
 //! the pair was in the Stop's scope, so it outlives the status's own
-//! retention of the thermal read: a job that read a pair out of scope
-//! (`SupplyRead::OutOfScope`), a write that may change the pair
-//! (`ReadSource::mutate`) and a delegation to the guardian each drop it
-//! ([`Supply::clear`]).
+//! retention of the thermal read: any job that read a pair out of scope,
+//! whether or not it carried the query ([`Supply::observed`]), a write that
+//! may change the pair (`ReadSource::mutate`) and a delegation to the
+//! guardian, once it holds the read lane, each drop it ([`Supply::clear`]).
+//! It is bound to the Windows power generation and its age, not to the
+//! reader's admission: a lock, a short resume or a lease revoke leaves it,
+//! and only the read decision and the projection use it; the Stop entry
+//! reads afresh under fresh admission.
 use super::query_backoff::Backoff;
 use crate::discovery::performance::{ObservedPerformance, SupplyQuery, SupplyRead, SupplySends};
 use std::{
@@ -82,6 +95,14 @@ pub(in super::super) const MAXIMUM_AGE: Duration = INTERVAL.saturating_add(SLOWE
 /// read is made only while nothing is delegated, and holds the operation
 /// lock a delegation waits for.
 pub(in super::super) const REFRESH_BUDGET: Duration = Duration::from_secs(5);
+/// How early the maintenance read is owed: before the status's retained
+/// thermal read expires, which [`INTERVAL`] equals, by one maintenance pass
+/// for the read to fall in and one for it to complete
+/// (`fan_stop_service::MAINTENANCE_INTERVAL`, checked there). So a status
+/// subscriber does not see the retained status expire between two reads,
+/// and the read runs about once per interval, never more than once per
+/// `INTERVAL - REFRESH_LEAD`.
+pub(in super::super) const REFRESH_LEAD: Duration = Duration::from_secs(1);
 
 tokio::task_local! {
     /// Set while the maintenance pass creates its read for this query.
@@ -154,7 +175,22 @@ pub(in super::super) struct Supply {
     backoff: Cell<Backoff>,
     /// When the last query was accounted as sent.
     sent: Cell<Option<Instant>>,
+    /// When a job last settled the query, whatever it brought back, or the
+    /// maintenance read last started a job: what bounds that read.
+    refreshed: Cell<Option<Instant>>,
+    /// True while the maintenance read holds the read lane.
+    refresh_holds: tokio::sync::watch::Sender<bool>,
     reading: Cell<Option<Reading>>,
+}
+
+/// The maintenance read's hold on the read lane ([`Supply::hold_refresh`]);
+/// dropping it releases a waiting ObserveState.
+pub(super) struct RefreshHold<'a>(&'a Supply);
+
+impl Drop for RefreshHold<'_> {
+    fn drop(&mut self) {
+        self.0.refresh_holds.send_replace(false);
+    }
 }
 
 impl Supply {
@@ -184,12 +220,29 @@ impl Supply {
         self.schedule.set(schedule).is_ok()
     }
 
-    /// The query a job starting at `now` carries, or `None`. A query an
-    /// earlier, dropped observation sent is accounted for first, as failed.
+    /// The query an ObserveState's job starting at `now` carries, or
+    /// `None`. A query an earlier, dropped observation sent is accounted for
+    /// first, as failed.
     pub(super) fn query(&self, now: Instant) -> Option<Asked> {
         self.account(false, now);
+        self.ask(self.due(now))
+    }
+
+    /// The query the maintenance read's job starting at `now` carries, or
+    /// `None`: as [`Supply::query`], due by [`Supply::refresh_due`].
+    /// Starting the job bounds the next one, whether or not it carries the
+    /// query.
+    pub(super) fn refresh_query(&self, now: Instant) -> Option<Asked> {
+        self.account(false, now);
+        let due = self.refresh_due(now);
+        self.refreshed.set(Some(now));
+        self.ask(due)
+    }
+
+    /// The query, when it is `due` and the controller admits it.
+    fn ask(&self, due: bool) -> Option<Asked> {
         let schedule = self.schedule.get()?;
-        if !self.due(now) || !(schedule.admits)() {
+        if !due || !(schedule.admits)() {
             return None;
         }
         let power = self.power.get()?;
@@ -211,8 +264,21 @@ impl Supply {
     /// controller decides the rest (`Schedule::admits`). It accounts
     /// nothing, so it may be asked while a job is in flight.
     pub(in super::super) fn due(&self, now: Instant) -> bool {
+        self.ready(now) && elapsed(self.sent.get(), now)
+    }
+
+    /// Whether the maintenance read is owed at `now` as far as this source
+    /// decides it: as [`Supply::due`] [`REFRESH_LEAD`] early, and as long
+    /// since the last job that settled the query or the last maintenance
+    /// read that started. It accounts nothing.
+    pub(in super::super) fn refresh_due(&self, now: Instant) -> bool {
+        let early = now + REFRESH_LEAD;
+        self.ready(now) && elapsed(self.sent.get(), early) && elapsed(self.refreshed.get(), early)
+    }
+
+    /// No failure's back-off lasts and Windows reports AC.
+    fn ready(&self, now: Instant) -> bool {
         self.backoff.get().due(now)
-            && self.sent.get().is_none_or(|sent| now >= sent + INTERVAL)
             && self
                 .power
                 .get()
@@ -224,11 +290,46 @@ impl Supply {
         self.reading.set(None);
     }
 
+    /// Records a job's reading of `performance`, whether or not it carried
+    /// the query: a pair out of the Stop's scope drops the kept class.
+    pub(super) fn observed(&self, performance: ObservedPerformance) {
+        if self
+            .schedule
+            .get()
+            .is_some_and(|schedule| !(schedule.in_scope)(performance))
+        {
+            self.clear();
+        }
+    }
+
+    /// Marks the maintenance read as holding the read lane until the hold
+    /// drops.
+    pub(super) fn hold_refresh(&self) -> RefreshHold<'_> {
+        self.refresh_holds.send_replace(true);
+        RefreshHold(self)
+    }
+
+    /// Waits until the maintenance read no longer holds the read lane, or
+    /// returns false at once when it does not: an ObserveState waits for
+    /// that read, which waits on nothing an observation holds and is
+    /// bounded by [`REFRESH_BUDGET`], rather than be refused for a busy
+    /// reader.
+    pub(super) async fn refresh_released(&self) -> bool {
+        let mut holds = self.refresh_holds.subscribe();
+        if !*holds.borrow_and_update() {
+            return false;
+        }
+        // The sender is this source's own, which outlives the wait.
+        let _ = holds.wait_for(|holds| !*holds).await;
+        true
+    }
+
     /// Records what the job `asked` brought back at `now`: `NotRequested`
     /// when it brought back no reading. A class is kept only while Windows
-    /// still reports AC at the generation sampled before the job; a pair
-    /// out of scope drops the one kept.
+    /// still reports AC at the generation sampled before the job. Whatever
+    /// it brought back bounds the maintenance read.
     pub(super) fn settle(&self, asked: Asked, read: SupplyRead, now: Instant) {
+        self.refreshed.set(Some(now));
         let answered = matches!(read, SupplyRead::Classified(_) | SupplyRead::WindowsChanged);
         let sent = self.account(answered, now);
         let unchanged = || {
@@ -247,7 +348,7 @@ impl Supply {
                     (schedule.observe)(class);
                 }
             }
-            SupplyRead::OutOfScope => self.clear(),
+            // A pair out of scope is dropped as every job's (`observed`).
             _ if sent => self.clear(),
             _ => {}
         }
@@ -294,8 +395,9 @@ impl Supply {
         self.sends.count()
     }
 
-    /// Moves the kept class and the last send `by` into the past. A
-    /// failure's back-off is left as it is.
+    /// Moves the kept class, the last send and the last job that bounds the
+    /// maintenance read `by` into the past. A failure's back-off is left
+    /// as it is.
     #[cfg(test)]
     pub(in super::super) fn age_for_tests(&self, by: Duration) {
         if let Some(reading) = self.reading.get() {
@@ -307,6 +409,9 @@ impl Supply {
         if let Some(sent) = self.sent.get() {
             self.sent.set(Some(sent - by));
         }
+        if let Some(refreshed) = self.refreshed.get() {
+            self.refreshed.set(Some(refreshed - by));
+        }
     }
 
     /// Ends a failure's back-off, keeping its failure count.
@@ -314,6 +419,11 @@ impl Supply {
     pub(in super::super) fn end_backoff_for_tests(&self) {
         self.backoff.set(self.backoff.get().ended());
     }
+}
+
+/// Whether [`INTERVAL`] has passed since `at` by `now`, or nothing happened.
+fn elapsed(at: Option<Instant>, now: Instant) -> bool {
+    at.is_none_or(|at| now >= at + INTERVAL)
 }
 
 /// Windows power as `WindowsGuard` reads it: the ACLineStatus kind, and the

@@ -51,7 +51,7 @@ use crate::discovery::performance::ObservedPerformance;
 use crate::installed::readiness::fan_stop_startup::{Startup, Undelegated};
 use crate::installed::readiness::mailbox_read::{
     ReadSource,
-    fan_stop_supply::{Schedule, Supply},
+    fan_stop_supply::{REFRESH_LEAD, Schedule, Supply},
 };
 use crate::service_status::fan_stop::state;
 use openblade_domain::fan_stop::eligibility::{self, power};
@@ -69,6 +69,9 @@ use std::{
 /// The maintenance pass's cadence: managed's pump interval, so the admission
 /// the pump reads is as fresh as its beat.
 pub(in super::super::super) const MAINTENANCE_INTERVAL: Duration = Duration::from_millis(500);
+// The `canStop` supply read is owed one pass to fall in and one to
+// complete before the retained thermal read expires (`REFRESH_LEAD`).
+const _: () = assert!(REFRESH_LEAD.as_millis() >= 2 * MAINTENANCE_INTERVAL.as_millis());
 /// How old a published admission may be when the pump reads it: six missed
 /// passes, and inside the owner's 5 s heartbeat lease.
 const CONTINUATION_STALE: Duration = Duration::from_secs(3);
@@ -1145,12 +1148,11 @@ impl Runtime {
     /// `observe_fan_stop_completion`), and reports whether the published
     /// status changed. An idle pass does not wait behind a transition; a
     /// pass that owns an operation does. A pass that holds the gate also
-    /// says whether it owes the `canStop` supply read, for a status
-    /// subscriber when `subscribed` (`refreshes_fan_stop_supply`).
+    /// says whether it owes the `canStop` supply read
+    /// (`refreshes_fan_stop_supply`).
     pub(in super::super::super) async fn maintain_fan_stop(
         &self,
         mailbox: &MailboxSource,
-        subscribed: bool,
     ) -> io::Result<Maintained> {
         let idle = Maintained::default();
         let Some(service) = self.fan_stop_service() else {
@@ -1207,32 +1209,33 @@ impl Runtime {
         Ok(Maintained {
             changed: self.publish_fan_stop(service) | automation,
             message: service.deferral_owed.take().then_some(DEFERRED),
-            observe: self.refreshes_fan_stop_supply(service, reader, subscribed),
+            observe: self.refreshes_fan_stop_supply(service, reader),
         })
     }
 
     /// Whether this pass reads the device for the `canStop` supply class.
     /// Managed refreshes `CanStop` every second whenever its backend and
     /// evidence exist (`ServiceControlRuntime.FanStop.cs` 258-310); here only
-    /// where the reader's query would be sent now (`Supply::due`: its
-    /// interval elapsed, no back-off, Windows AC) and a Stop could be
-    /// admitted, and only for a consumer: a status subscriber, or the
-    /// console owner's armed automatic Stop (`automatic_fan_stop_waits`).
-    /// Never while the reader is delegated or fenced, where it observes
-    /// nothing.
-    fn refreshes_fan_stop_supply(
-        &self,
-        service: &Service,
-        reader: &ReadSource,
-        subscribed: bool,
-    ) -> bool {
+    /// for the console owner's armed automatic Stop
+    /// (`automatic_fan_stop_waits`), where a Stop could be admitted, never
+    /// while the reader is delegated or fenced, where it observes nothing,
+    /// and only once the read is owed: the status's retained thermal read
+    /// expires within `REFRESH_LEAD` and the reader would send the query that
+    /// early (`Supply::refresh_due`). So it lands before the retained status
+    /// expires, about once per interval, and a client's own read, which
+    /// renews that retention, defers it.
+    fn refreshes_fan_stop_supply(&self, service: &Service, reader: &ReadSource) -> bool {
         let Some(supply) = service.supply.as_deref() else {
             return false;
         };
+        let now = tokio::time::Instant::now();
         !reader.fan_stop_blocks()
             && service.stop_possible()
-            && supply.due(tokio::time::Instant::now())
-            && (subscribed || self.automatic_fan_stop_waits(reader))
+            && reader
+                .retained_until()
+                .is_none_or(|until| now + REFRESH_LEAD >= until)
+            && supply.refresh_due(now)
+            && self.automatic_fan_stop_waits(reader)
     }
 
     /// Whether automatic Stop waits to enter for the pair that owns its
