@@ -1211,9 +1211,10 @@ impl Runtime {
     /// `observe_fan_stop_completion` and the recovery pause), and reports
     /// whether the published status changed. No pass waits for the gate,
     /// where managed's waits while an operation is owned: one that finds it
-    /// held leaves the owner and the completion to the next interval, and a
-    /// Fan Stop request holding it observes a release itself before it arms
-    /// anything (`Runtime::fan_stop`). A pass that holds the gate also says
+    /// held publishes the controller's status and leaves the owner and the
+    /// completion to the next interval, and a Fan Stop request holding it
+    /// observes a release itself before it arms anything
+    /// (`Runtime::fan_stop`). A pass that holds the gate also says
     /// whether it owes the `canStop` supply read (`refreshes_fan_stop_supply`).
     pub(in super::super::super) async fn maintain_fan_stop(
         &self,
@@ -1251,10 +1252,17 @@ impl Runtime {
         // The pump's input is refreshed without the gate: a request holding
         // it for the owner's confirmation must not starve the heartbeat.
         service.publish_continuity(|| owned.captured.admitted());
-        // A holder of the gate is a request or a pass; this pass runs again
-        // at the next interval.
+        // A holder of the gate is a request, a monitor run or a pass; this
+        // pass runs again at the next interval. A Stop or Auto it holds the
+        // gate through publishes only when it ends, so what the controller
+        // shows meanwhile (Starting, Returning) is published here, as
+        // managed's status reads its controller live. Nothing is observed
+        // without the gate.
         let Ok(_serial) = self.gate.try_lock() else {
-            return Ok(idle);
+            return Ok(Maintained {
+                changed: self.publish_fan_stop(service) | automation,
+                ..idle
+            });
         };
         if service.guardian.observe().blocks_ordinary_thermal_writes() {
             let force = !owned.continuation_admitted();

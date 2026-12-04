@@ -2,8 +2,8 @@
 //! (`maintain_fan_stop_loop`, `MonitorSlot`) over a source that counts its
 //! passes and runs, on the paused clock: runs start only at interval ticks
 //! and at most once per `FAN_STOP_MONITOR`, never at a change, one at a
-//! time, with passes continuing beside a run in flight, and dropping the
-//! loop drops the run.
+//! time, with passes continuing beside a run in flight and the run polled
+//! while the loop waits for the source, and dropping the loop drops the run.
 use super::*;
 use crate::installed::readiness::thermal_mutation::{FAN_STOP_MAINTENANCE, FAN_STOP_MONITOR};
 
@@ -178,4 +178,32 @@ async fn dropping_the_loop_drops_the_run() {
     })
     .await;
     assert_eq!((counts.runs.get(), counts.dropped.get()), (1, 1));
+}
+
+/// The origin tick holds the source while it waits for the operation gate,
+/// which a run may hold until it is polled to its end: the loop keeps
+/// polling the run while it waits for the source, so the holder that waits
+/// for the run sees it finish.
+#[tokio::test(start_paused = true)]
+async fn a_run_is_polled_while_the_loop_waits_for_the_source() {
+    let (source, _wake, counts) = source();
+    counts.held.set(true);
+    beside(&source, async {
+        settle().await;
+        assert_eq!((counts.runs.get(), counts.finished.get()), (1, 0));
+        let holder = source.lock().await;
+        // The next tick's pass waits for the source.
+        elapse(FAN_STOP_MAINTENANCE).await;
+        let passes = counts.passes.get();
+        counts.held.set(false);
+        tokio::time::advance(Duration::from_millis(100)).await;
+        settle().await;
+        assert_eq!((counts.finished.get(), counts.passes.get()), (1, passes));
+        drop(holder);
+        settle().await;
+        assert_eq!(counts.passes.get(), passes + 1);
+        elapse(FAN_STOP_MONITOR).await;
+        assert_eq!(counts.runs.get(), 2);
+    })
+    .await;
 }

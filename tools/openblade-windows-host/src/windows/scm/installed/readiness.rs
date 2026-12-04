@@ -477,7 +477,15 @@ async fn maintain_fan_stop_loop(source: &Mutex<Box<dyn StatusSource>>) -> io::Re
                 result = monitor.finished() => result?,
             }
         };
-        let mut guarded = source.lock().await;
+        // A run keeps being polled while the source is held: the origin
+        // tick holds it while it waits for the operation gate a run may
+        // hold until it is polled to its end.
+        let mut guarded = loop {
+            tokio::select! {
+                guarded = source.lock() => break guarded,
+                result = monitor.finished() => result?,
+            }
+        };
         let pass = guarded.maintain_fan_stop();
         // A Stop ends a pass with its own typed error, as it ends the
         // origin tick.

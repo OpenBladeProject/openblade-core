@@ -3,8 +3,9 @@
 //! controller over the scripted client and a scripted temperature source
 //! on a scripted clock: the interval, every site that resets it, the
 //! pauses an entry raises, and the entry itself. Ports of managed
-//! `ServiceControlRuntimeTests.FanStopAutomation` scenarios; the loop that
-//! starts the runs is `fan_stop_monitor_loop`'s.
+//! `ServiceControlRuntimeTests.FanStopAutomation` scenarios. The loop that
+//! starts the runs is `fan_stop_monitor_loop`'s; two tests here drive it in
+//! real time over this source.
 use super::automation::{armed, automation, enabled, resume, settings, view};
 use super::*;
 use crate::installed::readiness::thermal_mutation::{FanStopSample, FanStopTemperatures};
@@ -23,6 +24,8 @@ use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
 const SECOND: i64 = TICKS_PER_SECOND;
 const SUSPEND: u32 = 4;
 const RESUME: u32 = 18;
+/// `PBT_APMPOWERSTATUSCHANGE`.
+const POWER_STATUS: u32 = 10;
 const RESUME_WAITING: &str = "Automatic Stop is waiting for a new cool interval.";
 const RETURNED: &str = "Firmware Auto, durable cleanup and native release confirmed.";
 const COOL: Reading = Reading {
@@ -111,6 +114,13 @@ impl Monitored {
 
     fn samples(&self) -> usize {
         self.script.samples.get()
+    }
+
+    /// Sets the script clock to the real time since `start`, for the loop's
+    /// own interval.
+    fn follow(&self, start: std::time::Instant) {
+        let millis = i64::try_from(start.elapsed().as_millis()).unwrap();
+        self.script.clock.set(millis * (SECOND / 1000));
     }
 
     /// When the current cool interval began, in seconds.
@@ -382,9 +392,9 @@ async fn a_resume_after_a_manual_auto_of_an_automatic_stop_waits_a_new_interval(
 
 /// Managed `AutomaticFanStopManualAutoDuringSampleCannotStartStop`: a
 /// boundary raised while a sample is in flight voids it, whether it resets
-/// the timer and pauses (a manual Auto), only resets it (a settings save
-/// that keeps automatic Stop armed) or only pauses (a stronger adapter), so
-/// the run starts nothing even when the interval was due.
+/// the timer and pauses (a manual Auto), only resets it (a save of new
+/// limits that keeps automatic Stop armed) or only pauses (a stronger
+/// adapter), so the run starts nothing even when the interval was due.
 #[tokio::test]
 async fn a_boundary_raised_during_the_sample_voids_it() {
     for boundary in ["manual", "save", "power"] {
@@ -406,7 +416,8 @@ async fn a_boundary_raised_during_the_sample_voids_it() {
                 (Mode::Paused, PauseReason::ManualAuto)
             }
             "save" => {
-                m.rig.request(settings(1, enabled(json!({})))).await;
+                let limit = json!({"automaticCpuBelowCelsius": 45});
+                m.rig.request(settings(1, enabled(limit))).await;
                 (Mode::Armed, PauseReason::None)
             }
             _ => {
@@ -701,12 +712,12 @@ async fn nothing_is_sampled_while_fenced_or_delegated() {
 }
 
 /// Managed `SetFanStopSettingsAsync` and `SetFanStopModeAsync` reset the
-/// interval: a save that keeps automatic Stop enabled, whether or not it
-/// changes them, and a Stop request its entry refuses, each leave it armed
-/// with a new interval to wait.
+/// interval: a save of new limits that keeps automatic Stop enabled, and a
+/// Stop request its entry refuses, each leave it armed with a new interval
+/// to wait.
 #[tokio::test]
 async fn a_settings_save_or_a_refused_stop_restarts_the_interval() {
-    for reset in ["unchanged", "changed", "stop"] {
+    for reset in ["cpu", "gpu", "stop"] {
         let m = waiting().await;
         m.sample(2).await;
         if reset == "stop" {
@@ -715,10 +726,10 @@ async fn a_settings_save_or_a_refused_stop_restarts_the_interval() {
             assert_eq!(reply["result"]["status"], 2, "{reply}");
             m.levels((LIMITED, 15));
         } else {
-            let changes = if reset == "changed" {
+            let changes = if reset == "cpu" {
                 json!({"automaticCpuBelowCelsius": 45})
             } else {
-                json!({})
+                json!({"automaticGpuBelowCelsius": 45})
             };
             let reply = m.rig.request(settings(1, enabled(changes))).await;
             assert_eq!(reply["result"]["status"], 0, "{reply}");
@@ -755,6 +766,300 @@ async fn runs_reuse_the_capture_while_the_lifecycle_epoch_holds() {
     m.advance(1);
     m.run().await;
     assert!(captures() > after_first);
+    assert_eq!(m.starts(), 0);
+    m.rig.stop().await;
+}
+
+/// Managed `SetFanStopSettingsAsync` returns before its reset when the
+/// settings are already saved: an unchanged save keeps the interval
+/// counting, and the Stop starts when it would have.
+#[tokio::test]
+async fn an_unchanged_save_keeps_the_interval() {
+    let m = waiting().await;
+    m.sample(2).await;
+    let reply = m.rig.request(settings(1, enabled(json!({})))).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status": 0, "message": "Fan Stop settings are already saved."})
+    );
+    assert_eq!(m.cool_since(), Some(0));
+    m.advance(1);
+    m.run().await;
+    assert_eq!(m.starts(), 1);
+    m.rig.stop().await;
+}
+
+/// Managed refuses a Stop whose entry read fails (`FanStopController.cs`
+/// 535-537). An entry reading at Due that does not complete refuses the
+/// entry: a mismatched or unknown pair, an adapter query past the entry's
+/// budget, or a capture that stops authorizing while the reading runs
+/// (a refusing capture, a power notice). The run ends without an error, so
+/// the loop and the Service go on, automatic Stop stays armed with a new
+/// interval, and nothing starts.
+#[tokio::test]
+async fn an_entry_reading_that_does_not_complete_refuses_the_entry() {
+    for fault in ["mismatch", "unknown", "late", "refusing", "power"] {
+        let m = waiting().await;
+        m.sample(2).await;
+        let held = Arc::new(AtomicBool::new(false));
+        let sent = {
+            let mut s = m.rig.port.state.lock().unwrap();
+            match fault {
+                "mismatch" => s.selectors = [0, 2],
+                "unknown" => s.selectors = [1, 1],
+                // Past the entry's 5 s (`ENTRY_BUDGET`).
+                "late" => {
+                    let next = s.power_reads + 1;
+                    s.power_stall = Some((next, Duration::from_secs(6)));
+                }
+                // The reading's first exchange waits for the notice.
+                _ => s.held_read = Some(held.clone()),
+            }
+            s.sent.len()
+        };
+        m.advance(1);
+        let run = m.begin().await;
+        let notice = async {
+            if !matches!(fault, "refusing" | "power") {
+                return;
+            }
+            while m.mailbox_exchanges() == sent {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            if fault == "refusing" {
+                m.rig.custody.fresh_refuse.store(true, Ordering::Release);
+            } else {
+                m.rig.custody.lifecycle.ingress(POWER, POWER_STATUS);
+            }
+            held.store(true, Ordering::Release);
+            m.rig.port.state.lock().unwrap().held_read = None;
+        };
+        let (ran, ()) = tokio::join!(m.confirming(run), notice);
+        assert!(ran.is_ok(), "{fault}: {ran:?}");
+        assert_eq!(view(&m), (Mode::Armed, PauseReason::None), "{fault}");
+        assert_eq!((m.starts(), m.cool_since()), (0, None), "{fault}");
+        m.rig.custody.fresh_refuse.store(false, Ordering::Release);
+        m.rig.stop().await;
+    }
+}
+
+/// The passes beside a run that holds the operation gate through the
+/// owner's confirmation publish what the controller shows, as managed's
+/// status reads it live: the Stop starting, with a return to Auto
+/// available.
+#[tokio::test]
+async fn the_status_shows_the_stop_starting_while_it_confirms() {
+    let m = waiting().await;
+    m.sample(2).await;
+    m.advance(1);
+    let run = m.begin().await;
+    tokio::pin!(run);
+    m.until_started(run.as_mut()).await;
+    let during = tokio::select! {
+        biased;
+        done = &mut run => panic!("the run ended unconfirmed: {done:?}"),
+        status = async {
+            m.maintain().await;
+            m.fan_stop().await
+        } => status,
+    };
+    assert_eq!(during["state"], 5, "{during}");
+    assert_eq!(during["requestedMode"], 1, "{during}");
+    assert_eq!(during["canReturnToAutomatic"], true, "{during}");
+    m.client.stopped(power::USB_C);
+    run.await.unwrap();
+    assert_eq!(m.fan_stop().await["state"], 2);
+    m.rig.stop().await;
+}
+
+/// A manual Stop the owner confirms while a run's sample is in flight
+/// blocks the thermal writers. Its request reset the timer before the run
+/// was admitted, so only the run's recheck after the sample (the writers'
+/// block) discards that sample.
+#[tokio::test]
+async fn a_stop_confirmed_during_the_sample_voids_it() {
+    let m = waiting().await;
+    m.sample(1).await;
+    let held = Arc::new(AtomicBool::new(false));
+    let sent = {
+        let mut s = m.rig.port.state.lock().unwrap();
+        s.held_read = Some(held.clone());
+        s.sent.len()
+    };
+    let stop = m.stop(1);
+    tokio::pin!(stop);
+    // The request holds the gate in its entry reading.
+    while m.mailbox_exchanges() == sent {
+        tokio::select! {
+            biased;
+            reply = &mut stop => panic!("the Stop was answered: {reply}"),
+            () = tokio::time::sleep(Duration::from_millis(5)) => {}
+        }
+    }
+    let (send, sample) = oneshot::channel();
+    m.step(Step::Held(sample));
+    m.advance(1);
+    let run = m.begin().await;
+    tokio::pin!(run);
+    tokio::select! {
+        biased;
+        done = &mut run => panic!("the run did not sample: {done:?}"),
+        () = tokio::time::sleep(Duration::from_millis(50)) => {}
+    }
+    assert_eq!(m.samples(), 3);
+    held.store(true, Ordering::Release);
+    m.rig.port.state.lock().unwrap().held_read = None;
+    assert_eq!(stop.await, json!({"status": 1, "message": STOPPED}));
+    send.send(Some(COOL)).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("the run ended")
+        .unwrap();
+    assert_eq!((m.cool_since(), m.starts()), (None, 1));
+    m.rig.stop().await;
+}
+
+/// A stream frame or a brightness step holds the operation gate for one
+/// write, at a cadence the monitor's interval is a multiple of: the
+/// decision waits for it briefly (`DECISION_WAIT`), so it is decided on. A
+/// holder longer than that skips the decision.
+#[tokio::test]
+async fn the_decision_waits_briefly_for_the_gate() {
+    let warm = Reading {
+        cpu: Some(90),
+        ..COOL
+    };
+    for (held, decided) in [(50, true), (900, false)] {
+        let m = waiting().await;
+        m.sample(1).await;
+        assert_eq!(m.cool_since(), Some(0));
+        m.step(Step::Read(Some(warm), 0));
+        m.advance(1);
+        let gate = m.rig.runtime.hold_mutation_gate();
+        let run = m.begin().await;
+        let (ran, ()) = tokio::join!(run, async move {
+            tokio::time::sleep(Duration::from_millis(held)).await;
+            drop(gate);
+        });
+        ran.unwrap();
+        assert_eq!(m.samples(), 3, "{held}");
+        let expected = if decided { None } else { Some(0) };
+        assert_eq!(m.cool_since(), expected, "{held}");
+        m.rig.stop().await;
+    }
+}
+
+/// The readiness loop over this source: an entry reading at Due that does
+/// not complete (a mismatched pair) ends neither the run with an error nor
+/// the loop, which goes on sampling with automatic Stop armed.
+#[tokio::test]
+async fn the_loop_goes_on_after_an_entry_reading_that_does_not_complete() {
+    use crate::installed::readiness::maintain_fan_stop_loop;
+    let m = waiting().await;
+    let start = std::time::Instant::now();
+    let looped = maintain_fan_stop_loop(&m.rig.source);
+    tokio::pin!(looped);
+    let mut faulted = false;
+    // Due at the fourth run, three seconds after the first; two after it.
+    while m.samples() < 6 {
+        tokio::select! {
+            biased;
+            ended = &mut looped => panic!("the loop ended: {ended:?}"),
+            () = tokio::time::sleep(Duration::from_millis(20)) => {
+                m.follow(start);
+                if !faulted && start.elapsed() > Duration::from_millis(1500) {
+                    m.rig.port.state.lock().unwrap().selectors = [0, 2];
+                    faulted = true;
+                }
+                assert!(start.elapsed() < Duration::from_secs(15), "{}", m.samples());
+            }
+        }
+    }
+    assert_eq!(m.starts(), 0);
+    assert_eq!(view(&m), (Mode::Armed, PauseReason::None));
+    m.rig.stop().await;
+}
+
+/// The origin tick holds the status source while its power step waits for
+/// the operation gate, which a run at Due holds through its entry reading.
+/// With a temporary full charge the Service owns, the charger goes while
+/// that reading is in flight. The loop keeps polling the run while it
+/// waits for the source, so the reading ends, the run releases the gate,
+/// the tick completes and the loop goes on.
+#[tokio::test]
+async fn the_origin_tick_completes_while_a_run_holds_the_gate_at_due() {
+    use crate::installed::readiness::maintain_fan_stop_loop;
+    let m = waiting().await;
+    let reply = m
+        .rig
+        .request(battery_request(750, "setFullChargeOverride", json!(true)))
+        .await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    // The write dropped the kept class; the next read keeps one.
+    m.age_supply(INTERVAL);
+    assert!(m.observes().await);
+    let start = std::time::Instant::now();
+    let looped = maintain_fan_stop_loop(&m.rig.source);
+    tokio::pin!(looped);
+    let held = Arc::new(AtomicBool::new(false));
+    let mut tick: Option<Pin<Box<dyn Future<Output = io::Result<()>>>>> = None;
+    let (mut phase, mut sent, mut at) = (0, 0, Duration::ZERO);
+    let ticked = loop {
+        tokio::select! {
+            biased;
+            done = async { tick.as_mut().unwrap().await }, if tick.is_some() => break done,
+            ended = &mut looped => panic!("the loop ended in phase {phase}: {ended:?}"),
+            () = tokio::time::sleep(Duration::from_millis(10)) => {
+                m.follow(start);
+                let elapsed = start.elapsed();
+                match phase {
+                    // A fresh read now, so no maintenance read is owed
+                    // before the entry reading; then the next exchange,
+                    // the entry reading's, is held.
+                    0 if m.samples() == 3 => {
+                        m.age_supply(INTERVAL);
+                        assert!(m.observes().await);
+                        let mut s = m.rig.port.state.lock().unwrap();
+                        sent = s.sent.len();
+                        s.held_read = Some(held.clone());
+                        phase = 1;
+                    }
+                    // The entry reading is in flight under the gate: the
+                    // charger goes and the origin tick begins.
+                    1 if m.samples() == 4 && m.mailbox_exchanges() > sent => {
+                        m.rig.port.state.lock().unwrap().actual = 0;
+                        m.rig.metadata.store(1, Ordering::Release);
+                        m.rig.custody.lifecycle.ingress(POWER, POWER_STATUS);
+                        let source = m.rig.source.clone();
+                        tick = Some(Box::pin(async move {
+                            source.lock().await.process_power_source().await
+                        }));
+                        phase = 2;
+                        at = elapsed;
+                    }
+                    2 if elapsed > at + Duration::from_millis(1500) => {
+                        held.store(true, Ordering::Release);
+                        m.rig.port.state.lock().unwrap().held_read = None;
+                        phase = 3;
+                    }
+                    _ => {}
+                }
+                assert!(elapsed < Duration::from_secs(20), "phase {phase}");
+            }
+        }
+    };
+    ticked.unwrap();
+    assert_eq!(phase, 3, "the tick completed before the reading did");
+    // The loop goes on for two more monitor intervals; without the charger
+    // its runs refuse before sampling.
+    let after = start.elapsed();
+    while start.elapsed() < after + Duration::from_secs(2) {
+        tokio::select! {
+            biased;
+            ended = &mut looped => panic!("the loop ended after the tick: {ended:?}"),
+            () = tokio::time::sleep(Duration::from_millis(10)) => m.follow(start),
+        }
+    }
     assert_eq!(m.starts(), 0);
     m.rig.stop().await;
 }

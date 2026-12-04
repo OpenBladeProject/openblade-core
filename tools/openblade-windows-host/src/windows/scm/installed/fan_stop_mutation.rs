@@ -619,11 +619,9 @@ impl Runtime {
             Err(error) => PreferencesSave::Rejected(unreadable(&error)),
         };
         Ok(match saved {
-            PreferencesSave::Unchanged(_) => {
-                // Managed saves and resets even when nothing changed.
-                self.fan_stop.borrow_mut().reset_timer();
-                (stored(SETTINGS_ALREADY), changed)
-            }
+            // Managed returns before its reset when nothing changed
+            // (`SetFanStopSettingsAsync`), so the interval keeps counting.
+            PreferencesSave::Unchanged(_) => (stored(SETTINGS_ALREADY), changed),
             PreferencesSave::Stored(_) => {
                 let mut automation = self.fan_stop.borrow_mut();
                 // Managed resets the cool interval after every save, so new

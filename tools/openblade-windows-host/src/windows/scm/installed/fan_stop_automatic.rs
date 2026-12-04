@@ -18,13 +18,13 @@
 //!
 //! # Deviations
 //!
-//! - The sample runs outside the operation gate and the decision takes it
-//!   without waiting (`try_lock`), where managed's whole pass holds it: a
-//!   sample of up to two seconds under the gate would hold every request.
-//!   A gate that is held skips the decision, as a skipped managed pass
-//!   would, and the next sample's gap rule judges the interval. The
-//!   eligibility, the timer and the session are checked again after the
-//!   sample, as managed checks them.
+//! - The sample runs outside the operation gate and the decision waits for
+//!   it at most [`DECISION_WAIT`], within the sample's maximum age, where
+//!   managed's whole pass holds it: a sample of up to two seconds under the
+//!   gate would hold every request. A gate held longer skips the decision,
+//!   as a skipped managed pass would, and the next sample's gap rule judges
+//!   the interval. The eligibility, the timer and the session are checked
+//!   again after the sample, as managed checks them.
 //! - A run's session check reuses the owner's last full capture while the
 //!   lifecycle epoch it was taken at is current and the status names no
 //!   potential controller ([`Monitor::kept`]); a full capture scans every
@@ -34,10 +34,11 @@
 //! - One entry reading at Due serves the controller's admission, where
 //!   managed's pass and its `SetModeAsync` each read: both run under one
 //!   gate hold, so nothing can write between them.
-//! - An entry the reading at Due does not admit resets the interval without
-//!   pausing, where managed's `SetModeAsync` refusal pauses `AttemptFailed`:
-//!   the per-run supply check reads a class up to `MAXIMUM_AGE` old, where
-//!   managed's pass would have reset the timer before Due.
+//! - An entry the reading at Due does not admit or complete resets the
+//!   interval without pausing, where managed's `SetModeAsync` refusal
+//!   pauses `AttemptFailed`: the per-run supply check reads a class up to
+//!   `MAXIMUM_AGE` old, where managed's pass would have reset the timer
+//!   before Due.
 //! - A stronger adapter the reading at Due finds pauses `PowerChanged`
 //!   through the power boundary, before anything is dispatched; managed's
 //!   refused `SetModeAsync` pauses an eligibility its classification has
@@ -51,7 +52,7 @@ use openblade_domain::fan_stop::{
     FanStopSettings, TICKS_PER_SECOND,
     automatic::{Acquisition, Tick},
     eligibility::Eligibility,
-    sampler::Reading,
+    sampler::{MAXIMUM_SAMPLE_AGE, Reading},
 };
 
 /// Managed's automatic monitor cadence: one run at most per second, started
@@ -60,6 +61,14 @@ pub(in super::super::super::super) const MONITOR_INTERVAL: Duration = Duration::
 /// What the entry reading at Due may take (Q7), as a request's deadline
 /// bounds its own; the owner's confirmation then has its own budget.
 const ENTRY_BUDGET: Duration = Duration::from_secs(5);
+/// What a run's decision waits for the operation gate. A stream frame
+/// holds it for one write (at most its 500 ms budget) and a brightness
+/// step for one usage write, each at a cadence the one-second monitor
+/// interval is a multiple of, so a decision that skipped one would meet it
+/// again a second later, and two skipped decisions restart the interval
+/// (the gap rule). A longer holder, a request through its confirmation,
+/// still skips the decision.
+const DECISION_WAIT: Duration = Duration::from_millis(500);
 
 /// A temperature sample the monitor awaits: `None` when its workers did
 /// not answer within managed's `MaximumSampleAge`.
@@ -96,6 +105,11 @@ impl Temperatures for Workers<'_> {
 fn ticks(elapsed: Duration) -> i64 {
     let per_tick = 1_000_000_000 / u128::try_from(TICKS_PER_SECOND).unwrap_or(1);
     i64::try_from(elapsed.as_nanos() / per_tick).unwrap_or(i64::MAX)
+}
+
+/// `ticks` 100 ns ticks as a span; none when negative.
+fn span(ticks: i64) -> Duration {
+    Duration::from_nanos(u64::try_from(ticks).unwrap_or(0).saturating_mul(100))
 }
 
 /// The owner pair's last full capture, and the lifecycle epoch it was taken
@@ -271,12 +285,16 @@ impl Runtime {
             return Ok(false);
         };
         let reading = sample.await;
-        let completed = temperatures.now();
-        // Nothing awaits from here to the decision, so the sample's age is
+        // The decision waits briefly for the gate, never past the sample's
+        // maximum age, and the sample's completion is stamped once the gate
+        // is held: nothing awaits from there to the decision, so its age is
         // judged at the time it is decided on.
-        let Ok(_serial) = self.gate.try_lock() else {
+        let age = temperatures.now().saturating_sub(started);
+        let wait = DECISION_WAIT.min(span(MAXIMUM_SAMPLE_AGE.saturating_sub(age)));
+        let Ok(_serial) = tokio::time::timeout(wait, self.gate.lock()).await else {
             return Ok(false);
         };
+        let completed = temperatures.now();
         if !self.still_admitted(service, reader, status, &admitted)? {
             self.fan_stop.borrow_mut().reset_timer();
             return Ok(false);
@@ -402,9 +420,9 @@ impl Runtime {
     /// Managed's entry once the interval is due (247-258), under the gate
     /// the run holds: a full capture, the entry reading (Q7's
     /// [`ENTRY_BUDGET`]), then the guardian Stop. An entry the reading does
-    /// not admit, or a boundary it raised, resets the interval (already
-    /// reset at Due) without pausing; a Stop that does not apply pauses
-    /// `AttemptFailed`.
+    /// not admit or complete, or a boundary it raised, resets the interval
+    /// (already reset at Due) without pausing; a Stop that does not apply
+    /// pauses `AttemptFailed`.
     async fn enter_automatic_fan_stop(
         &self,
         service: &Service,
@@ -423,13 +441,27 @@ impl Runtime {
             return Ok(false);
         };
         let deadline = Instant::now() + ENTRY_BUDGET;
-        let admission = self
+        // A reading that does not complete refuses the entry, as it refuses
+        // a request, without a pause. Only fatal evidence ends the run.
+        let admission = match self
             .fan_stop_entry_admission(service, reader, true, Some(&entry), status, deadline)
-            .await?;
-        // A stronger adapter the reading found has paused the eligibility.
+            .await
+        {
+            Ok(admission) => Some(admission),
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => {
+                verify_retained_failure(&self.fatal)?;
+                None
+            }
+        };
+        // A stronger adapter the reading found, or a boundary raised while
+        // it ran, has paused the eligibility.
         let current = self.fan_stop.borrow().eligibility();
         let changed =
             (current.mode(), current.reason()) != (eligibility.mode(), eligibility.reason());
+        let Some(admission) = admission else {
+            return Ok(changed);
+        };
         if current != eligibility || !admission.transaction_resolved || !admission.can_stop() {
             return Ok(changed);
         }
