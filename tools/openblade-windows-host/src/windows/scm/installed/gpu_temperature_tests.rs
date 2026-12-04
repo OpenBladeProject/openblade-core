@@ -27,10 +27,10 @@ async fn publication_matches_the_managed_codec() {
         let celsius = row["celsius"].as_i64().unwrap() as i32;
         let (reply, receiver) = oneshot::channel();
         reply.send(Some(celsius)).unwrap();
-        let pending = Pending {
-            reply: receiver,
-            until: tokio::time::Instant::now() + Duration::from_secs(1),
-        };
+        let pending = Pending::new(
+            receiver,
+            tokio::time::Instant::now() + Duration::from_secs(1),
+        );
         let published = pending.temperature().await;
         assert_eq!(
             published.is_some(),
@@ -379,10 +379,7 @@ async fn the_reply_waits_for_a_slow_sample_at_most_after_reading() {
     ] {
         let (_sample, reply) = oneshot::channel::<Option<i32>>();
         let asked = tokio::time::Instant::now();
-        let pending = Pending {
-            reply,
-            until: asked + until,
-        };
+        let pending = Pending::new(reply, asked + until);
         assert_eq!(pending.temperature().await, None);
         assert_eq!(asked.elapsed(), waited);
     }
@@ -489,6 +486,58 @@ mod fan_stop_temperatures {
             worker.nvml.calls(),
             calls(&[&["init"], &READ, &["shutdown"]])
         );
+    }
+
+    /// The 7d review's R1: with automatic Stop armed on an idle D0 GPU, each
+    /// Fan Stop sample opens an NVML session, and a live-readings sample
+    /// queued behind one waits for it rather than for `AFTER_READING`, which
+    /// an NVML start can outlast. Counted over several publications, none
+    /// is null (every one was before the wait was extended).
+    #[tokio::test]
+    async fn a_live_sample_behind_a_fan_stop_sample_waits_for_it() {
+        const RUNS: usize = 4;
+        let mut worker = Worker::idle();
+        let (release, entries) = worker.hold_init();
+        let host = worker.host();
+        // Each NVML start takes twice `AFTER_READING`.
+        let starter = thread::spawn(move || {
+            for _ in 0..RUNS {
+                entries.recv_timeout(Duration::from_secs(5)).unwrap();
+                thread::sleep(2 * AFTER_READING);
+                release.send(()).unwrap();
+            }
+        });
+        let mut nulls = 0;
+        for _ in 0..RUNS {
+            let sample = fan_stop(&host, Duration::from_secs(2)).unwrap();
+            let live = accepted(&host);
+            let (sample, published) = tokio::join!(sample.answer(), live.temperature());
+            assert_eq!(sample.unwrap().celsius, Some(52));
+            nulls += usize::from(published.is_none());
+        }
+        starter.join().unwrap();
+        assert_eq!(nulls, 0);
+        // Each Fan Stop sample opened its own session; the live ones reused
+        // its D0 reading.
+        assert_eq!(
+            worker.nvml.calls().iter().filter(|c| *c == "init").count(),
+            RUNS
+        );
+    }
+
+    /// A Fan Stop sample's place is given up when the worker drops it, so a
+    /// later live-readings sample waits only `AFTER_READING` again.
+    #[tokio::test(start_paused = true)]
+    async fn the_fan_stop_place_ends_with_its_request() {
+        let samples = Arc::new(FanStopSamples::default());
+        let until = tokio::time::Instant::now() + Duration::from_secs(2);
+        let first = samples.enter(until);
+        let second = samples.enter(until - Duration::from_secs(1));
+        assert_eq!(samples.until(), Some(until));
+        drop(first);
+        assert_eq!(samples.until(), Some(until));
+        drop(second);
+        assert_eq!(samples.until(), None);
     }
 
     /// A sample of an active GPU never renews the session: alone it ends

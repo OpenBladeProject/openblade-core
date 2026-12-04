@@ -36,7 +36,10 @@
 //! the session, and it waits for the whole reading, the workload and power
 //! flags included, until its own time, the sample's age bound, rather than
 //! for an observation's reading. It takes the same place in the worker's
-//! queue: when a sample runs and another waits, it gets none.
+//! queue: when a sample runs and another waits, it gets none. A
+//! live-readings request queued behind it waits for it, until
+//! `AFTER_READING` past its time, as managed's live read waits on the
+//! source's gate (`FanStopSamples`).
 pub(super) use crate::gpu_sampler::Factory;
 #[cfg(not(test))]
 pub(super) use crate::gpu_sampler::windows_sampler;
@@ -68,6 +71,10 @@ struct Request {
     reader: Reader,
     reply: oneshot::Sender<Reading>,
     until: Instant,
+    /// A Fan Stop sample's place among those in flight, given up when the
+    /// worker drops the request (`FanStopSamples`).
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    _in_flight: Option<InFlight>,
 }
 
 impl Request {
@@ -75,6 +82,50 @@ impl Request {
     /// deadline or a Fan Stop sample's age bound, has run out.
     fn expired(&self) -> bool {
         Instant::now() >= self.until
+    }
+}
+
+/// The automatic Fan Stop samples the worker holds, running or waiting, and
+/// the latest one's time. A live-readings request queued behind one waits
+/// for it (`Pending::temperature`): managed's live read waits on the
+/// source's gate for the Fan Stop read ahead of it, and an NVML start for
+/// that read (an idle D0 GPU opens a session for every one) outlasts
+/// `AFTER_READING`, which would otherwise publish a null temperature.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[derive(Debug, Default)]
+struct FanStopSamples(std::sync::Mutex<(usize, Option<tokio::time::Instant>)>);
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+impl FanStopSamples {
+    /// A Fan Stop sample whose time ends at `until` has been queued.
+    fn enter(self: &Arc<Self>, until: tokio::time::Instant) -> InFlight {
+        if let Ok(mut samples) = self.0.lock() {
+            samples.0 += 1;
+            samples.1 = Some(samples.1.map_or(until, |latest| latest.max(until)));
+        }
+        InFlight(self.clone())
+    }
+
+    /// When the latest Fan Stop sample the worker holds must end, if any.
+    fn until(&self) -> Option<tokio::time::Instant> {
+        self.0.lock().ok()?.1
+    }
+}
+
+/// One Fan Stop sample's place in [`FanStopSamples`].
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[derive(Debug)]
+struct InFlight(Arc<FanStopSamples>);
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if let Ok(mut samples) = (self.0).0.lock() {
+            samples.0 = samples.0.saturating_sub(1);
+            if samples.0 == 0 {
+                samples.1 = None;
+            }
+        }
     }
 }
 
@@ -130,6 +181,8 @@ pub(super) struct Host {
     state: RefCell<State>,
     /// Set by Stop; the worker checks it at each step of a sample.
     stopped: Arc<AtomicBool>,
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fan_stop: Arc<FanStopSamples>,
 }
 
 /// What a temperature worker answers: the CPU reader's temperature, or this
@@ -156,12 +209,19 @@ impl Answer for Reading {
 pub(super) struct Pending<T = Option<i32>> {
     reply: oneshot::Receiver<T>,
     until: tokio::time::Instant,
+    /// The time of the Fan Stop sample this request was queued behind, which
+    /// the wait after the reading extends to (`FanStopSamples`).
+    behind: Option<tokio::time::Instant>,
 }
 
 impl<T> Pending<T> {
     /// A sample answered on `reply` for a request whose time ends at `until`.
     pub(super) fn new(reply: oneshot::Receiver<T>, until: tokio::time::Instant) -> Self {
-        Self { reply, until }
+        Self {
+            reply,
+            until,
+            behind: None,
+        }
     }
 
     /// The whole answer, for the automatic Fan Stop sample: waited for
@@ -179,10 +239,15 @@ impl<T> Pending<T> {
 impl<T: Answer> Pending<T> {
     /// The temperature to publish, asked for once the observation's reading
     /// has arrived: None when the sample read none or did not arrive within
-    /// `AFTER_READING`, or by its deadline. Dropping the reply cancels the
-    /// sample.
+    /// `AFTER_READING`, or by its deadline. Behind a Fan Stop sample the wait
+    /// lasts until `AFTER_READING` after that sample's own time, if that is
+    /// later. Dropping the reply cancels the sample.
     pub(super) async fn temperature(self) -> Option<i32> {
-        let until = self.until.min(tokio::time::Instant::now() + AFTER_READING);
+        let after = tokio::time::Instant::now() + AFTER_READING;
+        let after = self
+            .behind
+            .map_or(after, |behind| after.max(behind + AFTER_READING));
+        let until = self.until.min(after);
         tokio::time::timeout_at(until, self.reply)
             .await
             .ok()?
@@ -206,14 +271,29 @@ impl Host {
         Self {
             state: RefCell::new(state),
             stopped: Arc::default(),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop: Arc::default(),
         }
     }
 
     /// A live-readings sample for an observation that publishes by
     /// `deadline`, or None without a source, while a sample runs and another
-    /// waits, or without time for one.
+    /// waits, or without time for one. Queued behind a Fan Stop sample, it
+    /// waits for that one (`FanStopSamples`).
     pub(super) fn request(&self, deadline: tokio::time::Instant) -> Option<Pending<Reading>> {
-        self.request_for(Reader::LIVE_READINGS, deadline.checked_sub(RESERVE)?)
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let behind = self.fan_stop.until();
+        #[cfg_attr(
+            not(feature = "service-fan-stop-guardian-client-v1"),
+            allow(unused_mut)
+        )]
+        let mut pending =
+            self.request_for(Reader::LIVE_READINGS, deadline.checked_sub(RESERVE)?)?;
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        {
+            pending.behind = behind;
+        }
+        Some(pending)
     }
 
     /// A sample of `reader` whose time ends at `until`, or None without a
@@ -237,10 +317,13 @@ impl Host {
             return None;
         };
         let (reply, receiver) = oneshot::channel();
+        // A refused request gives its place up at once.
         match requests.try_send(Request {
             reader,
             reply,
             until: until.into_std(),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            _in_flight: (reader == Reader::FAN_STOP).then(|| self.fan_stop.enter(until)),
         }) {
             Ok(()) => Some(Pending::new(receiver, until)),
             Err(TrySendError::Full(_)) => None,
