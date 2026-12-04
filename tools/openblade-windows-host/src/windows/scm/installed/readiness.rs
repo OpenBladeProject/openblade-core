@@ -322,6 +322,13 @@ trait StatusSource {
     fn maintain_fan_stop(&mut self) -> Option<Reconciling> {
         None
     }
+    // One run of the automatic Stop monitor (`Runtime::automatic_fan_stop`),
+    // taken under the source lock and polled beside the maintenance passes
+    // (`maintain_fan_stop_loop`).
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    fn monitor_fan_stop(&mut self) -> Option<Reconciling> {
+        None
+    }
     // Stop's owned Fan Stop handback (`Runtime::stop_fan_stop`), before the
     // bounded drain and outside its plan: it has managed's own budget.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -445,6 +452,133 @@ trait StatusSource {
     /// work that must end inside the drain can pace itself to the time left.
     fn drain_by(&mut self, _deadline: Instant) -> Pending<'_, ()> {
         self.drain()
+    }
+}
+
+/// The Fan Stop maintenance loop: a pass (`StatusSource::maintain_fan_stop`)
+/// at every `FAN_STOP_MAINTENANCE` tick and at each change of the guardian
+/// client's count, and, with automatic Stop, at most one monitor run in
+/// flight ([`MonitorSlot`]). A run starts only at an interval tick, after
+/// that tick's pass, and is polled beside the passes that follow, so they
+/// keep publishing what the owner's pump reads while it holds the operation
+/// gate through a confirmation. Dropping the loop drops the run, whose
+/// controller guards restore or latch Auto. Only an error ends it.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+async fn maintain_fan_stop_loop(source: &Mutex<Box<dyn StatusSource>>) -> io::Result<()> {
+    let mut wake = source.lock().await.fan_stop_wake();
+    let mut interval = tokio::time::interval(thermal_mutation::FAN_STOP_MAINTENANCE);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut monitor = MonitorSlot::default();
+    loop {
+        let ticked = loop {
+            tokio::select! {
+                _ = interval.tick() => break true,
+                () = woken(&mut wake) => break false,
+                result = monitor.finished() => result?,
+            }
+        };
+        let mut guarded = source.lock().await;
+        let pass = guarded.maintain_fan_stop();
+        // A Stop ends a pass with its own typed error, as it ends the
+        // origin tick.
+        if pass.is_some() {
+            guarded.verify_origin()?;
+        }
+        let run = monitor.next_run(ticked, &mut **guarded);
+        drop(guarded);
+        if let Some(mut pass) = pass {
+            loop {
+                tokio::select! {
+                    result = &mut pass => {
+                        result?;
+                        break;
+                    }
+                    result = monitor.finished() => result?,
+                }
+            }
+        }
+        if let Some(run) = run {
+            monitor.start(run);
+        }
+    }
+}
+
+/// Completes at the next change of the guardian client's count, and once
+/// more when the client has gone, after which it never completes.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+async fn woken(wake: &mut Option<watch::Receiver<u64>>) {
+    let Some(changes) = wake.as_mut() else {
+        return std::future::pending().await;
+    };
+    if changes.changed().await.is_err() {
+        *wake = None;
+    }
+}
+
+/// The automatic Stop monitor's one run in flight, and the interval ticks
+/// since the last one started.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[derive(Default)]
+struct MonitorSlot {
+    run: Option<Reconciling>,
+    /// `None` before the first run.
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    ticks: Option<u32>,
+}
+
+/// The maintenance ticks in one monitor interval: a run starts at most
+/// once per [`thermal_mutation::FAN_STOP_MONITOR`].
+#[cfg(feature = "service-fan-stop-automatic-v1")]
+const MONITOR_TICKS: u32 = {
+    let (monitor, pass) = (
+        thermal_mutation::FAN_STOP_MONITOR.as_millis(),
+        thermal_mutation::FAN_STOP_MAINTENANCE.as_millis(),
+    );
+    assert!(monitor % pass == 0 && monitor / pass > 0);
+    (monitor / pass) as u32
+};
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+impl MonitorSlot {
+    /// Completes with the run in flight; never without one. Dropping this
+    /// future keeps the run.
+    async fn finished(&mut self) -> io::Result<()> {
+        let Some(run) = self.run.as_mut() else {
+            return std::future::pending().await;
+        };
+        let result = run.await;
+        self.run = None;
+        result
+    }
+
+    /// The run a pass leaves to start: only at an interval tick (`ticked`),
+    /// never at a change, with no run in flight and a whole monitor
+    /// interval since the last one started.
+    fn next_run(&mut self, ticked: bool, source: &mut dyn StatusSource) -> Option<Reconciling> {
+        #[cfg(feature = "service-fan-stop-automatic-v1")]
+        {
+            if !ticked {
+                return None;
+            }
+            if let Some(ticks) = self.ticks.as_mut() {
+                *ticks = ticks.saturating_add(1);
+            }
+            let due = self.run.is_none() && self.ticks.is_none_or(|ticks| ticks >= MONITOR_TICKS);
+            due.then(|| source.monitor_fan_stop()).flatten()
+        }
+        #[cfg(not(feature = "service-fan-stop-automatic-v1"))]
+        {
+            let _ = (ticked, source);
+            None
+        }
+    }
+
+    fn start(&mut self, run: Reconciling) {
+        self.run = Some(run);
+        #[cfg(feature = "service-fan-stop-automatic-v1")]
+        {
+            self.ticks = Some(0);
+        }
     }
 }
 
@@ -721,33 +855,7 @@ impl Ports {
         let fan_stop = async {
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             {
-                let mut wake = self.source.lock().await.fan_stop_wake();
-                let mut interval = tokio::time::interval(thermal_mutation::FAN_STOP_MAINTENANCE);
-                interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-                loop {
-                    match wake.as_mut() {
-                        Some(changes) => tokio::select! {
-                            _ = interval.tick() => {}
-                            changed = changes.changed() => if changed.is_err() {
-                                wake = None;
-                            },
-                        },
-                        None => {
-                            interval.tick().await;
-                        }
-                    }
-                    let mut source = self.source.lock().await;
-                    let pass = source.maintain_fan_stop();
-                    // A Stop ends a pass with its own typed error, as it
-                    // ends the origin tick.
-                    if pass.is_some() {
-                        source.verify_origin()?;
-                    }
-                    drop(source);
-                    if let Some(pass) = pass {
-                        pass.await?;
-                    }
-                }
+                maintain_fan_stop_loop(&self.source).await
             }
             #[cfg(not(feature = "service-fan-stop-guardian-client-v1"))]
             std::future::pending::<io::Result<()>>().await

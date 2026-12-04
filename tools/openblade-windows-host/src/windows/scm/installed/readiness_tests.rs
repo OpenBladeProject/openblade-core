@@ -869,6 +869,10 @@ mod mutation;
 #[path = "readiness_tests/private_mutation.rs"]
 mod private_mutation;
 
+#[cfg(feature = "service-fan-stop-automatic-v1")]
+#[path = "readiness_tests/fan_stop_monitor_loop.rs"]
+mod fan_stop_monitor_loop;
+
 struct CountingSource {
     inner: TestSource,
     origin_checks: Rc<Cell<usize>>,

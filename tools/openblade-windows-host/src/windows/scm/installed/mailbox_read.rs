@@ -1205,6 +1205,11 @@ impl Drop for ReadLease {
     }
 }
 
+// One per Service, cloned into its few long-lived tasks: the reader is
+// large only where live readings sit beside the widest writer set, and
+// boxing it would add an indirection to every read to save a few
+// hundred bytes in a handful of values.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub(super) enum MailboxSource {
     Reader(ReadSource),
@@ -1644,8 +1649,12 @@ impl ReadSource {
         feature = "service-live-readings-v1",
         feature = "service-fan-stop-guardian-client-v1"
     ))]
-    // The automatic monitor (slice 7e) is its caller.
-    #[cfg_attr(not(test), allow(dead_code))]
+    // The automatic monitor is its only caller, so a build without it has
+    // none.
+    #[cfg_attr(
+        not(any(test, feature = "service-fan-stop-automatic-v1")),
+        allow(dead_code)
+    )]
     pub(super) fn fan_stop_temperatures(
         &self,
         started: Instant,

@@ -154,8 +154,12 @@ pub(super) use fan::FanRequest;
 pub(super) use fan_stop::FanStopRequest;
 #[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
 pub(super) use fan_stop::service::DEFERRED as FAN_STOP_DEFERRED;
+#[cfg(feature = "service-fan-stop-automatic-v1")]
+pub(super) use fan_stop::service::MONITOR_INTERVAL as FAN_STOP_MONITOR;
 #[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
 pub(super) use fan_stop::service::Service as FanStopService;
+#[cfg(all(test, feature = "service-fan-stop-automatic-v1"))]
+pub(super) use fan_stop::service::{Sample as FanStopSample, Temperatures as FanStopTemperatures};
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 // Only the native composition, which no test builds, composes the controller.
 #[cfg_attr(test, allow(unused_imports))]

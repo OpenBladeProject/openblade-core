@@ -65,6 +65,11 @@ struct Guarded {
 fn guarded() -> Guarded {
     let files = MemoryFiles::default();
     files.profiles(1);
+    guarded_over(files)
+}
+
+/// `guarded` over `files` as they are, as a restarted Service finds them.
+fn guarded_over(files: MemoryFiles) -> Guarded {
     let rig = Rig::new(files);
     {
         let mut state = rig.port.state.lock().unwrap();
@@ -2038,3 +2043,7 @@ mod automation;
 
 #[path = "fan_stop_guardian_can_stop.rs"]
 mod can_stop;
+
+#[cfg(feature = "service-fan-stop-automatic-v1")]
+#[path = "fan_stop_guardian_automatic.rs"]
+mod automatic;
