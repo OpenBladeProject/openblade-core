@@ -587,12 +587,12 @@ async fn readiness_serves_managed_setup_then_closes_partial_exchange_on_stop() {
             write_frame(&mut client, input).await.unwrap();
             let response = read_payload(&mut client).await;
             // Thermal compositions re-admit the peer, including its control session,
-            // before projecting caller-private status (725ddcf3).
-            let per_read = if cfg!(feature = "service-thermal-mutation-v1") {
-                2
-            } else {
-                1
-            };
+            // before projecting caller-private status (725ddcf3), and Fan Stop
+            // compositions admit its pair before dispatch (managed
+            // `BeginUserAdmission`).
+            let per_read = 1
+                + usize::from(cfg!(feature = "service-thermal-mutation-v1"))
+                + usize::from(cfg!(feature = "service-fan-stop-v1"));
             assert_eq!(
                 reads.get() - reads_before,
                 per_read * usize::from(caller.logon == Logon::Interactive)

@@ -488,29 +488,32 @@ async fn a_supply_increase_pauses_automatic_stop_and_a_decrease_does_not() {
 /// the adapter class a write step reads reaches the power boundary when the
 /// step reads it, before any later request captures the eligibility. A
 /// Resume right after the write arms and stays armed, and the class the
-/// step read is the baseline the reader's next one compares with.
+/// step read is the baseline the next one compares with. The reader's own
+/// class stays the limited adapter under unchanged Windows AC, so only the
+/// step reads the full one.
 #[tokio::test]
 async fn a_write_step_s_adapter_reading_reaches_the_power_boundary_first() {
     let guarded = armed().await;
-    // Windows battery: the baseline.
-    guarded.adapter(0);
+    // The limited adapter the reader keeps: the baseline.
+    assert_eq!(guarded.kept(), Some(power::USB_C));
     guarded.maintain().await;
     assert_eq!(automation(&guarded).await, (json!(1), json!(0)));
+    assert_eq!(
+        guarded.rig.runtime.fan_stop_power_for_tests(),
+        Some(power::USB_C)
+    );
     guarded.adapter(FULL);
     let reply = guarded.rig.set(1, value(2, 1)).await;
     assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(guarded.kept(), Some(power::USB_C));
     assert_eq!(automation(&guarded).await, (json!(2), json!(2)));
     let reply = guarded.rig.request(resume(2)).await;
     assert_eq!(reply["result"]["message"], RESUME_WAITING);
     assert_eq!(automation(&guarded).await, (json!(1), json!(0)));
-    guarded.maintain().await;
-    assert_eq!(automation(&guarded).await, (json!(1), json!(0)));
-    // A limited adapter the reader keeps next is a decrease from the full
-    // one the step read, not an increase over Windows battery.
-    guarded.adapter(LIMITED);
-    guarded.age_supply(INTERVAL);
-    assert!(guarded.observes().await);
-    assert_eq!(guarded.kept(), Some(power::USB_C));
+    assert_eq!(
+        guarded.rig.runtime.fan_stop_power_for_tests(),
+        Some(power::PLUGGED_IN)
+    );
     guarded.maintain().await;
     assert_eq!(automation(&guarded).await, (json!(1), json!(0)));
     guarded.rig.stop().await;

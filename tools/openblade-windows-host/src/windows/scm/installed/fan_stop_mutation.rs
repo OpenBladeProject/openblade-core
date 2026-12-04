@@ -715,6 +715,13 @@ impl Runtime {
     pub(in super::super) fn fan_stop_view_for_tests(&self, sid: &str, session: u32) -> Eligibility {
         self.fan_stop.borrow().view(sid, session)
     }
+
+    /// The supply class automatic Stop's power boundary compares the next
+    /// one with.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(in super::super) fn fan_stop_power_for_tests(&self) -> Option<i32> {
+        self.fan_stop.borrow().power
+    }
 }
 
 #[cfg(test)]
