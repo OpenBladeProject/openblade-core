@@ -273,6 +273,11 @@ type Reconciling = Pin<Box<dyn Future<Output = io::Result<()>> + 'static>>;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 type Recovering = Pin<Box<dyn Future<Output = io::Result<bool>> + 'static>>;
 trait StatusSource {
+    // Managed `BeginUserAdmission` for a request of any kind that `caller`,
+    // as `sid`, sends (`admit_user`): a pair other than the one that last
+    // acted pauses an armed automatic Fan Stop.
+    #[cfg(feature = "service-fan-stop-v1")]
+    fn admit_user(&mut self, _: Caller, _: &str) {}
     fn process_power_source(&mut self) -> Pending<'_, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -876,7 +881,13 @@ async fn serve_connection(
     // completion can satisfy this GET only when it is newer than this instant,
     // and a relayed report is aged as of it.
     let requested = Instant::now();
-    let guard = source.lock().await.publication_guard();
+    let guard = {
+        #[cfg_attr(not(feature = "service-fan-stop-v1"), allow(unused_mut))]
+        let mut source = source.lock().await;
+        #[cfg(feature = "service-fan-stop-v1")]
+        admit_user(&*stream, &request, caller, &mut **source);
+        source.publication_guard()
+    };
     guard().map_err(ExchangeError::Runtime)?;
     if request.is_subscription() {
         serve_subscription(
@@ -1125,6 +1136,28 @@ fn resolve_caller(stream: &dyn Stream, mut caller: Caller) -> Result<Caller, Exc
         caller.control_session = stream.control_session().map_err(ExchangeError::Runtime)?;
     }
     Ok(caller)
+}
+
+/// Managed `ControlRequestHandler`'s user admission (160-168) for a served
+/// `request`: every request from an interactive caller but a shutdown, a
+/// status read or an observation as much as a mutation, is admitted before
+/// it is dispatched. A session or SID the stream cannot resolve admits
+/// nothing here; the request's own handling answers for it.
+#[cfg(feature = "service-fan-stop-v1")]
+fn admit_user(
+    stream: &dyn Stream,
+    request: &StatusRequest,
+    caller: Caller,
+    source: &mut dyn StatusSource,
+) {
+    if caller.logon != Logon::Interactive
+        || matches!(request, StatusRequest::ShutdownOpenBlade { .. })
+    {
+        return;
+    }
+    if let (Ok(caller), Ok(sid)) = (resolve_caller(stream, caller), stream.user_sid_after_read()) {
+        source.admit_user(caller, &sid);
+    }
 }
 
 fn refresh_caller(stream: &dyn Stream, original: Caller) -> Result<Caller, ExchangeError> {

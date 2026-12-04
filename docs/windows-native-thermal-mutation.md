@@ -4601,10 +4601,23 @@ ingress takes them. The arm is a compare-and-exchange against that value,
 so a boundary raised while the request waited makes it fail: an enable is
 stored and replies Stored with managed's "remains paused" message, and a
 resume replies Blocked "A control boundary changed while Automatic Stop
-was resuming; resume again from the active session." Every admitted
-mutation request from a pair other than the owner pauses an armed Stop
-with `SessionChanged` (`Runtime::admit_fan_stop_pair`, called from
-`status_source::mutate`, managed `BeginUserAdmission`).
+was resuming; resume again from the active session." With the guardian
+client the ingress first feeds the supply classes write steps queued to the
+power boundary, which managed raises where the step classifies its supply,
+so an arm captured after a write step's reading is not paused by it later.
+Once a Fan Stop request holds the gate it observes the guardian operation's
+release (`Runtime::observe_fan_stop_completion`) before anything arms:
+managed's maintenance pass waits for the gate while a Stop is owned, so a
+Resume queued behind the Automatic request that hands that Stop back finds
+its `CallerRequest` completion already observed and replies the
+resume-again refusal. Every served request of any kind from an interactive
+caller holding the control session as a pair other than the owner, a status
+read, subscription, observation or export as much as a mutation, pauses an
+armed Stop with `SessionChanged` before it is dispatched
+(`readiness::admit_user` through `StatusSource::admit_user` to
+`Runtime::admit_fan_stop_pair`; managed `BeginUserAdmission`,
+`ControlRequestHandler.cs` 160-168). A shutdown request is not admitted,
+as managed's is not.
 
 Resume. With the guardian controller `resumeAutomaticFanStop` checks, as
 managed does, an admitted configuration, automatic Stop enabled, no Fan Stop
@@ -4629,33 +4642,43 @@ with `SafetyCondition`.
 | --- | --- |
 | `setFanStopMode` Automatic, before the gate | `ManualAuto` |
 | An enable, resume or Automatic request from a pair that is not the owner, and the console user a lifecycle tick activates | Activation: the pair becomes the owner |
-| Any admitted mutation request from another pair | `Session` |
+| Any served request from another pair holding the control session, but a shutdown | `Session` |
 | `setFanStopSettings` over a quarantined configuration | `Quarantine` |
 | `prepare_for_low_power`, and `release_fan_stop_for_lifecycle` (Service stop, low power) before any early return | `Session` |
-| A lifecycle tick across a gate boundary or a slept gap | `Session` |
-| A Performance write or shortcut that stores intent (`apply_locked`), a Fans write (`apply_fan_locked`, not a lifecycle reconciliation), a lease expiry, a changed application report, a profile save that changes the foreground intent, a reapply that targets Performance or Fans, and an owned handback (`release_fan_stop_core`) | `Mode` |
-| Maintenance pass: a stronger known supply | `Power` |
-| Maintenance pass: Fan Stop recovery required, or a guardian status that is unresolved or failed | `Safety` |
-| Maintenance pass: a released guardian operation, once per operation | `Released`: a completed thermal exit keeps the eligibility; any other end pauses by its reason |
+| A lifecycle tick that reads a moved low-power gate generation, once per generation and before it tries the operation gate (`Automation::at_gate`), and a tick under the gate after a slept gap | `Session` |
+| A Performance write or shortcut that stores intent (`apply_locked`) and a Fans write (`apply_fan_locked`, not a lifecycle reconciliation), once the session check passes and before the capture, a lease expiry, a changed application report, a profile save that changes the foreground intent, a reapply that targets Performance or Fans once the adapter is classified, and an owned handback (`release_fan_stop_core`) | `Mode` |
+| Maintenance pass or a Fan Stop request's ingress: a stronger known supply | `Power` |
+| Maintenance pass: Fan Stop recovery required; the pass or a Fan Stop request holding the gate: a guardian status that is unresolved or failed | `Safety` |
+| Maintenance pass or a Fan Stop request holding the gate: a released guardian operation, once per operation | `Released`: a completed thermal exit keeps the eligibility; any other end pauses by its reason |
 
 Power. With the guardian client, each adapter class a write step reads
 (`Storage::observe_power`, whose observer `Runtime::report_fan_stop_power`
 installs at the request capture) and each class the reader's supply query
 keeps (`Schedule::observe`), on an `observeState` or on the maintenance
 pass's own read, is queued (`Readings`, at most 16, a repeat of the last
-one dropped); a class the pass's read keeps is fed at the next pass. Every maintenance pass feeds the queue in order
-and then Battery while Windows reports battery; Windows AC with no new
-class feeds nothing. The first known class sets the baseline; a stronger
+one dropped); a class the pass's read keeps is fed at the next pass or
+Fan Stop request. Every maintenance pass feeds the queue in order and then
+Battery while Windows reports battery, and every Fan Stop request's
+ingress feeds the queue; Windows AC with no new class feeds nothing. The
+first known class sets the baseline; a stronger
 one pauses with `PowerChanged`, and a weaker one does not.
 
-`Maintained.changed` also reports a pause the pass raised, so it is
-published. `readiness_tests/fan_stop_automation.rs`,
+`Maintained.changed` also reports a pause the pass raised, with or
+without the gate, so it is published. `readiness_tests/fan_stop_automation.rs`,
 `fan_stop_lifecycle.rs` and `fan_stop_guardian_automation.rs` port
 managed's `AutomaticFanStop*` scenarios for each site: the concurrent
 Automatic against an enable and a resume, the lifecycle boundary against
-a paused resume, a disabled Stop across a boundary, the owned policy change
-and its refusal, the idle low-power pause, the completion of each end
-reason, and the power increase, decrease and unclassified supply.
+a paused resume and against an enable waiting for the gate, a slept gap,
+a disabled Stop across a boundary, another pair's status read, observation
+and mutation, a write its capture refuses, the reconciliation steps that
+leave the Stop armed, the owned policy change, its refusal within the
+request's budget and the session lost during its handback, each Resume
+refusal, a Resume queued behind an owned handback, the idle low-power pause
+with a fresh and an aged-out notice, the recovery pause, the completion of
+each end reason, the published pause of a pass, and the power increase,
+decrease, unclassified supply and a write step's reading before a Resume.
+Unit tests cover the six fields of a thermal policy change and the gate
+generation's once-per-move pause.
 
 Deviations from managed:
 
@@ -4673,8 +4696,11 @@ Deviations from managed:
 - The owner is the user and the session; managed keys it on the user. A
   second session of the same user sees the activation pause, which fails
   safe.
-- Another pair's pause is taken for mutation requests, not status reads,
-  which carry no admitted pair at that ingress.
+- Another pair's pause is taken under the readiness source lock, which an
+  observation in flight can hold, where managed takes it before waiting for
+  anything. Managed answers a current user's status read from its cache
+  without the admission; native keys the owner on the session as well, so
+  the same user's read from another session pauses, which fails safe.
 - Managed checks the session again after a settings save. The native save
   is synchronous under the gate, so the session checked before it is still
   the one in effect; only the handback waits, and the session is checked
@@ -4688,6 +4714,23 @@ Deviations from managed:
 - A changed application report and a lease expiry pause only with the
   lifecycle triggers, the only composition that resolves the report into
   intent; without them the report is stored and reconciles nothing.
+- The maintenance pass never waits for the gate; managed's waits while a
+  Stop is owned. A Fan Stop request holding the gate therefore observes a
+  release itself before it arms, so a Resume queued behind an owned
+  handback always replies the resume-again refusal, where managed's replies
+  it when its pass wins the gate and otherwise arms and is paused by that
+  pass at once. Both end paused with `ManualAuto`.
+- The boundaries a composition reaches depend on its features. The
+  resume boundary, the slept gap and the console user's activation need the
+  lifecycle triggers; the low-power preparation's pause needs keyboard
+  Driver mode, which runs it; the Service-stop and low-power handback pause
+  needs a guardian. A guardian composition without the triggers or Driver
+  mode therefore crosses a suspend without a pause. Nothing enters automatic
+  Stop before the entry slice, so this changes only the published state.
+- The slept rule pauses on any gap of 5 s (`SLEPT`) or more between ticks
+  that take the gate, a sleep without a suspend notice or not: a power event
+  whose tick waited behind a Stop's confirmation for that long pauses too.
+  It fails safe; managed pauses only at its resume validation.
 
 ## Submission, ambiguity and finite transport lifetime
 

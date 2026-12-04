@@ -1769,6 +1769,25 @@ impl Rig {
             battery_clock,
         }
     }
+    /// Polls `request` until the runtime has entered `count` requests in
+    /// all, so its ingress has run and it waits for the operation gate.
+    #[cfg(feature = "service-fan-stop-v1")]
+    async fn waiting<F>(&self, mut request: std::pin::Pin<&mut F>, count: u64)
+    where
+        F: std::future::Future,
+        F::Output: std::fmt::Debug,
+    {
+        let entered = async {
+            while self.entered.get() < count {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            biased;
+            reply = &mut request => panic!("answered before it waited: {reply:?}"),
+            waited = tokio::time::timeout(HANG_GUARD, entered) => waited.unwrap(),
+        }
+    }
     async fn request(&self, request: Value) -> Value {
         self.request_as(request, USER, SID).await
     }

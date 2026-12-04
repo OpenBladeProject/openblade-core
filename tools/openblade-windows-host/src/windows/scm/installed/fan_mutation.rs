@@ -1383,6 +1383,14 @@ impl Runtime {
             *self.fan_owner.borrow_mut() = Some(p.clone());
         }
         reader.custody().verify_integrity()?;
+        // Managed pauses an armed automatic Fan Stop at a Fans mutation once
+        // its session check passes, before the capture or anything else can
+        // refuse it (`ExecuteScopedMutationAsync`, ServiceControlRuntime.cs
+        // 14893-14900). Saved intent's reconciliation changes no mode.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if reconcile.is_none() {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+        }
         // A reconciliation step writes, so it never takes a storage capture.
         let captured = if reconcile.is_some() {
             self.capture(&sid, caller.session, reader.custody())
@@ -1399,14 +1407,6 @@ impl Runtime {
                 ))));
             }
         };
-        // Managed pauses an armed automatic Fan Stop at a Fans mutation once
-        // its session check passes (`ExecuteScopedMutationAsync`,
-        // ServiceControlRuntime.cs 14899-14900). Saved intent's
-        // reconciliation changes no mode.
-        #[cfg(feature = "service-fan-stop-v1")]
-        if reconcile.is_none() {
-            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
-        }
         // Managed releases an owned Fan Stop before a Fans write
         // (ServiceControlRuntime.cs 15164 for a scoped intent, 16861 for a
         // transition), and refuses while its recovery is required.

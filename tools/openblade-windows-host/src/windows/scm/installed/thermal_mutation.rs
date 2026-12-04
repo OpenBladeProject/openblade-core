@@ -1568,6 +1568,16 @@ impl Runtime {
         let stores_nothing = reconcile.is_some() || hyperboost.is_some();
         #[cfg(not(feature = "service-hyperboost-v1"))]
         let stores_nothing = reconcile.is_some();
+        // Managed pauses an armed automatic Fan Stop at a Performance
+        // mutation once its session check passes, before the capture or
+        // anything else can refuse it (`ExecuteScopedMutationAsync`,
+        // ServiceControlRuntime.cs 14893-14900; `CyclePerformanceShortcutAsync`,
+        // 2681-2687). Saved intent's reconciliation and HyperBoost change no
+        // mode.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if !stores_nothing {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+        }
         // A reconciliation step writes, so it never takes a storage capture.
         let captured = if stores_nothing {
             self.capture(&sid, caller.session, reader.custody())
@@ -1587,14 +1597,6 @@ impl Runtime {
             }
         };
         fresh.verify_health()?;
-        // Managed pauses an armed automatic Fan Stop at a Performance
-        // mutation once its session check passes (`ExecuteScopedMutationAsync`,
-        // ServiceControlRuntime.cs 14899-14900; `CyclePerformanceShortcutAsync`,
-        // 3971). Saved intent's reconciliation and HyperBoost change no mode.
-        #[cfg(feature = "service-fan-stop-v1")]
-        if !stores_nothing {
-            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
-        }
         // Managed releases an owned Fan Stop before a Performance write
         // (ServiceControlRuntime.cs 6913 for HyperBoost, 15164 for a scoped
         // intent, 16861 for a transition), and refuses while its recovery

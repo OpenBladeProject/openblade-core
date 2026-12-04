@@ -819,6 +819,14 @@ fn publish_recovery(
     Ok(())
 }
 impl StatusSource for GuardedStatus {
+    // Every served request passes here with its caller's pair before it is
+    // dispatched (`readiness::admit_user`).
+    #[cfg(feature = "service-fan-stop-v1")]
+    fn admit_user(&mut self, caller: Caller, sid: &str) {
+        if let Some(runtime) = &self.mutation {
+            runtime.admit_fan_stop_pair(&caller, sid);
+        }
+    }
     #[cfg(feature = "service-lifecycle-shutdown-v1")]
     fn shutdown(
         &self,
@@ -1110,12 +1118,6 @@ impl StatusSource for GuardedStatus {
                 ))
             });
         };
-        // Every admitted request passes here with its caller's pair, before
-        // any of them waits for the operation gate, as managed's user
-        // admission does (`BeginUserAdmission`): another pair's request
-        // pauses an armed automatic Fan Stop.
-        #[cfg(feature = "service-fan-stop-v1")]
-        runtime.admit_fan_stop_pair(&caller, &sid);
         let mailbox = self.mailbox.clone();
         let publisher = self.inner.publisher.clone();
         Box::pin(async move {

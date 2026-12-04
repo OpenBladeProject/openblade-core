@@ -795,10 +795,7 @@ impl Runtime {
     /// baseline. True when the published automation state changed.
     fn observe_fan_stop_power(&self, service: &Service) -> bool {
         let mut automation = self.fan_stop.borrow_mut();
-        let mut changed = false;
-        for class in automation.readings.take() {
-            changed |= automation.observe_power(class);
-        }
+        let mut changed = automation.observe_readings();
         let windows_battery = service
             .supply
             .as_ref()
@@ -809,20 +806,23 @@ impl Runtime {
         changed
     }
 
-    /// Managed `ObserveAutomaticFanStopCompletion` and the recovery pause
-    /// of `MaintainAutomaticFanStopAsync`, after the pass reconciled the
-    /// owner. True when the published automation state changed.
-    fn observe_fan_stop_completion(&self, service: &Service) -> bool {
-        let view = service.guardian.view();
-        let mut automation = self.fan_stop.borrow_mut();
-        let mut changed = false;
-        if view.requires_recovery {
-            changed |= automation.at(eligibility::Boundary::Safety);
-        }
-        if view.has_operation {
-            changed |= automation.observe_completion(&service.guardian.snapshot());
-        }
-        changed
+    /// Managed `ObserveAutomaticFanStopCompletion` for the operation the
+    /// guardian last reported, which the caller holds the operation gate
+    /// for: a pass after it reconciled the owner, or a Fan Stop request
+    /// before it arms. True when the published automation state changed.
+    pub(super) fn observe_fan_stop_completion(&self, service: &Service) -> bool {
+        service.guardian.view().has_operation
+            && self
+                .fan_stop
+                .borrow_mut()
+                .observe_completion(&service.guardian.snapshot())
+    }
+
+    /// `MaintainAutomaticFanStopAsync`'s recovery pause. True when the
+    /// published automation state changed.
+    fn pause_fan_stop_for_recovery(&self, service: &Service) -> bool {
+        service.guardian.view().requires_recovery
+            && self.fan_stop_boundary(eligibility::Boundary::Safety)
     }
 
     fn record_fan_stop(&self, status: &str, summary: &str) {
@@ -1145,11 +1145,13 @@ impl Runtime {
     /// Managed `MaintainFanStopAsync(allowAutomaticEntry: false)`: refreshes
     /// the pump's admission, reconciles the owner, raises automatic Stop's
     /// boundaries (`observe_fan_stop_power`, then under the gate
-    /// `observe_fan_stop_completion`), and reports whether the published
-    /// status changed. An idle pass does not wait behind a transition; a
-    /// pass that owns an operation does. A pass that holds the gate also
-    /// says whether it owes the `canStop` supply read
-    /// (`refreshes_fan_stop_supply`).
+    /// `observe_fan_stop_completion` and the recovery pause), and reports
+    /// whether the published status changed. No pass waits for the gate,
+    /// where managed's waits while an operation is owned: one that finds it
+    /// held leaves the owner and the completion to the next interval, and a
+    /// Fan Stop request holding it observes a release itself before it arms
+    /// anything (`Runtime::fan_stop`). A pass that holds the gate also says
+    /// whether it owes the `canStop` supply read (`refreshes_fan_stop_supply`).
     pub(in super::super::super) async fn maintain_fan_stop(
         &self,
         mailbox: &MailboxSource,
@@ -1186,8 +1188,8 @@ impl Runtime {
         // The pump's input is refreshed without the gate: a request holding
         // it for the owner's confirmation must not starve the heartbeat.
         service.publish_continuity(|| owned.captured.admitted());
-        // A holder of the gate is a request or a pass that observes the
-        // owner itself; this pass runs again at the next interval.
+        // A holder of the gate is a request or a pass; this pass runs again
+        // at the next interval.
         let Ok(_serial) = self.gate.try_lock() else {
             return Ok(idle);
         };
@@ -1198,7 +1200,10 @@ impl Runtime {
                 .reconcile(force, &owned, AUTOMATIC_CLEANUP_BUDGET)
                 .await;
         }
-        let automation = self.observe_fan_stop_completion(service) | automation;
+        // Managed observes the completion, then pauses for recovery
+        // (`MaintainFanStopAsync`, then `MaintainAutomaticFanStopAsync`).
+        let completion = self.observe_fan_stop_completion(service);
+        let automation = completion | self.pause_fan_stop_for_recovery(service) | automation;
         if !service.guardian.view().blocks_ordinary_thermal_writes() {
             // The deferred destination profile is the lifecycle debt the
             // paused trigger kept; it runs at its next attempt.
