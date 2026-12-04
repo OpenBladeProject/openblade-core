@@ -2682,6 +2682,15 @@ impl Snapshot {
                 result.feature_fields.insert(member.into(), v.clone());
             }
         }
+        // The saved members the fan step projected beside them.
+        #[cfg(feature = "service-firmware-override-v1")]
+        if let Some(v) = self.feature_fields.get("allowUntestedFirmware") {
+            result
+                .feature_fields
+                .insert("allowUntestedFirmware".into(), v.clone());
+        }
+        #[cfg(feature = "service-fan-stop-v1")]
+        result.carry_fan_stop_automation(self);
         if let Some(v) = self.desired_state.feature_fields.get("fanControl") {
             result
                 .desired_state
@@ -2740,9 +2749,14 @@ impl Snapshot {
     /// Managed `AllowUntestedFirmware`, which is the saved preference of the
     /// active user (`ProjectStatus`) and false for every other view: set
     /// from the user's store for an active status, false otherwise.
-    pub(crate) fn with_allow_untested_firmware(mut self, enabled: bool) -> Self {
-        self.set_allow_untested_firmware(enabled && self.control_access == 0);
-        self
+    pub(crate) fn with_allow_untested_firmware(
+        mut self,
+        saved: impl FnOnce() -> io::Result<bool>,
+    ) -> io::Result<Self> {
+        // Only the active view carries the value, so no other view reads it.
+        let enabled = self.control_access == 0 && saved()?;
+        self.set_allow_untested_firmware(enabled);
+        Ok(self)
     }
 
     fn set_allow_untested_firmware(&mut self, enabled: bool) {

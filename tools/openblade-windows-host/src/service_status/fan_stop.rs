@@ -194,6 +194,20 @@ impl Snapshot {
         self
     }
 
+    /// The saved Fan Stop settings, automation state and pause reason of
+    /// `from`, where it carries them: a publication rebased onto a newer
+    /// status keeps what its own projection read from the store.
+    pub(super) fn carry_fan_stop_automation(&mut self, from: &Self) {
+        let (Some(mine), Some(theirs)) = (
+            self.feature_fields.get_mut("fanStopStatus"),
+            from.feature_fields.get("fanStopStatus"),
+        ) else {
+            return;
+        };
+        for member in ["settings", "automationState", "automationPauseReason"] {
+            mine[member] = theirs[member].clone();
+        }
+    }
     /// Drops the user's settings and automation, which managed reports only
     /// to the active client, and the `canStop` projected for the user's
     /// pair: managed decides it for the caller (`RefreshAsync`), and a pair

@@ -10,7 +10,7 @@
 //!
 //! | Managed | Native reply |
 //! |---|---|
-//! | access policy, not the active interactive session | Blocked, `INACTIVE` (the dispatcher refuses such a caller first, so this is the method's own check) |
+//! | access policy, not the active interactive session | Blocked, `INACTIVE` (the runtime's own check is what stops the save; the dispatcher's access check is separate) |
 //! | `SaveConfigurationAsync` throws `ConfigurationQuarantinedException` | Blocked, the quarantine text |
 //! | saved | Stored, `ENABLED` or `DISABLED` |
 //!

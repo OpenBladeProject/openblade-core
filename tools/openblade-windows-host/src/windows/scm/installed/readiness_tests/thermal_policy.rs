@@ -310,13 +310,12 @@ async fn only_the_owners_view_reads_the_saved_policy() {
     // The owner's projection alone: each other view that derived the
     // member would read the saved policy once more. The same projection
     // reads the saved Fan Stop settings when that composition serves them,
-    // and the saved firmware override when it does: each of those two reads
-    // the preferences twice for one publication.
+    // and the saved firmware override once, in the active view only.
     let expected = if cfg!(feature = "service-fan-stop-v1") {
         7
     } else {
         5
-    } + 2 * usize::from(cfg!(feature = "service-firmware-override-v1"));
+    } + usize::from(cfg!(feature = "service-firmware-override-v1"));
     assert_eq!(reads, expected, "preferences reads for one publication");
     rig.stop().await;
 }

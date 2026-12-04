@@ -1286,8 +1286,8 @@ impl Runtime {
     /// admits such a request with the active session and an admitted
     /// configuration. It keeps `capture`'s fences against another user's
     /// fan or temporary-charge owner, whose store the Service caches, but
-    /// not its release of an ended temporary-charge owner, which writes the
-    /// device. The store's own transaction and quarantine apply.
+    /// not its release of an ended temporary-charge owner (a
+    /// journal reservation, not the device). The store's own transaction and quarantine apply.
     #[cfg(feature = "service-firmware-override-v1")]
     pub(super) fn preferences_storage(
         &self,
@@ -1937,8 +1937,8 @@ impl Runtime {
                 Some(_) => permit.storage.current_fan_override(power)?,
                 None => permit.value.clone(),
             };
-            Ok(Some(
-                base.fan_intent(
+            let projected = base
+                .fan_intent(
                     fan_override.as_ref(),
                     if settings.is_null() {
                         None
@@ -1948,8 +1948,18 @@ impl Runtime {
                     power,
                     &outcome.message,
                 )
-                .bind_private_user(&sid),
-            ))
+                .bind_private_user(&sid);
+            // The saved members every projection carries (Fan Stop settings,
+            // lighting, the firmware override), which `rebase_thermal_mutation`
+            // keeps for the publication.
+            Ok(Some(self.project_saved_members(
+                projected,
+                &permit.storage,
+                permit.fresh.as_ref(),
+                &sid,
+                caller.session,
+                power,
+            )?))
         };
         match project() {
             Ok(snapshot) => Ok(Stepped {

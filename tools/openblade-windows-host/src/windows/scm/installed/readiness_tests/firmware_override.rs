@@ -56,8 +56,8 @@ async fn published(rig: &Rig) -> Value {
     rig.get().await["status"]["allowUntestedFirmware"].clone()
 }
 
-/// A request the endpoint refuses before it reaches the runtime: the
-/// connection closes without a reply, and the Service survives.
+/// A request the framed endpoint closes without a reply:
+/// the Service survives.
 async fn closed_without_reply(rig: &Rig, request: &Value, caller: Caller) {
     let (mut client, server) = duplex(65536);
     let source = rig.source.clone();
@@ -227,7 +227,8 @@ async fn an_inactive_session_is_refused_before_the_store() {
     assert_eq!(rig.factory_calls.load(Ordering::Acquire), calls);
     assert_eq!(*files.bytes.lock().unwrap(), prior);
 
-    // The endpoint refuses such a caller first, without a reply.
+    // Through the framed endpoint the same caller is closed without a reply;
+    // the runtime's own check above is what stops the save.
     closed_without_reply(&rig, &set_override(1, json!(true)), inactive).await;
     assert_eq!(*files.bytes.lock().unwrap(), prior);
     assert!(!stored(&files));
@@ -294,5 +295,71 @@ async fn a_malformed_value_closes_the_connection() {
     closed_without_reply(&rig, &missing, USER).await;
     assert_eq!(*files.bytes.lock().unwrap(), prior);
     no_hardware(&rig);
+    rig.stop().await;
+}
+
+/// An accepted fan request publishes the saved override, for a set and for a
+/// clear: its publication is rebased onto the latest status and carries every
+/// saved member (`Runtime::project_saved_members`).
+#[tokio::test]
+async fn an_accepted_fan_request_publishes_the_saved_override() {
+    let rig = fan_rig_with(0, 0, 2);
+    rig.get().await;
+    assert_eq!(
+        rig.request(set_override(1, json!(true))).await["result"]["status"],
+        0
+    );
+    let publications = rig.source.lock().await.publications().unwrap();
+    for (n, mode) in [(101, Some(1)), (102, None)] {
+        let revision = publications.borrow().active.revision();
+        let fan = rig.request(fan_request(n, mode, 3700)).await;
+        assert_eq!(fan["result"]["status"], 1, "{fan}");
+        let publication = publications.borrow().clone();
+        assert!(publication.active.revision() > revision, "published");
+        let active = serde_json::to_value(&publication.active).unwrap();
+        assert_eq!(active["allowUntestedFirmware"], true, "{n}: {active}");
+    }
+    rig.stop().await;
+}
+
+/// The override request is Blocked, with nothing written, while another user
+/// holds a fan owner: that user's cached store must not be replaced
+/// (`Runtime::preferences_storage`).
+#[tokio::test]
+async fn another_users_fan_owner_blocks_the_save() {
+    let rig = fan_rig_with(0, 0, 2);
+    rig.get().await;
+    let fan = rig.request(fan_request(101, Some(1), 3700)).await;
+    assert_eq!(fan["result"]["status"], 1, "{fan}");
+    assert!(
+        rig.storage.outstanding_fan(),
+        "the first user owns manual fans"
+    );
+    // The same SID signs in on session 8, which the store factory admits, so
+    // only the fence refuses it.
+    rig.custody.current_session.store(8, Ordering::Release);
+    let prior = rig.files.bytes.lock().unwrap().clone();
+    let (outcome, publish) = rig
+        .runtime
+        .set_firmware_override(
+            MailboxSource::Reader(rig.reader.clone()),
+            Caller {
+                session: 8,
+                control_session: Some(8),
+                ..USER
+            },
+            SID.into(),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.status, 2, "{}", outcome.message);
+    assert!(
+        outcome
+            .message
+            .starts_with("Saved configuration or the current session is unavailable: ")
+    );
+    assert!(!publish);
+    assert_eq!(*rig.files.bytes.lock().unwrap(), prior);
     rig.stop().await;
 }

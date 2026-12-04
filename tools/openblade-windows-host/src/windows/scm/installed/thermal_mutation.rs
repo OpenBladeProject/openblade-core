@@ -1471,7 +1471,8 @@ impl Runtime {
         let projected =
             projected.lighting_intent(store.verified_lighting_override(query)?.as_ref());
         #[cfg(feature = "service-firmware-override-v1")]
-        let projected = projected.with_allow_untested_firmware(store.allow_untested_firmware()?);
+        let projected =
+            projected.with_allow_untested_firmware(|| store.allow_untested_firmware())?;
         let _ = (store, fresh, sid, session, query);
         Ok(projected)
     }
