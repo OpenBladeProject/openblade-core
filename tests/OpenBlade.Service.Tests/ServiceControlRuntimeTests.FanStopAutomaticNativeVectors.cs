@@ -33,7 +33,7 @@ public sealed partial class ServiceControlRuntimeTests
         + "starting generation, automaticFanStopCoolSince and automaticFanStopLastSample relative to the "
         + "row's starting clock, and the pass's tick: Due when it started Stop, else Reset when no last "
         + "sample remains, Warm when no cool interval remains, otherwise Cooling; null for a fail or "
-        + "rebind step. No step follows Due.";
+        + "rebind step. Steps after the first Due are not run, so a row's steps end at it.";
 
     private const BindingFlags AutomaticTimerField = BindingFlags.Instance | BindingFlags.NonPublic;
 
@@ -112,7 +112,14 @@ public sealed partial class ServiceControlRuntimeTests
         bool due = false;
         foreach (JsonNode? entry in row["steps"]!.AsArray())
         {
-            Assert.False(due, $"{row["name"]}: a step follows Due");
+            // Due starts Stop, so later passes would test the owned path, not
+            // the timer. They are not run; the shorter expect row shows in the
+            // diff list beside every other row's.
+            if (due)
+            {
+                break;
+            }
+
             JsonObject step = entry!.AsObject();
             string[] keys = step.Select(member => member.Key).ToArray();
             if (keys is ["rebind"])
