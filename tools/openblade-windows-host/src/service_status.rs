@@ -285,6 +285,12 @@ pub(crate) enum StatusRequest {
         #[serde(deserialize_with = "object")]
         value: OneShotLaptopControl,
     },
+    /// Managed `SetFirmwareCompatibilityOverrideRequest`.
+    SetFirmwareCompatibilityOverride {
+        version: i32,
+        request_id: String,
+        enabled: bool,
+    },
     ObserveState {
         include_live_readings: bool,
         #[serde(default = "all_live_readings")]
@@ -416,7 +422,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 29] = [
+    pub(crate) const OPERATIONS: [&'static str; 30] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -446,6 +452,7 @@ impl StatusRequest {
         "stepKeyboardBrightness",
         "setLightingRefreshRate",
         "applyOneShotLaptopControl",
+        "setFirmwareCompatibilityOverride",
     ];
 
     #[cfg(all(test, feature = "installed-service-candidate"))]
@@ -480,6 +487,7 @@ impl StatusRequest {
             Self::StepKeyboardBrightness { .. } => 26,
             Self::SetLightingRefreshRate { .. } => 27,
             Self::ApplyOneShotLaptopControl { .. } => 28,
+            Self::SetFirmwareCompatibilityOverride { .. } => 29,
         }]
     }
 
@@ -504,7 +512,8 @@ impl StatusRequest {
         const SHUTDOWN: bool = cfg!(feature = "service-lifecycle-shutdown-v1");
         const RELAY: bool = cfg!(feature = "service-session-power-relay-v1");
         const ONE_SHOT: bool = cfg!(feature = "service-one-shot-laptop-controls-v1");
-        const COMPILED: [bool; 29] = [
+        const FIRMWARE_OVERRIDE: bool = cfg!(feature = "service-firmware-override-v1");
+        const COMPILED: [bool; 30] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -534,6 +543,7 @@ impl StatusRequest {
             LIGHTING && PROFILES,
             LIGHTING && PROFILES,
             ONE_SHOT,
+            FIRMWARE_OVERRIDE,
         ];
         Self::OPERATIONS
             .iter()
@@ -747,6 +757,11 @@ impl StatusRequest {
                 request_id,
                 ..
             }
+            | Self::SetFirmwareCompatibilityOverride {
+                version,
+                request_id,
+                ..
+            }
             | Self::ApplyOneShotLaptopControl {
                 version,
                 request_id,
@@ -933,6 +948,13 @@ impl StatusRequest {
             && !matches!(refresh_rate, 0 | 1)
         {
             return Err(invalid("lighting refresh rate is undefined"));
+        }
+        if matches!(self, Self::SetFirmwareCompatibilityOverride { .. })
+            && !cfg!(feature = "service-firmware-override-v1")
+        {
+            return Err(invalid(
+                "signed firmware compatibility override composition is unavailable",
+            ));
         }
         // Managed `IpcMessageCodec`: a value that `IsWellFormed`.
         if let Self::ApplyOneShotLaptopControl { value, .. } = self {
@@ -2462,6 +2484,8 @@ impl Snapshot {
         // The saved policy is the user's, as managed reports it only to the
         // active client.
         result.feature_fields.remove("thermalConvergence");
+        #[cfg(feature = "service-firmware-override-v1")]
+        result.set_allow_untested_firmware(false);
         #[cfg(feature = "service-fan-stop-v1")]
         result.without_fan_stop_automation();
         result.lighting_override = None;
@@ -2708,6 +2732,22 @@ impl Snapshot {
         #[cfg(feature = "service-performance-shortcut-v1")]
         let value = value.with_shortcut_preview(None);
         value
+    }
+}
+
+#[cfg(feature = "service-firmware-override-v1")]
+impl Snapshot {
+    /// Managed `AllowUntestedFirmware`, which is the saved preference of the
+    /// active user (`ProjectStatus`) and false for every other view: set
+    /// from the user's store for an active status, false otherwise.
+    pub(crate) fn with_allow_untested_firmware(mut self, enabled: bool) -> Self {
+        self.set_allow_untested_firmware(enabled && self.control_access == 0);
+        self
+    }
+
+    fn set_allow_untested_firmware(&mut self, enabled: bool) {
+        self.feature_fields
+            .insert("allowUntestedFirmware".into(), Value::Bool(enabled));
     }
 }
 

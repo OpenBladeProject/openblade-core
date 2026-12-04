@@ -36,7 +36,7 @@ use openblade_domain::profile_set::{
 use sha2::{Digest, Sha256};
 
 /// Managed `ConfigurationQuarantineBlockedMessage`.
-const QUARANTINE_BLOCKED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+pub(in super::super) const QUARANTINE_BLOCKED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
 /// A transaction that left the exact prior aggregate in place.
 const RESTORED: &str = "The requested intent was rejected: The configuration aggregate could not be replaced. The saved configuration is unchanged.";
 /// A transaction whose restore could not be confirmed.
@@ -50,7 +50,8 @@ const UNREADABLE: &str = "The requested intent was rejected: This service cannot
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-firmware-override-v1"
 ))]
 const PREFERENCES_UNREADABLE: &str = "The requested intent was rejected: This service cannot read the configuration back once it is stored. The saved configuration is unchanged.";
 /// A migration at open that left the stored aggregate as it was. The next
@@ -740,6 +741,32 @@ impl Storage {
         self.save_preferences(edit)
     }
 
+    /// Managed `preferences.AllowUntestedFirmware`: false where the
+    /// aggregate is not admitted (managed's default preferences).
+    #[cfg(feature = "service-firmware-override-v1")]
+    pub(in super::super) fn allow_untested_firmware(&self) -> io::Result<bool> {
+        Ok(self
+            .admitted_preferences()?
+            .is_some_and(|preferences| preferences.allow_untested_firmware))
+    }
+
+    /// Managed `SetFirmwareCompatibilityOverrideAsync` from the stored
+    /// preferences to the store (`save_preferences`). A value equal to the
+    /// saved one is not written (managed rewrites identical bytes).
+    #[cfg(feature = "service-firmware-override-v1")]
+    pub(in super::super) fn save_firmware_override(
+        &self,
+        enabled: bool,
+    ) -> io::Result<PreferencesSave> {
+        self.save_preferences(|staged| {
+            if staged.allow_untested_firmware == enabled {
+                return false;
+            }
+            staged.allow_untested_firmware = enabled;
+            true
+        })
+    }
+
     /// Managed `ConfigurationIsAdmitted`: the aggregate is committed and this
     /// service neither failed to replace it nor saw it change.
     #[cfg(feature = "service-fan-stop-v1")]
@@ -800,7 +827,8 @@ impl Storage {
     #[cfg(any(
         feature = "service-profile-triggers-v1",
         feature = "service-fan-stop-v1",
-        feature = "service-lighting-v1"
+        feature = "service-lighting-v1",
+        feature = "service-firmware-override-v1"
     ))]
     fn admitted_preferences(&self) -> io::Result<Option<Preferences>> {
         let state = self.state.lock().map_err(|_| denied())?;
@@ -822,7 +850,8 @@ impl Storage {
     #[cfg(any(
         feature = "service-profile-triggers-v1",
         feature = "service-fan-stop-v1",
-        feature = "service-lighting-v1"
+        feature = "service-lighting-v1",
+        feature = "service-firmware-override-v1"
     ))]
     fn save_preferences(
         &self,
@@ -862,7 +891,8 @@ impl Storage {
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-firmware-override-v1"
 ))]
 fn configuration_quarantined(state: &State) -> bool {
     state.configuration_failed || state.configuration_changed
@@ -908,7 +938,8 @@ pub(in super::super) enum PolicyChange {
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-firmware-override-v1"
 ))]
 #[derive(Debug, PartialEq)]
 pub(in super::super) enum PreferencesSave {

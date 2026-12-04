@@ -5,6 +5,8 @@ use super::thermal_drift;
 use super::thermal_gpu;
 #[cfg(feature = "service-fan-mutation-v2")]
 use super::thermal_native::CleanupGuard;
+#[cfg(feature = "service-firmware-override-v1")]
+use super::thermal_native::PreferencesGuard;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_native::StorageGuard;
 #[cfg(not(test))]
@@ -203,6 +205,9 @@ pub(super) use lighting::{StepRequest, step_lifetime};
 mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(super) use one_shot::{OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause};
+#[cfg(feature = "service-firmware-override-v1")]
+#[path = "firmware_override_mutation.rs"]
+mod firmware_override;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "low_power_cleanup.rs"]
 mod low_power;
@@ -441,6 +446,16 @@ impl Fresh for StorageGuard {
         self.authorize_storage()
     }
 }
+#[cfg(feature = "service-firmware-override-v1")]
+impl Fresh for PreferencesGuard {
+    fn verify_health(&self) -> io::Result<()> {
+        self.verify_health()
+    }
+    // Never a read or write: a preferences capture checks identity only.
+    fn authorize(&self) -> Option<ReadAdmission> {
+        None
+    }
+}
 /// What one request capture admits (`Runtime::capture_scoped`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Capture {
@@ -452,6 +467,11 @@ pub(super) enum Capture {
     /// read or write.
     #[cfg(feature = "service-profile-triggers-v1")]
     Storage,
+    /// Saving the user's preferences and touching no device, in any
+    /// lifecycle, power or controller state (`PreferencesGuard`); its `Fresh`
+    /// never authorizes a read or write.
+    #[cfg(feature = "service-firmware-override-v1")]
+    Preferences,
 }
 type Factory =
     dyn Fn(&str, u32, Arc<dyn ReadCustody>, Capture) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)>;
@@ -1155,6 +1175,13 @@ impl Runtime {
                         sid.to_owned(),
                         session,
                     )?,
+                    #[cfg(feature = "service-firmware-override-v1")]
+                    Capture::Preferences => PreferencesGuard::capture(
+                        origin.clone(),
+                        custody.clone(),
+                        sid.to_owned(),
+                        session,
+                    )?,
                 };
                 let mut stores = stores.borrow_mut();
                 if stores.as_ref().is_none_or(|(current, _)| current != sid) {
@@ -1443,6 +1470,8 @@ impl Runtime {
         #[cfg(feature = "service-lighting-v1")]
         let projected =
             projected.lighting_intent(store.verified_lighting_override(query)?.as_ref());
+        #[cfg(feature = "service-firmware-override-v1")]
+        let projected = projected.with_allow_untested_firmware(store.allow_untested_firmware()?);
         let _ = (store, fresh, sid, session, query);
         Ok(projected)
     }

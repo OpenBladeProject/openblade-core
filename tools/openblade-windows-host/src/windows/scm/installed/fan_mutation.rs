@@ -1266,6 +1266,42 @@ impl Runtime {
         }
         captured
     }
+    /// Whether another user's fan write has not joined or is pending, or that
+    /// user still owes a manual-fan release: that user's store must stay cached.
+    fn fan_cross_user(&self, sid: &str, session: u32) -> bool {
+        let pending = self.fan_pending.borrow().clone();
+        let owner = self.fan_owner.borrow().clone();
+        pending.iter().chain(owner.iter()).any(|p| {
+            (!p.joined.load(Ordering::Acquire)
+                || p.storage.pending()
+                || p.storage.outstanding_fan())
+                && (p.sid != sid || p.session != session)
+        })
+    }
+    /// The store of `sid`'s saved preferences for a request that changes
+    /// them and nothing on the device (`Capture::Preferences`). It is
+    /// admitted by the session's exact primary identity alone: it reads no
+    /// device and takes no lifecycle epoch, so a competing controller, an
+    /// unknown AC status or the low-power gate refuse nothing, as managed
+    /// admits such a request with the active session and an admitted
+    /// configuration. It keeps `capture`'s fences against another user's
+    /// fan or temporary-charge owner, whose store the Service caches, but
+    /// not its release of an ended temporary-charge owner, which writes the
+    /// device. The store's own transaction and quarantine apply.
+    #[cfg(feature = "service-firmware-override-v1")]
+    pub(super) fn preferences_storage(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<Arc<Storage>> {
+        if self.fan_cross_user(sid, session) || self.temporary_cross_user(sid, session) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let (storage, fresh) = (self.factory)(sid, session, custody, Capture::Preferences)?;
+        fresh.verify_health()?;
+        Ok(storage)
+    }
     // Only explicit typed TFC false can select fresh same-SID recovery. This
     // never renews the old automatic proof or bypasses the shared fan fence.
     pub(super) fn capture_temporary_cancel(
@@ -1285,14 +1321,7 @@ impl Runtime {
         capture: Capture,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
         self.reconcile_temporary_owner()?;
-        let pending = self.fan_pending.borrow().clone();
-        let owner = self.fan_owner.borrow().clone();
-        if pending.iter().chain(owner.iter()).any(|p| {
-            (!p.joined.load(Ordering::Acquire)
-                || p.storage.pending()
-                || p.storage.outstanding_fan())
-                && (p.sid != sid || p.session != session)
-        }) {
+        if self.fan_cross_user(sid, session) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let recovery = explicit_cancel

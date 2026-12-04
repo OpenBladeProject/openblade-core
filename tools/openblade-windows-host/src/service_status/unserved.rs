@@ -130,7 +130,7 @@ mod tests {
     }
 
     // One valid request per variant: each decodes wherever it is compiled.
-    fn variants() -> [StatusRequest; 29] {
+    fn variants() -> [StatusRequest; 30] {
         let id = || ID.to_owned();
         let version = PROTOCOL_VERSION;
         [
@@ -289,6 +289,11 @@ mod tests {
                     enabled: Some(true),
                     function_key_mode: None,
                 },
+            },
+            StatusRequest::SetFirmwareCompatibilityOverride {
+                version,
+                request_id: id(),
+                enabled: true,
             },
         ]
     }

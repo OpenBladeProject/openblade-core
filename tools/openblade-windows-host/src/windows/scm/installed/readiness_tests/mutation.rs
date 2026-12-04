@@ -1636,6 +1636,12 @@ impl Rig {
                 let proof = tfc_corrections::CapturedStorage::new(fresh.clone(), session)?;
                 return Ok((storage.clone(), Arc::new(proof)));
             }
+            // Production's preferences capture checks the session identity
+            // alone: no lifecycle epoch, power or controller admission.
+            #[cfg(feature = "service-firmware-override-v1")]
+            if admission == crate::installed::readiness::thermal_mutation::Capture::Preferences {
+                return Ok((storage.clone(), fresh.clone()));
+            }
             let _ = admission;
             if fresh.controller.load(Ordering::Acquire) {
                 return Err(crate::installed::readiness::thermal_mutation::competing_controller());
@@ -10717,6 +10723,10 @@ mod request_triggers;
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "thermal_policy.rs"]
 mod thermal_policy;
+
+#[cfg(feature = "service-firmware-override-v1")]
+#[path = "firmware_override.rs"]
+mod firmware_override;
 
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness.rs"]

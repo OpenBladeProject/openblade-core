@@ -1021,41 +1021,27 @@ mod migration;
 #[path = "profile_storage_policy_tests.rs"]
 mod policy;
 
-/// The Fan Stop settings and Battery Saver saves commit through the same
-/// transaction as a profile save, so every failure leaves one whole
-/// aggregate, says whether anything is owed, and a restart reads it.
-#[cfg(feature = "service-fan-stop-v1")]
-mod fan_stop {
+/// The preference saves (Fan Stop settings, Battery Saver, the firmware
+/// compatibility override) commit through the same transaction as a profile
+/// save, so every failure leaves one whole aggregate, says whether anything
+/// is owed, and a restart reads it. Each composition that saves one runs this
+/// matrix over its saves.
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-firmware-override-v1"
+))]
+mod preference_saves {
     use super::*;
-    use openblade_domain::profile_set::preferences::FanStopSettings;
 
-    fn custom() -> FanStopSettings {
-        FanStopSettings {
-            end_mode: 1,
-            seconds_above_limit: 9,
-            ..FanStopSettings::default()
-        }
-    }
+    pub(super) type Save = fn(&Storage) -> PreferencesSave;
 
-    type Save = fn(&Storage) -> PreferencesSave;
-
-    /// Each save, and the same request to a restarted store once it landed.
-    fn saves() -> [(&'static str, Save, Save); 2] {
-        [
-            (
-                "settings",
-                |storage| storage.save_fan_stop_settings(custom()).unwrap(),
-                |storage| {
-                    assert_eq!(storage.fan_stop_settings().unwrap(), custom());
-                    storage.save_fan_stop_settings(custom()).unwrap()
-                },
-            ),
-            (
-                "battery saver",
-                |storage| storage.save_battery_saver_fan_stop(true).unwrap(),
-                |storage| storage.save_battery_saver_fan_stop(true).unwrap(),
-            ),
-        ]
+    /// One save, the same request to a restarted store once it landed, and
+    /// whether a preserved aggregate shows the managed defaults for it.
+    pub(super) struct Case {
+        pub(super) name: &'static str,
+        pub(super) save: Save,
+        pub(super) reread: Save,
+        pub(super) shows_defaults: fn(&Storage) -> bool,
     }
 
     fn saved_documents(save: Save) -> [Option<Vec<u8>>; 3] {
@@ -1064,10 +1050,15 @@ mod fan_stop {
         model.documents()
     }
 
-    #[test]
-    fn every_failed_write_leaves_a_whole_aggregate_that_a_restart_reads() {
+    pub(super) fn every_failed_write_leaves_a_whole_aggregate_that_a_restart_reads(cases: &[Case]) {
         let prior = Model::replay("prior").map(Some);
-        for (name, save, reread) in saves() {
+        for &Case {
+            name,
+            save,
+            reread,
+            shows_defaults,
+        } in cases
+        {
             let saved = saved_documents(save);
             assert_ne!(saved, prior, "{name}");
             for fault in [Fault::Before, Fault::After, Fault::Stranded] {
@@ -1106,9 +1097,8 @@ mod fan_stop {
                             assert_eq!(model.documents(), saved, "{case}");
                             assert!(storage.pending(), "{case}");
                             assert_eq!(save(&storage), PreferencesSave::Quarantined, "{case}");
-                            assert_eq!(
-                                storage.fan_stop_settings().unwrap(),
-                                FanStopSettings::default(),
+                            assert!(
+                                shows_defaults(&storage),
                                 "{case}: a preserved aggregate shows the managed defaults"
                             );
                         }
@@ -1146,9 +1136,8 @@ mod fan_stop {
         }
     }
 
-    #[test]
-    fn a_stage_that_cannot_be_removed_refuses_the_save_and_says_so() {
-        for (name, save, _) in saves() {
+    pub(super) fn a_stage_that_cannot_be_removed_refuses_the_save_and_says_so(cases: &[Case]) {
+        for &Case { name, save, .. } in cases {
             let model = Model::committed();
             model.strand(NAMES[1]);
             *model.held.lock().unwrap() = Some(NAMES[1].into());
@@ -1173,8 +1162,7 @@ mod fan_stop {
         }
     }
 
-    #[test]
-    fn a_preserved_aggregate_refuses_both_saves_untouched() {
+    pub(super) fn a_preserved_aggregate_refuses_every_save_untouched(cases: &[Case]) {
         type Tamper = fn(&mut BTreeMap<String, Vec<u8>>);
         let tampers: [Tamper; 2] = [
             // Another writer recorded a transaction.
@@ -1182,7 +1170,13 @@ mod fan_stop {
             // A document no longer matches the digest in the marker.
             |files| files.get_mut(NAMES[0]).unwrap().push(b' '),
         ];
-        for (name, save, _) in saves() {
+        for &Case {
+            name,
+            save,
+            shows_defaults,
+            ..
+        } in cases
+        {
             for tamper in tampers {
                 // A store opened after the change does not open at all; one
                 // opened before it refuses to replace the aggregate.
@@ -1198,13 +1192,63 @@ mod fan_stop {
                 assert_eq!(save(&storage), PreferencesSave::Quarantined, "{name}");
                 assert_eq!(model.snapshot(), before, "{name}");
                 assert_eq!(model.writes.load(Ordering::Acquire), 0, "{name}");
-                assert_eq!(
-                    storage.fan_stop_settings().unwrap(),
-                    FanStopSettings::default(),
-                    "{name}"
-                );
+                assert!(shows_defaults(&storage), "{name}");
             }
         }
+    }
+}
+
+#[cfg(feature = "service-fan-stop-v1")]
+mod fan_stop {
+    use super::preference_saves::{self as matrix, Case};
+    use super::*;
+    use openblade_domain::profile_set::preferences::FanStopSettings;
+
+    fn custom() -> FanStopSettings {
+        FanStopSettings {
+            end_mode: 1,
+            seconds_above_limit: 9,
+            ..FanStopSettings::default()
+        }
+    }
+
+    fn shows_defaults(storage: &Storage) -> bool {
+        storage.fan_stop_settings().unwrap() == FanStopSettings::default()
+    }
+
+    fn cases() -> [Case; 2] {
+        [
+            Case {
+                name: "settings",
+                save: |storage| storage.save_fan_stop_settings(custom()).unwrap(),
+                reread: |storage| {
+                    assert_eq!(storage.fan_stop_settings().unwrap(), custom());
+                    storage.save_fan_stop_settings(custom()).unwrap()
+                },
+                shows_defaults,
+            },
+            Case {
+                name: "battery saver",
+                save: |storage| storage.save_battery_saver_fan_stop(true).unwrap(),
+                reread: |storage| storage.save_battery_saver_fan_stop(true).unwrap(),
+                shows_defaults,
+            },
+        ]
+    }
+
+    #[test]
+    fn every_failed_write_leaves_a_whole_aggregate_that_a_restart_reads() {
+        matrix::every_failed_write_leaves_a_whole_aggregate_that_a_restart_reads(&cases());
+    }
+
+    #[test]
+    fn a_stage_that_cannot_be_removed_refuses_the_save_and_says_so() {
+        matrix::a_stage_that_cannot_be_removed_refuses_the_save_and_says_so(&cases());
+    }
+
+    #[test]
+    fn a_preserved_aggregate_refuses_both_saves_untouched() {
+        matrix::a_preserved_aggregate_refuses_every_save_untouched(&cases());
     }
 
     #[test]
@@ -1247,5 +1291,78 @@ mod fan_stop {
             PreferencesSave::Unchanged(_)
         ));
         assert_eq!(model.writes.load(Ordering::Acquire), 0);
+    }
+}
+
+/// The firmware compatibility override stores one preference through the
+/// shared transaction, and writes nothing for the value it already holds.
+#[cfg(feature = "service-firmware-override-v1")]
+mod firmware_override {
+    use super::preference_saves::{self as matrix, Case};
+    use super::*;
+
+    fn shows_defaults(storage: &Storage) -> bool {
+        !storage.allow_untested_firmware().unwrap()
+    }
+
+    fn cases() -> [Case; 1] {
+        [Case {
+            name: "override",
+            save: |storage| storage.save_firmware_override(true).unwrap(),
+            reread: |storage| {
+                assert!(storage.allow_untested_firmware().unwrap());
+                storage.save_firmware_override(true).unwrap()
+            },
+            shows_defaults,
+        }]
+    }
+
+    #[test]
+    fn every_failed_write_leaves_a_whole_aggregate_that_a_restart_reads() {
+        matrix::every_failed_write_leaves_a_whole_aggregate_that_a_restart_reads(&cases());
+    }
+
+    #[test]
+    fn a_stage_that_cannot_be_removed_refuses_the_save_and_says_so() {
+        matrix::a_stage_that_cannot_be_removed_refuses_the_save_and_says_so(&cases());
+    }
+
+    #[test]
+    fn a_preserved_aggregate_refuses_the_save_untouched() {
+        matrix::a_preserved_aggregate_refuses_every_save_untouched(&cases());
+    }
+
+    #[test]
+    fn an_unchanged_value_is_not_written_and_a_changed_one_is_read_back() {
+        let model = Model::committed();
+        let storage = model.storage();
+        assert!(!storage.allow_untested_firmware().unwrap());
+        assert!(matches!(
+            storage.save_firmware_override(false).unwrap(),
+            PreferencesSave::Unchanged(_)
+        ));
+        assert_eq!(model.writes.load(Ordering::Acquire), 0);
+
+        let prior = model.documents();
+        assert!(matches!(
+            storage.save_firmware_override(true).unwrap(),
+            PreferencesSave::Stored(_)
+        ));
+        // Only the preference document and the marker move.
+        let saved = model.documents();
+        assert_eq!(saved[0], prior[0]);
+        assert_ne!(saved[1], prior[1]);
+        assert_ne!(saved[2], prior[2]);
+        assert!(storage.allow_untested_firmware().unwrap());
+        assert!(
+            Storage::open(Box::new(model.clone()), SID)
+                .unwrap()
+                .allow_untested_firmware()
+                .unwrap()
+        );
+        assert!(matches!(
+            storage.save_firmware_override(true).unwrap(),
+            PreferencesSave::Unchanged(_)
+        ));
     }
 }
