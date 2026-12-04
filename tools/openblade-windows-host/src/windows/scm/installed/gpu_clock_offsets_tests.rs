@@ -943,11 +943,19 @@ async fn a_cancelled_call_is_withdrawn_and_never_runs() {
     release.send(()).unwrap();
     assert_eq!(first.await.unwrap(), Called::Done(()));
     // The queue is in order, so the next call runs after the withdrawn one
-    // was skipped.
-    assert_eq!(
-        worker.call(BUDGET, |m| m.state()).await,
-        Called::Done(State::Unknown)
-    );
+    // was skipped. The first call's reply wakes this task before the thread
+    // drops the withdrawn call, which holds the one waiting place until
+    // then, so a call made in that gap is refused unstarted.
+    let deadline = tokio::time::Instant::now() + BUDGET;
+    let next = loop {
+        match worker.call(BUDGET, |m| m.state()).await {
+            Called::NotStarted if tokio::time::Instant::now() < deadline => {
+                tokio::task::yield_now().await;
+            }
+            other => break other,
+        }
+    };
+    assert_eq!(next, Called::Done(State::Unknown));
     assert!(!ran.load(Ordering::SeqCst));
     assert_eq!((fake.sets(), fake.current()), (0, (0, 0)));
 }
