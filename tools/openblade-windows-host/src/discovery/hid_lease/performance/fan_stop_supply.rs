@@ -5,17 +5,17 @@
 //! source asks for one on the serialized observation job instead of a
 //! mutation-lane job, so the reader is never stopped for it.
 //!
-//! It sends the getter every write step and the Stop entry already send
-//! (`Attempt::read_power`), after the thermal read on the same Reader, under
-//! that Reader's checkpoints and ID reservation, and nothing else: no setter
-//! and no raw bytes. As the entry reading does, it sends nothing for a pair
-//! outside the Service's scope or unless Windows reports AC before the
-//! query, and a Windows change by the reply leaves no class. Like the other
-//! observation queries (`fan_rpm`, `mcu_version`) it runs within its own
-//! budget, ending `QUERY_RESERVE` before the job deadline; an incomplete
-//! exchange seals the Reader, so it sends nothing more, and nothing is
-//! retried. The job reports what it read; the Service keeps it
-//! (`mailbox_read::fan_stop_supply`).
+//! It sends the exchange every write step and the Stop entry already send
+//! (`Attempt::exchange_power`, behind `read_power`), after the thermal read
+//! on the same Reader, under that Reader's checkpoints and ID reservation,
+//! and nothing else: no setter and no raw bytes. As the entry reading does,
+//! it sends nothing for a pair outside the Service's scope or unless
+//! Windows reports AC before the query, and a Windows change by the reply
+//! leaves no class. Like the other observation queries (`fan_rpm`,
+//! `mcu_version`) it runs within its own budget, ending `QUERY_RESERVE`
+//! before the job deadline; an incomplete exchange seals the Reader, so it
+//! sends nothing more, and nothing is retried. The job reports what it
+//! read; the Service keeps it (`mailbox_read::fan_stop_supply`).
 use super::fan_stop_entry::classify;
 use super::*;
 use std::sync::{
@@ -29,9 +29,11 @@ const QUERY_BUDGET: Duration = Duration::from_secs(1);
 
 /// How many queries this process has started to send: shared by the read
 /// source that asks for the query and the worker thread that sends it. A
-/// query counts just before its SET is submitted, on the worker, so one whose
-/// observation was dropped after that SET, and whose result therefore never
-/// reaches the read source, still counts.
+/// query counts on the worker after its last checkpoint and budget check,
+/// immediately before its SET is submitted (`exchange_power`), so a counted
+/// query is one whose SET went out or may have; one whose observation was
+/// dropped after that SET, and whose result therefore never reaches the read
+/// source, still counts.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SupplySends(Arc<AtomicU64>);
 
@@ -154,11 +156,12 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         let [id, _] = self.reader.reserve_pair()?;
         // A slow entry checkpoint can spend the time the budget check found:
         // the SET then stays unsent and its ID free, rather than quarantined
-        // by a timeout (as `mcu_version` checks).
+        // by a timeout. As in `mcu_version`, no checkpoint sits between this
+        // check, the count and the SET.
         if limit.deadline.saturating_duration_since(Instant::now()) < EXCHANGE {
             return None;
         }
         sends.sending();
-        self.read_power(id, authorize, admission, limit).await
+        self.exchange_power(id, authorize, admission, limit).await
     }
 }

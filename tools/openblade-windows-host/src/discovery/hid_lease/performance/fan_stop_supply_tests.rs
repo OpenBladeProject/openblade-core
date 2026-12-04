@@ -305,3 +305,102 @@ async fn the_query_is_not_sent_without_time_for_its_exchange() {
     );
     assert_eq!(sent(&fixture), PAIR);
 }
+
+/// On one Reader, after its thermal read: the query alone within `left`,
+/// under `authorize`. What it read, the queries counted as sent, whether its
+/// SET reached the port and whether it sealed the Reader.
+async fn query_under(
+    fixture: &Fixture,
+    left: Duration,
+    authorize: Authorize<'_, ReadAdmission>,
+) -> (SupplyRead, u64, bool, bool) {
+    let sends = SupplySends::default();
+    let query = query(fixture, &sends);
+    let cancelled = AtomicBool::new(false);
+    let mut reader = Reader::new(fixture.port(), ADMITTED);
+    let thermal = Limit {
+        deadline: Instant::now() + BUDGET,
+        cancelled: &cancelled,
+    };
+    let performance = reader
+        .observe(&mut || Some(ADMITTED), thermal)
+        .await
+        .expect("a thermal read");
+    let limit = Limit {
+        deadline: Instant::now() + left,
+        cancelled: &cancelled,
+    };
+    let read = reader
+        .read_fan_stop_supply(authorize, limit, performance, &query)
+        .await;
+    let sealed = reader.poisoned;
+    reader.retire(None).await.unwrap();
+    let set = sent(fixture).contains(&QUERY);
+    (read, sends.count(), set, sealed)
+}
+
+/// An admission lost at each of the query's authorizations: the entry
+/// checkpoint's sends and counts nothing, the reply checkpoint's leaves a
+/// sent query unread, and past those it reads. A query counts exactly when
+/// its SET went out, since nothing checks the admission between the count
+/// and the SET; every query that does not read seals the Reader.
+#[tokio::test(start_paused = true)]
+async fn an_admission_lost_at_each_authorization_counts_only_a_sent_query() {
+    let unread = |sent| (SupplyRead::Unconfirmed, u64::from(sent), sent, true);
+    // Each checkpoint authorizes twice: the entry, then the reply.
+    for (lost_at, expected) in [
+        (1, unread(false)),
+        (2, unread(false)),
+        (3, unread(true)),
+        (4, unread(true)),
+        (5, (SupplyRead::Classified(power::USB_C), 1, true, false)),
+    ] {
+        let fixture = adapter(10, 15);
+        let mut calls = 0;
+        let mut authorize = || {
+            calls += 1;
+            (calls < lost_at).then_some(ADMITTED)
+        };
+        assert_eq!(
+            query_under(&fixture, BUDGET, &mut authorize).await,
+            expected,
+            "{lost_at}"
+        );
+    }
+}
+
+/// The budget is checked again after the entry checkpoint: a checkpoint
+/// slow enough to leave less than one exchange sends and counts nothing, so
+/// its ID stays free instead of being quarantined by a timeout. This runs
+/// on the wall clock, since the slow checkpoint blocks the thread.
+#[tokio::test]
+async fn a_slow_entry_checkpoint_that_spends_the_exchange_sends_nothing() {
+    // The query's own deadline leaves 100 ms beyond one exchange.
+    let left = QUERY_RESERVE + EXCHANGE + Duration::from_millis(100);
+    let slow = |at: usize| {
+        let fixture = adapter(10, 15);
+        fixture.state.lock().unwrap().latency = Some(Duration::from_millis(20));
+        (fixture, at)
+    };
+    for (fixture, at) in [slow(1), slow(2)] {
+        let mut calls = 0;
+        let mut authorize = || {
+            calls += 1;
+            if calls == at {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            Some(ADMITTED)
+        };
+        assert_eq!(
+            query_under(&fixture, left, &mut authorize).await,
+            (SupplyRead::Unconfirmed, 0, false, true),
+            "{at}"
+        );
+    }
+    // Without the slow checkpoint the same budget reads the adapter.
+    let (fixture, _) = slow(0);
+    assert_eq!(
+        query_under(&fixture, left, &mut || Some(ADMITTED)).await,
+        (SupplyRead::Classified(power::USB_C), 1, true, false)
+    );
+}

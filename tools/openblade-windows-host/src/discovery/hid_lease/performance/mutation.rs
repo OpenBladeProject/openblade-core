@@ -1035,6 +1035,7 @@ impl Power {
 use openblade_protocol::adapter_power::{AdapterPowerQuery, watts};
 // Any admission: the observation job sends it too (`fan_stop_supply`).
 impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
+    /// One 07/8C reading: a checkpoint, then the exchange (`exchange_power`).
     pub(super) async fn read_power(
         &mut self,
         id: u8,
@@ -1043,6 +1044,18 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         limit: Limit<'_>,
     ) -> Option<Power> {
         self.checkpoint(authorize, admission, limit).ok()?;
+        self.exchange_power(id, authorize, admission, limit).await
+    }
+
+    /// The 07/8C exchange alone: its SET, settle, reply checkpoint, GET and
+    /// decode. The caller has passed its own checkpoint just before it.
+    pub(super) async fn exchange_power(
+        &mut self,
+        id: u8,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+    ) -> Option<Power> {
         // The protocol crate's shared 07/8C query (the guardian's too).
         let query = AdapterPowerQuery::new(id);
         let mut frame = [0; FRAME_LENGTH];
