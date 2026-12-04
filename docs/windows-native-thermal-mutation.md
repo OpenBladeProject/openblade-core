@@ -4342,23 +4342,50 @@ Deviations from managed:
   Automatic by the time the gate is taken is refused here unread where
   managed admits the Stop. This fails closed: the next status that confirms
   Balanced admits it.
-- `canStop` projects the preset from the status and the supply from the
-  class the pair's last write step read from the adapter, while Windows
-  power is unchanged. Managed's maintenance (`MaintainFanStopAsync`,
-  `ServiceControlRuntime.FanStop.cs` 258-310) reads both through the same
-  admission (`FanStopController.RefreshAsync`, 104-118; the refresh at
-  300-306). It runs every second from `ServiceFanCurveLoop`, once at startup
-  (`ServiceStartupCoordinator.cs` 91) and on each guardian snapshot
-  notification (`ServiceControlRuntime.FanStop.cs` 127), and is skipped
-  while automatic Fan Stop is off, nothing is owned, and the backend or the
-  Fan Stop evidence is missing (260-266). Doing that here as the entry does
-  would add a mutation-lane job, which stops the observation reader, to the
-  500 ms idle maintenance pass, and needs a capture the idle pass does not
-  hold; the Stop request itself always reads afresh. The alternative is a
-  read-lane 07/8C query on the existing observation job, as `Queries`
-  carries the fan RPM and MCU version reads, which does not stop the
-  reader. It must be scheduled before the native guardian Stop is the
-  user-facing backend.
+- `canStop` projects the preset from the status and the supply from a
+  fresh adapter reading on the read lane. Managed's maintenance
+  (`MaintainFanStopAsync`, `ServiceControlRuntime.FanStop.cs` 258-310)
+  reads both through the same admission (`FanStopController.RefreshAsync`,
+  104-118; the refresh at 300-306). Natively the installed read source adds
+  the already-admitted 07/8C getter (`Attempt::read_power`) to its own
+  observation job, after the thermal read, as `Queries` carries the fan
+  speed and MCU version reads (`performance::fan_stop_supply`,
+  `mailbox_read::fan_stop_supply`). The reader is never stopped for it and
+  no mutation-lane job is added. It classifies as the entry reading does
+  (`fan_stop_entry::classify`), and only builds with
+  `service-fan-stop-guardian-client-v1` send it. The Stop request still
+  reads the adapter afresh under the gate; the projected class never admits
+  a Stop. What differs from managed:
+  - Cadence. Managed's maintenance runs every second from
+    `ServiceFanCurveLoop`, once at startup (`ServiceStartupCoordinator.cs`
+    91) and on each guardian snapshot notification
+    (`ServiceControlRuntime.FanStop.cs` 127). Here the query rides the
+    observations a client asks for, at most once per 5 s (`INTERVAL`, the
+    thermal read's retention): about 10 queries a minute at the tray's
+    default 2 s cadence, 12 at 1 s and 6 at 10 s, and none while nothing
+    observes, such as a hidden tray. A class older than 15 s
+    (`MAXIMUM_AGE`, the interval plus the slowest 10 s cadence) projects no
+    Stop, so `canStop` turns false shortly after observation stops, where
+    managed keeps refreshing.
+  - Skip conditions. Managed skips the maintenance while automatic Fan Stop
+    is off, nothing is owned, and the backend or the Fan Stop evidence is
+    missing (260-266). Here the query is sent only where a Stop could be
+    admitted: Fan Stop evidence, an available backend, nothing owned or
+    blocking ordinary writes, the Service not ending, a reader that is
+    neither delegated nor fenced, Windows AC, and a Balanced pair. Elsewhere
+    `canStop` is false, as the entry admission would refuse.
+  - Sampling. Managed's adapter reading takes up to five samples and needs
+    two that agree. Here one reading keeps the class, as the entry reading
+    takes one. A query that is not read clears it, so one failed reading
+    makes `canStop` false until a later query reads the adapter.
+  - Failure. As the other observation queries, a query sent and not read
+    seals its Reader, is not retried, and pauses the next query for the
+    shared back-off (15 s, doubling to 300 s), since its transaction ID
+    stays quarantined.
+  - Windows power. The query is sent only when Windows reports AC on the
+    worker just before it, and its class is kept only when Windows still
+    reports AC after the reply and at the power generation sampled before
+    the job. A later Windows power-kind change retires it.
 - The owned admission keeps the profile, the power scope and the
   transaction as admitted at entry: the native status drops its confirmed
   state when observation stops.
