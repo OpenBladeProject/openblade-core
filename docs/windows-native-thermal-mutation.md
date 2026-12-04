@@ -4222,6 +4222,7 @@ readers refuse its feature and its capability marker by name.
 | `fan_stop_controller` | `FanStopController.cs` 392-417, 446-657 | The status, a manual Stop or Auto, the owned handback and its reconciliation. |
 | `fan_stop_service` | `ServiceControlRuntime.FanStop.cs` | The request, the maintenance pass, the lifecycle releases, the power boundary and what the pump reads. |
 | `fan_stop_firmware` | `FanStopFirmwareAvailability.cs` | Whether a reviewed contract exists for the host and its EC firmware. |
+| `fan_stop_power`, `performance::adapter_power` | `ServiceControlRuntime.cs` 17701-17868 (`ResolveCurrentPowerSourceAsync`) | The entry admission's adapter query: its permit, and the read-only 07/8C job the mutation Reader runs. |
 | `fan_stop_startup` | `WindowsVerifiedBladeDeviceProvider.cs` 3195-3250 | The startup fence, the delegation flag and a fence raised later, shared by every writer. |
 
 The production composition builds the controller over
@@ -4229,6 +4230,21 @@ The production composition builds the controller over
 refuses it without a verified guardian. The Windows client (slice 6b) and
 the Windows sources of `fan_stop_firmware::availability` are composed where
 that client is.
+
+Entry power. A Stop request reads the adapter afresh, as managed's
+`ReadFanStopServiceAdmissionAsync` does before delegation. Windows battery
+is answered without a query. On Windows AC the request runs one read-only
+job through `ReadSource::mutate`: the shared typed 07/8C query
+(`Attempt::read_power`), under the request capture's fresh exact-device
+admission before each exchange, serialized with every other HID job, and
+bounded by the request's deadline. Its reply decodes to managed's
+`PowerSource`: a full adapter is `PluggedIn`, a limited one `UsbC`, and one
+that classifies nothing, or reads battery against Windows AC,
+`ExternalUnknown`. Only `UsbC` admits the Stop. The job sends no setter and
+records no class, and a Windows change while it is in flight leaves no
+class. A failed, timed-out or malformed reply refuses the Stop with
+managed's reply and is not retried. The query is not issued while recovery
+is required, and `mutate` refuses it while the hardware is delegated.
 
 Hardware delegation. `ReadSource::delegate_fan_stop` sets the delegation
 flag first and then waits for the serialization every read and job holds,
@@ -4292,9 +4308,16 @@ Deviations from managed:
   beat. The Service's stop and the low-power gate are read on the pump's
   thread.
 - The entry admission takes the confirmed preset from the read the request
-  made, and the supply from the class the pair's last write step read from
-  the adapter while Windows power is unchanged; managed reads the adapter.
+  made, where managed reads the device again under the gate.
+- The entry's adapter query reads once, as every native class decision
+  does, where managed takes up to five samples and needs two agreeing known
+  ones: one failed query refuses the Stop, and one USB-C reading admits it.
   The owner classifies the adapter itself before it acquires anything.
+- The adapter is queried only once every other entry condition holds;
+  managed queries first and refuses with the same reply.
+- `canStop` projects the supply from the class the pair's last write step
+  read from the adapter while Windows power is unchanged; managed's
+  `RefreshAsync` reads the adapter through the same admission.
 - The owned admission keeps the profile, the power scope and the
   transaction as admitted at entry: the native status drops its confirmed
   state when observation stops.
@@ -4321,9 +4344,8 @@ Deviations from managed:
   handed back by the owner on its own, and the next start finds its
   reservation unresolved.
 
-Left for later: automatic Stop entry, Resume automatic Stop, the guardian's
-NVML refusal diagnostics, and a read-only adapter query for the entry
-admission. The fixture replay `fan_stop_guardian.rs` still coexists with
+Left for later: automatic Stop entry, Resume automatic Stop, and the
+guardian's NVML refusal diagnostics. The fixture replay `fan_stop_guardian.rs` still coexists with
 this backend, driven only by the development host's Fan Stop scenario; its
 retirement is decided when the Windows client is composed.
 
