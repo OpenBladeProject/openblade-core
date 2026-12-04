@@ -6,6 +6,7 @@
 use super::*;
 use crate::discovery::performance::ObservedPerformance;
 use crate::installed::readiness::fan_stop_startup::GUARDIAN_BLOCKED;
+use crate::installed::readiness::mailbox_read::fan_stop_supply::{INTERVAL, MAXIMUM_AGE, Power};
 use crate::installed::readiness::thermal_mutation::{
     FanStopContinuity, FanStopRequest, is_fatal_admission,
 };
@@ -37,9 +38,22 @@ fn unobserved_reply() -> Value {
     json!({"status": 2, "message": "Guardian safety admission could not be observed."})
 }
 
+/// Windows power as the rig's custody reads it, for the reader's Fan Stop
+/// supply query (`NativePower` in production).
+struct CustodyPower(Arc<Custody>);
+
+impl Power for CustodyPower {
+    fn on_battery(&self) -> Option<bool> {
+        Fresh::on_battery(self.0.as_ref())
+    }
+    fn generation(&self) -> Option<u64> {
+        Fresh::power_generation(self.0.as_ref())
+    }
+}
+
 /// A framed rig with the guardian controller composed over the scripted
-/// client, on a Balanced device whose adapter is limited and the last step
-/// read as USB-C.
+/// client, on a Balanced device whose adapter is limited, with the reader's
+/// supply query reading Windows power from the rig's custody.
 struct Guarded {
     rig: Rig,
     client: Arc<Client>,
@@ -58,6 +72,9 @@ fn guarded() -> Guarded {
         state.selectors = [0; 2];
         state.fans = [0; 2];
     }
+    rig.reader
+        .fan_stop_supply()
+        .read_power(Arc::new(CustodyPower(rig.custody.clone())));
     let client = Arc::new(Client::default());
     let ended = Arc::new(AtomicBool::new(false));
     let flag = ended.clone();
@@ -77,15 +94,13 @@ fn guarded() -> Guarded {
             .unwrap()
         }
     ));
-    let guarded = Guarded {
+    Guarded {
         rig,
         client,
         continuity,
         ended,
         mailbox,
-    };
-    guarded.classify(power::USB_C);
-    guarded
+    }
 }
 
 fn mode(n: u8, mode: i32) -> Value {
@@ -93,11 +108,34 @@ fn mode(n: u8, mode: i32) -> Value {
 }
 
 impl Guarded {
-    /// The class the pair's last write step read from the adapter, at the
+    /// The class the reader's supply query keeps for `canStop`, at the
     /// current Windows power generation.
-    fn classify(&self, class: i32) {
+    fn kept(&self) -> Option<i32> {
         let generation = Fresh::power_generation(self.rig.custody.as_ref()).unwrap();
-        self.rig.storage.observe_power(class, generation).unwrap();
+        self.rig
+            .reader
+            .fan_stop_supply()
+            .class(generation, tokio::time::Instant::now())
+    }
+
+    /// The supply queries the reader's observation jobs have sent.
+    fn supply_sends(&self) -> u64 {
+        self.rig.reader.fan_stop_supply().sends_for_tests()
+    }
+
+    /// Ages the kept class and the last supply query by `by`.
+    fn age_supply(&self, by: Duration) {
+        self.rig.reader.fan_stop_supply().age_for_tests(by);
+    }
+
+    /// Ends a failed supply query's back-off.
+    fn end_supply_backoff(&self) {
+        self.rig.reader.fan_stop_supply().end_backoff_for_tests();
+    }
+
+    /// The `canStop` a status projects for the pair a request bound.
+    async fn can_stop(&self) -> Value {
+        self.fan_stop().await["canStop"].clone()
     }
 
     fn hold(&self) -> crate::installed::readiness::fan_stop_startup::Startup {
@@ -164,13 +202,17 @@ impl Guarded {
 
     /// The level the next 07/8C query reads as the adapter's actual power.
     fn adapter(&self, actual: u8) {
-        self.rig.port.state.lock().unwrap().actual = actual;
+        self.levels((actual, 15));
     }
 
-    /// The class `classify` left, at the current Windows power generation.
-    fn stale(&self) -> Option<i32> {
-        let generation = Fresh::power_generation(self.rig.custody.as_ref()).unwrap();
-        self.rig.storage.observed_power(generation).unwrap()
+    /// The (actual, recommended) levels the next 07/8C query reads: a
+    /// recommended level of 0 classifies nothing (unknown external power),
+    /// where an actual level of 0 would also put the rig's Windows on
+    /// battery.
+    fn levels(&self, (actual, recommended): (u8, u8)) {
+        let mut s = self.rig.port.state.lock().unwrap();
+        s.actual = actual;
+        s.recommended = recommended;
     }
 
     /// One entry reading under the rig's custody, by `budget` from now:
@@ -250,12 +292,20 @@ async fn an_available_guardian_publishes_inactive_and_the_next_stop() {
     assert!(!guarded.hold().blocks());
     assert_eq!(guarded.rig.reader.laptop_control_pause(), None);
 
-    // On a full adapter, or one never classified, the status projects no
-    // Stop, and the Stop request, which reads the adapter, is refused.
-    guarded.classify(power::PLUGGED_IN);
-    guarded.adapter(FULL);
-    let fan_stop = guarded.fan_stop().await;
-    assert_eq!(fan_stop["canStop"], false, "{fan_stop}");
+    // On an adapter the next supply query reads as unknown external power,
+    // or as a full adapter, the status projects no Stop, and the Stop
+    // request, which reads the adapter afresh, is refused.
+    for (levels, class) in [
+        ((LIMITED, 0), power::EXTERNAL_UNKNOWN),
+        ((FULL, 15), power::PLUGGED_IN),
+    ] {
+        guarded.levels(levels);
+        guarded.age_supply(INTERVAL);
+        let observed = fresh_observe(&guarded.rig).await;
+        assert_eq!(guarded.kept(), Some(class), "{levels:?}");
+        let fan_stop = &observed["status"]["fanStopStatus"];
+        assert_eq!(fan_stop["canStop"], false, "{fan_stop}");
+    }
     let refused = guarded.rig.request(mode(1, 1)).await["result"].clone();
     assert_eq!(refused, refused_reply());
     assert!(guarded.client.calls().is_empty());
@@ -265,21 +315,25 @@ async fn an_available_guardian_publishes_inactive_and_the_next_stop() {
 
 /// A Stop reads the adapter afresh (managed `ResolveCurrentPowerSourceAsync`)
 /// with one 07/8C query and no other exchange beyond the request's own
-/// observation, and enters on its USB-C class whatever class a write step
-/// last left; a full adapter or Windows battery refuses it. The query
-/// records no class.
+/// observation, and enters on its USB-C class whatever class the reader's
+/// supply query kept for `canStop`, even when that class projects a Stop; a
+/// full adapter or Windows battery refuses it. The entry query records no
+/// class there.
 #[tokio::test]
-async fn a_stop_enters_on_a_fresh_adapter_reading_not_the_class_a_write_left() {
-    for (stale, actual, admitted) in [
-        // No USB-C write since the adapter changed: the read admits it.
-        (power::PLUGGED_IN, LIMITED, true),
-        (power::EXTERNAL_UNKNOWN, LIMITED, true),
-        // A USB-C class a write left does not admit a full adapter.
-        (power::USB_C, FULL, false),
+async fn a_stop_enters_on_a_fresh_adapter_reading_not_the_class_kept_for_can_stop() {
+    for (kept, actual, admitted) in [
+        // The kept class projects no Stop; the fresh read admits it.
+        ((FULL, 15), LIMITED, true),
+        ((LIMITED, 0), LIMITED, true),
+        // The kept USB-C projects a Stop, and the request still reads.
+        ((LIMITED, 15), LIMITED, true),
+        ((LIMITED, 15), FULL, false),
     ] {
         let guarded = guarded();
+        guarded.levels(kept);
         fresh_observe(&guarded.rig).await;
-        guarded.classify(stale);
+        let stale = guarded.kept().expect("a kept class");
+        assert_eq!(stale == power::USB_C, kept == (LIMITED, 15), "{kept:?}");
         guarded.adapter(actual);
         let (reads, sent) = guarded.since();
         let reply = if admitted {
@@ -295,7 +349,7 @@ async fn a_stop_enters_on_a_fresh_adapter_reading_not_the_class_a_write_left() {
             assert!(guarded.client.calls().is_empty());
         }
         guarded.queried_once(reads, sent);
-        assert_eq!(guarded.stale(), Some(stale), "the query records nothing");
+        assert_eq!(guarded.kept(), Some(stale), "the query records nothing");
         guarded.rig.stop().await;
     }
 
@@ -351,7 +405,7 @@ async fn an_adapter_query_that_fails_refuses_the_stop_without_a_retry() {
         assert!(guarded.client.calls().is_empty(), "{name}");
         let hold = guarded.hold();
         assert!(!hold.blocks() && !hold.fenced(), "{name}");
-        assert_eq!(guarded.stale(), Some(power::USB_C), "{name}");
+        assert_eq!(guarded.kept(), Some(power::USB_C), "{name}");
 
         {
             let mut s = guarded.rig.port.state.lock().unwrap();
@@ -383,6 +437,219 @@ async fn an_adapter_query_may_take_what_the_request_deadline_leaves() {
         json!({"status": 1, "message": STOPPED})
     );
     guarded.queried_once(reads, sent);
+    guarded.rig.stop().await;
+}
+
+/// A request binds the pair's `canStop` projection; with nothing owned an
+/// Auto is a stored no-op.
+async fn bind(guarded: &Guarded) {
+    assert_eq!(
+        guarded.rig.request(mode(9, 0)).await["result"],
+        json!({"status": 0, "message": "No guardian ownership needs Auto handback."})
+    );
+}
+
+/// The `canStop` supply rides the reader's own observation job, the read
+/// lane: one 07/8C getter after the thermal read, on the read worker that
+/// was already observing, which is never stopped or replaced for it, and at
+/// most once per `INTERVAL` whatever the observation cadence. Its fresh
+/// USB-C class projects a Stop with no write step behind it.
+#[tokio::test]
+async fn the_can_stop_supply_rides_the_read_job_and_the_reader_keeps_observing() {
+    let guarded = guarded();
+    let worker = guarded.rig.reader.read_worker_for_tests();
+    bind(&guarded).await;
+    let observed = fresh_observe(&guarded.rig).await;
+    assert_eq!(observed["status"]["fanStopStatus"]["canStop"], true);
+    assert_eq!(guarded.kept(), Some(power::USB_C));
+    let sends = guarded.supply_sends();
+    assert!(sends > 0);
+    assert_eq!(guarded.power_reads() as u64, sends);
+    for round in 1..=3 {
+        // Within the interval the job carries no query.
+        assert!(guarded.observes().await);
+        assert_eq!(guarded.supply_sends(), sends + round - 1, "{round}");
+        guarded.age_supply(INTERVAL);
+        let (reads, sent) = guarded.since();
+        assert!(guarded.observes().await);
+        guarded.queried_once(reads, sent);
+        assert_eq!(guarded.supply_sends(), sends + round, "{round}");
+        assert_eq!(guarded.kept(), Some(power::USB_C), "{round}");
+        assert!(
+            worker.same_for_tests(&guarded.rig.reader.read_worker_for_tests()),
+            "{round}"
+        );
+    }
+    let writes = guarded.rig.port.state.lock().unwrap().writes;
+    assert_eq!(writes, 0, "no write step ran");
+    assert_eq!(guarded.can_stop().await, true);
+    guarded.rig.stop().await;
+}
+
+/// No 07/8C goes out where no Stop could be admitted: without Fan Stop
+/// evidence or an available guardian backend, while the Service ends, on
+/// Windows battery or unknown power, for a pair that is not Balanced, and
+/// while the reader is delegated or fenced. The reader still observes
+/// wherever it is not blocked.
+#[tokio::test]
+async fn no_supply_query_is_sent_where_no_stop_could_be_admitted() {
+    // The control: the same rig sends one.
+    let control = guarded();
+    control.rig.get().await;
+    assert!(control.observes().await);
+    assert_eq!((control.supply_sends(), control.power_reads()), (1, 1));
+    control.rig.stop().await;
+
+    // (name, the gate, whether the reader still observes).
+    type Case = (&'static str, fn(&Guarded), bool);
+    let cases: [Case; 7] = [
+        ("no evidence", |g| g.hold().set_evident(false), true),
+        (
+            "no backend",
+            |g| {
+                g.client.set_availability(
+                    openblade_windows_host::fan_stop_client::Availability::GUARDIAN_UNAVAILABLE,
+                )
+            },
+            true,
+        ),
+        ("ending", |g| g.ended.store(true, Ordering::Release), true),
+        (
+            "battery",
+            |g| g.rig.port.state.lock().unwrap().windows_on_battery = Some(Some(true)),
+            true,
+        ),
+        (
+            "unknown",
+            |g| g.rig.port.state.lock().unwrap().windows_on_battery = Some(None),
+            true,
+        ),
+        (
+            "performance",
+            |g| g.rig.port.state.lock().unwrap().selectors = [2; 2],
+            true,
+        ),
+        (
+            "fenced",
+            |g| g.hold().set(StartupDisposition::Unresolved),
+            false,
+        ),
+    ];
+    for (name, gate, observes) in cases {
+        let guarded = guarded();
+        guarded.rig.get().await;
+        for _ in 0..2 {
+            // A status recomputes the evidence, so the gate is applied again
+            // before each observation.
+            gate(&guarded);
+            assert_eq!(guarded.observes().await, observes, "{name}");
+            guarded.age_supply(INTERVAL);
+        }
+        assert_eq!(
+            (guarded.supply_sends(), guarded.power_reads()),
+            (0, 0),
+            "{name}"
+        );
+        assert_eq!(guarded.kept(), None, "{name}");
+        guarded.rig.stop().await;
+    }
+
+    // Delegated: the reader refuses the job before any query.
+    let guarded = guarded();
+    guarded.rig.get().await;
+    let lease = guarded
+        .rig
+        .reader
+        .delegate_fan_stop()
+        .await
+        .expect("a delegation");
+    assert!(!guarded.observes().await);
+    assert_eq!((guarded.supply_sends(), guarded.power_reads()), (0, 0));
+    drop(lease);
+    guarded.rig.stop().await;
+}
+
+/// A supply query that is not read clears the kept class, so `canStop` is
+/// false, and is not sent again within the shared back-off, however often
+/// the reader observes; the thermal reading beside it still publishes.
+/// Once the back-off ends the next job reads it again.
+#[tokio::test]
+async fn a_supply_query_that_is_not_read_backs_off_and_projects_no_stop() {
+    let faults: [(&str, Fault); 2] = [
+        ("timeout", |s, next| s.power_timeout = Some(next)),
+        ("malformed", |s, _| {
+            // The checksum (report byte 88).
+            s.power_edit = Some(Arc::new(|frame: &mut [u8; 91]| frame[89] ^= 0xff));
+        }),
+    ];
+    for (name, fault) in faults {
+        let guarded = guarded();
+        bind(&guarded).await;
+        fresh_observe(&guarded.rig).await;
+        assert_eq!(guarded.can_stop().await, true, "{name}");
+        let sends = guarded.supply_sends();
+        let next = guarded.power_reads() + 1;
+        fault(&mut guarded.rig.port.state.lock().unwrap(), next);
+        guarded.age_supply(INTERVAL);
+        let (reads, sent) = guarded.since();
+        assert!(guarded.observes().await, "{name}");
+        guarded.queried_once(reads, sent);
+        assert_eq!(guarded.supply_sends(), sends + 1, "{name}");
+        assert_eq!(guarded.kept(), None, "{name}");
+        assert_eq!(guarded.can_stop().await, false, "{name}");
+        {
+            let mut s = guarded.rig.port.state.lock().unwrap();
+            s.power_timeout = None;
+            s.power_edit = None;
+        }
+        for _ in 0..3 {
+            guarded.age_supply(INTERVAL);
+            assert!(guarded.observes().await, "{name}");
+        }
+        assert_eq!(guarded.supply_sends(), sends + 1, "{name}: no retry");
+        assert_eq!(guarded.can_stop().await, false, "{name}");
+        guarded.end_supply_backoff();
+        assert!(guarded.observes().await, "{name}");
+        assert_eq!(guarded.supply_sends(), sends + 2, "{name}");
+        assert_eq!(guarded.can_stop().await, true, "{name}");
+        assert!(guarded.client.calls().is_empty(), "{name}");
+        guarded.rig.stop().await;
+    }
+}
+
+/// A kept USB-C class projects a Stop only while it is younger than
+/// `MAXIMUM_AGE` and Windows power is still at the generation it was read
+/// at; a projection itself queries nothing. The next query restores it.
+#[tokio::test]
+async fn a_kept_class_projects_a_stop_only_while_fresh_and_at_its_windows_power() {
+    let guarded = guarded();
+    bind(&guarded).await;
+    fresh_observe(&guarded.rig).await;
+    assert_eq!(guarded.can_stop().await, true);
+
+    let sends = guarded.supply_sends();
+    guarded.age_supply(MAXIMUM_AGE);
+    assert_eq!(guarded.kept(), None);
+    assert_eq!(guarded.can_stop().await, false);
+    assert_eq!(
+        guarded.supply_sends(),
+        sends,
+        "a projection queries nothing"
+    );
+    assert!(guarded.observes().await);
+    assert_eq!(guarded.can_stop().await, true);
+
+    // A Windows battery sample between the reading and the projection
+    // advances the power generation: back on AC the class is not current.
+    guarded.rig.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
+    assert_eq!(guarded.can_stop().await, false);
+    assert_eq!(guarded.kept(), None);
+    guarded.rig.port.state.lock().unwrap().windows_on_battery = Some(Some(false));
+    assert_eq!(guarded.kept(), None);
+    assert_eq!(guarded.can_stop().await, false);
+    guarded.age_supply(INTERVAL);
+    assert!(guarded.observes().await);
+    assert_eq!(guarded.can_stop().await, true);
     guarded.rig.stop().await;
 }
 
@@ -1502,7 +1769,6 @@ mod lighting {
         set(&guarded.rig, 102, STATIC_GREEN).await;
         assert!(guarded.rig.runtime.lighting_latched_for_tests());
         fresh_observe(&guarded.rig).await;
-        guarded.classify(power::USB_C);
         guarded
     }
 

@@ -571,6 +571,26 @@ impl Fixture {
                         } else {
                             reader.observe(&mut || authorize(), limit).await
                         };
+                        let observed =
+                            observed.map(|performance| Reading::thermal(admission, performance));
+                        // An observation's adapter query for `canStop`, as
+                        // `Reader::job` sends it after the thermal read. The
+                        // other queries stay unanswered by this port.
+                        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+                        let observed = match (observed, &job.queries.fan_stop_supply) {
+                            (Some(reading), Some(query)) => Some(Reading {
+                                fan_stop_supply: reader
+                                    .read_fan_stop_supply(
+                                        &mut || authorize(),
+                                        limit,
+                                        reading.performance,
+                                        query,
+                                    )
+                                    .await,
+                                ..reading
+                            }),
+                            (observed, _) => observed,
+                        };
                         reader.retire(None).await?;
                         #[cfg(feature = "service-keyboard-driver-mode-v1")]
                         if permit.as_ref().is_some_and(|p| p.device_mode().is_some()) {
@@ -596,13 +616,12 @@ impl Fixture {
                         if let Some(error) = error {
                             return Err(error());
                         }
-                        let observed = observed.filter(|_| {
+                        Ok(observed.filter(|_| {
                             permit.as_ref().map_or_else(
                                 || authorize() == Some(admission),
                                 |p| p.result_admitted(admission),
                             )
-                        });
-                        Ok(observed.map(|performance| Reading::thermal(admission, performance)))
+                        }))
                     })
             },
             None,
@@ -1157,6 +1176,9 @@ impl Port for MemoryPort {
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_entry_tests.rs"]
 mod fan_stop_entry_tests;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_supply_tests.rs"]
+mod fan_stop_supply_tests;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_render_tests.rs"]
 mod lighting_render_tests;

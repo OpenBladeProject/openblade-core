@@ -48,7 +48,10 @@ use super::controller::{
 use super::entry::EntryReading;
 use crate::discovery::performance::ObservedPerformance;
 use crate::installed::readiness::fan_stop_startup::{Startup, Undelegated};
-use crate::installed::readiness::mailbox_read::ReadSource;
+use crate::installed::readiness::mailbox_read::{
+    ReadSource,
+    fan_stop_supply::{Schedule, Supply},
+};
 use crate::service_status::fan_stop::state;
 use openblade_domain::fan_stop::eligibility::power;
 use openblade_windows_host::fan_stop_client::{
@@ -297,6 +300,10 @@ pub(in super::super::super) struct Service {
     deferred_power: Cell<bool>,
     /// A deferral whose status message the next maintenance pass publishes.
     deferral_owed: Cell<bool>,
+    /// The adapter class `canStop` projects, which the reader's observation
+    /// job reads while a Stop could be admitted (`stop_possible`); `None`
+    /// without a reader.
+    supply: Option<Rc<Supply>>,
 }
 
 impl Service {
@@ -320,7 +327,7 @@ impl Service {
             None => Rc::new(NoDelegate),
         };
         let changes = Backend::new(client, new_operation);
-        Rc::new(Self {
+        let service = Rc::new(Self {
             guardian: Guardian::new(changes, delegate, hold.clone()),
             hold,
             continuity,
@@ -329,7 +336,44 @@ impl Service {
             recorded: RefCell::new((state::INACTIVE, None)),
             deferred_power: Cell::new(false),
             deferral_owed: Cell::new(false),
-        })
+            supply: reader.map(ReadSource::fan_stop_supply),
+        });
+        // The reader asks for the adapter only while this controller could
+        // run a Stop, and only for a pair in its scope.
+        if let Some(supply) = &service.supply {
+            let weak = Rc::downgrade(&service);
+            supply.schedule(Schedule {
+                admits: Box::new(move || weak.upgrade().is_some_and(|s| s.stop_possible())),
+                in_scope: profile_in_scope,
+            });
+        }
+        service
+    }
+
+    /// Whether this controller could run a Stop now, whatever the pair and
+    /// its supply: Fan Stop evidence, an available backend, nothing owned
+    /// or blocking ordinary writes, and the Service not ending.
+    fn stop_possible(&self) -> bool {
+        let view = self.guardian.view();
+        view.backend_available
+            && self.hold.evident()
+            && !view.blocks_ordinary_thermal_writes()
+            && !self.continuity.ended()
+    }
+
+    /// The supply `canStop` projects a Stop on: battery when Windows says
+    /// so, and otherwise the class the reader's observation job last read
+    /// from the adapter, while it is fresh and Windows power is still at
+    /// that reading's generation (`fan_stop_supply`). A projection queries
+    /// no device; the Stop request itself reads the device afresh
+    /// (`Request::admission`).
+    fn fresh_supply(&self, fresh: &dyn Fresh) -> Option<i32> {
+        if fresh.on_battery()? {
+            return Some(power::BATTERY);
+        }
+        self.supply
+            .as_ref()?
+            .class(fresh.power_generation()?, tokio::time::Instant::now())
     }
 
     pub(super) fn view(&self) -> View {
@@ -428,27 +472,6 @@ fn outcome(reply: Reply) -> Outcome {
         },
         message: reply.message,
     }
-}
-
-/// The supply the published `canStop` projects a Stop on: battery when
-/// Windows says so, and otherwise the class the pair's last write step read
-/// from the adapter, while Windows power is still at that reading's
-/// generation (`Storage::observed_power`). A projection queries no device;
-/// the Stop request itself reads the device (`Request::admission`).
-///
-/// Only the performance, fan and lighting write steps write that class
-/// (`observe_power` in `thermal_mutation`, `fan_mutation` and
-/// `lighting_mutation`); this projection and the profile convergence
-/// (`thermal_mutation::convergence_power`) read it. The entry reading records
-/// nothing into it.
-fn classified_power(storage: &Storage, fresh: &dyn Fresh) -> Option<i32> {
-    if fresh.on_battery()? {
-        return Some(power::BATTERY);
-    }
-    storage
-        .observed_power(fresh.power_generation()?)
-        .ok()
-        .flatten()
 }
 
 /// One pair's request capture, reused for [`CAPTURE_REUSE`].
@@ -1043,9 +1066,10 @@ impl Runtime {
 
     /// Managed `CanStop` for the caller a status is projected for
     /// (`RefreshAsync`, 116-130): whether this pair's next Stop request
-    /// would pass the entry admission, from the projected read and the
-    /// pair's store. The projection runs only for a pair whose capture
-    /// authorizes a write now.
+    /// would pass the entry admission, from the projected read, the pair's
+    /// store and the reader's fresh adapter class (`Service::fresh_supply`).
+    /// The projection runs only for a pair whose capture authorizes a write
+    /// now.
     pub(super) fn fan_stop_can_stop(
         &self,
         projected: &Snapshot,
@@ -1055,14 +1079,10 @@ impl Runtime {
         let Some(service) = self.fan_stop_service() else {
             return false;
         };
-        let view = service.guardian.view();
-        view.backend_available
-            && service.hold.evident()
-            && !view.blocks_ordinary_thermal_writes()
-            && !service.continuity.ended()
+        service.stop_possible()
             && !store.pending()
             && balanced(projected.confirmed_preset())
-            && classified_power(store, fresh) == Some(power::USB_C)
+            && service.fresh_supply(fresh) == Some(power::USB_C)
     }
 }
 

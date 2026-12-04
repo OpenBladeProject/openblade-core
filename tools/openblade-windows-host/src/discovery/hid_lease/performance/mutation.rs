@@ -1033,12 +1033,13 @@ impl Power {
     }
 }
 use openblade_protocol::adapter_power::{AdapterPowerQuery, watts};
-impl<P: Port> Attempt<'_, P, ReadAdmission> {
+// Any admission: the observation job sends it too (`fan_stop_supply`).
+impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
     pub(super) async fn read_power(
         &mut self,
         id: u8,
-        authorize: Authorize<'_, ReadAdmission>,
-        admission: ReadAdmission,
+        authorize: Authorize<'_, A>,
+        admission: A,
         limit: Limit<'_>,
     ) -> Option<Power> {
         self.checkpoint(authorize, admission, limit).ok()?;

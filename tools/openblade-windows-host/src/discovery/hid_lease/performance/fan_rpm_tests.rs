@@ -3,12 +3,7 @@
 //! checkpoints, budget and sealing.
 #[cfg(feature = "service-live-readings-v1")]
 use super::worker::Queries;
-use super::{
-    FanPairSends, FanRpmRead,
-    fan_rpm::{EXCHANGE, QUERY_RESERVE},
-    worker::Worker,
-    *,
-};
+use super::{FanPairSends, FanRpmRead, worker::Worker, *};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU8, AtomicUsize, Ordering},
@@ -534,6 +529,8 @@ fn the_shared_job_sends_the_pair_only_when_asked() {
             mcu_version: None,
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
             device_mode: false,
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop_supply: None,
         };
         let reading = tokio::runtime::Builder::new_current_thread()
             .enable_time()
