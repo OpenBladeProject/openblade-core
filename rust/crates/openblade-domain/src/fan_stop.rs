@@ -1,6 +1,6 @@
 //! The pure Fan Stop domain shared by the native Service and its future
 //! guardian: managed `FanStopSettings`, the automatic-Stop eligibility and,
-//! with the `fan-stop` feature, `FanStopThermalPolicy`, the guardian
+//! with the `fan-stop` feature, its cool timer, `FanStopThermalPolicy`, the guardian
 //! reservation store (`FanStopGuardianStore`), the direct-duty journal
 //! (`So6120DirectDutyJournal`), the guardian process frames and owner
 //! status (`FanStopGuardianTransport`), the direct-duty operation and its session
@@ -15,6 +15,8 @@
 
 #[cfg(feature = "fan-stop")]
 pub mod admission;
+#[cfg(feature = "fan-stop")]
+pub mod automatic;
 #[cfg(feature = "fan-stop")]
 pub mod contract;
 #[cfg(feature = "fan-stop")]
