@@ -851,6 +851,10 @@ async fn wait_for_retirement(retired: &mut watch::Receiver<bool>) -> io::Result<
 mod tests {
     use super::*;
 
+    /// Turns a hung scenario into a failure. It bounds nothing the scenario
+    /// itself times; a loaded CI runner has taken over 5 s for one of them.
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
+
     fn fixture() -> Lighting {
         let mut status: Value = serde_json::from_str(crate::wire::CURRENT_FIXTURE).unwrap();
         Lighting::new(&mut status["status"]).unwrap()
@@ -966,11 +970,10 @@ mod tests {
                 script.frame_done.await.unwrap();
                 script.release_port.send(known).unwrap();
             };
-            let (off, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                tokio::join!(off, transaction)
-            })
-            .await
-            .unwrap();
+            let (off, ()) =
+                tokio::time::timeout(HANG_GUARD, async { tokio::join!(off, transaction) })
+                    .await
+                    .unwrap();
             assert_eq!(
                 off.unwrap().status,
                 if known {
@@ -1029,7 +1032,7 @@ mod tests {
                 .unwrap();
             drop(release);
         };
-        let (outcome, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let (outcome, ()) = tokio::time::timeout(HANG_GUARD, async {
             tokio::join!(
                 scenario.drive_integrated(advance, wait_shutdown, wait_release),
                 client
