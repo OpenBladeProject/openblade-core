@@ -191,6 +191,14 @@ impl Automation {
             _ => false,
         }
     }
+    /// The pair whose armed eligibility automatic Stop waits on, if any.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn armed_owner(&self) -> Option<(String, u32)> {
+        self.eligibility
+            .armed()
+            .then(|| self.owner.clone())
+            .flatten()
+    }
     /// Feeds every class queued since the last drain to the power boundary,
     /// in order (`observe_power`). Managed raises that boundary where the
     /// step classifies its supply, so the queue is drained before anything

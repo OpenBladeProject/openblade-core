@@ -955,10 +955,12 @@ jobs:
           # alone, the read job's canStop supply query on the Reader, in the
           # installed read source's supply state, on the installed read lane
           # and in its ObserveState scope alone, the live-readings lane that
-          # compiles `changes_fans` for the entry job, the supply query's
-          # place among the other observation queries on the shared job, and
-          # the automatic Fan Stop temperature sample on the read source's
-          # CPU and GPU workers, which only builds beside live readings.
+          # compiles `changes_fans` for the entry job and where a write also
+          # drops the retained fan speeds, the supply query's place among the
+          # other observation queries on the shared job, the automatic Fan
+          # Stop temperature sample on the read source's CPU and GPU workers,
+          # which only builds beside live readings, and `canStop` past the
+          # status retention with the maintenance read.
           $client = 'service-fan-stop-guardian-client-v1'
           foreach ($lane in @(
               @($client, 'fan_stop'),
@@ -967,6 +969,7 @@ jobs:
               @($client, 'fan_stop_guardian::the_can_stop_supply_rides_the_read_job'),
               @($client, 'mailbox_read::fan_stop_supply::tests'),
               @($client, 'fan_stop_guardian::only_an_observe_state_observation'),
+              @($client, 'fan_stop_guardian::can_stop::'),
               @("$widest,$client", 'fan_stop'),
               @("service-live-readings-v1,$client", 'fan_stop'),
               @("service-live-readings-v1,$client", 'mcu_version_tests::an_unread_supply_query'),

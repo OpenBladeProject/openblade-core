@@ -4375,14 +4375,16 @@ Deviations from managed:
   verified it and every condition that needs no reading holds, and the
   adapter only after a Balanced pair; managed reads first and refuses those
   with the same reply.
-- The status must carry a confirmed preset for the entry to read the
-  device. Managed's `exact` is `DeviceVerified` with the Fan Stop evidence
-  (`ServiceControlRuntime.FanStop.cs` 181), and it reads the pair under the
-  gate whatever preset the status holds (182-186). A device whose status
-  had no preset, such as Balanced with manual fans, and that is Balanced
-  Automatic by the time the gate is taken is refused here unread where
-  managed admits the Stop. This fails closed: the next status that confirms
-  Balanced admits it.
+- The status must carry a confirmed preset, or the reader must keep a
+  fresh `canStop` supply class (below), for the entry to read the device:
+  both are left only by a read of the exact verified device, and the class
+  only by one of a Balanced pair. Managed's `exact` is `DeviceVerified` with
+  the Fan Stop evidence (`ServiceControlRuntime.FanStop.cs` 181), and it
+  reads the pair under the gate whatever preset the status holds (182-186).
+  A device whose status had no preset, such as Balanced with manual fans,
+  and that is Balanced Automatic by the time the gate is taken is refused
+  here unread where managed admits the Stop. This fails closed: the next
+  status that confirms Balanced admits it.
 - `canStop` projects the preset from the status and the supply from a
   fresh adapter reading on the read lane. Managed's maintenance
   (`MaintainFanStopAsync`, `ServiceControlRuntime.FanStop.cs` 258-310)
@@ -4398,34 +4400,90 @@ Deviations from managed:
   `service-fan-stop-guardian-client-v1` send it. The Stop request still
   reads the adapter afresh under the gate; the projected class never admits
   a Stop. What differs from managed:
-  - Scope. Only an observation that serves an `observeState` carries the
-    query (`StatusRequest::scope_observe_state`), whether or not it asks
-    for live readings: its status carries the projection the tray reads,
-    and the `canStop` projection is the class's only reader. The
-    convergence loop's periodic read, the read source's only other
-    observation, carries none, so nothing sends the query while no client
-    observes.
+  - Scope. Two observations carry the query: one that serves an
+    `observeState` (`StatusRequest::scope_observe_state`), whether or not
+    it asks for live readings, since its status carries the projection the
+    tray reads; and the Fan Stop maintenance pass's own read for it
+    (`fan_stop_supply::scope_fan_stop_supply`), which asks for no live
+    reading. The convergence loop's periodic read carries none.
   - Cadence. Managed's maintenance runs every second from
     `ServiceFanCurveLoop`, once at startup (`ServiceStartupCoordinator.cs`
     91) and on each guardian snapshot notification
     (`ServiceControlRuntime.FanStop.cs` 127). Each pass classifies the
     adapter with at least two agreeing samples of up to five
     (`ServiceControlRuntime.cs` 571-572, 17750 and 17799), so at least 120
-    queries a minute. Here the query rides the `observeState` requests a
-    client sends, at most once per 5 s (`INTERVAL`, the thermal read's
-    retention), counted from when the previous sent query settled: at most
-    12 a minute, about 10 at the tray's default 2 s cadence, 11 at 1 s and
-    6 at 10 s, and none while nothing observes, such as a hidden tray. A
-    class older than 15 s (`MAXIMUM_AGE`, the interval plus the tray's
-    slowest 10 s cadence) projects no Stop.
-  - Retention. Once observation stops, `canStop` is bound first by the
-    status's own 5 s retention of the thermal read (`RETENTION_WINDOW`,
-    `mailbox_read.rs`), which drops the confirmed preset `canStop` needs.
-    With the tray's live-readings refresh at 10 s or Off
-    (`MainViewModel.LiveReadingsObservationInterval`), the status it
-    receives usually has no confirmed preset, so the tray offers no Stop,
-    where managed's 1 s loop keeps `CanStop` true. This deviation predates
-    the supply query and is scheduled separately.
+    queries a minute. Here an `observeState`'s query is sent at most once
+    per 5 s (`INTERVAL`, the thermal read's retention), counted from when
+    the previous sent query settled: at most 12 a minute. A class older
+    than 15 s (`MAXIMUM_AGE`, the interval plus the tray's slowest 10 s
+    cadence) projects no Stop.
+  - Maintenance read. The Fan Stop maintenance pass (every 500 ms, under
+    the operation gate it takes with `try_lock`) makes one read for the
+    query only for the console owner's automatic Stop: armed, its write
+    capture authorizing it now and its saved settings enabling it. A Stop
+    must be possible, the reader neither delegated nor fenced, and Windows
+    on AC. The read is owed `REFRESH_LEAD` (1 s, two passes) before the
+    status's retained thermal read expires, and the source must agree that
+    early (`Supply::refresh_due`): no back-off, and 4 s
+    (`INTERVAL - REFRESH_LEAD`) since the last sent query and since the
+    last job that settled the query or the last maintenance read that
+    started or could not start, whatever either brought back. So it lands
+    before the retained status expires, and a subscriber sees no expiry
+    between reads; it runs about once per interval, and a pair out of
+    scope, for which the query sends nothing, a read that brought nothing
+    back, an owner whose capture refuses the read or a fenced reader is not
+    tried again at the next pass (`Supply::bound_refresh`), so that capture
+    is taken once per bound. Only a busy read lane leaves the read owed. A
+    client's own read renews the retention and defers it.
+    The read is one `observe` on the read lane, as the convergence loop's
+    read is made, bounded by 5 s (`REFRESH_BUDGET`). It takes the reader's
+    serialization with `try_lock`: a busy reader skips it until the next
+    pass, and the holder's read renews the retention. An `observeState`
+    that finds this read holding the lane waits for it
+    (`ReadSource::enter_observation`) and then reads, instead of being
+    refused as for any other busy read; this read waits on nothing an
+    observation holds. It never stops the reader.
+  - Maintenance read side effects. The read is a full observation of the
+    exact device, published as the convergence loop's is, and kept that
+    way: its publication is what keeps the retained status from expiring,
+    and its pair is the query's scope. So, as any observation does, it
+    renews the read that verifies the device for the keyboard Driver-mode
+    step (`ReadSource::driver_mode_verified`), feeds thermal drift
+    tracking, and carries a due 00/84 Driver-mode query and a 00/87 MCU
+    version query while that record lacks it, each at its own cadence and
+    budget. It carries no live reading.
+  - Retention. The kept class, not the status's own 5 s retention of the
+    thermal read (`RETENTION_WINDOW`, `mailbox_read.rs`), bounds `canStop`:
+    a status that still carries a preset must be Balanced, and one whose
+    read expired no longer hides a fresh class. The class is the scope
+    evidence. It is kept only from a Balanced pair of the exact device on
+    Windows AC, at most `MAXIMUM_AGE` old and at the same Windows power
+    generation, and it is dropped by any job that read a pair out of scope,
+    an observation, a write or the Stop entry reading, whether or not it
+    carried the query (`Supply::observed`), so a fresh
+    status with no preset (Balanced with manual fans, a fixed maximum, an
+    observed HyperBoost) shows no Stop over such a pair; before every write
+    that may change the pair (`ReadSource::mutating`: every mutation job
+    but keyboard Driver mode, keyboard lighting, whose keepalive runs every
+    5 s, and the Fan Stop entry reading, which sends no setter); and at a
+    delegation to the guardian, once it holds the read lane, so an
+    observation in flight cannot keep a class after it. The Stop request
+    takes the same evidence, so the Stop a `canStop` past the retention
+    offers is read and judged rather than refused unread. The class is
+    bound to the Windows power generation and its age, not to the reader's
+    admission: a lock, a short resume or a lease revoke leaves it, and only
+    the read decision and this projection use it; the Stop entry reads
+    afresh under fresh admission.
+  - Open deviation. Managed's 1 s loop keeps its status verified, so its
+    tray offers Stop whatever its refresh setting. Here, with automatic
+    Stop off, nothing refreshes the class for a client: a subscription
+    status is read-only for the tray (`deviceVerified` false and
+    `writesBlocked` true while retained, `supportsFanStop` false once
+    expired), so a refresh for a subscriber could not change what it
+    offers. With the tray's refresh at 10 s or Off, it offers Stop only
+    after its own observation, and `canStop` ages out with the class 15 s
+    after its query. Closing this needs a status-model or tray change
+    outside this slice.
   - Skip conditions. Managed skips the maintenance while automatic Fan Stop
     is off, nothing is owned, and the backend or the Fan Stop evidence is
     missing (260-266). Here the query is sent only where a Stop could be
@@ -4457,7 +4515,10 @@ Deviations from managed:
   transaction as admitted at entry: the native status drops its confirmed
   state when observation stops.
 - `canStop` is published for the pair a status is projected for, once a
-  request has bound that pair's projection.
+  request has bound that pair's projection. Managed decides it for the
+  caller; here a status for another pair, which no projection decided it
+  for (another user, or the owner outside the console session, whose Stop
+  the entry admission refuses), shows it false.
 - Managed's idle maintenance fences when an admission reports an unresolved
   transaction. Here only a Stop request and an owned reconciliation do; an
   idle pass withholds `canStop`.
@@ -4690,11 +4751,13 @@ with `SafetyCondition`.
 Power. With the guardian client, each adapter class a write step reads
 (`Storage::observe_power`, whose observer `Runtime::report_fan_stop_power`
 installs at the request capture) and each class the reader's supply query
-keeps (`Schedule::observe`) is queued (`Readings`, at most 16, a repeat
-of the last one dropped). Every maintenance pass feeds the queue in order
-and then Battery while Windows reports battery, and every Fan Stop
-request's ingress feeds the queue; Windows AC with no new class feeds
-nothing. The first known class sets the baseline; a stronger
+keeps (`Schedule::observe`), on an `observeState` or on the maintenance
+pass's own read, is queued (`Readings`, at most 16, a repeat of the last
+one dropped); a class the pass's read keeps is fed at the next pass or
+Fan Stop request. Every maintenance pass feeds the queue in order and then
+Battery while Windows reports battery, and every Fan Stop request's
+ingress feeds the queue; Windows AC with no new class feeds nothing. The
+first known class sets the baseline; a stronger
 one pauses with `PowerChanged`, and a weaker one does not.
 
 `Maintained.changed` also reports a pause the pass raised, with or

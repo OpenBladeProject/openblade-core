@@ -51,7 +51,7 @@ use crate::discovery::performance::ObservedPerformance;
 use crate::installed::readiness::fan_stop_startup::{Startup, Undelegated};
 use crate::installed::readiness::mailbox_read::{
     ReadSource,
-    fan_stop_supply::{Schedule, Supply},
+    fan_stop_supply::{REFRESH_LEAD, Schedule, Supply},
 };
 use crate::service_status::fan_stop::state;
 use openblade_domain::fan_stop::eligibility::{self, power};
@@ -69,6 +69,9 @@ use std::{
 /// The maintenance pass's cadence: managed's pump interval, so the admission
 /// the pump reads is as fresh as its beat.
 pub(in super::super::super) const MAINTENANCE_INTERVAL: Duration = Duration::from_millis(500);
+// The `canStop` supply read is owed one pass to fall in and one to
+// complete before the retained thermal read expires (`REFRESH_LEAD`).
+const _: () = assert!(REFRESH_LEAD.as_millis() >= 2 * MAINTENANCE_INTERVAL.as_millis());
 /// How old a published admission may be when the pump reads it: six missed
 /// passes, and inside the owner's 5 s heartbeat lease.
 const CONTINUATION_STALE: Duration = Duration::from_secs(3);
@@ -293,6 +296,10 @@ pub(in super::super::super) struct Maintained {
     /// A status message the pass owes (managed `PublishIfChanged` with a
     /// `Message`).
     pub(in super::super::super) message: Option<&'static str>,
+    /// The pass owes one read of the device for the `canStop` supply
+    /// (`Runtime::refreshes_fan_stop_supply`), on the read lane inside
+    /// `fan_stop_supply::scope_fan_stop_supply`.
+    pub(in super::super::super) observe: bool,
 }
 
 /// The guardian controller as the Service runtime holds it.
@@ -391,6 +398,14 @@ impl Service {
         if fresh.on_battery()? {
             return Some(power::BATTERY);
         }
+        self.kept_class(fresh)
+    }
+
+    /// The adapter class the reader kept, while it is fresh and Windows
+    /// power is still at that reading's generation: evidence that an
+    /// observation of the exact device read a pair in the Stop's scope
+    /// (`fan_stop_supply`).
+    fn kept_class(&self, fresh: &dyn Fresh) -> Option<i32> {
         self.supply
             .as_ref()?
             .class(fresh.power_generation()?, tokio::time::Instant::now())
@@ -563,18 +578,27 @@ impl Context for Request<'_> {
     /// The device is read only on Windows AC, once the request's status
     /// verified it and every condition that needs no reading holds, so a
     /// request those refuse sends nothing; managed reads first, and refuses
-    /// with the same reply. A status with no preset refuses unread, where
-    /// managed reads a verified device whatever its preset (a deviation the
-    /// guide records). The transaction is judged before the read, so a read
-    /// that fails refuses the entry without fencing it, with managed's reply
-    /// to a read that throws.
+    /// with the same reply. A status with no preset, and no kept supply
+    /// class beside it, refuses unread, where managed reads a verified
+    /// device whatever its preset (a deviation the guide records). The
+    /// transaction is judged before the read, so a read that fails refuses
+    /// the entry without fencing it, with managed's reply to a read that
+    /// throws.
     fn admission(&self) -> Pin<Box<dyn Future<Output = io::Result<Admission>> + '_>> {
         Box::pin(async move {
             let captured = self.captured.admitted();
             let reader = self.captured.reader;
             // Only a read of the exact verified device leaves a confirmed
-            // preset, and the status drops it when that read expires.
-            let verified = self.status.confirmed_preset().is_some() && self.has_evidence();
+            // preset, and the status drops it when that read expires; a
+            // kept supply class is the same evidence, which outlives it as
+            // the `canStop` it projects does (`fan_stop_can_stop`).
+            let kept = || {
+                self.entry
+                    .as_ref()
+                    .is_some_and(|(_, fresh)| self.service.kept_class(fresh.as_ref()).is_some())
+            };
+            let verified =
+                (self.status.confirmed_preset().is_some() || kept()) && self.has_evidence();
             let system_active = captured && !self.ended();
             // Managed `!pendingWriteConfirmations.HasPending`
             // (`ServiceControlRuntime.FanStop.cs` 194-196) includes an
@@ -1126,7 +1150,8 @@ impl Runtime {
     /// where managed's waits while an operation is owned: one that finds it
     /// held leaves the owner and the completion to the next interval, and a
     /// Fan Stop request holding it observes a release itself before it arms
-    /// anything (`Runtime::fan_stop`).
+    /// anything (`Runtime::fan_stop`). A pass that holds the gate also says
+    /// whether it owes the `canStop` supply read (`refreshes_fan_stop_supply`).
     pub(in super::super::super) async fn maintain_fan_stop(
         &self,
         mailbox: &MailboxSource,
@@ -1189,7 +1214,61 @@ impl Runtime {
         Ok(Maintained {
             changed: self.publish_fan_stop(service) | automation,
             message: service.deferral_owed.take().then_some(DEFERRED),
+            observe: self.refreshes_fan_stop_supply(service, reader),
         })
+    }
+
+    /// Whether this pass reads the device for the `canStop` supply class.
+    /// Managed refreshes `CanStop` every second whenever its backend and
+    /// evidence exist (`ServiceControlRuntime.FanStop.cs` 258-310); here only
+    /// for the console owner's armed automatic Stop
+    /// (`automatic_fan_stop_waits`), where a Stop could be admitted, never
+    /// while the reader is delegated or fenced, where it observes nothing,
+    /// and only once the read is owed: the status's retained thermal read
+    /// expires within `REFRESH_LEAD` and the reader would send the query that
+    /// early (`Supply::refresh_due`). So it lands before the retained status
+    /// expires, about once per interval, and a client's own read, which
+    /// renews that retention, defers it. A read owed that the owner's
+    /// capture refuses cannot start, and bounds the next one as if it had
+    /// (`Supply::bound_refresh`), so that capture is taken once per bound
+    /// rather than at every pass.
+    fn refreshes_fan_stop_supply(&self, service: &Service, reader: &ReadSource) -> bool {
+        let Some(supply) = service.supply.as_deref() else {
+            return false;
+        };
+        let Some((sid, session)) = self.fan_stop.borrow().armed_owner() else {
+            return false;
+        };
+        let now = tokio::time::Instant::now();
+        let owed = !reader.fan_stop_blocks()
+            && service.stop_possible()
+            && reader
+                .retained_until()
+                .is_none_or(|until| now + REFRESH_LEAD >= until)
+            && supply.refresh_due(now);
+        if !owed {
+            return false;
+        }
+        let waits = self.automatic_fan_stop_waits(reader, &sid, session);
+        if !waits {
+            supply.bound_refresh(now);
+        }
+        waits
+    }
+
+    /// Whether automatic Stop waits to enter for the pair `sid` and
+    /// `session` that owns its armed eligibility: the pair's write capture
+    /// authorizes it now (the console session and its user, no competing
+    /// controller, known AC, outside low power), and its saved settings
+    /// enable it.
+    fn automatic_fan_stop_waits(&self, reader: &ReadSource, sid: &str, session: u32) -> bool {
+        self.capture(sid, session, reader.custody())
+            .is_ok_and(|(storage, fresh)| {
+                fresh.authorize().is_some()
+                    && storage
+                        .fan_stop_settings()
+                        .is_ok_and(|settings| settings.automatic_enabled)
+            })
     }
 
     /// Managed `CanStop` for the caller a status is projected for
@@ -1198,6 +1277,13 @@ impl Runtime {
     /// store and the reader's fresh adapter class (`Service::fresh_supply`).
     /// The projection runs only for a pair whose capture authorizes a write
     /// now.
+    ///
+    /// The class is the scope evidence: the reader keeps it only from a
+    /// Balanced pair of the exact device, within `MAXIMUM_AGE`, at the same
+    /// Windows power generation, and drops it at a pair out of scope, a
+    /// write that may change the pair, or a delegation. So a status whose
+    /// thermal read expired (`RETENTION_WINDOW`) still projects a Stop; one
+    /// that still carries a preset must agree.
     pub(super) fn fan_stop_can_stop(
         &self,
         projected: &Snapshot,
@@ -1209,7 +1295,9 @@ impl Runtime {
         };
         service.stop_possible()
             && !store.pending()
-            && balanced(projected.confirmed_preset())
+            && projected
+                .confirmed_preset()
+                .is_none_or(|preset| preset == BALANCED)
             && service.fresh_supply(fresh) == Some(power::USB_C)
     }
 }

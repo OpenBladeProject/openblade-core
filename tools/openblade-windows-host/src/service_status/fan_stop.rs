@@ -194,8 +194,10 @@ impl Snapshot {
         self
     }
 
-    /// Drops the user's settings and automation: managed reports them only
-    /// to the active client.
+    /// Drops the user's settings and automation, which managed reports only
+    /// to the active client, and the `canStop` projected for the user's
+    /// pair: managed decides it for the caller (`RefreshAsync`), and a pair
+    /// no projection decided it for is refused the Stop it would offer.
     pub(super) fn without_fan_stop_automation(&mut self) {
         if let Some(status) = self.feature_fields.get_mut("fanStopStatus") {
             let public = public_status();
@@ -203,6 +205,8 @@ impl Snapshot {
                 status[member] = public[member].clone();
             }
         }
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        self.set_fan_stop_can_stop(false);
     }
 }
 
@@ -348,6 +352,11 @@ impl Snapshot {
     /// (`RefreshAsync`): it describes the next possible activation, so it
     /// applies only while nothing is held, Inactive or Automatic.
     pub(crate) fn with_fan_stop_can_stop(mut self, can_stop: bool) -> Self {
+        self.set_fan_stop_can_stop(can_stop);
+        self
+    }
+
+    fn set_fan_stop_can_stop(&mut self, can_stop: bool) {
         let idle = [state::INACTIVE, state::AUTOMATIC].map(i64::from);
         if self
             .fan_stop_state()
@@ -355,7 +364,6 @@ impl Snapshot {
         {
             self.fan_stop_mut()["canStop"] = can_stop.into();
         }
-        self
     }
 
     /// This status with `message` as its message (managed `current with

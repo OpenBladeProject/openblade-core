@@ -979,6 +979,23 @@ impl StatusSource for GuardedStatus {
                 let latest = publisher.borrow().active.clone();
                 publish_next(&publisher, latest.with_status_message(message))?;
             }
+            // The `canStop` supply read: one observation on the read lane,
+            // as the convergence loop's own read is made, carrying the
+            // supply query and no live reading. A busy reader skips it and the
+            // next pass asks again; a failed or late read is no reading, and
+            // bounds the next one as a read would (`Supply::refresh_due`).
+            if maintained.observe {
+                use super::mailbox_read::fan_stop_supply::{REFRESH_BUDGET, scope_fan_stop_supply};
+                let deadline = Instant::now() + REFRESH_BUDGET;
+                let current = publisher.borrow().active.clone();
+                let observe =
+                    scope_fan_stop_supply(|| mailbox.observe(current, deadline, publisher.clone()));
+                if let Ok(Err(error)) = timeout_at(deadline, observe).await
+                    && super::thermal_mutation::is_fatal_admission(&error)
+                {
+                    return Err(error);
+                }
+            }
             Ok(())
         }))
     }

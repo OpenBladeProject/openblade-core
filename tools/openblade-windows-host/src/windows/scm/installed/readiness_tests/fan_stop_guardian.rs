@@ -334,7 +334,8 @@ async fn an_available_guardian_publishes_inactive_and_the_next_stop() {
 /// observation, and enters on its USB-C class whatever class the reader's
 /// supply query kept for `canStop`, even when that class projects a Stop; a
 /// full adapter or Windows battery refuses it. The entry query records no
-/// class there.
+/// class there, nor does its job drop the kept one, as a write would; the
+/// delegation of an admitted Stop drops it.
 #[tokio::test]
 async fn a_stop_enters_on_a_fresh_adapter_reading_not_the_class_kept_for_can_stop() {
     for (kept, actual, admitted) in [
@@ -365,7 +366,11 @@ async fn a_stop_enters_on_a_fresh_adapter_reading_not_the_class_kept_for_can_sto
             assert!(guarded.client.calls().is_empty());
         }
         guarded.queried_once(reads, sent);
-        assert_eq!(guarded.kept(), Some(stale), "the query records nothing");
+        assert_eq!(
+            guarded.kept(),
+            (!admitted).then_some(stale),
+            "the query records nothing"
+        );
         guarded.rig.stop().await;
     }
 
@@ -2030,3 +2035,6 @@ async fn a_stop_cannot_begin_over_manual_fans() {
 
 #[path = "fan_stop_guardian_automation.rs"]
 mod automation;
+
+#[path = "fan_stop_guardian_can_stop.rs"]
+mod can_stop;
