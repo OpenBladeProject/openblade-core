@@ -727,8 +727,8 @@ impl Runtime {
         continuity: std::sync::Arc<Continuity>,
         new_operation: impl Fn() -> OperationId + 'static,
     ) -> bool {
-        // Checked first: a second controller would publish into the shared
-        // startup handle before the cell refused it.
+        // A second composition builds nothing. Over a reader `Service::new`
+        // refuses as well, since the reader's supply is already scheduled.
         if self.fan_stop_guardian.get().is_some() {
             return false;
         }
