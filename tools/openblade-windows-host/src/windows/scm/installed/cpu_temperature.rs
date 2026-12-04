@@ -147,10 +147,18 @@ impl Host {
 
     /// A sample whose time ends at `until`, or None without a source, while
     /// a sample runs and another waits, after Stop, or once `until` has
-    /// passed. The automatic Fan Stop sample asks for its CPU half here
-    /// (`ReadSource::fan_stop_temperatures`), so it shares the helper and
-    /// the queue with live readings. The first request starts the task.
+    /// passed.
     pub(super) fn request_until(&self, until: Instant) -> Option<Pending> {
+        Some(self.reserve_until(until)?.request())
+    }
+
+    /// The waiting place of a sample whose time ends at `until`, taken
+    /// before the request is made, or None as `request_until` refuses. The
+    /// automatic Fan Stop sample holds its CPU half's place here while it
+    /// asks the GPU worker, so a refusal there queues nothing on either
+    /// (`ReadSource::fan_stop_temperatures`); it shares the helper and the
+    /// queue with live readings. The first reservation starts the task.
+    pub(super) fn reserve_until(&self, until: Instant) -> Option<Reservation> {
         if until <= Instant::now() || *self.stopped.borrow() {
             return None;
         }
@@ -166,9 +174,8 @@ impl Host {
         let State::Running(requests) = &*state else {
             return None;
         };
-        let (reply, receiver) = oneshot::channel();
-        match requests.try_send(Request { reply, until }) {
-            Ok(()) => Some(Pending::new(receiver, until)),
+        match requests.clone().try_reserve_owned() {
+            Ok(place) => Some(Reservation { place, until }),
             Err(TrySendError::Full(_)) => None,
             Err(TrySendError::Closed(_)) => {
                 *state = State::Absent;
@@ -182,6 +189,25 @@ impl Host {
     pub(super) fn stop(&self) {
         self.stopped.send_replace(true);
         *self.state.borrow_mut() = State::Absent;
+    }
+}
+
+/// A reader's waiting place, held until its request is made. Dropping it
+/// unused frees the place and asks for nothing.
+pub(super) struct Reservation {
+    place: mpsc::OwnedPermit<Request>,
+    until: Instant,
+}
+
+impl Reservation {
+    /// The request in the reserved place.
+    pub(super) fn request(self) -> Pending {
+        let (reply, receiver) = oneshot::channel();
+        self.place.send(Request {
+            reply,
+            until: self.until,
+        });
+        Pending::new(receiver, self.until)
     }
 }
 

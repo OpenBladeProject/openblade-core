@@ -1575,14 +1575,19 @@ impl ReadSource {
     /// sample on this source's own temperature workers, which live readings
     /// share, side by side and both bounded by `FAN_STOP_SAMPLE_AGE` from
     /// `started`, managed's linked `CancelAfter(MaximumSampleAge)`. It sends
-    /// no HID traffic and never stops the reader. None, abandoning a request
-    /// the other worker took, when a worker has a sample running and another
-    /// waiting, has no source or has stopped, or when the bound has passed:
-    /// managed's source queues on its semaphore instead, and a refused
-    /// sample is an invalid one. The
-    /// future yields None when either sample did not answer by the bound.
-    /// No value is judged here; the domain's `thermal::is_valid_sample` is
-    /// the caller's.
+    /// no HID traffic and never stops the reader.
+    ///
+    /// None, with nothing queued on either worker, when a worker has a
+    /// sample running and another waiting, has no source or has stopped,
+    /// or when the bound has passed. Managed's source queues on its
+    /// semaphore instead; a refused sample is an invalid one.
+    ///
+    /// The future yields a reading only when both samples answered and it
+    /// completes before the bound, as managed's sample counts as cancelled
+    /// once its linked token has fired, however late the pass resumes. The
+    /// caller still stamps the sample's age for the domain's
+    /// `thermal::is_valid_sample`, which judges the values; nothing is
+    /// judged here.
     #[cfg(all(
         feature = "service-live-readings-v1",
         feature = "service-fan-stop-guardian-client-v1"
@@ -1595,15 +1600,20 @@ impl ReadSource {
     ) -> Option<impl Future<Output = Option<openblade_domain::fan_stop::sampler::Reading>> + use<>>
     {
         let until = started + FAN_STOP_SAMPLE_AGE;
-        // The GPU first: its sample, abandoned when the CPU reader refuses,
-        // ends before its NVML read, where a CPU exchange runs to its end.
+        // The GPU worker's queue cannot be reserved, so the CPU reader's
+        // place is held while the GPU is asked: a refusal by either queues
+        // nothing, and no abandoned request keeps a waiting place.
+        let cpu = self.cpu.reserve_until(until)?;
         let gpu = self
             .gpu
             .request_for(crate::gpu_sampler::Reader::FAN_STOP, until)?;
-        let cpu = self.cpu.request_until(until)?;
+        let cpu = cpu.request();
         Some(async move {
             let (cpu, gpu) = tokio::join!(cpu.answer(), gpu.answer());
             let (cpu, gpu) = (cpu?, gpu?);
+            if Instant::now() >= until {
+                return None;
+            }
             Some(openblade_domain::fan_stop::sampler::Reading {
                 cpu,
                 gpu: gpu.celsius,
