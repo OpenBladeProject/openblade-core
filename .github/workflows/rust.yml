@@ -955,8 +955,10 @@ jobs:
           # alone, the read job's canStop supply query on the Reader, in the
           # installed read source's supply state, on the installed read lane
           # and in its ObserveState scope alone, the live-readings lane that
-          # compiles `changes_fans` for the entry job, and the supply query's
-          # place among the other observation queries on the shared job.
+          # compiles `changes_fans` for the entry job, the supply query's
+          # place among the other observation queries on the shared job, and
+          # the automatic Fan Stop temperature sample on the read source's
+          # CPU and GPU workers, which only builds beside live readings.
           $client = 'service-fan-stop-guardian-client-v1'
           foreach ($lane in @(
               @($client, 'fan_stop'),
@@ -967,7 +969,8 @@ jobs:
               @($client, 'fan_stop_guardian::only_an_observe_state_observation'),
               @("$widest,$client", 'fan_stop'),
               @("service-live-readings-v1,$client", 'fan_stop'),
-              @("service-live-readings-v1,$client", 'mcu_version_tests::an_unread_supply_query'))) {
+              @("service-live-readings-v1,$client", 'mcu_version_tests::an_unread_supply_query'),
+              @("service-live-readings-v1,$client", 'fan_stop_temperatures'))) {
             $features, $filter = $lane
             $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-service-candidate --features $features -- $filter
             $exit = $LASTEXITCODE

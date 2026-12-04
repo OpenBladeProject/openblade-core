@@ -42,15 +42,17 @@ async fn publication_matches_the_managed_codec() {
     }
 }
 
-/// A D0 GPU with a workload or always idle, counting its workload samples.
-/// `hold`, when set, blocks each workload read as `FakeNvml` blocks `init`.
-struct D0Probes {
+/// A GPU in one D-state, with a workload or always idle, counting its
+/// workload samples. `hold`, when set, blocks each workload read as
+/// `FakeNvml` blocks `init`.
+struct FixedProbes {
     active: bool,
+    power: Power,
     workloads: Arc<AtomicUsize>,
     hold: Option<Hold>,
 }
 
-impl Probes for D0Probes {
+impl Probes for FixedProbes {
     fn workload(&mut self) -> Option<bool> {
         self.workloads.fetch_add(1, Ordering::SeqCst);
         if let Some(hold) = &self.hold {
@@ -60,15 +62,16 @@ impl Probes for D0Probes {
     }
 
     fn power(&mut self) -> Power {
-        Power::On
+        self.power
     }
 }
 
-/// A worker over `D0Probes`, active unless built `idle`, and a fake NVML.
-/// Its clock is the real one plus `ahead`, and `started` counts the
-/// factory's runs.
+/// A worker over `FixedProbes`, active and in D0 unless built otherwise,
+/// and a fake NVML. Its clock is the real one plus `ahead`, and `started`
+/// counts the factory's runs.
 struct Worker {
     active: bool,
+    power: Power,
     nvml: FakeNvml,
     workloads: Arc<AtomicUsize>,
     workload_hold: Option<Hold>,
@@ -80,6 +83,7 @@ impl Worker {
     fn new() -> Self {
         Self {
             active: true,
+            power: Power::On,
             nvml: FakeNvml::new(52),
             workloads: Arc::new(AtomicUsize::new(0)),
             workload_hold: None,
@@ -121,7 +125,7 @@ impl Worker {
     fn factory(&mut self, lease: Duration) -> Factory {
         let nvml = self.nvml.clone();
         self.nvml.dropped = None;
-        let active = self.active;
+        let (active, power) = (self.active, self.power);
         let (workloads, hold, started, ahead) = (
             self.workloads.clone(),
             self.workload_hold.clone(),
@@ -131,8 +135,9 @@ impl Worker {
         Box::new(move || {
             started.fetch_add(1, Ordering::SeqCst);
             Sampler::new(
-                Box::new(D0Probes {
+                Box::new(FixedProbes {
                     active,
+                    power,
                     workloads,
                     hold,
                 }),
@@ -166,7 +171,7 @@ fn deadline() -> tokio::time::Instant {
 
 /// A request once the worker has taken the skipped one before it, which
 /// holds the one waiting place until then.
-fn accepted(host: &Host) -> Pending {
+fn accepted(host: &Host) -> Pending<Reading> {
     let until = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(pending) = host.request(deadline()) {
@@ -372,7 +377,7 @@ async fn the_reply_waits_for_a_slow_sample_at_most_after_reading() {
         (Duration::from_secs(10), AFTER_READING),
         (Duration::from_millis(100), Duration::from_millis(100)),
     ] {
-        let (_sample, reply) = oneshot::channel();
+        let (_sample, reply) = oneshot::channel::<Option<i32>>();
         let asked = tokio::time::Instant::now();
         let pending = Pending {
             reply,
@@ -442,4 +447,181 @@ async fn an_idle_read_past_its_requests_time_is_kept_but_not_published() {
         worker.nvml.calls(),
         calls(&[&["init"], &READ, &["shutdown"]])
     );
+}
+
+/// The automatic Fan Stop sample on this worker: managed's
+/// `ReadForFanStopAsync` reader and the sample's own time.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod fan_stop_temperatures {
+    use super::*;
+
+    /// A Fan Stop sample whose time ends `after` from now.
+    fn fan_stop(host: &Host, after: Duration) -> Option<Pending<Reading>> {
+        host.request_for(Reader::FAN_STOP, tokio::time::Instant::now() + after)
+    }
+
+    /// An idle D0 GPU is read at once, where a live-readings sample first
+    /// waits for the dwell, and the idle reading ends its session. A
+    /// live-readings sample then reuses that D0 reading, as managed's one
+    /// source shares it.
+    #[tokio::test]
+    async fn an_idle_d0_gpu_is_read_at_once_and_its_session_ends() {
+        let mut worker = Worker::idle();
+        let host = worker.host();
+        let reading = fan_stop(&host, Duration::from_secs(2))
+            .unwrap()
+            .answer()
+            .await;
+        assert_eq!(
+            reading,
+            Some(Reading {
+                celsius: Some(52),
+                inactive: true,
+                powered_down: false,
+            })
+        );
+        assert_eq!(
+            worker.nvml.calls(),
+            calls(&[&["init"], &READ, &["shutdown"]])
+        );
+        assert_eq!(accepted(&host).temperature().await, Some(52));
+        assert_eq!(
+            worker.nvml.calls(),
+            calls(&[&["init"], &READ, &["shutdown"]])
+        );
+    }
+
+    /// A sample of an active GPU never renews the session: alone it ends
+    /// the session it opened, and beside a live-readings lease it borrows
+    /// the session without extending the lease, which still ends at the
+    /// live sample's own time.
+    #[tokio::test]
+    async fn an_active_gpu_sample_borrows_a_lease_but_never_renews_it() {
+        let mut worker = Worker::new();
+        let host = worker.host();
+        let reading = fan_stop(&host, Duration::from_secs(2))
+            .unwrap()
+            .answer()
+            .await;
+        assert_eq!(
+            reading,
+            Some(Reading {
+                celsius: Some(52),
+                inactive: false,
+                powered_down: false,
+            })
+        );
+        assert_eq!(
+            worker.nvml.calls(),
+            calls(&[&["init"], &READ, &["shutdown"]])
+        );
+        assert_eq!(
+            host.request(deadline()).unwrap().temperature().await,
+            Some(52)
+        );
+        *worker.ahead.lock().unwrap() = LEASE / 2;
+        let reading = fan_stop(&host, Duration::from_secs(2))
+            .unwrap()
+            .answer()
+            .await;
+        assert_eq!(reading.unwrap().celsius, Some(52));
+        // Renewed by that sample, the lease would still last LEASE / 2.
+        *worker.ahead.lock().unwrap() = LEASE - SAMPLE_BUDGET;
+        assert_eq!(
+            host.request(deadline()).unwrap().temperature().await,
+            Some(52)
+        );
+        assert_eq!(
+            worker.nvml.calls(),
+            calls(&[
+                &["init"],
+                &READ,
+                &["shutdown", "init"],
+                &READ,
+                &READ,
+                &["shutdown", "init"],
+                &READ
+            ])
+        );
+    }
+
+    /// A GPU in D3 without a workload reads as powered down with no
+    /// temperature, the flag the cool predicate accepts in place of one,
+    /// and NVML is never called.
+    #[tokio::test]
+    async fn a_powered_down_gpu_reports_the_flag_without_nvml() {
+        let mut worker = Worker {
+            power: Power::Down,
+            ..Worker::idle()
+        };
+        let host = worker.host();
+        let reading = fan_stop(&host, Duration::from_secs(2))
+            .unwrap()
+            .answer()
+            .await;
+        assert_eq!(
+            reading,
+            Some(Reading {
+                celsius: None,
+                inactive: true,
+                powered_down: true,
+            })
+        );
+        assert_eq!(worker.nvml.calls(), Vec::<String>::new());
+    }
+
+    /// While a sample runs and another waits, a Fan Stop request is refused
+    /// rather than queued; once the queue has room it is taken.
+    #[tokio::test]
+    async fn a_request_behind_a_running_and_a_waiting_sample_is_refused() {
+        let mut worker = Worker::new();
+        let (release, entries) = worker.hold_init();
+        let host = worker.host();
+        let running = host.request(deadline()).unwrap();
+        entries.recv_timeout(Duration::from_secs(5)).unwrap();
+        let waiting = host.request(deadline()).unwrap();
+        assert!(fan_stop(&host, Duration::from_secs(2)).is_none());
+        drop(release);
+        assert_eq!(running.temperature().await, Some(52));
+        assert_eq!(waiting.temperature().await, Some(52));
+        let reading = loop {
+            if let Some(pending) = fan_stop(&host, Duration::from_secs(2)) {
+                break pending.answer().await;
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(reading.unwrap().celsius, Some(52));
+    }
+
+    /// The sample is waited for until its own time, past an observation's
+    /// `AFTER_READING`, and not after it: one still running then answers
+    /// nothing, and a request whose time has passed is refused.
+    #[tokio::test]
+    async fn the_sample_is_waited_for_until_its_own_time() {
+        let mut worker = Worker::new();
+        let (release, entries) = worker.hold_init();
+        let host = worker.host();
+        assert!(fan_stop(&host, Duration::ZERO).is_none());
+        let slow = fan_stop(&host, Duration::from_secs(5)).unwrap();
+        entries.recv_timeout(Duration::from_secs(5)).unwrap();
+        let asked = Instant::now();
+        let releaser = thread::spawn(move || {
+            thread::sleep(2 * AFTER_READING);
+            release.send(()).unwrap();
+            release
+        });
+        let reading = slow.answer().await;
+        assert!(asked.elapsed() >= 2 * AFTER_READING);
+        assert_eq!(reading.unwrap().celsius, Some(52));
+        let release = releaser.join().unwrap();
+
+        // Its session ended, so the next sample opens one, and `init` holds.
+        let time = Duration::from_millis(300);
+        let late = fan_stop(&host, time).unwrap();
+        entries.recv_timeout(Duration::from_secs(5)).unwrap();
+        let asked = Instant::now();
+        assert_eq!(late.answer().await, None);
+        assert!(asked.elapsed() < time + Duration::from_secs(1));
+        drop(release);
+    }
 }

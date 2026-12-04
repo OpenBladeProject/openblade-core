@@ -341,3 +341,65 @@ fn the_installed_reader_is_admitted_by_pawnio() {
     }
     drop(host);
 }
+
+/// The automatic Fan Stop sample's CPU half (`Host::request_until`).
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod fan_stop_temperatures {
+    use super::*;
+
+    /// The request keeps no reply reserve and is waited for until its own
+    /// time, past an observation's 250 ms; a reply after that time is none,
+    /// and a request whose time has passed is refused.
+    #[tokio::test(start_paused = true)]
+    async fn a_sample_is_waited_for_until_its_own_time() {
+        let children = Children::default();
+        let host = children.host();
+        let mut helper = ready(&children, &host).await;
+        assert!(host.request_until(Instant::now()).is_none());
+        let short = Duration::from_millis(400);
+        assert!(host.request(Instant::now() + short).is_none());
+        let pending = host.request_until(Instant::now() + short).unwrap();
+        let (answer, ()) = tokio::join!(pending.answer(), async {
+            let sequence = helper.request().await.unwrap();
+            sleep(Duration::from_millis(300)).await;
+            helper.reply(sequence, VALUE, 40_000).await;
+        });
+        assert_eq!(answer, Some(Some(40)));
+
+        let pending = host.request_until(Instant::now() + short).unwrap();
+        let asked = Instant::now();
+        let ((answer, waited), ()) =
+            tokio::join!(async { (pending.answer().await, asked.elapsed()) }, async {
+                let sequence = helper.request().await.unwrap();
+                sleep(short + Duration::from_millis(100)).await;
+                helper.reply(sequence, VALUE, 41_000).await;
+            });
+        assert_eq!((answer, waited), (None, short));
+        // The late reply kept the helper healthy.
+        assert_eq!(
+            tokio::join!(read(&host), helper.answer(VALUE, 42_000)),
+            (Some(42), 5)
+        );
+    }
+
+    /// While a sample runs and another waits, the Fan Stop request is
+    /// refused rather than queued.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_behind_a_running_and_a_waiting_sample_is_refused() {
+        let children = Children::default();
+        let host = children.host();
+        let mut helper = ready(&children, &host).await;
+        let running = host.request(deadline()).unwrap();
+        assert_eq!(helper.request().await, Some(3));
+        let waiting = host.request(deadline()).unwrap();
+        assert!(host.request_until(deadline()).is_none());
+        helper.reply(3, VALUE, 40_000).await;
+        assert_eq!(running.temperature().await, Some(40));
+        let (published, sequence) =
+            tokio::join!(waiting.temperature(), helper.answer(VALUE, 41_000));
+        assert_eq!((published, sequence), (Some(41), 4));
+        let pending = host.request_until(deadline()).unwrap();
+        let (answer, _) = tokio::join!(pending.answer(), helper.answer(VALUE, 42_000));
+        assert_eq!(answer, Some(Some(42)));
+    }
+}

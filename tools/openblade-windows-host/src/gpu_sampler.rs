@@ -1,9 +1,11 @@
 //! Managed `SafeWindowsFanTemperatureSource`'s GPU half: the NVIDIA GPU
 //! temperature from NVIDIA's user-mode NVML, behind two Windows reads that
 //! never call an NVIDIA API. One implementation serves both processes that
-//! read it: the Service's live readings (`installed::gpu_temperature`,
-//! `service-live-readings-v1`) and the Fan Stop guardian's safety sampler
-//! (`fan_stop_host::temperature`, `service-fan-stop-guardian-host-v1`). Each
+//! read it: the Service's live readings and its automatic Fan Stop sample
+//! (`installed::gpu_temperature`, `service-live-readings-v1`, the latter
+//! with `service-fan-stop-guardian-client-v1`) and the Fan Stop guardian's
+//! safety sampler (`fan_stop_host::temperature`,
+//! `service-fan-stop-guardian-host-v1`). Each
 //! compiles this module into its own crate, and no test build of either
 //! compiles the Windows probes and NVML calls (`windows`), so no test can
 //! read Windows GPU state or reach the NVML loader through them.
@@ -303,10 +305,19 @@ impl Reader {
         samples_idle: false,
         live: false,
     };
-    /// `ReadForFanStopAsync`: the guardian's reader in the Custom end mode.
-    /// Its policy needs the temperature of an awake GPU, not the absence of
-    /// a workload, and its samples must not keep the GPU awake.
-    #[cfg(any(test, feature = "service-fan-stop-guardian-host-v1"))]
+    /// `ReadForFanStopAsync`: the guardian's reader in the Custom end mode,
+    /// and the Service's automatic Fan Stop sample
+    /// (`ReadSource::fan_stop_temperatures`). Its policy needs the
+    /// temperature of an awake GPU, not the absence of a workload, and its
+    /// samples must not keep the GPU awake.
+    #[cfg(any(
+        test,
+        feature = "service-fan-stop-guardian-host-v1",
+        all(
+            feature = "service-live-readings-v1",
+            feature = "service-fan-stop-guardian-client-v1"
+        )
+    ))]
     pub(crate) const FAN_STOP: Self = Self {
         renews: false,
         samples_idle: true,
@@ -322,16 +333,31 @@ pub(crate) struct Reading {
     pub(crate) celsius: Option<i32>,
     /// `GpuInactive`: the counters report no workload. Unavailable counters
     /// are neither a workload nor its absence.
-    // The Service publishes the temperature alone.
+    // The Service's live readings publish the temperature alone; only its
+    // Fan Stop sample reads the flags.
     #[cfg_attr(
-        not(any(test, feature = "service-fan-stop-guardian-host-v1")),
+        not(any(
+            test,
+            feature = "service-fan-stop-guardian-host-v1",
+            all(
+                feature = "service-live-readings-v1",
+                feature = "service-fan-stop-guardian-client-v1"
+            )
+        )),
         allow(dead_code)
     )]
     pub(crate) inactive: bool,
     /// `GpuPoweredDown`: the adapter reported D3 and the counters report no
     /// workload.
     #[cfg_attr(
-        not(any(test, feature = "service-fan-stop-guardian-host-v1")),
+        not(any(
+            test,
+            feature = "service-fan-stop-guardian-host-v1",
+            all(
+                feature = "service-live-readings-v1",
+                feature = "service-fan-stop-guardian-client-v1"
+            )
+        )),
         allow(dead_code)
     )]
     pub(crate) powered_down: bool,

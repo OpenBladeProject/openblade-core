@@ -40,6 +40,13 @@ mod driver_mode_absent_tests;
 #[cfg(test)]
 #[path = "driver_mode_rig.rs"]
 mod driver_mode_rig;
+#[cfg(all(
+    test,
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+#[path = "fan_stop_temperatures_tests.rs"]
+mod fan_stop_temperatures_tests;
 #[cfg(feature = "service-live-readings-v1")]
 #[path = "firmware_versions.rs"]
 mod firmware_versions;
@@ -60,6 +67,20 @@ pub(super) mod fan_stop_supply;
 ))]
 #[path = "query_backoff.rs"]
 mod query_backoff;
+
+/// Managed `FanStopThermalPolicy.MaximumSampleAge`, the domain's
+/// `thermal::MAXIMUM_SAMPLE_AGE` in 100 ns ticks: how long after its start
+/// the automatic Fan Stop sample may answer (`fan_stop_temperatures`).
+#[cfg(all(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+const FAN_STOP_SAMPLE_AGE: std::time::Duration = {
+    use openblade_domain::fan_stop::{TICKS_PER_SECOND, thermal::MAXIMUM_SAMPLE_AGE};
+    std::time::Duration::from_nanos(
+        (MAXIMUM_SAMPLE_AGE * (1_000_000_000 / TICKS_PER_SECOND)) as u64,
+    )
+};
 
 struct Resources {
     root: File,
@@ -1548,6 +1569,58 @@ impl ReadSource {
             fan_stop_supply: Rc::default(),
             metadata: Rc::default(),
         }
+    }
+    /// Managed `ReadForFanStopAsync` for the automatic Fan Stop monitor
+    /// started at `started`: one CPU sample and one `Reader::FAN_STOP` GPU
+    /// sample on this source's own temperature workers, which live readings
+    /// share, side by side and both bounded by `FAN_STOP_SAMPLE_AGE` from
+    /// `started`, managed's linked `CancelAfter(MaximumSampleAge)`. It sends
+    /// no HID traffic and never stops the reader.
+    ///
+    /// None, with nothing queued on either worker, when a worker has a
+    /// sample running and another waiting, has no source or has stopped,
+    /// or when the bound has passed. Managed's source queues on its
+    /// semaphore instead; a refused sample is an invalid one.
+    ///
+    /// The future yields a reading only when both samples answered and it
+    /// completes before the bound, as managed's sample counts as cancelled
+    /// once its linked token has fired, however late the pass resumes. The
+    /// caller still stamps the sample's age for the domain's
+    /// `thermal::is_valid_sample`, which judges the values; nothing is
+    /// judged here.
+    #[cfg(all(
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-client-v1"
+    ))]
+    // The automatic monitor (slice 7e) is its caller.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn fan_stop_temperatures(
+        &self,
+        started: Instant,
+    ) -> Option<impl Future<Output = Option<openblade_domain::fan_stop::sampler::Reading>> + use<>>
+    {
+        let until = started + FAN_STOP_SAMPLE_AGE;
+        // The GPU worker's queue cannot be reserved, so the CPU reader's
+        // place is held while the GPU is asked: a refusal by either queues
+        // nothing, and no abandoned request keeps a waiting place.
+        let cpu = self.cpu.reserve_until(until)?;
+        let gpu = self
+            .gpu
+            .request_for(crate::gpu_sampler::Reader::FAN_STOP, until)?;
+        let cpu = cpu.request();
+        Some(async move {
+            let (cpu, gpu) = tokio::join!(cpu.answer(), gpu.answer());
+            let (cpu, gpu) = (cpu?, gpu?);
+            if Instant::now() >= until {
+                return None;
+            }
+            Some(openblade_domain::fan_stop::sampler::Reading {
+                cpu,
+                gpu: gpu.celsius,
+                gpu_inactive: gpu.inactive,
+                gpu_powered_down: gpu.powered_down,
+            })
+        })
     }
     /// Joins what a lighting request left the confirmed lighting members
     /// (`Snapshot::with_lighting_reading`) to the retained thermal read, so

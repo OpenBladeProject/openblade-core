@@ -4474,6 +4474,69 @@ this backend, driven only by the development host's Fan Stop scenario; its
 retirement is a later item: until then the two models of the policy must be
 kept in step.
 
+### Fan Stop temperatures in the Service (slice 7d)
+
+Managed's automatic monitor samples temperatures through
+`ReadForFanStopAsync` (`ServiceControlRuntime.FanStopAutomation.cs`
+215-222, `FanCurveControl.cs` 383-384): the CPU temperature and the GPU's,
+read idle at once in D0 and never renewing the NVML session, with the
+`GpuInactive` and `GpuPoweredDown` flags its cool predicate uses, under a
+deadline of `MaximumSampleAge` (2 s) linked to the pass. It reads from the
+same `SafeWindowsFanTemperatureSource` the live readings use.
+
+`ReadSource::fan_stop_temperatures(started)` is that sample on the
+installed read source. It asks the read source's existing workers, the
+live readings' (`installed::cpu_temperature`, `installed::gpu_temperature`),
+so the Fan Stop sample shares the CPU helper, the GPU gate, the NVML
+session, the D0 dwell and the last D0 reading with live readings, as
+managed's one source does. The GPU request names the reader
+(`gpu_sampler::Reader::FAN_STOP`, managed's `sampleIdleGpu: true,
+renewActiveGpuSession: false`) and returns the whole reading; live readings
+keep `Reader::LIVE_READINGS` and publish its temperature alone, so their
+behaviour is unchanged. Both requests end at `started` plus
+`FAN_STOP_SAMPLE_AGE`, the domain's `thermal::MAXIMUM_SAMPLE_AGE`, and the
+sample is waited for until then rather than for an observation's 250 ms.
+A reading exists only when both samples answered and the future completes
+before that bound: a pass that resumes later gets none, however early the
+samples answered, as managed's sample counts as cancelled once its linked
+token has fired; the bound is defined once, in `FAN_STOP_SAMPLE_AGE`. It
+sends no HID report and never stops the reader. It yields managed's
+`FanTemperatureReadings` (`sampler::Reading`) unjudged: the domain's
+`thermal::is_valid_sample` is the caller's. No Service process instantiates
+the guardian's `Temperatures`, which would start a second CPU helper.
+
+It builds with `service-live-readings-v1` and
+`service-fan-stop-guardian-client-v1` together, the features the automatic
+monitor (slice 7e) will imply, and nothing calls it in production yet.
+
+Deviations from managed:
+
+- A worker with a sample running and another waiting refuses the Fan Stop
+  sample, where managed's source queues on its semaphore. A refused sample
+  is an invalid one, which restarts the cool interval; managed accepts that
+  contended telemetry may delay entry
+  (`ServiceControlRuntime.FanStopAutomation.cs` 230-233). With the monitor
+  at 1 Hz and the tray's live readings at its 2 s default, one waiting
+  place per worker is enough. A refusal queues nothing on either worker.
+  The GPU worker's standard channel cannot reserve a place, but the CPU
+  reader's tokio channel can, so the CPU reader's waiting place is reserved
+  first, the GPU is asked next and the CPU request fills the reserved place
+  last, which cannot fail. A GPU refusal drops the reservation, a CPU
+  refusal asks the GPU nothing, and no abandoned request holds either
+  worker's one waiting place, even briefly. Asking the CPU first without a
+  reservation would leave its request waiting on a GPU refusal until the
+  running CPU sample ended.
+- The CPU and GPU samples run side by side; managed reads the workload,
+  then the CPU, then the GPU. No value differs. A sample dropped mid-flight,
+  as a dropped monitor pass, leaves both workers usable: its GPU sample
+  stops before its NVML read, a started CPU exchange ends unpublished and a
+  CPU request not yet started is skipped.
+- At the 2 s bound a started CPU exchange keeps its own 1 s budget and a
+  started NVML read finishes, keeping its D0 reading for the next idle
+  live-readings samples, as both workers already do for an observation
+  that stops waiting. The Fan Stop sample gets neither value. Managed's
+  token cancels both and keeps no GPU reading.
+
 ### Service guardian client (slice 6b)
 
 `fan_stop_client::windows` is the Service's side of the guardian: managed

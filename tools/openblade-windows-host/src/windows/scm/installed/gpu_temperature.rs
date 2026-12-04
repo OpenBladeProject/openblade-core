@@ -26,10 +26,21 @@
 //!
 //! A value the managed codec refuses (above 115 C) is published as null
 //! rather than refusing the whole reply.
+//!
+//! The same worker takes the automatic Fan Stop sample
+//! (`ReadSource::fan_stop_temperatures`, with
+//! `service-fan-stop-guardian-client-v1`): managed's `ReadForFanStopAsync`
+//! on the source its live readings use, so the two share one gate, session,
+//! dwell and D0 reading, as managed's do. Its request names that reader
+//! (`Reader::FAN_STOP`), which reads an idle D0 GPU at once and never renews
+//! the session, and it waits for the whole reading, the workload and power
+//! flags included, until its own time, the sample's age bound, rather than
+//! for an observation's reading. It takes the same place in the worker's
+//! queue: when a sample runs and another waits, it gets none.
 pub(super) use crate::gpu_sampler::Factory;
 #[cfg(not(test))]
 pub(super) use crate::gpu_sampler::windows_sampler;
-use crate::gpu_sampler::{Cancellation, Reader, serve};
+use crate::gpu_sampler::{Cancellation, Reader, Reading, serve};
 #[cfg(test)]
 pub(super) use crate::gpu_sampler::{LEASE, Power, Probes, Sampler, TemperatureSession};
 use std::{
@@ -54,13 +65,14 @@ const AFTER_READING: Duration = Duration::from_millis(250);
 const PUBLISHED: std::ops::RangeInclusive<i32> = 0..=115;
 
 struct Request {
-    reply: oneshot::Sender<Option<i32>>,
+    reader: Reader,
+    reply: oneshot::Sender<Reading>,
     until: Instant,
 }
 
 impl Request {
     /// Whether the request's time, `RESERVE` before its observation's
-    /// deadline, has run out.
+    /// deadline or a Fan Stop sample's age bound, has run out.
     fn expired(&self) -> bool {
         Instant::now() >= self.until
     }
@@ -85,22 +97,22 @@ impl Cancellation for Sampling<'_> {
     }
 }
 
-/// The worker: one live-readings sample per request (`serve`). Stop cancels
-/// a running sample and every waiting request, and a request whose
-/// observation went or whose time ran out ends before the workload read. A
+/// The worker: one sample of its request's reader per request (`serve`).
+/// Stop cancels a running sample and every waiting request, and a request
+/// whose caller went or whose time ran out ends before the workload read. A
 /// reply nobody waits for is dropped here, and so is one that ended past its
-/// request's time, even before its observation asks for it.
+/// request's time, even before its caller asks for it.
 fn run(factory: Factory, requests: &Receiver<Request>, stopped: &AtomicBool) {
     serve(factory, requests, |sampler, request| {
         let reading = sampler.read(
-            Reader::LIVE_READINGS,
+            request.reader,
             &Sampling {
                 request: &request,
                 stopped,
             },
         );
         if !request.expired() {
-            let _ = request.reply.send(reading.celsius);
+            let _ = request.reply.send(reading);
         }
     });
 }
@@ -120,20 +132,51 @@ pub(super) struct Host {
     stopped: Arc<AtomicBool>,
 }
 
-/// A requested sample, published only if it arrives in time. The CPU
+/// What a temperature worker answers: the CPU reader's temperature, or this
+/// worker's whole reading, of which live readings publish the temperature.
+pub(super) trait Answer {
+    fn celsius(self) -> Option<i32>;
+}
+
+impl Answer for Option<i32> {
+    fn celsius(self) -> Option<i32> {
+        self
+    }
+}
+
+impl Answer for Reading {
+    fn celsius(self) -> Option<i32> {
+        self.celsius
+    }
+}
+
+/// A requested sample, used only if it arrives in time. The CPU
 /// temperature worker's samples are awaited the same way
 /// (`cpu_temperature`).
-pub(super) struct Pending {
-    reply: oneshot::Receiver<Option<i32>>,
+pub(super) struct Pending<T = Option<i32>> {
+    reply: oneshot::Receiver<T>,
     until: tokio::time::Instant,
 }
 
-impl Pending {
+impl<T> Pending<T> {
     /// A sample answered on `reply` for a request whose time ends at `until`.
-    pub(super) fn new(reply: oneshot::Receiver<Option<i32>>, until: tokio::time::Instant) -> Self {
+    pub(super) fn new(reply: oneshot::Receiver<T>, until: tokio::time::Instant) -> Self {
         Self { reply, until }
     }
 
+    /// The whole answer, for the automatic Fan Stop sample: waited for
+    /// until the request's own time, or None when the worker answered
+    /// nothing by then. Dropping the reply cancels the sample.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(super) async fn answer(self) -> Option<T> {
+        tokio::time::timeout_at(self.until, self.reply)
+            .await
+            .ok()?
+            .ok()
+    }
+}
+
+impl<T: Answer> Pending<T> {
     /// The temperature to publish, asked for once the observation's reading
     /// has arrived: None when the sample read none or did not arrive within
     /// `AFTER_READING`, or by its deadline. Dropping the reply cancels the
@@ -143,8 +186,8 @@ impl Pending {
         tokio::time::timeout_at(until, self.reply)
             .await
             .ok()?
-            .ok()
-            .flatten()
+            .ok()?
+            .celsius()
             .filter(|celsius| PUBLISHED.contains(celsius))
     }
 }
@@ -166,11 +209,21 @@ impl Host {
         }
     }
 
-    /// A sample for an observation that publishes by `deadline`, or None
-    /// without a source, while a sample still runs, or without time for one.
-    /// The first request starts the worker.
-    pub(super) fn request(&self, deadline: tokio::time::Instant) -> Option<Pending> {
-        let until = deadline.checked_sub(RESERVE)?;
+    /// A live-readings sample for an observation that publishes by
+    /// `deadline`, or None without a source, while a sample runs and another
+    /// waits, or without time for one.
+    pub(super) fn request(&self, deadline: tokio::time::Instant) -> Option<Pending<Reading>> {
+        self.request_for(Reader::LIVE_READINGS, deadline.checked_sub(RESERVE)?)
+    }
+
+    /// A sample of `reader` whose time ends at `until`, or None without a
+    /// source, while a sample runs and another waits, or once `until` has
+    /// passed. The first request starts the worker.
+    pub(super) fn request_for(
+        &self,
+        reader: Reader,
+        until: tokio::time::Instant,
+    ) -> Option<Pending<Reading>> {
         if until <= tokio::time::Instant::now() {
             return None;
         }
@@ -185,6 +238,7 @@ impl Host {
         };
         let (reply, receiver) = oneshot::channel();
         match requests.try_send(Request {
+            reader,
             reply,
             until: until.into_std(),
         }) {
