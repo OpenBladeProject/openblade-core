@@ -33,11 +33,11 @@ mod backend;
 #[path = "fan_stop_controller.rs"]
 mod controller;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_entry.rs"]
+mod entry;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_firmware.rs"]
 pub(super) mod firmware;
-#[cfg(feature = "service-fan-stop-guardian-client-v1")]
-#[path = "fan_stop_power.rs"]
-mod power;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_service.rs"]
 pub(super) mod service;
@@ -133,9 +133,9 @@ fn controls_session(caller: &Caller) -> bool {
 impl Runtime {
     /// The reply, and whether the published Fan Stop projection changed.
     /// `status` is the status the request observed before it took the gate:
-    /// the guardian controller's entry admission, and the published Fan Stop
-    /// status message managed's guardian path replies with when it refuses a
-    /// mode.
+    /// whether the entry admission may read the device, and the published
+    /// Fan Stop status message managed's guardian path replies with when it
+    /// refuses a mode.
     pub(in super::super) async fn fan_stop(
         &self,
         mailbox: MailboxSource,

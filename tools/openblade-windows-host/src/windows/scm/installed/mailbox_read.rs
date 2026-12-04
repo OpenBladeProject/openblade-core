@@ -2103,7 +2103,7 @@ impl ReadSource {
 /// Whether a write may change the fans, so a retained fan speed pair must
 /// not outlive it. A 00/04 keyboard write cannot, and neither can a keyboard
 /// lighting job, whose only setters are 03/03, 03/00 and 03/02, nor the Fan
-/// Stop entry's adapter-power query, which sends none.
+/// Stop entry reading, which sends none.
 #[cfg(all(
     feature = "service-live-readings-v1",
     feature = "service-thermal-mutation-v1"
@@ -2118,7 +2118,7 @@ fn changes_fans(permit: &dyn crate::discovery::performance::mutation::Permit) ->
         return false;
     }
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-    if permit.adapter_power().is_some() {
+    if permit.fan_stop_entry().is_some() {
         return false;
     }
     let _ = permit;

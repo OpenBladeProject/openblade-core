@@ -4,8 +4,11 @@
 //! that returns the fans to Auto. The device is the in-memory fixture port;
 //! no guardian process, pipe, store, HID device or SCM is reached.
 use super::*;
+use crate::discovery::performance::ObservedPerformance;
 use crate::installed::readiness::fan_stop_startup::GUARDIAN_BLOCKED;
-use crate::installed::readiness::thermal_mutation::FanStopContinuity;
+use crate::installed::readiness::thermal_mutation::{
+    FanStopContinuity, FanStopRequest, is_fatal_admission,
+};
 use crate::service_status::fan_stop::RECOVERY;
 use openblade_domain::fan_stop::{EndReason, eligibility::power, reservation::StartupDisposition};
 use openblade_windows_host::fan_stop_client::{
@@ -164,6 +167,31 @@ impl Guarded {
         self.rig.storage.observed_power(generation).unwrap()
     }
 
+    /// One entry reading under the rig's custody, by `budget` from now:
+    /// the pair and the supply it read.
+    async fn entry(
+        &self,
+        budget: Duration,
+    ) -> io::Result<Option<(ObservedPerformance, Option<i32>)>> {
+        let fresh: Arc<dyn Fresh> = self.rig.custody.clone();
+        let reading = self
+            .rig
+            .runtime
+            .fan_stop_entry(
+                &self.rig.reader,
+                fresh,
+                tokio::time::Instant::now() + budget,
+            )
+            .await?;
+        Ok(reading.map(|reading| (reading.performance, reading.supply)))
+    }
+
+    /// The status a request observes before it takes the gate.
+    async fn status(&self) -> Snapshot {
+        let publications = self.rig.source.lock().await.publications().unwrap();
+        publications.borrow().active.clone()
+    }
+
     fn power_reads(&self) -> usize {
         self.rig.port.state.lock().unwrap().power_reads
     }
@@ -293,7 +321,8 @@ async fn an_adapter_query_that_fails_refuses_the_stop_without_a_retry() {
         }),
         // A correlated FAILED reply classifies nothing.
         ("rejected", |s, _| s.power_status = 3),
-        // Past the request's 6 s deadline.
+        // Past the 6 s the lane gives the entry job (`RECIPE_BUDGET`), within
+        // the request's deadline (6 s, or 11 s with profile triggers).
         ("late", |s, next| {
             s.power_stall = Some((next, Duration::from_secs(7)));
         }),
@@ -347,24 +376,19 @@ async fn an_adapter_query_may_take_what_the_request_deadline_leaves() {
     guarded.rig.stop().await;
 }
 
-/// The entry's query itself is never issued while the hardware is fenced or
+/// The entry reading itself is never issued while the hardware is fenced or
 /// delegated: the reader's own refusal holds the delegation, and the
-/// recovery fence holds the query before the reader.
+/// recovery fence holds the reading before the reader.
 #[tokio::test]
-async fn the_entry_query_is_never_issued_while_fenced_or_delegated() {
+async fn the_entry_reading_is_never_issued_while_fenced_or_delegated() {
     let guarded = guarded();
     fresh_observe(&guarded.rig).await;
-    let fresh: Arc<dyn Fresh> = guarded.rig.custody.clone();
-    let query = || {
-        guarded.rig.runtime.fan_stop_entry_power(
-            &guarded.rig.reader,
-            fresh.clone(),
-            tokio::time::Instant::now() + Duration::from_secs(2),
-        )
-    };
-    // Without either, one query reads the adapter.
+    // Without either, one job reads the pair and the adapter.
     let (reads, sent) = guarded.since();
-    assert_eq!(query().await.unwrap(), Some(power::USB_C));
+    assert_eq!(
+        guarded.entry(Duration::from_secs(2)).await.unwrap(),
+        Some((ObservedPerformance::BalancedAutomatic, Some(power::USB_C)))
+    );
     guarded.queried_once(reads, sent);
 
     let lease = guarded
@@ -374,15 +398,219 @@ async fn the_entry_query_is_never_issued_while_fenced_or_delegated() {
         .await
         .expect("a delegation");
     let exchanges = guarded.mailbox_exchanges();
-    assert_eq!(query().await.unwrap(), None);
+    assert_eq!(guarded.entry(Duration::from_secs(2)).await.unwrap(), None);
     assert_eq!(guarded.mailbox_exchanges(), exchanges);
     drop(lease);
 
     guarded.hold().set(StartupDisposition::Unresolved);
     let exchanges = guarded.mailbox_exchanges();
-    assert_eq!(query().await.unwrap(), None);
+    assert_eq!(guarded.entry(Duration::from_secs(2)).await.unwrap(), None);
     assert_eq!(guarded.mailbox_exchanges(), exchanges);
     guarded.rig.stop().await;
+}
+
+/// The entry judges the preset the device reports under the gate, not the
+/// one the request's status observed before it (managed reads it again,
+/// `ServiceControlRuntime.FanStop.cs` 182-186): a pair that is not Balanced
+/// refuses the Stop with managed's reply and sends no 07/8C query, and a
+/// Balanced pair admits it whatever the status said.
+#[tokio::test]
+async fn a_stop_is_judged_on_the_preset_the_device_reads_under_the_gate() {
+    for (observed, now, admitted) in [
+        // The device left Balanced after the status read it.
+        ([0, 0], [2, 2], false),
+        // It was never Balanced.
+        ([2, 2], [2, 2], false),
+        // It became Balanced after the status read Performance.
+        ([2, 2], [0, 0], true),
+    ] {
+        let guarded = guarded();
+        guarded.rig.port.state.lock().unwrap().selectors = observed;
+        fresh_observe(&guarded.rig).await;
+        guarded.rig.port.state.lock().unwrap().selectors = now;
+        let (reads, sent) = guarded.since();
+        if admitted {
+            assert_eq!(
+                guarded.stop(1).await,
+                json!({"status": 1, "message": STOPPED})
+            );
+            guarded.queried_once(reads, sent);
+        } else {
+            assert_eq!(
+                guarded.rig.request(mode(1, 1)).await["result"],
+                refused_reply(),
+                "{observed:?} {now:?}"
+            );
+            assert!(guarded.client.calls().is_empty());
+            assert_eq!(guarded.power_reads(), reads, "no 07/8C query");
+            let s = guarded.rig.port.state.lock().unwrap();
+            let since = &s.sent[sent..];
+            assert!(
+                since
+                    .iter()
+                    .all(|(class, command, ..)| (*class, *command) == (13, 0x82)),
+                "{since:?}"
+            );
+        }
+        guarded.rig.stop().await;
+    }
+}
+
+/// A Stop that waits for the gate behind another connection's Performance
+/// write is judged on the Performance the write left, though its status
+/// was observed at Balanced before the write landed.
+#[tokio::test]
+async fn a_stop_queued_behind_a_performance_write_is_refused() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    let entered = guarded.rig.entered.get();
+    let release = Arc::new(AtomicBool::new(false));
+    guarded.rig.port.state.lock().unwrap().held_write = Some((1, release.clone()));
+    let performance = guarded.rig.set(1, value(2, 1));
+    let stop = guarded.rig.request(mode(2, 1));
+    tokio::pin!(performance);
+    tokio::pin!(stop);
+    let (mut performance_reply, mut stop_reply) = (None, None);
+    let began = std::time::Instant::now();
+    while performance_reply.is_none() || stop_reply.is_none() {
+        assert!(began.elapsed() < Duration::from_secs(60), "hung");
+        tokio::select! {
+            biased;
+            reply = &mut performance, if performance_reply.is_none() => performance_reply = Some(reply),
+            reply = &mut stop, if stop_reply.is_none() => stop_reply = Some(reply),
+            () = tokio::time::sleep(Duration::from_millis(1)) => {
+                // Both requests have entered and the write's first setter is
+                // held: the Stop waits behind it.
+                if guarded.rig.entered.get() >= entered + 2
+                    && guarded.rig.port.state.try_lock().is_ok_and(|s| s.writes == 1)
+                {
+                    release.store(true, Ordering::Release);
+                }
+            }
+        }
+    }
+    assert_eq!(performance_reply.unwrap()["result"]["status"], 1);
+    assert_eq!(stop_reply.unwrap()["result"], refused_reply());
+    assert_eq!(guarded.starts(), 0);
+    assert_eq!(guarded.rig.port.state.lock().unwrap().selectors, [2, 2]);
+    guarded.rig.stop().await;
+}
+
+/// A job that read a Balanced pair and a USB-C adapter and then failed to
+/// retire counts for nothing: the Stop is refused with managed's reply and
+/// nothing is dispatched, delegated or fenced.
+#[tokio::test]
+async fn an_entry_job_that_fails_after_its_reads_refuses_the_stop() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    guarded.rig.port.state.lock().unwrap().mutation_worker_error =
+        Some(Arc::new(|| io::Error::other("injected retirement failure")));
+    let (reads, sent) = guarded.since();
+    assert_eq!(
+        guarded.rig.request(mode(1, 1)).await["result"],
+        refused_reply()
+    );
+    guarded.queried_once(reads, sent);
+    assert!(guarded.client.calls().is_empty());
+    let hold = guarded.hold();
+    assert!(!hold.fenced() && !hold.delegated() && !hold.blocks());
+    // The failed worker's stop stays unconfirmed for the reader's drain
+    // (`ReadSource::drain_mutation`), as after any failed job.
+}
+
+/// The request's deadline bounds the entry: a job whose worker reads in
+/// time but is slow to retire refuses the Stop at the deadline instead of
+/// admitting it once the worker returns.
+#[tokio::test]
+async fn a_late_entry_job_refuses_the_stop_at_the_request_deadline() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    let status = guarded.status().await;
+    let gate = Arc::new(AtomicBool::new(false));
+    let held = gate.clone();
+    guarded.rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+        while !held.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }));
+    let began = std::time::Instant::now();
+    let request = guarded.rig.runtime.fan_stop(
+        guarded.mailbox.clone(),
+        USER,
+        SID.into(),
+        FanStopRequest::Mode(1),
+        status,
+        tokio::time::Instant::now() + Duration::from_secs(1),
+    );
+    // Bounded, so a request that admitted the Stop and waits on the parked
+    // worker fails instead of hanging.
+    let result = tokio::time::timeout(Duration::from_secs(10), request).await;
+    let elapsed = began.elapsed();
+    gate.store(true, Ordering::Release);
+    let (outcome, _) = result.expect("the request ends by its deadline").unwrap();
+    assert_eq!(serde_json::to_value(outcome).unwrap(), refused_reply());
+    assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
+    assert_eq!(guarded.starts(), 0);
+    assert!(!guarded.hold().fenced());
+    guarded.rig.stop().await;
+}
+
+/// The deadline also bounds the wait for the reader: a held observation
+/// keeps the lane, and the entry gives up at its deadline without an
+/// exchange. Once the observation is released the next entry reads.
+#[tokio::test]
+async fn the_request_deadline_bounds_the_entry_s_wait_for_the_lane() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    let held = Arc::new(AtomicBool::new(false));
+    read_worker_restart::abandon_held_read(&guarded.rig, &held).await;
+    let reads = guarded.power_reads();
+    let began = std::time::Instant::now();
+    let entry = tokio::time::timeout(
+        Duration::from_secs(20),
+        guarded.entry(Duration::from_millis(400)),
+    )
+    .await
+    .expect("the deadline bounds the wait");
+    assert_eq!(entry.unwrap(), None);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert_eq!(guarded.power_reads(), reads);
+    read_worker_restart::release_held_read(&guarded.rig, &held);
+    let entry = guarded.entry(Duration::from_secs(3)).await.unwrap();
+    assert_eq!(entry.and_then(|(_, supply)| supply), Some(power::USB_C));
+    guarded.rig.stop().await;
+}
+
+/// Fatal admission evidence the entry job finds ends the request with that
+/// error once the controller has refused the Stop: nothing is dispatched.
+#[tokio::test]
+async fn fatal_evidence_found_by_the_entry_ends_the_request() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    let status = guarded.status().await;
+    let custody = guarded.rig.custody.clone();
+    guarded.rig.port.state.lock().unwrap().on_power = Some(Arc::new(move |_| {
+        custody.fatal_health.store(true, Ordering::Release);
+    }));
+    let reads = guarded.power_reads();
+    let result = guarded
+        .rig
+        .runtime
+        .fan_stop(
+            guarded.mailbox.clone(),
+            USER,
+            SID.into(),
+            FanStopRequest::Mode(1),
+            status,
+            tokio::time::Instant::now() + Duration::from_secs(6),
+        )
+        .await;
+    let Err(error) = result else {
+        panic!("the request was answered");
+    };
+    assert!(is_fatal_admission(&error), "{error}");
+    assert!(guarded.client.calls().is_empty());
+    assert_eq!(guarded.power_reads(), reads + 1);
 }
 
 /// A manual Stop delegates the control hardware before it dispatches; while

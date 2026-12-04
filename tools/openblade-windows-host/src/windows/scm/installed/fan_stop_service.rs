@@ -45,6 +45,7 @@ use super::backend::{Backend, Lease};
 use super::controller::{
     AUTOMATIC_CLEANUP_BUDGET, AcquireError, Context, Delegate, Guardian, Reply, Verdict, View,
 };
+use crate::discovery::performance::FanStopEntryJob;
 use crate::installed::readiness::fan_stop_startup::{Startup, Undelegated};
 use crate::installed::readiness::mailbox_read::ReadSource;
 use crate::service_status::fan_stop::state;
@@ -392,7 +393,13 @@ fn outcome(reply: Reply) -> Outcome {
 /// Windows says so, and otherwise the class the pair's last write step read
 /// from the adapter, while Windows power is still at that reading's
 /// generation (`Storage::observed_power`). A projection queries no device;
-/// the Stop request itself reads the adapter (`Request::admission`).
+/// the Stop request itself reads the device (`Request::admission`).
+///
+/// Only the performance, fan and lighting write steps write that class
+/// (`observe_power` in `thermal_mutation`, `fan_mutation` and
+/// `lighting_mutation`); this projection and the profile convergence
+/// (`thermal_mutation::convergence_power`) read it. The entry reading records
+/// nothing into it.
 fn classified_power(storage: &Storage, fresh: &dyn Fresh) -> Option<i32> {
     if fresh.on_battery()? {
         return Some(power::BATTERY);
@@ -447,10 +454,10 @@ struct Request<'a> {
     service: &'a Service,
     captured: Captured<'a>,
     /// The capture the request took as it entered: its store, and the
-    /// fresh admission its adapter query runs under.
+    /// fresh admission its entry reading runs under.
     entry: Option<(Arc<Storage>, Arc<dyn Fresh>)>,
     status: &'a Snapshot,
-    /// The request's deadline, which bounds the adapter query.
+    /// The request's deadline, which bounds the entry reading.
     deadline: Instant,
 }
 
@@ -465,23 +472,24 @@ impl Context for Request<'_> {
         self.service.hold.evident()
     }
 
-    /// Managed `ReadFanStopServiceAdmissionAsync` before delegation, over
-    /// the read the request made just before it took the gate and a fresh
-    /// adapter query (`Runtime::fan_stop_entry_power`). The adapter is
-    /// queried only once every other entry condition holds, so a request
-    /// those refuse sends nothing; managed queries first, and refuses with
-    /// the same reply. The transaction is judged before the query, so a
-    /// query that fails refuses the entry without fencing it.
+    /// Managed `ReadFanStopServiceAdmissionAsync` before delegation: the
+    /// pair and the supply read under the gate (`Runtime::fan_stop_entry`),
+    /// so a preset another connection's write changed while this request
+    /// waited is judged as the device now reports it. The device is read
+    /// only once the request's status verified it and every condition that
+    /// needs no reading holds, so a request those refuse sends nothing;
+    /// managed reads first, and refuses with the same reply. The
+    /// transaction is judged before the read, so a read that fails refuses
+    /// the entry without fencing it. A pair that was not read refuses it
+    /// with the same reply.
     fn admission(&self) -> Pin<Box<dyn Future<Output = io::Result<Admission>> + '_>> {
         Box::pin(async move {
             let captured = self.captured.admitted();
             let reader = self.captured.reader;
             // Only a read of the exact verified device leaves a confirmed
             // preset, and the status drops it when that read expires.
-            let exact_device_verified =
-                self.status.confirmed_preset().is_some() && self.has_evidence();
+            let verified = self.status.confirmed_preset().is_some() && self.has_evidence();
             let system_active = captured && !self.ended();
-            let profile_in_scope = self.status.confirmed_preset() == Some(BALANCED);
             // Managed `!pendingWriteConfirmations.HasPending`
             // (`ServiceControlRuntime.FanStop.cs` 194-196) includes an
             // unconfirmed lighting write (`ServiceControlRuntime.cs`
@@ -494,27 +502,24 @@ impl Context for Request<'_> {
                     .entry
                     .as_ref()
                     .is_some_and(|(storage, _)| storage.pending());
-            let supply = match &self.entry {
-                Some((_, fresh))
-                    if exact_device_verified
-                        && system_active
-                        && profile_in_scope
-                        && transaction_resolved =>
-                {
+            let reading = match &self.entry {
+                Some((_, fresh)) if verified && system_active && transaction_resolved => {
                     self.captured
                         .runtime
-                        .fan_stop_entry_power(reader, fresh.clone(), self.deadline)
+                        .fan_stop_entry(reader, fresh.clone(), self.deadline)
                         .await?
                 }
                 _ => None,
             };
+            let supply = reading.and_then(|reading| reading.supply);
             Ok(Admission {
-                exact_device_verified,
+                exact_device_verified: reading.is_some(),
                 controllers_absent: captured,
                 power_known: supply.is_some_and(|supply| supply != power::EXTERNAL_UNKNOWN),
                 session_admitted: captured,
                 system_active,
-                profile_in_scope,
+                profile_in_scope: reading
+                    .is_some_and(|reading| FanStopEntryJob::profile_in_scope(reading.performance)),
                 power_in_scope: supply == Some(power::USB_C),
                 temperature_safe: true,
                 ownership_confirmed: false,
@@ -683,7 +688,7 @@ impl Runtime {
     /// Managed `SetFanStopModeAsync` under the operation gate, after the
     /// session check. A dropped request leaves the outcome to the next
     /// maintenance pass. `deadline` is the request's, which bounds the
-    /// entry's adapter query; the owner's confirmation has its own budget.
+    /// entry reading; the owner's confirmation has its own budget.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn fan_stop_mode(
         &self,
@@ -749,7 +754,7 @@ impl Runtime {
         let reply = service.guardian.set_mode(stop, &context).await;
         service.publish_continuity(|| context.captured.admitted());
         self.publish_fan_stop(service);
-        // Fatal evidence the entry's adapter query found ends the request,
+        // Fatal evidence the entry reading found ends the request,
         // as every writer's does.
         verify_retained_failure(&self.fatal)?;
         Ok(outcome(reply))
