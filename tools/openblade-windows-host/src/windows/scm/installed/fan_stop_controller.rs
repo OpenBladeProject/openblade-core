@@ -102,8 +102,9 @@ pub(super) trait Delegate {
 pub(super) trait Context {
     /// Managed `Capabilities.HasFanStopEvidence`.
     fn has_evidence(&self) -> bool;
-    /// Managed `ReadAdmissionAsync` (`ReadFanStopServiceAdmissionAsync`).
-    fn admission(&self) -> io::Result<Admission>;
+    /// Managed `ReadAdmissionAsync` (`ReadFanStopServiceAdmissionAsync`),
+    /// which may read the device before a Stop is delegated.
+    fn admission(&self) -> Pin<Box<dyn Future<Output = io::Result<Admission>> + '_>>;
     /// Managed `stillAdmitted` (`FanStopCommandAdmitted`).
     fn command_admitted(&self) -> bool;
     /// Managed `requestAdmitted` (the caller still controls the session).
@@ -501,7 +502,7 @@ impl Guardian {
                 "Fan-stop entry is closed by the service lifecycle or configuration.",
             );
         }
-        let Ok(admission) = context.admission() else {
+        let Ok(admission) = context.admission().await else {
             return Reply::blocked("Guardian safety admission could not be observed.");
         };
         let normal = context.normal_fan_control();
@@ -722,7 +723,7 @@ impl Guardian {
                 self.controller.borrow().message_or(RELEASED),
             ));
         }
-        let Ok(admission) = context.admission() else {
+        let Ok(admission) = context.admission().await else {
             return Some(
                 self.controller
                     .borrow_mut()

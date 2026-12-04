@@ -4222,6 +4222,7 @@ readers refuse its feature and its capability marker by name.
 | `fan_stop_controller` | `FanStopController.cs` 392-417, 446-657 | The status, a manual Stop or Auto, the owned handback and its reconciliation. |
 | `fan_stop_service` | `ServiceControlRuntime.FanStop.cs` | The request, the maintenance pass, the lifecycle releases, the power boundary and what the pump reads. |
 | `fan_stop_firmware` | `FanStopFirmwareAvailability.cs` | Whether a reviewed contract exists for the host and its EC firmware. |
+| `fan_stop_entry`, `performance::fan_stop_entry` | `ServiceControlRuntime.FanStop.cs` 176-198 (`ReadFanStopServiceAdmissionAsync`), `ServiceControlRuntime.cs` 17701-17868 (`ResolveCurrentPowerSourceAsync`) | The entry admission's reading: its permit, and the read-only 0D/82 and 07/8C job the mutation Reader runs. |
 | `fan_stop_startup` | `WindowsVerifiedBladeDeviceProvider.cs` 3195-3250 | The startup fence, the delegation flag and a fence raised later, shared by every writer. |
 
 The production composition (`status_source.rs`) builds the controller over
@@ -4233,6 +4234,36 @@ The Service inspects the guardian store once at start
 status, every writer and the client share that disposition, as managed's
 client reads it once at construction. When the client's installation
 checks fail it reports the guardian unavailable and starts nothing.
+
+Entry reading. A Stop request reads the device afresh under the operation
+gate, as managed's `ReadFanStopServiceAdmissionAsync` does before
+delegation: the thermal pair (`ReadPerformanceFanStateAsync`) and then the
+supply (`ResolveCurrentPowerSourceAsync`). It runs one read-only job through
+`ReadSource::mutate`, under the request capture's fresh exact-device
+admission before each exchange, serialized with every other HID job, and
+bounded by the request's deadline, both the wait for the lane and the job.
+The request runs the job only on Windows AC: Windows battery or unknown
+power refuses the Stop whatever the device reads. The job reads the 0D/82
+pair without the Custom level getters (0D/87), as the fan recipes read
+their confirmations, within the 3 s every observation's pair read has; only
+a Balanced pair is followed by one shared typed 07/8C query
+(`Attempt::read_power`). The entry takes the device and the Balanced preset
+from that pair (`fan_stop_service::entry_admission`), so a preset another
+connection's write changed while the request waited for the gate refuses
+the Stop. The 07/8C reply decodes to managed's `PowerSource`: a full
+adapter is `PluggedIn`, a limited one `UsbC`, and one that classifies
+nothing, or reads battery against Windows AC, `ExternalUnknown`. Windows
+battery by the end of the job makes the supply `Battery`. Only `UsbC`
+admits the Stop. The job sends no setter and records no class, and a
+Windows change while the query is in flight leaves no class. A failed,
+timed-out or malformed 07/8C read classifies nothing, and the Stop is
+refused with managed's admission reply. A job that brings back no pair (a
+failed or late pair read, a job that fails to retire, one past the
+deadline, or one whose admission was lost) refuses it as unobserved,
+managed's reply when its read throws (`FanStopController.cs` 535-537).
+Neither is retried or fenced. Fatal admission evidence the job finds ends
+the request. The reading is not issued while recovery is required or the
+hardware is delegated.
 
 Hardware delegation. `ReadSource::delegate_fan_stop` sets the delegation
 flag first and then waits for the serialization every read and job holds,
@@ -4295,10 +4326,39 @@ Deviations from managed:
   and refused when older than 3 s; managed reads volatile fields at each
   beat. The Service's stop and the low-power gate are read on the pump's
   thread.
-- The entry admission takes the confirmed preset from the read the request
-  made, and the supply from the class the pair's last write step read from
-  the adapter while Windows power is unchanged; managed reads the adapter.
+- The entry's adapter query reads once, as every native class decision
+  does, where managed takes up to five samples and needs two agreeing known
+  ones: one failed query refuses the Stop, and one USB-C reading admits it.
   The owner classifies the adapter itself before it acquires anything.
+- The device is read only on Windows AC, once the request's status
+  verified it and every condition that needs no reading holds, and the
+  adapter only after a Balanced pair; managed reads first and refuses those
+  with the same reply.
+- The status must carry a confirmed preset for the entry to read the
+  device. Managed's `exact` is `DeviceVerified` with the Fan Stop evidence
+  (`ServiceControlRuntime.FanStop.cs` 181), and it reads the pair under the
+  gate whatever preset the status holds (182-186). A device whose status
+  had no preset, such as Balanced with manual fans, and that is Balanced
+  Automatic by the time the gate is taken is refused here unread where
+  managed admits the Stop. This fails closed: the next status that confirms
+  Balanced admits it.
+- `canStop` projects the preset from the status and the supply from the
+  class the pair's last write step read from the adapter, while Windows
+  power is unchanged. Managed's maintenance (`MaintainFanStopAsync`,
+  `ServiceControlRuntime.FanStop.cs` 258-310) reads both through the same
+  admission (`FanStopController.RefreshAsync`, 104-118; the refresh at
+  300-306). It runs every second from `ServiceFanCurveLoop`, once at startup
+  (`ServiceStartupCoordinator.cs` 91) and on each guardian snapshot
+  notification (`ServiceControlRuntime.FanStop.cs` 127), and is skipped
+  while automatic Fan Stop is off, nothing is owned, and the backend or the
+  Fan Stop evidence is missing (260-266). Doing that here as the entry does
+  would add a mutation-lane job, which stops the observation reader, to the
+  500 ms idle maintenance pass, and needs a capture the idle pass does not
+  hold; the Stop request itself always reads afresh. The alternative is a
+  read-lane 07/8C query on the existing observation job, as `Queries`
+  carries the fan RPM and MCU version reads, which does not stop the
+  reader. It must be scheduled before the native guardian Stop is the
+  user-facing backend.
 - The owned admission keeps the profile, the power scope and the
   transaction as admitted at entry: the native status drops its confirmed
   state when observation stops.
@@ -4314,7 +4374,7 @@ Deviations from managed:
   publishes the owner's adapter reading (`ObserveGuardianPowerSource`).
 - Managed retires ordinary manual-fan ownership at a confirmed Stop
   (`AdvanceFanAuthorityEpoch`). Native does not: on RZ09-0581 manual fans
-  leave no confirmed preset, so the entry admission, which needs a confirmed
+  leave no preset in the pair, so the entry admission, which needs a
   Balanced one, refuses a Stop while the Service's manual fans are in
   effect. An ownership record left over fans that something else returned to
   Automatic is kept; Stop's handback then finds nothing to change.
@@ -4325,9 +4385,8 @@ Deviations from managed:
   handed back by the owner on its own, and the next start finds its
   reservation unresolved.
 
-Left for later: automatic Stop entry, Resume automatic Stop, the guardian's
-NVML refusal diagnostics, and a read-only adapter query for the entry
-admission. The fixture replay `fan_stop_guardian.rs` still coexists with
+Left for later: automatic Stop entry, Resume automatic Stop, and the
+guardian's NVML refusal diagnostics. The fixture replay `fan_stop_guardian.rs` still coexists with
 this backend, driven only by the development host's Fan Stop scenario; its
 retirement is a later item: until then the two models of the policy must be
 kept in step.

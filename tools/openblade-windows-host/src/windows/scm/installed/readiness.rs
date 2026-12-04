@@ -1263,7 +1263,10 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
     ) {
         return RECIPE_BUDGET;
     }
-    // So does a Fan Stop request, which writes no hardware either.
+    // So does a Fan Stop request, which writes no hardware either. A guardian
+    // Stop's entry reads the device within its deadline: this budget, or
+    // `RECONCILE_BUDGET` with profile triggers (`reconciles`). The lane bounds
+    // the entry job itself by `RECIPE_BUDGET` from its start.
     #[cfg(feature = "service-fan-stop-v1")]
     if matches!(
         request,

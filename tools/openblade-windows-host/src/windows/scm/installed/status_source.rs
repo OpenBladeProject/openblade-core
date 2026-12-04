@@ -1369,14 +1369,9 @@ impl StatusSource for GuardedStatus {
                         }
                         _ => FanStopRequest::Resume,
                     };
-                    let message = publisher
-                        .borrow()
-                        .active
-                        .fan_stop_message()
-                        .map(str::to_owned);
                     let observed = publisher.borrow().active.clone();
                     let (outcome, changed) = runtime
-                        .fan_stop(mailbox.clone(), caller, sid, request, message, observed)
+                        .fan_stop(mailbox.clone(), caller, sid, request, observed, deadline)
                         .await?;
                     if !changed {
                         return Ok((outcome, None));

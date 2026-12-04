@@ -33,6 +33,9 @@ mod backend;
 #[path = "fan_stop_controller.rs"]
 mod controller;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_entry.rs"]
+mod entry;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_firmware.rs"]
 pub(super) mod firmware;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -129,22 +132,24 @@ fn controls_session(caller: &Caller) -> bool {
 
 impl Runtime {
     /// The reply, and whether the published Fan Stop projection changed.
-    /// `message` is the published Fan Stop status message, which managed's
-    /// guardian path replies with when it refuses a mode.
+    /// `status` is the status the request observed before it took the gate:
+    /// whether the entry admission may read the device, and the published
+    /// Fan Stop status message managed's guardian path replies with when it
+    /// refuses a mode.
     pub(in super::super) async fn fan_stop(
         &self,
         mailbox: MailboxSource,
         caller: Caller,
         sid: String,
         request: FanStopRequest,
-        message: Option<String>,
-        // The status the request observed before it took the gate: the
-        // guardian controller's entry admission. Unused without it.
+        status: Snapshot,
+        // The request's deadline, which bounds the guardian entry reading.
+        // Unused without it.
         #[cfg_attr(
             not(feature = "service-fan-stop-guardian-client-v1"),
             allow(unused_variables)
         )]
-        status: Snapshot,
+        deadline: Instant,
     ) -> io::Result<(Outcome, bool)> {
         #[cfg(test)]
         self.entered.set(self.entered.get() + 1);
@@ -182,12 +187,13 @@ impl Runtime {
                             &sid,
                             mode != AUTOMATIC,
                             &status,
+                            deadline,
                         )
                         .await?;
                     return Ok((outcome, true));
                 }
                 Ok((
-                    Outcome::blocked(message.unwrap_or_else(|| UNAVAILABLE.into())),
+                    Outcome::blocked(status.fan_stop_message().unwrap_or(UNAVAILABLE)),
                     changed,
                 ))
             }

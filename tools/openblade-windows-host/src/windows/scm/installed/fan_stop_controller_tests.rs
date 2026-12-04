@@ -97,10 +97,12 @@ impl Context for Probe {
     fn has_evidence(&self) -> bool {
         self.evidence.get()
     }
-    fn admission(&self) -> io::Result<Admission> {
-        self.admission
-            .get()
-            .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
+    fn admission(&self) -> Pin<Box<dyn Future<Output = io::Result<Admission>> + '_>> {
+        Box::pin(std::future::ready(
+            self.admission
+                .get()
+                .ok_or_else(|| io::ErrorKind::PermissionDenied.into()),
+        ))
     }
     fn command_admitted(&self) -> bool {
         self.command.get()

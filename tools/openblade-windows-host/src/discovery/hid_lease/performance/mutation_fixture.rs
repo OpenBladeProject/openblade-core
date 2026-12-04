@@ -1154,6 +1154,9 @@ impl Port for MemoryPort {
         self.matrix.as_mut()?.take()
     }
 }
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_entry_tests.rs"]
+mod fan_stop_entry_tests;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_render_tests.rs"]
 mod lighting_render_tests;

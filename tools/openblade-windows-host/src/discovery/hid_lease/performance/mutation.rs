@@ -90,6 +90,13 @@ pub(crate) trait Permit: Send + Sync {
     fn one_shot(&self) -> Option<&super::OneShotJob> {
         None
     }
+    /// The read-only Fan Stop entry job this permit carries, if it is one
+    /// (`Reader::apply_fan_stop_entry`). Its pair is the job's observation;
+    /// its supply travels through the job.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn fan_stop_entry(&self) -> Option<&super::FanStopEntryJob> {
+        None
+    }
     /// Admits a lighting job at class `power`, which the job classified under
     /// its own admission (`Reader::lighting_power`), and stores its intent:
     /// whether the intent was stored, and so whether the job may continue.
@@ -440,6 +447,12 @@ impl<P: Port> Reader<P, ReadAdmission> {
         if let Some(job) = permit.one_shot() {
             self.apply_one_shot(permit, job, limit).await;
             return None;
+        }
+        // The Fan Stop entry reads the pair and the adapter and sends no
+        // setter.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(job) = permit.fan_stop_entry() {
+            return self.apply_fan_stop_entry(permit, job, limit).await;
         }
         if let Some(enabled) = permit.temporary_target() {
             self.apply_temporary_charge(permit, enabled, limit).await;

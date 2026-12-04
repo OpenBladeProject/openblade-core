@@ -115,3 +115,88 @@ fn history_names_each_state_as_managed_interpolates_it() {
         assert_eq!(state_name(value), name);
     }
 }
+
+/// What the entry admits comes from the reading under the gate alone: a
+/// pair out of scope refuses a Stop whatever the adapter read, a supply
+/// other than USB-C refuses it, and no reading leaves the device
+/// unverified. Only a Balanced pair on a limited adapter can stop the fans.
+#[test]
+fn the_entry_admission_is_the_reading_under_the_gate() {
+    let reading = |performance, supply| {
+        Some(EntryReading {
+            performance,
+            supply,
+        })
+    };
+    let admitted = entry_admission(
+        reading(ObservedPerformance::BalancedAutomatic, Some(power::USB_C)),
+        true,
+        true,
+        true,
+    );
+    assert!(admitted.can_stop(), "{admitted:?}");
+    assert_eq!(admitted.observed_power, Some(power::USB_C));
+
+    for performance in [
+        ObservedPerformance::PerformanceAutomatic,
+        ObservedPerformance::FixedMaximum,
+        ObservedPerformance::Custom {
+            manual: false,
+            levels: None,
+        },
+    ] {
+        let admission = entry_admission(reading(performance, Some(power::USB_C)), true, true, true);
+        assert!(admission.exact_device_verified && admission.power_in_scope);
+        assert!(!admission.profile_in_scope, "{performance:?}");
+        assert!(!admission.can_stop(), "{performance:?}");
+    }
+
+    for supply in [
+        Some(power::BATTERY),
+        Some(power::PLUGGED_IN),
+        Some(power::EXTERNAL_UNKNOWN),
+        None,
+    ] {
+        let admission = entry_admission(
+            reading(ObservedPerformance::BalancedAutomatic, supply),
+            true,
+            true,
+            true,
+        );
+        assert!(admission.profile_in_scope, "{supply:?}");
+        assert!(!admission.can_stop(), "{supply:?}");
+        assert_eq!(
+            admission.power_known,
+            supply.is_some_and(|supply| supply != power::EXTERNAL_UNKNOWN)
+        );
+    }
+
+    let unread = entry_admission(None, true, true, true);
+    assert!(!unread.exact_device_verified && !unread.profile_in_scope);
+    assert_eq!(unread.observed_power, None);
+    assert!(!unread.can_stop());
+    assert!(!unread.ownership_confirmed);
+
+    // The conditions that need no reading pass through.
+    let refused = entry_admission(
+        reading(ObservedPerformance::BalancedAutomatic, Some(power::USB_C)),
+        false,
+        false,
+        false,
+    );
+    assert!(!refused.controllers_absent && !refused.session_admitted);
+    assert!(!refused.system_active && !refused.transaction_resolved);
+}
+
+/// One spelling of managed's Balanced scope, for the status's projection
+/// and the pair the entry read.
+#[test]
+fn only_balanced_is_in_the_stop_s_profile_scope() {
+    assert!(balanced(Some(BALANCED)));
+    for preset in [None, Some(0), Some(2), Some(3)] {
+        assert!(!balanced(preset), "{preset:?}");
+    }
+    assert!(profile_in_scope(ObservedPerformance::BalancedAutomatic));
+    assert!(!profile_in_scope(ObservedPerformance::PerformanceAutomatic));
+    assert!(!profile_in_scope(ObservedPerformance::FixedMaximum));
+}
