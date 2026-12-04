@@ -53,7 +53,16 @@ function Assert-PipeState([int]$Expected) {
 }
 
 function Get-ServiceEvidence {
-    Get-CimInstance Win32_Service -Filter "Name='$name'" -OperationTimeoutSec 5
+    # A hosted runner's WMI provider can stall one query; the service state it
+    # reports is read again, never assumed. Other failures are not retried.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            return Get-CimInstance Win32_Service -Filter "Name='$name'" -OperationTimeoutSec 10
+        } catch {
+            if ($attempt -ge 3 -or "$_" -notmatch '^Timed out') { throw }
+            Write-Host "Win32_Service query timed out (attempt $attempt); retrying."
+        }
+    }
 }
 
 function Stop-SmokeService {
