@@ -3294,8 +3294,8 @@ resetting itself, once valid samples have been cool for
 `secondsBelowLimits`. Cool is CPU below its limit, GPU below its limit
 unless powered down, and, in the Auto end mode, an inactive GPU. The host
 keeps every precondition (settings, eligibility, power, admission, session,
-lifecycle) and calls `reset` where managed resets; the Service does not use
-the timer yet. Two differences in shape, not behaviour: managed's separate
+lifecycle) and calls `reset` where managed resets; the Service's monitor is
+[Automatic Stop](#automatic-stop-slice-7e). Two differences in shape, not behaviour: managed's separate
 epoch check before the read is folded into `observe`, which is equivalent
 because the eligibility must be unchanged across the read for `observe` to
 run at all; and the sample's age is computed from the acquisition's ticks,
@@ -3403,7 +3403,8 @@ writer (`a_fenced_startup_*`).
   defaults. `batterySaverFanStopStatus` stays absent.
 - Automatic Stop pauses at managed's mode, session and lifecycle
   boundaries here too, so the published pause reason follows managed's.
-  Without a guardian nothing can enter automatic Stop, and the power,
+  Without a guardian and the automatic monitor nothing can enter automatic
+  Stop, and without a guardian the power,
   recovery and completion pauses, which only a guardian's maintenance pass
   raises, are not taken
   ([Automatic Stop eligibility](#automatic-stop-eligibility-slice-7b)).
@@ -4540,8 +4541,8 @@ Deviations from managed:
   handed back by the owner on its own, and the next start finds its
   reservation unresolved.
 
-Left for later: automatic Stop entry (its cool interval and monitor) and
-the guardian's NVML refusal diagnostics. The fixture replay
+Left for later: the guardian's NVML refusal diagnostics. Automatic Stop
+entry is [Automatic Stop](#automatic-stop-slice-7e). The fixture replay
 `fan_stop_guardian.rs` still coexists with
 this backend, driven only by the development host's Fan Stop scenario; its
 retirement is a later item: until then the two models of the policy must be
@@ -4579,8 +4580,9 @@ sends no HID report and never stops the reader. It yields managed's
 the guardian's `Temperatures`, which would start a second CPU helper.
 
 It builds with `service-live-readings-v1` and
-`service-fan-stop-guardian-client-v1` together, the features the automatic
-monitor (slice 7e) will imply, and nothing calls it in production yet.
+`service-fan-stop-guardian-client-v1` together, features the automatic
+monitor (`service-fan-stop-automatic-v1`) implies; the monitor is its only
+caller ([Automatic Stop](#automatic-stop-slice-7e)).
 
 Deviations from managed:
 
@@ -4689,7 +4691,8 @@ observed. It is built wherever `service-fan-stop-v1` is, and every pause
 site goes through `Runtime::fan_stop_boundary`, so it has one owner.
 Without a guardian nothing enters automatic Stop, and a pause changes only
 the published `automationState` and `automationPauseReason`, as managed's
-does. Entry and its cool interval are later slices.
+does. The monitor that enters automatic Stop is
+[Automatic Stop](#automatic-stop-slice-7e).
 
 Ingress. A Fan Stop request's session check, the activation of its pair,
 an Automatic request's `ManualAuto` pause and the eligibility an enable or
@@ -4804,8 +4807,9 @@ Deviations from managed:
   after it.
 - A resume whose request capture is refused replies the capture's reason,
   as a settings save does.
-- Fan Stop recovery pauses in the maintenance pass; managed raises it in
-  its automatic monitor, which is a later slice here.
+- Fan Stop recovery pauses in the maintenance pass as well as in the
+  automatic monitor, where managed raises it
+  ([Automatic Stop](#automatic-stop-slice-7e)).
 - Low power pauses in `prepare_for_low_power` and again in the guardian's
   lifecycle release, as managed does; the second changes nothing published.
 - A changed application report and a lease expiry pause only with the
@@ -4822,12 +4826,189 @@ Deviations from managed:
   lifecycle triggers; the low-power preparation's pause needs keyboard
   Driver mode, which runs it; the Service-stop and low-power handback pause
   needs a guardian. A guardian composition without the triggers or Driver
-  mode therefore crosses a suspend without a pause. Nothing enters automatic
-  Stop before the entry slice, so this changes only the published state.
+  mode therefore crosses a suspend without a pause. The automatic monitor's
+  feature implies the lifecycle triggers, and its capture refuses in low
+  power, so a composition that can enter automatic Stop never enters it
+  across a suspend; without the monitor this changes only the published
+  state.
 - The slept rule pauses on any gap of 5 s (`SLEPT`) or more between ticks
   that take the gate, a sleep without a suspend notice or not: a power event
   whose tick waited behind a Stop's confirmation for that long pauses too.
   It fails safe; managed pauses only at its resume validation.
+
+## Automatic Stop (slice 7e)
+
+`service-fan-stop-automatic-v1` adds managed's automatic Stop monitor
+(`MaintainAutomaticFanStopAsync`, `ServiceControlRuntime.FanStopAutomation.cs`
+195-259). It implies the guardian client, live readings (the temperature
+sample of slice 7d) and the lifecycle triggers (the lifecycle epoch a run
+keys its capture on). Without it nothing enters automatic Stop.
+
+The monitor. The readiness Fan Stop loop (`maintain_fan_stop_loop`) keeps
+one monitor run in flight (`MonitorSlot`). A run starts only at a
+maintenance interval tick, after that tick's pass, with no run in flight and
+at least `MONITOR_TICKS` maintenance ticks (two, one `FAN_STOP_MONITOR`)
+since the last one started; a change of the guardian client's count wakes a
+pass and never a run. The ticks count from the tick a run started at, and a
+pass that ran late delays the start but not the next tick, so after a long
+pass two starts can be one maintenance interval (500 ms) apart. That
+spacing does not count toward the interval: the gap rule judges the
+samples. The passes that follow are polled beside the run, so they keep
+publishing what the owner's pump reads while the run holds the operation
+gate through a Stop's confirmation, and the controller's status (Starting,
+with `canReturnToAutomatic`, while the owner confirms), as managed's status
+reads its controller live; such a pass observes nothing. The run is also
+polled while the loop waits for the status source: the origin tick holds
+the source while its power step waits for the operation gate, which a run
+holds until it is polled to its end. Dropping the loop drops the run.
+
+A run (`Runtime::automatic_fan_stop`, in `fan_stop_automatic.rs`) judges the
+latest publication:
+
+1. Fan Stop recovery pauses an armed Stop with `SafetyCondition` and resets
+   the timer.
+2. Its preconditions, for the pair whose armed eligibility it waits on
+   (`Automation::armed_owner`): that pair's session (`monitor_session`: its
+   write capture authorizes now, the status names no potential controller,
+   the Service is not ending), its saved settings enabled, the transaction
+   resolved and the Stop its status projects (`fan_stop_can_stop`: nothing
+   owned or blocking the thermal writers, the device's Fan Stop evidence, a
+   Balanced or unread preset and a fresh USB-C class). A refusal resets the
+   timer.
+3. The temperature sample (`ReadSource::fan_stop_temperatures`). A sample
+   the workers refuse resets the timer; one that comes back late or not at
+   all is a canceled acquisition, which `CoolTimer::observe` resets.
+4. After the sample it waits for the operation gate at most `DECISION_WAIT`
+   (500 ms), never past the sample's maximum age; a gate held longer skips
+   the decision. The sample's completion time is taken once the gate is
+   held. Under the gate it checks again that the eligibility, the timer's
+   reset count, recovery, the thermal writers' block and the session are as
+   the run read them, and resets the timer otherwise. Nothing awaits
+   between the sample's completion time and `CoolTimer::observe`.
+5. At `Due` (the timer has reset itself) it takes a full capture and one
+   entry reading under the gate it holds (`fan_stop_entry_admission`, the
+   rule a Stop request uses, bounded at 5 s). Its supply feeds the power
+   boundary first. If the eligibility moved, the transaction is unresolved,
+   or the reading does not admit a Stop or does not complete (a mismatched
+   or unknown pair, an adapter query past the budget, a capture that stops
+   authorizing while it runs), the run ends without a further pause. Only
+   fatal admission evidence ends the run with an error, as it ends a
+   request.
+   Otherwise it configures the saved settings and enters the guardian Stop
+   a Stop request would, with a context (`Automatic`) whose request, entry
+   and continuation callbacks all require the eligibility the run read.
+   A Stop that does not apply, or a run dropped while it enters, pauses
+   with `AttemptFailed`, so it is never retried.
+
+Reset sites, as managed's `ResetAutomaticFanStopTimer`: every precondition
+or sample refusal above, a change across the sample, `Due`, every Fan Stop
+mode request once its session check passes, every settings save that
+changes them (managed returns before its reset when nothing changed), each
+released operation the completion
+observation sees, and every arm and disable (through the generation they
+move, on which `CoolTimer::observe` resets).
+
+Q8, the capture cost. `process_inventory::read` over 50 runs on the
+development host (428 processes) took 10.59 ms on average (p50 11.31, p90
+11.70, max 11.88). A write capture runs the inventory twice with its
+authorization, plus a service scan this measurement did not time, so a full
+capture per run costs more than 21 ms each second. A run therefore reuses
+the owner pair's last full capture while the lifecycle epoch it was taken
+at is current (`Monitor::kept`); every session and power event moves the
+epoch, and the status's potential controllers and the Service's end are
+checked on every run. The entry at `Due` always takes a full capture.
+Its limit: a run sees a competing controller only through the status's
+potential-controller list, which a subscriber's or a GET's refresh
+updates, so between refreshes the interval can keep counting across a
+controller the status does not name yet. The full capture at `Due`
+refuses the entry then, and the interval restarts.
+
+F5, the decision's wait for the gate. A lighting stream frame holds the
+operation gate from its `try_lock` to its write's completion, at most its
+500 ms `FRAME_BUDGET` (`lighting_stream.rs`), at 30 or 60 Hz; a
+brightness step holds it for one usage write and its repeats queue on it
+(`display_brightness_mutation.rs`). One second is a whole number of frame
+intervals at both rates, so in the worst case a decision that met a frame
+can meet the same phase a second later, when the sample latency and the
+run's start do not shift it, and two skipped decisions restart the
+interval (the gap rule: the next sample starts more than
+`MAXIMUM_SAMPLE_AGE` after the last one counted). An animated effect can
+therefore delay automatic Stop, for as long as the phase holds. The test fixtures complete a frame or a usage write
+at once and no physical run has timed one, so the hold is not measured;
+the frame budget bounds it. The decision therefore waits for the gate up
+to that bound (`DECISION_WAIT`), within the sample's maximum age, rather
+than depend on the hold being short.
+
+R1, a live reading behind a Fan Stop sample. A live-readings request queued
+on the GPU worker behind a Fan Stop sample waited `AFTER_READING` from its
+own reading, which an idle D0 GPU's NVML start outlasts: a scripted run
+with that start held 500 ms published a null GPU temperature 4 times in
+4. Managed's live read waits on the source's gate for the Fan Stop read.
+The worker now records the Fan Stop samples it holds (`FanStopSamples`),
+and a live request queued behind one waits until `AFTER_READING` after
+that sample's own time; the same run publishes 0 nulls in 4.
+
+Deviations from managed:
+
+- The sample runs outside the operation gate and the decision waits for
+  the gate at most `DECISION_WAIT`, where managed's whole pass holds it: a
+  sample of up to 2 s under the gate would hold every request. A gate held
+  longer, a request through its confirmation, skips the decision as a
+  skipped managed pass would, and the next sample's gap rule judges the
+  interval. Because a request can now reset the timer while a
+  sample is in flight without moving the generation (a mode request or a
+  save), the run also compares the timer's reset count, and a sample taken
+  across a reset is discarded.
+- A run's session check reuses the owner's capture while the lifecycle
+  epoch holds (Q8); managed's admission reads are cached state.
+- One entry reading at `Due` serves both the run's admission and the
+  controller's, where managed's pass and its `SetModeAsync` each read: both
+  run under one gate hold, so nothing can write between them.
+- An entry the reading at `Due` does not admit or complete resets without
+  pausing, where managed's refused `SetModeAsync` pauses `AttemptFailed`. The run's
+  supply check uses the class the reader kept, up to its maximum age old,
+  where managed's pass classifies afresh and would have reset the timer
+  before `Due`.
+- A stronger adapter the reading at `Due` finds pauses `PowerChanged`
+  before anything is dispatched; managed's refused `SetModeAsync` pauses an
+  eligibility its classification already paused. The same feed applies to
+  a Stop request's entry reading, as managed's `ChangePowerSourceCore` sees
+  every classification.
+- The confirmation's continuation also requires the eligibility the run
+  read; managed's checks the owned admission alone. A manual Auto or any
+  other boundary during the confirmation therefore returns the fans to
+  Auto at once, and the Automatic request that raised it finds nothing
+  owned.
+- A Stop that ended releases the delegation, which drops the reader's kept
+  class (slice 7c), so the monitor resets until the next maintenance read
+  keeps a fresh one, at most `INTERVAL` later.
+
+`readiness_tests/fan_stop_guardian_automatic.rs` drives the monitor through
+`StatusSource::monitor_fan_stop` over the scripted guardian client, with a
+scripted temperature source and clock (`Temperatures`): the opt-in and the
+30 s default, the restarted start state, the gap and backward-clock rules,
+refused, canceled, late, invalid and warm samples, a manual Auto before
+the Stop, during the sample and during the confirmation, Resume after a
+manual Auto, the thermal re-arm and the other end reasons' pauses, a
+failed and an uncertain start that is never retried, maintenance passes
+and notifications that never sample, low power, a locked session and
+another console session, the owner's continuity during a confirmation
+past its staleness bound, a dropped run, an entry the reading at `Due`
+refuses, an entry reading at `Due` that does not complete (a mismatched or
+unknown pair, a late adapter query, a refusing capture and a power notice
+during it), a stronger adapter at `Due`, the fence and a caller's
+delegation, the settings and refused-Stop resets, an unchanged save that
+keeps the interval, the status while a Stop confirms, a manual Stop
+confirmed during the sample, the decision's bounded wait for the gate, and
+the Q8 capture reuse. Two of its tests drive the readiness loop over that
+source in real time: an entry reading at `Due` that does not complete,
+after which the loop goes on, and the origin tick's power step during the
+entry reading with a temporary full charge as the charger goes, which
+completes once the reading does.
+`readiness_tests/fan_stop_monitor_loop.rs` drives the loop on the paused
+clock: one run per monitor interval at ticks only, never at a change, the
+passes beside a run in flight, the run polled while the loop waits for the
+source, and the run dropped with the loop.
 
 ## Submission, ambiguity and finite transport lifetime
 

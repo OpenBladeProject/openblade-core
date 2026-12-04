@@ -112,6 +112,18 @@ service-fan-stop-guardian-client-v1 = [
     "service-fan-stop-v1",
     "openblade-platform-windows/fan-stop-admission",
 ]
+# Automatic Stop (slice 7e): the monitor that samples the temperatures
+# every second while the console owner's automatic Stop is armed, and
+# enters a guardian Stop once they stay below the saved limits for the
+# saved interval. It needs the Service's temperature workers (live
+# readings) and the console activation and resume boundaries (profile
+# triggers). No packaged composition implies it; it extends the guardian
+# client feature, which both package readers refuse by name.
+service-fan-stop-automatic-v1 = [
+    "service-fan-stop-guardian-client-v1",
+    "service-live-readings-v1",
+    "service-profile-triggers-v1",
+]
 # The scripted guardian client (`fan_stop_client::fake`) for tests outside
 # the library: the Service candidate's tests are another crate, so the
 # library's `cfg(test)` does not reach them. Only the dev-dependency on this

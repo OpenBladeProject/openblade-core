@@ -999,6 +999,22 @@ impl StatusSource for GuardedStatus {
             Ok(())
         }))
     }
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    fn monitor_fan_stop(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            // The run judges the latest publication: its confirmed preset,
+            // its potential controllers and the fan intent it shows.
+            let status = publisher.borrow().active.clone();
+            if runtime.automatic_fan_stop(&mailbox, &status).await? {
+                let latest = publisher.borrow().active.clone();
+                publish_reconciled(&publisher, &mailbox, latest)?;
+            }
+            Ok(())
+        }))
+    }
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     fn release_fan_stop(&mut self) -> Option<super::Reconciling> {
         let runtime = self.mutation.clone()?;

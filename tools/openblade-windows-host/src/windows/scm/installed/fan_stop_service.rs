@@ -4,12 +4,15 @@
 //!
 //! - A mode request (`SetFanStopModeAsync`, 200-234) runs the controller
 //!   under the operation gate with this caller's capture as its admission.
-//! - The maintenance pass (`MaintainFanStopAsync` without automatic entry,
+//! - The maintenance pass (`MaintainFanStopAsync` but its automatic entry,
 //!   258-315, and `PublishGuardianSnapshotsAsync`, 115-144) runs on the
 //!   client's change count and every [`MAINTENANCE_INTERVAL`]: it refreshes
 //!   what the heartbeat pump reads, reconciles the owner, raises automatic
 //!   Stop's power, recovery and completion boundaries, and reports whether
 //!   the published status changed.
+//! - Automatic entry (`MaintainAutomaticFanStopAsync`, 308) is the monitor
+//!   the readiness loop runs beside the pass, with
+//!   `service-fan-stop-automatic-v1` (`automatic`).
 //! - A Performance or Fans write releases an owned Stop first
 //!   (`ReleaseFanStopCoreAsync`, 319-329; `ServiceControlRuntime.cs:6915,
 //!   15166, 16863`).
@@ -322,6 +325,9 @@ pub(in super::super::super) struct Service {
     /// job reads while a Stop could be admitted (`stop_possible`); `None`
     /// without a reader.
     supply: Option<Rc<Supply>>,
+    /// The automatic Stop monitor's own state (`automatic::Monitor`).
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    monitor: automatic::Monitor,
 }
 
 impl Service {
@@ -363,6 +369,8 @@ impl Service {
             deferred_power: Cell::new(false),
             deferral_owed: Cell::new(false),
             supply,
+            #[cfg(feature = "service-fan-stop-automatic-v1")]
+            monitor: automatic::Monitor::default(),
         });
         // The reader asks for the adapter only while this controller could
         // run a Stop, and only for a pair in its scope.
@@ -509,6 +517,10 @@ fn outcome(reply: Reply) -> Outcome {
     }
 }
 
+/// A pair's write capture: its store, and the fresh admission it was
+/// taken under.
+type PairCapture = (Arc<Storage>, Arc<dyn Fresh>);
+
 /// One pair's request capture, reused for [`CAPTURE_REUSE`].
 struct Captured<'a> {
     runtime: &'a Runtime,
@@ -531,19 +543,33 @@ impl<'a> Captured<'a> {
     /// the console session and its user, no competing controller, a known
     /// AC state and a lifecycle epoch outside low power.
     fn admitted(&self) -> bool {
-        let now = Instant::now();
         if let Some((at, admitted)) = self.last.get()
-            && now.duration_since(at) < CAPTURE_REUSE
+            && Instant::now().duration_since(at) < CAPTURE_REUSE
         {
             return admitted;
         }
-        let admitted = self.pair.is_some_and(|(sid, session)| {
-            self.runtime
-                .capture(sid, session, self.reader.custody())
-                .is_ok_and(|(_, fresh)| fresh.authorize().is_some())
-        });
-        self.last.set(Some((now, admitted)));
-        admitted
+        self.capture().is_ok_and(|captured| captured.is_some())
+    }
+
+    /// The pair's write capture, taken afresh, when its fresh admission
+    /// authorizes now; the verdict answers `admitted` for
+    /// [`CAPTURE_REUSE`]. Only fatal admission evidence is an error.
+    fn capture(&self) -> io::Result<Option<PairCapture>> {
+        let now = Instant::now();
+        let captured = match self.pair {
+            Some((sid, session)) => match self.runtime.capture(sid, session, self.reader.custody())
+            {
+                Ok((storage, fresh)) => fresh.authorize().is_some().then_some((storage, fresh)),
+                Err(error) if is_fatal_admission(&error) => {
+                    self.last.set(Some((now, false)));
+                    return Err(error);
+                }
+                Err(_) => None,
+            },
+            None => None,
+        };
+        self.last.set(Some((now, captured.is_some())));
+        Ok(captured)
     }
 }
 
@@ -554,7 +580,7 @@ struct Request<'a> {
     captured: Captured<'a>,
     /// The capture the request took as it entered: its store, and the
     /// fresh admission its entry reading runs under.
-    entry: Option<(Arc<Storage>, Arc<dyn Fresh>)>,
+    entry: Option<PairCapture>,
     status: &'a Snapshot,
     /// The request's deadline, which bounds the entry reading.
     deadline: Instant,
@@ -571,69 +597,22 @@ impl Context for Request<'_> {
         self.service.hold.evident()
     }
 
-    /// Managed `ReadFanStopServiceAdmissionAsync` before delegation: the
-    /// pair and the supply read under the gate (`Runtime::fan_stop_entry`),
-    /// so a preset another connection's write changed while this request
-    /// waited is judged as the device now reports it (`entry_admission`).
-    /// The device is read only on Windows AC, once the request's status
-    /// verified it and every condition that needs no reading holds, so a
-    /// request those refuse sends nothing; managed reads first, and refuses
-    /// with the same reply. A status with no preset, and no kept supply
-    /// class beside it, refuses unread, where managed reads a verified
-    /// device whatever its preset (a deviation the guide records). The
-    /// transaction is judged before the read, so a read that fails refuses
-    /// the entry without fencing it, with managed's reply to a read that
-    /// throws.
+    /// Managed `ReadFanStopServiceAdmissionAsync` before delegation, under
+    /// this caller's capture (`Runtime::fan_stop_entry_admission`).
     fn admission(&self) -> Pin<Box<dyn Future<Output = io::Result<Admission>> + '_>> {
         Box::pin(async move {
             let captured = self.captured.admitted();
-            let reader = self.captured.reader;
-            // Only a read of the exact verified device leaves a confirmed
-            // preset, and the status drops it when that read expires; a
-            // kept supply class is the same evidence, which outlives it as
-            // the `canStop` it projects does (`fan_stop_can_stop`).
-            let kept = || {
-                self.entry
-                    .as_ref()
-                    .is_some_and(|(_, fresh)| self.service.kept_class(fresh.as_ref()).is_some())
-            };
-            let verified =
-                (self.status.confirmed_preset().is_some() || kept()) && self.has_evidence();
-            let system_active = captured && !self.ended();
-            // Managed `!pendingWriteConfirmations.HasPending`
-            // (`ServiceControlRuntime.FanStop.cs` 194-196) includes an
-            // unconfirmed lighting write (`ServiceControlRuntime.cs`
-            // 15389-15400): the latched lighting doubt here.
-            let transaction_resolved = !self.service.hold.fenced()
-                && self.captured.runtime.lighting_resolved()
-                && reader.settled()
-                && reader.one_shot_control_pause().is_none()
-                && !self
-                    .entry
-                    .as_ref()
-                    .is_some_and(|(storage, _)| storage.pending());
-            let reading = match &self.entry {
-                // Windows battery or unknown power refuses the Stop
-                // whatever the device reads.
-                Some((_, fresh))
-                    if verified
-                        && system_active
-                        && transaction_resolved
-                        && fresh.on_battery() == Some(false) =>
-                {
-                    self.captured
-                        .runtime
-                        .fan_stop_entry(reader, fresh.clone(), self.deadline)
-                        .await?
-                }
-                _ => None,
-            };
-            Ok(entry_admission(
-                reading,
-                captured,
-                system_active,
-                transaction_resolved,
-            ))
+            self.captured
+                .runtime
+                .fan_stop_entry_admission(
+                    self.service,
+                    self.captured.reader,
+                    captured,
+                    self.entry.as_ref(),
+                    self.status,
+                    self.deadline,
+                )
+                .await
         })
     }
 
@@ -735,6 +714,90 @@ impl Runtime {
             return false;
         }
         true
+    }
+
+    /// Managed `!pendingWriteConfirmations.HasPending` and its recovery
+    /// check (`ServiceControlRuntime.FanStop.cs` 194-196): nothing fenced,
+    /// no lighting write left unconfirmed (`ServiceControlRuntime.cs`
+    /// 15389-15400, the latched lighting doubt here), the reader settled
+    /// with no one-shot control pause, and no write of the pair's `storage`
+    /// pending.
+    fn fan_stop_transaction_resolved(
+        &self,
+        service: &Service,
+        reader: &ReadSource,
+        storage: Option<&Storage>,
+    ) -> bool {
+        !service.hold.fenced()
+            && self.lighting_resolved()
+            && reader.settled()
+            && reader.one_shot_control_pause().is_none()
+            && !storage.is_some_and(Storage::pending)
+    }
+
+    /// Managed `ReadFanStopServiceAdmissionAsync` before delegation, for a
+    /// Stop request and for the automatic monitor at Due alike: the pair and
+    /// the supply read under the gate (`Runtime::fan_stop_entry`), so a
+    /// preset another connection's write changed while the caller waited is
+    /// judged as the device now reports it (`entry_admission`). `captured`
+    /// is whether the pair's capture `entry` authorizes now.
+    ///
+    /// The device is read only on Windows AC, once the status verified it
+    /// and every condition that needs no reading holds, so an entry those
+    /// refuse sends nothing; managed reads first, and refuses with the same
+    /// reply. A status with no preset, and no kept supply class beside it,
+    /// refuses unread, where managed reads a verified device whatever its
+    /// preset (a deviation the guide records). The transaction is judged
+    /// before the read, so a read that fails refuses the entry without
+    /// fencing it, with managed's reply to a read that throws.
+    ///
+    /// The supply the reading classified reaches automatic Stop's power
+    /// boundary before this returns, as managed's classification raises it
+    /// where it is read (`ChangePowerSourceCore`), so a stronger adapter
+    /// found at entry pauses an armed eligibility.
+    async fn fan_stop_entry_admission(
+        &self,
+        service: &Service,
+        reader: &ReadSource,
+        captured: bool,
+        entry: Option<&PairCapture>,
+        status: &Snapshot,
+        deadline: Instant,
+    ) -> io::Result<Admission> {
+        // Only a read of the exact verified device leaves a confirmed
+        // preset, and the status drops it when that read expires; a kept
+        // supply class is the same evidence, which outlives it as the
+        // `canStop` it projects does (`fan_stop_can_stop`).
+        let kept = || entry.is_some_and(|(_, fresh)| service.kept_class(fresh.as_ref()).is_some());
+        let verified = (status.confirmed_preset().is_some() || kept()) && service.hold.evident();
+        let system_active = captured && !service.continuity.ended();
+        let transaction_resolved = self.fan_stop_transaction_resolved(
+            service,
+            reader,
+            entry.map(|(storage, _)| &**storage),
+        );
+        let reading = match entry {
+            // Windows battery or unknown power refuses the Stop whatever the
+            // device reads.
+            Some((_, fresh))
+                if verified
+                    && system_active
+                    && transaction_resolved
+                    && fresh.on_battery() == Some(false) =>
+            {
+                self.fan_stop_entry(reader, fresh.clone(), deadline).await?
+            }
+            _ => None,
+        };
+        if let Some(supply) = reading.and_then(|reading| reading.supply) {
+            self.fan_stop.borrow_mut().observe_supply(supply);
+        }
+        Ok(entry_admission(
+            reading,
+            captured,
+            system_active,
+            transaction_resolved,
+        ))
     }
 
     /// Managed's reply while its guardian blocks ordinary hardware
@@ -1148,9 +1211,10 @@ impl Runtime {
     /// `observe_fan_stop_completion` and the recovery pause), and reports
     /// whether the published status changed. No pass waits for the gate,
     /// where managed's waits while an operation is owned: one that finds it
-    /// held leaves the owner and the completion to the next interval, and a
-    /// Fan Stop request holding it observes a release itself before it arms
-    /// anything (`Runtime::fan_stop`). A pass that holds the gate also says
+    /// held publishes the controller's status and leaves the owner and the
+    /// completion to the next interval, and a Fan Stop request holding it
+    /// observes a release itself before it arms anything
+    /// (`Runtime::fan_stop`). A pass that holds the gate also says
     /// whether it owes the `canStop` supply read (`refreshes_fan_stop_supply`).
     pub(in super::super::super) async fn maintain_fan_stop(
         &self,
@@ -1188,10 +1252,17 @@ impl Runtime {
         // The pump's input is refreshed without the gate: a request holding
         // it for the owner's confirmation must not starve the heartbeat.
         service.publish_continuity(|| owned.captured.admitted());
-        // A holder of the gate is a request or a pass; this pass runs again
-        // at the next interval.
+        // A holder of the gate is a request, a monitor run or a pass; this
+        // pass runs again at the next interval. A Stop or Auto it holds the
+        // gate through publishes only when it ends, so what the controller
+        // shows meanwhile (Starting, Returning) is published here, as
+        // managed's status reads its controller live. Nothing is observed
+        // without the gate.
         let Ok(_serial) = self.gate.try_lock() else {
-            return Ok(idle);
+            return Ok(Maintained {
+                changed: self.publish_fan_stop(service) | automation,
+                ..idle
+            });
         };
         if service.guardian.observe().blocks_ordinary_thermal_writes() {
             let force = !owned.continuation_admitted();
@@ -1301,6 +1372,14 @@ impl Runtime {
             && service.fresh_supply(fresh) == Some(power::USB_C)
     }
 }
+
+#[cfg(feature = "service-fan-stop-automatic-v1")]
+#[path = "fan_stop_automatic.rs"]
+mod automatic;
+#[cfg(feature = "service-fan-stop-automatic-v1")]
+pub(in super::super::super) use automatic::MONITOR_INTERVAL;
+#[cfg(all(test, feature = "service-fan-stop-automatic-v1"))]
+pub(in super::super::super) use automatic::{Sample, Temperatures};
 
 #[cfg(test)]
 #[path = "fan_stop_service_tests.rs"]

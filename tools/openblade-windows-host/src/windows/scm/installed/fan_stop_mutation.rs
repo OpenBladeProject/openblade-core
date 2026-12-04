@@ -140,6 +140,17 @@ pub(super) struct Automation {
     /// (`at_gate`).
     #[cfg(feature = "service-profile-triggers-v1")]
     gate: Option<Option<u64>>,
+    /// Managed's cool timer (`sampledAutomaticFanStopEpoch`,
+    /// `automaticFanStopCoolSince` and `automaticFanStopLastSample`), which
+    /// the monitor advances (`service::automatic`). Its epoch resets it at
+    /// every boundary that advances the generation; every other managed
+    /// reset site calls [`Automation::reset_timer`].
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    timer: openblade_domain::fan_stop::automatic::CoolTimer,
+    /// How many times [`Automation::reset_timer`] has run: a monitor run
+    /// voids a sample taken across one.
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    timer_resets: u64,
 }
 
 impl Automation {
@@ -199,6 +210,39 @@ impl Automation {
             .then(|| self.owner.clone())
             .flatten()
     }
+    /// The eligibility as it is now, whoever owns it: the monitor compares
+    /// it whole, so any boundary since it was read refuses the entry
+    /// (managed's `ReferenceEquals` on the eligibility).
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    fn eligibility(&self) -> Eligibility {
+        self.eligibility
+    }
+    /// Managed `ResetAutomaticFanStopTimer` at a site that does not advance
+    /// the generation; nothing to reset without the monitor.
+    fn reset_timer(&mut self) {
+        #[cfg(feature = "service-fan-stop-automatic-v1")]
+        {
+            self.timer.reset(self.eligibility.generation());
+            self.timer_resets = self.timer_resets.wrapping_add(1);
+        }
+    }
+    /// How many times the timer has been reset by a site that keeps the
+    /// generation (`reset_timer`).
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    fn timer_resets(&self) -> u64 {
+        self.timer_resets
+    }
+    /// One automatic Stop sample taken while the eligibility stayed as it
+    /// is now (`CoolTimer::observe`).
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    fn observe_sample(
+        &mut self,
+        settings: &FanStopSettings,
+        acquisition: &openblade_domain::fan_stop::automatic::Acquisition,
+    ) -> openblade_domain::fan_stop::automatic::Tick {
+        self.timer
+            .observe(settings, acquisition, self.eligibility.generation())
+    }
     /// Feeds every class queued since the last drain to the power boundary,
     /// in order (`observe_power`). Managed raises that boundary where the
     /// step classifies its supply, so the queue is drained before anything
@@ -210,6 +254,13 @@ impl Automation {
             changed |= self.observe_power(class);
         }
         changed
+    }
+    /// A supply class read where its reader holds this state, after every
+    /// class queued before it (`observe_readings`).
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn observe_supply(&mut self, class: i32) -> bool {
+        self.readings.push(class);
+        self.observe_readings()
     }
     /// Managed `BeginResumeValidationAsync`'s pause at a power event's
     /// ingress: the first tick to read a moved low-power gate `generation`
@@ -238,6 +289,9 @@ impl Automation {
             return changed;
         }
         self.completed = Some(snapshot.operation);
+        // Even a thermal exit, which keeps the generation, waits for a new
+        // full interval.
+        self.reset_timer();
         changed
             | self.at(Boundary::Released {
                 completed: snapshot.phase == Phase::Completed,
@@ -388,6 +442,10 @@ impl Runtime {
             FanStopRequest::Mode(mode) => {
                 #[cfg(not(feature = "service-fan-stop-guardian-client-v1"))]
                 let _ = mode;
+                // Managed resets the cool interval for every mode request
+                // that passed its session check (`SetFanStopModeAsync`), a
+                // Stop as much as an Auto.
+                self.fan_stop.borrow_mut().reset_timer();
                 // The pause shows in this caller's projection, as managed
                 // publishes it. A refused capture leaves managed's reply;
                 // the projection then shows from the next stored request.
@@ -561,9 +619,15 @@ impl Runtime {
             Err(error) => PreferencesSave::Rejected(unreadable(&error)),
         };
         Ok(match saved {
+            // Managed returns before its reset when nothing changed
+            // (`SetFanStopSettingsAsync`), so the interval keeps counting.
             PreferencesSave::Unchanged(_) => (stored(SETTINGS_ALREADY), changed),
             PreferencesSave::Stored(_) => {
                 let mut automation = self.fan_stop.borrow_mut();
+                // Managed resets the cool interval after every save, so new
+                // limits or a new interval are never judged on samples
+                // taken under the old ones, even when nothing re-arms.
+                automation.reset_timer();
                 // The save is synchronous under the gate, so the session
                 // managed checks again after it is the one checked before.
                 let message = if !settings.automatic_enabled {
@@ -729,6 +793,14 @@ impl Runtime {
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     pub(in super::super) fn fan_stop_power_for_tests(&self) -> Option<i32> {
         self.fan_stop.borrow().power
+    }
+
+    /// Automatic Stop's cool timer.
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    pub(in super::super) fn fan_stop_timer_for_tests(
+        &self,
+    ) -> openblade_domain::fan_stop::automatic::CoolTimer {
+        self.fan_stop.borrow().timer.clone()
     }
 }
 

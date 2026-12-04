@@ -16,16 +16,16 @@ const RESUME_RACED: &str = "A control boundary changed while Automatic Stop was 
 const SETTINGS_SESSION: &str =
     "The active Windows session changed before Fan Stop settings could be saved.";
 
-fn settings(n: u8, settings: Value) -> Value {
+pub(super) fn settings(n: u8, settings: Value) -> Value {
     json!({"operation": "setFanStopSettings", "version": 91, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "settings": settings})
 }
 
-fn resume(n: u8) -> Value {
+pub(super) fn resume(n: u8) -> Value {
     json!({"operation": "resumeAutomaticFanStop", "version": 91, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}")})
 }
 
 /// Managed's `AutomaticCustomSettings`, with `changes` over them.
-fn enabled(changes: Value) -> Value {
+pub(super) fn enabled(changes: Value) -> Value {
     let mut settings = json!({"automaticEnabled": true, "endMode": 1, "secondsBelowLimits": 3});
     for (name, value) in changes.as_object().into_iter().flatten() {
         settings[name] = value.clone();
@@ -34,7 +34,7 @@ fn enabled(changes: Value) -> Value {
 }
 
 /// The caller's published (`automationState`, `automationPauseReason`).
-async fn automation(guarded: &Guarded) -> (Value, Value) {
+pub(super) async fn automation(guarded: &Guarded) -> (Value, Value) {
     let status = guarded.fan_stop().await;
     (
         status["automationState"].clone(),
@@ -48,7 +48,7 @@ fn saved(guarded: &Guarded) -> Value {
 }
 
 /// `guarded` after the caller enabled automatic Stop, which arms it.
-async fn armed() -> Guarded {
+pub(super) async fn armed() -> Guarded {
     let guarded = guarded();
     fresh_observe(&guarded.rig).await;
     let reply = guarded.rig.request(settings(90, enabled(json!({})))).await;
@@ -58,7 +58,7 @@ async fn armed() -> Guarded {
 }
 
 /// The eligibility the caller sees, read without a request.
-fn view(guarded: &Guarded) -> (Mode, PauseReason) {
+pub(super) fn view(guarded: &Guarded) -> (Mode, PauseReason) {
     let eligibility = guarded.rig.runtime.fan_stop_view_for_tests(SID, 7);
     (eligibility.mode(), eligibility.reason())
 }

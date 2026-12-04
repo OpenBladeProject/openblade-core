@@ -1349,9 +1349,11 @@ impl Runtime {
     }
 
     /// The lifecycle's ordinary write epoch now (`Lifecycle::active`), `None`
-    /// in low power, unreadable or unwired. It only classifies a refusal a
-    /// write's own admission already made; it never admits a write.
-    fn admission_epoch(&self) -> Option<u64> {
+    /// in low power, unreadable or unwired. It classifies a refusal a
+    /// write's own admission already made, and tells the automatic Fan Stop
+    /// monitor when its last capture may still answer a sample's session
+    /// check; it never admits a write.
+    pub(super) fn admission_epoch(&self) -> Option<u64> {
         self.admission_epoch.get().and_then(|read| read())
     }
 
