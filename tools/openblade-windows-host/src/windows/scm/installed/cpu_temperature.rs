@@ -140,9 +140,17 @@ impl Host {
 
     /// A sample for an observation that publishes by `deadline`, or None
     /// without a source, while a sample runs and another waits, after Stop,
-    /// or without time for one. The first request starts the task.
+    /// or without time for one.
     pub(super) fn request(&self, deadline: Instant) -> Option<Pending> {
-        let until = deadline.checked_sub(RESERVE)?;
+        self.request_until(deadline.checked_sub(RESERVE)?)
+    }
+
+    /// A sample whose time ends at `until`, or None without a source, while
+    /// a sample runs and another waits, after Stop, or once `until` has
+    /// passed. The automatic Fan Stop sample asks for its CPU half here
+    /// (`ReadSource::fan_stop_temperatures`), so it shares the helper and
+    /// the queue with live readings. The first request starts the task.
+    pub(super) fn request_until(&self, until: Instant) -> Option<Pending> {
         if until <= Instant::now() || *self.stopped.borrow() {
             return None;
         }
