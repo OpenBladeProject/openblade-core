@@ -286,8 +286,11 @@ fn status_never_reports_an_experimental_device_or_paused_experimental_writes() {
     for access in [0, 1] {
         let status =
             Snapshot::observed_read_only(0, access, false, false, vec![], None, "Awaiting.".into());
-        statuses.push(status.redact_private());
-        statuses.push(status.inactive_mutation());
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        {
+            statuses.push(status.redact_private());
+            statuses.push(status.inactive_mutation());
+        }
         statuses.push(status);
     }
     let (_, frame) = server_frame(&rows("serverFrames")[0]);

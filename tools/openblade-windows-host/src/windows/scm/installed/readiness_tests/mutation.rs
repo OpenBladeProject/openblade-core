@@ -1861,6 +1861,18 @@ impl Rig {
         // Preserve the actual encoder bytes. Re-serializing Value sorts object
         // keys and can move the managed polymorphic discriminator out of first place.
         assert!(bytes.starts_with(br#"{"frame":"response","#));
+        // Native has no experimental backend: no published status says otherwise
+        // (the premise of the retired experimental refusals).
+        if let Ok(frame) = serde_json::from_slice::<Value>(&bytes) {
+            for member in ["isExperimentalDevice", "experimentalWritesPaused"] {
+                assert!(
+                    frame["status"]
+                        .get(member)
+                        .is_none_or(|value| value == false),
+                    "{operation}: {member}"
+                );
+            }
+        }
         emit_fixture_frame("peer_response", operation, "response", &bytes);
         println!(
             "NATIVE_THERMAL_EDGE_TRACE {} {}",
