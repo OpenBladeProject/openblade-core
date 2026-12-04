@@ -310,15 +310,21 @@ impl Service {
     /// Composes the controller over `client` with `reader` as its hardware
     /// delegate. The client's startup disposition becomes the shared
     /// handle's, so the fence every writer reads is the one the client read
-    /// from its store.
+    /// from its store. `None`, before anything is published or scheduled,
+    /// when another controller already drives `reader`: its startup handle
+    /// and supply query belong to that one.
     pub(in super::super::super) fn new(
         client: std::sync::Arc<dyn GuardianClient>,
         reader: Option<&ReadSource>,
         hold: Startup,
         continuity: std::sync::Arc<Continuity>,
         new_operation: impl Fn() -> OperationId + 'static,
-    ) -> Rc<Self> {
+    ) -> Option<Rc<Self>> {
         use openblade_windows_host::fan_stop_client::StartupDisposition;
+        let supply = reader.map(ReadSource::fan_stop_supply);
+        if supply.as_deref().is_some_and(Supply::scheduled) {
+            return None;
+        }
         if client.startup_disposition() != StartupDisposition::Clear {
             hold.set(client.startup_disposition());
         }
@@ -336,18 +342,18 @@ impl Service {
             recorded: RefCell::new((state::INACTIVE, None)),
             deferred_power: Cell::new(false),
             deferral_owed: Cell::new(false),
-            supply: reader.map(ReadSource::fan_stop_supply),
+            supply,
         });
         // The reader asks for the adapter only while this controller could
         // run a Stop, and only for a pair in its scope.
-        if let Some(supply) = &service.supply {
+        let scheduled = service.supply.as_ref().is_none_or(|supply| {
             let weak = Rc::downgrade(&service);
             supply.schedule(Schedule {
                 admits: Box::new(move || weak.upgrade().is_some_and(|s| s.stop_possible())),
                 in_scope: profile_in_scope,
-            });
-        }
-        service
+            })
+        });
+        scheduled.then_some(service)
     }
 
     /// Whether this controller could run a Stop now, whatever the pair and
@@ -712,8 +718,8 @@ impl Runtime {
         self.fan_stop_guardian.get()
     }
 
-    /// Composes the guardian controller over `client`; false when one is
-    /// already composed.
+    /// Composes the guardian controller over `client`; false, composing
+    /// nothing, when one is already composed here or drives the reader.
     pub(in super::super::super) fn compose_fan_stop(
         &self,
         client: std::sync::Arc<dyn GuardianClient>,
@@ -721,19 +727,23 @@ impl Runtime {
         continuity: std::sync::Arc<Continuity>,
         new_operation: impl Fn() -> OperationId + 'static,
     ) -> bool {
+        // Checked first: a second controller would publish into the shared
+        // startup handle before the cell refused it.
+        if self.fan_stop_guardian.get().is_some() {
+            return false;
+        }
         let reader = match mailbox {
             MailboxSource::Reader(reader) => Some(reader),
             _ => None,
         };
-        self.fan_stop_guardian
-            .set(Service::new(
-                client,
-                reader,
-                mailbox.fan_stop_startup(),
-                continuity,
-                new_operation,
-            ))
-            .is_ok()
+        Service::new(
+            client,
+            reader,
+            mailbox.fan_stop_startup(),
+            continuity,
+            new_operation,
+        )
+        .is_some_and(|service| self.fan_stop_guardian.set(service).is_ok())
     }
 
     fn record_fan_stop(&self, status: &str, summary: &str) {

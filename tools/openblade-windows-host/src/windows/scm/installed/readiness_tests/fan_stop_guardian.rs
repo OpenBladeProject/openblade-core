@@ -10,7 +10,7 @@ use crate::installed::readiness::mailbox_read::fan_stop_supply::{INTERVAL, MAXIM
 use crate::installed::readiness::thermal_mutation::{
     FanStopContinuity, FanStopRequest, is_fatal_admission,
 };
-use crate::service_status::fan_stop::RECOVERY;
+use crate::service_status::{StatusRequest, fan_stop::RECOVERY};
 use openblade_domain::fan_stop::{EndReason, eligibility::power, reservation::StartupDisposition};
 use openblade_windows_host::fan_stop_client::{
     Continuation, GuardianClient, OperationId, Submission,
@@ -72,9 +72,11 @@ fn guarded() -> Guarded {
         state.selectors = [0; 2];
         state.fans = [0; 2];
     }
-    rig.reader
-        .fan_stop_supply()
-        .read_power(Arc::new(CustodyPower(rig.custody.clone())));
+    assert!(
+        rig.reader
+            .fan_stop_supply()
+            .power_for_tests(Arc::new(CustodyPower(rig.custody.clone())))
+    );
     let client = Arc::new(Client::default());
     let ended = Arc::new(AtomicBool::new(false));
     let flag = ended.clone();
@@ -183,9 +185,23 @@ impl Guarded {
         pass.expect("a maintenance pass").await.unwrap();
     }
 
-    /// One observation through the source's own entry point: whether it
-    /// read the device.
+    /// One observation through the source's own entry point, created for an
+    /// ObserveState with no live readings as readiness creates it: whether
+    /// it read the device.
     async fn observes(&self) -> bool {
+        let request: StatusRequest = serde_json::from_value(json!({"operation":"observeState","version":91,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).unwrap();
+        let mut source = self.rig.source.lock().await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        let observation =
+            request.scope_observe_state(|| source.observe_performance(USER, deadline));
+        drop(source);
+        observation.await.unwrap().is_some()
+    }
+
+    /// One observation created outside any ObserveState, as the convergence
+    /// loop's periodic read is (`GuardedStatus::reconcile_lifecycle`):
+    /// whether it read the device.
+    async fn observes_unscoped(&self) -> bool {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         let observation = self
             .rig
@@ -650,6 +666,104 @@ async fn a_kept_class_projects_a_stop_only_while_fresh_and_at_its_windows_power(
     guarded.age_supply(INTERVAL);
     assert!(guarded.observes().await);
     assert_eq!(guarded.can_stop().await, true);
+    guarded.rig.stop().await;
+}
+
+/// Only an ObserveState's observation carries the supply query, with or
+/// without live readings. One created outside any, as the convergence
+/// loop's periodic read is (the reader's only other observation caller),
+/// still reads the pair but sends no 07/8C, even when a query is due, and
+/// leaves the kept class to age.
+#[tokio::test]
+async fn only_an_observe_state_observation_carries_the_supply_query() {
+    let guarded = guarded();
+    guarded.rig.get().await;
+    for _ in 0..2 {
+        let sent = guarded.mailbox_exchanges();
+        assert!(guarded.observes_unscoped().await);
+        assert!(guarded.mailbox_exchanges() > sent, "the pair is read");
+        guarded.age_supply(INTERVAL);
+    }
+    assert_eq!((guarded.supply_sends(), guarded.power_reads()), (0, 0));
+    assert_eq!(guarded.kept(), None);
+
+    assert!(guarded.observes().await);
+    assert_eq!((guarded.supply_sends(), guarded.power_reads()), (1, 1));
+    assert_eq!(guarded.kept(), Some(power::USB_C));
+    guarded.age_supply(INTERVAL);
+    assert!(guarded.observes_unscoped().await);
+    assert_eq!((guarded.supply_sends(), guarded.power_reads()), (1, 1));
+    assert_eq!(guarded.kept(), Some(power::USB_C), "kept while fresh");
+    guarded.rig.stop().await;
+}
+
+/// A reply read after Windows left AC keeps no class, but the query was
+/// answered: it does not back off, so the next due job on AC reads the
+/// adapter again and projects a Stop.
+#[tokio::test]
+async fn a_windows_change_by_the_reply_keeps_no_class_and_does_not_back_off() {
+    for windows in [Some(true), None] {
+        let guarded = guarded();
+        bind(&guarded).await;
+        fresh_observe(&guarded.rig).await;
+        assert_eq!(guarded.kept(), Some(power::USB_C), "{windows:?}");
+        let sends = guarded.supply_sends();
+        {
+            let mut s = guarded.rig.port.state.lock().unwrap();
+            s.windows_on_battery = Some(Some(false));
+            s.change_windows = Some((s.power_reads + 1, windows));
+        }
+        guarded.age_supply(INTERVAL);
+        guarded.observes().await;
+        assert_eq!(guarded.supply_sends(), sends + 1, "{windows:?}");
+        assert_eq!(guarded.kept(), None, "{windows:?}");
+
+        guarded.rig.port.state.lock().unwrap().windows_on_battery = Some(Some(false));
+        guarded.age_supply(INTERVAL);
+        assert!(guarded.observes().await, "{windows:?}");
+        assert_eq!(
+            guarded.supply_sends(),
+            sends + 2,
+            "{windows:?}: no back-off"
+        );
+        assert_eq!(guarded.kept(), Some(power::USB_C), "{windows:?}");
+        assert_eq!(guarded.can_stop().await, true, "{windows:?}");
+        guarded.rig.stop().await;
+    }
+}
+
+/// A second composition is refused before it publishes or schedules
+/// anything, on this runtime or as another controller over the same
+/// reader: the first keeps the startup handle and the supply query.
+#[tokio::test]
+async fn a_second_composition_is_refused_and_changes_nothing() {
+    use crate::installed::readiness::thermal_mutation::FanStopService;
+    let guarded = guarded();
+    // A client whose store is unresolved would fence the shared handle.
+    let unresolved = || Arc::new(Client::new(StartupDisposition::Unresolved));
+    let operation = || OperationId::parse("0f8fad5b-d9cb-469f-a165-7086772895ff").unwrap();
+    assert!(!guarded.rig.runtime.compose_fan_stop(
+        unresolved(),
+        &guarded.mailbox,
+        guarded.continuity.clone(),
+        operation,
+    ));
+    assert!(!guarded.hold().fenced());
+    assert!(
+        FanStopService::new(
+            unresolved(),
+            Some(&guarded.rig.reader),
+            guarded.hold(),
+            guarded.continuity.clone(),
+            operation,
+        )
+        .is_none()
+    );
+    assert!(!guarded.hold().fenced());
+
+    guarded.rig.get().await;
+    assert!(guarded.observes().await);
+    assert_eq!(guarded.supply_sends(), 1);
     guarded.rig.stop().await;
 }
 

@@ -6,31 +6,41 @@
 //! 104-118); natively the query rides the observation job, the read lane, so
 //! the reader keeps observing and no mutation-lane job is added.
 //!
-//! This is the one owner of that class. A write step's own 07/8C reading
-//! (`Storage::observe_power`) keeps serving its step and the profile
-//! convergence; the Stop request reads afresh through the entry job, which
-//! records nothing here; the guardian owner classifies its own supply.
+//! This is the one owner of that class, and the `canStop` projection is its
+//! only reader. A write step's own 07/8C reading (`Storage::observe_power`)
+//! keeps serving its step and the profile convergence; the Stop request
+//! reads afresh through the entry job, which records nothing here; the
+//! guardian owner classifies its own supply.
 //!
 //! # When the query is sent
 //!
-//! Only where `canStop` can be true: the guardian controller could run a
-//! Stop (`Schedule::admits`: Fan Stop evidence, an available backend,
-//! nothing owned or blocking), the reader is neither delegated nor fenced
-//! (`observe_at` reads nothing then), Windows reports AC, the
-//! job's own pair is in the Stop's scope (Balanced, checked on the worker),
-//! at most once per [`INTERVAL`], and not while a failure's back-off lasts.
-//! The job brackets the query with Windows AC as the entry reading does, and
-//! this source keeps its class only when the Windows power generation is the
-//! one sampled before the job.
+//! Only on an observation that serves an ObserveState
+//! (`StatusRequest::scope_observe_state`), the read whose status carries the
+//! projection: the convergence loop's own read carries none. Then only where
+//! `canStop` can be true: the guardian controller could run a Stop
+//! (`Schedule::admits`: Fan Stop evidence, an available backend, nothing
+//! owned or blocking), the reader is neither delegated nor fenced
+//! (`observe_at` reads nothing then), Windows reports AC, and the job's own
+//! pair is in the Stop's scope (Balanced, checked on the worker). It is sent
+//! at most once per [`INTERVAL`], measured from when the previous sent
+//! query settled, so at most 12 a minute, and not while a failure's back-off
+//! lasts. The job brackets the query with Windows AC as the entry reading
+//! does, and this source keeps its class only when the Windows power
+//! generation is the one sampled before the job.
 //!
 //! # Failure
 //!
-//! As the other observation queries: a query sent and not read seals its
-//! Reader, is not retried, and pauses the next one for the shared back-off
-//! (`query_backoff`), since its transaction ID is quarantined. It also clears
-//! the kept class, so one failed reading makes `canStop` false. A query that
-//! was never sent changes nothing. A query sent by an observation dropped
-//! before its result arrived counts as failed when the next job is asked for.
+//! As the other observation queries: a query whose SET went out, or may
+//! have, and whose reply was not read seals its Reader, is not retried, and
+//! pauses the next one for the shared back-off (`query_backoff`), since its
+//! transaction ID is quarantined. That covers a timeout, a malformed or late
+//! reply, an admission lost after the SET, a job that brought back no
+//! reading after it, and an observation dropped after it, which is
+//! accounted when the next query is asked for. Each also clears the kept
+//! class, so one failed reading makes `canStop` false. A reply that was read
+//! never backs off: a correlated rejection classifies as unknown external
+//! power, and a Windows change by the reply keeps no class. A query that was
+//! never sent changes nothing.
 //!
 //! # Age
 //!
@@ -49,10 +59,14 @@ use tokio::time::Instant;
 /// retention (`RETENTION_WINDOW`). At the tray's default 2 s observation
 /// cadence it is sent every third job.
 pub(in super::super) const INTERVAL: Duration = super::RETENTION_WINDOW;
-/// The oldest class `canStop` projects: the interval plus the tray's slowest
-/// observation cadence (10 s), so a class is replaced before it ages out
-/// while the tray observes, and none outlives three missed intervals.
-pub(in super::super) const MAXIMUM_AGE: Duration = Duration::from_secs(15);
+/// The tray's slowest periodic observation cadence, its 10 s live-readings
+/// refresh (`MainViewModel.LiveReadingsObservationInterval`); with refresh
+/// Off it observes only on demand.
+const SLOWEST_TRAY_CADENCE: Duration = Duration::from_secs(10);
+/// The oldest class `canStop` projects: the interval plus the slowest tray
+/// cadence, so a class is replaced before it ages out while the tray
+/// observes, and none outlives three missed intervals.
+pub(in super::super) const MAXIMUM_AGE: Duration = INTERVAL.saturating_add(SLOWEST_TRAY_CADENCE);
 
 /// Windows power as a request capture reads it (`Fresh::on_battery`,
 /// `Fresh::power_generation`). `on_battery` is also read on the worker
@@ -106,14 +120,30 @@ pub(in super::super) struct Supply {
 }
 
 impl Supply {
-    /// Reads Windows power from `power`; it may be set once.
-    pub(in super::super) fn read_power(&self, power: Arc<dyn Power>) {
-        assert!(self.power.set(power).is_ok());
+    /// A supply whose queries sample Windows power from `power`: the
+    /// acquired read source's (`NativePower`). Without one nothing is sent.
+    pub(super) fn with_power(power: Arc<dyn Power>) -> Self {
+        Self {
+            power: OnceCell::from(power),
+            ..Self::default()
+        }
     }
 
-    /// Schedules the query for the guardian controller; it may be set once.
-    pub(in super::super) fn schedule(&self, schedule: Schedule) {
-        assert!(self.schedule.set(schedule).is_ok());
+    /// Gives a composed test source its Windows power; false when it has one.
+    #[cfg(test)]
+    pub(in super::super) fn power_for_tests(&self, power: Arc<dyn Power>) -> bool {
+        self.power.set(power).is_ok()
+    }
+
+    /// Whether a guardian controller has scheduled the query.
+    pub(in super::super) fn scheduled(&self) -> bool {
+        self.schedule.get().is_some()
+    }
+
+    /// Schedules the query for one guardian controller; false, changing
+    /// nothing, when another has.
+    pub(in super::super) fn schedule(&self, schedule: Schedule) -> bool {
+        self.schedule.set(schedule).is_ok()
     }
 
     /// The query a job starting at `now` carries, or `None`. A query an
@@ -235,3 +265,7 @@ impl Power for NativePower {
             .observe_power_kind(crate::origin_lifetime::sample_power_kind())
     }
 }
+
+#[cfg(test)]
+#[path = "fan_stop_supply_tests.rs"]
+mod tests;

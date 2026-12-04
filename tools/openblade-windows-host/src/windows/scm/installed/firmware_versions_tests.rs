@@ -1087,7 +1087,7 @@ impl Rig {
         let deadline = Instant::now() + Duration::from_secs(2);
         let publisher = self.publisher.clone();
         Self::request(mask)
-            .scope_live_readings(|| self.source.observe(status(0), deadline, publisher))
+            .scope_observe_state(|| self.source.observe(status(0), deadline, publisher))
             .await
             .unwrap()
     }

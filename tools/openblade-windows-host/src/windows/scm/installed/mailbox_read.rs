@@ -1429,7 +1429,10 @@ impl ReadSource {
         // The Fan Stop supply query reads Windows power as a request
         // capture does.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-        source.fan_stop_supply.read_power(Arc::new(power));
+        let source = Self {
+            fan_stop_supply: Rc::new(fan_stop_supply::Supply::with_power(Arc::new(power))),
+            ..source
+        };
         #[cfg(feature = "service-thermal-mutation-v1")]
         let source = source.with_mutation(MutationFactories::native());
         // Only the acquired production source reads Windows battery state,
@@ -1722,10 +1725,15 @@ impl ReadSource {
             *self.metadata.borrow_mut() = Some(publisher.borrow().clone());
         }
         // The ObserveState being served sets this while the observation is
-        // created (`StatusRequest::scope_live_readings`); any other read asks
+        // created (`StatusRequest::scope_observe_state`); any other read asks
         // for none.
         #[cfg(feature = "service-live-readings-v1")]
         let live = live_readings::requested();
+        // Only an ObserveState's observation carries the `canStop` supply
+        // query: the projection it refreshes is what the tray reads. The
+        // convergence loop's own read carries none.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let serves_status = crate::service_status::serving_observe_state();
         Box::pin(async move {
             if source.lease.authorize().is_none() {
                 source.decorate(&publisher, None)?;
@@ -1790,11 +1798,13 @@ impl ReadSource {
                 .firmware
                 .mcu_query(|| source.lease.resume_generation());
             // The 07/8C adapter query for the Fan Stop `canStop` rides this
-            // job, after the thermal read, only while a Stop could be
-            // admitted on Windows AC, at most once per interval and not
-            // while a failure's back-off lasts (`fan_stop_supply`).
+            // job for an ObserveState, after the thermal read, only while a
+            // Stop could be admitted on Windows AC, at most once per interval
+            // and not while a failure's back-off lasts (`fan_stop_supply`).
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-            let supply = source.fan_stop_supply.query(Instant::now());
+            let supply = serves_status
+                .then(|| source.fan_stop_supply.query(Instant::now()))
+                .flatten();
             // The worker runs one job at a time, so this orders the readings.
             let started = Instant::now();
             #[cfg(not(any(
