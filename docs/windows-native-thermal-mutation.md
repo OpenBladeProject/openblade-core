@@ -4466,7 +4466,11 @@ keep `Reader::LIVE_READINGS` and publish its temperature alone, so their
 behaviour is unchanged. Both requests end at `started` plus
 `FAN_STOP_SAMPLE_AGE`, the domain's `thermal::MAXIMUM_SAMPLE_AGE`, and the
 sample is waited for until then rather than for an observation's 250 ms.
-It sends no HID report and never stops the reader. It yields managed's
+A reading exists only when both samples answered and the future completes
+before that bound: a pass that resumes later gets none, however early the
+samples answered, as managed's sample counts as cancelled once its linked
+token has fired; the bound is defined once, in `FAN_STOP_SAMPLE_AGE`. It
+sends no HID report and never stops the reader. It yields managed's
 `FanTemperatureReadings` (`sampler::Reading`) unjudged: the domain's
 `thermal::is_valid_sample` is the caller's. No Service process instantiates
 the guardian's `Temperatures`, which would start a second CPU helper.
@@ -4483,10 +4487,20 @@ Deviations from managed:
   contended telemetry may delay entry
   (`ServiceControlRuntime.FanStopAutomation.cs` 230-233). With the monitor
   at 1 Hz and the tray's live readings at its 2 s default, one waiting
-  place per worker is enough.
-- The CPU and GPU samples run side by side, the GPU asked first so a sample
-  abandoned when the CPU reader refuses ends before NVML; managed reads the
-  workload, then the CPU, then the GPU. No value differs.
+  place per worker is enough. A refusal queues nothing on either worker.
+  The GPU worker's standard channel cannot reserve a place, but the CPU
+  reader's tokio channel can, so the CPU reader's waiting place is reserved
+  first, the GPU is asked next and the CPU request fills the reserved place
+  last, which cannot fail. A GPU refusal drops the reservation, a CPU
+  refusal asks the GPU nothing, and no abandoned request holds either
+  worker's one waiting place, even briefly. Asking the CPU first without a
+  reservation would leave its request waiting on a GPU refusal until the
+  running CPU sample ended.
+- The CPU and GPU samples run side by side; managed reads the workload,
+  then the CPU, then the GPU. No value differs. A sample dropped mid-flight,
+  as a dropped monitor pass, leaves both workers usable: its GPU sample
+  stops before its NVML read, a started CPU exchange ends unpublished and a
+  CPU request not yet started is skipped.
 - At the 2 s bound a started CPU exchange keeps its own 1 s budget and a
   started NVML read finishes, keeping its D0 reading for the next idle
   live-readings samples, as both workers already do for an observation
