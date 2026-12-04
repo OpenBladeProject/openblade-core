@@ -5,8 +5,9 @@
 //! 188-189; `ServiceControlRuntime.cs` 17701-17868) on every Stop request,
 //! with no cached class. The shared HID worker reads both in one job
 //! (`FanStopEntryJob`), under the reader's serialization and the request
-//! capture's fresh exact-device admission before each exchange. On Windows
-//! battery the supply is battery and only the pair is read.
+//! capture's fresh exact-device admission before each exchange. The request
+//! runs it only on Windows AC (`Request::admission`); Windows battery by the
+//! end of the job makes the supply battery.
 //!
 //! Deviation: managed takes up to five adapter samples and needs two
 //! agreeing known ones. Native reads once, as every native class decision
@@ -34,6 +35,9 @@ use tokio::time::Instant;
 /// it (`ReadSource::drain_mutation`), so the bound on the lane wait does
 /// not cut the drain.
 const RETIRE_SLACK: Duration = Duration::from_millis(100);
+
+/// The error of an entry job that brought back no pair.
+const NO_PAIR: &str = "The Fan Stop entry reading returned no thermal pair.";
 
 /// What one Stop entry read of the exact device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,26 +91,30 @@ impl Permit for EntryPermit {
 }
 
 impl Runtime {
-    /// The Stop entry reading under the capture `fresh`, by `deadline`.
-    /// `None` when the pair was not read: the hardware is fenced or
-    /// delegated, or the job failed, did not retire in time or had its
-    /// result discarded. Nothing a job that did not complete read counts,
-    /// and nothing is retried. Only fatal admission evidence, which is
-    /// latched, is an error.
+    /// The Stop entry reading under the capture `fresh`, by `deadline`, with
+    /// the adapter queried only for a pair in the Stop's profile scope
+    /// (`service::profile_in_scope`). `None`, with nothing sent, while the
+    /// hardware is fenced or delegated: managed reads nothing then either.
+    /// A job that brings back no pair (it failed, did not retire in time or
+    /// had its result discarded) is an error, as managed's failed read
+    /// throws, so the controller refuses the Stop as unobserved
+    /// (`FanStopController.cs` 535-537). Nothing a job that did not complete
+    /// read counts, and nothing is retried. Fatal admission evidence is
+    /// latched and ends the request.
     pub(in super::super::super) async fn fan_stop_entry(
         &self,
         reader: &ReadSource,
         fresh: Arc<dyn Fresh>,
         deadline: Instant,
     ) -> io::Result<Option<EntryReading>> {
-        // Recovery holds every exchange; `mutate` itself refuses a
-        // delegated reader.
-        if reader.fan_stop_fenced() {
+        // Managed's `!delegated && !RequiresRecovery` before its read
+        // (`ServiceControlRuntime.FanStop.cs` 182).
+        if reader.fan_stop_blocks() {
             return Ok(None);
         }
         let permit = Arc::new(EntryPermit {
             fresh: fresh.clone(),
-            job: FanStopEntryJob::new(),
+            job: FanStopEntryJob::new(super::service::profile_in_scope),
             fatal: self.fatal.clone(),
         });
         let job_deadline = deadline.checked_sub(RETIRE_SLACK).unwrap_or(deadline);
@@ -120,9 +128,7 @@ impl Runtime {
             remember_failure(&self.fatal, error);
         }
         verify_retained_failure(&self.fatal)?;
-        let Ok(Some(performance)) = result else {
-            return Ok(None);
-        };
+        let performance = result?.ok_or_else(|| io::Error::other(NO_PAIR))?;
         let supply = match fresh.on_battery() {
             Some(true) => Some(power::BATTERY),
             Some(false) => permit.job.supply(),
@@ -153,7 +159,7 @@ mod tests {
     fn the_entry_permit_records_nothing() {
         let permit = EntryPermit {
             fresh: Arc::new(Unadmitted),
-            job: FanStopEntryJob::new(),
+            job: FanStopEntryJob::new(|_| false),
             fatal: Arc::default(),
         };
         for progress in [

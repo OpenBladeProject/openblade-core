@@ -1,6 +1,6 @@
 //! The Fan Stop entry reading on the Reader directly, over the in-memory
-//! port on paused time: the 0D/82 pair, then for a Balanced pair on Windows
-//! AC one 07/8C getter and nothing else, decoded to managed's
+//! port on paused time: the 0D/82 pair, then for a pair in the given scope
+//! on Windows AC one 07/8C getter and nothing else, decoded to managed's
 //! `PowerSource`, and no class from a reply that is not read.
 use super::super::mutation::Permit;
 use super::*;
@@ -18,6 +18,12 @@ const PAIR: [(u8, u8); 2] = [(13, 0x82); 2];
 const QUERY: (u8, u8) = (7, 0x8c);
 /// A port fault on the next 07/8C read.
 type Fault = fn(&mut State);
+
+/// The scope the jobs here are given: the Service's rule is its own
+/// (`fan_stop_service::profile_in_scope`).
+fn in_scope(performance: ObservedPerformance) -> bool {
+    performance == ObservedPerformance::BalancedAutomatic
+}
 
 /// The job's permit, with Windows power as the fixture reports it.
 struct Entry {
@@ -86,7 +92,7 @@ fn balanced(supply: Option<i32>) -> Read {
 async fn entry(fixture: &Fixture, budget: Duration) -> Read {
     let permit = Entry {
         fixture: fixture.clone(),
-        job: FanStopEntryJob::new(),
+        job: FanStopEntryJob::new(in_scope),
     };
     let cancelled = AtomicBool::new(false);
     let limit = Limit {
@@ -158,14 +164,23 @@ async fn one_query_decodes_the_adapter_as_managed_classifies_it() {
     }
 }
 
-/// A pair another condition refuses ends the job before the 07/8C query,
-/// and a pair that is not read ends it with no reading at all.
+/// A pair out of the job's scope ends it before the 07/8C query, and a pair
+/// that is not read ends it with no reading at all. A Custom pair is read
+/// without its level getters (0D/87).
 #[tokio::test(start_paused = true)]
-async fn only_a_balanced_pair_is_followed_by_the_query() {
+async fn only_a_pair_in_scope_is_followed_by_the_query() {
     for (selectors, fans, performance) in [
         ([2, 2], [0, 0], ObservedPerformance::PerformanceAutomatic),
         // Balanced with manual fans reports no preset.
         ([0, 0], [1, 1], ObservedPerformance::FixedMaximum),
+        (
+            [4, 4],
+            [0, 0],
+            ObservedPerformance::Custom {
+                manual: false,
+                levels: None,
+            },
+        ),
     ] {
         let fixture = adapter(10, 15);
         {
@@ -182,12 +197,8 @@ async fn only_a_balanced_pair_is_followed_by_the_query() {
                 sealed: false
             }
         );
-        assert!(!FanStopEntryJob::profile_in_scope(performance));
         assert_eq!(sent(&fixture), PAIR);
     }
-    assert!(FanStopEntryJob::profile_in_scope(
-        ObservedPerformance::BalancedAutomatic
-    ));
     // A pair whose two channels disagree is not a reading.
     let fixture = adapter(10, 15);
     fixture.state.lock().unwrap().selectors = [0, 2];

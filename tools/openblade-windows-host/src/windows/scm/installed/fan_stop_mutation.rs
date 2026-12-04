@@ -143,8 +143,8 @@ impl Runtime {
         sid: String,
         request: FanStopRequest,
         status: Snapshot,
-        // The request's deadline, which bounds the guardian entry's adapter
-        // query. Unused without it.
+        // The request's deadline, which bounds the guardian entry reading.
+        // Unused without it.
         #[cfg_attr(
             not(feature = "service-fan-stop-guardian-client-v1"),
             allow(unused_variables)

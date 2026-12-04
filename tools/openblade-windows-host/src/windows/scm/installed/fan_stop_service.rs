@@ -45,7 +45,8 @@ use super::backend::{Backend, Lease};
 use super::controller::{
     AUTOMATIC_CLEANUP_BUDGET, AcquireError, Context, Delegate, Guardian, Reply, Verdict, View,
 };
-use crate::discovery::performance::FanStopEntryJob;
+use super::entry::EntryReading;
+use crate::discovery::performance::ObservedPerformance;
 use crate::installed::readiness::fan_stop_startup::{Startup, Undelegated};
 use crate::installed::readiness::mailbox_read::ReadSource;
 use crate::service_status::fan_stop::state;
@@ -77,6 +78,46 @@ const REPLY_MARGIN: Duration = Duration::from_millis(500);
 
 /// Managed `PerformancePreset.Balanced`.
 const BALANCED: i32 = 1;
+
+/// Managed's profile scope for a Stop on a preset projection: Balanced
+/// (`current.ConfirmedState?.Performance == PerformancePreset.Balanced`,
+/// `ServiceControlRuntime.FanStop.cs` 180 and 185).
+fn balanced(preset: Option<i32>) -> bool {
+    preset == Some(BALANCED)
+}
+
+/// The same scope on a pair the entry reading read under the gate. The
+/// entry job queries the adapter only for a pair this admits.
+pub(super) fn profile_in_scope(performance: ObservedPerformance) -> bool {
+    balanced(performance.projection().0)
+}
+
+/// Managed's entry `FanStopAdmission` (`ServiceControlRuntime.FanStop.cs`
+/// 190-197) from what a Stop request found: the device, the profile and the
+/// supply come from the reading under the gate alone, so nothing the status
+/// observed before it can admit a Stop. No reading leaves the device
+/// unverified.
+fn entry_admission(
+    reading: Option<EntryReading>,
+    captured: bool,
+    system_active: bool,
+    transaction_resolved: bool,
+) -> Admission {
+    let supply = reading.and_then(|reading| reading.supply);
+    Admission {
+        exact_device_verified: reading.is_some(),
+        controllers_absent: captured,
+        power_known: supply.is_some_and(|supply| supply != power::EXTERNAL_UNKNOWN),
+        session_admitted: captured,
+        system_active,
+        profile_in_scope: reading.is_some_and(|reading| profile_in_scope(reading.performance)),
+        power_in_scope: supply == Some(power::USB_C),
+        temperature_safe: true,
+        ownership_confirmed: false,
+        transaction_resolved,
+        observed_power: supply,
+    }
+}
 
 /// Managed's history text (`PublishFanStopOutcome`, 359-377).
 const CONFIRMED_BEFORE_CLEANUP: &str =
@@ -475,13 +516,15 @@ impl Context for Request<'_> {
     /// Managed `ReadFanStopServiceAdmissionAsync` before delegation: the
     /// pair and the supply read under the gate (`Runtime::fan_stop_entry`),
     /// so a preset another connection's write changed while this request
-    /// waited is judged as the device now reports it. The device is read
-    /// only once the request's status verified it and every condition that
-    /// needs no reading holds, so a request those refuse sends nothing;
-    /// managed reads first, and refuses with the same reply. The
-    /// transaction is judged before the read, so a read that fails refuses
-    /// the entry without fencing it. A pair that was not read refuses it
-    /// with the same reply.
+    /// waited is judged as the device now reports it (`entry_admission`).
+    /// The device is read only on Windows AC, once the request's status
+    /// verified it and every condition that needs no reading holds, so a
+    /// request those refuse sends nothing; managed reads first, and refuses
+    /// with the same reply. A status with no preset refuses unread, where
+    /// managed reads a verified device whatever its preset (a deviation the
+    /// guide records). The transaction is judged before the read, so a read
+    /// that fails refuses the entry without fencing it, with managed's reply
+    /// to a read that throws.
     fn admission(&self) -> Pin<Box<dyn Future<Output = io::Result<Admission>> + '_>> {
         Box::pin(async move {
             let captured = self.captured.admitted();
@@ -503,7 +546,14 @@ impl Context for Request<'_> {
                     .as_ref()
                     .is_some_and(|(storage, _)| storage.pending());
             let reading = match &self.entry {
-                Some((_, fresh)) if verified && system_active && transaction_resolved => {
+                // Windows battery or unknown power refuses the Stop
+                // whatever the device reads.
+                Some((_, fresh))
+                    if verified
+                        && system_active
+                        && transaction_resolved
+                        && fresh.on_battery() == Some(false) =>
+                {
                     self.captured
                         .runtime
                         .fan_stop_entry(reader, fresh.clone(), self.deadline)
@@ -511,21 +561,12 @@ impl Context for Request<'_> {
                 }
                 _ => None,
             };
-            let supply = reading.and_then(|reading| reading.supply);
-            Ok(Admission {
-                exact_device_verified: reading.is_some(),
-                controllers_absent: captured,
-                power_known: supply.is_some_and(|supply| supply != power::EXTERNAL_UNKNOWN),
-                session_admitted: captured,
+            Ok(entry_admission(
+                reading,
+                captured,
                 system_active,
-                profile_in_scope: reading
-                    .is_some_and(|reading| FanStopEntryJob::profile_in_scope(reading.performance)),
-                power_in_scope: supply == Some(power::USB_C),
-                temperature_safe: true,
-                ownership_confirmed: false,
                 transaction_resolved,
-                observed_power: supply,
-            })
+            ))
         })
     }
 
@@ -1020,7 +1061,7 @@ impl Runtime {
             && !view.blocks_ordinary_thermal_writes()
             && !service.continuity.ended()
             && !store.pending()
-            && projected.confirmed_preset() == Some(BALANCED)
+            && balanced(projected.confirmed_preset())
             && classified_power(store, fresh) == Some(power::USB_C)
     }
 }

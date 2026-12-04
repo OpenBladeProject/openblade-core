@@ -1214,7 +1214,7 @@ async fn a_fan_stop_entry_keeps_the_retained_fan_pair() {
     assert_eq!(readings(&first)[1], &json!(3200));
     rig.io.replies.lock().unwrap()[1] = Some((2, vec![1, 1, 0x1e]));
     let permit: Arc<dyn Permit> = Arc::new(RefusedEntryPermit(
-        crate::discovery::performance::FanStopEntryJob::new(),
+        crate::discovery::performance::FanStopEntryJob::new(|_| false),
     ));
     let deadline = Instant::now() + Duration::from_secs(2);
     assert!(rig.source.mutate(permit, deadline).await.is_err());

@@ -8,10 +8,12 @@
 //!
 //! The job sends only getters the thermal recipes already send, under the
 //! job's checkpoints on the exact device the Reader was admitted for: the
-//! paired 0D/82 read every recipe baselines with (`Reader::observe`), and
-//! then, only for a Balanced pair on Windows AC, one 07/8C query
-//! (`Attempt::read_power`). It sends no setter. A read that fails, times out
-//! or is malformed is not retried; a failed pair read sends no 07/8C.
+//! paired 0D/82 read without the Custom level getters (0D/87), as the fan
+//! recipes read their confirmations, and then, only for a pair the Service's
+//! entry scope admits on Windows AC, one 07/8C query (`Attempt::read_power`).
+//! It sends no setter. A read that fails, times out or is malformed is not
+//! retried; a failed pair read sends no 07/8C. The job reports what it read;
+//! the Service judges it.
 use super::*;
 use openblade_domain::fan_stop::eligibility::power;
 use std::sync::OnceLock;
@@ -20,14 +22,19 @@ use std::sync::OnceLock;
 /// (`mutation::Permit::fan_stop_entry`). The pair travels as the job's
 /// observation, which the worker discards past its deadline or after its
 /// admission was lost; the supply travels here.
-#[derive(Default)]
 pub(crate) struct FanStopEntryJob {
+    /// The Service's profile scope: whether a Stop may enter from a pair,
+    /// and so whether the adapter is worth querying.
+    in_scope: fn(ObservedPerformance) -> bool,
     supply: OnceLock<i32>,
 }
 
 impl FanStopEntryJob {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    pub(crate) fn new(in_scope: fn(ObservedPerformance) -> bool) -> Self {
+        Self {
+            in_scope,
+            supply: OnceLock::new(),
+        }
     }
 
     /// Managed's `PowerSource` wire value for the 07/8C reply
@@ -37,16 +44,7 @@ impl FanStopEntryJob {
     pub(crate) fn supply(&self) -> Option<i32> {
         self.supply.get().copied()
     }
-
-    /// Managed's profile scope for a Stop: the pair reads Balanced
-    /// (`observed.Performance == PerformancePreset.Balanced`).
-    pub(crate) fn profile_in_scope(performance: ObservedPerformance) -> bool {
-        performance.projection().0 == Some(BALANCED)
-    }
 }
-
-/// Managed `PerformancePreset.Balanced`.
-const BALANCED: i32 = 1;
 
 /// Managed's mapping of a completed query on Windows AC
 /// (`ResolveCurrentPowerSourceAsync`'s final switch): a full or sufficient
@@ -70,21 +68,41 @@ impl<P: Port> Reader<P, ReadAdmission> {
         job: &FanStopEntryJob,
         limit: Limit<'_>,
     ) -> Option<ObservedPerformance> {
+        if self.poisoned {
+            return None;
+        }
         let mut authorize = || permit.authorize();
-        let performance = self.observe(&mut authorize, limit).await?;
-        // A pair another entry condition refuses classifies nothing, and
-        // managed queries the adapter only when Windows reports external
-        // power: its caller answers Windows battery itself.
-        if !FanStopEntryJob::profile_in_scope(performance)
-            || permit.windows_on_battery() != Some(false)
-        {
+        let admission = self.admission;
+        let performance = {
+            // Bounded as every observation's pair read is (`observe`).
+            let pair = Limit {
+                deadline: limit.deadline.min(Instant::now() + MAX_OBSERVATION),
+                ..limit
+            };
+            let mut attempt = Attempt {
+                reader: self,
+                completed: false,
+            };
+            attempt.checkpoint(&mut authorize, admission, pair).ok()?;
+            let ids = attempt.reader.reserve_pair()?;
+            // The scope needs only the selectors: a Custom pair reads
+            // without its levels, and is out of scope either way.
+            let performance = attempt
+                .read_reserved_pair(&mut authorize, admission, pair, ids, false)
+                .await;
+            attempt.completed = performance.is_some();
+            performance?
+        };
+        // A pair the scope refuses classifies nothing, and managed queries
+        // the adapter only when Windows reports external power: its caller
+        // answers Windows battery itself.
+        if !(job.in_scope)(performance) || permit.windows_on_battery() != Some(false) {
             return Some(performance);
         }
         // IDs are reserved in pairs; the second is never sent.
         let Some([id, _]) = self.reserve_pair() else {
             return Some(performance);
         };
-        let admission = self.admission;
         let mut attempt = Attempt {
             reader: self,
             completed: false,

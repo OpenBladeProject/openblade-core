@@ -31,6 +31,12 @@ fn refused_reply() -> Value {
     json!({"status": 2, "message": "Fresh device, controller, power, session and thermal admission is required."})
 }
 
+/// Managed's reply when its entry admission read throws (`FanStopController.cs`
+/// 535-537): the entry job brought back no pair.
+fn unobserved_reply() -> Value {
+    json!({"status": 2, "message": "Guardian safety admission could not be observed."})
+}
+
 /// A framed rig with the guardian controller composed over the scripted
 /// client, on a Balanced device whose adapter is limited and the last step
 /// read as USB-C.
@@ -293,18 +299,22 @@ async fn a_stop_enters_on_a_fresh_adapter_reading_not_the_class_a_write_left() {
         guarded.rig.stop().await;
     }
 
-    // Windows battery is answered without a query.
-    let guarded = guarded();
-    fresh_observe(&guarded.rig).await;
-    guarded.rig.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
-    let (reads, _) = guarded.since();
-    assert_eq!(
-        guarded.rig.request(mode(1, 1)).await["result"],
-        refused_reply()
-    );
-    assert_eq!(guarded.power_reads(), reads);
-    assert!(guarded.client.calls().is_empty());
-    guarded.rig.stop().await;
+    // Windows battery or unknown power refuses the Stop whatever the
+    // device reads, so nothing is read.
+    for windows in [Some(true), None] {
+        let guarded = guarded();
+        fresh_observe(&guarded.rig).await;
+        guarded.rig.port.state.lock().unwrap().windows_on_battery = Some(windows);
+        let exchanges = guarded.mailbox_exchanges();
+        assert_eq!(
+            guarded.rig.request(mode(1, 1)).await["result"],
+            refused_reply(),
+            "{windows:?}"
+        );
+        assert_eq!(guarded.mailbox_exchanges(), exchanges, "{windows:?}");
+        assert!(guarded.client.calls().is_empty());
+        guarded.rig.stop().await;
+    }
 }
 
 /// A query whose reply is not read, or that classifies nothing, refuses the
@@ -497,8 +507,9 @@ async fn a_stop_queued_behind_a_performance_write_is_refused() {
 }
 
 /// A job that read a Balanced pair and a USB-C adapter and then failed to
-/// retire counts for nothing: the Stop is refused with managed's reply and
-/// nothing is dispatched, delegated or fenced.
+/// retire counts for nothing: the Stop is refused as unobserved, managed's
+/// reply to a read that throws, and nothing is dispatched, delegated or
+/// fenced.
 #[tokio::test]
 async fn an_entry_job_that_fails_after_its_reads_refuses_the_stop() {
     let guarded = guarded();
@@ -508,7 +519,7 @@ async fn an_entry_job_that_fails_after_its_reads_refuses_the_stop() {
     let (reads, sent) = guarded.since();
     assert_eq!(
         guarded.rig.request(mode(1, 1)).await["result"],
-        refused_reply()
+        unobserved_reply()
     );
     guarded.queried_once(reads, sent);
     assert!(guarded.client.calls().is_empty());
@@ -519,8 +530,8 @@ async fn an_entry_job_that_fails_after_its_reads_refuses_the_stop() {
 }
 
 /// The request's deadline bounds the entry: a job whose worker reads in
-/// time but is slow to retire refuses the Stop at the deadline instead of
-/// admitting it once the worker returns.
+/// time but is slow to retire refuses the Stop as unobserved at the
+/// deadline instead of admitting it once the worker returns.
 #[tokio::test]
 async fn a_late_entry_job_refuses_the_stop_at_the_request_deadline() {
     let guarded = guarded();
@@ -548,7 +559,7 @@ async fn a_late_entry_job_refuses_the_stop_at_the_request_deadline() {
     let elapsed = began.elapsed();
     gate.store(true, Ordering::Release);
     let (outcome, _) = result.expect("the request ends by its deadline").unwrap();
-    assert_eq!(serde_json::to_value(outcome).unwrap(), refused_reply());
+    assert_eq!(serde_json::to_value(outcome).unwrap(), unobserved_reply());
     assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
     assert_eq!(guarded.starts(), 0);
     assert!(!guarded.hold().fenced());
@@ -556,8 +567,8 @@ async fn a_late_entry_job_refuses_the_stop_at_the_request_deadline() {
 }
 
 /// The deadline also bounds the wait for the reader: a held observation
-/// keeps the lane, and the entry gives up at its deadline without an
-/// exchange. Once the observation is released the next entry reads.
+/// keeps the lane, and the entry fails at its deadline without an exchange.
+/// Once the observation is released the next entry reads.
 #[tokio::test]
 async fn the_request_deadline_bounds_the_entry_s_wait_for_the_lane() {
     let guarded = guarded();
@@ -572,7 +583,8 @@ async fn the_request_deadline_bounds_the_entry_s_wait_for_the_lane() {
     )
     .await
     .expect("the deadline bounds the wait");
-    assert_eq!(entry.unwrap(), None);
+    let error = entry.unwrap_err();
+    assert!(!is_fatal_admission(&error), "{error}");
     assert!(began.elapsed() < Duration::from_secs(5));
     assert_eq!(guarded.power_reads(), reads);
     read_worker_restart::release_held_read(&guarded.rig, &held);
@@ -611,6 +623,208 @@ async fn fatal_evidence_found_by_the_entry_ends_the_request() {
     assert!(is_fatal_admission(&error), "{error}");
     assert!(guarded.client.calls().is_empty());
     assert_eq!(guarded.power_reads(), reads + 1);
+}
+
+/// A pair read that fails under the gate refuses the Stop as unobserved,
+/// managed's reply when its read throws (`FanStopController.cs` 535-537):
+/// channels that disagree, a selector no preset maps, and an exchange that
+/// is not answered in time. Nothing is queried, dispatched or fenced, and
+/// the next Stop reads afresh and enters. A Custom pair reads without its
+/// level getters (0D/87) and is out of scope.
+#[tokio::test]
+async fn a_pair_read_that_fails_under_the_gate_refuses_the_stop_as_unobserved() {
+    let faults: [(&str, Fault, Value); 4] = [
+        ("mismatch", |s, _| s.selectors = [0, 2], unobserved_reply()),
+        ("unknown", |s, _| s.selectors = [1, 1], unobserved_reply()),
+        (
+            "stall",
+            |s, next| s.exchange_stall = vec![(next, Duration::from_secs(4))],
+            unobserved_reply(),
+        ),
+        ("custom", |s, _| s.selectors = [4, 4], refused_reply()),
+    ];
+    for (name, fault, reply) in faults {
+        let guarded = guarded();
+        fresh_observe(&guarded.rig).await;
+        let (reads, sent) = guarded.since();
+        fault(&mut guarded.rig.port.state.lock().unwrap(), sent + 1);
+        assert_eq!(
+            guarded.rig.request(mode(1, 1)).await["result"],
+            reply,
+            "{name}"
+        );
+        assert_eq!(guarded.power_reads(), reads, "{name}");
+        {
+            let s = guarded.rig.port.state.lock().unwrap();
+            let since = &s.sent[sent..];
+            assert!(
+                !since.is_empty()
+                    && since
+                        .iter()
+                        .all(|(class, command, ..)| (*class, *command) == (13, 0x82)),
+                "{name} {since:?}"
+            );
+            assert_eq!(s.writes, 0, "{name}");
+        }
+        assert!(guarded.client.calls().is_empty(), "{name}");
+        let hold = guarded.hold();
+        assert!(!hold.fenced() && !hold.blocks(), "{name}");
+        {
+            let mut s = guarded.rig.port.state.lock().unwrap();
+            s.selectors = [0, 0];
+            s.exchange_stall.clear();
+        }
+        fresh_observe(&guarded.rig).await;
+        assert_eq!(
+            guarded.stop(2).await,
+            json!({"status": 1, "message": STOPPED}),
+            "{name}"
+        );
+        guarded.rig.stop().await;
+    }
+}
+
+/// Windows power is sampled again once the entry job has retired: a change
+/// to battery leaves a battery supply and a change to unknown leaves none,
+/// whatever the 07/8C query read on AC. A job that began on battery or
+/// unknown power sends no query.
+#[tokio::test]
+async fn the_entry_supply_follows_windows_power_after_the_job() {
+    for (before, after, queried, supply) in [
+        (Some(false), Some(true), true, Some(power::BATTERY)),
+        (Some(false), None, true, None),
+        (Some(true), Some(false), false, None),
+        (None, Some(false), false, None),
+    ] {
+        let guarded = guarded();
+        fresh_observe(&guarded.rig).await;
+        let state = guarded.rig.port.state.clone();
+        {
+            let mut s = guarded.rig.port.state.lock().unwrap();
+            s.windows_on_battery = Some(before);
+            s.on_mutation_retired = Some(Arc::new(move || {
+                state.lock().unwrap().windows_on_battery = Some(after);
+            }));
+        }
+        let reads = guarded.power_reads();
+        assert_eq!(
+            guarded.entry(Duration::from_secs(3)).await.unwrap(),
+            Some((ObservedPerformance::BalancedAutomatic, supply)),
+            "{before:?} {after:?}"
+        );
+        assert_eq!(
+            guarded.power_reads(),
+            reads + usize::from(queried),
+            "{before:?} {after:?}"
+        );
+        guarded.rig.port.state.lock().unwrap().on_mutation_retired = None;
+        guarded.rig.stop().await;
+    }
+}
+
+/// A competing controller that appears at each successive fresh
+/// authorization of a Stop request, and stays: nothing is written, and a
+/// job whose admission is lost by the worker's check after its retirement
+/// is discarded, whatever it read, so the Stop is refused, as unobserved
+/// once its 07/8C query was sent. A Stop starts only once the controller
+/// appears after that check.
+#[tokio::test]
+async fn admission_lost_at_each_authorization_never_admits_a_discarded_reading() {
+    let mut discarded = 0;
+    for n in 1..=64usize {
+        let guarded = guarded();
+        fresh_observe(&guarded.rig).await;
+        let (reads, sent) = guarded.since();
+        // Whether the entry job's result is discarded: its admission was
+        // lost by its retirement, or is lost at the worker's check that
+        // follows it, the next fresh authorization. Unset while nothing
+        // retired.
+        let discards = Arc::new(std::sync::OnceLock::new());
+        let (seen, custody) = (discards.clone(), guarded.rig.custody.clone());
+        guarded.rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+            let _ = seen.set(
+                custody.fresh_refuse.load(Ordering::Acquire)
+                    || custody.refuse_at.load(Ordering::Acquire) == 1,
+            );
+        }));
+        guarded.rig.custody.refuse_at.store(n, Ordering::Release);
+        let reply = guarded.stop(1).await;
+        let lost = guarded.rig.custody.fresh_refuse.load(Ordering::Acquire);
+        let queried = guarded.power_reads() > reads;
+        {
+            let s = guarded.rig.port.state.lock().unwrap();
+            assert_eq!(s.writes, 0, "{n}");
+            assert!(s.sent.len() <= sent + 3, "{n}");
+        }
+        if discards.get() == Some(&true) {
+            assert_eq!(guarded.starts(), 0, "{n} {reply}");
+            if queried {
+                discarded += 1;
+                assert_eq!(reply, unobserved_reply(), "{n}");
+            }
+        }
+        if guarded.starts() > 0 {
+            assert_eq!(reply, json!({"status": 1, "message": STOPPED}), "{n}");
+            assert!(queried, "{n}");
+        } else {
+            assert_eq!(reply["status"], 2, "{n} {reply}");
+        }
+        guarded.rig.port.state.lock().unwrap().on_mutation_retired = None;
+        if !lost {
+            assert_eq!(guarded.starts(), 1, "{n}");
+            break;
+        }
+        assert!(n < 64, "admission was still lost at {n}");
+    }
+    assert!(discarded > 0, "no job was discarded after its query");
+}
+
+/// The entry reads the device only for a status that verified it with a
+/// preset, and only with the transaction resolved: otherwise nothing is
+/// sent. A verified device whose status has no preset (Balanced with
+/// manual fans) is refused unread although it is Balanced Automatic by
+/// the time the gate is taken, where managed reads it and may admit the
+/// Stop (`ServiceControlRuntime.FanStop.cs` 181-186): a deviation the guide
+/// records. A pending journal row fences the request unread.
+#[tokio::test]
+async fn an_entry_that_cannot_be_admitted_reads_nothing() {
+    let guarded = guarded();
+    guarded.rig.port.state.lock().unwrap().fans = [1; 2];
+    fresh_observe(&guarded.rig).await;
+    let status = guarded.status().await;
+    assert_eq!(status.confirmed_preset(), None);
+    guarded.rig.port.state.lock().unwrap().fans = [0; 2];
+    let exchanges = guarded.mailbox_exchanges();
+    let (outcome, _) = guarded
+        .rig
+        .runtime
+        .fan_stop(
+            guarded.mailbox.clone(),
+            USER,
+            SID.into(),
+            FanStopRequest::Mode(1),
+            status,
+            tokio::time::Instant::now() + Duration::from_secs(6),
+        )
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(outcome).unwrap(), refused_reply());
+    assert_eq!(guarded.mailbox_exchanges(), exchanges);
+    assert!(guarded.client.calls().is_empty());
+    guarded.rig.stop().await;
+
+    let guarded = self::guarded();
+    fresh_observe(&guarded.rig).await;
+    guarded.rig.storage.quarantine_settlement().unwrap();
+    let exchanges = guarded.mailbox_exchanges();
+    assert_eq!(
+        guarded.rig.request(mode(1, 1)).await["result"],
+        json!({"status": 2, "message": "Guardian startup or transaction ownership is unresolved."})
+    );
+    assert_eq!(guarded.mailbox_exchanges(), exchanges);
+    assert!(guarded.client.calls().is_empty());
+    assert!(guarded.hold().fenced());
+    guarded.rig.stop().await;
 }
 
 /// A manual Stop delegates the control hardware before it dispatches; while
