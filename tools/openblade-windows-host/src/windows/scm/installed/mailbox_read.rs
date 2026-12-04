@@ -1205,10 +1205,10 @@ impl Drop for ReadLease {
     }
 }
 
-// One per Service, cloned into its few long-lived tasks: the reader is
-// large only where live readings sit beside the widest writer set, and
-// boxing it would add an indirection to every read to save a few
-// hundred bytes in a handful of values.
+// Cloned for each maintenance pass, monitor run and request, and dropped
+// with it. The reader is large only where live readings sit beside the
+// widest writer set; boxing it would add an indirection to every read to
+// save a copy of a few hundred bytes per operation.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub(super) enum MailboxSource {

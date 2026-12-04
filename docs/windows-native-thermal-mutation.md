@@ -4847,11 +4847,20 @@ keys its capture on). Without it nothing enters automatic Stop.
 The monitor. The readiness Fan Stop loop (`maintain_fan_stop_loop`) keeps
 one monitor run in flight (`MonitorSlot`). A run starts only at a
 maintenance interval tick, after that tick's pass, with no run in flight and
-at least `FAN_STOP_MONITOR` (1 s) since the last one started; a change of the
-guardian client's count wakes a pass and never a run. The passes that follow
-are polled beside the run, so they keep publishing what the owner's pump
-reads while the run holds the operation gate through a Stop's
-confirmation. Dropping the loop drops the run.
+at least `MONITOR_TICKS` maintenance ticks (two, one `FAN_STOP_MONITOR`)
+since the last one started; a change of the guardian client's count wakes a
+pass and never a run. The ticks count from the tick a run started at, and a
+pass that ran late delays the start but not the next tick, so after a long
+pass two starts can be one maintenance interval (500 ms) apart. That
+spacing does not count toward the interval: the gap rule judges the
+samples. The passes that follow are polled beside the run, so they keep
+publishing what the owner's pump reads while the run holds the operation
+gate through a Stop's confirmation, and the controller's status (Starting,
+with `canReturnToAutomatic`, while the owner confirms), as managed's status
+reads its controller live; such a pass observes nothing. The run is also
+polled while the loop waits for the status source: the origin tick holds
+the source while its power step waits for the operation gate, which a run
+holds until it is polled to its end. Dropping the loop drops the run.
 
 A run (`Runtime::automatic_fan_stop`, in `fan_stop_automatic.rs`) judges the
 latest publication:
@@ -4869,18 +4878,22 @@ latest publication:
 3. The temperature sample (`ReadSource::fan_stop_temperatures`). A sample
    the workers refuse resets the timer; one that comes back late or not at
    all is a canceled acquisition, which `CoolTimer::observe` resets.
-4. After the sample it takes the operation gate without waiting; a held
-   gate skips the decision. Under the gate it checks again that the
-   eligibility, the timer's reset count, recovery, the thermal writers'
-   block and the session are as the run read them, and resets the timer
-   otherwise. Nothing awaits between the sample's completion time and
-   `CoolTimer::observe`.
+4. After the sample it waits for the operation gate at most `DECISION_WAIT`
+   (500 ms), never past the sample's maximum age; a gate held longer skips
+   the decision. The sample's completion time is taken once the gate is
+   held. Under the gate it checks again that the eligibility, the timer's
+   reset count, recovery, the thermal writers' block and the session are as
+   the run read them, and resets the timer otherwise. Nothing awaits
+   between the sample's completion time and `CoolTimer::observe`.
 5. At `Due` (the timer has reset itself) it takes a full capture and one
    entry reading under the gate it holds (`fan_stop_entry_admission`, the
    rule a Stop request uses, bounded at 5 s). Its supply feeds the power
-   boundary first. If the eligibility moved, the transaction is unresolved
-   or the reading does not admit a Stop, the run ends without a further
-   pause.
+   boundary first. If the eligibility moved, the transaction is unresolved,
+   or the reading does not admit a Stop or does not complete (a mismatched
+   or unknown pair, an adapter query past the budget, a capture that stops
+   authorizing while it runs), the run ends without a further pause. Only
+   fatal admission evidence ends the run with an error, as it ends a
+   request.
    Otherwise it configures the saved settings and enters the guardian Stop
    a Stop request would, with a context (`Automatic`) whose request, entry
    and continuation callbacks all require the eligibility the run read.
@@ -4889,8 +4902,9 @@ latest publication:
 
 Reset sites, as managed's `ResetAutomaticFanStopTimer`: every precondition
 or sample refusal above, a change across the sample, `Due`, every Fan Stop
-mode request once its session check passes, every settings save (an
-unchanged one included), each released operation the completion
+mode request once its session check passes, every settings save that
+changes them (managed returns before its reset when nothing changed), each
+released operation the completion
 observation sees, and every arm and disable (through the generation they
 move, on which `CoolTimer::observe` resets).
 
@@ -4903,6 +4917,26 @@ the owner pair's last full capture while the lifecycle epoch it was taken
 at is current (`Monitor::kept`); every session and power event moves the
 epoch, and the status's potential controllers and the Service's end are
 checked on every run. The entry at `Due` always takes a full capture.
+Its limit: a run sees a competing controller only through the status's
+potential-controller list, which a subscriber's or a GET's refresh
+updates, so between refreshes the interval can keep counting across a
+controller the status does not name yet. The full capture at `Due`
+refuses the entry then, and the interval restarts.
+
+F5, the decision's wait for the gate. A lighting stream frame holds the
+operation gate from its `try_lock` to its write's completion, at most its
+500 ms `FRAME_BUDGET` (`lighting_stream.rs`), at 30 or 60 Hz; a
+brightness step holds it for one usage write and its repeats queue on it
+(`display_brightness_mutation.rs`). One second is a whole number of frame
+intervals at both rates, so a decision that met a frame meets the same
+phase a second later, and two skipped decisions restart the interval (the
+gap rule: the next sample starts more than `MAXIMUM_SAMPLE_AGE` after the
+last one counted). An animated effect could therefore keep automatic Stop
+from ever entering. The test fixtures complete a frame or a usage write
+at once and no physical run has timed one, so the hold is not measured;
+the frame budget bounds it. The decision therefore waits for the gate up
+to that bound (`DECISION_WAIT`), within the sample's maximum age, rather
+than depend on the hold being short.
 
 R1, a live reading behind a Fan Stop sample. A live-readings request queued
 on the GPU worker behind a Fan Stop sample waited `AFTER_READING` from its
@@ -4915,11 +4949,12 @@ that sample's own time; the same run publishes 0 nulls in 4.
 
 Deviations from managed:
 
-- The sample runs outside the operation gate and the decision takes the
-  gate without waiting, where managed's whole pass holds it: a sample of up
-  to 2 s under the gate would hold every request. A held gate skips the
-  decision as a skipped managed pass would, and the next sample's gap rule
-  judges the interval. Because a request can now reset the timer while a
+- The sample runs outside the operation gate and the decision waits for
+  the gate at most `DECISION_WAIT`, where managed's whole pass holds it: a
+  sample of up to 2 s under the gate would hold every request. A gate held
+  longer, a request through its confirmation, skips the decision as a
+  skipped managed pass would, and the next sample's gap rule judges the
+  interval. Because a request can now reset the timer while a
   sample is in flight without moving the generation (a mode request or a
   save), the run also compares the timer's reset count, and a sample taken
   across a reset is discarded.
@@ -4928,8 +4963,8 @@ Deviations from managed:
 - One entry reading at `Due` serves both the run's admission and the
   controller's, where managed's pass and its `SetModeAsync` each read: both
   run under one gate hold, so nothing can write between them.
-- An entry the reading at `Due` does not admit resets without pausing,
-  where managed's refused `SetModeAsync` pauses `AttemptFailed`. The run's
+- An entry the reading at `Due` does not admit or complete resets without
+  pausing, where managed's refused `SetModeAsync` pauses `AttemptFailed`. The run's
   supply check uses the class the reader kept, up to its maximum age old,
   where managed's pass classifies afresh and would have reset the timer
   before `Due`.
@@ -4958,11 +4993,21 @@ failed and an uncertain start that is never retried, maintenance passes
 and notifications that never sample, low power, a locked session and
 another console session, the owner's continuity during a confirmation
 past its staleness bound, a dropped run, an entry the reading at `Due`
-refuses, a stronger adapter at `Due`, the fence and a caller's delegation,
-the settings and refused-Stop resets, and the Q8 capture reuse.
+refuses, an entry reading at `Due` that does not complete (a mismatched or
+unknown pair, a late adapter query, a refusing capture and a power notice
+during it), a stronger adapter at `Due`, the fence and a caller's
+delegation, the settings and refused-Stop resets, an unchanged save that
+keeps the interval, the status while a Stop confirms, a manual Stop
+confirmed during the sample, the decision's bounded wait for the gate, and
+the Q8 capture reuse. Two of its tests drive the readiness loop over that
+source in real time: an entry reading at `Due` that does not complete,
+after which the loop goes on, and the origin tick's power step during the
+entry reading with a temporary full charge as the charger goes, which
+completes once the reading does.
 `readiness_tests/fan_stop_monitor_loop.rs` drives the loop on the paused
 clock: one run per monitor interval at ticks only, never at a change, the
-passes beside a run in flight, and the run dropped with the loop.
+passes beside a run in flight, the run polled while the loop waits for the
+source, and the run dropped with the loop.
 
 ## Submission, ambiguity and finite transport lifetime
 
