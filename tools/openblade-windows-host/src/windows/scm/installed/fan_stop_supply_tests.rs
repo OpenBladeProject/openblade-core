@@ -131,7 +131,7 @@ async fn a_pair_out_of_scope_drops_the_kept_class() {
     answered(&supply, later, SupplyRead::Classified(2));
     let next = later + INTERVAL;
     let asked = supply.query(next).expect("a due query");
-    supply.settle(asked, SupplyRead::OutOfScope, next);
+    supply.settle(asked, SupplyRead::NotRequested, next);
     supply.observed(ObservedPerformance::PerformanceAutomatic);
     assert_eq!(supply.class(GENERATION, next), None, "asked");
     assert!(supply.query(next).is_some(), "still due: nothing was sent");
@@ -218,9 +218,9 @@ fn the_query_is_scheduled_once() {
 /// The maintenance read is owed `REFRESH_LEAD` before a client's read would
 /// send the query, and only as long since the last job that settled the
 /// query, whatever it brought back, or the last maintenance job that
-/// started, whether or not it carried the query.
+/// started, whether or not it carried the query, or that could not start.
 #[tokio::test(start_paused = true)]
-async fn the_maintenance_read_is_owed_early_and_bounded_by_any_settled_or_started_job() {
+async fn the_maintenance_read_is_owed_early_and_bounded_by_any_settled_started_or_refused_job() {
     let admits = Rc::new(Cell::new(true));
     let supply = Supply::with_power(Arc::new(Ac));
     let admitted = admits.clone();
@@ -240,7 +240,8 @@ async fn the_maintenance_read_is_owed_early_and_bounded_by_any_settled_or_starte
         supply.query(owed).is_none(),
         "a client's query keeps its interval"
     );
-    assert!(supply.refresh_query(owed).is_some());
+    assert!(supply.start_refresh(owed));
+    assert!(supply.refresh_query(true).is_some());
 
     // A job that settled the query sending nothing (a pair out of scope,
     // Windows battery on the worker, a job that read nothing).
@@ -255,26 +256,16 @@ async fn the_maintenance_read_is_owed_early_and_bounded_by_any_settled_or_starte
     // A maintenance job that started without the query.
     let at = owed;
     admits.set(false);
-    assert!(supply.refresh_query(at).is_none());
+    assert!(supply.start_refresh(at));
+    assert!(supply.refresh_query(true).is_none());
     let owed = at + INTERVAL - REFRESH_LEAD;
     assert!(!supply.refresh_due(owed - ms));
     assert!(supply.refresh_due(owed));
-}
 
-/// An ObserveState waits only while the maintenance read holds the read
-/// lane, and is released when that hold drops.
-#[tokio::test]
-async fn an_observe_state_waits_only_for_the_maintenance_read() {
-    let supply = supply();
-    assert!(!supply.refresh_released().await, "not held");
-    let hold = supply.hold_refresh();
-    let released = supply.refresh_released();
-    tokio::pin!(released);
-    std::future::poll_fn(|cx| {
-        assert!(released.as_mut().poll(cx).is_pending(), "held");
-        std::task::Poll::Ready(())
-    })
-    .await;
-    drop(hold);
-    assert!(released.await);
+    // A maintenance read owed that could not start.
+    supply.bound_refresh(owed);
+    let at = owed;
+    let owed = at + INTERVAL - REFRESH_LEAD;
+    assert!(!supply.refresh_due(owed - ms));
+    assert!(supply.refresh_due(owed));
 }

@@ -1228,30 +1228,41 @@ impl Runtime {
     /// expires within `REFRESH_LEAD` and the reader would send the query that
     /// early (`Supply::refresh_due`). So it lands before the retained status
     /// expires, about once per interval, and a client's own read, which
-    /// renews that retention, defers it.
+    /// renews that retention, defers it. A read owed that the owner's
+    /// capture refuses cannot start, and bounds the next one as if it had
+    /// (`Supply::bound_refresh`), so that capture is taken once per bound
+    /// rather than at every pass.
     fn refreshes_fan_stop_supply(&self, service: &Service, reader: &ReadSource) -> bool {
         let Some(supply) = service.supply.as_deref() else {
             return false;
         };
+        let Some((sid, session)) = self.fan_stop.borrow().armed_owner() else {
+            return false;
+        };
         let now = tokio::time::Instant::now();
-        !reader.fan_stop_blocks()
+        let owed = !reader.fan_stop_blocks()
             && service.stop_possible()
             && reader
                 .retained_until()
                 .is_none_or(|until| now + REFRESH_LEAD >= until)
-            && supply.refresh_due(now)
-            && self.automatic_fan_stop_waits(reader)
+            && supply.refresh_due(now);
+        if !owed {
+            return false;
+        }
+        let waits = self.automatic_fan_stop_waits(reader, &sid, session);
+        if !waits {
+            supply.bound_refresh(now);
+        }
+        waits
     }
 
-    /// Whether automatic Stop waits to enter for the pair that owns its
-    /// eligibility: it is armed, the pair's write capture authorizes it now
-    /// (the console session and its user, no competing controller, known
-    /// AC, outside low power), and its saved settings enable it.
-    fn automatic_fan_stop_waits(&self, reader: &ReadSource) -> bool {
-        let Some((sid, session)) = self.fan_stop.borrow().armed_owner() else {
-            return false;
-        };
-        self.capture(&sid, session, reader.custody())
+    /// Whether automatic Stop waits to enter for the pair `sid` and
+    /// `session` that owns its armed eligibility: the pair's write capture
+    /// authorizes it now (the console session and its user, no competing
+    /// controller, known AC, outside low power), and its saved settings
+    /// enable it.
+    fn automatic_fan_stop_waits(&self, reader: &ReadSource, sid: &str, session: u32) -> bool {
+        self.capture(sid, session, reader.custody())
             .is_ok_and(|(storage, fresh)| {
                 fresh.authorize().is_some()
                     && storage

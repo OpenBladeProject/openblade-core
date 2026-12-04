@@ -26,21 +26,26 @@
 //! (`Schedule::admits`: Fan Stop evidence, an available backend, nothing
 //! owned or blocking), the reader is neither delegated nor fenced
 //! (`observe_at` reads nothing then), Windows reports AC, and the job's own
-//! pair is in the Stop's scope (Balanced, checked on the worker). It is sent
-//! at most once per [`INTERVAL`], measured from when the previous sent
-//! query settled, so at most 12 a minute, and not while a failure's back-off
-//! lasts. The job brackets the query with Windows AC as the entry reading
-//! does, and this source keeps its class only when the Windows power
-//! generation is the one sampled before the job.
+//! pair is in the Stop's scope (Balanced, checked on the worker). An
+//! ObserveState's job sends it at most once per [`INTERVAL`], measured from
+//! when the previous sent query settled, so at most 12 a minute, and none
+//! sends it while a failure's back-off lasts. The job brackets the query
+//! with Windows AC as the entry reading does, and this source keeps its
+//! class only when the Windows power generation is the one sampled before
+//! the job.
 //!
 //! The maintenance read is owed [`REFRESH_LEAD`] early ([`Supply::refresh_due`]),
-//! so it lands before the status's retained thermal read expires, and at
-//! most once per that shortened interval since the last job that settled the
-//! query, whatever it brought back, or the last maintenance read that
-//! started: a pair out of scope, which sends nothing, or a read that brings
-//! nothing back is not read again at the next pass. An ObserveState that
-//! finds that read holding the read lane waits for it rather than being
-//! refused ([`Supply::refresh_released`]).
+//! so it lands before the status's retained thermal read expires: while
+//! automatic Stop is armed it sends the query about every
+//! `INTERVAL - REFRESH_LEAD`, 4 s. It is owed at most once per that
+//! shortened interval since the last job that settled the query, whatever
+//! it brought back, or the last maintenance read that started or could not
+//! ([`Supply::bound_refresh`]): a pair out of scope, which sends nothing, a
+//! read that brings nothing back, a fenced reader or an owner whose capture
+//! refuses it is not tried again at the next pass. Only a read lane busy
+//! with another job leaves it owed. An ObserveState that finds that read
+//! holding the read lane waits for it rather than being refused
+//! (`ReadSource::enter_observation`).
 //!
 //! # Failure
 //!
@@ -78,9 +83,10 @@ use std::{
 };
 use tokio::time::Instant;
 
-/// The shortest time between two sent queries: the thermal read's own
-/// retention (`RETENTION_WINDOW`). At the tray's default 2 s observation
-/// cadence it is sent every third job.
+/// The shortest time between two queries ObserveStates send: the thermal
+/// read's own retention (`RETENTION_WINDOW`). At the tray's default 2 s
+/// observation cadence it is sent every third job. The maintenance read
+/// sends it [`REFRESH_LEAD`] sooner.
 pub(in super::super) const INTERVAL: Duration = super::RETENTION_WINDOW;
 /// The tray's slowest periodic observation cadence, its 10 s live-readings
 /// refresh (`MainViewModel.LiveReadingsObservationInterval`); with refresh
@@ -176,21 +182,10 @@ pub(in super::super) struct Supply {
     /// When the last query was accounted as sent.
     sent: Cell<Option<Instant>>,
     /// When a job last settled the query, whatever it brought back, or the
-    /// maintenance read last started a job: what bounds that read.
+    /// maintenance read last started a job or could not: what bounds that
+    /// read.
     refreshed: Cell<Option<Instant>>,
-    /// True while the maintenance read holds the read lane.
-    refresh_holds: tokio::sync::watch::Sender<bool>,
     reading: Cell<Option<Reading>>,
-}
-
-/// The maintenance read's hold on the read lane ([`Supply::hold_refresh`]);
-/// dropping it releases a waiting ObserveState.
-pub(super) struct RefreshHold<'a>(&'a Supply);
-
-impl Drop for RefreshHold<'_> {
-    fn drop(&mut self) {
-        self.0.refresh_holds.send_replace(false);
-    }
 }
 
 impl Supply {
@@ -228,15 +223,30 @@ impl Supply {
         self.ask(self.due(now))
     }
 
-    /// The query the maintenance read's job starting at `now` carries, or
-    /// `None`: as [`Supply::query`], due by [`Supply::refresh_due`].
-    /// Starting the job bounds the next one, whether or not it carries the
-    /// query.
-    pub(super) fn refresh_query(&self, now: Instant) -> Option<Asked> {
+    /// Starts the maintenance read's job at `now`, once it holds the read
+    /// lane: whether the job owes the query ([`Supply::refresh_due`]). A
+    /// query an earlier, dropped observation sent is accounted for first,
+    /// as failed. The next maintenance read is bounded from here, whether
+    /// this job then carries the query, reads anything or is refused.
+    pub(super) fn start_refresh(&self, now: Instant) -> bool {
         self.account(false, now);
         let due = self.refresh_due(now);
-        self.refreshed.set(Some(now));
+        self.bound_refresh(now);
+        due
+    }
+
+    /// The query the maintenance read's job carries when it was `due` at its
+    /// start ([`Supply::start_refresh`]), or `None`.
+    pub(super) fn refresh_query(&self, due: bool) -> Option<Asked> {
         self.ask(due)
+    }
+
+    /// Bounds the next maintenance read from `now`, as one that started
+    /// then: for a read owed that cannot start for anything but a busy read
+    /// lane, so what refuses it is asked again once per bound, not at every
+    /// pass.
+    pub(in super::super) fn bound_refresh(&self, now: Instant) {
+        self.refreshed.set(Some(now));
     }
 
     /// The query, when it is `due` and the controller admits it.
@@ -302,34 +312,12 @@ impl Supply {
         }
     }
 
-    /// Marks the maintenance read as holding the read lane until the hold
-    /// drops.
-    pub(super) fn hold_refresh(&self) -> RefreshHold<'_> {
-        self.refresh_holds.send_replace(true);
-        RefreshHold(self)
-    }
-
-    /// Waits until the maintenance read no longer holds the read lane, or
-    /// returns false at once when it does not: an ObserveState waits for
-    /// that read, which waits on nothing an observation holds and is
-    /// bounded by [`REFRESH_BUDGET`], rather than be refused for a busy
-    /// reader.
-    pub(super) async fn refresh_released(&self) -> bool {
-        let mut holds = self.refresh_holds.subscribe();
-        if !*holds.borrow_and_update() {
-            return false;
-        }
-        // The sender is this source's own, which outlives the wait.
-        let _ = holds.wait_for(|holds| !*holds).await;
-        true
-    }
-
     /// Records what the job `asked` brought back at `now`: `NotRequested`
     /// when it brought back no reading. A class is kept only while Windows
     /// still reports AC at the generation sampled before the job. Whatever
     /// it brought back bounds the maintenance read.
     pub(super) fn settle(&self, asked: Asked, read: SupplyRead, now: Instant) {
-        self.refreshed.set(Some(now));
+        self.bound_refresh(now);
         let answered = matches!(read, SupplyRead::Classified(_) | SupplyRead::WindowsChanged);
         let sent = self.account(answered, now);
         let unchanged = || {
@@ -348,7 +336,8 @@ impl Supply {
                     (schedule.observe)(class);
                 }
             }
-            // A pair out of scope is dropped as every job's (`observed`).
+            // A pair out of scope sent nothing; it is dropped as every
+            // job's pair is (`observed`).
             _ if sent => self.clear(),
             _ => {}
         }

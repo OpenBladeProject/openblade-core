@@ -9,9 +9,9 @@
 //! (`Attempt::exchange_power`, behind `read_power`), after the thermal read
 //! on the same Reader, under that Reader's checkpoints and ID reservation,
 //! and nothing else: no setter and no raw bytes. As the entry reading does,
-//! it sends nothing for a pair outside the Service's scope, which it
-//! reports (`SupplyRead::OutOfScope`), or unless Windows reports AC before
-//! the query, and a Windows change by the reply leaves no class. Like the other observation queries (`fan_rpm`,
+//! it sends nothing for a pair outside the Service's scope, or unless
+//! Windows reports AC before the query, and a Windows change by the reply
+//! leaves no class. Like the other observation queries (`fan_rpm`,
 //! `mcu_version`) it runs within its own budget, ending `QUERY_RESERVE`
 //! before the job deadline; an incomplete exchange seals the Reader, so it
 //! sends nothing more, and nothing is retried. The job reports what it
@@ -74,13 +74,12 @@ impl std::fmt::Debug for SupplyQuery {
 /// What one read job learned about the supply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SupplyRead {
-    /// Not queried: not asked, Windows did not report AC, the Reader was
-    /// already sealed, or the query's budget could not cover its exchange.
+    /// Not queried: not asked, the job's own pair is outside the Stop's
+    /// scope (the Service drops a class kept for an earlier pair from the
+    /// pair itself), Windows did not report AC, the Reader was already
+    /// sealed, or the query's budget could not cover its exchange.
     #[default]
     NotRequested,
-    /// Not queried: the job's own pair is outside the Stop's scope, so a
-    /// class kept from an earlier pair no longer describes this one.
-    OutOfScope,
     /// Queried, but no correlated reply was read within the query's budget
     /// (`SupplySends` tells whether its SET went out). It sealed the Reader.
     Unconfirmed,
@@ -106,12 +105,11 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
         query: &SupplyQuery,
     ) -> SupplyRead {
         // Managed queries the adapter only on Windows AC, and the entry
-        // reading only after a pair in scope (`apply_fan_stop_entry`). The
-        // pair was read whatever else holds, so its scope is reported first.
-        if !(query.in_scope)(performance) {
-            return SupplyRead::OutOfScope;
-        }
-        if self.poisoned || (query.windows_on_battery)() != Some(false) {
+        // reading only after a pair in scope (`apply_fan_stop_entry`).
+        if !(query.in_scope)(performance)
+            || self.poisoned
+            || (query.windows_on_battery)() != Some(false)
+        {
             return SupplyRead::NotRequested;
         }
         let now = Instant::now();

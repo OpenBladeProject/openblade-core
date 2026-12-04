@@ -178,9 +178,9 @@ async fn one_query_follows_the_thermal_read_on_the_read_job() {
 }
 
 /// The query is sent only for a pair in the Stop's scope, after a thermal
-/// read that completed, and only on Windows AC. A pair out of scope is
-/// reported as such, whatever Windows reports, so the Service drops the
-/// class it kept.
+/// read that completed, and only on Windows AC. A pair out of scope sends
+/// nothing, whatever Windows reports; the Service drops the class it kept
+/// from the pair itself.
 #[tokio::test(start_paused = true)]
 async fn only_a_pair_in_scope_on_windows_ac_is_queried() {
     for windows in [Some(false), Some(true)] {
@@ -200,7 +200,7 @@ async fn only_a_pair_in_scope_on_windows_ac_is_queried() {
                 job(&fixture, BUDGET).await,
                 Outcome {
                     performance: Some(performance),
-                    supply: SupplyRead::OutOfScope,
+                    supply: SupplyRead::NotRequested,
                     sends: 0
                 },
                 "{windows:?}"
