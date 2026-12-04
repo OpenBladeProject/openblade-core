@@ -7,8 +7,10 @@
 //! the reader keeps observing and no mutation-lane job is added.
 //!
 //! This is the one owner of that class, and the `canStop` projection is its
-//! only reader. A write step's own 07/8C reading (`Storage::observe_power`)
-//! keeps serving its step and the profile convergence; the Stop request
+//! only reader; each class it keeps is also reported, once, to the
+//! controller's automatic Stop power boundary (`Schedule::observe`). A
+//! write step's own 07/8C reading (`Storage::observe_power`) keeps serving
+//! its step and the profile convergence; the Stop request
 //! reads afresh through the entry job, which records nothing here; the
 //! guardian owner classifies its own supply.
 //!
@@ -83,6 +85,9 @@ pub(in super::super) trait Power: Send + Sync {
 pub(in super::super) struct Schedule {
     pub(in super::super) admits: Box<dyn Fn() -> bool>,
     pub(in super::super) in_scope: fn(ObservedPerformance) -> bool,
+    /// Takes each class this source keeps, as it keeps it: the controller's
+    /// automatic Stop power boundary.
+    pub(in super::super) observe: Box<dyn Fn(i32)>,
 }
 
 /// One kept class and where it was read.
@@ -183,14 +188,25 @@ impl Supply {
             })
         };
         match read {
-            SupplyRead::Classified(class) if unchanged() => self.reading.set(Some(Reading {
-                class,
-                generation: asked.generation,
-                at: now,
-            })),
+            SupplyRead::Classified(class) if unchanged() => {
+                self.reading.set(Some(Reading {
+                    class,
+                    generation: asked.generation,
+                    at: now,
+                }));
+                if let Some(schedule) = self.schedule.get() {
+                    (schedule.observe)(class);
+                }
+            }
             _ if sent => self.reading.set(None),
             _ => {}
         }
+    }
+
+    /// Windows power's kind as the query samples it: `Some(true)` on
+    /// battery, `None` unknown or without Windows power.
+    pub(in super::super) fn on_battery(&self) -> Option<bool> {
+        self.power.get()?.on_battery()
     }
 
     /// The class read at Windows power `generation` no longer ago than

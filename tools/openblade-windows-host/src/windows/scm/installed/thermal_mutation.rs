@@ -1016,6 +1016,17 @@ impl Runtime {
     pub(super) fn read_console(&self, probe: impl Fn() -> Option<(String, u32)> + 'static) {
         assert!(self.console.set(Box::new(probe)).is_ok());
     }
+    /// Holds the mutation gate, as a request in flight does.
+    #[cfg(all(
+        test,
+        any(
+            feature = "service-profile-triggers-v1",
+            feature = "service-fan-stop-v1"
+        )
+    ))]
+    pub(super) fn hold_mutation_gate(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.gate.try_lock().unwrap()
+    }
     /// Reads owned HyperBoost's pad and journal from `probes`
     /// (`Runtime::hyperboost`); they may be set once.
     #[cfg(all(test, feature = "service-hyperboost-v1"))]
@@ -1557,6 +1568,16 @@ impl Runtime {
         let stores_nothing = reconcile.is_some() || hyperboost.is_some();
         #[cfg(not(feature = "service-hyperboost-v1"))]
         let stores_nothing = reconcile.is_some();
+        // Managed pauses an armed automatic Fan Stop at a Performance
+        // mutation once its session check passes, before the capture or
+        // anything else can refuse it (`ExecuteScopedMutationAsync`,
+        // ServiceControlRuntime.cs 14893-14900; `CyclePerformanceShortcutAsync`,
+        // 2681-2687). Saved intent's reconciliation and HyperBoost change no
+        // mode.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if !stores_nothing {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+        }
         // A reconciliation step writes, so it never takes a storage capture.
         let captured = if stores_nothing {
             self.capture(&sid, caller.session, reader.custody())

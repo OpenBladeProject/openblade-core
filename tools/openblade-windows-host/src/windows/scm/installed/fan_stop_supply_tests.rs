@@ -24,6 +24,7 @@ fn supply() -> Supply {
     assert!(supply.schedule(Schedule {
         admits: Box::new(|| true),
         in_scope: |_| true,
+        observe: Box::new(|_| {}),
     }));
     supply
 }
@@ -81,9 +82,11 @@ fn the_query_is_scheduled_once() {
     assert!(!supply.schedule(Schedule {
         admits: Box::new(|| false),
         in_scope: |_| false,
+        observe: Box::new(|_| {}),
     }));
     assert!(Supply::default().schedule(Schedule {
         admits: Box::new(|| true),
         in_scope: |_| true,
+        observe: Box::new(|_| {}),
     }));
 }

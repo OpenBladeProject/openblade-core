@@ -7,7 +7,8 @@
 //! - The maintenance pass (`MaintainFanStopAsync` without automatic entry,
 //!   258-315, and `PublishGuardianSnapshotsAsync`, 115-144) runs on the
 //!   client's change count and every [`MAINTENANCE_INTERVAL`]: it refreshes
-//!   what the heartbeat pump reads, reconciles the owner, and reports whether
+//!   what the heartbeat pump reads, reconciles the owner, raises automatic
+//!   Stop's power, recovery and completion boundaries, and reports whether
 //!   the published status changed.
 //! - A Performance or Fans write releases an owned Stop first
 //!   (`ReleaseFanStopCoreAsync`, 319-329; `ServiceControlRuntime.cs:6915,
@@ -53,7 +54,7 @@ use crate::installed::readiness::mailbox_read::{
     fan_stop_supply::{Schedule, Supply},
 };
 use crate::service_status::fan_stop::state;
-use openblade_domain::fan_stop::eligibility::power;
+use openblade_domain::fan_stop::eligibility::{self, power};
 use openblade_windows_host::fan_stop_client::{
     Admission, Continuation, GuardianClient, OperationId,
 };
@@ -78,6 +79,15 @@ const CAPTURE_REUSE: Duration = Duration::from_millis(500);
 /// What a write that waited for the handback keeps of its deadline, so its
 /// refusal is replied before the request's own bound ends it.
 const REPLY_MARGIN: Duration = Duration::from_millis(500);
+
+/// What a handback a request waits for may take: its own budget, or what
+/// the request's `deadline` leaves for its reply, whichever is shorter.
+fn write_budget(deadline: Instant) -> Duration {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .saturating_sub(REPLY_MARGIN)
+        .min(AUTOMATIC_CLEANUP_BUDGET)
+}
 
 /// Managed `PerformancePreset.Balanced`.
 const BALANCED: i32 = 1;
@@ -277,7 +287,8 @@ pub(in super::super) fn power_boundary(
 /// What a maintenance pass leaves to publish.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in super::super::super) struct Maintained {
-    /// The controller's published status changed.
+    /// The controller's published status, or the automatic Stop state
+    /// its projection carries, changed.
     pub(in super::super::super) changed: bool,
     /// A status message the pass owes (managed `PublishIfChanged` with a
     /// `Message`).
@@ -312,13 +323,15 @@ impl Service {
     /// handle's, so the fence every writer reads is the one the client read
     /// from its store. `None`, before anything is published or scheduled,
     /// when another controller already drives `reader`: its startup handle
-    /// and supply query belong to that one.
+    /// and supply query belong to that one. `observe_supply` takes each
+    /// adapter class the reader's supply query keeps.
     pub(in super::super::super) fn new(
         client: std::sync::Arc<dyn GuardianClient>,
         reader: Option<&ReadSource>,
         hold: Startup,
         continuity: std::sync::Arc<Continuity>,
         new_operation: impl Fn() -> OperationId + 'static,
+        observe_supply: impl Fn(i32) + 'static,
     ) -> Option<Rc<Self>> {
         use openblade_windows_host::fan_stop_client::StartupDisposition;
         let supply = reader.map(ReadSource::fan_stop_supply);
@@ -351,6 +364,7 @@ impl Service {
             supply.schedule(Schedule {
                 admits: Box::new(move || weak.upgrade().is_some_and(|s| s.stop_possible())),
                 in_scope: profile_in_scope,
+                observe: Box::new(observe_supply),
             })
         });
         scheduled.then_some(service)
@@ -736,14 +750,55 @@ impl Runtime {
             MailboxSource::Reader(reader) => Some(reader),
             _ => None,
         };
+        // Each class the reader keeps reaches the power boundary with the
+        // write steps' own readings (`Automation::readings`).
+        let readings = self.fan_stop.borrow().readings.clone();
         Service::new(
             client,
             reader,
             mailbox.fan_stop_startup(),
             continuity,
             new_operation,
+            move |class| readings.push(class),
         )
         .is_some_and(|service| self.fan_stop_guardian.set(service).is_ok())
+    }
+
+    /// Managed's automatic Stop power boundary for what this pass sees:
+    /// every 07/8C class a write step or the reader's supply query read
+    /// since the last pass, in order, then Windows battery. Windows AC with
+    /// no new class feeds nothing, so the last known class stays the
+    /// baseline. True when the published automation state changed.
+    fn observe_fan_stop_power(&self, service: &Service) -> bool {
+        let mut automation = self.fan_stop.borrow_mut();
+        let mut changed = automation.observe_readings();
+        let windows_battery = service
+            .supply
+            .as_ref()
+            .and_then(|supply| supply.on_battery());
+        if windows_battery == Some(true) {
+            changed |= automation.observe_power(power::BATTERY);
+        }
+        changed
+    }
+
+    /// Managed `ObserveAutomaticFanStopCompletion` for the operation the
+    /// guardian last reported, which the caller holds the operation gate
+    /// for: a pass after it reconciled the owner, or a Fan Stop request
+    /// before it arms. True when the published automation state changed.
+    pub(super) fn observe_fan_stop_completion(&self, service: &Service) -> bool {
+        service.guardian.view().has_operation
+            && self
+                .fan_stop
+                .borrow_mut()
+                .observe_completion(&service.guardian.snapshot())
+    }
+
+    /// `MaintainAutomaticFanStopAsync`'s recovery pause. True when the
+    /// published automation state changed.
+    fn pause_fan_stop_for_recovery(&self, service: &Service) -> bool {
+        service.guardian.view().requires_recovery
+            && self.fan_stop_boundary(eligibility::Boundary::Safety)
     }
 
     fn record_fan_stop(&self, status: &str, summary: &str) {
@@ -834,9 +889,23 @@ impl Runtime {
         Ok(outcome(reply))
     }
 
-    /// Managed `ReleaseFanStopCoreAsync`: the owned handback, forced. The
-    /// caller holds the operation gate. `None` without an operation.
+    /// Managed `ReleaseFanStopCoreAsync`: a mode boundary for automatic
+    /// Stop, then the owned handback, forced. The caller holds the
+    /// operation gate. `None` without an operation.
     async fn release_fan_stop_core(
+        &self,
+        service: &Service,
+        reader: &ReadSource,
+        budget: Duration,
+    ) -> Option<Reply> {
+        self.fan_stop_boundary(eligibility::Boundary::Mode);
+        self.hand_back_fan_stop(service, reader, budget).await
+    }
+
+    /// The owned handback, forced (managed `ReconcileAsync(true)` and
+    /// `SetModeAsync(Automatic)` alike). The caller holds the operation
+    /// gate. `None` without an operation.
+    async fn hand_back_fan_stop(
         &self,
         service: &Service,
         reader: &ReadSource,
@@ -876,11 +945,9 @@ impl Runtime {
             return Some(Outcome::blocked(view.published.message.unwrap_or_default()));
         }
         if view.blocks_ordinary_thermal_writes() {
-            let budget = deadline
-                .saturating_duration_since(Instant::now())
-                .saturating_sub(REPLY_MARGIN)
-                .min(AUTOMATIC_CLEANUP_BUDGET);
-            let release = self.release_fan_stop_core(service, reader, budget).await;
+            let release = self
+                .release_fan_stop_core(service, reader, write_budget(deadline))
+                .await;
             if let Some(release) = release
                 && !release.is_applied()
             {
@@ -892,6 +959,44 @@ impl Runtime {
         None
     }
 
+    /// Managed `SetFanStopSettingsAsync`'s handback before a different
+    /// thermal policy is saved (`ServiceControlRuntime.FanStopAutomation.cs`
+    /// 96-109): an owned Stop returns to Auto first, within what the
+    /// request's deadline leaves for its reply, as a write's does; a
+    /// handback that does not apply is the reply, and so is a session the
+    /// caller no longer holds once it has. `None` lets the save proceed.
+    /// Managed hands back through the controller's own Auto here, not its
+    /// release, so no mode boundary is raised.
+    pub(super) async fn release_fan_stop_for_settings(
+        &self,
+        mailbox: &MailboxSource,
+        sid: &str,
+        session: u32,
+        deadline: Instant,
+    ) -> io::Result<Option<Outcome>> {
+        let (Some(service), MailboxSource::Reader(reader)) = (self.fan_stop_service(), mailbox)
+        else {
+            return Ok(None);
+        };
+        if !service.guardian.observe().blocks_ordinary_thermal_writes() {
+            return Ok(None);
+        }
+        if let Some(release) = self
+            .hand_back_fan_stop(service, reader, write_budget(deadline))
+            .await
+            && !release.is_applied()
+        {
+            return Ok(Some(outcome(release)));
+        }
+        // The handback waited for the owner, so the session is asked again
+        // with the capture every native writer takes.
+        match self.capture_intent(sid, session, reader.custody()) {
+            Ok(_) => Ok(None),
+            Err(error) if is_fatal_admission(&error) => Err(error),
+            Err(_) => Ok(Some(Outcome::blocked(super::SETTINGS_SESSION))),
+        }
+    }
+
     /// Managed `ReleaseFanStopForLifecycleAsync`: the owned handback at
     /// Service stop or a low-power boundary, within `budget`, which starts
     /// here and inherits nothing from the keyboard's. `None` when nothing
@@ -901,6 +1006,9 @@ impl Runtime {
         mailbox: &MailboxSource,
         budget: Duration,
     ) -> Option<Outcome> {
+        // Managed pauses an armed automatic Stop at the boundary whether or
+        // not anything is owned (`ReleaseFanStopForLifecycleAsync`, 397).
+        self.fan_stop_boundary(eligibility::Boundary::Session);
         let service = self.fan_stop_service()?;
         let MailboxSource::Reader(reader) = mailbox else {
             return None;
@@ -1003,23 +1111,22 @@ impl Runtime {
                 self.publish_fan_stop(service);
                 true
             }
-            Boundary::Release => {
-                let budget = deadline
-                    .saturating_duration_since(Instant::now())
-                    .saturating_sub(REPLY_MARGIN)
-                    .min(AUTOMATIC_CLEANUP_BUDGET);
-                !self
-                    .release_fan_stop_core(service, reader, budget)
-                    .await
-                    .is_some_and(|release| release.is_applied())
-            }
+            Boundary::Release => !self
+                .release_fan_stop_core(service, reader, write_budget(deadline))
+                .await
+                .is_some_and(|release| release.is_applied()),
         }
     }
 
     /// Managed `MaintainFanStopAsync(allowAutomaticEntry: false)`: refreshes
-    /// the pump's admission, reconciles the owner, and reports whether the
-    /// published status changed. An idle pass does not wait behind a
-    /// transition; a pass that owns an operation does.
+    /// the pump's admission, reconciles the owner, raises automatic Stop's
+    /// boundaries (`observe_fan_stop_power`, then under the gate
+    /// `observe_fan_stop_completion` and the recovery pause), and reports
+    /// whether the published status changed. No pass waits for the gate,
+    /// where managed's waits while an operation is owned: one that finds it
+    /// held leaves the owner and the completion to the next interval, and a
+    /// Fan Stop request holding it observes a release itself before it arms
+    /// anything (`Runtime::fan_stop`).
     pub(in super::super::super) async fn maintain_fan_stop(
         &self,
         mailbox: &MailboxSource,
@@ -1032,6 +1139,13 @@ impl Runtime {
             return Ok(idle);
         };
         verify_retained_failure(&self.fatal)?;
+        // The power boundary needs no gate: managed raises it wherever a
+        // supply is classified.
+        let automation = self.observe_fan_stop_power(service);
+        let idle = Maintained {
+            changed: automation,
+            ..idle
+        };
         // One capture serves the pass: what the pump reads and the owned
         // reconciliation ask the same question within its reuse window. An
         // idle pass takes none.
@@ -1049,8 +1163,8 @@ impl Runtime {
         // The pump's input is refreshed without the gate: a request holding
         // it for the owner's confirmation must not starve the heartbeat.
         service.publish_continuity(|| owned.captured.admitted());
-        // A holder of the gate is a request or a pass that observes the
-        // owner itself; this pass runs again at the next interval.
+        // A holder of the gate is a request or a pass; this pass runs again
+        // at the next interval.
         let Ok(_serial) = self.gate.try_lock() else {
             return Ok(idle);
         };
@@ -1061,6 +1175,10 @@ impl Runtime {
                 .reconcile(force, &owned, AUTOMATIC_CLEANUP_BUDGET)
                 .await;
         }
+        // Managed observes the completion, then pauses for recovery
+        // (`MaintainFanStopAsync`, then `MaintainAutomaticFanStopAsync`).
+        let completion = self.observe_fan_stop_completion(service);
+        let automation = completion | self.pause_fan_stop_for_recovery(service) | automation;
         if !service.guardian.view().blocks_ordinary_thermal_writes() {
             // The deferred destination profile is the lifecycle debt the
             // paused trigger kept; it runs at its next attempt.
@@ -1069,7 +1187,7 @@ impl Runtime {
         }
         service.publish_continuity(|| owned.captured.admitted());
         Ok(Maintained {
-            changed: self.publish_fan_stop(service),
+            changed: self.publish_fan_stop(service) | automation,
             message: service.deferral_owed.take().then_some(DEFERRED),
         })
     }
