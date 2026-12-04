@@ -355,6 +355,75 @@ mod tests {
         }
     }
 
+    /// The eight operations whose managed reply on RZ09-0581 is a constant
+    /// refusal with no write and no persisted change, so native's typed
+    /// unsupported reply stands for them (docs/windows-rust-development-service.md,
+    /// "Retired managed operations"). Serving one needs the classification
+    /// reviewed again, not only this list edited.
+    const RETIRED_PARITY: [&str; 8] = [
+        "setExperimentalFeatures",
+        "resumeExperimentalWrites",
+        "observeCpuTuning",
+        "setCpuTuning",
+        "restoreCpuTuning",
+        "validatePadlessHyperBoostLifecycle",
+        "validateThermalExternalDrift",
+        "clearLocalDimming",
+    ];
+
+    #[test]
+    fn retired_managed_operations_stay_unserved_in_every_composition() {
+        assert_eq!(RETIRED_PARITY.into_iter().collect::<BTreeSet<_>>().len(), 8);
+        for operation in RETIRED_PARITY {
+            assert!(managed_operations().contains(operation), "{operation}");
+            assert!(!StatusRequest::serves(operation), "{operation}");
+            assert!(
+                !StatusRequest::OPERATIONS.contains(&operation),
+                "{operation}"
+            );
+            // The typed refusal answers it, whatever the body.
+            let request =
+                json!({"operation": operation, "version": 91, "requestId": ID, "enabled": true});
+            let decoded = UnservedRequest::decode(&frame(&request)).unwrap();
+            let reply = serde_json::to_value(StatusResponse::unsupported(&decoded)).unwrap();
+            assert_eq!(reply["success"], false, "{operation}");
+            assert_eq!(reply["error"], UNSUPPORTED, "{operation}");
+            // And no typed decoder takes it, so no handler can be reached.
+            assert!(
+                StatusRequest::decode(&frame(&request)).is_err(),
+                "{operation}"
+            );
+        }
+    }
+
+    /// The native counterpart of managed's `OpenBladeThermalExternalDriftValidation`
+    /// and `OpenBladePadlessHyperBoostLifecycleValidation` assembly markers:
+    /// no Cargo feature of this crate names a validation build, so nothing
+    /// could authorize the two developer validation operations.
+    #[test]
+    fn no_native_validation_marker_feature_exists() {
+        let manifest = include_str!("../../Cargo.toml");
+        let features: Vec<&str> = manifest
+            .lines()
+            .skip_while(|line| line.trim() != "[features]")
+            .skip(1)
+            .take_while(|line| !line.trim_start().starts_with('['))
+            .filter_map(|line| {
+                let (name, _) = line.split_once('=')?;
+                let name = name.trim();
+                (!name.starts_with('#') && !name.is_empty() && !name.contains(' ')).then_some(name)
+            })
+            .collect();
+        assert!(features.len() > 30, "the feature table was not read");
+        for feature in features {
+            let lowered = feature.to_ascii_lowercase();
+            assert!(
+                !lowered.contains("validation") && !lowered.contains("validate"),
+                "{feature}"
+            );
+        }
+    }
+
     #[test]
     fn every_unserved_operation_decodes_its_header_and_any_body() {
         let operations: Vec<_> = managed_operations()

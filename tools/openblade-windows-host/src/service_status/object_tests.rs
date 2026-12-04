@@ -274,6 +274,39 @@ fn a_service_without_the_driver_mode_read_writes_no_driver_mode_member() {
     }
 }
 
+/// The premise of native's typed refusal of `setExperimentalFeatures` and
+/// `resumeExperimentalWrites` (`unserved::tests::RETIRED_PARITY`): native has
+/// no experimental backend, so its status never reports an experimental
+/// device or paused experimental writes, and the Tray never offers a resume.
+/// An absent member decodes as false, so absence holds.
+#[cfg(feature = "installed-service-candidate")]
+#[test]
+fn status_never_reports_an_experimental_device_or_paused_experimental_writes() {
+    let mut statuses = Vec::new();
+    for access in [0, 1] {
+        let status =
+            Snapshot::observed_read_only(0, access, false, false, vec![], None, "Awaiting.".into());
+        statuses.push(status.redact_private());
+        statuses.push(status.inactive_mutation());
+        statuses.push(status);
+    }
+    let (_, frame) = server_frame(&rows("serverFrames")[0]);
+    let frame: Value = serde_json::from_slice(&frame).unwrap();
+    let mut statuses: Vec<Value> = statuses
+        .into_iter()
+        .map(|status| serde_json::to_value(status).unwrap())
+        .collect();
+    statuses.push(frame["status"].clone());
+    for status in statuses {
+        for member in ["isExperimentalDevice", "experimentalWritesPaused"] {
+            assert!(
+                status.get(member).is_none_or(|value| value == false),
+                "{member}"
+            );
+        }
+    }
+}
+
 /// A source the Service only retained confirms no display power context, as
 /// the managed display coordinator treats it as ExternalUnknown.
 #[cfg(openblade_display_write)]
