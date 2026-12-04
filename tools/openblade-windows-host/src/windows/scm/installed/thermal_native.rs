@@ -181,9 +181,10 @@ impl Identity {
 }
 /// The fresh Windows power kind: `Some(true)` battery, `Some(false)` AC and
 /// `None` unknown, with the same documented ACLineStatus mapping as lifecycle
-/// Observation.
+/// Observation. The read source's Fan Stop supply query reads it too
+/// (`mailbox_read::fan_stop_supply::NativePower`).
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
-fn windows_on_battery() -> Option<bool> {
+pub(super) fn windows_on_battery() -> Option<bool> {
     let mut status = SYSTEM_POWER_STATUS::default();
     // SAFETY: writable native output.
     if unsafe { GetSystemPowerStatus(&mut status) } == 0 {

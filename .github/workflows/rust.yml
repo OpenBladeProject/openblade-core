@@ -936,14 +936,22 @@ jobs:
             throw "No fan_stop_client tests ran."
           }
           # Each lane's filter must run tests: the HID worker's entry tests
-          # alone, and the live-readings lane that compiles `changes_fans`
-          # for the entry job.
+          # alone, the read job's canStop supply query on the Reader, in the
+          # installed read source's supply state, on the installed read lane
+          # and in its ObserveState scope alone, the live-readings lane that
+          # compiles `changes_fans` for the entry job, and the supply query's
+          # place among the other observation queries on the shared job.
           $client = 'service-fan-stop-guardian-client-v1'
           foreach ($lane in @(
               @($client, 'fan_stop'),
               @($client, 'mutation_fixture::fan_stop_entry_tests'),
+              @($client, 'mutation_fixture::fan_stop_supply_tests'),
+              @($client, 'fan_stop_guardian::the_can_stop_supply_rides_the_read_job'),
+              @($client, 'mailbox_read::fan_stop_supply::tests'),
+              @($client, 'fan_stop_guardian::only_an_observe_state_observation'),
               @("$widest,$client", 'fan_stop'),
-              @("service-live-readings-v1,$client", 'fan_stop'))) {
+              @("service-live-readings-v1,$client", 'fan_stop'),
+              @("service-live-readings-v1,$client", 'mcu_version_tests::an_unread_supply_query'))) {
             $features, $filter = $lane
             $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-service-candidate --features $features -- $filter
             $exit = $LASTEXITCODE

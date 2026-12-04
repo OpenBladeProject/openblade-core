@@ -49,6 +49,17 @@ mod gpu_temperature;
 #[cfg(feature = "service-live-readings-v1")]
 #[path = "live_readings.rs"]
 mod live_readings;
+// The adapter class the Fan Stop `canStop` projects, read on this source's
+// observation job.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_supply.rs"]
+pub(super) mod fan_stop_supply;
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+#[path = "query_backoff.rs"]
+mod query_backoff;
 
 struct Resources {
     root: File,
@@ -1399,6 +1410,8 @@ pub(super) struct ReadSource {
     gpu: Rc<gpu_temperature::Host>,
     #[cfg(feature = "service-live-readings-v1")]
     cpu: Rc<cpu_temperature::Host>,
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fan_stop_supply: Rc<fan_stop_supply::Supply>,
     metadata: Rc<RefCell<Option<Arc<Publication>>>>,
 }
 impl ReadSource {
@@ -1407,10 +1420,19 @@ impl ReadSource {
         self.registration_pause.clone()
     }
     pub(super) fn acquire(origin: Arc<Origin>) -> io::Result<Self> {
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let power = fan_stop_supply::NativePower(origin.clone());
         let lease = ReadLease::acquire(origin)?;
         let source = Self::compose(lease, |custody| {
             native_read_worker(move || custody.authorize())
         });
+        // The Fan Stop supply query reads Windows power as a request
+        // capture does.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let source = Self {
+            fan_stop_supply: Rc::new(fan_stop_supply::Supply::with_power(Arc::new(power))),
+            ..source
+        };
         #[cfg(feature = "service-thermal-mutation-v1")]
         let source = source.with_mutation(MutationFactories::native());
         // Only the acquired production source reads Windows battery state,
@@ -1522,6 +1544,8 @@ impl ReadSource {
             gpu: Rc::new(gpu_temperature::Host::none()),
             #[cfg(feature = "service-live-readings-v1")]
             cpu: Rc::new(cpu_temperature::Host::none()),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop_supply: Rc::default(),
             metadata: Rc::default(),
         }
     }
@@ -1701,10 +1725,15 @@ impl ReadSource {
             *self.metadata.borrow_mut() = Some(publisher.borrow().clone());
         }
         // The ObserveState being served sets this while the observation is
-        // created (`StatusRequest::scope_live_readings`); any other read asks
+        // created (`StatusRequest::scope_observe_state`); any other read asks
         // for none.
         #[cfg(feature = "service-live-readings-v1")]
         let live = live_readings::requested();
+        // Only an ObserveState's observation carries the `canStop` supply
+        // query: the projection it refreshes is what the tray reads. The
+        // convergence loop's own read carries none.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let serves_status = crate::service_status::serving_observe_state();
         Box::pin(async move {
             if source.lease.authorize().is_none() {
                 source.decorate(&publisher, None)?;
@@ -1768,11 +1797,20 @@ impl ReadSource {
             let mcu_query = source
                 .firmware
                 .mcu_query(|| source.lease.resume_generation());
+            // The 07/8C adapter query for the Fan Stop `canStop` rides this
+            // job for an ObserveState, after the thermal read, only while a
+            // Stop could be admitted on Windows AC, at most once per interval
+            // and not while a failure's back-off lasts (`fan_stop_supply`).
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            let supply = serves_status
+                .then(|| source.fan_stop_supply.query(Instant::now()))
+                .flatten();
             // The worker runs one job at a time, so this orders the readings.
             let started = Instant::now();
             #[cfg(not(any(
                 feature = "service-keyboard-driver-mode-read-v1",
-                feature = "service-live-readings-v1"
+                feature = "service-live-readings-v1",
+                feature = "service-fan-stop-guardian-client-v1"
             )))]
             let result = worker.observe(deadline, None).await;
             // The 00/84 query rides this serialized job at the managed
@@ -1786,7 +1824,8 @@ impl ReadSource {
                 .filter(|admission| source.driver_mode.due(*admission, job));
             #[cfg(any(
                 feature = "service-keyboard-driver-mode-read-v1",
-                feature = "service-live-readings-v1"
+                feature = "service-live-readings-v1",
+                feature = "service-fan-stop-guardian-client-v1"
             ))]
             let result = worker
                 .observe_with_queries(
@@ -1798,9 +1837,22 @@ impl ReadSource {
                         fan_rpm: fan_query,
                         #[cfg(feature = "service-live-readings-v1")]
                         mcu_version: mcu_query,
+                        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+                        fan_stop_supply: supply.as_ref().map(fan_stop_supply::Asked::query),
                     },
                 )
                 .await;
+            // Settled before any admission check, as the fan pair is: a sent
+            // query that read nothing backs off and clears the kept class
+            // even when this job publishes nothing.
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            if let Some(asked) = supply {
+                let read = match &result {
+                    Ok(Some(reading)) => reading.fan_stop_supply,
+                    _ => crate::discovery::performance::SupplyRead::NotRequested,
+                };
+                source.fan_stop_supply.settle(asked, read, Instant::now());
+            }
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
             if let Some(asked) = asked {
                 // A query that was asked for and brought back no result, or a
@@ -2245,6 +2297,17 @@ impl ReadSource {
     #[cfg(feature = "service-fan-stop-v1")]
     pub(super) fn fan_stop_startup(&self) -> &super::fan_stop_startup::Startup {
         &self.fan_stop_startup
+    }
+    /// The adapter class the Fan Stop `canStop` projects, which this
+    /// source's observation job reads.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(super) fn fan_stop_supply(&self) -> Rc<fan_stop_supply::Supply> {
+        self.fan_stop_supply.clone()
+    }
+    /// The read worker observations run on now.
+    #[cfg(test)]
+    pub(super) fn read_worker_for_tests(&self) -> Worker<ReadAdmission> {
+        self.worker.borrow().clone()
     }
     /// Whether no mutation's settlement is retained unresolved and no
     /// activation is in doubt: part of managed `TransactionResolved` for a

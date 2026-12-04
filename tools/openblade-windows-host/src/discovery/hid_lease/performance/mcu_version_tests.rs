@@ -7,7 +7,6 @@ use super::fan_rpm_tests::fan_io_worker;
 use super::worker::Queries;
 use super::{
     McuQuerySends, McuVersionRead,
-    fan_rpm::{EXCHANGE, QUERY_RESERVE},
     fan_rpm_tests::{ADMISSION, CHECKSUM, FanIo, port},
     *,
 };
@@ -372,6 +371,8 @@ fn the_shared_job_sends_the_query_last_and_only_when_asked() {
             mcu_version: asked.then(|| sends.clone()),
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
             device_mode: false,
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop_supply: None,
         };
         let reading = tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -397,4 +398,56 @@ fn the_shared_job_sends_the_query_last_and_only_when_asked() {
         assert_eq!(ids, order, "{expected:?}");
         assert_eq!(sent.len(), sent_total, "{expected:?}");
     }
+}
+
+/// On the shared job the Fan Stop supply query (`fan_stop_supply`) goes
+/// after the fan pair and before the MCU version query. One that is not read
+/// seals the Reader: the MCU query is then not sent, and the thermal read
+/// and the fan pair before it stand.
+#[cfg(all(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+#[test]
+fn an_unread_supply_query_costs_only_the_queries_after_it() {
+    use super::{SupplyQuery, SupplyRead, SupplySends};
+    // This port answers no 07/8C getter.
+    let io = controller();
+    let worker = fan_io_worker(io.clone(), || Some(ADMISSION));
+    let mcu = McuQuerySends::default();
+    let supply = SupplySends::default();
+    let queries = Queries {
+        fan_rpm: Some(super::FanPairSends::default()),
+        mcu_version: Some(mcu.clone()),
+        #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+        device_mode: false,
+        fan_stop_supply: Some(SupplyQuery {
+            in_scope: |_| true,
+            windows_on_battery: Arc::new(|| Some(false)),
+            sends: supply.clone(),
+        }),
+    };
+    let reading = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(worker.observe_with_queries(Instant::now() + Duration::from_secs(3), queries))
+        .unwrap()
+        .unwrap();
+    assert_eq!(reading.fan_rpm, super::FanRpmRead::Confirmed([3200, 3000]));
+    assert_eq!(reading.fan_stop_supply, SupplyRead::Unconfirmed);
+    assert_eq!(reading.mcu_version, McuVersionRead::NotRequested);
+    assert_eq!((supply.count(), mcu.count()), (1, 0));
+    let sent = io.sent.lock().unwrap().clone();
+    let ids: Vec<_> = sent.iter().map(|(class, id, _)| (*class, *id)).collect();
+    assert_eq!(
+        ids,
+        [
+            (CLASS, GET_THERMAL),
+            (CLASS, GET_THERMAL),
+            (CLASS, 0x88),
+            (CLASS, 0x88),
+            (7, 0x8c),
+        ]
+    );
 }

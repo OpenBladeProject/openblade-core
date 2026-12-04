@@ -141,7 +141,7 @@ impl Rig {
         let publisher = self.publisher.clone();
         let request = Self::request(mask);
         let observation =
-            request.scope_live_readings(|| self.source.observe(status(0), deadline, publisher));
+            request.scope_observe_state(|| self.source.observe(status(0), deadline, publisher));
         observation.await.unwrap()
     }
 

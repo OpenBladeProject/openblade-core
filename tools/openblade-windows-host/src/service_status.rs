@@ -301,16 +301,30 @@ fn all_live_readings() -> u8 {
     ALL_LIVE_READINGS
 }
 
-#[cfg(feature = "service-live-readings-v1")]
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
 tokio::task_local! {
-    static LIVE_READINGS: u8;
+    /// Set while the observation for an ObserveState is created
+    /// (`StatusRequest::scope_observe_state`): its effective live-reading
+    /// mask.
+    static OBSERVE_STATE: u8;
 }
 
 /// The effective live-reading mask of the ObserveState being served
-/// (`StatusRequest::scope_live_readings`); none for any other read.
+/// (`StatusRequest::scope_observe_state`); none for any other read.
 #[cfg(feature = "service-live-readings-v1")]
 pub(crate) fn requested_live_readings() -> u8 {
-    LIVE_READINGS.try_with(|mask| *mask).unwrap_or(0)
+    OBSERVE_STATE.try_with(|mask| *mask).unwrap_or(0)
+}
+
+/// Whether the observation being created serves an ObserveState
+/// (`StatusRequest::scope_observe_state`), whatever live readings it asked
+/// for. The convergence loop's own read does not.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub(crate) fn serving_observe_state() -> bool {
+    OBSERVE_STATE.try_with(|_| ()).is_ok()
 }
 
 #[cfg(feature = "installed-service-candidate")]
@@ -607,20 +621,26 @@ impl StatusRequest {
         }
     }
 
-    /// Runs `observe` with this request's effective live-reading mask as
-    /// the current one (`requested_live_readings`). A read source reads it
-    /// while its observation is created, so the scope need not cover the
-    /// returned future. Without the live-reading read, it only runs `observe`.
+    /// Runs `observe` as the observation this ObserveState serves, with its
+    /// effective live-reading mask as the current one
+    /// (`requested_live_readings`, `serving_observe_state`). A read source
+    /// reads both while its observation is created, so the scope need not
+    /// cover the returned future. Any other request, and a build with
+    /// neither reader, only runs `observe`.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) fn scope_live_readings<R>(&self, observe: impl FnOnce() -> R) -> R {
-        #[cfg(feature = "service-live-readings-v1")]
-        {
-            LIVE_READINGS.sync_scope(self.live_reading_mask(), observe)
+    pub(crate) fn scope_observe_state<R>(&self, observe: impl FnOnce() -> R) -> R {
+        #[cfg(any(
+            feature = "service-live-readings-v1",
+            feature = "service-fan-stop-guardian-client-v1"
+        ))]
+        if self.is_observation() {
+            #[cfg(feature = "service-live-readings-v1")]
+            let mask = self.live_reading_mask();
+            #[cfg(not(feature = "service-live-readings-v1"))]
+            let mask = 0;
+            return OBSERVE_STATE.sync_scope(mask, observe);
         }
-        #[cfg(not(feature = "service-live-readings-v1"))]
-        {
-            observe()
-        }
+        observe()
     }
 
     #[cfg(feature = "installed-service-candidate")]

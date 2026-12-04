@@ -69,6 +69,11 @@ pub(crate) use one_shot::{OneShotJob, OneShotStep};
 mod fan_stop_entry;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 pub(crate) use fan_stop_entry::FanStopEntryJob;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod fan_stop_supply;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[allow(unused_imports)] // Shared with the standalone discovery binary.
+pub(crate) use fan_stop_supply::{SupplyQuery, SupplyRead, SupplySends};
 #[cfg(any(test, feature = "service-live-readings-v1"))]
 mod fan_rpm;
 #[cfg(any(test, feature = "service-live-readings-v1"))]
@@ -83,7 +88,8 @@ pub(crate) use mcu_version::{McuQuerySends, McuVersionRead};
 mod mcu_version_tests;
 #[cfg(any(
     feature = "service-keyboard-driver-mode-read-v1",
-    feature = "service-live-readings-v1"
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
 ))]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use worker::Queries;
@@ -130,6 +136,32 @@ const CLASS: u8 = 0x0d;
 const GET_THERMAL: u8 = 0x82;
 const MAX_OBSERVATION: Duration = Duration::from_secs(3);
 type Frame = [u8; FRAME_LENGTH];
+
+/// Job time the read-only queries after the thermal read never take
+/// (`worker::Queries`), kept for retirement, the final admission check and
+/// publication, so a timed-out query cannot cost the thermal read.
+#[cfg(any(
+    test,
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+const QUERY_RESERVE: Duration = Duration::from_millis(500);
+/// The time one SET or one GET is allowed when deciding whether to send.
+#[cfg(any(
+    test,
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+const TRANSFER: Duration = Duration::from_millis(50);
+/// What one query exchange needs to complete: its SET, the settle and its
+/// GET. A SET sent without it is likely to time out, which quarantines its
+/// ID for the rest of the process, so no query SET is sent with less.
+#[cfg(any(
+    test,
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+const EXCHANGE: Duration = TRANSFER.saturating_mul(2).saturating_add(SETTLE);
 
 pub(crate) use openblade_domain::thermal_observation::ObservedPerformance;
 
@@ -525,6 +557,19 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
         let reading = match (reading, &job.queries.fan_rpm) {
             (Some(reading), Some(sends)) => Some(worker::Reading {
                 fan_rpm: self.read_fan_rpm(&mut *authorize, limit, sends).await,
+                ..reading
+            }),
+            (reading, _) => reading,
+        };
+        // The 07/8C adapter query for `canStop` follows, only when the
+        // thermal read completed and only for a pair in its scope
+        // (`SupplyRead`).
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let reading = match (reading, &job.queries.fan_stop_supply) {
+            (Some(reading), Some(query)) => Some(worker::Reading {
+                fan_stop_supply: self
+                    .read_fan_stop_supply(&mut *authorize, limit, reading.performance, query)
+                    .await,
                 ..reading
             }),
             (reading, _) => reading,

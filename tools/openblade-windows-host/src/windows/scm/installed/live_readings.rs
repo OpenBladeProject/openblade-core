@@ -10,8 +10,9 @@
 //! the process, and the pool is shared with every thermal read and mutation.
 //! So after a pair whose first SET went out (`FanPairSends`, counted on the
 //! worker as it sends) and that confirmed nothing, the pair is not sent again
-//! for `FIRST_BACKOFF`, doubling per consecutive failure up to
-//! `MAX_BACKOFF`; a confirmed pair ends the back-off. A job that sent no SET
+//! for the shared observation-query back-off (`query_backoff`): 15 s,
+//! doubling per consecutive failure up to 300 s; a confirmed pair ends the
+//! back-off. A job that sent no SET
 //! (a failed thermal read, a worker that did not start, too little time, a
 //! sealed Reader) leaves the pair due and the pause unchanged, whatever it
 //! brought back. A pair sent by an observation that was dropped before its
@@ -40,13 +41,12 @@
 //! of its own beside the job. CPU temperature is managed's installed
 //! helper behind the PawnIO admission (`cpu_temperature`), on a task of its
 //! own beside the job.
-use super::RETENTION_WINDOW;
+use super::{RETENTION_WINDOW, query_backoff::Backoff};
 use crate::discovery::performance::{FanPairSends, FanRpmRead, ReadAdmission};
 use std::{
     cell::{Cell, RefCell},
     io,
     rc::Rc,
-    time::Duration,
 };
 use tokio::time::Instant;
 
@@ -60,11 +60,6 @@ pub(super) use windows::Windows;
 const MAXIMUM_RPM: u16 = 20_000;
 /// Consecutive unconfirmed fan reads that still publish the last pair.
 const RETAINED_MISSES: u8 = 2;
-/// The pause after an unconfirmed pair: the Driver-mode query's interval.
-const FIRST_BACKOFF: Duration = Duration::from_secs(15);
-/// The longest pause, so a pair that never answers costs one transaction ID
-/// per five minutes: the 253-ID pool then lasts about 21 hours.
-const MAX_BACKOFF: Duration = Duration::from_secs(300);
 /// Managed `MaximumReasonableBatteryPowerMilliwatts`.
 const MAXIMUM_BATTERY_POWER: i32 = 1_000_000;
 /// The managed codec's battery capacity bound, in mWh.
@@ -131,42 +126,6 @@ struct Fans {
     misses: u8,
 }
 
-/// Consecutive unconfirmed sent pairs, the instant the next may be sent, and
-/// the sent pairs (`FanPairSends::count`) already accounted for.
-#[derive(Clone, Copy, Default)]
-struct Backoff {
-    failures: u32,
-    until: Option<Instant>,
-    accounted: u64,
-}
-
-impl Backoff {
-    /// The state after the pairs counted up to `sent`: a confirmed pair ends
-    /// the pause, and otherwise a pair sent since the last account doubles
-    /// it. With no new pair sent, an unconfirmed outcome changes nothing.
-    fn account(self, sent: u64, confirmed: bool, now: Instant) -> Self {
-        if confirmed {
-            return Self {
-                accounted: sent,
-                ..Self::default()
-            };
-        }
-        if sent == self.accounted {
-            return self;
-        }
-        let failures = self.failures.saturating_add(1);
-        let doublings = failures.saturating_sub(1).min(16);
-        let pause = FIRST_BACKOFF
-            .saturating_mul(1 << doublings)
-            .min(MAX_BACKOFF);
-        Self {
-            failures,
-            until: Some(now + pause),
-            accounted: sent,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Default)]
 struct Health {
     started: bool,
@@ -206,8 +165,7 @@ impl Host {
     /// observation sent is accounted for first, as unconfirmed.
     pub(super) fn fan_query(&self, now: Instant) -> Option<FanPairSends> {
         self.settle(FanRpmRead::NotRequested, now);
-        let due = self.backoff.get().until.is_none_or(|until| now >= until);
-        due.then(|| self.sends.clone())
+        self.backoff.get().due(now).then(|| self.sends.clone())
     }
 
     /// Records what a job that was given the counter brought back:
@@ -222,10 +180,7 @@ impl Host {
 
     #[cfg(test)]
     pub(super) fn end_backoff_for_tests(&self) {
-        self.backoff.set(Backoff {
-            until: None,
-            ..self.backoff.get()
-        });
+        self.backoff.set(self.backoff.get().ended());
     }
 
     /// A mutation is about to submit: a pair read before it no longer

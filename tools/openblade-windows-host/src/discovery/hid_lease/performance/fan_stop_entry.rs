@@ -50,7 +50,9 @@ impl FanStopEntryJob {
 /// (`ResolveCurrentPowerSourceAsync`'s final switch): a full or sufficient
 /// adapter is `PluggedIn`, a limited one `UsbC`, and a reply that
 /// classifies nothing or reads battery against Windows AC `ExternalUnknown`.
-fn classify(reading: mutation::Power) -> i32 {
+/// The observation job's `canStop` reading classifies with it too
+/// (`fan_stop_supply`).
+pub(super) fn classify(reading: mutation::Power) -> i32 {
     match reading.source() {
         Some(0) => power::PLUGGED_IN,
         Some(2) => power::USB_C,

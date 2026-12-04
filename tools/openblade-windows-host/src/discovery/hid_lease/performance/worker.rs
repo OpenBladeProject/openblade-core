@@ -18,6 +18,8 @@ use super::{
 };
 #[cfg(feature = "service-live-readings-v1")]
 use super::{FanPairSends, FanRpmRead, McuQuerySends, McuVersionRead};
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+use super::{SupplyQuery, SupplyRead};
 
 pub(crate) struct Reading<A = Admission> {
     pub(crate) admission: A,
@@ -32,6 +34,10 @@ pub(crate) struct Reading<A = Admission> {
     // record lacks the MCU version.
     #[cfg(feature = "service-live-readings-v1")]
     pub(crate) mcu_version: McuVersionRead,
+    // Only the installed mailbox reader asks for it, for the Fan Stop
+    // `canStop` supply.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(crate) fan_stop_supply: SupplyRead,
 }
 
 impl<A> Reading<A> {
@@ -46,6 +52,8 @@ impl<A> Reading<A> {
             fan_rpm: FanRpmRead::NotRequested,
             #[cfg(feature = "service-live-readings-v1")]
             mcu_version: McuVersionRead::NotRequested,
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop_supply: SupplyRead::NotRequested,
         }
     }
 }
@@ -63,6 +71,10 @@ pub(crate) struct Queries {
     /// The MCU version query, counted where it is sent.
     #[cfg(feature = "service-live-readings-v1")]
     pub(crate) mcu_version: Option<McuQuerySends>,
+    /// The 07/8C adapter query for `canStop`, sent before the MCU version
+    /// query and only for a pair in its scope on Windows AC.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(crate) fan_stop_supply: Option<SupplyQuery>,
 }
 
 pub(super) struct Job {
@@ -187,7 +199,8 @@ impl<A: ObservationProof> Worker<A> {
     /// A thermal observation that also sends each asked query once.
     #[cfg(any(
         feature = "service-keyboard-driver-mode-read-v1",
-        feature = "service-live-readings-v1"
+        feature = "service-live-readings-v1",
+        feature = "service-fan-stop-guardian-client-v1"
     ))]
     pub(crate) async fn observe_with_queries(
         &self,
@@ -301,6 +314,12 @@ impl<A: ObservationProof> Worker<A> {
         {
             sleep(POLL).await;
         }
+    }
+
+    /// Whether `other` is this worker, not one built after it.
+    #[cfg(test)]
+    pub(crate) fn same_for_tests(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.state, &other.state)
     }
 
     pub(crate) async fn stop(&self) -> io::Result<()> {

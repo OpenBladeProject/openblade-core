@@ -10,7 +10,6 @@
 //! It needs no admission of its own: a Reader exists only for that exact
 //! identity (`reviewed_selection`), which is the fixture's. Another model
 //! has no Reader, so it is never queried.
-use super::fan_rpm::{EXCHANGE, QUERY_RESERVE};
 use super::*;
 use openblade_protocol::mcu_version::{McuVersion, McuVersionQuery};
 use std::sync::{
