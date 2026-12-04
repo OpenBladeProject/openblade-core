@@ -194,6 +194,13 @@ fn the_cool_timer_matches_managed() {
         let (initial, expect) = replay(row);
         assert_eq!(initial, row["initial"], "{name} initial");
         let recorded = row["expect"].as_array().expect("expect");
+        // The recorder stops at the first Due, so every step being recorded
+        // means no step follows it.
+        assert_eq!(
+            recorded.len(),
+            row["steps"].as_array().expect("steps").len(),
+            "{name}: steps after Due"
+        );
         assert_eq!(expect.len(), recorded.len(), "{name}");
         for (index, (native, managed)) in expect.iter().zip(recorded).enumerate() {
             assert_eq!(native, managed, "{name} step {index}");

@@ -3283,7 +3283,7 @@ ticks, whether its deadline fired) and the current eligibility generation.
 It resets the timer when the generation differs from the one it belongs to,
 resets it on a sample `IsValidSample` refuses, restarts the cool interval
 when the sample started before the last one completed or more than 2 s
-after it (the read's own latency is not covered time), and reports `Due`,
+after it (the read's own latency is never counted as a gap), and reports `Due`,
 resetting itself, once valid samples have been cool for
 `secondsBelowLimits`. Cool is CPU below its limit, GPU below its limit
 unless powered down, and, in the Auto end mode, an inactive GPU. The host

@@ -7,7 +7,7 @@
 //! cool for `seconds_below_limits`. Each sample has its own bounded age
 //! (`thermal::MAXIMUM_SAMPLE_AGE`); only the uncovered interval between the
 //! previous sample's completion and this sample's start can break
-//! continuity, so read latency is never counted as covered time. A missing
+//! continuity, so read latency is never counted as a gap. A missing
 //! interval, a clock that runs backwards or a warm sample restarts the
 //! interval; an invalid sample resets the whole timer; a due interval resets
 //! it too, so a later entry needs a new full interval.
@@ -17,7 +17,9 @@
 //! host decides every precondition (settings, eligibility, power, session,
 //! lifecycle, admission) and calls [`CoolTimer::reset`] where managed resets;
 //! it never touches the timestamps. Timestamps are 100 ns ticks of one
-//! monotonic clock (`super::TICKS_PER_SECOND`).
+//! monotonic clock (`super::TICKS_PER_SECOND`). Tick differences saturate:
+//! each comparison keeps its exact outcome, so an out-of-range age still
+//! fails safe as `Reset`, and an absurd clock cannot panic on overflow.
 
 use super::sampler::Reading;
 use super::thermal::{self, MAXIMUM_SAMPLE_AGE, Sample};
@@ -63,7 +65,7 @@ pub enum Tick {
 /// Managed `sampledAutomaticFanStopEpoch`, `automaticFanStopCoolSince` and
 /// `automaticFanStopLastSample`. The default is a new process's timer,
 /// bound to no generation.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CoolTimer {
     epoch: Option<u64>,
     cool_since: Option<i64>,
@@ -287,6 +289,8 @@ mod tests {
                 ..at(SECOND, 0)
             },
             at(SECOND, MAXIMUM_SAMPLE_AGE + 1),
+            // A read whose clock ran backwards has a negative age.
+            at(SECOND, -1),
         ];
         for acquisition in invalid {
             let mut timer = timer();
@@ -335,6 +339,7 @@ mod tests {
         };
         assert!(cool(&custom, &active));
         assert!(!cool(&auto, &active));
+        assert!(cool(&auto, &reading(40, 40)));
         let powered_down = Reading {
             gpu: None,
             gpu_powered_down: true,
