@@ -247,19 +247,20 @@ impl Runtime {
             .lock()
             .map_err(|_| io::Error::from(io::ErrorKind::Other))?
             .external();
-        // Managed pauses an armed automatic Fan Stop when a reapply targets
-        // Performance or Fans (`ReapplyChangedSettingsAsync`,
-        // ServiceControlRuntime.cs 3969-3971).
-        #[cfg(feature = "service-fan-stop-v1")]
-        if external.contains(&PERFORMANCE) || external.contains(&FANS) {
-            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
-        }
         if external.is_empty() {
             return Ok(Reapplied::reply(STORED, UNCHANGED));
         }
         let classes = Classes::admitted(fresh.as_ref());
         if classes.is_empty() {
             return Ok(Reapplied::blocked(UNCLASSIFIED));
+        }
+        // Managed pauses an armed automatic Fan Stop when a reapply targets
+        // Performance or Fans, once the adapter is classified
+        // (`ReapplyChangedSettingsAsync`, ServiceControlRuntime.cs 3939-3952
+        // before 3969-3971). Nothing drifted pauses nothing either way.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if external.contains(&PERFORMANCE) || external.contains(&FANS) {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
         }
         // Managed `DeviceSubsystemOrder.ForTransition` over the drifted
         // subsystems, and its manual-fan bridge: manual fans on both sides

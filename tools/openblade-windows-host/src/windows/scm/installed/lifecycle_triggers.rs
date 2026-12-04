@@ -265,16 +265,28 @@ impl Runtime {
     /// attempt for that cause from `status`, which is read only then. Returns
     /// the reconciliation's status, to publish as a report's is.
     ///
-    /// A tick that finds the mutation gate held reads nothing and keeps its
-    /// state but its time, so the transition is seen by a later tick; the
-    /// request holding the gate may have settled the debt by then. Debts
-    /// change only under the gate, so a request's own settlement cannot
-    /// overwrite a debt this tick owed, or the reverse.
+    /// A tick that finds the mutation gate held reads only the low-power
+    /// gate's generation, for automatic Fan Stop's resume boundary, and
+    /// keeps its state but its time, so the transition is seen by a later
+    /// tick; the request holding the gate may have settled the debt by then.
+    /// Debts change only under the gate, so a request's own settlement
+    /// cannot overwrite a debt this tick owed, or the reverse.
     pub(in super::super::super) async fn reconcile_lifecycle(
         &self,
         mailbox: &MailboxSource,
         status: impl FnOnce() -> Snapshot,
     ) -> io::Result<Option<Snapshot>> {
+        let gate = self
+            .low_power
+            .get()
+            .map_or(Some(0), |read| read().map(|t| t.generation));
+        // Managed pauses an armed automatic Fan Stop at the power event's
+        // ingress (`BeginResumeValidationAsync`, ServiceControlRuntime.cs
+        // 13679), without the operation gate, so an enable or resume waiting
+        // for it cannot arm over the boundary. A gap only a sleep explains
+        // is judged under the gate below.
+        #[cfg(feature = "service-fan-stop-v1")]
+        self.fan_stop_gate(gate);
         let Ok(_serial) = self.gate.try_lock() else {
             // The Service is running while a request holds the gate: no gap,
             // unless the gap before it already is one.
@@ -288,10 +300,7 @@ impl Runtime {
         };
         verify_retained_failure(&self.fatal)?;
         let mark = Mark {
-            gate: self
-                .low_power
-                .get()
-                .map_or(Some(0), |read| read().map(|t| t.generation)),
+            gate,
             power: self.power_generation.get().and_then(|read| read()),
         };
         let epoch = self.admission_epoch();
@@ -312,15 +321,15 @@ impl Runtime {
                 (causes, slept, expired, prior.pending)
             }
         };
-        // Managed's automatic Fan Stop pauses at the same transitions: a
-        // gate boundary or a gap only a sleep explains
-        // (`BeginResumeValidationAsync`, ServiceControlRuntime.cs 13679), a
+        // Managed's automatic Fan Stop pauses at the same transitions: a gap
+        // only a sleep explains (`BeginResumeValidationAsync`,
+        // ServiceControlRuntime.cs 13679; a gate boundary paused above), a
         // lease expiry (`ExpireApplicationContextAsync`, 2364) and the
         // console user's activation (`ActivateUserAsync`, 1699).
         #[cfg(feature = "service-fan-stop-v1")]
         {
             use openblade_domain::fan_stop::eligibility::Boundary;
-            if causes.boundary || slept {
+            if slept {
                 self.fan_stop_boundary(Boundary::Session);
             }
             if expired {

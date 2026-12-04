@@ -31,7 +31,10 @@
 //! request's session check, activation, Automatic pause and the eligibility
 //! an enable or resume arms against are taken before the operation gate,
 //! as managed's ingress takes them, so a boundary raised while the request
-//! waits makes that arm fail.
+//! waits makes that arm fail. With a guardian, the ingress first feeds the
+//! supply classes write steps queued to the power boundary, and once the
+//! request holds the gate it observes a release that ended while it waited,
+//! before anything arms.
 use super::*;
 use crate::installed::readiness::thermal_storage::PreferencesSave;
 use crate::service_status::fan_stop::UNAVAILABLE;
@@ -132,6 +135,11 @@ pub(super) struct Automation {
     /// in order (`observe_power`).
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     readings: Arc<Readings>,
+    /// The low-power gate generation a lifecycle tick last read, `None`
+    /// before the first: a move is managed's resume-validation boundary
+    /// (`at_gate`).
+    #[cfg(feature = "service-profile-triggers-v1")]
+    gate: Option<Option<u64>>,
 }
 
 impl Automation {
@@ -180,6 +188,29 @@ impl Automation {
         }
         match self.power.replace(source) {
             Some(from) if from != source => self.at(Boundary::Power { from, to: source }),
+            _ => false,
+        }
+    }
+    /// Feeds every class queued since the last drain to the power boundary,
+    /// in order (`observe_power`). Managed raises that boundary where the
+    /// step classifies its supply, so the queue is drained before anything
+    /// compares or captures the eligibility.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn observe_readings(&mut self) -> bool {
+        let mut changed = false;
+        for class in self.readings.take() {
+            changed |= self.observe_power(class);
+        }
+        changed
+    }
+    /// Managed `BeginResumeValidationAsync`'s pause at a power event's
+    /// ingress: the first tick to read a moved low-power gate `generation`
+    /// pauses an armed eligibility once, whether or not that tick then takes
+    /// the operation gate. The first reading is the baseline.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn at_gate(&mut self, generation: Option<u64>) -> bool {
+        match self.gate.replace(generation) {
+            Some(seen) if seen != generation => self.at(Boundary::Session),
             _ => false,
         }
     }
@@ -280,14 +311,23 @@ impl Runtime {
         });
     }
 
-    /// Managed `BeginUserAdmission` (`ServiceControlRuntime.cs` 1370-1397)
-    /// for an admitted mutation request of any kind: a caller holding the
-    /// control session as a pair other than the one that last acted pauses
-    /// an armed eligibility. The caller's own request publishes after it.
+    /// Managed `BeginUserAdmission` (`ServiceControlRuntime.cs` 1370-1397,
+    /// `ControlRequestHandler.cs` 160-168) for an admitted request of any
+    /// kind, a status read or an observation as much as a mutation: a caller
+    /// holding the control session as a pair other than the one that last
+    /// acted pauses an armed eligibility. The caller's own reply or the next
+    /// publication shows it.
     pub(in super::super) fn admit_fan_stop_pair(&self, caller: &Caller, sid: &str) {
         if controls_session(caller) {
             self.fan_stop.borrow_mut().admit(sid, caller.session);
         }
+    }
+
+    /// The lifecycle tick's resume-validation boundary for the low-power
+    /// gate `generation` it read (`Automation::at_gate`).
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn fan_stop_gate(&self, generation: Option<u64>) -> bool {
+        self.fan_stop.borrow_mut().at_gate(generation)
     }
 
     /// The reply, and whether the published Fan Stop projection changed.
@@ -319,10 +359,22 @@ impl Runtime {
         // One mutation at a time, as managed's operation gate allows.
         let _serial = self.gate.lock().await;
         verify_retained_failure(&self.fatal)?;
-        let ingress = match ingress {
+        #[cfg_attr(
+            not(feature = "service-fan-stop-guardian-client-v1"),
+            allow(unused_mut)
+        )]
+        let mut ingress = match ingress {
             Ok(ingress) => ingress,
             Err(refusal) => return Ok((Outcome::blocked(refusal), false)),
         };
+        // A release that ended while this request waited, such as the owned
+        // Stop an Automatic request ahead of it handed back, is observed
+        // before anything here arms, as managed's maintenance pass queued
+        // behind that request observes it before the next one.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(service) = self.fan_stop_service() {
+            ingress.changed |= self.observe_fan_stop_completion(service);
+        }
         let changed = ingress.changed;
         match request {
             FanStopRequest::Mode(mode) => {
@@ -431,6 +483,11 @@ impl Runtime {
             (eligibility.mode(), eligibility.reason())
         };
         let before = shown(&automation);
+        // The supply a write step classified since the last pass has already
+        // paused managed's eligibility, so an arm captured here is not
+        // overwritten by it later.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        automation.observe_readings();
         match request {
             // Managed pauses automatic Stop before an Automatic request is
             // dispatched, whatever the backend then replies.
@@ -834,5 +891,67 @@ mod tests {
             shown(&automation, "S-1", 1),
             (Mode::Armed, PauseReason::None)
         );
+    }
+
+    /// Managed `thermalChanged` (`SetFanStopSettingsAsync`): each of the six
+    /// fields an owned Stop runs under is a different thermal policy, and
+    /// the automatic Stop fields are not.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    #[test]
+    fn a_thermal_policy_change_is_any_of_the_six_owned_fields() {
+        let previous = FanStopSettings::default();
+        let changes: [fn(&mut FanStopSettings); 6] = [
+            |s| s.end_mode += 1,
+            |s| s.cpu_limit_celsius += 1,
+            |s| s.gpu_limit_celsius += 1,
+            |s| s.seconds_above_limit += 1,
+            |s| s.cpu_immediate_cutoff_celsius += 1,
+            |s| s.gpu_immediate_cutoff_celsius += 1,
+        ];
+        for (n, change) in changes.into_iter().enumerate() {
+            let mut next = previous;
+            change(&mut next);
+            assert!(thermal_policy_changed(&previous, &next), "{n}");
+        }
+        let automatic = FanStopSettings {
+            automatic_enabled: !previous.automatic_enabled,
+            automatic_cpu_below_celsius: previous.automatic_cpu_below_celsius + 1,
+            automatic_gpu_below_celsius: previous.automatic_gpu_below_celsius + 1,
+            seconds_below_limits: previous.seconds_below_limits + 1,
+            ..previous
+        };
+        assert!(!thermal_policy_changed(&previous, &automatic));
+    }
+
+    /// Managed `BeginResumeValidationAsync`: the first gate generation is
+    /// the baseline, and each move pauses an armed eligibility once.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    #[test]
+    fn a_moved_low_power_gate_pauses_once() {
+        let mut automation = Automation::default();
+        automation.activate("S-1", 1);
+        let expected = automation.eligibility;
+        assert!(automation.eligibility.arm(expected));
+        assert!(!automation.at_gate(Some(0)));
+        assert!(!automation.at_gate(Some(0)));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Armed, PauseReason::None)
+        );
+        assert!(automation.at_gate(Some(1)));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Paused, PauseReason::SessionChanged)
+        );
+        // The same generation again raises nothing, so a later arm holds.
+        let expected = automation.eligibility;
+        assert!(automation.eligibility.arm(expected));
+        assert!(!automation.at_gate(Some(1)));
+        assert_eq!(
+            shown(&automation, "S-1", 1),
+            (Mode::Armed, PauseReason::None)
+        );
+        // An unreadable gate is a move too, as the tick's own causes take it.
+        assert!(automation.at_gate(None));
     }
 }
