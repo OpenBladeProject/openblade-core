@@ -619,6 +619,7 @@ pub(super) trait StatusOrigin: Send + Sync {
     fn normal_stop(&self) {
         self.revoke();
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn admit_owned_stop(&self) -> io::Result<()> {
         Err(io::ErrorKind::PermissionDenied.into())
     }
@@ -638,6 +639,7 @@ impl StatusOrigin for crate::loaded_origin::Origin {
     fn normal_stop(&self) {
         self.revoke_for_stop()
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn admit_owned_stop(&self) -> io::Result<()> {
         self.verify_owned_stop()
     }

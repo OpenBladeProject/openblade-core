@@ -1334,6 +1334,7 @@ pub(crate) use record::FeatureRecord;
 
 // Internal diagnostic provenance never crosses the v91 wire. Battery updates
 // replace one family; private policy text is dropped at the redaction boundary.
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy)]
 pub(crate) enum PrivatePolicyFamily {
     Thermal,
@@ -2623,6 +2624,7 @@ impl Snapshot {
         self.writes_blocked = !applied || !self.has_fresh_mailbox_read();
         self
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn private_policy_reconciling(mut self, family: PrivatePolicyFamily) -> Self {
         // Clear only this attempt\'s previous degradation before invoking it.
         // A nested recoverable error can then install its current contribution.
@@ -2630,6 +2632,7 @@ impl Snapshot {
         self.render_message();
         self
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn private_policy_unavailable(&self, family: PrivatePolicyFamily) -> Self {
         let mut value = self.without_private_policy();
         value.diagnostics.private_unavailable[family as usize] = true;

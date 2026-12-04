@@ -147,6 +147,7 @@ impl Default for LifecycleState {
     }
 }
 impl Lifecycle {
+    #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn verify_health(&self) -> io::Result<()> {
         self.state
             .lock()
