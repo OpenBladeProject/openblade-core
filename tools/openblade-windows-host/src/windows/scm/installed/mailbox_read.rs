@@ -3136,7 +3136,9 @@ mod tests {
         assert_eq!(json["writesBlocked"], true);
         assert_eq!(
             json["capabilities"],
-            serde_json::Value::from(crate::service_status::capability_record::compiled(true))
+            serde_json::Value::from(
+                crate::service_status::capability_record::without_gpu_clock_lane(true)
+            )
         );
         assert!(json["liveReadings"].is_null());
         assert_eq!(held.submitted.load(Ordering::Acquire), 4); // Two getter envelopes and replies, one port.

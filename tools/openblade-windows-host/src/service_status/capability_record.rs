@@ -151,6 +151,17 @@ pub(crate) fn compiled(identified: bool) -> FeatureRecord {
     .clone()
 }
 
+/// The record a status publishes without a composed GPU clock lane
+/// (`Snapshot::with_gpu_clock_lane`): this build's, with `gpuOverclock` null.
+#[cfg(test)]
+pub(crate) fn without_gpu_clock_lane(identified: bool) -> FeatureRecord {
+    let mut record = compiled(identified);
+    if let Some(gpu) = record.get_mut("gpuOverclock") {
+        *gpu = Value::Null;
+    }
+    record
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
