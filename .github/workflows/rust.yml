@@ -860,11 +860,13 @@ jobs:
               ($lightingPolicy + 'lighting'),
               ($lightingPolicy + 'native_package'),
               ($lightingPolicy + 'unserved'),
+              ($lightingPolicy + 'lighting_suppression'),
               # The compiled identity, which the policy marker follows.
               ($lightingPolicy + 'profiles::'),
               ($lightingPolicy + 'fan_publication'),
               ($lightingPolicyTriggers + 'lighting'),
               ($lightingPolicyTriggers + 'thermal_policy'),
+              ($lightingPolicyTriggers + 'lighting_suppression'),
               ($lightingPolicyFanStop + 'lighting_policy'),
               ($lightingPolicyFanStop + 'fan_publication'),
               ($lightingPolicyFanStopTriggers + 'lighting_policy'),
