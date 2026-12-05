@@ -5,6 +5,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.79.5-nightly.120] - 2026-12-05
+
 ### Added
 
 - When Razer software may be blocking laptop controls, OpenBlade lists what it found and asks whether to stop it. After you confirm, OpenBlade checks laptop access again. ([#1034](https://github.com/OpenBladeProject/openblade-core/pull/1034))
@@ -1353,7 +1355,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.79.5-nightly.120...HEAD
+[0.79.5-nightly.120]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...v0.79.5-nightly.120
 [0.78.1-nightly.119]: https://github.com/OpenBladeProject/openblade-core/compare/v0.77.1...v0.78.1-nightly.119
 [0.77.1]: https://github.com/OpenBladeProject/openblade-core/compare/v0.65.1-nightly.117...v0.77.1
 [0.65.1-nightly.117]: https://github.com/OSSBlade/openblade-core/compare/v0.64.2-nightly.116...v0.65.1-nightly.117
