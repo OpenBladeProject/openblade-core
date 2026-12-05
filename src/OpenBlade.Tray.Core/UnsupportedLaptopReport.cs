@@ -12,7 +12,7 @@ public static class UnsupportedLaptopReport
     private const string DeviceVerificationEntryName = "device-verification.json";
 
     public static Uri SupportGuideUri { get; } = new(
-        "https://github.com/OpenBladeProject/synapse-observer");
+        "https://github.com/OpenBladeProject/openblade-core/issues/new?template=device-support.yml");
 
     public static IReadOnlyList<string> IncludedEntries { get; } =
     [

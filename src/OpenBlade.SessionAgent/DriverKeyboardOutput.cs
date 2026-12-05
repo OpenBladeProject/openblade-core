@@ -13,10 +13,17 @@ internal enum DriverOutputDecision
 /// The worker's only path to driver output. It records which keys Windows has been
 /// sent down and not yet up, so a stop that refuses output can release them instead
 /// of leaving a key stuck down.
+/// A/D output stays bound to the SnapTap target window. A forwarded function-row key
+/// replaces the physical key, which Windows delivers to the current foreground, so it
+/// has its own decision and sender; when omitted they default to the A/D ones.
 /// </summary>
-internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Action<SnapTapKeyStroke> submit)
+internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Action<SnapTapKeyStroke> submit,
+    Func<DriverOutputDecision>? decideFunctionRow = null, Action<SnapTapKeyStroke>? submitFunctionRow = null)
 {
+    private readonly Func<DriverOutputDecision> decideFunction = decideFunctionRow ?? decide;
+    private readonly Action<SnapTapKeyStroke> submitFunction = submitFunctionRow ?? submit;
     private readonly HashSet<ushort> delivered = [];
+    private readonly HashSet<ushort> functionDelivered = [];
 
     internal int DeliveredCount => delivered.Count;
     internal bool ReleaseUncertain { get; private set; }
@@ -55,7 +62,7 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
     /// </summary>
     internal void SendFunctionRow(SnapTapKeyStroke stroke)
     {
-        DriverOutputDecision decision = Send(stroke);
+        DriverOutputDecision decision = Send(stroke, functionRow: true);
         if (decision != DriverOutputDecision.Allowed)
         {
             FunctionStopRefused |= decision == DriverOutputDecision.StopRequested;
@@ -71,31 +78,36 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
     /// Submits <paramref name="stroke"/> only when the decision allows it. A refusal
     /// is decided before submission, so nothing reached the driver.
     /// </summary>
-    internal DriverOutputDecision Send(SnapTapKeyStroke stroke)
+    internal DriverOutputDecision Send(SnapTapKeyStroke stroke) => Send(stroke, functionRow: false);
+
+    private DriverOutputDecision Send(SnapTapKeyStroke stroke, bool functionRow)
     {
-        DriverOutputDecision decision = decide();
+        Func<DriverOutputDecision> decideNow = functionRow ? decideFunction : decide;
+        DriverOutputDecision decision = decideNow();
         if (decision != DriverOutputDecision.Allowed)
         {
             return decision;
         }
         try
         {
-            submit(stroke);
+            (functionRow ? submitFunction : submit)(stroke);
         }
         catch (KeyboardSubmissionDeferredException)
         {
             // The transport's own final check refused before DeviceIoControl, so
             // nothing was submitted. Only a stop that still holds counts as one.
-            DriverOutputDecision again = decide();
+            DriverOutputDecision again = decideNow();
             return again == DriverOutputDecision.Allowed ? DriverOutputDecision.TargetChanged : again;
         }
         if (stroke.IsDown)
         {
             delivered.Add(stroke.ScanCode);
+            if (functionRow) { functionDelivered.Add(stroke.ScanCode); }
         }
         else
         {
             delivered.Remove(stroke.ScanCode);
+            functionDelivered.Remove(stroke.ScanCode);
         }
         return decision;
     }
@@ -108,12 +120,11 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
     {
         try
         {
+            // A refusal is decided before submission, so the remaining keys are still
+            // released: a function key need not wait behind an A/D key bound to an old target.
             foreach (ushort scanCode in delivered.Order().ToArray())
             {
-                if (Send(new(scanCode, false)) != DriverOutputDecision.Allowed)
-                {
-                    return false;
-                }
+                _ = Send(new(scanCode, false), functionDelivered.Contains(scanCode));
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

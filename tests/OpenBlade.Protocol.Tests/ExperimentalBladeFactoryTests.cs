@@ -243,22 +243,22 @@ public sealed partial class ExperimentalBladeFactoryTests
     public async Task Blade18LayoutStatusFailure_FreshAdmissionFailureDoesNotReturnPoisonedPort()
     {
         ExperimentalBladeModel model = ExperimentalBladeModels.All.Single(item => item.ProductId == 0x02A0);
-        var guard = new Guard();
+        var identity = new Identity(model.ProductName);
         var native = new Native(1) { ProductId = model.ProductId };
-        native.AfterSessionClosed = () => guard.Fail = true;
+        native.AfterSessionClosed = () => identity.Present = false;
         var io = new Io
         {
             StatusFailure = (0x00, 0x86),
             StatusFailuresRemaining = 1,
         };
-        var factory = new ExperimentalBladeFactory(model, new Identity(model.ProductName), native,
-            guard, io, () => PowerSource.ExternalUnknown);
+        var factory = new ExperimentalBladeFactory(model, identity, native,
+            new Guard(), io, () => PowerSource.ExternalUnknown);
 
         HidSessionResult<IProductionBatteryPort> result =
             await factory.OpenAsync(CancellationToken.None);
 
         Assert.Null(result.Value);
-        Assert.Equal(HidSessionFailureKind.ConflictDetectionFailed, result.Failure);
+        Assert.Equal(HidSessionFailureKind.IdentityBlocked, result.Failure);
         Assert.Equal(1, native.BoundCount);
         Assert.Equal(1, native.DisposeCounts[0]);
         Assert.Equal(new byte[] { 0x82, 0x82, 0x86 }, io.Commands);
@@ -436,14 +436,14 @@ public sealed partial class ExperimentalBladeFactoryTests
     }
 
     [Fact]
-    public async Task FailedControllerGuard_BlocksInterfaceAdmissionBeforeQueries()
+    public async Task MissingHostIdentity_BlocksInterfaceAdmissionBeforeQueries()
     {
         var native = new Native(1);
         var io = new Io();
-        var factory = new ExperimentalBladeFactory(ExperimentalBladeModels.All[0], new Identity(), native,
-            new Guard { Fail = true }, io, () => PowerSource.ExternalUnknown);
+        var factory = new ExperimentalBladeFactory(ExperimentalBladeModels.All[0], new Identity { Present = false },
+            native, new Guard(), io, () => PowerSource.ExternalUnknown);
         HidSessionResult<IProductionBatteryPort> result = await factory.OpenAsync(CancellationToken.None);
-        Assert.Equal(HidSessionFailureKind.ConflictDetectionFailed, result.Failure);
+        Assert.Equal(HidSessionFailureKind.IdentityBlocked, result.Failure);
         Assert.Null(result.Value);
         Assert.Empty(io.Commands);
         Assert.Equal(0, native.BoundCount);
@@ -607,17 +607,26 @@ public sealed partial class ExperimentalBladeFactoryTests
     private sealed class Identity(string product = "Blade 16 - RZ09-0483", string? sku = null) : IHostIdentitySource
     {
         internal int ReadCount { get; private set; }
+        internal bool Present { get; set; } = true;
         public HostIdentityReadResult ReadExactIdentity()
         {
             ReadCount++;
-            return new(new HostIdentityEvidence("Razer", product, sku, "test-firmware"), null);
+            return Present
+                ? new(new HostIdentityEvidence("Razer", product, sku, "test-firmware"), null)
+                : new(null, HidSessionFailureKind.IdentityBlocked);
         }
     }
 
     private sealed class Guard : IHardwareAccessGuard
     {
         internal bool Fail { get; set; }
-        public HardwareAccessDecision Check() => new([], Fail ? "Unavailable" : null);
+        internal IReadOnlyList<string> Conflicts { get; set; } = [];
+        internal int CheckCount { get; private set; }
+        public HardwareAccessDecision Check()
+        {
+            CheckCount++;
+            return new(Conflicts, Fail ? "Unavailable" : null);
+        }
     }
 
     private sealed class Native : IHidCandidateNative
