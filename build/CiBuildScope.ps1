@@ -131,6 +131,13 @@ function Get-OpenBladeCiProjectCatalog {
             Where-Object { $_ -ne 'src/OpenBlade.Service/OpenBlade.Service.csproj' })
     }
 
+    # The scratch candidate receiver compiles only in the fixed fixture
+    # configuration that build/Build-ScratchNativeReceiver.ps1 publishes for
+    # Setup.Tests; its broker types exist only under those properties. It is
+    # not a standalone build target, and OpenBlade.slnx omits it, so changes
+    # to it stay unowned and fail closed to full validation.
+    [void]$nodes.Remove('tests/openblade.candidatereceipt.scratch/openblade.candidatereceipt.scratch.csproj')
+
     return $nodes
 }
 

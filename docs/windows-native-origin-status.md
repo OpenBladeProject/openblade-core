@@ -190,15 +190,15 @@ standard user who can open an entry can take a batch oplock on a file, or a
 read and handle-caching oplock on a directory it holds sharing nothing, and
 never acknowledge the break; an open that waited for it would wait with no
 bound. Every existing-entry open in C# (`WindowsNativeEpochFiles.OpenChecked`,
-its held-entry probe and Publish's cleanup of its unpublished file) and in
+its held-entry probe and Publish's cleanup open of its unpublished file) and in
 Rust (`windows_protected_path::open_relative`, which every native package,
 owner and store open uses) passes `FILE_COMPLETE_IF_OPLOCKED`. The exceptions
 are opens that meet no holder's oplock or do not wait for one:
 `CreateNew` publications and directory creation, which make a new entry;
 `File.Exists` and `Directory.Exists` existence probes, which request
 attributes only; directory enumerations, which follow a successful
-share-accounted pin of the same directory; and Publish's rename by handle,
-described under the limits below. With the flag:
+share-accounted pin of the same directory; and Publish's rename and cleanup
+delete by handle, which are bounded separately (see below). With the flag:
 
 - an open that conflicts with the holder's share mode fails at once as a
   sharing violation (32);
@@ -289,15 +289,30 @@ brokered or private read of the records the Agent reads today. The epoch
 layout stays unchanged until native packaging and the cutover, where this is
 to be revisited. Legacy handoff storage keeps its original descriptors.
 
-Setup's publication of a record can still wait outside admission. Publish
-reopens its own unpublished `receipt-*.tmp` and cleans it up through bounded
-opens, but it then renames that handle over the destination with
-`FileRenameInfoEx`, which has no counterpart to `FILE_COMPLETE_IF_OPLOCKED`.
-The rename breaks a handle-caching or batch oplock on the source or on a
-replaced destination, such as `current.bin` or a selection pointer, and waits
-until the holder acknowledges. A standard user who holds such an oplock on
-`current.bin`, or opens the temporary file in the moment between its creation
-and the rename, can therefore stall that Setup publication without a bound.
+Setup's publication of a record does not wait without a bound either (#1036).
+Publish renames its verified `receipt-*.tmp` over the destination by handle
+with `FileRenameInfoEx`, which has no counterpart to
+`FILE_COMPLETE_IF_OPLOCKED`: it breaks a batch or handle-caching oplock on
+the file or on a replaced destination such as `current.bin`, and waits until
+the holder acknowledges. A standard user can take such an oplock through a
+handle opened for attributes only, which its read access to a public record,
+or its list access to the folder, grants, and which no share mode refuses, so
+Publish's own handles cannot keep the holder out. The rename therefore runs
+on its own thread, and one still waiting after one second is cancelled with
+`CancelSynchronousIo`. A cancelled rename has not happened: the file is still
+at its unpublished name, which its final path confirms, and the destination
+is unchanged. Publish then fails with `ERROR_OPLOCK_BREAK_IN_PROGRESS` (742),
+which is contention. Publish's cleanup marks its unpublished file deleted by
+handle under the same bound; when that is cancelled, or the holder shares no
+delete, the file is kept, as a power loss would keep it. Like a power loss's,
+a kept staging file is unknown evidence that fences admission until it is
+removed by hand; staging where standard users cannot list would close this
+and remains open. A rename or delete that does not return within five
+seconds of its cancellation is reported as having an unknown outcome, since
+it may still complete, and Publish leaves its file as it is. A read and handle-caching
+oplock on the folder itself does not hold up adding or replacing a record.
+These are covered on private fixtures with real attribute-only and reader
+oplocks, never acknowledged and promptly acknowledged.
 
 Setup's native epoch admission and LocalDev enrollment changes take the same
 custody without this retry. A held lock fails the operation; after Setup has

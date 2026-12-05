@@ -39,6 +39,16 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // after this wait, well inside the Service's first 250 ms retry wait and
     // its whole retry budget.
     internal static readonly TimeSpan OplockBreakWait = TimeSpan.FromMilliseconds(250);
+    // How long Publish's rename, or its cleanup's delete, may wait for an
+    // oplock break before it is cancelled (WithinPublicationWait). Each
+    // completes in milliseconds when uncontended or when its holder
+    // acknowledges.
+    internal static readonly TimeSpan PublicationOplockWait = TimeSpan.FromSeconds(1);
+    // How often, and for how long, a call past that wait is cancelled before
+    // its outcome is reported as unknown.
+    private static readonly TimeSpan CancellationRetry = TimeSpan.FromMilliseconds(10), CancellationBound = TimeSpan.FromSeconds(5);
+    private const uint ThreadTerminate = 0x0001;
+    private const int OperationAborted = 995;
     private readonly SecurityIdentifier? owner;
     private readonly List<IDisposable> retained = [];
 
@@ -691,7 +701,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             // containing directory are retained. Only a caller that passes
             // replace (a current or selection pointer, or a handback
             // resolution) may replace an existing name.
-            PublishByHandle(retained.SafeFileHandle, path, replace);
+            PublishByHandle(retained.SafeFileHandle, temporary, path, replace);
             created = false;
             AtBoundary(NativeFileBoundary.Renamed);
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
@@ -700,7 +710,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
         catch (Exception failure)
         {
-            if (created)
+            // A rename whose outcome is unknown may still complete, so its
+            // file is left as it is.
+            if (created && failure is not PublicationOutcomeUnknownException)
             {
                 try { DeleteUnpublished(temporary); }
                 catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
@@ -709,7 +721,86 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
-    private static void PublishByHandle(SafeFileHandle handle, string destination, bool replace)
+    // Renames the verified file by its handle, within PublicationOplockWait.
+    // The rename breaks any batch or handle-caching oplock on the file or on
+    // the record it replaces, and waits until the holder acknowledges. A
+    // standard user can take one on any entry it can open, even for its
+    // attributes only, which its read access to a public record, or its list
+    // access to the folder, grants, and which no share mode refuses: so
+    // neither Publish's own handles nor its sharing can keep a holder out, and
+    // a holder that never acknowledges would stall Setup with no bound
+    // (#1036). A rename still waiting at the bound is cancelled
+    // (WithinPublicationWait). A cancelled rename has not happened: the file
+    // is still at its unpublished name and the record it would replace is
+    // unchanged, which the file's final path confirms, and Publish fails as an
+    // unacknowledged break (742), which is contention. A rename whose outcome
+    // cannot be confirmed fails as unknown and keeps its file.
+    private static void PublishByHandle(SafeFileHandle handle, string temporary, string destination, bool replace)
+    {
+        int error = WithinPublicationWait(() => RenameByHandle(handle, destination, replace), destination);
+        if (error == 0) { return; }
+        if (error == OperationAborted)
+        {
+            string? at = FinalPath(handle);
+            if (string.Equals(at, @"\\?\" + destination, StringComparison.OrdinalIgnoreCase)) { return; }
+            if (!string.Equals(at, @"\\?\" + temporary, StringComparison.OrdinalIgnoreCase))
+            { throw new PublicationOutcomeUnknownException(destination); }
+            throw new IOException("The record was not published because a holder did not acknowledge an oplock break in time: " + destination,
+                new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
+        }
+        throw new IOException("The verified candidate record could not be published.", new Win32Exception(error));
+    }
+
+    // Runs one synchronous call that can wait for an oplock break, and returns
+    // its Win32 error, or 0. The call runs on its own thread, and one still
+    // running at PublicationOplockWait is cancelled with CancelSynchronousIo,
+    // so it returns OperationAborted. A cancellation that arrives before the
+    // call starts to wait finds nothing to cancel, so it is repeated until the
+    // call returns. One that has not returned after CancellationBound
+    // has an unknown outcome: it is left running, and its path is reported.
+    // An exception from the call is rethrown to the caller, never left to end
+    // the process on the worker thread.
+    private static int WithinPublicationWait(Func<int> call, string path)
+    {
+        int error = 0;
+        nint thread = 0;
+        Exception? failure = null;
+        using var ready = new ManualResetEventSlim();
+        var worker = new Thread(() =>
+        {
+            // CancelSynchronousIo needs a real handle to the waiting thread.
+            thread = OpenThread(ThreadTerminate, false, GetCurrentThreadId());
+            if (thread == 0) { error = Marshal.GetLastPInvokeError(); }
+            ready.Set();
+            if (thread == 0) { return; }
+            try { error = call(); }
+            catch (Exception exception) { failure = exception; }
+        })
+        { IsBackground = true, Name = "OpenBlade native record publication" };
+        worker.Start();
+        ready.Wait();
+        if (thread == 0)
+        {
+            worker.Join();
+            throw new IOException("The native epoch record could not be changed: " + path, new Win32Exception(error));
+        }
+        try
+        {
+            if (!worker.Join(PublicationOplockWait))
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                do { _ = CancelSynchronousIo(thread); }
+                while (!worker.Join(CancellationRetry) && clock.Elapsed < CancellationBound);
+                if (worker.IsAlive) { throw new PublicationOutcomeUnknownException(path); }
+            }
+        }
+        finally { CloseHandle(thread); }
+        if (failure is not null) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure); }
+        return error;
+    }
+
+    // Returns 0, or the Win32 error of the rename.
+    private static int RenameByHandle(SafeFileHandle handle, string destination, bool replace)
     {
         // SDK FILE_INFO_BY_HANDLE_CLASS.FileRenameInfoEx, FILE_RENAME_INFO.Flags.
         // POSIX replacement permits the old delete-sharing reader to keep its
@@ -729,17 +820,19 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             Marshal.WriteInt32(information, replace ? replaceIfExistsAndPosixSemantics : 0);
             Marshal.WriteInt32(information, lengthOffset, name.Length - sizeof(char));
             Marshal.Copy(name, 0, information + nameOffset, name.Length);
-            if (!SetFileInformationByHandle(handle, fileRenameInfoEx, information, (uint)size))
-            {
-                throw new IOException("The verified candidate record could not be published.",
-                    new Win32Exception(Marshal.GetLastPInvokeError()));
-            }
+            return SetFileInformationByHandle(handle, fileRenameInfoEx, information, (uint)size) ? 0 : Marshal.GetLastPInvokeError();
         }
         finally
         {
             Marshal.FreeHGlobal(information);
         }
     }
+
+    // A publication rename, or its cleanup's delete, that neither completed
+    // nor was confirmed cancelled. It may still complete later, so Publish
+    // leaves its file as it is.
+    private sealed class PublicationOutcomeUnknownException(string path)
+        : IOException("A native record change was interrupted and its outcome is unknown; it may still complete: " + path);
 
     internal static void RequireAbsent(string path)
     {
@@ -862,12 +955,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // that starts a break succeeds as STATUS_OPLOCK_BREAK_IN_PROGRESS, which
     // sets breaking. Reading or deleting through that handle would still wait.
     // An asynchronous handle (synchronous false) serves AwaitOplockBreak's
-    // bounded request; deleteOnClose serves DeleteUnpublished.
+    // bounded request.
     private static SafeFileHandle CreateFile(string path, uint access, FileShare share, bool directory, out int error, out bool breaking,
-        bool synchronous = true, bool deleteOnClose = false)
+        bool synchronous = true)
     {
         const uint caseInsensitive = 0x40, fileOpen = 1;
-        const uint nonDirectoryFile = 0x40, synchronousNonAlert = 0x20, completeIfOplocked = 0x100, deleteOnCloseOption = 0x1000;
+        const uint nonDirectoryFile = 0x40, synchronousNonAlert = 0x20, completeIfOplocked = 0x100;
         const uint backupIntent = 0x4000, reparsePoint = 0x200000;
         const int oplockBreakInProgress = 0x108;
         string name = @"\??\" + path;
@@ -884,7 +977,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 // FILE_FLAG_BACKUP_SEMANTICS opens either kind of entry; the
                 // caller checks which kind it got.
                 int status = NtCreateFile(out SafeFileHandle handle, access | Synchronize | ReadAttributes, ref attributes, out _, 0, 0, share, fileOpen,
-                    (synchronous ? synchronousNonAlert : 0) | (deleteOnClose ? deleteOnCloseOption : 0)
+                    (synchronous ? synchronousNonAlert : 0)
                     | reparsePoint | completeIfOplocked | (directory ? backupIntent : nonDirectoryFile), 0, 0);
                 breaking = status == oplockBreakInProgress;
                 if (status >= 0) { error = 0; return handle; }
@@ -938,31 +1031,48 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
-    // Publish's cleanup of its own unpublished file. File.Delete would wait
-    // without a bound for a holder's oplock break, so this opens the file for
-    // delete-on-close through CreateFile, which does not, and waits for a
-    // break at most OplockBreakWait. Once the handle closes, the file is gone,
-    // or, when another handle still holds it, deleted as that handle closes.
-    // A share conflict fails at once and leaves the file, as a power loss
-    // would; an unpublished staging file grants nothing.
+    // Publish's cleanup of its own unpublished file. Deleting it breaks a
+    // holder's oplock and waits for the holder, as the rename does (#1036), so
+    // this opens the file through CreateFile, which does not wait, and marks it
+    // deleted through that handle within PublicationOplockWait
+    // (WithinPublicationWait). With POSIX semantics its name goes at once,
+    // even while another handle still holds the file. Delete-on-close is not
+    // used: closing a handle with it set waits for an attribute-only holder's
+    // read and handle-caching oplock. A holder that does not acknowledge in
+    // time, or a share conflict, leaves the file, as a power loss would; an
+    // unpublished staging file grants nothing.
     private static void DeleteUnpublished(string path)
     {
-        bool waited;
-        using (SafeFileHandle handle = CreateFile(path, DeleteAccess, FileShare.ReadWrite | FileShare.Delete, directory: false,
-            out int error, out bool breaking, deleteOnClose: true))
+        using SafeFileHandle handle = CreateFile(path, DeleteAccess, FileShare.ReadWrite | FileShare.Delete, directory: false,
+            out int error, out _);
+        if (handle.IsInvalid)
         {
-            if (handle.IsInvalid)
-            {
-                throw new IOException("The unpublished native epoch record could not be removed: " + path, new Win32Exception(error));
-            }
-            waited = !breaking || AwaitOplockBreak(handle, path, directory: false);
+            throw new IOException("The unpublished native epoch record could not be removed: " + path, new Win32Exception(error));
         }
-        if (!waited)
+        int result = WithinPublicationWait(() => MarkDeleted(handle), path);
+        if (result == 0 || result == OperationAborted && DeletePending(handle)) { return; }
+        if (result == OperationAborted)
         {
-            throw new IOException("The unpublished native epoch record is removed only once its holder closes it: " + path,
+            throw new IOException("The unpublished native epoch record was kept because a holder did not acknowledge an oplock break in time: " + path,
                 new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
         }
+        throw new IOException("The unpublished native epoch record could not be removed: " + path, new Win32Exception(result));
     }
+
+    // Returns 0, or the Win32 error of marking the file deleted.
+    private static int MarkDeleted(SafeFileHandle handle)
+    {
+        // SDK FILE_INFO_BY_HANDLE_CLASS.FileDispositionInfoEx and
+        // FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.
+        const int fileDispositionInfoEx = 21;
+        uint flags = 0x1 | 0x2;
+        return SetFileInformationByHandle(handle, fileDispositionInfoEx, ref flags, sizeof(uint)) ? 0 : Marshal.GetLastPInvokeError();
+    }
+
+    // Whether the file is marked deleted, read through its handle.
+    private static bool DeletePending(SafeFileHandle handle) =>
+        GetFileInformationByHandleEx(handle, 1, out StandardInformation information, (uint)Marshal.SizeOf<StandardInformation>())
+        && information.DeletePending != 0;
 
     // Reads a held entry's own descriptor (a reparse point's, never its
     // target's) through an attribute-only handle, which no share mode denies
@@ -1195,6 +1305,15 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         internal uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
     }
 
+    // SDK FILE_STANDARD_INFO.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StandardInformation
+    {
+        internal long AllocationSize, EndOfFile;
+        internal uint NumberOfLinks;
+        internal byte DeletePending, Directory;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct RenameInformation
     {
@@ -1266,6 +1385,28 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CancelIoEx(SafeFileHandle handle, nint overlapped);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int informationClass, ref uint information, uint size);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int informationClass, out StandardInformation information, uint size);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CancelSynchronousIo(nint thread);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern nint OpenThread(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint threadId);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(nint handle);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
