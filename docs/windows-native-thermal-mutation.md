@@ -5069,8 +5069,8 @@ user's projection exists, which the request itself retains, so a value managed
 saved shows after the user's first storing request (an override, thermal or
 profile save, not `getStatus` or `observeState`, which leave the member
 absent after a restart). Until then it decodes as `false`. The reply is
-followed by a new revision carrying the value. `firmwareCompatibility` stays unpublished (see "Retired managed
-operations" in the Service guide).
+followed by a new revision carrying the value. `firmwareCompatibility` stays
+unpublished (see "Retired managed operations" in the Service guide).
 
 ### Deviations from managed
 

@@ -323,8 +323,8 @@ async fn an_accepted_fan_request_publishes_the_saved_override() {
 }
 
 /// The override request is Blocked, with nothing written, while another
-/// (SID, session) pair holds a fan owner: that user's cached store must not be replaced
-/// (`Runtime::preferences_storage`).
+/// (SID, session) pair holds a fan owner: that pair's cached store must not be
+/// replaced (`Runtime::preferences_storage`).
 #[tokio::test]
 async fn another_pairs_fan_owner_blocks_the_save() {
     let rig = fan_rig_with(0, 0, 2);

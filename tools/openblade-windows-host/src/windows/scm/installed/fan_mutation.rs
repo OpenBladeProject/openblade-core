@@ -1889,11 +1889,10 @@ impl Runtime {
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)?
                 .clone()
-                // A request that selected nothing (a clear that only hands back an
-                // owned change) reads saved intent at the unknown class, which
-                // retires no temporary override (`status_query_power`); a guessed
-                // AC class could.
-                .unwrap_or((UNKNOWN_POWER, Value::Null));
+                // A request that selected nothing reads saved intent at the class
+                // this step classified, where `observe_power` has already retired
+                // what that class retires.
+                .unwrap_or((class.unwrap_or(UNKNOWN_POWER), Value::Null));
             let mut base = status_snapshot
                 .clone()
                 .without_private_policy()

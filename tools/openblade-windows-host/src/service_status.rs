@@ -2691,11 +2691,14 @@ impl Snapshot {
         }
         #[cfg(feature = "service-fan-stop-v1")]
         result.carry_fan_stop_automation(self);
-        if let Some(v) = self.desired_state.feature_fields.get("fanControl") {
-            result
-                .desired_state
-                .feature_fields
-                .insert("fanControl".into(), v.clone());
+        // The custom destination travels with the performance member.
+        for member in ["fanControl", "customPerformance"] {
+            if let Some(v) = self.desired_state.feature_fields.get(member) {
+                result
+                    .desired_state
+                    .feature_fields
+                    .insert(member.into(), v.clone());
+            }
         }
         result.desired_state.performance = self.desired_state.performance.clone();
         #[cfg(feature = "service-lighting-v1")]

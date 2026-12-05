@@ -827,7 +827,7 @@ pub(super) fn convergence_power(
     fresh: &dyn Fresh,
     storage: &Storage,
 ) -> io::Result<i32> {
-    if matches!(query, 1 | -1) || fresh.on_battery() != Some(false) {
+    if query == 1 || query == UNKNOWN_POWER || fresh.on_battery() != Some(false) {
         return Ok(query);
     }
     Ok(match fresh.power_generation() {

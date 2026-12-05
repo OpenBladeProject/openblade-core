@@ -118,3 +118,126 @@ fn first_difference(path: String, left: &Value, right: &Value) -> Option<String>
         _ => Some(format!("{path}: {left} != {right}")),
     }
 }
+
+/// The members of the request's own publication that the next status read
+/// must carry unchanged, compared path by path.
+fn assert_agree(n: u32, published: &Value, read: &Value, members: &[(&str, &str)]) {
+    for (member, path) in members {
+        let at = |status: &Value| {
+            let mut value = &status[*member];
+            for key in path.split('.').filter(|key| !key.is_empty()) {
+                value = &value[key];
+            }
+            value.clone()
+        };
+        let difference = first_difference(member.to_string(), &at(published), &at(read));
+        assert_eq!(difference, None, "{n}: {member}.{path}");
+    }
+}
+
+/// A clear that selects nothing publishes the saved intent at the class its
+/// own step classified, so an unclassified clear agrees with the next read
+/// after a persistent and after a temporary Performance override.
+#[tokio::test]
+async fn an_unclassified_clear_with_nothing_owned_publishes_what_the_next_read_carries() {
+    use super::unclassified_external::{Form, fans::unclassified_fan_rig};
+    for lifetime in [1_u8, 0] {
+        let rig = unclassified_fan_rig(0, 0, Form::Rejected(5));
+        rig.get().await;
+        let set = rig.set(1, value(2, lifetime)).await;
+        assert_eq!(set["result"]["status"], 1, "{lifetime}: {set}");
+        let publications = rig.source.lock().await.publications().unwrap();
+        let clear = rig.request(fan_request(2, None, 0)).await;
+        assert_eq!(clear["result"]["status"], 0, "{lifetime}: {clear}");
+        let published = serde_json::to_value(&publications.borrow().active).unwrap();
+        let read = rig.get().await["status"].clone();
+        assert!(!published["desiredState"].is_null(), "{published}");
+        assert_agree(
+            u32::from(lifetime),
+            &published,
+            &read,
+            &[("desiredState", ""), ("thermalConvergence", "")],
+        );
+        rig.origin.stop();
+        rig.stop().await;
+    }
+}
+
+/// A classified clear with no stored profile set selects nothing either, on
+/// external power and on battery, where its class is not the coarse external
+/// one a guessed fallback would read at.
+async fn classified_clear_without_a_profile_set(battery: bool) {
+    let rig = fan_rig_files(0, 0, MemoryFiles::default());
+    if battery {
+        rig.port.state.lock().unwrap().actual = 0;
+        rig.metadata.store(1, Ordering::Release);
+    }
+    rig.get().await;
+    let preset = if battery { 3 } else { 2 };
+    let set = rig.set(1, value(preset, 1)).await;
+    assert_eq!(set["result"]["status"], 1, "{battery}: {set}");
+    let publications = rig.source.lock().await.publications().unwrap();
+    let revision = publications.borrow().active.revision();
+    let clear = rig.request(fan_request(2, None, 0)).await;
+    // Stored, with the hardware result it could not apply.
+    assert!(clear["result"]["message"].is_string(), "{clear}");
+    assert!(
+        publications.borrow().active.revision() > revision,
+        "published"
+    );
+    let published = serde_json::to_value(&publications.borrow().active).unwrap();
+    let read = rig.get().await["status"].clone();
+    assert_agree(
+        2,
+        &published,
+        &read,
+        &[("desiredState", "performance"), ("thermalConvergence", "")],
+    );
+    rig.origin.stop();
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn a_classified_clear_without_a_profile_set_publishes_what_the_next_read_carries() {
+    classified_clear_without_a_profile_set(false).await;
+    classified_clear_without_a_profile_set(true).await;
+}
+
+/// A saved Custom destination keeps its levels through a fan change and the
+/// return to Automatic.
+#[tokio::test]
+async fn a_fan_publication_keeps_the_saved_custom_destination() {
+    let rig = fan_rig(0, 0);
+    rig.get().await;
+    let custom = json!({
+        "value": 5, "lifetime": 1,
+        "customPerformance": {"cpu": 2, "gpu": 1, "maximumFans": false, "gpuClockOffsets": null},
+        "gpuClockTuning": null,
+    });
+    let set = rig.set(1, custom).await;
+    assert_eq!(set["result"]["status"], 1, "{set}");
+    let publications = rig.source.lock().await.publications().unwrap();
+    for (n, mode) in [(101, Some(1)), (102, Some(0))] {
+        let revision = publications.borrow().active.revision();
+        let fan = rig.request(fan_request(n, mode, 3700)).await;
+        assert!(fan["result"]["message"].is_string(), "{fan}");
+        assert!(
+            publications.borrow().active.revision() > revision,
+            "published"
+        );
+        let published = serde_json::to_value(&publications.borrow().active).unwrap();
+        let read = rig.get().await["status"].clone();
+        assert!(
+            !published["desiredState"]["customPerformance"].is_null(),
+            "{n}: {published}"
+        );
+        assert_agree(
+            n,
+            &published,
+            &read,
+            &[("desiredState", "customPerformance")],
+        );
+    }
+    rig.origin.stop();
+    rig.stop().await;
+}
