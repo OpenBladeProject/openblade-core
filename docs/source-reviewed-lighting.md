@@ -15,7 +15,7 @@ control, driver installation or firmware updater execution was performed.
 | --- | --- | --- |
 | RZ09-0581, RZ09-0528 | Existing validated backends retain their own controls and admission | Own capture evidence and regional MCU maps |
 | RZ09-0483, RZ09-0482, RZ09-0530, RZ09-0484, RZ09-0328 | Existing source-reviewed backends retain their controls | Exact-model vendor/upstream definitions and available MCU proofs |
-| RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0370, RZ09-0409, RZ09-0508 | Independent keyboard brightness; logo Off, Static and Breathing | Exact Synapse LED getters/setters; upstream cross-check |
+| RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0370, RZ09-0406, RZ09-0409, RZ09-0508 | Independent keyboard brightness; logo Off, Static and Breathing | Exact Synapse LED getters/setters; upstream cross-check |
 | RZ09-0300, RZ09-0351, RZ09-0369 | Independent keyboard brightness | Exact vendor control list has no logo controls |
 | RZ09-0301 | Brightness; keyboard Off, Static, Breathing, Spectrum and Wave; host-drawn Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls; independent field editing retained | Exact PID 0245 image embedded in the official keyboard updater |
 | RZ09-0421 | Brightness; keyboard Off, Breathing, Spectrum and Wave; host-drawn Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter | CH580 MCU and exact vendor definitions |

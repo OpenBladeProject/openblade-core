@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- Support Blade 17 (Mid 2021, RZ09-0406) with temperatures, fan speeds, Balanced and Custom modes with CPU Boost, Automatic, fixed fans and fan curves from 2300 to 4300 RPM, keyboard brightness and logo lighting. Physical validation is pending. ([#1050](https://github.com/OpenBladeProject/openblade-core/pull/1050))
+
 ## [0.79.5-nightly.120] - 2026-12-05
 
 ### Added
