@@ -587,9 +587,10 @@ fence, as managed's pending confirmation does. The exit at the battery
 boundary decides its half at the battery class, where no tuning applies, so it
 relinquishes the management after the battery preset's readback, as managed's
 recorded boundary exit does (`batteryBoundary` in
-`gpu-tuning-restore-vectors.json`); a GPU failure there leaves the
-reconciliation owed, and its retry finds the ownership ended. The exits at Stop
-and at a suspend (`cleanup`) call no GPU.
+`gpu-tuning-restore-vectors.json`); a GPU failure there replies the exit's
+not-fully-restored status 3 and, as any exit that does not settle, runs no other
+step of that reconciliation. The exits at Stop and at a suspend (`cleanup`) call
+no GPU.
 
 Only an entry needs an admitted saved intent. As managed submits every exit and
 skips only its restore step (`restoreIntentSkipped`, 7118-7127), an exit whose
