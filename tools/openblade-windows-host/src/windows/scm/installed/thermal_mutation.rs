@@ -208,6 +208,9 @@ pub(super) use one_shot::{OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as 
 #[cfg(feature = "service-firmware-override-v1")]
 #[path = "firmware_override_mutation.rs"]
 mod firmware_override;
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+#[path = "gpu_tuning_mutation.rs"]
+mod gpu_tuning;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "low_power_cleanup.rs"]
 mod low_power;
@@ -682,6 +685,10 @@ struct ThermalStep {
     // nothing; `value` is then None.
     #[cfg(feature = "service-hyperboost-v1")]
     hyperboost: Option<hyperboost::Step>,
+    // `Some` for a `setGpuClockTuning` request (`gpu_tuning`), which stores its
+    // override only once its GPU half is confirmed; `value` is then None.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    gpu_clock: Option<gpu_tuning::Step>,
     deadline: Instant,
     status: Snapshot,
 }
@@ -1572,6 +1579,8 @@ impl Runtime {
                 shortcut: None,
                 #[cfg(feature = "service-hyperboost-v1")]
                 hyperboost: None,
+                #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                gpu_clock: None,
                 deadline,
                 status,
             },
@@ -1611,6 +1620,8 @@ impl Runtime {
                 shortcut: Some(source),
                 #[cfg(feature = "service-hyperboost-v1")]
                 hyperboost: None,
+                #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                gpu_clock: None,
                 deadline,
                 status,
             },
@@ -1635,6 +1646,8 @@ impl Runtime {
             shortcut,
             #[cfg(feature = "service-hyperboost-v1")]
             hyperboost,
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            gpu_clock,
             deadline,
             status,
         } = step;
@@ -1669,6 +1682,10 @@ impl Runtime {
         let stores_nothing = reconcile.is_some() || hyperboost.is_some();
         #[cfg(not(feature = "service-hyperboost-v1"))]
         let stores_nothing = reconcile.is_some();
+        // A `setGpuClockTuning` request stores its override only after its GPU
+        // half is confirmed, and the status reads it back from the store.
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        let stores_nothing = stores_nothing || gpu_clock.is_some();
         // Managed pauses an armed automatic Fan Stop at a Performance
         // mutation once its session check passes, before the capture or
         // anything else can refuse it (`ExecuteScopedMutationAsync`,
@@ -1689,6 +1706,11 @@ impl Runtime {
             Ok(v) => v,
             Err(e) if is_fatal_admission(&e) => {
                 return Err(e);
+            }
+            // Managed `GpuWriteBlockReason`'s controller refusal.
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            Err(e) if gpu_clock.is_some() && is_competing_controller(&e) => {
+                return Ok(Stepped::transient(Outcome::blocked(gpu_tuning::CONTROLLER)));
             }
             // Nothing was read from firmware or submitted.
             Err(e) => {
@@ -1766,8 +1788,9 @@ impl Runtime {
         #[cfg(not(feature = "service-performance-shortcut-v1"))]
         let requested = OnceLock::from(Requested::new(value)?);
         // The GPU half (`thermal_gpu`) belongs to a step that stores intent,
-        // and to an explicit HyperBoost exit, which restores the saved tuning
-        // with its destination (`hyperboost::Step::restores_gpu`). A
+        // to an explicit HyperBoost exit, which restores the saved tuning
+        // with its destination (`hyperboost::Step::restores_gpu`), and to a
+        // `setGpuClockTuning` request, which is only that half. A
         // reconciliation and a lifecycle exit keep every GPU clock effect
         // refused as incomplete.
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -1778,9 +1801,10 @@ impl Runtime {
                 .is_some_and(hyperboost::Step::restores_gpu);
             #[cfg(not(feature = "service-hyperboost-v1"))]
             let restores_gpu = false;
+            let writes_tuning = gpu_clock.is_some();
             self.gpu
                 .get()
-                .filter(|_| !stores_nothing || restores_gpu)
+                .filter(|_| !stores_nothing || restores_gpu || writes_tuning)
                 .cloned()
         };
         let permit = Arc::new(RequestPermit {
@@ -1826,6 +1850,8 @@ impl Runtime {
             gpu_fence: self.gpu_fence(),
             #[cfg(feature = "service-hyperboost-v1")]
             hyperboost,
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            gpu_clock,
         });
         let result = reader.mutate(permit.clone(), deadline).await;
         permit.verify_failure()?;
@@ -1871,6 +1897,15 @@ impl Runtime {
                     None,
                 ));
             }
+            // Nothing of a `setGpuClockTuning` request was submitted: its own
+            // refusal, as managed's write-authority loss is.
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            if permit.gpu_clock.is_some() {
+                return Ok(Stepped::new(
+                    Outcome::blocked(gpu_tuning::ADMISSION_LOST),
+                    None,
+                ));
+            }
             return Ok(Stepped::new(
                 Outcome::blocked(
                     "Thermal result lost caller or owner admission; submission evidence is retained.",
@@ -1885,10 +1920,16 @@ impl Runtime {
         if let Err(error) = &result {
             permit.set_cause(Cause::Transport(error.to_string()));
         }
-        let observed = result
-            .ok()
-            .flatten()
-            .filter(|value| destination.is_some_and(|destination| confirms(*value, destination)));
+        // A step that writes no firmware has no destination: the reading it
+        // was admitted on stands.
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        let firmware_untouched = permit.gpu_clock.is_some();
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        let firmware_untouched = false;
+        let observed = result.ok().flatten().filter(|value| match destination {
+            Some(destination) => confirms(*value, destination),
+            None => firmware_untouched,
+        });
         // The GPU half's second step, once the firmware destination is
         // confirmed by its independent readback (`thermal_gpu::Lane::complete`).
         // A failure is managed's reply, never retried.
@@ -1914,7 +1955,15 @@ impl Runtime {
         let requested_applied = permit
             .value()
             .is_none_or(|v| destination.is_some_and(|d| v.value == d.wire()));
-        let outcome = if let Some(outcome) =
+        // A `setGpuClockTuning` request replies, and stores its override, from
+        // the GPU half alone.
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        let gpu_clock_reply = permit.gpu_clock_outcome(observed.is_some(), gpu.as_ref(), proof)?;
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        let gpu_clock_reply: Option<Outcome> = None;
+        let outcome = if let Some(outcome) = gpu_clock_reply {
+            outcome
+        } else if let Some(outcome) =
             permit.hyperboost_reply(observed.is_some(), destination, gpu_unapplied)?
         {
             outcome
@@ -2247,6 +2296,10 @@ struct RequestPermit {
     // An owned HyperBoost request (`hyperboost::Step`), which stores nothing.
     #[cfg(feature = "service-hyperboost-v1")]
     hyperboost: Option<hyperboost::Step>,
+    // A `setGpuClockTuning` request (`gpu_tuning::Step`): it writes no firmware
+    // and stores its override once its GPU half is confirmed.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    gpu_clock: Option<gpu_tuning::Step>,
 }
 /// The fence every native thermal writer reads before its rows
 /// (`Permit::thermal_fenced`): with `service-gpu-clock-tuning-v1` composed,
@@ -2399,6 +2452,13 @@ enum Cause {
         message: &'static str,
         status: u8,
     },
+    /// A `setGpuClockTuning` refusal or reply with managed's own text
+    /// (`gpu_tuning`) and its status; nothing is stored or written.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    GpuClock {
+        message: String,
+        status: u8,
+    },
 }
 impl Cause {
     fn message(&self) -> String {
@@ -2433,6 +2493,8 @@ impl Cause {
             Self::Shortcut(message) => (*message).into(),
             #[cfg(feature = "service-hyperboost-v1")]
             Self::HyperBoost { message, .. } => (*message).into(),
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            Self::GpuClock { message, .. } => message.clone(),
         }
     }
 }
@@ -2462,6 +2524,10 @@ impl RequestPermit {
         &self,
         destination: Option<Destination>,
     ) -> io::Result<Option<Destination>> {
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        if let Some(step) = &self.gpu_clock {
+            return Ok(step.desired());
+        }
         #[cfg(feature = "service-hyperboost-v1")]
         if let Some(step) = self.hyperboost.as_ref().filter(|step| step.enable) {
             return step.saved();
@@ -2557,7 +2623,7 @@ impl RequestPermit {
         };
         let Ok((tuning, boundary)) = self.select_gpu_tuning(power, profile)? else {
             return Ok(Some(Cause::GpuRefused {
-                message: thermal_gpu::UNSUPPORTED.into(),
+                message: thermal_gpu::Subject::Performance.unsupported(),
                 failed: false,
             }));
         };
@@ -2924,6 +2990,25 @@ pub(super) fn fan_override_rejected(
     thermal_combination(performance, requested.unwrap_or(profile_fans), power).err()
 }
 impl Permit for RequestPermit {
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn gpu_clock_only(&self) -> bool {
+        self.gpu_clock.is_some()
+    }
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn resolve_gpu_clock(
+        &self,
+        power: i32,
+        baseline: ObservedPerformance,
+        cancelled: &AtomicBool,
+    ) -> io::Result<bool> {
+        self.verify_failure()?;
+        self.resolve_gpu_tuning(power, baseline, cancelled)
+            .inspect_err(|error| self.remember_failure(error))
+    }
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn recheck_gpu_clock(&self, power_unchanged: bool, cancelled: &AtomicBool) -> bool {
+        self.recheck_gpu_tuning(power_unchanged, cancelled)
+    }
     #[cfg_attr(not(feature = "service-hyperboost-v1"), allow(unused_variables))]
     fn admits_setter(&self, cancelled: &AtomicBool) -> bool {
         #[cfg(feature = "service-hyperboost-v1")]

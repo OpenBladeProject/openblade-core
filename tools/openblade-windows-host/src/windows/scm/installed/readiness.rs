@@ -1052,6 +1052,7 @@ async fn serve_connection(
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
+                | StatusRequest::SetGpuClockTuning { .. }
         )
     {
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1454,6 +1455,7 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
+                | StatusRequest::SetGpuClockTuning { .. }
         )
     {
         RECIPE_BUDGET

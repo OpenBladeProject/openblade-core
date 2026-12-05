@@ -189,6 +189,34 @@ pub(crate) trait Permit: Send + Sync {
     fn reserve(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
+    /// Whether this operation writes no firmware (`setGpuClockTuning`): the
+    /// Reader reads the pair and the adapter as for any performance request,
+    /// and then `resolve_gpu_clock` is its whole admission. The operation
+    /// settles after the job, in the Service.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn gpu_clock_only(&self) -> bool {
+        false
+    }
+    /// A GPU-only operation's admission at the fresh class `power` and the
+    /// reading `baseline`: whether it was admitted. The permit keeps why it
+    /// refused. `cancelled` is the job's cancellation, as for `resolve`.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn resolve_gpu_clock(
+        &self,
+        _power: i32,
+        _baseline: ObservedPerformance,
+        _cancelled: &AtomicBool,
+    ) -> io::Result<bool> {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+    /// A GPU-only operation's last check inside the job, before the Service
+    /// submits it: the adapter was read again and kept `power_unchanged` (the
+    /// class the operation was admitted on), and the job was not cancelled.
+    /// Says whether the submission may follow; the permit keeps why not.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn recheck_gpu_clock(&self, _power_unchanged: bool, _cancelled: &AtomicBool) -> bool {
+        false
+    }
     /// `cancelled` is the job's cancellation (`Limit::cancelled`), which the
     /// request's drop and `Worker::stop` set. A permit whose admission waits
     /// on an OS call hands it to that call, so the job thread is not held
@@ -484,6 +512,33 @@ impl<P: Port> Reader<P, ReadAdmission> {
             power
         };
         let power_source = fence.admit(power)?;
+        // A GPU-only operation admits itself, writes nothing and returns the
+        // reading it was admitted on, once the adapter, read again after its
+        // admission, still has the class it was admitted on.
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        if permit.gpu_clock_only() {
+            if !permit
+                .resolve_gpu_clock(power_source, baseline, limit.cancelled)
+                .ok()?
+            {
+                return None;
+            }
+            // The first pair's second ID is reserved and unsent.
+            fence.release();
+            let mut attempt = Attempt {
+                reader: self,
+                completed: false,
+            };
+            let again = attempt
+                .read_power(initial_power_ids[1], &mut authorize, admission, limit)
+                .await?;
+            attempt.completed = true;
+            let unchanged = fence.admit(again) == Some(power_source);
+            if !permit.recheck_gpu_clock(unchanged, limit.cancelled) {
+                return None;
+            }
+            return Some(baseline);
+        }
         let destination = permit
             .resolve(power_source, baseline, limit.cancelled)
             .ok()??;

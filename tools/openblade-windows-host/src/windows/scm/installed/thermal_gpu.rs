@@ -155,6 +155,9 @@ pub(super) enum Half {
     GpuOnly {
         tuning: Tuning,
         initial: Option<GpuClockOffsets>,
+        /// The name its replies carry: `setGpuClockTuning` names the tuning,
+        /// every other step the performance setting (`Half::about`).
+        subject: Subject,
     },
     /// The paired write, its preflight passed.
     Paired(Tuning),
@@ -167,9 +170,33 @@ pub(super) enum Half {
     Deferred(Option<Tuning>),
     /// An explicit HyperBoost exit's saved tuning that managed
     /// `GpuClockTuningSettings.IsWellFormed` refuses: nothing is submitted,
-    /// and the exit replies [`UNSUPPORTED`] after its firmware exit.
+    /// and the exit replies [`Subject::unsupported`] after its firmware exit.
     #[cfg_attr(not(feature = "service-hyperboost-v1"), allow(dead_code))]
     Unsupported,
+}
+
+impl Half {
+    /// The half with the replies of `subject` (only the GPU-only setter's
+    /// replies name it).
+    pub(super) fn about(self, about: Subject) -> Self {
+        match self {
+            Self::GpuOnly {
+                tuning, initial, ..
+            } => Self::GpuOnly {
+                tuning,
+                initial,
+                subject: about,
+            },
+            other => other,
+        }
+    }
+
+    fn subject(self) -> Subject {
+        match self {
+            Self::GpuOnly { subject, .. } => subject,
+            _ => Subject::Performance,
+        }
+    }
 }
 
 /// [`Lane::prepare`]'s decision.
@@ -229,13 +256,75 @@ pub(super) use super::thermal_mutation::PENDING_PERFORMANCE as PENDING;
 /// A GPU call that could not run within the request. Nothing was submitted.
 pub(super) const UNRESPONSIVE: &str =
     "GPU clock management did not respond; no thermal setter was submitted.";
-/// Managed `ApplyScopedAsync`'s refusal of tuning `IsWellFormed` rejects.
-pub(super) const UNSUPPORTED: &str =
-    "Performance value is not supported by the verified capability table.";
-const APPLIED: &str = "Performance setting applied and confirmed by readback.";
-const APPLIED_AFTER_INDETERMINATE: &str = "Performance setting applied and confirmed by fresh readback after an indeterminate submission.";
-const READBACK_MISMATCH: &str =
-    "Performance write is indeterminate because readback did not match.";
+/// The name of managed's scoped reply family (`ControlCoordinator.Applied(name)`
+/// and its siblings): the performance setting for every step that carries
+/// its tuning, and the tuning itself for `setGpuClockTuning`
+/// (`ApplyGpuClockTuningOutcomeAsync`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Subject {
+    #[default]
+    Performance,
+    GpuClockTuning,
+}
+
+impl Subject {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Performance => "Performance",
+            Self::GpuClockTuning => "GPU clock tuning",
+        }
+    }
+
+    /// Managed `Unsupported(name)`: tuning `IsWellFormed` refuses, or a
+    /// capability the table does not carry.
+    pub(super) fn unsupported(self) -> String {
+        format!(
+            "{} value is not supported by the verified capability table.",
+            self.name()
+        )
+    }
+
+    /// Managed `Unchanged(name)`.
+    pub(super) fn unchanged(self) -> String {
+        format!("{} is already confirmed.", self.name())
+    }
+
+    /// Managed `Applied(name)`.
+    pub(super) fn applied(self) -> String {
+        format!("{} setting applied and confirmed by readback.", self.name())
+    }
+
+    fn applied_after_indeterminate(self) -> String {
+        format!(
+            "{} setting applied and confirmed by fresh readback after an indeterminate submission.",
+            self.name()
+        )
+    }
+
+    /// Managed `Indeterminate(name, null)`.
+    fn readback_mismatch(self) -> String {
+        format!(
+            "{} write is indeterminate because readback did not match.",
+            self.name()
+        )
+    }
+
+    /// Managed `Indeterminate(name, exception)`.
+    fn indeterminate(self, detail: &str) -> String {
+        format!("{} write is indeterminate: {detail}", self.name())
+    }
+
+    /// Managed `WriteRejected(name, exception)`.
+    fn not_applied(self, detail: &str) -> String {
+        format!("{} write was not applied: {detail}", self.name())
+    }
+
+    /// Managed `CapabilityRefused(name, exception)`.
+    fn unavailable(self, detail: &str) -> String {
+        format!("{} is unavailable: {detail}", self.name())
+    }
+}
+
 const PAIRED_FAILED: &str = "The power mode was applied, but GPU clock tuning failed.";
 const NOT_STARTED: &str = "GPU clock tuning did not start.";
 const ABANDONED: &str = "GPU clock tuning did not finish within its budget.";
@@ -413,7 +502,7 @@ impl Lane {
     ) -> Option<Completed> {
         let paired = match half {
             Half::Relinquished | Half::Matches => return None,
-            Half::Unsupported => return Some(Completed::blocked(UNSUPPORTED)),
+            Half::Unsupported => return Some(Completed::blocked(half.subject().unsupported())),
             Half::GpuOnly { .. } | Half::Deferred(_) => false,
             Half::Paired(_) | Half::PairedReuse => true,
         };
@@ -428,17 +517,17 @@ impl Lane {
             }) {
                 Called::Done(completed) => completed,
                 // Nothing was submitted.
-                Called::NotStarted if paired => {
-                    Completed::failed(indeterminate(&paired_detail(NOT_STARTED)))
-                }
-                Called::NotStarted => Completed::failed(not_applied(NOT_STARTED)),
+                Called::NotStarted if paired => Completed::failed(
+                    Subject::Performance.indeterminate(&paired_detail(NOT_STARTED)),
+                ),
+                Called::NotStarted => Completed::failed(half.subject().not_applied(NOT_STARTED)),
                 // It may have submitted and finishes on the worker, which
                 // records the driver's result; the writers stay fenced until
                 // then (`fenced`), and no read can follow it now.
                 Called::Abandoned if paired => {
-                    Completed::failed(indeterminate(&paired_detail(ABANDONED)))
+                    Completed::failed(Subject::Performance.indeterminate(&paired_detail(ABANDONED)))
                 }
-                Called::Abandoned => Completed::failed(indeterminate(ABANDONED)),
+                Called::Abandoned => Completed::failed(half.subject().indeterminate(ABANDONED)),
             },
         )
     }
@@ -472,13 +561,13 @@ impl Lane {
 pub(super) fn unadmitted(half: Half) -> Option<Completed> {
     match half {
         Half::Relinquished | Half::Matches => None,
-        Half::Unsupported => Some(Completed::blocked(UNSUPPORTED)),
+        Half::Unsupported => Some(Completed::blocked(half.subject().unsupported())),
         Half::GpuOnly { .. } | Half::Deferred(_) => {
-            Some(Completed::failed(not_applied(UNADMITTED)))
+            Some(Completed::failed(half.subject().not_applied(UNADMITTED)))
         }
-        Half::Paired(_) | Half::PairedReuse => {
-            Some(Completed::failed(indeterminate(&paired_detail(UNADMITTED))))
-        }
+        Half::Paired(_) | Half::PairedReuse => Some(Completed::failed(
+            Subject::Performance.indeterminate(&paired_detail(UNADMITTED)),
+        )),
     }
 }
 
@@ -487,13 +576,13 @@ pub(super) fn unadmitted(half: Half) -> Option<Completed> {
 pub(super) fn lost(half: Half) -> Option<Completed> {
     match half {
         Half::Relinquished | Half::Matches => None,
-        Half::Unsupported => Some(Completed::blocked(UNSUPPORTED)),
+        Half::Unsupported => Some(Completed::blocked(half.subject().unsupported())),
         Half::GpuOnly { .. } | Half::Deferred(_) => {
-            Some(Completed::failed(indeterminate(ABANDONED)))
+            Some(Completed::failed(half.subject().indeterminate(ABANDONED)))
         }
-        Half::Paired(_) | Half::PairedReuse => {
-            Some(Completed::failed(indeterminate(&paired_detail(ABANDONED))))
-        }
+        Half::Paired(_) | Half::PairedReuse => Some(Completed::failed(
+            Subject::Performance.indeterminate(&paired_detail(ABANDONED)),
+        )),
     }
 }
 
@@ -502,7 +591,7 @@ pub(super) fn lost(half: Half) -> Option<Completed> {
 pub(super) fn confirmed(completed: Option<&Completed>) -> &'static str {
     match completed.map(|c| c.message.as_str()) {
         None => "Bounded thermal preset confirmed by independent paired readback.",
-        Some(APPLIED) => {
+        Some(message) if message == Subject::Performance.applied() => {
             "Bounded thermal preset and GPU clock tuning confirmed by independent readback."
         }
         Some(_) => {
@@ -618,6 +707,7 @@ pub(super) fn prepare<N: Nvml>(
             Half::GpuOnly {
                 tuning,
                 initial: current.as_ref().map(Capabilities::current),
+                subject: Subject::Performance,
             }
         });
     }
@@ -630,11 +720,11 @@ pub(super) fn prepare<N: Nvml>(
         Ok(()) => Prepared::Proceed(Half::Paired(tuning)),
         Err(error) => match error.failure {
             Failure::Unavailable => Prepared::Refused {
-                message: unavailable(&error.message),
+                message: Subject::Performance.unavailable(&error.message),
                 failed: false,
             },
             Failure::NotApplied | Failure::Indeterminate => Prepared::Refused {
-                message: not_applied(&error.message),
+                message: Subject::Performance.not_applied(&error.message),
                 failed: true,
             },
         },
@@ -643,24 +733,35 @@ pub(super) fn prepare<N: Nvml>(
 
 pub(super) fn complete<N: Nvml>(management: &mut Management<N>, half: Half) -> Completed {
     match half {
-        Half::Relinquished | Half::Matches => Completed::applied(APPLIED),
-        Half::GpuOnly { tuning, initial } => {
+        Half::Relinquished | Half::Matches => Completed::applied(&Subject::Performance.applied()),
+        Half::GpuOnly {
+            tuning,
+            initial,
+            subject,
+        } => {
             match management.set(tuning.effective(), tuning.enabled) {
-                Ok(_) => judged(management, tuning),
+                Ok(_) => judged(management, tuning, subject),
                 Err(error) => match error.failure {
-                    Failure::Unavailable => Completed::blocked(unavailable(&error.message)),
-                    Failure::NotApplied => Completed::failed(not_applied(&error.message)),
+                    Failure::Unavailable => Completed::blocked(subject.unavailable(&error.message)),
+                    Failure::NotApplied => Completed::failed(subject.not_applied(&error.message)),
                     Failure::Indeterminate => {
-                        resolve(management, tuning, &error.message, |current, state| {
-                            // Managed `GpuClockOffsetsUnchangedAfterIndeterminateWrite`
-                            // with the firmware half unchanged.
-                            current.map(Capabilities::current) == initial
-                                && (current.is_some()
-                                    || matches!(
-                                        state,
-                                        State::ResetConfirmed | State::RelinquishedDefaultConfirmed
-                                    ))
-                        })
+                        resolve(
+                            management,
+                            tuning,
+                            subject,
+                            &error.message,
+                            |current, state| {
+                                // Managed `GpuClockOffsetsUnchangedAfterIndeterminateWrite`
+                                // with the firmware half unchanged.
+                                current.map(Capabilities::current) == initial
+                                    && (current.is_some()
+                                        || matches!(
+                                            state,
+                                            State::ResetConfirmed
+                                                | State::RelinquishedDefaultConfirmed
+                                        ))
+                            },
+                        )
                     }
                 },
             }
@@ -679,7 +780,7 @@ pub(super) fn complete<N: Nvml>(management: &mut Management<N>, half: Half) -> C
                 message,
             },
         },
-        Half::Unsupported => Completed::blocked(UNSUPPORTED),
+        Half::Unsupported => Completed::blocked(Subject::Performance.unsupported()),
         Half::PairedReuse => {
             // Managed `SetGpuClockOffsetManagementState(ResetConfirmed)`. A
             // reset no longer confirmed is submitted instead.
@@ -690,6 +791,7 @@ pub(super) fn complete<N: Nvml>(management: &mut Management<N>, half: Half) -> C
                         enabled: false,
                         offsets: GpuClockOffsets::default(),
                     },
+                    Subject::Performance,
                 )
             } else {
                 paired(
@@ -709,12 +811,13 @@ pub(super) fn complete<N: Nvml>(management: &mut Management<N>, half: Half) -> C
 /// firmware half was applied.
 fn paired<N: Nvml>(management: &mut Management<N>, tuning: Tuning) -> Completed {
     match management.submit(tuning.effective(), tuning.enabled) {
-        Ok(_) => judged(management, tuning),
+        Ok(_) => judged(management, tuning, Subject::Performance),
         // The firmware half changed, so the prior performance state is
         // never what remained (managed `PerformanceStateMatches`).
         Err(error) => resolve(
             management,
             tuning,
+            Subject::Performance,
             &paired_detail(&error.message),
             |_, _| false,
         ),
@@ -723,12 +826,12 @@ fn paired<N: Nvml>(management: &mut Management<N>, tuning: Tuning) -> Completed 
 
 /// The final read after a completed setter (managed `ApplyScopedAsync`'s
 /// `matches(final)`).
-fn judged<N: Nvml>(management: &mut Management<N>, tuning: Tuning) -> Completed {
+fn judged<N: Nvml>(management: &mut Management<N>, tuning: Tuning, subject: Subject) -> Completed {
     let current = management.read();
     if matches(tuning, current.as_ref(), management.state()) {
-        Completed::applied(APPLIED)
+        Completed::applied(&subject.applied())
     } else {
-        Completed::failed(READBACK_MISMATCH)
+        Completed::failed(subject.readback_mismatch())
     }
 }
 
@@ -737,14 +840,15 @@ fn judged<N: Nvml>(management: &mut Management<N>, tuning: Tuning) -> Completed 
 fn resolve<N: Nvml>(
     management: &mut Management<N>,
     tuning: Tuning,
+    subject: Subject,
     detail: &str,
     unchanged: impl FnOnce(Option<&Capabilities>, State) -> bool,
 ) -> Completed {
     let current = management.read();
     let state = management.state();
-    let indeterminate = indeterminate(detail);
+    let indeterminate = subject.indeterminate(detail);
     if matches(tuning, current.as_ref(), state) {
-        Completed::applied(APPLIED_AFTER_INDETERMINATE)
+        Completed::applied(&subject.applied_after_indeterminate())
     } else if current.is_none() && state == State::SubmissionUncertain {
         Completed::failed(format!(
             "{indeterminate} Fresh readback cannot confirm the GPU clock offsets."
@@ -762,21 +866,6 @@ fn resolve<N: Nvml>(
 
 fn paired_detail(message: &str) -> String {
     format!("{PAIRED_FAILED} {message}")
-}
-
-/// Managed `Indeterminate(name, exception)`.
-fn indeterminate(detail: &str) -> String {
-    format!("Performance write is indeterminate: {detail}")
-}
-
-/// Managed `WriteRejected(name, exception)`.
-fn not_applied(detail: &str) -> String {
-    format!("Performance write was not applied: {detail}")
-}
-
-/// Managed `CapabilityRefused(name, exception)`.
-fn unavailable(detail: &str) -> String {
-    format!("Performance is unavailable: {detail}")
 }
 
 #[cfg(test)]
