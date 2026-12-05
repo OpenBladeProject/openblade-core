@@ -922,6 +922,10 @@ public sealed class WindowsNativeEpochTests
         // The features and marker build.rs gives the admitted temporary-charge composition built with
         // service-lighting-policy-v1. Packaging has not admitted the lighting policy, so the image is refused
         // by name, and the feature or a forged marker alone is refused too.
+        //
+        // A real build also carries the implied service-lighting-v1 and service-profiles-v1, which Inspect refuses
+        // by name first with their own messages (their own tests). The list leaves them out on purpose, so this
+        // refusal can only come from the policy feature or marker.
         const string marker = "service-lighting-policy-v1";
         const string refusal = "Keyboard lighting policy is not admitted for packaging.";
         const string features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";

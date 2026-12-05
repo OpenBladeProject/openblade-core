@@ -13,6 +13,20 @@ const STRICT_DEVIATIONS: [&str; 2] = ["mode/pascal-case", "uniform/quoted-red"];
 const MALFORMED: &str = "the lighting request is invalid";
 const UNSERVED: &str = "signed lighting policy composition is unavailable";
 
+/// The nine lighting policy operations the codec rows cover, by name, so a
+/// later operation appended to `StatusRequest::OPERATIONS` stays out.
+const POLICY_OPERATIONS: [&str; 9] = [
+    "setExternalLightingOverridePolicy",
+    "setIndependentLightingOverride",
+    "setKeyboardLightingControlMode",
+    "setLightingSuppression",
+    "pulseReactiveKey",
+    "pushAmbientLightingFrame",
+    "pushUniformLightingFrame",
+    "setPlaybackMuteIndicator",
+    "reportWindowsDynamicLightingAdvisory",
+];
+
 /// Whether native's codec admits `payload` as a lighting policy body,
 /// whatever this composition serves: the decoder's member checks and
 /// typed body, then `validate_lighting_policy`.
@@ -57,11 +71,17 @@ fn native_admits_every_body_managed_admits_but_the_strict_deviations() {
         let row = rows.iter().find(|row| row["name"] == name).unwrap();
         assert_eq!(row["accepted"], true, "{name}");
     }
-    let expected: std::collections::BTreeSet<_> = StatusRequest::OPERATIONS[29..]
+    let expected: std::collections::BTreeSet<_> = POLICY_OPERATIONS
         .iter()
         .map(|operation| (*operation).to_owned())
         .collect();
     assert_eq!(operations, expected);
+    for operation in POLICY_OPERATIONS {
+        assert!(
+            StatusRequest::OPERATIONS.contains(&operation),
+            "{operation}"
+        );
+    }
 }
 
 /// The four served operations reach the runtime with the feature, and the
