@@ -48,18 +48,18 @@
       "files": [
         {
           "path": "driver/razerkbd_driver.c",
-          "sha256": "490b96a9b05238aa6d38fd599fa6ff34d1b700226d58e0c06e7aadf9792ed97f",
+          "sha256": "767c46eab2955983a2ed3d37f699166f8bf893319d06f8bb6af1c92d4de54eb3",
           "finding": "USB_DEVICE_ID_RAZER_BLADE_14_2021 creates matrix_effect_none, wave, spectrum, breath and static (L5891-L5929). Each setter's 0270 case uses the razer_chroma_standard_matrix_* builders."
         },
         {
           "path": "driver/razerchromacommon.c",
-          "sha256": "986b35753a98ed0b03d121fcfc2b425160baca855e30c696b1c0f44948b98188",
+          "sha256": "23bc58cf7a1d8c91a6f397087b55ff897340c68d76be48e01f2e2b9274d8c9bf",
           "finding": "The standard matrix builders send 03/0A with the same argument layouts as the Synapse 624 encoder."
         },
         {
           "path": "daemon/openrazer_daemon/hardware/keyboards.py",
-          "sha256": "5818e17d5cca1100c566a363146ca822c2da574ec68a246d05892afa389cd088",
-          "finding": "RazerBlade142021 (L1951-L1965) exposes wave, static, spectrum, none and breath random/single/dual, with no effect getter."
+          "sha256": "c3f94a18b86c0371d23a53d5a1303775eb4c5e2e26919aa1a6175933cb7bdc03",
+          "finding": "RazerBlade142021 (L1951-L1965) exposes wave, static, spectrum, none and breath random/single/dual, with no effect getter. Argument naming differs from Synapse 624 without changing the bytes sent: OpenRazer uses data_size 8 for breathing and labels wave direction 1 as right, while Synapse 624 uses data_size 1/2/2/5/8/1/4 per variant."
         }
       ]
     },

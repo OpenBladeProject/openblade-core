@@ -159,13 +159,41 @@ public sealed class Rz090370KeyboardTests
     public async Task RejectedEffectWrite_IsReportedWithoutAnotherSequence()
     {
         var session = new Session { FailEffectWrite = true };
-        await using ExperimentalBladePort port = Create(session);
+        var policy = new ExperimentalFeaturesPolicy(Model(0x0270));
+        await using ExperimentalBladePort port = Create(session, policy);
 
-        await Assert.ThrowsAsync<BladeWriteException>(() =>
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
             port.SetLightingAsync(LightingSettingsFactory.SpectrumCycling(50), default));
 
+        // A submitted effect without a getter cannot be reconciled: the port stops
+        // and pauses writes instead of replaying the sequence.
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.False(policy.WritesAllowed);
         Assert.Single(session.Commands, command => command.ClassId == 0x03 && command.CommandId == 0x0A);
         Assert.DoesNotContain(session.Commands, command => command.ClassId == 0x0F);
+        int before = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetLightingAsync(LightingSettingsFactory.SpectrumCycling(50), default));
+        Assert.Equal(before, session.Commands.Count);
+    }
+
+    [Theory]
+    [InlineData(33, 85)]
+    [InlineData(51, 131)]
+    public async Task CombinedRequest_RoundsBrightnessUpLikeTheFieldPathAndWritesItOnce(int percent, int expectedRaw)
+    {
+        // Half-up rounding would send 84 and 130; every other path uses ceiling.
+        var session = new Session { Brightness = 10 };
+        await using ExperimentalBladePort port = Create(session);
+
+        await port.SetLightingAsync(LightingSettingsFactory.SpectrumCycling((byte)percent), default);
+        await port.SetIndependentLightingAsync(new IndependentLightingSettings(Brightness: (byte)percent), default);
+
+        RazerCommandSpec[] writes = [.. session.Commands.Where(command => command.ClassId == 0x03
+            && command.CommandId == 0x03)];
+        Assert.Single(writes);
+        Assert.Equal(new byte[] { 1, 5, (byte)expectedRaw }, writes[0].Arguments.ToArray());
+        Assert.Equal(expectedRaw, session.Brightness);
     }
 
     [Fact]

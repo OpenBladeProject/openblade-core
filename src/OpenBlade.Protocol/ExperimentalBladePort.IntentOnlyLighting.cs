@@ -28,7 +28,7 @@ internal sealed partial class ExperimentalBladePort
         CancellationToken cancellationToken)
     {
         byte[] arguments = CreateIntentOnlyMatrixEffectArguments(settings);
-        byte raw = checked((byte)((settings.Brightness * 255 + 50) / 100));
+        byte raw = LightingBrightnessProtocol.PercentToRaw(settings.Brightness);
         string requested = $"{settings.Effect};Raw={raw};Logo={settings.LogoMode?.ToString() ?? "Unchanged"}";
         await operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         bool submitted = false;

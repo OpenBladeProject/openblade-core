@@ -91,6 +91,75 @@ public sealed class ControlCoordinatorTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CombinedLighting_FieldsConfirmWithoutEffectReadback_OnlyWhenTheModelHasNoEffectReadback(
+        bool readbackUnavailable)
+    {
+        RecordingBladeDevice device = CreateMismatchedDevice();
+        device.Capabilities = device.Capabilities with
+        {
+            SupportsIndependentLightingControls = true,
+            SupportsKeyboardBrightness = true,
+            KeyboardEffectReadbackUnavailable = readbackUnavailable,
+            LightingEffects = new HashSet<LightingEffect> { LightingEffect.Off, LightingEffect.Spectrum },
+        };
+        device.State = device.State with
+        {
+            Lighting = null,
+            IndependentLighting = new(50, null),
+        };
+        device.LeaveKeyboardEffectUnconfirmed = true;
+        device.HostRendersEffects = false;
+        LightingSettings requested = LightingSettingsFactory.SpectrumCycling(70) with
+        {
+            ControlsKeyboardEffect = true,
+            IndependentControls = new(70, null),
+        };
+
+        ScopedApplyOutcome outcome = await new ControlCoordinator(device)
+            .ApplyLightingOutcomeAsync(requested, CancellationToken.None);
+
+        Assert.Equal(1, device.LightingSetCalls);
+        Assert.Equal<byte?>(70, device.State.IndependentLighting!.Brightness);
+        if (readbackUnavailable)
+        {
+            Assert.Equal(ControlResultStatus.Applied, outcome.Result.Status);
+        }
+        else
+        {
+            Assert.NotEqual(ControlResultStatus.Applied, outcome.Result.Status);
+        }
+    }
+
+    [Fact]
+    public async Task FullReconcile_EffectWithoutReadback_IsReappliedOnEveryTransition()
+    {
+        // With no effect getter the confirmed lighting is never known, so a profile
+        // that controls the effect writes it again on each full transition.
+        RecordingBladeDevice device = CreateMatchingDevice();
+        device.Capabilities = device.Capabilities with
+        {
+            KeyboardEffectReadbackUnavailable = true,
+            LightingEffects = new HashSet<LightingEffect> { LightingEffect.Off, LightingEffect.Spectrum },
+        };
+        device.State = device.State with { Lighting = null };
+        device.LeaveKeyboardEffectUnconfirmed = true;
+        device.HostRendersEffects = false;
+        DesiredDeviceState desired = CreateDesiredState() with
+        {
+            Lighting = new ResolvedSetting<LightingSettings>(
+                LightingSettingsFactory.SpectrumCycling(50), SettingValueSource.PowerProfile),
+        };
+        var coordinator = new ControlCoordinator(device);
+
+        await coordinator.ApplyDesiredStateOutcomeAsync(desired, CancellationToken.None);
+        await coordinator.ApplyDesiredStateOutcomeAsync(desired, CancellationToken.None);
+
+        Assert.Equal(2, device.LightingSetCalls);
+    }
+
     [Fact]
     public async Task Lighting_PostSetterReadFailure_KeepsValidatedWriteApplied()
     {
@@ -3744,6 +3813,11 @@ public sealed class ControlCoordinatorTests
         public int LightingSetCalls { get; private set; }
 
         public int IndependentLightingSetCalls { get; private set; }
+        public bool LeaveKeyboardEffectUnconfirmed { get; set; }
+        public bool HostRendersEffects { get; set; } = true;
+
+        public bool RequiresLightingRendererOwnership(LightingSettings settings) =>
+            HostRendersEffects && settings.Effect != LightingEffect.Off;
 
         public int StateReadCalls { get; private set; }
 
@@ -4116,7 +4190,7 @@ public sealed class ControlCoordinatorTests
                 throw LightingFailure;
             }
 
-            if (ShouldConfirm(DeviceSubsystem.Lighting))
+            if (ShouldConfirm(DeviceSubsystem.Lighting) && !LeaveKeyboardEffectUnconfirmed)
             {
                 State = State with { Lighting = value };
             }
