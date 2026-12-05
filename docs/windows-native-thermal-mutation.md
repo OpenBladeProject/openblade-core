@@ -559,8 +559,12 @@ An entry stores no intent; an exit stores none either and restores the saved
 one.
 
 With [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)
-composed, an explicit exit (`setHyperBoost` false) also restores the saved
-tuning, as managed's restore applies it after the firmware exit
+composed, an entry is admitted over a saved GPU clock effect and writes nothing
+to the GPU, as managed's entry does (`IsSupportedHyperBoostRestoreIntent`
+admits the intent while its GPU overclock capability is ReadWrite, which the
+lane publishes; the entry writes HyperBoost alone, whatever the driver holds).
+An exit, explicit (`setHyperBoost` false) or at the battery boundary of a
+reconciliation, also restores the saved tuning, as managed's restore applies it after the firmware exit
 (`SetGpuClockOffsetsAsync`). No GPU call precedes the exit's rows: the step
 selects the tuning (`Half::Deferred`), and only after the firmware readback
 confirmed the destination, under the same write admission, does one GPU call
@@ -579,13 +583,18 @@ request begins no NVML submission afterwards, so its setter never follows the
 reply (see [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)).
 An uncertain or outstanding GPU
 submission found before the rows still refuses the exit at the shared GPU
-fence, as managed's pending confirmation does. A lifecycle exit, like a
-reconciliation, keeps the saved GPU clock effect refused.
+fence, as managed's pending confirmation does. The exit at the battery
+boundary decides its half at the battery class, where no tuning applies, so it
+relinquishes the management after the battery preset's readback, as managed's
+recorded boundary exit does (`batteryBoundary` in
+`gpu-tuning-restore-vectors.json`); a GPU failure there leaves the
+reconciliation owed, and its retry finds the ownership ended. The exits at Stop
+and at a suspend (`cleanup`) call no GPU.
 
 Only an entry needs an admitted saved intent. As managed submits every exit and
 skips only its restore step (`restoreIntentSkipped`, 7118-7127), an exit whose
 saved intent native cannot restore, a saved GPU clock effect without a composed
-lane or at a lifecycle exit, or no saved destination at the class, still
+lane, or no saved destination at the class, still
 leaves HyperBoost. It writes managed's unowned
 exit, the Balanced restore (`ownedHyperBoostBaseMode ?? Balanced`, 7066; the
 `hyperboost-restore-balanced` pair has the Balanced pair's payloads), as a
@@ -625,7 +634,7 @@ gate:
 | 7004-7023 | Pad path selection | A connected pad refuses: native admits the pad-less path only |
 | 7024-7032 | Fresh confirmed state | Holds for every reading the Reader decodes |
 | 7134-7140, first for an unclassified external reading | Managed resolves ExternalUnknown's intent and then refuses the source; native's saved layer has no destination for that class | Blocked, `HyperBoost requires a confirmed external power source.` |
-| 7121-7132 | Entry only: admitted saved intent at the class, no outstanding owned fan change, a saved aggregate, no GPU clock effect | The fan handback reply, or Blocked, managed's intent text. An exit refuses the fan change first, with its own reply, and otherwise skips the restore (above) |
+| 7121-7132 | Entry only: admitted saved intent at the class, no outstanding owned fan change, a saved aggregate, no GPU clock effect without a composed lane | The fan handback reply, or Blocked, managed's intent text. An exit refuses the fan change first, with its own reply, and otherwise skips the restore (above) |
 | 7134-7140 | `PowerSourcePolicy.IsExternal` | Blocked, `HyperBoost requires a confirmed external power source.` |
 | 7142-7159 | Fresh pad absence | Blocked, managed's pad-absence text |
 | port 914-922 | Entry base: Silent, Balanced, Performance or Custom with Automatic fans, or manual (Maximum) fans | Blocked, managed's precondition text |
@@ -704,7 +713,7 @@ Native differs from managed here in these ways:
   native gives its shared unclassified-power refusal.
 - A class change between the request's reading and a setter's reading stops
   an entry, because HyperBoost is never the saved destination.
-- Without a composed GPU clock lane, or at a lifecycle exit, an exit whose
+- Without a composed GPU clock lane, an exit whose
   saved intent carries a GPU clock effect writes the Balanced restore and
   says the tuning was not applied, where managed, which has a GPU clock
   writer, restores the saved preset with its tuning.
@@ -725,10 +734,12 @@ Native differs from managed here in these ways:
   the not-fully-restored text with managed's unsupported-value reason. Managed
   refuses such tuning when it loads the saved configuration, so its exit never
   reaches it.
-- An entry still refuses a saved GPU clock effect at the class with managed's
-  intent text, where managed admits it (`IsSupportedHyperBoostRestoreIntent`,
-  7144-7155) and its exit restores it; native lifts that refusal for the exit
-  only.
+- Without a composed GPU clock lane an entry refuses a saved GPU clock effect
+  at the class with managed's intent text, as it refuses any saved intent native
+  cannot restore. With the lane it is admitted, as managed admits it
+  (`IsSupportedHyperBoostRestoreIntent`, 7144-7155), and writes HyperBoost
+  alone. `entries` in `gpu-tuning-restore-vectors.json` pins managed's replies
+  and writes, and its entry after an owned tuning, which an exit restored.
 - An exit with no saved destination at the class writes the Balanced restore
   and says so, where managed says the saved setting isn't available.
 - An outstanding owned fan change refuses the exit and asks for a restart,
@@ -1601,9 +1612,10 @@ performance shortcut is not admitted for packaging.").
 
 The feature composes the RZ09-0581 NVML writer (`thermal_gpu.rs` over
 `gpu_clock_offsets.rs`) into the explicit performance requests:
-`setPerformanceOverride` and the performance shortcut. A profile save
-(`updateProfiles`) is a reconciliation, so it keeps the GPU refusal with the
-other reconciliation paths below. Its image carries the `service-gpu-clock-tuning-v1`
+`setPerformanceOverride` and the performance shortcut, into the exit of HyperBoost,
+and into the reconciliations that apply saved intent (a report, a profile save,
+the lifecycle triggers, startup and `reapplyChangedSettings`;
+[below](#reconciliation-with-a-saved-gpu-tuning)). Its image carries the `service-gpu-clock-tuning-v1`
 marker, and both package readers refuse the feature and the marker by name
 until a packaging stage admits it. NVML is the display driver package's
 `nvml.dll`, never the System32 loader stub, loaded only after the gate
@@ -1716,13 +1728,15 @@ Native deviations:
   unknown when it is sent.
 - An explicit HyperBoost exit restores the saved tuning with its destination
   ([owned HyperBoost](#owned-hyperboost-service-hyperboost-v1)).
-- Triggers, profile saves, convergence, fan handback, drift reconciliation and
-  lifecycle HyperBoost exits keep the GPU refusal. Managed's fan handback
+- The thermal convergence loop and the fan handback keep the GPU refusal
+  ([below](#reconciliation-with-a-saved-gpu-tuning)). Managed's fan handback
   preserves GPU management
   (`ApplyPerformancePreservingGpuClockManagementOutcomeAsync`).
-- `Storage::gpu_incomplete` treats a saved GPU clock effect as one at every
-  power class, where managed selects no tuning off external power. That
-  battery case is left with the reconciliation paths.
+- Where the GPU refusal remains (`Storage::gpu_incomplete`: a build or worker
+  without the lane, the fan step's saved preset and the convergence loop), it
+  treats a saved GPU clock effect as one at every power class, where managed
+  selects no tuning off external power. The lane itself selects none off
+  external power (`Storage::gpu_tuning`).
 - The status publishes managed's RZ09-0581 `gpuOverclock` record (core
   -1000..400, memory -1000..3000, `ReadWrite`, enable and disable) beside a
   composed lane, and managed's absent-backend record without one: a build
@@ -1739,6 +1753,46 @@ Native deviations:
   ([below](#setgpuclocktuning)), so the published `ReadWrite` record is backed
   wherever it is published, and a GPU-only change while owned HyperBoost is
   active is admitted.
+
+#### Reconciliation with a saved GPU tuning
+
+A reconciliation applies the saved tuning as managed's
+`ApplyFullTransitionAsync` does. Its performance step takes the GPU half of an
+explicit request: `Lane::prepare` before the firmware setters and
+`Lane::complete` after their readback, inside the same thermal gate and
+permit, with the fence, the abandonment check, fresh write admission and
+stop-on-ambiguity of every GPU call. A changed class writes the preset and the
+offsets as one pair; a preset already confirmed takes the GPU-only setter; a
+battery class relinquishes the management with no NVML write, because no
+tuning applies off external power. A refused range stops the step before any
+row, a failed submission is managed's indeterminate reply and fences every
+thermal writer, and nothing is replayed. The reply of a confirmed step under
+the lane names the GPU half, as an explicit request's does.
+`gpu-tuning-restore-vectors.json` records managed's rows
+(`ServiceControlRuntimeTests.NativeGpuTuningRestoreVectors`) and
+`gpu_tuning_restore.rs` replays them through the lifecycle tick:
+
+| Path | Managed (recorded) | Native |
+| --- | --- | --- |
+| Startup, a user's activation | The preset and the offsets as one pair, then nothing | The same |
+| An application's report | The pair, then nothing for the same application | The same |
+| A class change to battery | The battery preset, then rearm and relinquish, no NVML write | The same |
+| A class change to external power | The preset and the offsets as one pair | The same |
+| The same class again, a lease expiry, a resume after a deferral | Nothing | Nothing |
+| A profile save | Stored while no application is active | The same; an active rule whose tuning changed applies it with its preset |
+| `reapplyChangedSettings` after the driver's offsets changed outside OpenBlade | The offsets alone | Nothing: a status reads no driver, so offsets alone are no changed setting |
+| `reapplyChangedSettings` after the preset changed outside OpenBlade | Not recorded | The preset and the tuning as one pair |
+| The battery-boundary exit of owned HyperBoost | HyperBoost off, the battery preset, relinquish | The same (`hyperboost_lifecycle.rs`) |
+| Thermal convergence (Maintain desired state) | The classifier compares the offsets and reconciles them | The refusal stays (D9) |
+| The fan handback | The preset without GPU management | The refusal stays: the observed selector is kept |
+
+Two paths keep the GPU refusal because porting them needs a mechanism native
+lacks. The convergence loop would have to read the driver's offsets in its
+classifier and carry them in its ledger and its tombstones
+(`gpu_clock_offsets: None` there), where its own write would otherwise be
+judged without them. A fan handback carries the saved preset in its 0D/02 pair
+and would need a GPU half of its own; managed preserves the management there,
+and the reconciliation that follows applies the tuning.
 
 #### setGpuClockTuning
 
@@ -1786,9 +1840,8 @@ Deviations from managed, each with its reason:
   native counterpart. The class is the one the request's own reading found, and
   a reading that moves before the submission refuses it.
   The consequence: an override can be stored at a class whose saved destination
-  is not what firmware holds, and with a saved GPU effect reconciliation
-  refuses (`Storage::gpu_incomplete`), so the mismatch lasts until an explicit
-  performance request.
+  is not what firmware holds, and the mismatch lasts until a reconciliation
+  that finds a changed class or an explicit performance request applies it.
 - No saved policy selecting a destination native can write (an unadmitted
   Custom, or a preset not eligible at the class) refuses the request before any
   write with `No supported performance destination is selected by the current
@@ -1809,11 +1862,9 @@ Deviations from managed, each with its reason:
   Stop. `refusal_before_submission` (unit-tested) gives the cancellation its
   managed text and precedence at the recheck, and a dropped request submits and
   stores nothing (`a_dropped_request_submits_nothing`).
-- A stored GPU tuning blocks the next HyperBoost entry and every reconciliation,
-  which refuse a saved GPU clock effect (the existing deviations of owned
-  HyperBoost and of the reconciliation paths): managed admits a restorable
-  saved tuning at entry. Entry admission is unchanged here; managed-parity
-  entry is a follow-up.
+- A stored GPU tuning no longer blocks the next HyperBoost entry or a
+  reconciliation: the entry is admitted as managed's is, and a reconciliation
+  applies it ([below](#reconciliation-with-a-saved-gpu-tuning)).
 - Refusal order differs where a refusal needs no reading. Managed classifies the
   power source first. Native admits the competing controller, the unsettled-row
   pause and the owned Fan Stop release before the job reads the adapter, so with
@@ -2637,8 +2688,9 @@ fences the store and the step replies Blocked "Saved configuration changed
 unexpectedly; storage reconciliation is required. ..." before any submission.
 A step that saved intent alone refuses at every class fresh Windows power
 admits reads no firmware and reserves no transaction pair
-(`refused_by_saved_intent`): a performance policy with a GPU clock effect or
-no eligible destination, and fan intent with no native plan (ManualCurve, or
+(`refused_by_saved_intent`): a performance policy with a GPU clock effect and no
+composed GPU lane ([GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)),
+or no eligible destination, and fan intent with no native plan (ManualCurve, or
 manual fans on battery). It replies the refusal the step would reach after
 its reading. Each class is read in its own `Storage::unexpired` scope, as a
 save's comparison is: a read at one class expires a temporary override kept
@@ -3264,7 +3316,11 @@ Native differs from managed in these ways:
   Managed attempts once.
 - D9. A contradiction native has no recipe for is refused before reserving,
   with no claim spent: for performance, no saved destination, an incomplete
-  GPU clock policy or an owned fan change still to hand back; for fans, fan
+  GPU clock policy (any saved GPU clock effect: managed's classifier compares
+  the driver's offsets with the saved tuning, `ThermalConvergenceClassifier.cs`
+  90-105, and native reads no offsets for it, so the loop could neither detect
+  a GPU contradiction nor judge its own write; a reconciliation applies the
+  tuning instead) or an owned fan change still to hand back; for fans, fan
   intent native has no recipe for (ManualCurve, Stop, or Fixed and Maximum on
   battery or under a destination other than Balanced or Performance) or an
   owned fan row no live owner holds; for either, no saved fan intent. Before

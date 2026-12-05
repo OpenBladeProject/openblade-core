@@ -1089,11 +1089,12 @@ marker by name. A build without the feature still refuses the request with
 
 - **GPU clock offsets.** `gpu_clock_offsets.rs`, in thermal-mutation
   compositions only, is the backend. Only `service-gpu-clock-tuning-v1`
-  composes its production writer (`thermal_gpu.rs`), and only for the
-  explicit performance requests (see
+  composes its production writer (`thermal_gpu.rs`), for the explicit
+  performance requests, the exit of HyperBoost and the reconciliations that
+  apply saved intent (see
   [native thermal mutation](windows-native-thermal-mutation.md#gpu-clock-tuning-service-gpu-clock-tuning-v1)).
-  Without that feature, and on every reconciliation path with it (profile
-  saves included), `Storage::gpu_incomplete` still refuses a GPU effect. The
+  Without that feature, and on the thermal convergence loop and the fan
+  handback with it, `Storage::gpu_incomplete` still refuses a GPU effect. The
   same feature serves `setGpuClockTuning`, the GPU-only request
   ([native thermal mutation](windows-native-thermal-mutation.md#setgpuclocktuning)).
   The controller ports managed `NvidiaGpuClockOffsetController`:
@@ -2773,7 +2774,7 @@ managed vector:
 |---|---|---|
 | 85182893 | A pending write block is released on a power change | thermal mutation, drift. Native holds no published write block for a power change to release: admission never reads `writesBlocked`, and the pending-confirmation fence (`Storage::pending`, which makes `admit_trigger` return Fenced) deliberately outlasts a power change until read-only reconciliation, so porting this would mean releasing that fence |
 | 3b692b95, 445f17b7, 2b141ccd | HyperBoost journal handoff retirement and exit submission | thermal history store, thermal mutation |
-| 374e4847, 66c6e902, 72137077, 26db283c, cc2dea76 | GPU clock offset confirmation, resend and NVML submission recovery | the RZ09-0581 NVML backend ports the controller's submission recovery and the management states. With `service-gpu-clock-tuning-v1` the explicit performance requests reach it through the paired and GPU-only setters; `setGpuClockTuning`, the reconciliation paths and the status projection of confirmed offsets are pending, and that feature is refused by both package readers |
+| 374e4847, 66c6e902, 72137077, 26db283c, cc2dea76 | GPU clock offset confirmation, resend and NVML submission recovery | the RZ09-0581 NVML backend ports the controller's submission recovery and the management states. With `service-gpu-clock-tuning-v1` the explicit performance requests reach it through the paired and GPU-only setters; the reconciliation paths apply the saved tuning, except the convergence loop and the fan handback ([reconciliation](windows-native-thermal-mutation.md#reconciliation-with-a-saved-gpu-tuning)); `setGpuClockTuning` and the status projection of confirmed offsets are served, and that feature is refused by both package readers |
 | 24966354, c91181b8 | GPU clock offsets and the NVIDIA laptop form on RZ09-0529 and RZ09-0530 | no native GPU clock offset writer; stored offsets are only validated |
 | a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | HyperBoost exit reporting |
 | 0cf60756 | Writes stay open after a refused Maximum Fans restore | HyperBoost exit, Custom capability |
