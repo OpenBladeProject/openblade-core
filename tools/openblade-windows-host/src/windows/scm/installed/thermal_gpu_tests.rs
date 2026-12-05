@@ -422,6 +422,46 @@ fn a_lost_admission_submits_nothing_and_names_the_applied_firmware_half() {
     );
 }
 
+/// An explicit HyperBoost exit's deferred half is decided as for a
+/// confirmed firmware destination, inside the one call after its readback:
+/// a relinquish, nothing, or the GPU-only setter, never the paired write.
+/// Unsupported tuning submits nothing. Each failure path names what it left.
+#[test]
+fn a_deferred_exit_half_decides_and_submits_in_one_call() {
+    let fake = Fake::new(0, 0);
+    let mut m = management(&fake);
+    assert!(m.set(tuning(true, 125, 500).effective(), true).is_ok());
+    let sets = fake.sets();
+    let matched = complete(&mut m, Half::Deferred(Some(tuning(true, 125, 500))));
+    assert!(matched.applied, "{matched:?}");
+    assert_eq!(fake.sets(), sets);
+    let restored = complete(&mut m, Half::Deferred(Some(tuning(true, 150, 600))));
+    assert!(restored.applied, "{restored:?}");
+    assert!(fake.sets() > sets);
+    assert_eq!(fake.current(), (150, 600));
+    let sets = fake.sets();
+    let relinquished = complete(&mut m, Half::Deferred(None));
+    assert!(relinquished.applied, "{relinquished:?}");
+    assert_eq!(m.state(), State::Relinquished);
+    let unsupported = complete(&mut m, Half::Unsupported);
+    assert_eq!(
+        (unsupported.applied, unsupported.failed, unsupported.message.as_str()),
+        (false, false, UNSUPPORTED)
+    );
+    assert_eq!(fake.sets(), sets);
+    let deferred = Half::Deferred(Some(tuning(true, 125, 500)));
+    assert_eq!(
+        unadmitted(deferred).unwrap().message,
+        "Performance write was not applied: GPU clock tuning lost its write admission before it was submitted."
+    );
+    assert_eq!(
+        lost(deferred).unwrap().message,
+        "Performance write is indeterminate: GPU clock tuning did not finish within its budget."
+    );
+    assert_eq!(unadmitted(Half::Unsupported).unwrap().message, UNSUPPORTED);
+    assert_eq!(lost(Half::Unsupported).unwrap().message, UNSUPPORTED);
+}
+
 fn lane(fake: &Fake) -> Lane {
     let driver = fake.clone();
     Lane::new(

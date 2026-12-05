@@ -968,7 +968,7 @@ async fn the_gpu_overclock_record_follows_the_composed_lane() {
 }
 
 /// A fresh thermal observation's reply, whose status confirms a state.
-async fn observed(rig: &Rig) -> Value {
+pub(super) async fn observed(rig: &Rig) -> Value {
     // The metadata probe production runs before it serves observations.
     assert_eq!(rig.get().await["success"], true);
     let observed = rig.request(json!({"operation":"observeState","version":91,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;

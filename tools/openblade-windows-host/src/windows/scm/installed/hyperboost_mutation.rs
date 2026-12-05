@@ -422,18 +422,14 @@ impl RequestPermit {
                     // `select` names its cause whenever it selects nothing.
                     return Ok(None);
                 };
-                // The GPU half's first step, before any row, as for every
-                // explicit step. Managed restores the tuning with the GPU-only
-                // setter after its firmware exit, so the half is decided as
-                // for a confirmed firmware destination: nothing (`Matches`)
-                // or the GPU-only setter, never the paired write. A refusal
-                // (an uncertain submission, an unresponsive read, or tuning
-                // managed would not accept) writes nothing.
+                // Managed writes its firmware exit first and restores the
+                // tuning after it, so the GPU half makes no call before the
+                // rows: it is decided and submitted after the confirmed
+                // readback (`defer_gpu_half`), and any failure there is the
+                // not-fully-restored reply. An uncertain or outstanding GPU
+                // submission still refuses the exit at the rows' fence.
                 #[cfg(feature = "service-gpu-clock-tuning-v1")]
-                if let Some(cause) = self.prepare_gpu_half(power, profile.as_ref(), true)? {
-                    self.set_cause(cause);
-                    return Ok(None);
-                }
+                self.defer_gpu_half(power, profile.as_ref())?;
                 self.accept(power, step, baseline, desired.0, Some(desired))?;
                 return Ok(Some(desired.0));
             };

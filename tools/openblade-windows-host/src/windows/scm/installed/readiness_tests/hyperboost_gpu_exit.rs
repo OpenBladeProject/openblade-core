@@ -1,18 +1,21 @@
 //! The GPU half of an explicit HyperBoost exit (`hyperboost::Step::restores_gpu`):
 //! the saved GPU clock tuning is restored with the saved destination, as
-//! managed's restore applies it after its firmware exit. `Lane::prepare`
-//! reads before any row; the GPU-only setter runs only after the firmware
-//! readback confirmed the destination. A failed or abandoned GPU half is
-//! managed's not-fully-restored reply, and an uncertain one fences every
-//! thermal writer without replay. Every NVML call is scripted.
+//! managed's restore applies it after its firmware exit. No GPU call
+//! precedes the exit's rows: the half is decided and submitted in one call
+//! after the firmware readback confirmed the destination
+//! (`thermal_gpu::Half::Deferred`). A refused, failed, unstarted or
+//! abandoned GPU half is managed's not-fully-restored reply after the
+//! firmware exit, and an uncertain one fences every thermal writer without
+//! replay. Every NVML call is scripted.
 use super::*;
 use crate::installed::readiness::gpu_clock_offsets::{
-    Called, Management, RZ09_0581, State, Worker, fake::Fake,
+    Activity, Called, Management, RZ09_0581, State, Worker, fake::Fake,
 };
-use crate::installed::readiness::tests::mutation::gpu_clock_tuning::fenced;
+use crate::installed::readiness::tests::mutation::gpu_clock_tuning::{fenced, observed};
 use crate::installed::readiness::thermal_gpu::{Backend, CALL_BUDGET, Lane};
 use crate::installed::readiness::thermal_mutation::PENDING_PERFORMANCE;
 use openblade_domain::profile_set::model::GpuClockOffsets;
+use std::sync::mpsc;
 
 const EXIT_VECTORS: &str =
     include_str!("../../../../../tests/data/hyperboost-gpu-exit-vectors.json");
@@ -31,23 +34,36 @@ fn tuned_files() -> MemoryFiles {
     files
 }
 
-/// A rig in HyperBoost on a full adapter with GPU clock tuning over `fake`,
-/// whose dGPU is active, so every read queries the driver as managed's fake
-/// reports the confirmed offsets.
-fn rig_in_hyperboost(fake: &Fake) -> (Rig, Arc<Lane>) {
-    let rig = rig_at(7, 0, FULL, tuned_files());
-    let driver = fake.clone();
-    let worker = Worker::spawn(move || {
-        Management::new(
-            Box::new(driver) as Backend,
-            Box::new(|| Some(true)),
-            RZ09_0581,
-        )
-    })
-    .unwrap();
+/// A rig in HyperBoost on a full adapter over `files`, with GPU clock tuning
+/// over `fake` whose dGPU activity read `activity` builds on the worker from
+/// the rig.
+fn rig_with<F>(
+    files: MemoryFiles,
+    fake: &Fake,
+    activity: impl FnOnce(&Rig) -> F,
+) -> (Rig, Arc<Lane>)
+where
+    F: FnOnce() -> Activity + Send + 'static,
+{
+    let rig = rig_at(7, 0, FULL, files);
+    let (driver, activity) = (fake.clone(), activity(&rig));
+    let worker =
+        Worker::spawn(move || Management::new(Box::new(driver) as Backend, activity(), RZ09_0581))
+            .unwrap();
     let lane = Arc::new(Lane::new(worker));
     rig.runtime.compose_gpu(lane.clone());
     (rig, lane)
+}
+
+/// Whose dGPU is active, so every read queries the driver as managed's fake
+/// reports the confirmed offsets.
+fn active() -> impl FnOnce() -> Activity + Send + 'static {
+    || -> Activity { Box::new(|| Some(true)) }
+}
+
+/// A rig in HyperBoost with tuning 125/500 saved and the dGPU active.
+fn rig_in_hyperboost(fake: &Fake) -> (Rig, Arc<Lane>) {
+    rig_with(tuned_files(), fake, |_| active())
 }
 
 /// Leaves the management Managed with 125/500 confirmed, as managed's
@@ -160,6 +176,11 @@ async fn managed_gpu_exit_vectors_replay_through_the_dispatcher() {
             row["gpuManagement"].as_str().unwrap(),
             "{name}"
         );
+        // The status publishes the offsets the exit's GPU half left
+        // confirmed, and none after the uncertain write.
+        let published =
+            observed(&rig).await["status"]["confirmedState"]["gpuClockOffsets"]["current"].clone();
+        assert_eq!(published, row["offsets"], "{name}");
         let blocked = fenced(&rig, CALL_BUDGET);
         assert_eq!(
             blocked,
@@ -238,6 +259,174 @@ async fn an_abandoned_gpu_half_is_indeterminate_and_fences_writes() {
     // It ended on the worker, which recorded what the driver holds.
     assert!(!fenced(&rig, CALL_BUDGET));
     assert_eq!(fake.current(), (125, 500));
+    assert_eq!(state(&lane), State::Managed);
+    rig.stop().await;
+}
+
+/// The firmware setters the rig's port has sent.
+fn sent_setters(port: &StdMutex<crate::discovery::performance::mutation_fixture::State>) -> usize {
+    port.lock()
+        .unwrap()
+        .sent
+        .iter()
+        .filter(|(class, command, _, _)| (*class, *command) == (13, 2))
+        .count()
+}
+
+/// No GPU call precedes the exit's firmware rows: every dGPU activity read
+/// of the exit, which each driver query of its GPU half takes, finds both
+/// firmware setters sent, and the GPU-only setter follows.
+#[tokio::test]
+async fn the_exit_makes_no_gpu_call_before_its_rows() {
+    let fake = Fake::new(0, 0);
+    let reads = Arc::new(StdMutex::new(Vec::new()));
+    let (rig, lane) = rig_with(tuned_files(), &fake, |rig| {
+        let (port, reads) = (rig.port.state.clone(), reads.clone());
+        move || -> Activity {
+            Box::new(move || {
+                reads.lock().unwrap().push(sent_setters(&port));
+                Some(true)
+            })
+        }
+    });
+    manage(&lane);
+    reset_outside(&fake);
+    reads.lock().unwrap().clear();
+    let sets = fake.sets();
+    let result = rig.hyperboost(1, false).await;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    let reads = reads.lock().unwrap().clone();
+    assert!(!reads.is_empty());
+    assert!(reads.iter().all(|setters| *setters == 2), "{reads:?}");
+    assert!(fake.sets() > sets);
+    assert_eq!(fake.current(), (125, 500));
+    rig.stop().await;
+}
+
+/// A GPU half whose first read hangs past its budget: the firmware has
+/// already exited, so the exit replies managed's not-fully-restored
+/// indeterminate reply and fences every thermal writer until the call ends
+/// on the worker. Nothing is replayed: a retry finds HyperBoost off and
+/// writes nothing.
+#[tokio::test]
+async fn a_hung_gpu_read_after_the_exit_is_not_fully_restored() {
+    keep_real_clock();
+    let fake = Fake::new(0, 0);
+    let hold = Arc::new(StdMutex::new(None::<mpsc::Receiver<()>>));
+    let (rig, lane) = rig_with(tuned_files(), &fake, |_| {
+        let hold = hold.clone();
+        move || -> Activity {
+            Box::new(move || {
+                if let Some(hold) = hold.lock().unwrap().take() {
+                    let _ = hold.recv();
+                }
+                Some(true)
+            })
+        }
+    });
+    manage(&lane);
+    let sets = fake.sets();
+    let (release, held) = mpsc::channel();
+    *hold.lock().unwrap() = Some(held);
+    let result = rig.hyperboost(1, false).await;
+    assert_eq!(
+        result["result"],
+        json!({"status":3,"message":format!("{NOT_RESTORED} Performance write is indeterminate: GPU clock tuning did not finish within its budget. {NO_RETRY}")}),
+        "{result}"
+    );
+    assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2]);
+    assert_eq!(setters(&rig).len(), 2);
+    assert!(fenced(&rig, Duration::ZERO));
+    let retry = rig.hyperboost(2, false).await;
+    assert_eq!(
+        retry["result"],
+        json!({"status":1,"message":"HyperBoost is already off."}),
+        "{retry}"
+    );
+    release.send(()).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while fenced(&rig, Duration::ZERO) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!fenced(&rig, CALL_BUDGET));
+    // The held call found its tuning matching and wrote nothing.
+    assert_eq!(fake.sets(), sets);
+    assert_eq!(setters(&rig).len(), 2);
+    assert_eq!(state(&lane), State::Managed);
+    rig.stop().await;
+}
+
+/// A slow device paces the exit's rows with no reserve for its GPU-only
+/// half: the firmware exits and the tuning is restored.
+#[tokio::test]
+async fn a_slow_device_exits_with_a_gpu_only_half() {
+    let fake = Fake::new(0, 0);
+    let (rig, lane) = rig_in_hyperboost(&fake);
+    manage(&lane);
+    reset_outside(&fake);
+    let sets = fake.sets();
+    rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(290));
+    let result = rig.hyperboost(1, false).await;
+    rig.port.state.lock().unwrap().latency = None;
+    assert_eq!(
+        result["result"],
+        json!({"status":1,"message":"HyperBoost is off and the prior Balanced performance is restored."}),
+        "{result}"
+    );
+    assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2]);
+    assert!(fake.sets() > sets);
+    assert_eq!(fake.current(), (125, 500));
+    rig.stop().await;
+}
+
+/// Saved Balanced on both adapters, with no tuning.
+fn untuned_files() -> MemoryFiles {
+    let files = MemoryFiles::default();
+    files.profiles_document(1, None, Value::Null);
+    files
+}
+
+/// An exit without saved tuning relinquishes management only after its
+/// firmware exit is confirmed: an unconfirmed exit leaves it managed.
+#[tokio::test]
+async fn an_exit_without_tuning_relinquishes_only_after_the_firmware_exit() {
+    for confirmed in [false, true] {
+        let fake = Fake::new(0, 0);
+        let (rig, lane) = rig_with(untuned_files(), &fake, |_| active());
+        manage(&lane);
+        rig.port.state.lock().unwrap().mismatch = !confirmed;
+        let result = rig.hyperboost(1, false).await;
+        let (status, relinquished) = if confirmed {
+            (1, State::Relinquished)
+        } else {
+            (2, State::Managed)
+        };
+        assert_eq!(result["result"]["status"], status, "{result}");
+        assert_eq!(setters(&rig).len(), 2);
+        assert_eq!(state(&lane), relinquished, "{confirmed}");
+        rig.stop().await;
+    }
+}
+
+/// A saved tuning managed `IsWellFormed` refuses does not hold the exit:
+/// the firmware exits, and the GPU half replies managed's unsupported value
+/// after it, with no GPU call.
+#[tokio::test]
+async fn a_malformed_tuning_fails_after_the_firmware_exit() {
+    let files = MemoryFiles::default();
+    files.profiles_document(1, None, json!({"enabled":true,"offsets":null}));
+    let fake = Fake::new(0, 0);
+    let (rig, lane) = rig_with(files, &fake, |_| active());
+    manage(&lane);
+    let sets = fake.sets();
+    let result = rig.hyperboost(1, false).await;
+    assert_eq!(
+        result["result"],
+        json!({"status":3,"message":format!("{NOT_RESTORED} Performance value is not supported by the verified capability table. {NO_RETRY}")}),
+        "{result}"
+    );
+    assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2]);
+    assert_eq!(fake.sets(), sets);
     assert_eq!(state(&lane), State::Managed);
     rig.stop().await;
 }

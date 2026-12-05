@@ -24,6 +24,15 @@
 //!   A paired failure is managed's `The power mode was applied, but GPU clock
 //!   tuning failed.` indeterminate write. Nothing is replayed.
 //!
+//! An explicit HyperBoost exit makes no GPU call before its firmware rows:
+//! managed writes its firmware exit first and applies the tuning after it.
+//! Its step keeps a [`Half::Deferred`] half, and [`Lane::complete`] runs
+//! both halves in one call after the readback, so the firmware destination
+//! is confirmed when the half is decided: the relinquish, nothing, or the
+//! GPU-only setter, never the paired write. One call rather than two keeps
+//! the half's decision and its submission under one budget, one boundary
+//! crossing and one publication, with no gap a second call could lose.
+//!
 //! Each call is bounded by what is left of the request, less
 //! [`REPLY_MARGIN`], and by [`CALL_BUDGET`], so the reply is sent before the
 //! request's deadline. A started call cannot be withdrawn: one that outlives
@@ -66,8 +75,10 @@ use std::{
 pub(super) const CALL_BUDGET: Duration = Duration::from_secs(5);
 /// What each GPU call leaves of the request for the reply after it.
 pub(super) const REPLY_MARGIN: Duration = Duration::from_millis(500);
-/// What the firmware half's pace leaves for the NVML submission after its
-/// setters and its read (`Permit::reserve`).
+/// What the firmware half's pace leaves for the paired NVML submission after
+/// its setters and its read (`Permit::reserve`). An explicit HyperBoost
+/// exit's half reserves nothing: with no time left after its firmware exit,
+/// [`Lane::complete`] starts nothing and the exit replies not fully restored.
 pub(super) const COMPLETE_RESERVE: Duration = Duration::from_secs(1);
 /// The bound on [`Lane::fenced`]'s read-only resolution attempt, which runs
 /// before the writer's own rows.
@@ -143,6 +154,16 @@ pub(super) enum Half {
     Paired(Tuning),
     /// The paired disable that reuses a confirmed reset.
     PairedReuse,
+    /// An explicit HyperBoost exit's tuning (None: none), decided and
+    /// submitted in one call after the firmware readback, as a step whose
+    /// firmware destination is confirmed decides it.
+    #[cfg_attr(not(feature = "service-hyperboost-v1"), allow(dead_code))]
+    Deferred(Option<Tuning>),
+    /// An explicit HyperBoost exit's saved tuning that managed
+    /// `GpuClockTuningSettings.IsWellFormed` refuses: nothing is submitted,
+    /// and the exit replies [`UNSUPPORTED`] after its firmware exit.
+    #[cfg_attr(not(feature = "service-hyperboost-v1"), allow(dead_code))]
+    Unsupported,
 }
 
 /// [`Lane::prepare`]'s decision.
@@ -384,7 +405,8 @@ impl Lane {
     ) -> Option<Completed> {
         let paired = match half {
             Half::Relinquished | Half::Matches => return None,
-            Half::GpuOnly { .. } => false,
+            Half::Unsupported => return Some(Completed::blocked(UNSUPPORTED)),
+            Half::GpuOnly { .. } | Half::Deferred(_) => false,
             Half::Paired(_) | Half::PairedReuse => true,
         };
         let (seen, published) = (self.seen.clone(), self.published.clone());
@@ -436,7 +458,10 @@ impl Lane {
 pub(super) fn unadmitted(half: Half) -> Option<Completed> {
     match half {
         Half::Relinquished | Half::Matches => None,
-        Half::GpuOnly { .. } => Some(Completed::failed(not_applied(UNADMITTED))),
+        Half::Unsupported => Some(Completed::blocked(UNSUPPORTED)),
+        Half::GpuOnly { .. } | Half::Deferred(_) => {
+            Some(Completed::failed(not_applied(UNADMITTED)))
+        }
         Half::Paired(_) | Half::PairedReuse => {
             Some(Completed::failed(indeterminate(&paired_detail(UNADMITTED))))
         }
@@ -448,7 +473,10 @@ pub(super) fn unadmitted(half: Half) -> Option<Completed> {
 pub(super) fn lost(half: Half) -> Option<Completed> {
     match half {
         Half::Relinquished | Half::Matches => None,
-        Half::GpuOnly { .. } => Some(Completed::failed(indeterminate(ABANDONED))),
+        Half::Unsupported => Some(Completed::blocked(UNSUPPORTED)),
+        Half::GpuOnly { .. } | Half::Deferred(_) => {
+            Some(Completed::failed(indeterminate(ABANDONED)))
+        }
         Half::Paired(_) | Half::PairedReuse => {
             Some(Completed::failed(indeterminate(&paired_detail(ABANDONED))))
         }
@@ -624,6 +652,20 @@ pub(super) fn complete<N: Nvml>(management: &mut Management<N>, half: Half) -> C
             }
         }
         Half::Paired(tuning) => paired(management, tuning),
+        // The firmware readback confirmed the exit's destination, so the
+        // half is decided as for an unchanged one and then submitted. A
+        // relinquish an uncertain submission keeps is managed's pending
+        // block, after the firmware exit.
+        Half::Deferred(tuning) => match prepare(management, tuning, true) {
+            Prepared::Proceed(half) => complete(management, half),
+            Prepared::Pending => Completed::blocked(PENDING),
+            Prepared::Refused { message, failed } => Completed {
+                applied: false,
+                failed,
+                message,
+            },
+        },
+        Half::Unsupported => Completed::blocked(UNSUPPORTED),
         Half::PairedReuse => {
             // Managed `SetGpuClockOffsetManagementState(ResetConfirmed)`. A
             // reset no longer confirmed is submitted instead.

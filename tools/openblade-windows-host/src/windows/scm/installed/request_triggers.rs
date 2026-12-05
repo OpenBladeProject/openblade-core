@@ -1352,7 +1352,11 @@ impl Runtime {
         let (gpu, low_power) = (self.gpu.clone(), self.low_power.clone());
         mailbox.publish_gpu_clock_lane(Rc::new(move || {
             let lane = gpu.get()?;
-            Some(lane.published(Gate::read(&low_power).generation()))
+            Some(
+                crate::installed::readiness::mailbox_read::GpuClockPublication {
+                    confirmed: lane.published(Gate::read(&low_power).generation()),
+                },
+            )
         }));
     }
 

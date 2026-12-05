@@ -1214,11 +1214,18 @@ impl Drop for ReadLease {
     }
 }
 
-/// The GPU clock lane as a status publishes it
-/// (`Runtime::publish_gpu_clock_lane`): None without a composed lane, else
-/// the managed offsets it last confirmed, if any.
+/// What a status publishes of a composed GPU clock lane
+/// (`Runtime::publish_gpu_clock_lane`).
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
-pub(super) type GpuClockLane = Rc<dyn Fn() -> Option<Option<serde_json::Value>>>;
+pub(super) struct GpuClockPublication {
+    /// The managed offsets the lane last confirmed, if any.
+    pub(super) confirmed: Option<serde_json::Value>,
+}
+
+/// The GPU clock lane as a status publishes it: None without a composed
+/// lane.
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+pub(super) type GpuClockLane = Rc<dyn Fn() -> Option<GpuClockPublication>>;
 
 // Cloned for each maintenance pass, monitor run and request, and dropped
 // with it. The reader is large only where live readings sit beside the
@@ -2705,7 +2712,7 @@ impl ReadSource {
                 .borrow()
                 .as_ref()
                 .and_then(|lane| lane());
-            value.with_gpu_clock_lane(lane.is_some(), lane.flatten())
+            value.with_gpu_clock_lane(lane.is_some(), lane.and_then(|lane| lane.confirmed))
         };
         // Managed `ProjectFanStopStatus` ORs `RequiresRecovery` into
         // `WritesBlocked` over every other projection.

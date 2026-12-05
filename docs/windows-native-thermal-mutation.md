@@ -561,18 +561,22 @@ one.
 With [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)
 composed, an explicit exit (`setHyperBoost` false) also restores the saved
 tuning, as managed's restore applies it after the firmware exit
-(`SetGpuClockOffsetsAsync`). `Lane::prepare` reads the managed offsets before
-any row and decides the half as for a confirmed firmware destination: nothing
-when they match, otherwise the GPU-only setter, never the paired write. The
-setter runs only after the firmware readback confirmed the destination, under
-the same write admission, and the pace reserves 1 second for it. A refusal at
-prepare (a pending GPU confirmation, an unresponsive read, or tuning managed
-would not accept) writes nothing. A GPU-only setter that fails after the
-confirmed exit replies Failed (status 3) with managed's not-fully-restored
-text, `HyperBoost is off, but the prior performance intent was not fully
-restored. <reason> OpenBlade will not retry an indeterminate write.`; one that
-is indeterminate, or that outlives the request, fences every thermal writer
-until a read-only resolution, and is never replayed. A lifecycle exit, like a
+(`SetGpuClockOffsetsAsync`). No GPU call precedes the exit's rows: the step
+selects the tuning (`Half::Deferred`), and only after the firmware readback
+confirmed the destination, under the same write admission, does one GPU call
+read the managed offsets and decide the half as for a confirmed destination:
+the relinquish when no tuning is saved, nothing when the offsets match,
+otherwise the GPU-only setter, never the paired write. The pace reserves
+nothing for it. Any GPU failure after the confirmed exit, a pending
+confirmation, an unresponsive or abandoned call, a call left no time to
+start, a refused or failed setter, or saved tuning managed would not accept,
+replies Failed (status 3) with managed's not-fully-restored text,
+`HyperBoost is off, but the prior performance intent was not fully restored.
+<reason> OpenBlade will not retry an indeterminate write.` A call that is
+indeterminate, or that outlives the request, fences every thermal writer until
+a read-only resolution, and is never replayed. An uncertain or outstanding GPU
+submission found before the rows still refuses the exit at the shared GPU
+fence, as managed's pending confirmation does. A lifecycle exit, like a
 reconciliation, keeps the saved GPU clock effect refused.
 
 Only an entry needs an admitted saved intent. As managed submits every exit and
@@ -706,11 +710,18 @@ Native differs from managed here in these ways:
   performance intent only (managed's " and fan intent" and " or fan" are
   dropped). A GPU-only setter that fails after the confirmed exit, refused
   outside the driver's ranges, for example, leaves writes admitted; managed
-  also sets its HyperBoost journal safety block, which blocks them. Each
-  difference is asserted against `hyperboost-gpu-exit-vectors.json`.
-- A refusal at the GPU half's prepare (a pending confirmation, an unresponsive
-  read, or tuning managed would not accept) refuses the exit before any row,
-  where managed writes its firmware exit first and then fails the GPU setter.
+  also sets its HyperBoost journal safety block, which blocks them. The
+  replay of `hyperboost-gpu-exit-vectors.json` asserts these two differences
+  literally, beside the shared status, firmware destination, NVML writes,
+  driver offsets, management state and published
+  `confirmedState.gpuClockOffsets`. Managed counts its exit as one HyperBoost
+  write, where native writes the destination's pair. Failures the vectors do
+  not record (an unresponsive or abandoned call, no time left, unsupported
+  saved tuning) have native tests of their own.
+- Saved tuning managed `IsWellFormed` refuses exits the firmware and replies
+  the not-fully-restored text with managed's unsupported-value reason. Managed
+  refuses such tuning when it loads the saved configuration, so its exit never
+  reaches it.
 - An entry still refuses a saved GPU clock effect at the class with managed's
   intent text, where managed admits it (`IsSupportedHyperBoostRestoreIntent`,
   7144-7155) and its exit restores it; native lifts that refusal for the exit
@@ -1682,9 +1693,11 @@ Native deviations:
   keeps each subsystem as deferred and not submitted. Its reply names the
   pending confirmation alone, without any step's reply.
 - Each NVML call is bounded by what remains of the request less a 500 ms reply
-  margin, and by 5 seconds; a paired step, and an explicit HyperBoost exit's
-  GPU-only setter, reserve 1 second of the pace for the submission. A call
-  that never started refuses the step. A call that did not finish replies
+  margin, and by 5 seconds; a paired step reserves 1 second of the pace for
+  the submission. An explicit HyperBoost exit reserves nothing: its GPU call
+  runs after the firmware exit, and one left no time to start replies the
+  exit's not-fully-restored status 3. A call that never started refuses
+  any other step. A call that did not finish replies
   Failed and indeterminate before the deadline, keeps running on the worker,
   and fences every thermal writer until it ends.
 - An explicit HyperBoost exit restores the saved tuning with its destination
@@ -1709,7 +1722,9 @@ Native deviations:
   reads no driver for a status, so an offset changed outside OpenBlade shows
   only after the next GPU call.
 - `setGpuClockTuning` is not served yet, so a GPU-only change while HyperBoost
-  is active is refused as unsupported.
+  is active is refused as unsupported. The published record already reports
+  `ReadWrite` for it; that is interim, and `setGpuClockTuning` (stage 8c)
+  must land before the feature ships.
 
 ## Saved profiles (`service-profiles-v1`)
 

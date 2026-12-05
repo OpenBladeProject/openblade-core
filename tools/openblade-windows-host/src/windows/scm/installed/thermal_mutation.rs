@@ -2536,11 +2536,10 @@ impl RequestPermit {
         self.prepare_gpu_half(power, profile, plan == Plan::Unchanged)
     }
     /// `Lane::prepare` for the tuning class `power` selects, with
-    /// `firmware_unchanged` whether no paired write is needed: the firmware
-    /// destination is already confirmed, or (an explicit HyperBoost exit) it
-    /// is written and confirmed before the GPU-only setter. None when the step
-    /// has no lane or proceeds with the half it keeps (`gpu_half`); else the
-    /// cause that refuses it with nothing written.
+    /// `firmware_unchanged` whether the firmware destination is already
+    /// confirmed, so no paired write is needed. None when the step has no
+    /// lane or proceeds with the half it keeps (`gpu_half`); else the cause
+    /// that refuses it with nothing written.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     fn prepare_gpu_half(
         &self,
@@ -2551,19 +2550,11 @@ impl RequestPermit {
         let Some(lane) = &self.gpu else {
             return Ok(None);
         };
-        let Ok(tuning) = self.gpu_tuning_at(power, profile)? else {
+        let Ok((tuning, boundary)) = self.select_gpu_tuning(power, profile)? else {
             return Ok(Some(Cause::GpuRefused {
                 message: thermal_gpu::UNSUPPORTED.into(),
                 failed: false,
             }));
-        };
-        *self.gpu_tuning.lock().map_err(|_| io::ErrorKind::Other)? = Some(tuning);
-        // The step's resolved power class joins its boundary, so both
-        // halves rearm the management on the same classified source change.
-        let boundary = {
-            let mut boundary = self.gpu_boundary.lock().map_err(|_| io::ErrorKind::Other)?;
-            boundary.source = Some(power);
-            *boundary
         };
         Ok(
             match lane.prepare(boundary, tuning, firmware_unchanged, self.gpu_budget()) {
@@ -2580,6 +2571,49 @@ impl RequestPermit {
                 }
             },
         )
+    }
+    /// An explicit HyperBoost exit's GPU half (`thermal_gpu::Half::Deferred`):
+    /// the tuning class `power` selects, kept for `complete_gpu` after the
+    /// firmware readback. It calls nothing on the lane, so no GPU call
+    /// precedes the exit's rows, and refuses nothing: tuning managed would
+    /// not accept fails after the firmware exit (`Half::Unsupported`), as
+    /// managed's GPU setter after its exit does.
+    #[cfg(all(
+        feature = "service-gpu-clock-tuning-v1",
+        feature = "service-hyperboost-v1"
+    ))]
+    pub(super) fn defer_gpu_half(
+        &self,
+        power: i32,
+        profile: Option<&Resolution<'_>>,
+    ) -> io::Result<()> {
+        if self.gpu.is_none() {
+            return Ok(());
+        }
+        let half = match self.select_gpu_tuning(power, profile)? {
+            Ok((tuning, _)) => thermal_gpu::Half::Deferred(tuning),
+            Err(()) => thermal_gpu::Half::Unsupported,
+        };
+        *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? = Some(half);
+        Ok(())
+    }
+    /// Records the tuning class `power` selects (`gpu_tuning`) and joins the
+    /// class to the step's boundary, so both halves rearm the management on
+    /// the same classified source change. `Err` for tuning managed
+    /// `GpuClockTuningSettings.IsWellFormed` refuses, recording nothing.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn select_gpu_tuning(
+        &self,
+        power: i32,
+        profile: Option<&Resolution<'_>>,
+    ) -> io::Result<Result<(Option<thermal_gpu::Tuning>, thermal_gpu::Boundary), ()>> {
+        let Ok(tuning) = self.gpu_tuning_at(power, profile)? else {
+            return Ok(Err(()));
+        };
+        *self.gpu_tuning.lock().map_err(|_| io::ErrorKind::Other)? = Some(tuning);
+        let mut boundary = self.gpu_boundary.lock().map_err(|_| io::ErrorKind::Other)?;
+        boundary.source = Some(power);
+        Ok(Ok((tuning, *boundary)))
     }
     /// An unclassified adapter that admits no ordinary control: a shortcut
     /// reports managed's own refusal for it.
@@ -2918,10 +2952,10 @@ impl Permit for RequestPermit {
             .as_ref()
             .is_some_and(hyperboost::Step::restores_only)
     }
-    // An NVML submission follows the firmware setters inside the request
-    // (`thermal_gpu::Lane::complete`): a paired one, or the GPU-only setter
-    // after an explicit HyperBoost exit. A step whose firmware destination
-    // is already confirmed paces no setter.
+    // A paired NVML submission follows the firmware setters inside the
+    // request (`thermal_gpu::Lane::complete`). An explicit HyperBoost exit's
+    // half reserves nothing (`thermal_gpu::COMPLETE_RESERVE`), and a step
+    // whose firmware destination is already confirmed paces no setter.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     fn reserve(&self) -> std::time::Duration {
         match *self
@@ -2929,11 +2963,9 @@ impl Permit for RequestPermit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
-            Some(
-                thermal_gpu::Half::Paired(_)
-                | thermal_gpu::Half::PairedReuse
-                | thermal_gpu::Half::GpuOnly { .. },
-            ) => thermal_gpu::COMPLETE_RESERVE,
+            Some(thermal_gpu::Half::Paired(_) | thermal_gpu::Half::PairedReuse) => {
+                thermal_gpu::COMPLETE_RESERVE
+            }
             _ => std::time::Duration::ZERO,
         }
     }
