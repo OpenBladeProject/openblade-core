@@ -341,6 +341,12 @@ impl Runtime {
         }
         #[cfg(not(feature = "service-fan-stop-v1"))]
         let _ = slept;
+        // Managed clears the lighting suppressions at the same activation
+        // (`ActivateUserAsync`, 1710): the new user's Agent reports its own.
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if activation {
+            self.lighting_activated();
+        }
         // The last gate boundary, for the resume window of a later power
         // change (`Pending::resume`).
         let boundary = if causes.boundary {

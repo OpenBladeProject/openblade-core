@@ -87,6 +87,8 @@ use crate::{
     },
     service_status::LightingOverride,
 };
+#[cfg(feature = "service-lighting-policy-v1")]
+use openblade_domain::lighting_policy::Suppressions;
 use openblade_domain::{
     automation::UNCLASSIFIED_EXTERNAL,
     profile_set::{
@@ -135,6 +137,16 @@ const DELEGATED: &str = "Keyboard lighting is delegated to Windows Dynamic Light
 const ROLLBACK: &str =
     "The lighting change failed and the previous lighting state could not be fully restored.";
 const PARTIAL: &str = "The lighting transition stopped after partial submission.";
+/// Native's refusal when no saved profile or override names the lighting to
+/// apply: managed always resolves its default profiles.
+#[cfg(feature = "service-lighting-policy-v1")]
+const UNRESOLVED_APPLY: &str =
+    "The saved lighting could not be resolved; lighting was not changed.";
+/// An apply that resolved the desired lighting at one power class and found
+/// another when its job classified power.
+#[cfg(feature = "service-lighting-policy-v1")]
+const POWER_CHANGED: &str =
+    "The power source changed while lighting was being applied; lighting was not changed.";
 const ACTIVE_USER: &str = "The active interactive Windows user is required.";
 const CUSTODY: &str = "Authenticated thermal custody is unavailable.";
 const ADMISSION: &str = "Current lighting write admission is unavailable.";
@@ -210,6 +222,17 @@ pub(super) struct Session {
     raw: Cell<Option<u8>>,
     /// Wakes the stream loop for a new animated renderer or cadence.
     wake: tokio::sync::Notify,
+    /// Managed's lighting suppressions (`lighting_suppression.rs`): never
+    /// saved, changed only under the operation gate and published as the
+    /// public `lightingSuppressions` member.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    suppressions: Cell<Suppressions>,
+    /// The console display state the last tick saw, for its transitions.
+    #[cfg(all(
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    display: Cell<Option<u32>>,
     /// A test's palette selector in place of `SystemRandom`.
     #[cfg(test)]
     random: RefCell<Option<RandomSource>>,
@@ -462,6 +485,11 @@ enum Intent {
     /// A refresh-rate change's power admission, which stores nothing.
     #[cfg(feature = "service-profiles-v1")]
     Admit,
+    /// Applies the desired lighting resolved at this power class and stores
+    /// nothing (`Runtime::apply_desired`). A job that classifies another
+    /// class writes nothing: the desired lighting was resolved for this one.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    Apply(i32),
 }
 
 /// One lighting job's permit: its request's fresh admission before every
@@ -583,6 +611,14 @@ impl LightingPermit {
             }
             #[cfg(feature = "service-profiles-v1")]
             Intent::Admit => return Admission::Stored(power),
+            #[cfg(feature = "service-lighting-policy-v1")]
+            Intent::Apply(resolved) => {
+                return if power == *resolved {
+                    Admission::Stored(power)
+                } else {
+                    Admission::Refused(Outcome::blocked(POWER_CHANGED))
+                };
+            }
         };
         match self.storage.save_lighting(value, power) {
             Ok(()) => Admission::Stored(power),
@@ -606,12 +642,15 @@ impl LightingPermit {
                 return Lit::refused(Outcome::blocked(refusal));
             }
         };
-        if self.value().is_none() {
+        let stores = matches!(self.intent, Intent::Save(_));
+        if stores && self.value().is_none() {
             // A clear is a store-only job, which wrote nothing.
             return stored_clear(power);
         }
         let outcome = reply(&self.job);
-        let outcome = if outcome.status == APPLIED {
+        // Only a request that stored an intent says so before its hardware
+        // result.
+        let outcome = if outcome.status == APPLIED || !stores {
             outcome
         } else {
             Outcome {
@@ -956,6 +995,19 @@ pub(in super::super) struct LightingRequest {
     pub(in super::super) deadline: Instant,
 }
 
+/// One lighting write's request context (`Runtime::run_lighting`): the
+/// saved store and fresh admission it captured, the pair it draws for, what
+/// its permit stores, and whether managed's `forceWrite` applies.
+struct Draw<'a> {
+    storage: Arc<Storage>,
+    fresh: Arc<dyn Fresh>,
+    sid: &'a str,
+    session: u32,
+    deadline: Instant,
+    intent: Intent,
+    force: bool,
+}
+
 impl Runtime {
     /// Managed `SetLightingOverrideAsync` (ServiceControlRuntime.cs 3269),
     /// in the order the module documents.
@@ -1027,9 +1079,177 @@ impl Runtime {
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => return Ok(Lit::refused(unavailable(&error))),
         }
-        let mut request = value
-            .as_ref()
-            .and_then(|value| target(&value.settings, self.lighting.approved()));
+        // Managed resolves the hardware desired lighting with the
+        // suppressions applied (`ResolveHardwareDesired`, 20331): a lighting
+        // intent set while a reason holds writes Off. The intent stays the
+        // stored one, which `LastKnownLighting` remembers below.
+        let suppressed = match self.lighting_suppressed(&storage) {
+            Ok(suppressed) => suppressed,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) => return Ok(Lit::refused(unavailable(&error))),
+        };
+        let request = match &value {
+            Some(_) if suppressed => Some(Request::Off(LightingTarget {
+                brightness: 0,
+                logo: None,
+            })),
+            Some(value) => target(&value.settings, self.lighting.approved()),
+            None => None,
+        };
+        let permit = self
+            .run_lighting(
+                &reader,
+                Draw {
+                    storage,
+                    fresh,
+                    sid: &sid,
+                    session: caller.session,
+                    deadline,
+                    intent: Intent::Save(value),
+                    force: false,
+                },
+                request,
+            )
+            .await?;
+        let lit = permit.finish();
+        // Managed `TryPersistRememberedLightingIntentAsync` after an applied
+        // or unchanged lighting intent: the override just stored is the
+        // desired lighting at the job's power class. A clear applies nothing.
+        #[cfg(feature = "service-profiles-v1")]
+        if lit.outcome.status == APPLIED
+            && let Some(value) = permit.value()
+        {
+            controls::remember_lighting(&permit.storage, &value.settings);
+        }
+        Ok(lit)
+    }
+
+    /// Managed `ResolveCurrentPowerSourceAsync` for the apply that follows:
+    /// one store-only job under `fresh`, which classifies power as every
+    /// lighting job does and stores and writes nothing. The class, or why
+    /// none was established.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    async fn classify_power(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        storage: &Arc<Storage>,
+        fresh: &Arc<dyn Fresh>,
+        deadline: Instant,
+    ) -> io::Result<Result<i32, Outcome>> {
+        let permit = LightingPermit::new(
+            self,
+            fresh.clone(),
+            storage.clone(),
+            LightingJob::store(),
+            Intent::Admit,
+        );
+        let result = reader.mutate(permit.clone(), deadline).await;
+        verify_retained_failure(&self.fatal)?;
+        if let Err(error) = result
+            && is_fatal_admission(&error)
+        {
+            return Err(error);
+        }
+        Ok(
+            match permit.admission.lock().ok().and_then(|mut a| a.take()) {
+                Some(Admission::Stored(power)) => Ok(power),
+                Some(Admission::Refused(outcome)) => Err(outcome),
+                None => Err(Outcome::blocked(match permit.job.outcome() {
+                    LightingOutcome::Unclassified => UNCLASSIFIED_BLOCKED,
+                    _ => ADMISSION,
+                })),
+            },
+        )
+    }
+
+    /// Managed `ApplyLightingOutcomeAsync(desired, forceWrite)` at the power
+    /// class `power` the caller classified: the desired lighting, which the
+    /// suppressions turn Off, written through the one lighting job with
+    /// `Intent::Apply` (nothing is stored). `force` writes it although the
+    /// keyboard already reads it. Applied lighting remembers the desired
+    /// lighting as `LastKnownLighting`, not its suppressed projection.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_at(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        storage: Arc<Storage>,
+        fresh: Arc<dyn Fresh>,
+        who: (&str, u32),
+        power: i32,
+        force: bool,
+        deadline: Instant,
+    ) -> io::Result<Lit> {
+        let (sid, session) = who;
+        let application = self.foreground(sid, session);
+        let desired = match controls::desired_lighting(&storage, &application, power) {
+            Ok(Some(desired)) => desired,
+            Ok(None) => return Ok(Lit::refused(Outcome::blocked(UNRESOLVED_APPLY))),
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(error) => return Ok(Lit::refused(unavailable(&error))),
+        };
+        let suppressed = self.lighting.suppressions.get().any();
+        let hardware = if suppressed {
+            LightingSettings::off()
+        } else {
+            desired.clone()
+        };
+        let request = target(&hardware, self.lighting.approved());
+        let permit = self
+            .run_lighting(
+                reader,
+                Draw {
+                    storage,
+                    fresh,
+                    sid,
+                    session,
+                    deadline,
+                    intent: Intent::Apply(power),
+                    force,
+                },
+                request,
+            )
+            .await?;
+        let lit = permit.finish();
+        if lit.outcome.status == APPLIED {
+            controls::remember_lighting(&permit.storage, &desired);
+        }
+        Ok(lit)
+    }
+
+    /// Whether managed's suppressions make the hardware desired lighting
+    /// Off, after adopting the display-off report the current profile
+    /// enables (`suppression`).
+    fn lighting_suppressed(&self, storage: &Storage) -> io::Result<bool> {
+        #[cfg(feature = "service-lighting-policy-v1")]
+        return self.suppressed(storage, None);
+        #[cfg(not(feature = "service-lighting-policy-v1"))]
+        {
+            let _ = storage;
+            Ok(false)
+        }
+    }
+
+    /// One lighting write under the gate and `draw`'s fresh admission: the
+    /// stream, the job for `request`, its renderer and its doubt. The one
+    /// path from a request to the lighting job (`setLightingOverride`, and
+    /// `apply_desired` for the desired lighting). Returns the permit, whose
+    /// `finish` is the reply.
+    async fn run_lighting(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        draw: Draw<'_>,
+        mut request: Option<Request>,
+    ) -> io::Result<Arc<LightingPermit>> {
+        let Draw {
+            storage,
+            fresh,
+            sid,
+            session,
+            deadline,
+            intent,
+            force,
+        } = draw;
         // A renderer drawn before a low-power boundary is not retained: the
         // keyboard may have reset under it.
         if self.crossed_low_power() {
@@ -1067,15 +1287,18 @@ impl Runtime {
             unopened = !self.open_stream(&port, deadline).await;
         }
         lighting.raw.set(None);
+        // Managed `forceWrite` changes only whether an admitted setter is
+        // sent, never which one.
+        let forced = |job: LightingJob| if force { job.forced() } else { job };
         let job = match request {
-            Some(Request::Off(target)) => LightingJob::write(target),
+            Some(Request::Off(target)) => forced(LightingJob::write(target)),
             Some(Request::Lit { .. }) if unopened => LightingJob::unopened(),
             Some(Request::Lit {
                 brightness,
                 logo,
                 effect,
                 color,
-            }) => LightingJob::render(
+            }) => forced(LightingJob::render(
                 RenderTarget {
                     brightness,
                     logo,
@@ -1085,14 +1308,14 @@ impl Runtime {
                     previous: lighting.renderer(),
                 },
                 animation,
-            ),
+            )),
             None => LightingJob::store(),
         };
         let admitted = fresh.clone();
         // A write job holds the session until its outcome is read, so a
         // request dropped meanwhile latches the doubt.
         let claim = request.is_some().then(|| lighting.claim());
-        let permit = LightingPermit::new(self, fresh, storage, job, Intent::Save(value));
+        let permit = LightingPermit::new(self, fresh, storage, job, intent);
         let result = reader.mutate(permit.clone(), deadline).await;
         verify_retained_failure(&self.fatal)?;
         if let Err(error) = result
@@ -1100,22 +1323,12 @@ impl Runtime {
         {
             return Err(error);
         }
-        let lit = permit.finish();
-        // Managed `TryPersistRememberedLightingIntentAsync` after an applied
-        // or unchanged lighting intent: the override just stored is the
-        // desired lighting at the job's power class. A clear applies nothing.
-        #[cfg(feature = "service-profiles-v1")]
-        if lit.outcome.status == APPLIED
-            && let Some(value) = permit.value()
-        {
-            controls::remember_lighting(&permit.storage, &value.settings);
-        }
         match request {
             Some(Request::Off(_)) if retires_renderer(permit.job.outcome()) => lighting.retire(),
             Some(Request::Lit { .. }) => lighting.render(
                 &permit.job,
                 &admitted,
-                (&sid, caller.session),
+                (sid, session),
                 boundary,
                 Instant::now(),
             ),
@@ -1129,7 +1342,7 @@ impl Runtime {
         if !lighting.animated() {
             lighting.close_stream();
         }
-        Ok(lit)
+        Ok(permit)
     }
 
     /// Managed's pending refusal after a possible submission: a read-only
@@ -1212,6 +1425,13 @@ impl Runtime {
                 }
             }
         };
+        // The console display's transitions, which managed's lifecycle loop
+        // turns into display-off suppression requests (G14).
+        #[cfg(all(
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        self.observe_console_display(mailbox).await?;
         if self.crossed_low_power() {
             self.retire_renderer();
             return Ok(());
@@ -1454,6 +1674,9 @@ pub(in super::super) use controls::{StepRequest, lifetime as step_lifetime};
 mod policy;
 #[cfg(feature = "service-lighting-policy-v1")]
 pub(in super::super) use policy::PolicyRequest as LightingPolicyRequest;
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "lighting_suppression.rs"]
+mod suppression;
 
 #[cfg(test)]
 mod tests {

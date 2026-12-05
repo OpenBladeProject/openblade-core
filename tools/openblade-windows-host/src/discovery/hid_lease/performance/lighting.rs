@@ -243,6 +243,8 @@ pub(crate) struct LightingJob {
     /// Managed `OwnedRendererOffObservation.RequiresOffConfirmation`: a zero
     /// brightness confirms Off only after a second zero sample, 750 ms later.
     off_confirmation: bool,
+    /// Managed `forceWrite` (`LightingJob::forced`).
+    force: bool,
     /// An animated render job's effect, which draws its first frame and,
     /// once the job owns the matrix, the stream's (`take_animation`).
     animation: Mutex<Option<Animation>>,
@@ -279,6 +281,7 @@ impl LightingJob {
         Self {
             work,
             off_confirmation,
+            force: false,
             animation: Mutex::new(None),
             state: Mutex::new(State {
                 outcome: LightingOutcome::Pending,
@@ -291,6 +294,21 @@ impl LightingJob {
                 started: None,
             }),
         }
+    }
+
+    /// This job with managed `forceWrite` set: it writes its target although
+    /// the keyboard already reads it. Only whether an admitted setter is sent
+    /// changes, never which one or its value.
+    #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
+    pub(crate) fn forced(mut self) -> Self {
+        self.force = true;
+        self
+    }
+
+    /// Whether the job writes its target although the keyboard already reads
+    /// it, and starts a renderer anew that it would retain.
+    pub(crate) fn force(&self) -> bool {
+        self.force
     }
 
     /// The read-only resolution of an earlier job in doubt: the baseline
@@ -696,15 +714,17 @@ impl<P: Port> Reader<P, ReadAdmission> {
             };
             baseline.logo = Some(logo);
         }
-        let Some(target) = target.filter(|target| !target.matches(baseline)) else {
+        let Some(target) = target.filter(|target| job.force || !target.matches(baseline)) else {
             job.observe(Some(baseline), Some(baseline));
             job.record(LightingOutcome::Observed);
             attempt.completed = true;
             return Some(());
         };
         job.observe(Some(baseline), None);
-        let writes_brightness = raw != target.brightness;
-        let writes_logo = target.logo.is_some_and(|logo| baseline.logo != Some(logo));
+        let writes_brightness = job.force || raw != target.brightness;
+        let writes_logo = target
+            .logo
+            .is_some_and(|logo| job.force || baseline.logo != Some(logo));
         // The setters and their readbacks, then a restore of each or the
         // final read, whichever is longer, each charged at the measured pace,
         // with the off confirmation's wait as fixed time. Too little time

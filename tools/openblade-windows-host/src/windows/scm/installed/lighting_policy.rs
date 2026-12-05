@@ -111,7 +111,9 @@ impl Runtime {
         let runtime = self.clone();
         let custody = reader.custody();
         reader.retain_public(Rc::new(move |status| {
-            status.with_lighting_ownership(runtime.lighting_ownership(custody.as_ref()))
+            status
+                .with_lighting_ownership(runtime.lighting_ownership(custody.as_ref()))
+                .with_lighting_suppressions(runtime.lighting.suppressions.get().reasons())
         }));
     }
 

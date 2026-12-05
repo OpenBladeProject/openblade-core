@@ -169,8 +169,8 @@ impl StatusRequest {
     /// refuses closes the connection as every malformed served request does.
     pub(super) fn validate_lighting_policy(&self) -> io::Result<()> {
         let (well_formed, served) = match self {
-            Self::SetExternalLightingOverridePolicy { .. }
-            | Self::SetPlaybackMuteIndicator { .. } => (true, false),
+            Self::SetExternalLightingOverridePolicy { .. } => (true, true),
+            Self::SetPlaybackMuteIndicator { .. } => (true, false),
             Self::SetIndependentLightingOverride { value, .. } => (
                 value.as_ref().is_none_or(IndependentOverride::well_formed),
                 true,
@@ -179,7 +179,7 @@ impl StatusRequest {
                 (ControlMode::from_wire(*mode).is_some(), true)
             }
             Self::SetLightingSuppression { reason, .. } => {
-                (SuppressionReason::from_wire(*reason).is_some(), false)
+                (SuppressionReason::from_wire(*reason).is_some(), true)
             }
             Self::PulseReactiveKey { pulse, .. } => {
                 (pulse.matrix_slot <= MAXIMUM_MATRIX_SLOT, false)
@@ -206,6 +206,17 @@ impl StatusRequest {
             return Err(invalid("signed lighting policy composition is unavailable"));
         }
         Ok(())
+    }
+
+    /// The reason and direction of a decoded `setLightingSuppression`.
+    #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
+    pub(crate) fn lighting_suppression(&self) -> Option<(SuppressionReason, bool)> {
+        match self {
+            Self::SetLightingSuppression {
+                reason, suppressed, ..
+            } => SuppressionReason::from_wire(*reason).map(|reason| (reason, *suppressed)),
+            _ => None,
+        }
     }
 
     /// The requested control mode of a decoded `setKeyboardLightingControlMode`.

@@ -27,6 +27,9 @@ mod lighting_policy;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_stream.rs"]
 mod lighting_stream;
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "lighting_suppression.rs"]
+mod lighting_suppression;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 #[path = "one_shot.rs"]
 mod one_shot;

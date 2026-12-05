@@ -4,8 +4,8 @@
 //! and stop-on-ambiguity.
 use super::*;
 
-const OFF: &str = r#"{"effect":0,"color":{"red":0,"green":0,"blue":0},"brightness":0,"parameters":{"kind":"off"},"logoMode":2}"#;
-const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
+pub(super) const OFF: &str = r#"{"effect":0,"color":{"red":0,"green":0,"blue":0},"brightness":0,"parameters":{"kind":"off"},"logoMode":2}"#;
+pub(super) const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
 const STORED: &str = "Lighting override intent was stored. Hardware result: ";
 const CONFIRMED: &str = "Lighting setting applied and confirmed by readback.";
 const PENDING: &str =
@@ -23,7 +23,7 @@ fn request(n: u8, settings: Option<&str>, lifetime: u8) -> Vec<u8> {
     )
     .into_bytes()
 }
-async fn set(rig: &Rig, n: u8, settings: Option<&str>, lifetime: u8) -> (i64, String) {
+pub(super) async fn set(rig: &Rig, n: u8, settings: Option<&str>, lifetime: u8) -> (i64, String) {
     let response = rig
         .request_payload(
             "setLightingOverride",
@@ -38,7 +38,7 @@ async fn set(rig: &Rig, n: u8, settings: Option<&str>, lifetime: u8) -> (i64, St
         result["message"].as_str().unwrap().to_owned(),
     )
 }
-fn lit(rig: &Rig, lighting: [u8; 3]) {
+pub(super) fn lit(rig: &Rig, lighting: [u8; 3]) {
     rig.port.state.lock().unwrap().lighting = lighting;
 }
 /// The lighting reports the job sent, as (command, mutation).
@@ -46,7 +46,7 @@ fn sent(rig: &Rig) -> Vec<(u8, bool)> {
     let s = rig.port.state.lock().unwrap();
     s.lighting_sent.iter().map(|s| (s.0, s.2)).collect()
 }
-fn setters(rig: &Rig) -> usize {
+pub(super) fn setters(rig: &Rig) -> usize {
     sent(rig).iter().filter(|s| s.1).count()
 }
 /// The saved lighting member exactly as written, member order included.
@@ -78,10 +78,10 @@ const RENDERED: &str =
     "Lighting command completed, but this laptop does not report the resulting state.";
 /// An effect the native table defers (slice L3), so a request stores it only.
 const REACTIVE: &str = r#"{"effect":4,"color":{"red":1,"green":2,"blue":3},"brightness":50,"parameters":{"kind":"reactive","color":{"red":1,"green":2,"blue":3},"duration":0},"logoMode":null}"#;
-const STATIC_GREEN: &str = r#"{"effect":1,"color":{"red":71,"green":225,"blue":12},"brightness":10,"parameters":{"kind":"static","color":{"red":71,"green":225,"blue":12}},"logoMode":null}"#;
+pub(super) const STATIC_GREEN: &str = r#"{"effect":1,"color":{"red":71,"green":225,"blue":12},"brightness":10,"parameters":{"kind":"static","color":{"red":71,"green":225,"blue":12}},"logoMode":null}"#;
 
 /// The matrix frames submitted.
-fn frames(rig: &Rig) -> usize {
+pub(super) fn frames(rig: &Rig) -> usize {
     rig.port.state.lock().unwrap().matrix_frames.len()
 }
 

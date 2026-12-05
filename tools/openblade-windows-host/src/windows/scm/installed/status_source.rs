@@ -1496,6 +1496,64 @@ impl StatusSource for GuardedStatus {
                     let status = publish_reconciled(&publisher, &mailbox, latest)?;
                     Ok((outcome, Some(status)))
                 }
+                // Managed `SetLightingSuppressionAsync` and
+                // `SetExternalLightingOverridePolicyAsync`
+                // (`lighting_suppression`). A policy change publishes the
+                // saved preferences with managed's message, and an apply the
+                // lighting members it confirmed.
+                #[cfg(feature = "service-lighting-policy-v1")]
+                request @ (crate::service_status::StatusRequest::SetLightingSuppression { .. }
+                | crate::service_status::StatusRequest::SetExternalLightingOverridePolicy {
+                    ..
+                }) => {
+                    let (lit, message) = match request.lighting_suppression() {
+                        Some(suppression) => (
+                            runtime
+                                .set_lighting_suppression(
+                                    &mailbox,
+                                    caller,
+                                    &sid,
+                                    suppression,
+                                    deadline,
+                                )
+                                .await?,
+                            None,
+                        ),
+                        None => {
+                            let crate::service_status::StatusRequest::SetExternalLightingOverridePolicy {
+                                enabled,
+                                ..
+                            } = request
+                            else {
+                                return Err(io::ErrorKind::InvalidData.into());
+                            };
+                            runtime
+                                .set_external_override_policy(
+                                    &mailbox, caller, &sid, enabled, deadline,
+                                )
+                                .await?
+                        }
+                    };
+                    if !lit.publish && message.is_none() {
+                        return Ok((lit.outcome, None));
+                    }
+                    let mut status = publisher.borrow().active.clone();
+                    if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                        status = reader.current_policy(status)?;
+                        let brightness = lit.confirmation.brightness;
+                        let logo = lit
+                            .confirmation
+                            .logo
+                            .map(|mode| mode.map(super::thermal_mutation::logo_wire));
+                        reader.record_lighting(brightness, logo);
+                        status = status.with_lighting_reading(brightness, logo);
+                    }
+                    if let Some(message) = message {
+                        status = status.with_lighting_policy_message(message);
+                    }
+                    let status = publish_next(&publisher, status)?;
+                    Ok((lit.outcome, Some(status)))
+                }
                 // Managed `SetLightingOverrideAsync` (`Runtime::set_lighting`),
                 // `StepKeyboardBrightnessAsync` and `SetLightingRefreshRateAsync`
                 // (`lighting_controls`). Its status projects the stored

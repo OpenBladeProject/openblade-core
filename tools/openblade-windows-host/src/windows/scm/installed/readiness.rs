@@ -1055,6 +1055,8 @@ async fn serve_connection(
                 | StatusRequest::PushUniformLightingFrame { .. }
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
+                | StatusRequest::SetLightingSuppression { .. }
+                | StatusRequest::SetExternalLightingOverridePolicy { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
         )
     {
@@ -1461,6 +1463,10 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 // Each waits for the operation gate (`lighting_policy`).
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
+                // Each classifies power and may write the keyboard
+                // (`lighting_suppression`).
+                | StatusRequest::SetLightingSuppression { .. }
+                | StatusRequest::SetExternalLightingOverridePolicy { .. }
         )
     {
         RECIPE_BUDGET

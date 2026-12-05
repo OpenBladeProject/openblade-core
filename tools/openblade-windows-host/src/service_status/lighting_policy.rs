@@ -157,6 +157,18 @@ impl Snapshot {
         self
     }
 
+    /// Managed `LightingSuppressions`, a public machine fact like the
+    /// ownership: the runtime's reasons, sorted and unique, in every view.
+    pub(crate) fn with_lighting_suppressions(
+        mut self,
+        reasons: impl Iterator<Item = openblade_domain::lighting_policy::SuppressionReason>,
+    ) -> Self {
+        let reasons = reasons.map(|reason| Value::from(reason.wire())).collect();
+        self.feature_fields
+            .insert(SUPPRESSIONS.into(), Value::Array(reasons));
+        self
+    }
+
     /// Managed `LightingRendererOwnership`, a public machine fact every view
     /// carries. The runtime decides it (`Runtime::lighting_ownership`),
     /// including when a lost device masks it; this status's own

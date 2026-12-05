@@ -71,19 +71,26 @@ impl Runtime {
         // shows in this user's status even before any thermal request.
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
         #[cfg(feature = "service-profile-triggers-v1")]
-        return self
-            .save_profiles_locked(super::triggers::Saving {
-                mailbox: &mailbox,
-                caller,
-                sid,
-                request,
-                storage: &storage,
-                fresh,
-                profiles,
-                deadline,
-                status,
-            })
-            .await;
+        {
+            let updated = self
+                .save_profiles_locked(super::triggers::Saving {
+                    mailbox: &mailbox,
+                    caller,
+                    sid,
+                    request,
+                    storage: &storage,
+                    fresh,
+                    profiles,
+                    deadline,
+                    status,
+                })
+                .await?;
+            #[cfg(feature = "service-lighting-policy-v1")]
+            if updated.1 {
+                self.remove_disabled_after_save(&storage)?;
+            }
+            return Ok(updated);
+        }
         #[cfg(not(feature = "service-profile-triggers-v1"))]
         {
             // Only a reconciliation reads these, and none is composed.
@@ -91,6 +98,8 @@ impl Runtime {
             Ok(match storage.save_profiles(profiles)? {
                 ProfileSave::Stored => {
                     self.record_stored_profiles();
+                    #[cfg(feature = "service-lighting-policy-v1")]
+                    self.remove_disabled_after_save(&storage)?;
                     (
                         Outcome {
                             status: 0,
