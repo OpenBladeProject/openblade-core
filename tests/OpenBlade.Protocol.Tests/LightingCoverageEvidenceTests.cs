@@ -29,6 +29,15 @@ public sealed class LightingCoverageEvidenceTests
                 model.GetProperty("writableEffects").EnumerateArray().Select(effect => effect.GetString()!).Order(StringComparer.Ordinal));
             Assert.Equal(model.TryGetProperty("independentFieldControls", out JsonElement fields) && fields.GetBoolean(),
                 ExperimentalBladePort.CreateCapabilities(profile, true).SupportsIndependentLightingControls);
+            // Effects without readback cite the exact model's own pinned effect review.
+            string? effectReview = ExperimentalBladePort.IntentOnlyMatrixEffectEvidence(profile);
+            Assert.Equal(effectReview is null ? null : Path.GetFileName(effectReview),
+                model.TryGetProperty("effectReview", out JsonElement review) ? review.GetString() : null);
+            if (effectReview is not null)
+            {
+                Assert.Contains(root.GetProperty("proofs").EnumerateArray(),
+                    proof => proof.GetProperty("path").GetString() == Path.GetFileName(effectReview));
+            }
         }
         foreach (JsonElement proof in root.GetProperty("proofs").EnumerateArray())
         {

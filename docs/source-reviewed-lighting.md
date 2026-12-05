@@ -15,8 +15,9 @@ control, driver installation or firmware updater execution was performed.
 | --- | --- | --- |
 | RZ09-0581, RZ09-0528 | Existing validated backends retain their own controls and admission | Own legacy evidence and regional MCU maps |
 | RZ09-0483, RZ09-0482, RZ09-0530, RZ09-0484, RZ09-0328 | Existing source-reviewed backends retain their controls | Exact-model vendor/upstream definitions and available MCU proofs |
-| RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0409, RZ09-0508 | Independent keyboard brightness; logo Off, Static and Breathing | Exact Synapse LED getters/setters; upstream cross-check |
+| RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0508 | Independent keyboard brightness; logo Off, Static and Breathing | Exact Synapse LED getters/setters; upstream cross-check |
 | RZ09-0370 | Independent keyboard brightness; keyboard Off, Static, Breathing, Spectrum and Wave without effect readback, so a profile with an effect re-applies it on power, profile and resume changes; logo Off, Static and Breathing | Exact Synapse 624 effect encoder; OpenRazer and OpenRGB cross-check; [effect review](../evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json) |
+| RZ09-0409 | Independent keyboard brightness; keyboard Off, Static, Breathing, Spectrum and Wave without effect readback, as for RZ09-0370; logo Off, Static and Breathing | Exact Synapse 630 wired effect encoder; [effect review](../evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json); [wired source and USB trace](source-reviewed-blades-issue-949.md#exact-synapse-keyboard-lighting) |
 | RZ09-0300, RZ09-0351, RZ09-0369 | Independent keyboard brightness | Exact vendor control list has no logo controls |
 | RZ09-0301 | Brightness; keyboard Off, Static, Breathing, Spectrum and Wave; host-drawn Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls; independent field editing retained | Exact PID 0245 image embedded in the official keyboard updater |
 | RZ09-0421 | Brightness; keyboard Off, Breathing, Spectrum and Wave; host-drawn Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter | CH580 MCU and exact vendor definitions |
@@ -61,8 +62,11 @@ export schema 17 migrate old values with that marker false. The coordinated
 product update uses service IPC 81; display-only Session IPC 2 remains unchanged.
 
 For the eight profiles without an established MCU effect getter, the exact Synapse matrix
-setter is `03/0A`. A matching effect getter is not established. Their vendor UI
-effects are recorded as observed features, without effect or RGB frame writes.
+setter is `03/0A`. A matching effect getter is not established. RZ09-0370 and
+RZ09-0409 admit that setter's built-in effects from their own exact product
+reviews and keep the selected effect as OpenBlade intent; service IPC 91 reports
+the missing effect readback in device status. The other six record their vendor
+UI effects as observed features, without effect or RGB frame writes.
 
 The [RZ09-0330 BIOS/EC review](../evidence/source-reviewed-blades/2026-11-13-rz09-0330-bios-ec-lighting.json)
 inspects BIOS 1.06 and EC 1.01. The EC has a real Razer USB stack, but its active

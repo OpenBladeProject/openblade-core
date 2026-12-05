@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-12-02",
+  "model": "RZ09-0409",
+  "usbIdentity": "1532:0276",
+  "synapseProduct": 630,
+  "interface": 2,
+  "physicalValidationPerformed": false,
+  "sources": [
+    {
+      "role": "Exact product effect catalog and left/right Wave options",
+      "url": "https://apps.razer.com/synapse/products/630/mw/main.6098ef0f83a9cd1c24a9.js",
+      "sha256": "57D83A4D3928BE973205AF873268D65662A1833452165EA8199F816D27BAB51B"
+    },
+    {
+      "role": "Exact product's shared quick-effect settings and Wave direction flags",
+      "url": "https://apps.razer.com/synapse/products/630/mw/6737.71d0d0b36aad77ffb446.js",
+      "sha256": "80A872631CBD5E16F713467DA13B9B7D76889487E22A6CE3DB854A15E1631558"
+    },
+    {
+      "role": "Legacy matrix command dispatcher, selected by the exact matrix encoder",
+      "url": "https://apps.razer.com/synapse/products/630/mw/rzDevice25.7fc62fb8a269279f7b9e.js",
+      "sha256": "940EE59B6B034BEE82B77779323617F817D8D400F7BF526058BFD10CDC1568BA"
+    },
+    {
+      "role": "Legacy effect selection, argument mapping and payload lengths",
+      "url": "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrix.0bdbcce58345eb489009.js",
+      "sha256": "CAFDC975CC5A5E1B69EE0145B84B91B52EF6AFDABE19BF2B481067A58A3B8279"
+    },
+    {
+      "role": "Wired lighting-engine interface selection",
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_630_0.json",
+      "sha256": "BF643510DFD4EDAAAC505FDEB63A3588122F644045DA17D64F4DFE73D48CD808"
+    }
+  ],
+  "effectSetter": "03/0A",
+  "writableEffects": ["Off", "Static", "Breathing", "Spectrum", "Wave"],
+  "payloads": {
+    "Off": "00",
+    "Static": "06 R G B",
+    "BreathingRandom": "03 03",
+    "BreathingSingle": "03 01 R G B",
+    "BreathingDual": "03 02 R1 G1 B1 R2 G2 B2",
+    "Spectrum": "04",
+    "WaveLeftward": "01 01",
+    "WaveRightward": "01 02"
+  },
+  "confirmation": "A matched response acknowledges the submitted command. No wired source has an effect getter, so the active keyboard effect and parameters stay OpenBlade intent, as in Synapse.",
+  "brightness": "Shared with RZ09-0370 (UsesIntentOnlyMatrixEffects): 03/83 baseline, one guarded 03/03 write only when the target differs, and 03/83 readback. A visible effect gets its brightness first; Off, or a lit effect leaving zero brightness, is staged while the keyboard is dark. Logo keeps its own readback.",
+  "ownership": "Each effect write passes fresh write admission and stops without replay on an uncertain submission. A profile that controls the effect re-applies it on full transitions, as for RZ09-0370. Host framing and effect restoration are outside this admission."
+}

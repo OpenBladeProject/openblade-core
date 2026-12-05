@@ -8,9 +8,11 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Added
 
 - The Blade 14 (2021, RZ09-0370) now has keyboard effects: Off, Static, Breathing, Spectrum and Wave. The keyboard does not report its current effect, so OpenBlade cannot detect a change made elsewhere. Physical validation is pending. ([#1045](https://github.com/OpenBladeProject/openblade-core/pull/1045))
+- The Blade 15 Advanced (Mid 2021, RZ09-0409) now has keyboard effects: Off, Static, Breathing, Spectrum and Wave. As on the Blade 14 (2021), the keyboard does not report its current effect, so a profile with an effect applies it again on power, profile and resume changes. Physical validation is pending. ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
 
 ### Fixed
 
+- Dashboard and About no longer show an incorrect **Incompatible hardware** warning on source-reviewed Blade laptops such as the Blade 15 Advanced (Mid 2021, RZ09-0409). ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
 - Experimental fan Stop on Blade 16 (2026, RZ09-0581) no longer refuses to start when the keyboard reports a nonzero HID firmware version. ([#1039](https://github.com/OpenBladeProject/openblade-core/pull/1039))
 
 ## [0.79.5-nightly.120] - 2026-12-05

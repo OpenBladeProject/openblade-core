@@ -2,11 +2,17 @@ using OpenBlade.Contracts;
 
 namespace OpenBlade.Protocol.Tests;
 
-// RZ09-0370 (1532:0270) built-in keyboard effects. The exact 03/0A setters come
-// from Synapse product 624, pinned OpenRazer and OpenRGB; none has an effect
-// getter, so OpenBlade applies its own selection without effect readback.
-public sealed class Rz090370KeyboardTests
+// Built-in keyboard effects without effect readback. RZ09-0370 (1532:0270): the
+// exact 03/0A setters come from Synapse product 624, pinned OpenRazer and OpenRGB.
+// RZ09-0409 (1532:0276): Synapse product 630's wired LED-matrix encoder. Both
+// reviews give the same arguments and no wired effect getter, so OpenBlade applies
+// its own selection without effect readback, admitted for each exact product only.
+public sealed class IntentOnlyKeyboardEffectTests
 {
+    private static readonly int[] IntentOnlyProducts = [0x0270, 0x0276];
+
+    public static TheoryData<int> Products => new() { 0x0270, 0x0276 };
+
     private static ExperimentalBladeModel Model(int product) =>
         ExperimentalBladeModels.All.Single(model => model.ProductId == product);
 
@@ -15,10 +21,11 @@ public sealed class Rz090370KeyboardTests
         new(session, new(), Model(product), policy ?? new(Model(product)), () => true,
             () => PowerSource.PluggedIn, (_, _) => Task.CompletedTask);
 
-    [Fact]
-    public void Capabilities_AdmitBuiltInEffectsWithoutEffectReadback()
+    [Theory]
+    [MemberData(nameof(Products))]
+    public void Capabilities_AdmitBuiltInEffectsWithoutEffectReadback(int product)
     {
-        DeviceCapabilities capabilities = ExperimentalBladePort.CreateCapabilities(Model(0x0270), true);
+        DeviceCapabilities capabilities = ExperimentalBladePort.CreateCapabilities(Model(product), true);
 
         Assert.Equal(
             new HashSet<LightingEffect>
@@ -33,22 +40,35 @@ public sealed class Rz090370KeyboardTests
         Assert.Equal(Enum.GetValues<BreathingColorMode>(), capabilities.SupportedBreathingColorModes!.Order());
         Assert.False(capabilities.SupportsUniformLightingFrames);
         Assert.Null(capabilities.KeyboardLightingLayoutId);
-        // No reviewed source admits a firmware Fn toggle for this exact model.
+        // No reviewed source admits a firmware Fn toggle for either exact model.
         Assert.Empty(capabilities.OneShotLaptopControls);
         Assert.Empty(capabilities.HostManagedLaptopControls);
         // Host-drawn effects stay observed: they need a restore destination.
         Assert.Contains(LightingEffect.Fire, capabilities.ObservedLightingEffects);
         Assert.DoesNotContain(LightingEffect.Fire, capabilities.LightingEffects);
 
-        DeviceCapabilities disabled = ExperimentalBladePort.CreateCapabilities(Model(0x0270), false);
+        DeviceCapabilities disabled = ExperimentalBladePort.CreateCapabilities(Model(product), false);
         Assert.Empty(disabled.LightingEffects);
         Assert.False(disabled.KeyboardEffectReadbackUnavailable);
     }
 
     [Theory]
+    [MemberData(nameof(Products))]
+    public void EffectEvidence_NamesOnlyTheExactProductsOwnReview(int product)
+    {
+        ExperimentalFeatureEvidence evidence = Assert.Single(ExperimentalBladeModels.FeatureEvidenceFor(Model(product)),
+            feature => feature.Feature == "KeyboardBuiltInEffectsWithoutEffectReadback");
+        string modelNumber = Model(product).ModelNumber.ToLowerInvariant();
+        Assert.Matches($@"^evidence/source-reviewed-blades/2026-12-0\d-{modelNumber}-keyboard-effects\.json$",
+            evidence.Sources[0]);
+        string synapseProduct = product == 0x0270 ? "624" : "630";
+        Assert.All(evidence.Sources.Skip(1), source =>
+            Assert.StartsWith($"https://apps.razer.com/synapse/products/{synapseProduct}/", source));
+    }
+
+    [Theory]
     [InlineData(0x0234)]
     [InlineData(0x0253)]
-    [InlineData(0x0276)]
     [InlineData(0x02B6)]
     public async Task OtherIndependentModels_DoNotInheritTheExactModelSetters(int product)
     {
@@ -63,30 +83,40 @@ public sealed class Rz090370KeyboardTests
         Assert.Empty(session.Commands);
     }
 
-    public static TheoryData<LightingSettings, byte[]> EffectArguments => new()
+    public static TheoryData<int, LightingSettings, byte[]> EffectArguments
     {
-        { LightingSettingsFactory.Static(new RgbColor(0x10, 0x20, 0x30), 50), [6, 0x10, 0x20, 0x30] },
-        { LightingSettingsFactory.SpectrumCycling(50), [4] },
-        { LightingSettingsFactory.BreathingRandom(50), [3, 3] },
+        get
         {
-            LightingSettingsFactory.BreathingSingle(new RgbColor(1, 2, 3), 50),
-            [3, 1, 1, 2, 3]
-        },
-        {
-            LightingSettingsFactory.BreathingDual(new RgbColor(1, 2, 3), new RgbColor(4, 5, 6), 50),
-            [3, 2, 1, 2, 3, 4, 5, 6]
-        },
-        { LightingSettingsFactory.Wave(LightingDirection.Leftward, 50), [1, 1] },
-        { LightingSettingsFactory.Wave(LightingDirection.Rightward, 50), [1, 2] },
-    };
+            (LightingSettings Settings, byte[] Arguments)[] effects =
+            [
+                (LightingSettingsFactory.Static(new RgbColor(0x10, 0x20, 0x30), 50), [6, 0x10, 0x20, 0x30]),
+                (LightingSettingsFactory.SpectrumCycling(50), [4]),
+                (LightingSettingsFactory.BreathingRandom(50), [3, 3]),
+                (LightingSettingsFactory.BreathingSingle(new RgbColor(1, 2, 3), 50), [3, 1, 1, 2, 3]),
+                (LightingSettingsFactory.BreathingDual(new RgbColor(1, 2, 3), new RgbColor(4, 5, 6), 50),
+                    [3, 2, 1, 2, 3, 4, 5, 6]),
+                (LightingSettingsFactory.Wave(LightingDirection.Leftward, 50), [1, 1]),
+                (LightingSettingsFactory.Wave(LightingDirection.Rightward, 50), [1, 2]),
+            ];
+            TheoryData<int, LightingSettings, byte[]> data = [];
+            foreach (int product in IntentOnlyProducts)
+            {
+                foreach ((LightingSettings settings, byte[] arguments) in effects)
+                {
+                    data.Add(product, settings, arguments);
+                }
+            }
+            return data;
+        }
+    }
 
     [Theory]
     [MemberData(nameof(EffectArguments))]
     public async Task VisibleEffect_SetsConfirmedBrightnessThenExactMatrixEffectWithoutEffectQueries(
-        LightingSettings settings, byte[] expected)
+        int product, LightingSettings settings, byte[] expected)
     {
         var session = new Session { Brightness = 200 };
-        await using ExperimentalBladePort port = Create(session);
+        await using ExperimentalBladePort port = Create(session, product: product);
 
         await port.SetLightingAsync(settings, default);
 
@@ -104,11 +134,12 @@ public sealed class Rz090370KeyboardTests
         Assert.Equal(4, session.Commands.Count);
     }
 
-    [Fact]
-    public async Task Off_IsStagedBeforeDarkeningAndUnchangedBrightnessIsNotRewritten()
+    [Theory]
+    [MemberData(nameof(Products))]
+    public async Task Off_IsStagedBeforeDarkeningAndUnchangedBrightnessIsNotRewritten(int product)
     {
         var session = new Session { Brightness = 128 };
-        await using ExperimentalBladePort port = Create(session);
+        await using ExperimentalBladePort port = Create(session, product: product);
 
         await port.SetLightingAsync(LightingSettingsFactory.Off(), default);
 
@@ -124,11 +155,12 @@ public sealed class Rz090370KeyboardTests
             session.Commands.Select(command => ((int)command.ClassId, (int)command.CommandId)));
     }
 
-    [Fact]
-    public async Task LitEffectFromDark_StagesTheEffectBeforeRestoringBrightness()
+    [Theory]
+    [MemberData(nameof(Products))]
+    public async Task LitEffectFromDark_StagesTheEffectBeforeRestoringBrightness(int product)
     {
         var session = new Session { Brightness = 0 };
-        await using ExperimentalBladePort port = Create(session);
+        await using ExperimentalBladePort port = Create(session, product: product);
 
         await port.SetLightingAsync(LightingSettingsFactory.SpectrumCycling(50), default);
 
@@ -137,12 +169,13 @@ public sealed class Rz090370KeyboardTests
         Assert.Equal(128, session.Brightness);
     }
 
-    [Fact]
-    public async Task UnconfirmedBrightness_StopsAsIndeterminateWithoutReplay()
+    [Theory]
+    [MemberData(nameof(Products))]
+    public async Task UnconfirmedBrightness_StopsAsIndeterminateWithoutReplay(int product)
     {
         var session = new Session { Brightness = 0, IgnoreWrites = true };
-        var policy = new ExperimentalFeaturesPolicy(Model(0x0270));
-        await using ExperimentalBladePort port = Create(session, policy);
+        var policy = new ExperimentalFeaturesPolicy(Model(product));
+        await using ExperimentalBladePort port = Create(session, policy, product);
 
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
             port.SetLightingAsync(LightingSettingsFactory.SpectrumCycling(50), default));
@@ -155,12 +188,13 @@ public sealed class Rz090370KeyboardTests
         Assert.Equal(before, session.Commands.Count);
     }
 
-    [Fact]
-    public async Task RejectedEffectWrite_IsReportedWithoutAnotherSequence()
+    [Theory]
+    [MemberData(nameof(Products))]
+    public async Task RejectedEffectWrite_IsReportedWithoutAnotherSequence(int product)
     {
         var session = new Session { FailEffectWrite = true };
-        var policy = new ExperimentalFeaturesPolicy(Model(0x0270));
-        await using ExperimentalBladePort port = Create(session, policy);
+        var policy = new ExperimentalFeaturesPolicy(Model(product));
+        await using ExperimentalBladePort port = Create(session, policy, product);
 
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
             port.SetLightingAsync(LightingSettingsFactory.SpectrumCycling(50), default));
@@ -175,6 +209,18 @@ public sealed class Rz090370KeyboardTests
         await Assert.ThrowsAsync<BladeWriteException>(() =>
             port.SetLightingAsync(LightingSettingsFactory.SpectrumCycling(50), default));
         Assert.Equal(before, session.Commands.Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(Products))]
+    public async Task UnadmittedHostDrawnEffect_NeverReachesTheFirmware(int product)
+    {
+        var session = new Session();
+        await using ExperimentalBladePort port = Create(session, product: product);
+
+        await Assert.ThrowsAsync<CapabilityUnavailableException>(() =>
+            port.SetLightingAsync(LightingSettingsFactory.Fire(50), default));
+        Assert.Empty(session.Commands);
     }
 
     [Theory]
