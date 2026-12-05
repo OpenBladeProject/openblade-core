@@ -281,6 +281,273 @@ pub const ADVISORY_RECORDED: Reply = Reply::stored(
     "The Windows Dynamic Lighting observation was recorded. No lighting change was applied.",
 );
 
+/// What managed's `LightingPowerPolicy` says about the suppression reasons:
+/// the saved lighting power policy of one power source, as the host reads it
+/// from its profiles (`TurnOffWhenDisplayTurnsOff` and `IdleTimeoutMinutes`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PowerPolicy {
+    /// `TurnOffWhenDisplayTurnsOff`.
+    pub display_off: bool,
+    /// `IdleTimeoutMinutes.HasValue`.
+    pub idle_timeout: bool,
+}
+
+/// Managed `IsLightingSuppressionConfigured`: whether `policy`, the saved
+/// lighting power policy of the current power source, enables `reason`.
+pub const fn suppression_configured(policy: PowerPolicy, reason: SuppressionReason) -> bool {
+    match reason {
+        SuppressionReason::DisplayOff => policy.display_off,
+        SuppressionReason::UserIdle => policy.idle_timeout,
+    }
+}
+
+/// Managed's lighting suppression state (`lightingSuppressions`,
+/// `lightingSuppressionWritePending` and `displayReportedOff`,
+/// ServiceControlRuntime.cs 713-722): the reasons the Session Agent and the
+/// console display ask the keyboard to be off for, whether the aggregate
+/// change still owes a write, and the console display's own state. Pure: the
+/// host decides when each rule runs and owns the lock that orders them.
+///
+/// The set is never saved. A user activation and a delegation clear it, a
+/// power change adopts the display-off reason, and a profile change removes
+/// the reasons the profile no longer enables.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Suppressions {
+    display_off: bool,
+    user_idle: bool,
+    write_pending: bool,
+    display_reported_off: bool,
+}
+
+/// Whether the keyboard was suppressed before and after a change, which is
+/// what decides whether a write is owed (`Suppressions::change`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Edge {
+    pub was: bool,
+    pub is: bool,
+}
+
+impl Suppressions {
+    pub const fn contains(self, reason: SuppressionReason) -> bool {
+        match reason {
+            SuppressionReason::DisplayOff => self.display_off,
+            SuppressionReason::UserIdle => self.user_idle,
+        }
+    }
+
+    /// Managed `lightingSuppressions.Count > 0`: the keyboard is to be off.
+    pub const fn any(self) -> bool {
+        self.display_off || self.user_idle
+    }
+
+    /// Managed `CurrentLightingSuppressions`: the reasons in wire order.
+    pub fn reasons(self) -> impl Iterator<Item = SuppressionReason> {
+        [SuppressionReason::DisplayOff, SuppressionReason::UserIdle]
+            .into_iter()
+            .filter(move |reason| self.contains(*reason))
+    }
+
+    /// An aggregate change recorded without a write that the next apply
+    /// still owes.
+    pub const fn write_pending(self) -> bool {
+        self.write_pending
+    }
+
+    /// The console display last reported off (`ReportConsoleDisplayState`),
+    /// a fact about the laptop that no lighting policy decides.
+    pub const fn display_reported_off(self) -> bool {
+        self.display_reported_off
+    }
+
+    pub fn report_display(&mut self, on: bool) {
+        self.display_reported_off = !on;
+    }
+
+    fn set(&mut self, reason: SuppressionReason, suppressed: bool) {
+        match reason {
+            SuppressionReason::DisplayOff => self.display_off = suppressed,
+            SuppressionReason::UserIdle => self.user_idle = suppressed,
+        }
+    }
+
+    /// Managed's first test (5198-5206): the request changes nothing and
+    /// nothing is owed.
+    pub const fn is_current(self, reason: SuppressionReason, suppressed: bool) -> bool {
+        self.contains(reason) == suppressed && !self.write_pending
+    }
+
+    /// Records `reason` as `suppressed` and reports the aggregate edge
+    /// (`UpdateLightingSuppressionState`). Setting a reason to its current
+    /// value changes nothing.
+    pub fn change(&mut self, reason: SuppressionReason, suppressed: bool) -> Edge {
+        let was = self.any();
+        self.set(reason, suppressed);
+        Edge {
+            was,
+            is: self.any(),
+        }
+    }
+
+    /// Records a change that no write follows, under the low-power gate or
+    /// beside an external controller (5217-5224, 5246-5254): an aggregate
+    /// edge leaves the write owed.
+    pub fn defer(&mut self, reason: SuppressionReason, suppressed: bool) {
+        let edge = self.change(reason, suppressed);
+        if edge.was != edge.is {
+            self.write_pending = true;
+        }
+    }
+
+    /// The write the change owed was applied (5308).
+    pub fn applied(&mut self) {
+        self.write_pending = false;
+    }
+
+    /// Nothing is owed: the intent has no brightness to switch off (5283).
+    pub fn settled(&mut self) {
+        self.write_pending = false;
+    }
+
+    /// A user activation or a delegation (1710, 3831): nothing is suppressed
+    /// and nothing is owed. The console display's own state stays.
+    pub fn clear(&mut self) {
+        self.display_off = false;
+        self.user_idle = false;
+        self.write_pending = false;
+    }
+
+    /// Managed `AdoptDisplayOffSuppressionForPowerSource` (20449-20466). A
+    /// display-off report refused while the previous profile kept the
+    /// keyboard lit is adopted once the destination profile enables the
+    /// policy, so the transition targets Off. Returns whether it adopted.
+    pub fn adopt_display_off(&mut self, policy: PowerPolicy) -> bool {
+        if !self.display_reported_off
+            || self.display_off
+            || !suppression_configured(policy, SuppressionReason::DisplayOff)
+        {
+            return false;
+        }
+        self.display_off = true;
+        true
+    }
+
+    /// Managed `RemoveDisabledLightingSuppressions` (20485-20492): drops the
+    /// reasons `policy` does not enable, and nothing is owed once none is
+    /// left. Returns whether it removed any.
+    pub fn remove_disabled(&mut self, policy: PowerPolicy) -> bool {
+        let mut removed = false;
+        for reason in [SuppressionReason::DisplayOff, SuppressionReason::UserIdle] {
+            if self.contains(reason) && !suppression_configured(policy, reason) {
+                self.set(reason, false);
+                removed = true;
+            }
+        }
+        if removed && !self.any() {
+            self.write_pending = false;
+        }
+        removed
+    }
+}
+
+/// Managed `SetLightingSuppressionAsync`'s replies, in the order it reaches
+/// them (ServiceControlRuntime.cs 5186-5317).
+pub const SUPPRESSION_CURRENT: Reply =
+    Reply::stored("Lighting power policy state is already current.");
+pub const SUPPRESSION_NOT_ENABLED: Reply =
+    Reply::blocked("The requested lighting power policy is not enabled.");
+pub const SUPPRESSION_DEFERRED_LOW_POWER: Reply = Reply::stored(
+    "Lighting power policy state was recorded without a firmware write while the low-power gate is active.",
+);
+pub const SUPPRESSION_DEFERRED_EXTERNAL: Reply = Reply::stored(
+    "Lighting power policy state was recorded without changing externally controlled lighting.",
+);
+pub const SUPPRESSION_UNMANAGED: Reply = Reply::stored(
+    "Keyboard brightness is not managed by this profile; its lighting power policy was recorded.",
+);
+pub const SUPPRESSION_UPDATED: Reply = Reply::stored("Lighting power policy state was updated.");
+/// 5202-5213: a request that changes nothing, or asks for a policy the
+/// current profile does not enable. `None` proceeds.
+pub const fn suppression_refusal(
+    state: Suppressions,
+    reason: SuppressionReason,
+    suppressed: bool,
+    configured: bool,
+) -> Option<Reply> {
+    if state.is_current(reason, suppressed) {
+        return Some(SUPPRESSION_CURRENT);
+    }
+    if suppressed && !configured {
+        return Some(SUPPRESSION_NOT_ENABLED);
+    }
+    None
+}
+
+/// What a suppression request does once its change is recorded and nothing
+/// defers it (5283-5301).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Next {
+    /// An independent-lighting intent without a brightness: recorded only.
+    Unmanaged,
+    /// Neither a change in the aggregate nor an owed write: nothing to apply.
+    Updated,
+    /// Apply the desired lighting, writing it even where it already reads
+    /// back as the target (`forceWrite`).
+    Apply,
+}
+
+/// The edge decides: `force` applies only when the aggregate changed or an
+/// earlier change still owes its write.
+pub const fn suppression_next(state: Suppressions, edge: Edge, unmanaged: bool) -> Next {
+    if unmanaged {
+        Next::Unmanaged
+    } else if edge.was == edge.is && !state.write_pending {
+        Next::Updated
+    } else {
+        Next::Apply
+    }
+}
+
+/// The Applied reply of a suppression request (5311-5314).
+pub const fn suppression_applied(suppressed: bool) -> Reply {
+    Reply {
+        status: Status::Applied,
+        message: if suppressed {
+            "Keyboard lighting was switched off by the lighting power policy."
+        } else {
+            "Keyboard lighting was restored from the current OpenBlade settings."
+        },
+    }
+}
+
+/// `SetExternalLightingOverridePolicyAsync` (4686-4691): enabling the policy
+/// while Windows owns the keyboard is refused.
+pub const fn override_policy_refusal(enabled: bool, delegated: bool) -> Option<Reply> {
+    if enabled && delegated {
+        Some(Reply::blocked(
+            "OpenBlade cannot override external keyboard lighting while control is delegated to Windows.",
+        ))
+    } else {
+        None
+    }
+}
+
+/// The status message the saved policy publishes (4707-4709).
+pub const fn override_policy_message(enabled: bool) -> &'static str {
+    if enabled {
+        "OpenBlade will reapply its last lighting effect after external changes."
+    } else {
+        "OpenBlade will preserve confirmed external lighting changes."
+    }
+}
+
+/// The reply to disabling the policy (4720).
+pub const OVERRIDE_POLICY_DISABLED: Reply =
+    Reply::stored("External lighting changes will be preserved.");
+
+/// A failed reapply after the policy was saved (4741-4743).
+pub const REAPPLY_FAILED: &str =
+    "The preference was saved, but the last lighting effect could not be reapplied. ";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +717,276 @@ mod tests {
         );
         assert_eq!(advisory_report(true, Some("RZ09-0528"), "RZ09-0528"), None);
         assert_eq!(ADVISORY_RECORDED.status, Status::Stored);
+    }
+
+    fn policy(display: bool, idle: Option<i32>) -> PowerPolicy {
+        PowerPolicy {
+            display_off: display,
+            idle_timeout: idle.is_some(),
+        }
+    }
+
+    fn assert_reasons(state: Suppressions, expected: &[SuppressionReason]) {
+        assert!(state.reasons().eq(expected.iter().copied()), "{state:?}");
+    }
+
+    const DISPLAY: SuppressionReason = SuppressionReason::DisplayOff;
+    const IDLE: SuppressionReason = SuppressionReason::UserIdle;
+
+    #[test]
+    fn a_reason_is_configured_by_its_own_policy_member() {
+        assert!(!suppression_configured(policy(false, None), DISPLAY));
+        assert!(suppression_configured(policy(true, None), DISPLAY));
+        assert!(!suppression_configured(policy(true, None), IDLE));
+        assert!(suppression_configured(policy(false, Some(5)), IDLE));
+        assert!(!suppression_configured(policy(false, Some(5)), DISPLAY));
+    }
+
+    #[test]
+    fn the_aggregate_is_the_union_in_wire_order() {
+        let mut state = Suppressions::default();
+        assert!(!state.any());
+        assert_eq!(
+            state.change(IDLE, true),
+            Edge {
+                was: false,
+                is: true
+            }
+        );
+        assert_eq!(
+            state.change(DISPLAY, true),
+            Edge {
+                was: true,
+                is: true
+            }
+        );
+        assert_reasons(state, &[DISPLAY, IDLE]);
+        assert_eq!(
+            state.change(DISPLAY, false),
+            Edge {
+                was: true,
+                is: true
+            }
+        );
+        assert_reasons(state, &[IDLE]);
+        assert_eq!(
+            state.change(IDLE, false),
+            Edge {
+                was: true,
+                is: false
+            }
+        );
+        assert_reasons(state, &[]);
+        // A reason set to its value is no edge.
+        assert_eq!(
+            state.change(IDLE, false),
+            Edge {
+                was: false,
+                is: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_deferred_change_owes_a_write_only_on_an_aggregate_edge() {
+        let mut state = Suppressions::default();
+        state.defer(DISPLAY, true);
+        assert!(state.contains(DISPLAY) && state.write_pending());
+        state.applied();
+        assert!(!state.write_pending());
+        // A second reason beside the first is no edge.
+        state.defer(IDLE, true);
+        assert!(!state.write_pending());
+        state.defer(DISPLAY, false);
+        assert!(!state.write_pending());
+        // The last one leaving is.
+        state.defer(IDLE, false);
+        assert!(state.write_pending() && !state.any());
+        // A request that sets nothing new owes nothing.
+        let mut state = Suppressions::default();
+        state.defer(DISPLAY, false);
+        assert!(!state.write_pending());
+    }
+
+    #[test]
+    fn a_request_is_current_only_while_nothing_is_owed() {
+        let mut state = Suppressions::default();
+        assert!(state.is_current(DISPLAY, false));
+        assert!(!state.is_current(DISPLAY, true));
+        state.defer(DISPLAY, true);
+        // The reason is set, but its write is owed: the same request retries.
+        assert!(!state.is_current(DISPLAY, true));
+        state.applied();
+        assert!(state.is_current(DISPLAY, true));
+    }
+
+    #[test]
+    fn the_refusals_keep_managed_order() {
+        let mut state = Suppressions::default();
+        // Current before not enabled: an unset reason asked unset is current
+        // whatever the policy says.
+        assert_eq!(
+            suppression_refusal(state, DISPLAY, false, false),
+            Some(SUPPRESSION_CURRENT)
+        );
+        assert_eq!(
+            suppression_refusal(state, DISPLAY, true, false),
+            Some(SUPPRESSION_NOT_ENABLED)
+        );
+        assert_eq!(suppression_refusal(state, DISPLAY, true, true), None);
+        // Releasing a reason whose policy was disabled in the meantime is
+        // admitted.
+        state.change(DISPLAY, true);
+        assert_eq!(suppression_refusal(state, DISPLAY, false, false), None);
+        assert_eq!(
+            suppression_refusal(state, DISPLAY, true, false),
+            Some(SUPPRESSION_CURRENT)
+        );
+        assert_eq!(SUPPRESSION_NOT_ENABLED.status, Status::Blocked);
+        assert_eq!(SUPPRESSION_CURRENT.status, Status::Stored);
+    }
+
+    #[test]
+    fn force_applies_only_on_the_edge_or_when_a_write_is_owed() {
+        let flat = Edge {
+            was: false,
+            is: false,
+        };
+        let edge = Edge {
+            was: false,
+            is: true,
+        };
+        let mut state = Suppressions::default();
+        assert_eq!(suppression_next(state, flat, false), Next::Updated);
+        assert_eq!(suppression_next(state, edge, false), Next::Apply);
+        assert_eq!(
+            suppression_next(
+                state,
+                Edge {
+                    was: true,
+                    is: false
+                },
+                false
+            ),
+            Next::Apply
+        );
+        state.defer(DISPLAY, true);
+        state.defer(DISPLAY, false);
+        assert!(state.write_pending());
+        assert_eq!(suppression_next(state, flat, false), Next::Apply);
+        // The independent-intent message wins over both.
+        assert_eq!(suppression_next(state, edge, true), Next::Unmanaged);
+        assert_eq!(
+            suppression_next(Suppressions::default(), flat, true),
+            Next::Unmanaged
+        );
+        state.settled();
+        assert_eq!(suppression_next(state, flat, false), Next::Updated);
+        assert_eq!(SUPPRESSION_UNMANAGED.status, Status::Stored);
+        assert_eq!(
+            SUPPRESSION_UNMANAGED.message,
+            "Keyboard brightness is not managed by this profile; its lighting power policy was recorded."
+        );
+    }
+
+    #[test]
+    fn the_applied_reply_names_the_direction() {
+        let off = suppression_applied(true);
+        assert_eq!(off.status, Status::Applied);
+        assert_eq!(
+            off.message,
+            "Keyboard lighting was switched off by the lighting power policy."
+        );
+        assert_eq!(
+            suppression_applied(false).message,
+            "Keyboard lighting was restored from the current OpenBlade settings."
+        );
+    }
+
+    #[test]
+    fn an_activation_clears_the_reasons_and_what_they_owe() {
+        let mut state = Suppressions::default();
+        state.report_display(false);
+        state.defer(DISPLAY, true);
+        state.change(IDLE, true);
+        state.clear();
+        assert!(!state.any() && !state.write_pending());
+        // The console display is a fact about the laptop, not a policy.
+        assert!(state.display_reported_off());
+    }
+
+    #[test]
+    fn a_power_change_adopts_a_display_off_the_new_profile_enables() {
+        let enabled = policy(true, None);
+        // The display has not reported off: nothing to adopt.
+        let mut state = Suppressions::default();
+        assert!(!state.adopt_display_off(enabled));
+        state.report_display(false);
+        // The destination profile does not enable it.
+        assert!(!state.adopt_display_off(policy(false, Some(3))));
+        assert!(!state.any());
+        assert!(state.adopt_display_off(enabled));
+        assert_reasons(state, &[DISPLAY]);
+        // Adopting owes no write itself, and adopting twice adopts once.
+        assert!(!state.write_pending());
+        assert!(!state.adopt_display_off(enabled));
+        // The display coming back on ends the report, not the reason.
+        state.report_display(true);
+        assert!(state.contains(DISPLAY) && !state.display_reported_off());
+    }
+
+    #[test]
+    fn a_profile_change_removes_the_reasons_it_no_longer_enables() {
+        let mut state = Suppressions::default();
+        state.defer(DISPLAY, true);
+        state.change(IDLE, true);
+        // Still enabled: nothing leaves.
+        assert!(!state.remove_disabled(policy(true, Some(2))));
+        assert_reasons(state, &[DISPLAY, IDLE]);
+        // One leaves, one stays, and the write stays owed.
+        assert!(state.remove_disabled(policy(true, None)));
+        assert_reasons(state, &[DISPLAY]);
+        assert!(state.write_pending());
+        // The last one leaving settles what it owed.
+        assert!(state.remove_disabled(policy(false, None)));
+        assert!(!state.any() && !state.write_pending());
+        assert!(!state.remove_disabled(policy(false, None)));
+    }
+
+    #[test]
+    fn a_pending_write_outlives_a_removal_that_leaves_a_reason() {
+        let mut state = Suppressions::default();
+        state.defer(DISPLAY, true);
+        state.change(IDLE, true);
+        state.remove_disabled(policy(false, Some(5)));
+        assert!(state.contains(IDLE) && !state.contains(DISPLAY));
+        assert!(state.write_pending());
+    }
+
+    #[test]
+    fn the_override_policy_replies_are_managed_literals() {
+        let refused = override_policy_refusal(true, true).unwrap();
+        assert_eq!(refused.status, Status::Blocked);
+        assert_eq!(
+            refused.message,
+            "OpenBlade cannot override external keyboard lighting while control is delegated to Windows."
+        );
+        // Only an enable is refused while delegated.
+        assert_eq!(override_policy_refusal(false, true), None);
+        assert_eq!(override_policy_refusal(true, false), None);
+        assert_eq!(
+            override_policy_message(true),
+            "OpenBlade will reapply its last lighting effect after external changes."
+        );
+        assert_eq!(
+            override_policy_message(false),
+            "OpenBlade will preserve confirmed external lighting changes."
+        );
+        assert_eq!(OVERRIDE_POLICY_DISABLED.status, Status::Stored);
+        assert_eq!(
+            OVERRIDE_POLICY_DISABLED.message,
+            "External lighting changes will be preserved."
+        );
+        assert!(REAPPLY_FAILED.ends_with(". "));
     }
 }
