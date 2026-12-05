@@ -799,3 +799,42 @@ async fn a_failed_policy_projection_keeps_the_renderer_ownership() {
     );
     rig.stop().await;
 }
+
+/// The preferences capture admits only the session's exact identity
+/// (`PreferencesGuard::capture`): another user's SID in the control session,
+/// or a session the console no longer holds, is refused before the store is
+/// read, and nothing is saved or written.
+#[tokio::test]
+async fn a_mismatched_identity_refuses_the_control_mode() {
+    use crate::installed::readiness::thermal_mutation::LightingPolicyRequest;
+    use openblade_domain::lighting_policy::ControlMode;
+    for (sid, session) in [(FOREIGN, 7), (SID, 8)] {
+        let files = files_with(1, true, 1);
+        let rig = Rig::new(files.clone());
+        rig.get().await;
+        rig.custody
+            .current_session
+            .store(session, Ordering::Release);
+        let prior = files.bytes.lock().unwrap().clone();
+        let before = written(&rig);
+        let mailbox = MailboxSource::Reader(rig.reader.clone());
+        let view = crate::service_status::LightingView::default;
+        let request = LightingPolicyRequest::ControlMode(ControlMode::OpenBlade);
+        let (outcome, changed) = rig
+            .runtime
+            .lighting_policy(&mailbox, USER, sid, request, &view)
+            .await
+            .unwrap();
+        assert_eq!((outcome.status, changed), (2, false), "{sid} {session}");
+        assert!(
+            outcome
+                .message
+                .starts_with("Saved configuration or the current session is unavailable: "),
+            "{sid} {session}: {}",
+            outcome.message
+        );
+        assert_eq!(*files.bytes.lock().unwrap(), prior, "{sid} {session}");
+        assert_eq!(written(&rig), before, "{sid} {session}");
+        rig.stop().await;
+    }
+}

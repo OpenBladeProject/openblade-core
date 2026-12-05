@@ -1652,7 +1652,8 @@ impl Rig {
                 return Ok((storage.clone(), Arc::new(proof)));
             }
             // Production's preferences capture checks the session identity
-            // alone: no lifecycle epoch, power or controller admission.
+            // alone (`PreferencesGuard::capture`, the SID and session check
+            // above): no lifecycle epoch, power or controller admission.
             #[cfg(any(
                 feature = "service-firmware-override-v1",
                 feature = "service-lighting-policy-v1"
