@@ -5026,7 +5026,7 @@ Managed's order, native's replies:
 
 | Managed | Native |
 |---|---|
-| Not the active interactive session | The runtime's own check answers Blocked, "Another Windows session currently controls OpenBlade hardware." |
+| Not the active interactive session | The runtime's own check refuses before the store; the endpoint answers mutations only for the control session, so the connection closes without a reply. A SYSTEM caller receives the Blocked reply (deviation 7), "Another Windows session currently controls OpenBlade hardware." |
 | `ConfigurationQuarantinedException` | Blocked, managed's quarantine text, with the aggregate untouched |
 | Saved | Stored, "OpenBlade will allow this exact laptop model to run on untested firmware." or "OpenBlade will require the tested firmware baseline." |
 
@@ -5048,7 +5048,9 @@ admitted configuration only. A competing controller or the low-power gate
 therefore refuses nothing. It keeps `capture`'s fences against another user's
 fan or temporary-charge owner, whose cached store it must not evict
 (`fan_cross_user`, `temporary_cross_user`), and it skips `capture`'s release
-of an ended temporary-charge owner (a journal reservation, not the device).
+of an ended temporary-charge owner, which frees a journal reservation and not
+the device. An ended owner from another pair therefore keeps refusing the save
+until a capture or `temporary_event_needed` releases it.
 
 The thermal policy requests keep `capture_intent`, whose competing-controller
 and unknown-power refusals are a documented deviation of theirs
@@ -5066,8 +5068,8 @@ status and an unavailable projection included, reads `false`, as managed's
 user's projection exists, which the request itself retains, so a value managed
 saved shows after the user's first storing request (an override, thermal or
 profile save, not `getStatus` or `observeState`, which leave the member
-absent after a restart). Until then it decodes as `false`. The reply is followed by a new revision carrying the
-value. `firmwareCompatibility` stays unpublished (see "Retired managed
+absent after a restart). Until then it decodes as `false`. The reply is
+followed by a new revision carrying the value. `firmwareCompatibility` stays unpublished (see "Retired managed
 operations" in the Service guide).
 
 ### Deviations from managed

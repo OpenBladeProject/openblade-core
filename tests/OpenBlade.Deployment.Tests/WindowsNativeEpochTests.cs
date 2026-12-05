@@ -943,9 +943,9 @@ public sealed class WindowsNativeEpochTests
     public void FirmwareCompatibilityOverrideIsNotAdmittedByFeatureOrMarker()
     {
         // A reduced stand-in for a build with service-firmware-override-v1: a real build also carries
-        // service-profiles-v1, which this omits so the override's own refusal is asserted. Packaging has not admitted a native Service that saves the user's
-        // configuration, so the image is refused by name, and the feature or a forged marker alone is
-        // refused too.
+        // service-profiles-v1, which this omits so the override's own refusal is asserted. Packaging has
+        // not admitted a native Service that saves the user's configuration, so the image is refused by
+        // name, and the feature or a forged marker alone is refused too.
         const string marker = "service-firmware-override-v1";
         const string refusal = "The firmware compatibility override is not admitted for packaging.";
         const string features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";

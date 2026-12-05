@@ -10,7 +10,7 @@
 //!
 //! | Managed | Native reply |
 //! |---|---|
-//! | access policy, not the active interactive session | Blocked, `INACTIVE` (the runtime's own check is what stops the save; the dispatcher's access check is separate) |
+//! | access policy, not the active interactive session | Blocked, `INACTIVE` (the runtime's own check refuses before the store; the endpoint answers mutations only for the control session, so the connection closes without a reply; a SYSTEM caller receives the Blocked reply) |
 //! | `SaveConfigurationAsync` throws `ConfigurationQuarantinedException` | Blocked, the quarantine text |
 //! | saved | Stored, `ENABLED` or `DISABLED` |
 //!
