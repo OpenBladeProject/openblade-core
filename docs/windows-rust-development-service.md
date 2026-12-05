@@ -1093,8 +1093,10 @@ marker by name. A build without the feature still refuses the request with
   explicit performance requests (see
   [native thermal mutation](windows-native-thermal-mutation.md#gpu-clock-tuning-service-gpu-clock-tuning-v1)).
   Without that feature, and on every reconciliation path with it (profile
-  saves included), `Storage::gpu_incomplete` still refuses a GPU effect. `setGpuClockTuning`
-  is not served yet. The controller ports managed `NvidiaGpuClockOffsetController`:
+  saves included), `Storage::gpu_incomplete` still refuses a GPU effect. The
+  same feature serves `setGpuClockTuning`, the GPU-only request
+  ([native thermal mutation](windows-native-thermal-mutation.md#setgpuclocktuning)).
+  The controller ports managed `NvidiaGpuClockOffsetController`:
   exactly one NVIDIA GPU, its exact RZ09-0581 name, the P0 ranges read with
   the versioned structure, core then memory written and read back, and each
   channel restored independently after a failure, with the fresh reading
@@ -1127,8 +1129,7 @@ marker by name. A build without the feature still refuses the request with
   thermal-mutation builds without it compile the backend's scripted parts
   alone. The gate is not the last packaging blocker: both package readers
   still refuse the feature and marker by name until a packaging stage admits
-  it, with the profile triggers it extends, and `setGpuClockTuning` is not
-  served. All seven functions are resolved at load, where managed binds each
+  it, with the profile triggers it extends. All seven functions are resolved at load, where managed binds each
   on first use: a missing library or function reports NVML status 12 where managed reports the .NET load
   exception, and a driver without the setter refuses a write as Unavailable
   where managed fails the set as not applied. `gpu-clock-offset-vectors.json`
@@ -1200,15 +1201,17 @@ same record for the same state.
   `thermal_mutation` asserts this at compile time. With `service-hyperboost-v1`
   alone every HyperBoost request is refused, and the record keeps managed's
   read-only HyperBoost.
-- GPU clock tuning keeps managed's absent `gpuOverclock`. The tray commits
-  tuning through `setPerformanceOverride` with `gpuClockTuning`, which the GPU
-  lane serves, but its offset editor reads its ranges from
-  `confirmedState.gpuClockOffsets`, which native does not publish, and a
-  GPU-only change while HyperBoost is active is sent as `setGpuClockTuning`,
-  which no composition serves. Each blocker has a tripwire: publishing
-  confirmed offsets fails a debug build while the record keeps `gpuOverclock`
-  absent (`capability_record::serialize_confirmed_state`), and
-  `capability_tests` fails once `setGpuClockTuning` is served.
+- GPU clock tuning publishes managed's `gpuOverclock` record only where the GPU
+  clock lane is compiled. The tray commits tuning through
+  `setPerformanceOverride` with `gpuClockTuning`, which the lane serves; its
+  offset editor reads its ranges from `confirmedState.gpuClockOffsets`, which
+  the lane publishes; and a GPU-only change while HyperBoost is active is sent
+  as `setGpuClockTuning`, which the same feature serves. Each part has a
+  tripwire: publishing confirmed offsets fails a debug build while the record
+  keeps `gpuOverclock` absent
+  (`capability_record::serialize_confirmed_state`), and `capability_tests`
+  asserts that `setGpuClockTuning` is served exactly where the record is
+  published.
 
 `ServiceControlRuntimeTests.NativeCapabilityRecordVectors` records the
 record managed produces for each group set through the v92 codec into
@@ -1598,7 +1601,9 @@ thermal, fan and battery requests; `SetHyperBoost` and
 `RecoverHyperBoostRestore`; the four Fan Stop requests;
 `SetDisplayBrightnessHidUsage`; `ReportApplicationContext`, `UpdateProfiles`
 and `ReapplyChangedSettings`; the two thermal-policy requests; the
-performance shortcut requests; keyboard lighting; and the one-shot controls.
+performance shortcut requests; `SetGpuClockTuning`, which finishes its readback
+and commits its override after its NVML write began; keyboard lighting; and the
+one-shot controls.
 A recipe still waiting on its setter settles its journal row, so the store is
 not fenced. A report or profile save clears the debt it reconciles, and a
 reapply converges the drift it rearmed. A lighting request settles its claim

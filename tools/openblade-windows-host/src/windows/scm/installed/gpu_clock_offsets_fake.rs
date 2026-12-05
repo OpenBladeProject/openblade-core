@@ -20,6 +20,8 @@ pub(in super::super) struct Driver {
     pub(in super::super) sets: Vec<(i32, i32)>,
     /// Blocks the next set until released.
     pub(in super::super) hold: Option<mpsc::Receiver<()>>,
+    /// Blocks the next clock-offset query until released.
+    pub(in super::super) query_hold: Option<mpsc::Receiver<()>>,
     /// The next set stores its value and then panics, as a bug would.
     pub(in super::super) panic_on_set: bool,
     /// Every set makes the driver unreadable from then on: a GPU lost during
@@ -81,6 +83,9 @@ impl Nvml for Fake {
     }
 
     fn clock_offsets(&mut self, _: usize, info: &mut ClockOffset) -> i32 {
+        if let Some(hold) = self.with(|d| d.query_hold.take()) {
+            let _ = hold.recv();
+        }
         self.with(|d| {
             if d.queries_fail {
                 // NVML_ERROR_GPU_IS_LOST.

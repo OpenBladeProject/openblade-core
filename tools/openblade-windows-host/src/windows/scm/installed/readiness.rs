@@ -1056,6 +1056,7 @@ async fn serve_connection(
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
+                | StatusRequest::SetGpuClockTuning { .. }
         )
     {
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1461,6 +1462,7 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 // Each waits for the operation gate (`lighting_policy`).
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
+                | StatusRequest::SetGpuClockTuning { .. }
         )
     {
         RECIPE_BUDGET

@@ -1700,6 +1700,35 @@ impl StatusSource for GuardedStatus {
                     let status = publish_reconciled(&publisher, &mailbox, status)?;
                     Ok((outcome, Some(status)))
                 }
+                // Managed `SetGpuClockTuningAsync`: the GPU half alone, with its
+                // override stored once the readback confirmed
+                // (`Runtime::set_gpu_clock_tuning`).
+                #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                crate::service_status::StatusRequest::SetGpuClockTuning {
+                    request_id,
+                    value,
+                    lifetime,
+                    ..
+                } => {
+                    let status = publisher.borrow().active.clone();
+                    let (outcome, status) = runtime
+                        .set_gpu_clock_tuning(
+                            mailbox.clone(),
+                            caller,
+                            sid,
+                            request_id,
+                            value,
+                            lifetime,
+                            deadline,
+                            status,
+                        )
+                        .await?;
+                    let Some(status) = status else {
+                        return Ok((outcome, None));
+                    };
+                    let status = publish_reconciled(&publisher, &mailbox, status)?;
+                    Ok((outcome, Some(status)))
+                }
                 // Managed `RecoverHyperBoostRestoreAsync`: native answers from
                 // managed's ownership journal and writes nothing, so no
                 // status follows (`Runtime::recover_hyperboost_restore`).

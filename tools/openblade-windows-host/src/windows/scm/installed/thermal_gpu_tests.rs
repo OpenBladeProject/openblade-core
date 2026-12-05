@@ -6,6 +6,25 @@ use super::super::gpu_clock_offsets::{Activity, RZ09_0581, fake::Fake};
 use super::*;
 use serde_json::json;
 
+/// The replies of a performance step, as the table words them.
+fn indeterminate(detail: &str) -> String {
+    Subject::Performance.indeterminate(detail)
+}
+
+fn not_applied(detail: &str) -> String {
+    Subject::Performance.not_applied(detail)
+}
+
+/// `resolve` for the performance step's replies.
+fn resolve<N: Nvml>(
+    management: &mut Management<N>,
+    tuning: Tuning,
+    detail: &str,
+    unchanged: impl FnOnce(Option<&Capabilities>, State) -> bool,
+) -> Completed {
+    super::resolve(management, tuning, Subject::Performance, detail, unchanged)
+}
+
 fn tuning(enabled: bool, core: i32, memory: i32) -> Tuning {
     Tuning {
         enabled,
@@ -79,7 +98,7 @@ fn a_paired_write_is_preflighted_before_any_firmware_write_and_submitted_after()
     assert_eq!((fake.sets(), fake.inits()), (0, 1));
     assert_eq!(
         complete(&mut m, Half::Paired(wanted)),
-        Completed::applied(APPLIED)
+        Completed::applied(&Subject::Performance.applied())
     );
     assert_eq!(fake.current(), (125, 500));
     assert_eq!(m.state(), State::Managed);
@@ -133,11 +152,15 @@ fn a_matching_tuning_writes_nothing_and_a_differing_one_is_gpu_only() {
         half,
         Half::GpuOnly {
             tuning: wanted,
-            initial: Some(tuning(true, 125, 500).offsets)
+            initial: Some(tuning(true, 125, 500).offsets),
+            subject: Subject::Performance,
         }
     );
     assert_eq!(fake.sets(), sets);
-    assert_eq!(complete(&mut m, half), Completed::applied(APPLIED));
+    assert_eq!(
+        complete(&mut m, half),
+        Completed::applied(&Subject::Performance.applied())
+    );
     assert_eq!(fake.current(), (50, 500));
 }
 
@@ -166,7 +189,7 @@ fn a_disabled_tuning_matches_only_a_confirmed_reset() {
     let sets = fake.sets();
     assert_eq!(
         complete(&mut m, Half::PairedReuse),
-        Completed::applied(APPLIED)
+        Completed::applied(&Subject::Performance.applied())
     );
     assert_eq!(fake.sets(), sets);
     assert_eq!(m.state(), State::ResetConfirmed);
@@ -256,6 +279,7 @@ fn a_gpu_only_failure_is_reported_as_managed_reports_it() {
     let half = Half::GpuOnly {
         tuning: wanted,
         initial: None,
+        subject: Subject::Performance,
     };
     assert_eq!(
         complete(&mut m, half),
@@ -398,6 +422,7 @@ fn a_moved_power_generation_rearms_one_ungated_query() {
         Prepared::Proceed(Half::GpuOnly {
             tuning: wanted,
             initial: Some(tuning(true, 125, 0).offsets),
+            subject: Subject::Performance,
         })
     );
     assert_eq!((fake.sets(), fake.inits()), (sets, inits + 1));
@@ -410,7 +435,8 @@ fn a_lost_admission_submits_nothing_and_names_the_applied_firmware_half() {
     assert_eq!(
         unadmitted(Half::GpuOnly {
             tuning: wanted,
-            initial: None
+            initial: None,
+            subject: Subject::Performance,
         })
         .unwrap()
         .message,
@@ -445,12 +471,8 @@ fn a_deferred_exit_half_decides_and_submits_in_one_call() {
     assert_eq!(m.state(), State::Relinquished);
     let unsupported = complete(&mut m, Half::Unsupported);
     assert_eq!(
-        (
-            unsupported.applied,
-            unsupported.failed,
-            unsupported.message.as_str()
-        ),
-        (false, false, UNSUPPORTED)
+        (unsupported.applied, unsupported.failed, unsupported.message),
+        (false, false, Subject::Performance.unsupported())
     );
     assert_eq!(fake.sets(), sets);
     let deferred = Half::Deferred(Some(tuning(true, 125, 500)));
@@ -462,8 +484,14 @@ fn a_deferred_exit_half_decides_and_submits_in_one_call() {
         lost(deferred).unwrap().message,
         "Performance write is indeterminate: GPU clock tuning did not finish within its budget."
     );
-    assert_eq!(unadmitted(Half::Unsupported).unwrap().message, UNSUPPORTED);
-    assert_eq!(lost(Half::Unsupported).unwrap().message, UNSUPPORTED);
+    assert_eq!(
+        unadmitted(Half::Unsupported).unwrap().message,
+        Subject::Performance.unsupported()
+    );
+    assert_eq!(
+        lost(Half::Unsupported).unwrap().message,
+        Subject::Performance.unsupported()
+    );
 }
 
 /// A non-paired half left less than [`MIN_CALL_BUDGET`] starts nothing: the
@@ -483,6 +511,7 @@ fn a_non_paired_half_without_time_starts_nothing() {
             Half::GpuOnly {
                 tuning: tuning(true, 125, 500),
                 initial: None,
+                subject: Subject::Performance,
             },
         ] {
             assert_eq!(
@@ -585,6 +614,7 @@ fn a_classified_source_change_rearms_one_ungated_query() {
         Prepared::Proceed(Half::GpuOnly {
             tuning: wanted,
             initial: Some(tuning(true, 125, 0).offsets),
+            subject: Subject::Performance,
         })
     );
     assert_eq!((fake.sets(), fake.inits()), (sets, inits + 1));
@@ -885,4 +915,61 @@ fn the_status_publishes_only_offsets_the_management_confirmed() {
     fake.with(|d| d.lose_on_set = true);
     assert!(lane.complete(resumed, half, CALL_BUDGET).unwrap().failed);
     assert_eq!(lane.published(Some(5)), None);
+}
+
+/// The GPU-only half's replies name the tuning when the half is about it
+/// (`setGpuClockTuning`), and every other reply keeps the performance setting.
+#[test]
+fn a_gpu_only_half_names_the_subject_it_is_about() {
+    let fake = Fake::new(0, 0);
+    let mut m = management(&fake);
+    let wanted = tuning(true, 125, 500);
+    let about = |half: Half| half.about(Subject::GpuClockTuning);
+    let half = about(Half::GpuOnly {
+        tuning: wanted,
+        initial: None,
+        subject: Subject::Performance,
+    });
+    let applied = complete(&mut m, half);
+    assert_eq!(
+        applied,
+        Completed::applied("GPU clock tuning setting applied and confirmed by readback.")
+    );
+    assert_eq!(
+        unadmitted(half).unwrap().message,
+        "GPU clock tuning write was not applied: GPU clock tuning lost its write admission before it was submitted."
+    );
+    assert_eq!(
+        lost(half).unwrap().message,
+        "GPU clock tuning write is indeterminate: GPU clock tuning did not finish within its budget."
+    );
+    assert_eq!(
+        Subject::GpuClockTuning.unchanged(),
+        "GPU clock tuning is already confirmed."
+    );
+    assert_eq!(
+        Subject::GpuClockTuning.unsupported(),
+        "GPU clock tuning value is not supported by the verified capability table."
+    );
+    // Only the GPU-only half carries a subject: the others keep Performance.
+    assert_eq!(about(Half::PairedReuse), Half::PairedReuse);
+    assert_eq!(
+        lost(about(Half::Paired(wanted))).unwrap().message,
+        lost(Half::Paired(wanted)).unwrap().message
+    );
+    // A call that never started submitted nothing and says so with the subject.
+    let lane = Lane::new(
+        Worker::spawn({
+            let fake = fake.clone();
+            move || Management::new(Box::new(fake) as Backend, inactive(), RZ09_0581)
+        })
+        .unwrap(),
+    );
+    let boundary = Boundary::default();
+    assert_eq!(
+        lane.complete(boundary, half, Duration::ZERO)
+            .unwrap()
+            .message,
+        "GPU clock tuning write was not applied: GPU clock tuning did not start."
+    );
 }

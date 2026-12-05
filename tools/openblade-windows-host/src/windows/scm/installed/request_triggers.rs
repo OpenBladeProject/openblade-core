@@ -1102,6 +1102,8 @@ impl Runtime {
                                 shortcut: None,
                                 #[cfg(feature = "service-hyperboost-v1")]
                                 hyperboost: None,
+                                #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                                gpu_clock: None,
                                 deadline,
                                 status: status.clone(),
                             },

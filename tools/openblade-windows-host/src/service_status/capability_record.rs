@@ -65,9 +65,9 @@ impl Composition {
         // composed lane publishes once it confirms them
         // (`Snapshot::with_gpu_clock_lane`); a status without the lane
         // publishes the absent-backend record. A GPU-only change while
-        // HyperBoost is active is sent as `setGpuClockTuning`, which no
-        // composition serves yet (`capability_tests`): it is refused as an
-        // unsupported request.
+        // HyperBoost is active is sent as `setGpuClockTuning`, which the same
+        // feature serves (`capability_tests`), so the record's ReadWrite access
+        // is backed wherever it is published.
         gpu_clock_tuning: cfg!(feature = "service-gpu-clock-tuning-v1"),
         fan_stop: cfg!(feature = "service-fan-stop-v1"),
         one_shot: cfg!(feature = "service-one-shot-laptop-controls-v1"),
