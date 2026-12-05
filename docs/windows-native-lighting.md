@@ -564,7 +564,7 @@ Every status carries managed's lighting policy members:
 
 | Member | Native value |
 |---|---|
-| `lightingRendererOwnership` | the renderer this process owns, by managed's `OwnershipFor`, in every view and on every publication, a metadata refresh included: the runtime's public projection (`ReadSource::project_public`), which no user's policy replaces or fails; None once a low-power boundary ended the renderer, or while the custody refuses the renderer's frames (`ReadCustody::authorize_frame`), which is native's lost device (see below) |
+| `lightingRendererOwnership` | the renderer this process owns, by managed's `OwnershipFor`, in every view and on every publication, a metadata refresh and a power-source observation included: the runtime's public projection (`ReadSource::project_public`), which no user's policy replaces or fails; None once a low-power boundary ended the renderer, or while the custody refuses the renderer's frames (`ReadCustody::authorize_frame`), which is native's lost device (see below) |
 | `lightingSuppressions` | `[]`: native has no suppression yet |
 | `keyboardLightingControlMode` | the saved mode in the owner's view, OpenBlade otherwise |
 | `alwaysOverrideExternalLightingChanges` | the saved policy in the owner's view, false otherwise |
@@ -589,9 +589,10 @@ every saved member through the preferences capture
   keeps the inactive-session values, the mode save's own publication
   included.
 - After a fan request, its retained projection has no read-only fallback:
-  in low power, or once a session or power notice ends the request's
-  capture, the owner's view keeps the inactive-session values until a
-  request retains the thermal policy again.
+  whenever that request's write capture is refused, as in low power, after
+  a session or power notice, or with a lost device, the owner's view keeps
+  the inactive-session values until a request retains the thermal policy
+  again.
 
 Managed publishes no ownership for an unverified device
 (ServiceControlRuntime.cs 19952, 20187), which in its steady state is a lost
