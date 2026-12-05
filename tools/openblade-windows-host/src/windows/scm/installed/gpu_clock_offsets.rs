@@ -203,6 +203,7 @@ impl Capabilities {
 
     /// Managed `GpuClockOffsetCapabilities.IsWellFormed`, which the status
     /// codec requires of a published confirmation.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn is_well_formed(&self) -> bool {
         !self.name.trim().is_empty()
             && self.name.encode_utf16().count() <= NAME_CAPACITY
@@ -212,6 +213,7 @@ impl Capabilities {
 
     /// Managed's v91 encoding of `GpuClockOffsetCapabilities`, computed
     /// members included (`gpu-clock-offset-status-vectors.json`).
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn status(&self) -> serde_json::Value {
         let range = |range: &Range| {
             serde_json::json!({
@@ -659,6 +661,7 @@ impl<N: Nvml> Management<N> {
     /// None in any other state: what managed's status publishes
     /// (`ReadManagedGpuClockOffsetsAsync`'s `confirmedManagedGpuClockOffsets`).
     /// Reads nothing.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn confirmed(&self) -> Option<&Capabilities> {
         self.confirmed
             .as_ref()
