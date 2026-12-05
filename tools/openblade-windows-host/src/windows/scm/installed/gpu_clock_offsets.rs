@@ -211,7 +211,7 @@ impl Capabilities {
             && self.memory.is_well_formed()
     }
 
-    /// Managed's v91 encoding of `GpuClockOffsetCapabilities`, computed
+    /// Managed's v92 encoding of `GpuClockOffsetCapabilities`, computed
     /// members included (`gpu-clock-offset-status-vectors.json`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn status(&self) -> serde_json::Value {

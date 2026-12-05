@@ -7,7 +7,7 @@ namespace OpenBlade.Service.Tests;
 
 // The native Service publishes confirmedState.gpuClockOffsets from the GPU clock
 // management's confirmed offsets. These rows pin what managed's status carries
-// through the v91 codec after each GPU clock outcome of a performance override:
+// through the v92 codec after each GPU clock outcome of a performance override:
 // the confirmed offsets after a confirmed write, and none after a relinquish or
 // an uncertain submission. The Rust tests replay each row on the native rig.
 public sealed partial class ServiceControlRuntimeTests
@@ -27,7 +27,7 @@ public sealed partial class ServiceControlRuntimeTests
         + "which relinquishes management. uncertain: then enabled tuning core 150, memory 600, whose GPU "
         + "write fails indeterminate and leaves no confirmed offsets. Each row records the last reply's "
         + "status, the GPU management state and the status's confirmedState.gpuClockOffsets through the "
-        + "v91 codec.";
+        + "v92 codec.";
 
     // (name, the second override's offsets or null for none, whether its GPU write fails).
     private static readonly (string Name, GpuClockOffsetSettings? Second, bool Fails)[]
