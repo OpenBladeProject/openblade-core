@@ -4083,6 +4083,20 @@
             ]
           },
           {
+            "feature": "KeyboardBuiltInEffectsWithoutEffectReadback",
+            "basis": "SynapseSourceBackedWithoutPhysicalValidation",
+            "sources": [
+              "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json",
+              "https://apps.razer.com/synapse/products/630/mw/main.6098ef0f83a9cd1c24a9.js;SHA256=57D83A4D3928BE973205AF873268D65662A1833452165EA8199F816D27BAB51B",
+              "https://apps.razer.com/synapse/products/630/mw/6737.71d0d0b36aad77ffb446.js;SHA256=80A872631CBD5E16F713467DA13B9B7D76889487E22A6CE3DB854A15E1631558",
+              "https://apps.razer.com/synapse/products/630/mw/rzDevice25.7fc62fb8a269279f7b9e.js;SHA256=940EE59B6B034BEE82B77779323617F817D8D400F7BF526058BFD10CDC1568BA",
+              "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrixBlade.5258f7f0a1f14ad07643.js;SHA256=494AD54804E7DBFB10CA6D405EB4A307B6DDF614BC5013C01280135E4CAA972F",
+              "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrixBladeWattage.cb42c79fefbfdc6d1216.js;SHA256=E75F29F664214B9F08295F22CBDB2B75614E0D0240B0D0044E18DE2ED1621325",
+              "https://apps.razer.com/synapse/products/630/ui/static/js/main.64a01e0e.js;SHA256=1C5A6D450F5E544FE8855FFF92D95BC3ABCE2697574CC58D37AA76817D9F95E5",
+              "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrix.0bdbcce58345eb489009.js;SHA256=CAFDC975CC5A5E1B69EE0145B84B91B52EF6AFDABE19BF2B481067A58A3B8279"
+            ]
+          },
+          {
             "feature": "AutomaticFanHandback",
             "basis": "SynapseSourceBackedWithoutPhysicalValidation",
             "sources": [
@@ -4181,7 +4195,7 @@
             ]
           },
           {
-            "feature": "KeyboardEffectsFramesAndHyperBoost",
+            "feature": "HostDrawnEffectsFramesAndHyperBoost",
             "basis": "NotEstablished",
             "sources": [
               "https://apps.razer.com/synapse/products/630/mw/main.6098ef0f83a9cd1c24a9.js;SHA256=57D83A4D3928BE973205AF873268D65662A1833452165EA8199F816D27BAB51B",
