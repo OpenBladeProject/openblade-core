@@ -1440,7 +1440,9 @@ async fn tfc_release_a_fenced_attempt_whose_worker_did_not_retire_keeps_its_clai
     }));
     let fired = notice_at_retirement(&r);
     // Refused before any request, so only the missing join keeps the claim.
-    r.custody.refuse_at.store(6, Ordering::Release);
+    // The tick's decorated power observation
+    // (`GuardedStatus::observe_power`) adds two fresh authorizations first.
+    r.custody.refuse_at.store(8, Ordering::Release);
     let _ = r.source.lock().await.process_power_source().await;
     r.custody.refuse_at.store(0, Ordering::Release);
     r.custody.fresh_refuse.store(false, Ordering::Release);
