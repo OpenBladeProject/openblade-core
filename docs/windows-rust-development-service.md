@@ -1601,7 +1601,9 @@ thermal, fan and battery requests; `SetHyperBoost` and
 `RecoverHyperBoostRestore`; the four Fan Stop requests;
 `SetDisplayBrightnessHidUsage`; `ReportApplicationContext`, `UpdateProfiles`
 and `ReapplyChangedSettings`; the two thermal-policy requests; the
-performance shortcut requests; keyboard lighting; and the one-shot controls.
+performance shortcut requests; `SetGpuClockTuning`, which finishes its readback
+and commits its override after its NVML write began; keyboard lighting; and the
+one-shot controls.
 A recipe still waiting on its setter settles its journal row, so the store is
 not fenced. A report or profile save clears the debt it reconciles, and a
 reapply converges the drift it rearmed. A lighting request settles its claim
