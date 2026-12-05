@@ -149,6 +149,24 @@ public sealed class RazerSnapTapHookSessionTests
     }
 
     [Fact]
+    public void APerRequestOutputCheckReplacesTheConstructionCheckBeforeSubmission()
+    {
+        int constructionChecks = 0;
+        int requestChecks = 0;
+        using var transport = new RazerSnapTapDriverTransport(@"\\.\NUL", () => true,
+            canOutput: () => { constructionChecks++; return true; }, purpose: RazerKeyboardHookPurpose.FunctionRow);
+        Assert.Throws<KeyboardSubmissionDeferredException>(() =>
+            transport.Send(new(0x3E, true), () => { requestChecks++; return false; }));
+        Assert.Equal(0, constructionChecks);
+        Assert.Equal(1, requestChecks);
+
+        using var adTransport = new RazerSnapTapDriverTransport(@"\\.\NUL", () => true,
+            canOutput: () => { constructionChecks++; return false; });
+        Assert.Throws<KeyboardSubmissionDeferredException>(() => adTransport.Send(new(0x1E, true)));
+        Assert.Equal(1, constructionChecks);
+    }
+
+    [Fact]
     public void FailurePreservesRedactedMessageAndNativeInnerCause()
     {
         var transport = new FakeTransport
