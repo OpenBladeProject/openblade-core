@@ -1369,14 +1369,17 @@ impl Runtime {
                         feature = "service-fan-stop-v1",
                         feature = "service-profile-triggers-v1"
                     ))]
-                    if let Ok(store) = runtime.capture_saved(&policy_sid, session, custody.clone())
-                    {
-                        return runtime.project_saved_read_only(
-                            unavailable,
-                            &store,
-                            &policy_sid,
-                            session,
-                        );
+                    match runtime.capture_saved(&policy_sid, session, custody.clone()) {
+                        Ok(store) => {
+                            return runtime.project_saved_read_only(
+                                unavailable,
+                                &store,
+                                &policy_sid,
+                                session,
+                            );
+                        }
+                        Err(error) if is_fatal_admission(&error) => return Err(error),
+                        Err(_) => {}
                     }
                     return Ok(unavailable);
                 }

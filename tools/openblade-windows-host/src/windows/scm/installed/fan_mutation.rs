@@ -1269,9 +1269,14 @@ impl Runtime {
     /// The store of a status read whose write capture was refused: the
     /// storage-only capture, whose `Fresh` authorizes no read or write, so
     /// only the saved members are projected from it. It keeps every check of
-    /// the write capture but the lifecycle epoch, so it succeeds in low power
-    /// alone: a locked session or a competing controller refuses it too, and
-    /// the status keeps the defaults there.
+    /// the write capture but the lifecycle epoch, so it succeeds in low
+    /// power, and also once the lifecycle is exhausted. A locked session or
+    /// a competing controller refuses it too, and the status keeps the
+    /// defaults there. Reading through it is not free of effects: it opens
+    /// the user's store when none is cached (which may write a pending
+    /// migration), evicts another user's cached store, registers the Fan
+    /// Stop power sink and updates `captured`. An identity-only preference
+    /// capture is to replace it.
     #[cfg(all(
         feature = "service-fan-stop-v1",
         feature = "service-profile-triggers-v1"

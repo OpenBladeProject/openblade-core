@@ -248,6 +248,9 @@ async fn a_low_power_boundary_pauses_an_armed_stop() {
     const SUSPEND: u32 = 4;
     for aged_out in [false, true] {
         let rig = armed(Rig::new(files())).await;
+        // The production-shaped capture refuses every write while suspended.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        rig.custody.scoped_fresh.store(true, Ordering::Release);
         let custody = rig.custody.clone();
         rig.runtime
             .read_low_power(move || custody.lifecycle.low_power());
@@ -261,13 +264,15 @@ async fn a_low_power_boundary_pauses_an_armed_stop() {
             .prepare_for_low_power(&MailboxSource::Reader(rig.reader.clone()))
             .await
             .unwrap();
-        // Read without a request: the status a low-power read projects
-        // depends on the composition, not on this pause.
         assert_eq!(
             owner_view(&rig),
             (Mode::Paused, PauseReason::SessionChanged),
             "{aged_out}"
         );
+        // The status read the production-shaped capture leaves to the
+        // storage-only capture shows the saved settings with that pause.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        assert_eq!(automation(&rig).await, (json!(2), json!(3)), "{aged_out}");
         rig.stop().await;
     }
 }
@@ -390,4 +395,41 @@ async fn a_write_outside_an_admitted_capture_is_still_refused() {
         no_hardware(&rig);
         rig.stop().await;
     }
+}
+
+/// A fatal admission error in the storage-only capture a low-power status
+/// read takes ends the exchange as every other capture's does, instead of
+/// the status showing the defaults.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn a_fatal_storage_capture_failure_in_a_low_power_status_read_fails_the_exchange() {
+    let rig = armed(Rig::new(files())).await;
+    Refused::LowPower.enter(&rig);
+    rig.custody.storage_fatal.store(true, Ordering::Release);
+    let (mut client, server) = duplex(65536);
+    let source = rig.source.clone();
+    let publications = source.lock().await.publications();
+    let served = serve_connection(
+        Box::new(SidStream {
+            inner: test_stream(server, USER, Fault::None),
+            sid: SID.to_owned(),
+        }),
+        source,
+        publications,
+        Rc::new(Subscriptions::new(2)),
+    );
+    let get = json!({"operation": "getStatus", "version": 91, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000096"});
+    let exchange = async {
+        crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&get).unwrap())
+            .await
+            .unwrap();
+        crate::service_frame::read_payload(&mut client).await
+    };
+    let (served, reply) = tokio::join!(served, exchange);
+    assert!(
+        matches!(served, Err(ExchangeError::Runtime(_))),
+        "{served:?}"
+    );
+    assert!(reply.is_err());
+    no_hardware(&rig);
 }

@@ -2624,7 +2624,6 @@ impl Snapshot {
         self.writes_blocked = !applied || !self.has_fresh_mailbox_read();
         self
     }
-    #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn private_policy_reconciling(mut self, family: PrivatePolicyFamily) -> Self {
         // Clear only this attempt\'s previous degradation before invoking it.
         // A nested recoverable error can then install its current contribution.
@@ -2632,7 +2631,6 @@ impl Snapshot {
         self.render_message();
         self
     }
-    #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn private_policy_unavailable(&self, family: PrivatePolicyFamily) -> Self {
         let mut value = self.without_private_policy();
         value.diagnostics.private_unavailable[family as usize] = true;

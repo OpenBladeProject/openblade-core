@@ -602,6 +602,9 @@ struct Custody {
     // refuses them with the typed `competing_controller` error, as
     // `WindowsGuard::capture` does, and every fresh authorization refuses.
     controller: AtomicBool,
+    // A fatal admission error in the storage-only capture alone.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    storage_fatal: AtomicBool,
     fatal_health: AtomicBool,
     integrity_lost: AtomicBool,
     // Loses integrity at the nth check once armed (0 is off).
@@ -669,6 +672,8 @@ impl Custody {
             full_authorizations: AtomicUsize::new(0),
             fresh_refuse: AtomicBool::new(false),
             controller: AtomicBool::new(false),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            storage_fatal: AtomicBool::new(false),
             fatal_health: AtomicBool::new(false),
             integrity_lost: AtomicBool::new(false),
             integrity_lost_at: AtomicUsize::new(0),
@@ -1633,6 +1638,13 @@ impl Rig {
             // same in either mode, as only a refused write capture takes it.
             #[cfg(feature = "service-profile-triggers-v1")]
             if admission == crate::installed::readiness::thermal_mutation::Capture::Storage {
+                if fresh.storage_fatal.load(Ordering::Acquire) {
+                    return Err(
+                        crate::installed::readiness::thermal_mutation::fatal_admission(
+                            "injected storage capture failure",
+                        ),
+                    );
+                }
                 let proof = tfc_corrections::CapturedStorage::new(fresh.clone(), session)?;
                 return Ok((storage.clone(), Arc::new(proof)));
             }
