@@ -312,11 +312,12 @@ async fn only_the_owners_view_reads_the_saved_policy() {
     // reads the saved Fan Stop settings when that composition serves them,
     // and the saved firmware override in the active view only. Both read the
     // preferences once between them (`Runtime::project_saved_members`).
+    // With the lighting policy, the committed lighting preferences once more.
     let expected = if cfg!(feature = "service-fan-stop-v1") {
         7
     } else {
         5 + usize::from(cfg!(feature = "service-firmware-override-v1"))
-    };
+    } + usize::from(cfg!(feature = "service-lighting-policy-v1"));
     assert_eq!(reads, expected, "preferences reads for one publication");
     rig.stop().await;
 }

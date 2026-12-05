@@ -874,6 +874,19 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     if has(LIGHTING) || value.split(',').any(|capability| capability == LIGHTING) {
         return Err(deny());
     }
+    // The keyboard lighting policy saves the lighting control mode and
+    // serves the lighting refusal ladders over the lighting composition,
+    // which packaging has not admitted. Admitting it is a separate packaging
+    // decision. Refuse the feature and its marker by name
+    // (docs/windows-native-lighting.md).
+    const LIGHTING_POLICY: &str = "service-lighting-policy-v1";
+    if has(LIGHTING_POLICY)
+        || value
+            .split(',')
+            .any(|capability| capability == LIGHTING_POLICY)
+    {
+        return Err(deny());
+    }
     // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04
     // setters, which no admitted composition sends, and their attended
     // RZ09-0581 validation is outstanding. Their pending record has no

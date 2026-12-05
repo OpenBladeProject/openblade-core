@@ -704,22 +704,34 @@ impl GuardedStatus {
             return Ok(());
         }
         self.origin.verify()?;
-        // Unchanged metadata, as across a lock or a notice that keeps the
-        // Windows power kind, publishes nothing.
-        let Some((_, changed)) = self.inner.observe_power().await? else {
-            return Ok(());
-        };
-        // As `refresh_publications` does after its observation: project the
-        // retained thermal state and the user's policy over the new metadata.
         #[cfg(feature = "service-mailbox-observation-v1")]
-        if changed
-            && let (Some(publisher), Some(metadata)) = (&self.inner.publisher, &self.inner.metadata)
-        {
-            self.mailbox.decorate(publisher, metadata.clone())?;
-        }
+        let observed = Self::observe_power(&mut self.inner, &self.mailbox).await?;
         #[cfg(not(feature = "service-mailbox-observation-v1"))]
-        let _ = changed;
+        let observed = self.inner.observe_power().await?;
+        if observed.is_none() {
+            return Ok(());
+        }
         self.origin.verify()
+    }
+    /// Observes Windows power into `inner`'s status metadata. Unchanged
+    /// metadata, as across a lock or a notice that keeps the Windows power
+    /// kind, publishes nothing. Changed metadata is decorated as
+    /// `refresh_publications` decorates its observation, before any await:
+    /// the retained thermal state, the user's policy and the public facts
+    /// over the new metadata, so no subscriber sees the raw metadata status.
+    /// It takes the fields it uses, so a caller may hold the runtime.
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    async fn observe_power(
+        inner: &mut ObservedStatus,
+        mailbox: &super::mailbox_read::MailboxSource,
+    ) -> io::Result<Option<Power>> {
+        let Some((power, changed)) = inner.observe_power().await? else {
+            return Ok(None);
+        };
+        if changed && let (Some(publisher), Some(metadata)) = (&inner.publisher, &inner.metadata) {
+            mailbox.decorate(publisher, metadata.clone())?;
+        }
+        Ok(Some(power))
     }
     #[cfg(feature = "service-temporary-charge-v1")]
     fn publish_battery_update(
@@ -728,6 +740,11 @@ impl GuardedStatus {
     ) -> io::Result<()> {
         if let Some(publisher) = &self.inner.publisher {
             let mut status = update.apply(publisher.borrow().active.clone());
+            // The battery result carries the public facts as they are now
+            // (`ReadSource::project_public`), not as the latest status had them.
+            if let super::mailbox_read::MailboxSource::Reader(reader) = &self.mailbox {
+                status = reader.project_public(status);
+            }
             status.set_observation_revision(
                 publisher
                     .borrow()
@@ -980,7 +997,11 @@ impl StatusSource for GuardedStatus {
             // A message is one publication's, as a one-shot reply's is: the
             // projection composes the status message anew each time.
             if let Some(message) = maintained.message {
-                let latest = publisher.borrow().active.clone();
+                let mut latest = publisher.borrow().active.clone();
+                // The public facts as they are now (`ReadSource::project_public`).
+                if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                    latest = reader.project_public(latest);
+                }
                 publish_next(&publisher, latest.with_status_message(message))?;
             }
             // The `canStop` supply read: one observation on the read lane,
@@ -1080,7 +1101,8 @@ impl StatusSource for GuardedStatus {
                     // One observation per tick: with or without evidence, the
                     // power-source pass below does not refresh again.
                     observed = true;
-                    if let Some((power, _)) = self.inner.observe_power().await? {
+                    if let Some(power) = Self::observe_power(&mut self.inner, &self.mailbox).await?
+                    {
                         let battery = power == Power::Battery;
                         let known_source = power != Power::Unknown;
                         // The SCM ingress already advanced the fence. Coalesce
@@ -1157,6 +1179,31 @@ impl StatusSource for GuardedStatus {
                     None,
                 ));
             };
+            // Managed's lighting policy ladders and the OpenBlade control mode
+            // (`lighting_policy`), after the initialization check managed's
+            // `EnsureInitialized` makes, so no save completes unpublished.
+            // Each reads the latest published status where managed reads its
+            // cached one; a saved control mode is projected again for this
+            // user and published with managed's message.
+            #[cfg(feature = "service-lighting-policy-v1")]
+            if let Some(policy) = super::thermal_mutation::LightingPolicyRequest::of(&request) {
+                let view = || publisher.borrow().active.lighting_view();
+                let (outcome, changed) = runtime
+                    .lighting_policy(&mailbox, caller, &sid, policy, &view)
+                    .await?;
+                if !changed {
+                    return Ok((outcome, None));
+                }
+                let mut status = publisher.borrow().active.clone();
+                if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                    status = reader.current_policy(status)?;
+                }
+                let status = publish_next(
+                    &publisher,
+                    status.with_lighting_policy_message(&outcome.message),
+                )?;
+                return Ok((outcome, Some(status)));
+            }
             if let Some(battery) = request.battery_request() {
                 let request_id = request.header().1.to_owned();
                 let (outcome, update) = runtime
@@ -1166,6 +1213,10 @@ impl StatusSource for GuardedStatus {
                     // Only the battery/intent result is rebased after the gate.
                     // Preserve current unrelated facts, diagnostics and witness age.
                     let mut status = update.apply(publisher.borrow().active.clone());
+                    // The public facts as they are now (`ReadSource::project_public`).
+                    if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                        status = reader.project_public(status);
+                    }
                     status.set_observation_revision(
                         publisher
                             .borrow()

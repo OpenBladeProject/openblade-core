@@ -5,7 +5,10 @@ use super::thermal_drift;
 use super::thermal_gpu;
 #[cfg(feature = "service-fan-mutation-v2")]
 use super::thermal_native::CleanupGuard;
-#[cfg(feature = "service-firmware-override-v1")]
+#[cfg(any(
+    feature = "service-firmware-override-v1",
+    feature = "service-lighting-policy-v1"
+))]
 use super::thermal_native::PreferencesGuard;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_native::StorageGuard;
@@ -192,6 +195,8 @@ mod keyboard;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_mutation.rs"]
 mod lighting;
+#[cfg(feature = "service-lighting-policy-v1")]
+pub(super) use lighting::LightingPolicyRequest;
 #[cfg(all(test, feature = "service-lighting-v1"))]
 pub(super) use lighting::Next as StreamNext;
 #[cfg(feature = "service-lighting-v1")]
@@ -446,7 +451,10 @@ impl Fresh for StorageGuard {
         self.authorize_storage()
     }
 }
-#[cfg(feature = "service-firmware-override-v1")]
+#[cfg(any(
+    feature = "service-firmware-override-v1",
+    feature = "service-lighting-policy-v1"
+))]
 impl Fresh for PreferencesGuard {
     fn verify_health(&self) -> io::Result<()> {
         self.verify_health()
@@ -470,7 +478,10 @@ pub(super) enum Capture {
     /// Saving the user's preferences and touching no device, in any
     /// lifecycle, power or controller state (`PreferencesGuard`); its `Fresh`
     /// never authorizes a read or write.
-    #[cfg(feature = "service-firmware-override-v1")]
+    #[cfg(any(
+        feature = "service-firmware-override-v1",
+        feature = "service-lighting-policy-v1"
+    ))]
     Preferences,
 }
 type Factory =
@@ -972,6 +983,8 @@ impl Runtime {
             #[cfg(test)]
             entered: Rc::default(),
         };
+        #[cfg(feature = "service-lighting-policy-v1")]
+        runtime.retain_public_status(mailbox);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         runtime.publish_gpu_clock_lane(mailbox);
         runtime
@@ -1066,6 +1079,8 @@ impl Runtime {
     #[cfg(not(test))]
     pub(super) fn native(origin: Arc<Origin>, mailbox: &MailboxSource) -> Self {
         let runtime = Self::native_parts(origin, mailbox);
+        #[cfg(feature = "service-lighting-policy-v1")]
+        runtime.retain_public_status(mailbox);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         runtime.publish_gpu_clock_lane(mailbox);
         #[cfg(all(windows, feature = "service-lighting-v1"))]
@@ -1183,7 +1198,10 @@ impl Runtime {
                         sid.to_owned(),
                         session,
                     )?,
-                    #[cfg(feature = "service-firmware-override-v1")]
+                    #[cfg(any(
+                        feature = "service-firmware-override-v1",
+                        feature = "service-lighting-policy-v1"
+                    ))]
                     Capture::Preferences => PreferencesGuard::capture(
                         origin.clone(),
                         custody.clone(),
@@ -1483,8 +1501,10 @@ impl Runtime {
         })
     }
     /// `base` with the saved members a status carries where its pair's write
-    /// capture admits nothing (`project_fan_stop_read_only`), bound to the
-    /// pair's user so another user's view is redacted as an admitted one is.
+    /// capture admits nothing (`project_fan_stop_read_only`) and, with the
+    /// lighting policy, the committed lighting preferences, which read the
+    /// store alone. It is bound to the pair's user so another user's view is
+    /// redacted as an admitted one is.
     #[cfg(feature = "service-fan-stop-v1")]
     fn project_saved_read_only(
         &self,
@@ -1493,17 +1513,21 @@ impl Runtime {
         sid: &str,
         session: u32,
     ) -> io::Result<Snapshot> {
-        Ok(self
-            .project_fan_stop_read_only(base, store, sid, session)?
-            .bind_private_user(sid))
+        let projected = self.project_fan_stop_read_only(base, store, sid, session)?;
+        #[cfg(feature = "service-lighting-policy-v1")]
+        let projected = self.project_lighting_preferences(projected, store)?;
+        Ok(projected.bind_private_user(sid))
     }
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
-    /// managed's Fan Stop automation, the lighting override at `query` and the
-    /// firmware compatibility override. The caller has compared the override
-    /// document with `store`'s bytes (`Storage::current_override`), so the
-    /// lighting member is the typed value the store holds. The saved
-    /// preferences are read once, and only when a member needs them.
+    /// managed's Fan Stop automation, the lighting override at `query`, the
+    /// committed lighting preferences and the firmware compatibility
+    /// override. The caller has compared the override document with
+    /// `store`'s bytes (`Storage::current_override`), so the lighting member
+    /// is the typed value the store holds. The saved preferences are read
+    /// once, and only when a member needs them; the lighting preferences read
+    /// their admitted form apart (`Storage::lighting_preferences`), which
+    /// masks a quarantined aggregate instead of defaulting it.
     pub(super) fn project_saved_members(
         &self,
         projected: Snapshot,
@@ -1537,6 +1561,8 @@ impl Runtime {
         #[cfg(feature = "service-lighting-v1")]
         let projected =
             projected.lighting_intent(store.verified_lighting_override(query)?.as_ref());
+        #[cfg(feature = "service-lighting-policy-v1")]
+        let projected = self.project_lighting_preferences(projected, store)?;
         #[cfg(feature = "service-firmware-override-v1")]
         let projected = projected
             .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;

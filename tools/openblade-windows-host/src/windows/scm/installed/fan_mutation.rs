@@ -1290,7 +1290,10 @@ impl Runtime {
     /// journal reservation and not the device, so an ended owner from another
     /// pair keeps refusing the save until a capture or `temporary_event_needed`
     /// releases it. The store's own transaction and quarantine apply.
-    #[cfg(feature = "service-firmware-override-v1")]
+    #[cfg(any(
+        feature = "service-firmware-override-v1",
+        feature = "service-lighting-policy-v1"
+    ))]
     pub(super) fn preferences_storage(
         &self,
         sid: &str,

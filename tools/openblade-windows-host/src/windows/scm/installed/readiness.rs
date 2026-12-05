@@ -1051,6 +1051,10 @@ async fn serve_connection(
                 | StatusRequest::StepKeyboardBrightness { .. }
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
+                | StatusRequest::SetIndependentLightingOverride { .. }
+                | StatusRequest::PushUniformLightingFrame { .. }
+                | StatusRequest::SetKeyboardLightingControlMode { .. }
+                | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
         )
     {
@@ -1454,6 +1458,9 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
+                // Each waits for the operation gate (`lighting_policy`).
+                | StatusRequest::SetKeyboardLightingControlMode { .. }
+                | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
         )
     {
         RECIPE_BUDGET
@@ -1527,7 +1534,17 @@ async fn serve_mutation(
         // (`Runtime::set_display_brightness_hid_usage`). The Session Agent
         // repeats a held key at about 30 Hz, so an observation per repeat
         // would queue the key-up behind them.
-        if !matches!(request, StatusRequest::SetDisplayBrightnessHidUsage { .. }) {
+        // Nor does a lighting policy request: managed reads its cached status
+        // and its saved preferences, never the device, so each reads the
+        // latest publication (`lighting_policy`).
+        if !matches!(
+            request,
+            StatusRequest::SetDisplayBrightnessHidUsage { .. }
+                | StatusRequest::SetIndependentLightingOverride { .. }
+                | StatusRequest::PushUniformLightingFrame { .. }
+                | StatusRequest::SetKeyboardLightingControlMode { .. }
+                | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
+        ) {
             timeout_at(deadline, source.snapshot(caller, Instant::now()))
                 .await
                 .map_err(|e| Runtime(e.into()))?

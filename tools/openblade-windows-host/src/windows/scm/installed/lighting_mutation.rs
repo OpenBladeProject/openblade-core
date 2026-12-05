@@ -1449,6 +1449,11 @@ fn store_deferred(
 mod controls;
 #[cfg(feature = "service-profiles-v1")]
 pub(in super::super) use controls::{StepRequest, lifetime as step_lifetime};
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "lighting_policy.rs"]
+mod policy;
+#[cfg(feature = "service-lighting-policy-v1")]
+pub(in super::super) use policy::PolicyRequest as LightingPolicyRequest;
 
 #[cfg(test)]
 mod tests {
