@@ -511,7 +511,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
             attempt.completed = true;
             power
         };
-        let power_source = fence.admit(power)?;
+        let power_source = fence.admit(power);
+        // A GPU-only request names a power class that is not admitted as its own
+        // refusal (`RequestPermit::refused`).
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        if power_source.is_none() && permit.gpu_clock_only() {
+            permit.refused(Refusal::PowerChanged);
+        }
+        let power_source = power_source?;
         // A GPU-only operation admits itself, writes nothing and returns the
         // reading it was admitted on, once the adapter, read again after its
         // admission, still has the class it was admitted on.

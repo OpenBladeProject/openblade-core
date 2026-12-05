@@ -433,3 +433,31 @@ async fn a_fatal_storage_capture_failure_in_a_low_power_status_read_fails_the_ex
     assert!(reply.is_err());
     no_hardware(&rig);
 }
+
+/// Managed's `SetGpuClockTuningAsync` runs through `ApplyScopedIntentAsync`,
+/// not `ExecuteScopedMutationAsync`, so it takes no pause site: unlike a
+/// Performance write, it leaves an armed automatic Stop armed.
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+#[tokio::test]
+async fn a_gpu_tuning_request_does_not_pause_an_armed_stop() {
+    use crate::installed::readiness::gpu_clock_offsets::fake::Fake;
+    let fake = Fake::new(0, 0);
+    let rig = armed(Rig::new(files())).await;
+    crate::installed::readiness::tests::mutation::gpu_clock_tuning::compose(
+        &rig,
+        &fake,
+        Arc::default(),
+    );
+    let reply = rig
+        .request(json!({
+            "operation":"setGpuClockTuning","version":92,
+            "requestId":"aaaaaaaa-bbbb-cccc-eeee-000000000001",
+            "value":{"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}},
+            "lifetime":1
+        }))
+        .await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(fake.current(), (125, 500));
+    assert_eq!(automation(&rig).await, (json!(1), json!(0)));
+    rig.stop().await;
+}

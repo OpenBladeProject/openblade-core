@@ -55,6 +55,7 @@ pub(super) const CONTROLLER: &str =
 pub(super) const ADMISSION_LOST: &str =
     "Power or exact-device admission changed before GPU tuning.";
 const CANCELED: &str = "GPU clock tuning was canceled before NVIDIA submission.";
+const DID_NOT_RUN: &str = "GPU clock tuning did not run.";
 const UNOWNED: &str =
     "GPU clock tuning requires confirmed OpenBlade ownership of active HyperBoost.";
 #[cfg(feature = "service-hyperboost-v1")]
@@ -127,6 +128,44 @@ impl Step {
         self.probes
             .as_ref()
             .is_none_or(hyperboost::Probes::journal_safe)
+    }
+}
+
+/// The reply text of a confirmed request whose GPU half ran, or the reply of
+/// one that did not apply. A missing result is the match only when the
+/// prepared half was `Matches`: any other half that returned nothing never ran,
+/// and is reported not applied, never as an unchanged result to commit.
+fn half_reply(
+    half: Option<thermal_gpu::Half>,
+    gpu: Option<&thermal_gpu::Completed>,
+) -> Result<String, Outcome> {
+    match (gpu, half) {
+        (Some(completed), _) if completed.applied => Ok(completed.message.clone()),
+        (Some(completed), _) => Err(Outcome {
+            status: if completed.failed { FAILED } else { BLOCKED },
+            message: completed.message.clone(),
+        }),
+        (None, Some(thermal_gpu::Half::Matches)) => Ok(Subject::GpuClockTuning.unchanged()),
+        (None, _) => Err(Outcome {
+            status: FAILED,
+            message: Subject::GpuClockTuning.not_applied(DID_NOT_RUN),
+        }),
+    }
+}
+
+/// The refusal that precedes a submission: the job was cancelled (managed's
+/// token), or the adapter read again left the class the request was admitted
+/// on (`power_unchanged`). Cancellation wins, as managed checks its token first.
+fn refusal_before_submission(
+    cancelled: &AtomicBool,
+    power_unchanged: bool,
+) -> Option<&'static str> {
+    if cancelled.load(Ordering::Acquire) {
+        Some(CANCELED)
+    } else if !power_unchanged {
+        Some(ADMISSION_LOST)
+    } else {
+        None
     }
 }
 
@@ -210,8 +249,8 @@ impl RequestPermit {
         if self.accepted.load(Ordering::Acquire) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        if cancelled.load(Ordering::Acquire) {
-            return Ok(self.refuse_gpu_clock(CANCELED, BLOCKED));
+        if let Some(refusal) = refusal_before_submission(cancelled, true) {
+            return Ok(self.refuse_gpu_clock(refusal, BLOCKED));
         }
         // 2422-2427: only a classified external source (PluggedIn or UsbC).
         if !matches!(power, 0 | 2) {
@@ -292,11 +331,8 @@ impl RequestPermit {
             if step.admitted().is_none() {
                 return Ok(false);
             }
-            if cancelled.load(Ordering::Acquire) {
-                return Ok(self.refuse_gpu_clock(CANCELED, BLOCKED));
-            }
-            if !power_unchanged {
-                return Ok(self.refuse_gpu_clock(ADMISSION_LOST, BLOCKED));
+            if let Some(refusal) = refusal_before_submission(cancelled, power_unchanged) {
+                return Ok(self.refuse_gpu_clock(refusal, BLOCKED));
             }
             if self.gpu_fenced() {
                 return Ok(false);
@@ -350,17 +386,12 @@ impl RequestPermit {
                 cause => Outcome::blocked(cause.message()),
             }));
         }
-        if let Some(failed) = gpu.filter(|completed| !completed.applied) {
-            // Never retried; an uncertain submission fences every writer.
-            return reply(
-                if failed.failed { FAILED } else { BLOCKED },
-                failed.message.clone(),
-            );
-        }
-        let message = gpu.map_or_else(
-            || Subject::GpuClockTuning.unchanged(),
-            |c| c.message.clone(),
-        );
+        let half = *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)?;
+        // Never retried; an uncertain submission fences every writer.
+        let message = match half_reply(half, gpu) {
+            Ok(message) => message,
+            Err(outcome) => return Ok(Some(outcome)),
+        };
         match self.commit_gpu_tuning(step, proof) {
             Ok(()) => reply(APPLIED, message),
             // Managed's reply when the confirmed intent cannot be saved: the
@@ -493,5 +524,46 @@ impl Runtime {
             )
             .await?;
         Ok(stepped.reply())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use thermal_gpu::{Completed, Half};
+
+    #[test]
+    fn cancellation_and_a_moved_class_refuse_the_submission_in_managed_order() {
+        let (set, clear) = (AtomicBool::new(true), AtomicBool::new(false));
+        assert_eq!(refusal_before_submission(&set, true), Some(CANCELED));
+        assert_eq!(refusal_before_submission(&set, false), Some(CANCELED));
+        assert_eq!(
+            refusal_before_submission(&clear, false),
+            Some(ADMISSION_LOST)
+        );
+        assert_eq!(refusal_before_submission(&clear, true), None);
+    }
+
+    #[test]
+    fn a_missing_result_is_a_match_only_for_the_matches_half() {
+        let unchanged = Subject::GpuClockTuning.unchanged();
+        assert_eq!(half_reply(Some(Half::Matches), None), Ok(unchanged));
+        for half in [
+            None,
+            Some(Half::Relinquished),
+            Some(Half::Unsupported),
+            Some(Half::PairedReuse),
+        ] {
+            let Err(outcome) = half_reply(half, None) else {
+                panic!("{half:?} returned nothing and was not applied");
+            };
+            assert_eq!(outcome.status, FAILED);
+            assert_eq!(
+                outcome.message,
+                "GPU clock tuning write was not applied: GPU clock tuning did not run."
+            );
+        }
+        let applied = Completed::blocked("x");
+        assert!(half_reply(Some(Half::Matches), Some(&applied)).is_err());
     }
 }

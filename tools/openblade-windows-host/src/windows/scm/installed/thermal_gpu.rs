@@ -241,7 +241,7 @@ impl Completed {
         }
     }
 
-    fn blocked(message: impl Into<String>) -> Self {
+    pub(super) fn blocked(message: impl Into<String>) -> Self {
         Self {
             applied: false,
             failed: false,
@@ -315,7 +315,7 @@ impl Subject {
     }
 
     /// Managed `WriteRejected(name, exception)`.
-    fn not_applied(self, detail: &str) -> String {
+    pub(super) fn not_applied(self, detail: &str) -> String {
         format!("{} write was not applied: {detail}", self.name())
     }
 

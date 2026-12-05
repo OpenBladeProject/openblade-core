@@ -1785,6 +1785,10 @@ Deviations from managed, each with its reason:
 - Managed's `Automation.PowerSource`, the class automation last applied, has no
   native counterpart. The class is the one the request's own reading found, and
   a reading that moves before the submission refuses it.
+  The consequence: an override can be stored at a class whose saved destination
+  is not what firmware holds, and with a saved GPU effect reconciliation
+  refuses (`Storage::gpu_incomplete`), so the mismatch lasts until an explicit
+  performance request.
 - No saved policy selecting a destination native can write (an unadmitted
   Custom, or a preset not eligible at the class) refuses the request before any
   write with `No supported performance destination is selected by the current
@@ -1802,8 +1806,30 @@ Deviations from managed, each with its reason:
   (`an_abandoned_call_submits_nothing_late`).
 - A client cannot cancel a native request, which runs to its end whatever its
   client does; the job's cancellation is the request's drop (its deadline) or
-  Stop. The cancellation reply is asserted at the recheck, and a dropped request
-  submits and stores nothing (`a_dropped_request_submits_nothing`).
+  Stop. `refusal_before_submission` (unit-tested) gives the cancellation its
+  managed text and precedence at the recheck, and a dropped request submits and
+  stores nothing (`a_dropped_request_submits_nothing`).
+- A stored GPU tuning blocks the next HyperBoost entry and every reconciliation,
+  which refuse a saved GPU clock effect (the existing deviations of owned
+  HyperBoost and of the reconciliation paths): managed admits a restorable
+  saved tuning at entry. Entry admission is unchanged here; managed-parity
+  entry is a follow-up.
+- Refusal order differs where a refusal needs no reading. Managed classifies the
+  power source first. Native admits the competing controller, the unsettled-row
+  pause and the owned Fan Stop release before the job reads the adapter, so with
+  a battery adapter and a competing controller the reply is the controller's,
+  and with an unsettled row the pause's (`combined_refusals_keep_natives_order`).
+  A Windows power kind that is not external, or an adapter that classifies
+  nothing, replies the power refusal. Each native text is managed's literally.
+- Native-only replies: `HyperBoost ownership changed before GPU tuning.` when
+  ownership ends between admission and submission, and, without a composed GPU
+  lane, managed's unsupported text before any admission check, where managed
+  checks capabilities after admission. A GPU-only half that returns no result
+  is reported not applied unless the offsets already matched
+  (`half_reply`).
+- The lane's own pending reply (`Prepared::Pending`) is reachable only when a
+  submission starts between the fence and `prepare`; the fence refuses every
+  case a test can reach, so that arm is a guard.
 - Native counts an NVML submission as the core and memory sets; the vectors
   compare whether any was made.
 

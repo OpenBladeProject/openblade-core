@@ -193,8 +193,9 @@ async fn disabling_returns_the_offsets_to_the_default() {
     rig.stop().await;
 }
 
-/// Managed's order: power, then the pending confirmation, then HyperBoost,
-/// then the controller; each refusal stores and submits nothing.
+/// Each refusal on its own: power, the pending confirmation, HyperBoost and the
+/// controller. Each stores and submits nothing; `combined_refusals_keep_natives_order`
+/// names the order when two hold at once.
 #[tokio::test]
 async fn each_refusal_stores_and_submits_nothing() {
     // Battery and an adapter that classifies nothing are no external
@@ -282,6 +283,7 @@ async fn a_power_change_before_the_submission_submits_nothing() {
 #[tokio::test]
 async fn a_lost_admission_submits_nothing_and_stores_nothing() {
     let mut replies = std::collections::BTreeSet::new();
+    let mut lost = 0;
     for n in 1..=80 {
         let fake = Fake::new(0, 0);
         let (rig, _) = rig_plugged(&fake);
@@ -297,24 +299,30 @@ async fn a_lost_admission_submits_nothing_and_stores_nothing() {
         // nothing, and a refusal before the submission wrote nothing.
         assert_eq!(applied, saved, "{n}: {reply}");
         assert_eq!(firmware_writes(&rig), 0, "{n}: {reply}");
-        if message == LOST || message.contains("lost its write admission before it was submitted") {
+        if message == LOST {
+            lost += 1;
             assert_eq!(fake.sets(), 0, "{n}: {reply}");
+            assert_eq!(reply["result"]["status"], 2, "{n}: {reply}");
         }
         assert!(applied || !current || fake.sets() > 0, "{n}: {reply}");
         replies.insert(message);
         rig.stop().await;
     }
     assert!(replies.contains(APPLIED), "{replies:?}");
-    // The admission lost at each point it is taken: before the recheck, between
-    // it and the call (the GPU half's own refusal), and after the readback
-    // (the commit's, which keeps the confirmed hardware and stores nothing).
-    assert!(replies.contains(LOST), "{replies:?}");
-    for expected in [
-        "GPU clock tuning write was not applied: GPU clock tuning lost its write admission before it was submitted.",
-        "Confirmed hardware intent could not be committed: write admission was lost before the intent was saved.",
-    ] {
-        assert!(replies.contains(expected), "{expected}: {replies:?}");
-    }
+    // The admission lost before the recheck, and between the job and the call
+    // (the GPU half's own check): both are managed's Blocked write-authority
+    // loss. One lost after the readback keeps the confirmed hardware and stores
+    // nothing.
+    assert!(lost >= 2, "{lost}: {replies:?}");
+    assert!(
+        !replies
+            .iter()
+            .any(|m| m.contains("lost its write admission")),
+        "{replies:?}"
+    );
+    assert!(replies.contains(
+        "Confirmed hardware intent could not be committed: write admission was lost before the intent was saved."
+    ), "{replies:?}");
 }
 
 /// A client that disconnects once its NVML write has begun loses only the
@@ -504,9 +512,15 @@ async fn the_request_publishes_what_the_next_status_read_carries() {
             tuning(true, offsets.0, offsets.1),
             "{n}"
         );
+        // What the next read selects at its class is what the request's own
+        // reading selected: the stored override.
         assert_eq!(
-            published["desiredState"]["performance"],
-            json!({"value":1,"source":if lifetime == 1 { 4 } else { 3 }}),
+            published["desiredState"]["performance"], read["desiredState"]["performance"],
+            "{n}"
+        );
+        assert_eq!(
+            published["desiredState"]["performance"]["source"],
+            if lifetime == 1 { 4 } else { 3 },
             "{n}"
         );
     }
@@ -778,6 +792,85 @@ async fn a_dropped_request_submits_nothing() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(fake.sets(), 0);
     assert_eq!(firmware_writes(&rig), 0);
+    assert!(stored(&rig).is_none());
+    rig.stop().await;
+}
+
+/// Native's order when two refusals hold at once. Managed refuses the power
+/// source first; native admits the controller, the unsettled-row pause and the
+/// owned Fan Stop release before the job reads the adapter (they need no
+/// reading), so those win over the power class. A Windows power kind that is
+/// not external, which the capture reports as a lost admission, is the power
+/// refusal.
+#[tokio::test]
+async fn combined_refusals_keep_natives_order() {
+    // Battery adapter and a competing controller: the controller.
+    let fake = Fake::new(0, 0);
+    let (rig, _) = rig_with(0, BATTERY, MemoryFiles::default(), &fake);
+    rig.custody.controller.store(true, Ordering::Release);
+    let reply = rig.gpu_clock(1, true, 125, 500, 1).await;
+    assert_refused(&rig, &fake, &reply, CONTROLLER, "battery and controller");
+    rig.custody.controller.store(false, Ordering::Release);
+    rig.stop().await;
+    // Windows reports battery, or nothing, beside a full adapter: the power
+    // refusal, where the generic admission text would hide it.
+    for (case, windows) in [("windows battery", Some(true)), ("windows unknown", None)] {
+        let fake = Fake::new(0, 0);
+        let (rig, _) = rig_plugged(&fake);
+        rig.port.state.lock().unwrap().windows_on_battery = Some(windows);
+        let reply = rig.gpu_clock(1, true, 125, 500, 1).await;
+        assert_refused(&rig, &fake, &reply, POWER, case);
+        rig.stop().await;
+    }
+    // An unsettled row and a battery adapter: the pause.
+    let fake = Fake::new(0, 0);
+    let (rig, _) = rig_with(0, FULL, MemoryFiles::default(), &fake);
+    rig.port.state.lock().unwrap().mismatch = true;
+    let unconfirmed = rig.set(1, value(2, 1)).await;
+    assert_eq!(unconfirmed["result"]["status"], 2, "{unconfirmed}");
+    rig.port.state.lock().unwrap().actual = BATTERY;
+    let reply = rig.gpu_clock(2, true, 125, 500, 1).await;
+    assert_eq!(reply["result"]["message"], PENDING, "{reply}");
+    assert_eq!(fake.sets(), 0);
+    rig.stop().await;
+}
+
+/// A GPU submission that becomes uncertain between the request's admission and
+/// its recheck (here, while the adapter is read again) is the fence's refusal:
+/// nothing is submitted or stored.
+#[tokio::test]
+async fn a_fence_raised_before_the_submission_refuses_it() {
+    let fake = Fake::new(0, 0);
+    let (rig, lane) = rig_plugged(&fake);
+    let (driver, raised) = (fake.clone(), lane.clone());
+    rig.port.state.lock().unwrap().on_power = Some(Arc::new(move |read| {
+        if read == 2 {
+            driver.with(|d| {
+                d.sets_fail = true;
+                d.storing_failures = 1;
+                d.lose_on_set = true;
+            });
+            let _ = raised.call_for_tests(|m| {
+                let _ = m.set(
+                    openblade_domain::profile_set::model::GpuClockOffsets {
+                        core_megahertz: 125,
+                        memory_megahertz: 500,
+                    },
+                    true,
+                );
+            });
+            driver.with(|d| {
+                d.sets_fail = false;
+                d.lose_on_set = false;
+            });
+        }
+    }));
+    let reply = rig.gpu_clock(1, true, 125, 500, 1).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status":2,"message":PENDING_PERFORMANCE}),
+        "{reply}"
+    );
     assert!(stored(&rig).is_none());
     rig.stop().await;
 }

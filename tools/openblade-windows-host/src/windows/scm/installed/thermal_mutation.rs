@@ -1763,6 +1763,12 @@ impl Runtime {
         let proof = fresh.authorize();
         fresh.verify_health()?;
         let Some(proof) = proof else {
+            // Managed's `ResolveCurrentPowerSourceAsync` refuses a Windows power
+            // kind that is not external as the request's power refusal.
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            if gpu_clock.is_some() && fresh.on_battery() != Some(false) {
+                return Ok(Stepped::transient(Outcome::blocked(gpu_tuning::POWER)));
+            }
             // An explicit request while the low-power gate is set stores its
             // intent without any read or write, as managed stores it before
             // its write admission refuses (`store_performance_deferred`).
@@ -2404,6 +2410,13 @@ async fn complete_gpu(
     let admitted = permit.fresh.authorize() == Some(proof);
     permit.fresh.verify_health()?;
     if !admitted {
+        // Managed's write-authority loss before the NVIDIA submission.
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        if permit.gpu_clock.is_some() {
+            return Ok(Some(thermal_gpu::Completed::blocked(
+                gpu_tuning::ADMISSION_LOST,
+            )));
+        }
         return Ok(thermal_gpu::unadmitted(half));
     }
     let boundary = *permit
@@ -3290,6 +3303,18 @@ impl Permit for RequestPermit {
         .inspect_err(|error| self.remember_failure(error))
     }
     fn refused(&self, cause: Refusal) {
+        // Managed refuses a power source that is not external with its own
+        // text, whatever stopped the reading from admitting it.
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        if self.gpu_clock.is_some()
+            && matches!(cause, Refusal::PowerChanged | Refusal::UnclassifiedBlocked)
+        {
+            self.set_cause(Cause::GpuClock {
+                message: gpu_tuning::POWER.into(),
+                status: 2,
+            });
+            return;
+        }
         self.set_cause(match cause {
             Refusal::TransactionCapacity => Cause::TransactionCapacity,
             Refusal::CurrentAdmission => Cause::CurrentAdmission,
