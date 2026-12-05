@@ -2282,6 +2282,18 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 return new(false, []);
             }
 
+            // Source-reviewed profiles use model-scoped firmware rules and
+            // have no physical baseline here.
+            if (latestStatus is
+                {
+                    FirmwareCompatibility: FirmwareCompatibilityStatus.ModelScoped,
+                    UnsupportedLaptop: false,
+                }
+                && RazerBladeModelCatalog.Find(modelNumber)?.SupportBasis == BladeSupportBasis.SourceReviewed)
+            {
+                return new(false, []);
+            }
+
             return TestedPlatformCatalog.Assess(
                 modelNumber,
                 latestStatus?.Firmware);

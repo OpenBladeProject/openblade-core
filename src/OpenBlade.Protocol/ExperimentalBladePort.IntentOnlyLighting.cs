@@ -4,13 +4,15 @@ namespace OpenBlade.Protocol;
 
 internal sealed partial class ExperimentalBladePort
 {
-    // RZ09-0370 keyboard effects. Synapse 624's effect encoder, OpenRazer's
-    // standard matrix setters and OpenRGB's blade_14_2021_device all send these
+    // RZ09-0370 and RZ09-0409 keyboard effects. Synapse 624's effect encoder,
+    // OpenRazer's standard matrix setters and OpenRGB's blade_14_2021_device
+    // (0370), and Synapse 630's wired LED-matrix encoder (0409), each send these
     // 03/0A arguments for LED 5: Off [0], Wave [1,dir], Breathing [3,3],
-    // [3,1,RGB] or [3,2,RGB,RGB], Spectrum [4] and Static [6,RGB]. Product 624
-    // declares Wave as LeftRight (left=1, right=2). No source has an effect
-    // getter, so this never queries 0F/82 or 03/8A: brightness and logo keep
-    // their own readback, and the effect stays OpenBlade intent, as in Synapse.
+    // [3,1,RGB] or [3,2,RGB,RGB], Spectrum [4] and Static [6,RGB]. Products 624
+    // and 630 both declare Wave as LeftRight (left=1, right=2). No source has a
+    // wired effect getter, so this never queries 0F/82 or 03/8A: brightness and
+    // logo keep their own readback, and the effect stays OpenBlade intent, as in
+    // Synapse. UsesIntentOnlyMatrixEffects admits each exact product separately.
     internal static byte[] CreateIntentOnlyMatrixEffectArguments(LightingSettings settings) =>
         settings.Effect switch
         {
