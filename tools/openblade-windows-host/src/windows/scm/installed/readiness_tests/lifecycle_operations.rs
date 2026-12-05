@@ -300,7 +300,7 @@ fn vector_caller(row: &Value) -> Caller {
 fn shutdown_request(n: u8) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "operation": "shutdownOpenBlade",
-        "version": 91,
+        "version": 92,
         "requestId": format!("aaaaaaaa-bbbb-4ccc-8ddd-{n:012}"),
     }))
     .unwrap()
@@ -309,7 +309,7 @@ fn shutdown_request(n: u8) -> Vec<u8> {
 fn report_request(n: u8, timestamp: i64, suspending: bool) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "operation": "reportSessionPowerTransition",
-        "version": 91,
+        "version": 92,
         "requestId": format!("aaaaaaaa-bbbb-4ccc-8ddd-{n:012}"),
         "instanceId": "aaaaaaaa-bbbb-4ccc-8ddd-000000000501",
         "instanceStartedQpc": 1000,
@@ -373,7 +373,7 @@ async fn only_the_shutdown_admits_a_non_interactive_caller() {
     let request = |operation: &str, n: u8, body: Value| {
         let mut request = json!({
             "operation": operation,
-            "version": 91,
+            "version": 92,
             "requestId": format!("aaaaaaaa-bbbb-4ccc-8ddd-{n:012}"),
         });
         let body = body.as_object().unwrap().clone();

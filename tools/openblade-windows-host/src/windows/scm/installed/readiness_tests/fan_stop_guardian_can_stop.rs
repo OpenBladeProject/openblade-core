@@ -21,7 +21,7 @@ const OWED: Duration = INTERVAL.saturating_sub(REFRESH_LEAD);
 async fn arm(guarded: &Guarded) {
     let reply = guarded
         .rig
-        .request(json!({"operation": "setFanStopSettings", "version": 91, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000090", "settings": {"automaticEnabled": true, "endMode": 1, "secondsBelowLimits": 3}}))
+        .request(json!({"operation": "setFanStopSettings", "version": 92, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000090", "settings": {"automaticEnabled": true, "endMode": 1, "secondsBelowLimits": 3}}))
         .await;
     assert_eq!(reply["result"], json!({"status": 0, "message": SAVED}));
     let status = guarded.fan_stop().await;
@@ -29,7 +29,7 @@ async fn arm(guarded: &Guarded) {
 }
 
 fn observe_state(n: u32) -> Value {
-    json!({"operation": "observeState", "version": 91, "requestId": format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"), "includeLiveReadings": false, "requestedLiveReadings": 0, "effectiveLiveReadings": 0})
+    json!({"operation": "observeState", "version": 92, "requestId": format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"), "includeLiveReadings": false, "requestedLiveReadings": 0, "effectiveLiveReadings": 0})
 }
 
 impl Guarded {
@@ -305,7 +305,7 @@ async fn another_pair_s_status_offers_no_stop() {
     bind(&guarded).await;
     fresh_observe(&guarded.rig).await;
     assert_eq!(guarded.can_stop().await, true);
-    let get = json!({"operation": "getStatus", "version": 91, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
+    let get = json!({"operation": "getStatus", "version": 92, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
     let elsewhere = Caller {
         session: 8,
         control_session: Some(7),
@@ -593,7 +593,7 @@ async fn a_maintenance_read_that_cannot_start_is_bounded() {
         .store(2, Ordering::Release);
     let reply = guarded.rig.set(1, value(2, 1)).await;
     assert_eq!(reply["result"]["status"], 2, "{reply}");
-    let reply = guarded.rig.request(json!({"operation": "resumeAutomaticFanStop", "version": 91, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000091"})).await;
+    let reply = guarded.rig.request(json!({"operation": "resumeAutomaticFanStop", "version": 92, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000091"})).await;
     assert_eq!(reply["result"]["status"], 0, "{reply}");
     assert_eq!(guarded.fan_stop().await["automationState"], 1, "armed");
     guarded.bounded_without_starting("fenced").await;
@@ -691,7 +691,7 @@ async fn a_status_in_low_power_shows_the_saved_settings_and_offers_no_stop() {
         let status = guarded.fan_stop().await;
         assert_eq!(status["settings"]["automaticEnabled"], true, "{scoped}");
         assert_eq!(status["canStop"], false, "{scoped}");
-        let get = json!({"operation": "getStatus", "version": 91, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
+        let get = json!({"operation": "getStatus", "version": 92, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
         let other = guarded.rig.request_as(get, USER, OTHER).await;
         let other = &other["status"]["fanStopStatus"];
         assert_eq!(other["settings"]["automaticEnabled"], false, "{scoped}");

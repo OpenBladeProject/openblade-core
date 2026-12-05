@@ -135,7 +135,7 @@ The diagnostic's held regular file appears exactly once, with the expected
 PID, handle and name. Its original ETL payload independently confirms the
 x64 layout: object address at offset 0, PID at 8, handle at 12, type index at
 16 and UTF-16LE name at 18. The type index is 42, matching File. This positive
-control validates the attribution layout for this captured event version;
+control validates the attribution layout for this recorded event version;
 it must not silently admit another version. These events are distinct from
 the file-name identity in classic File I/O tracing.
 
@@ -144,13 +144,13 @@ exact `\Device\inpoutx64` match. **No named InpOut client was observed in
 this rundown.** The unnamed File handles prevent a complete named-client
 inventory. A short rundown also does not exclude transient or future opens,
 kernel I/O outside a named handle, AML/SMM access, or another port driver.
-The held-file control proves the captured layout, not universal name coverage
+The held-file control proves the recorded layout, not universal name coverage
 or an exclusive reservation. Raw names and process identities remain local.
 
 ## Meaning for direct control
 
 The catalog and trace narrow the ACPI question, but do not prove that another
-mailbox client cannot run during a test. The corrected handle capture now
+mailbox client cannot run during a test. The corrected handle trace now
 supplies validated named-handle evidence, with no named InpOut client observed
 and explicit coverage limits. Neither result supplies a reservation that
 blocks competing access across the index/data pair and whole transaction.

@@ -152,6 +152,7 @@ internal static class ServiceStatusSnapshotComparer
             && left.LogoLightingModes.SetEquals(right.LogoLightingModes)
             && left.OneShotLaptopControls.SetEquals(right.OneShotLaptopControls)
             && left.HostManagedLaptopControls.SetEquals(right.HostManagedLaptopControls)
+            && left.KeyboardEffectReadbackUnavailable == right.KeyboardEffectReadbackUnavailable
             && left.ChargeLimits.SetEquals(right.ChargeLimits)
             && left.SupportsKeyboardBrightness == right.SupportsKeyboardBrightness
             && left.SupportsBreathingColorSelection == right.SupportsBreathingColorSelection

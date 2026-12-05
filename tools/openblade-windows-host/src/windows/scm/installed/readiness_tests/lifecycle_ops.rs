@@ -75,7 +75,7 @@ impl LifecycleProbes {
 impl Rig {
     async fn shutdown(&self, n: u8) -> Value {
         self.request_as(
-            json!({"operation":"shutdownOpenBlade","version":91,"requestId":format!("aaaaaaaa-bbbb-cccc-eeef-{n:012}")}),
+            json!({"operation":"shutdownOpenBlade","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-eeef-{n:012}")}),
             SYSTEM,
             SID,
         )
@@ -180,7 +180,7 @@ async fn installed_report_during_a_write_is_answered_without_touching_it() {
     let mut set = hold_first_write(&rig, &release, 1, value(2, 1)).await;
     let report = rig.request(json!({
         "operation": "reportSessionPowerTransition",
-        "version": 91,
+        "version": 92,
         "requestId": "aaaaaaaa-bbbb-cccc-eeef-000000000001",
         "instanceId": "aaaaaaaa-bbbb-4ccc-8ddd-000000000501",
         "instanceStartedQpc": 1000,

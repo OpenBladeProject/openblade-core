@@ -4,7 +4,7 @@
   "producerMethod": "OpenBlade.Service.Tests.NativeThermalEdgeFixtureTests.WriteCurrentManagedWireAndPolicyFixtures",
   "producerSource": "tests/OpenBlade.Service.Tests/NativeThermalEdgeFixtureTests.cs",
   "producerSourceSha256": "611e37303756099f048cf65d2d6889cade48d2739eae8433874d1e59c2b95254",
-  "classification": "Actual managed IPC91 codec output and current PersistentOverrideStore schema 10 and ProfileStore schema 27 documents from fresh supplied private roots. The frozen persisted inputs are the earlier schema 8 and schema 25 managed documents, kept as migration cases. No installed runtime, firmware or hardware observation.",
+  "classification": "Actual managed IPC92 codec output and current PersistentOverrideStore schema 10 and ProfileStore schema 27 documents from fresh supplied private roots. The frozen persisted inputs are the earlier schema 8 and schema 25 managed documents, kept as migration cases. No installed runtime, firmware or hardware observation.",
   "originalLegacyInputs": [
     {
       "name": "get-status-v79.frames",
@@ -24,21 +24,21 @@
   ],
   "generated": [
     {
-      "name": "get-status-v91.frames",
+      "name": "get-status-v92.frames",
       "length": 7309,
-      "sha256": "ded2fe5a55f076b57bb8b0b8124447d5a5ba0443724757f2e00024f10b9a184f",
+      "sha256": "94a6c729b25f1420422134c54ceec3fa27562f62814f64f9887f7702c76be052",
       "producer": "IpcMessageCodec"
     },
     {
-      "name": "observe-state-v91.frames",
+      "name": "observe-state-v92.frames",
       "length": 7268,
-      "sha256": "dd31bd0b1da70f09fc45598a0aa5cc7a3b6efdf87d106a1aa918f1aa9df1133d",
+      "sha256": "dd569ddeb07a87fb35977a1228076df12f6373ea7a9916da10266d0dba5063f3",
       "producer": "IpcMessageCodec"
     },
     {
-      "name": "subscribe-status-v91.frames",
+      "name": "subscribe-status-v92.frames",
       "length": 14409,
-      "sha256": "1f0bcd90e96002dd1ca2635ea93f8d71a15f73fad07fdabd2da1e62d62ec1d5d",
+      "sha256": "b4c82c8108be465ed38aa4b1ccc106c69bee665499e9e0099e01aa4963994130",
       "producer": "IpcMessageCodec"
     },
     {

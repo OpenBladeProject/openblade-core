@@ -111,7 +111,7 @@ fn guarded_over(files: MemoryFiles) -> Guarded {
 }
 
 fn mode(n: u8, mode: i32) -> Value {
-    json!({"operation": "setFanStopMode", "version": 91, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "mode": mode})
+    json!({"operation": "setFanStopMode", "version": 92, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "mode": mode})
 }
 
 impl Guarded {
@@ -194,7 +194,7 @@ impl Guarded {
     /// ObserveState with no live readings as readiness creates it: whether
     /// it read the device.
     async fn observes(&self) -> bool {
-        let request: StatusRequest = serde_json::from_value(json!({"operation":"observeState","version":91,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).unwrap();
+        let request: StatusRequest = serde_json::from_value(json!({"operation":"observeState","version":92,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).unwrap();
         let mut source = self.rig.source.lock().await;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         let observation =
@@ -1875,7 +1875,7 @@ mod lighting {
 
     async fn set(rig: &Rig, n: u8, settings: &str) -> Value {
         let request = format!(
-            r#"{{"operation":"setLightingOverride","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
+            r#"{{"operation":"setLightingOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
         )
         .into_bytes();
         rig.request_payload("setLightingOverride", request, USER, SID)

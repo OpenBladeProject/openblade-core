@@ -157,7 +157,7 @@ ideas. Retain local evidence outside worktrees before deleting them.
    reviewer; never label that review Claude. Do not blindly retry a started
    Claude invocation. Verify actionable claims against source and focused tests.
 6. Run focused checks first, then required repository/full-solution and selected
-   CI lanes at the final commit. Capture source/base SHA, commands, exit codes,
+   CI lanes at the final commit. Record source/base SHA, commands, exit codes,
    counts and limitations. Inspect UI when applicable. Do not equate tests with
    proof of unchanged ownership or UI synchronization; review those explicitly.
 7. Refresh from main and recalculate version impact before readiness/merge.

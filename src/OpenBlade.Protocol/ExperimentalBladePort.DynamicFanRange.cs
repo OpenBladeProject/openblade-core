@@ -6,7 +6,7 @@ internal sealed partial class ExperimentalBladePort
 {
     internal static bool UsesDynamicExperimentalFanRange(ExperimentalBladeModel model) =>
         model.ProductId is 0x0234 or 0x024C or 0x0245 or 0x0253 or 0x0246 or 0x0268 or 0x026F
-            or 0x0270 or 0x0276 or 0x028C or 0x028A or 0x028B
+            or 0x0270 or 0x0276 or 0x0279 or 0x028C or 0x028A or 0x028B
             or 0x02B6 or 0x02B7 or 0x02B8 or 0x02C7 or 0x0255 or 0x02C5;
 
     private static bool SupportsDynamicBatteryFixedFans(ExperimentalBladeModel model) => model.ProductId is 0x02C7 or 0x02C5;

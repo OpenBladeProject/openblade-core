@@ -4,7 +4,7 @@
 
 English | [简体中文](zh-CN/experimental-blade-support.md) | [Русский](ru-RU/experimental-blade-support.md)
 
-These twenty-one laptop families are officially supported using reviewed exact-model
+These twenty-two laptop families are officially supported using reviewed exact-model
 Synapse and upstream sources. OpenBlade recognizes them automatically in both
 stable and pre-release builds. Physical validation is tracked separately for each
 model and feature; source-reviewed support does not claim complete hardware
@@ -21,7 +21,8 @@ installed; PawnIO supplies CPU temperatures only.
 
 | Models | Lighting controls |
 | --- | --- |
-| RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0370, RZ09-0409, RZ09-0508 | Keyboard brightness; logo Off, Static and Breathing |
+| RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0406, RZ09-0508 | Keyboard brightness; logo Off, Static and Breathing |
+| RZ09-0370, RZ09-0409 | Brightness; keyboard Off, Static, Breathing, Spectrum and Wave; logo Off, Static and Breathing. The keyboard does not report its current effect, so a profile with an effect re-applies it on power, profile and resume changes. |
 | RZ09-0300, RZ09-0351, RZ09-0369 | Keyboard brightness |
 | RZ09-0301 | Brightness; keyboard Off, Static, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls |
 | RZ09-0421 | Brightness; keyboard Off, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter |
@@ -43,7 +44,7 @@ map and remain unavailable. Host-drawn effects on RZ09-0509 and RZ09-0510 are
 not established. The added controls
 use exact-model source evidence; physical validation remains pending. Existing
 lighting backends retain their own admission. See the
-[lighting review](source-reviewed-lighting.md) for all 23 profiles, MCU-first
+[lighting review](source-reviewed-lighting.md) for all 24 profiles, MCU-first
 and upstream evidence, frame/input mapping and remaining gaps.
 
 ## Available controls
@@ -178,6 +179,17 @@ Fixed fans and curves are available in Balanced. Preset changes from manual
 control require Automatic handback to preserve range continuity.
 Physical validation is pending. See the [exact-model review](source-reviewed-blades-issue-949.md)
 for source pins and limits for all three exact profiles.
+
+### Blade 17 Mid 2021
+
+| Laptop | Model | Available controls |
+| --- | --- | --- |
+| Blade 17 (Mid 2021) | `RZ09-0406` | Balanced/Custom on full-power AC; CPU Low/Medium/High/Boost, GPU Low/Medium/High; Automatic, fixed fans and curves at 2300–4300 RPM in Balanced; keyboard brightness; logo Off, Static and Breathing |
+
+It follows the Blade 15 Advanced (Mid 2021) rules above, using its own fan
+range. Charge limits, Maximum Fans, keyboard effects, HyperBoost and
+driver/THX integrations are unavailable. Physical validation is pending. See the
+[RZ09-0406 source review](source-reviewed-blades-issue-1048.md).
 
 The following detailed control notes apply to the earlier five models.
 

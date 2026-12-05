@@ -96,7 +96,7 @@ ACPI.sys, including their different namespace addressing, in
 
 ## Meaning for a finite caller challenge
 
-The [earlier passive observation](so6120-mailbox-runtime-observation.md) captured
+The [earlier passive observation](so6120-mailbox-runtime-observation.md) recorded
 112 Event 7 records (56 starts and 56 finishes) for 16 method names, including
 EC query activity, with no `TBCC` or `ECRR` name and no reported event/buffer
 loss. This proves that normal root evaluation activity was instrumented during
@@ -115,7 +115,7 @@ observed root names with the reviewed AML caller graph and the exact installed
 client/DSP evidence described in
 [the ACPI/vendor transport review](so6120-acpi-vendor-transport.md). A root with
 an unknown descendant path remains unresolved; a start/finish pair alone cannot
-clear it. No `TBCC` caller in the captured AML set and no target literal in a
+clear it. No `TBCC` caller in the collected AML set and no target literal in a
 bounded client catalog are scoped negative evidence, not global unreachability.
 
 A target-name hit or a reviewed root reaching the target identifies a possible

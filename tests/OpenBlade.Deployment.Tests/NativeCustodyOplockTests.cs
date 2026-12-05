@@ -204,10 +204,12 @@ public sealed partial class ManagedMailboxCorrectionTests
     }
 
     // Publish's cleanup of its own unpublished file meets the holder's
-    // break too, and does not wait for it either. A holder that shares
-    // delete lets the cleanup mark the file, which goes when the holder
-    // closes; one that does not refuses the cleanup at once and keeps it,
-    // as a power loss would. A holder that acknowledges lets Publish finish.
+    // break too, and does not wait for it beyond the bound either. A batch
+    // holder that shares delete fails the reopen with the unawaited break, and
+    // the cleanup's POSIX delete then removes the file's name at once. One
+    // that does not share delete refuses the cleanup too, so the file is kept,
+    // as a power loss would keep it. A holder that acknowledges lets Publish
+    // finish.
     [Theory]
     [InlineData(FileShare.Read | FileShare.Delete, false)]
     [InlineData(FileShare.Read, false)]
@@ -233,12 +235,19 @@ public sealed partial class ManagedMailboxCorrectionTests
                 Assert.Equal(bytes, WindowsNativeEpochFiles.ReadBounded(published));
                 return;
             }
-            var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
-            int code = share.HasFlag(FileShare.Delete) ? NativeCustodyAdmission.OplockBreakInProgress : NativeCustodyAdmission.SharingViolation;
-            Assert.All(failures, failure => Assert.Equal(code, Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
             holder.Dispose();
             Assert.False(File.Exists(path));
-            Assert.Equal(share.HasFlag(FileShare.Delete) ? 0 : 1, Directory.EnumerateFiles(root, "receipt-*.tmp").Count());
+            if (share.HasFlag(FileShare.Delete))
+            {
+                var failure = Assert.IsType<IOException>(error);
+                Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress, Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode);
+                Assert.Empty(Directory.EnumerateFiles(root, "receipt-*.tmp"));
+                return;
+            }
+            var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
+            Assert.All(failures, failure => Assert.Equal(NativeCustodyAdmission.SharingViolation,
+                Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
+            Assert.Single(Directory.EnumerateFiles(root, "receipt-*.tmp"));
         }
         finally { holder?.Dispose(); RemoveFixture(files, root); }
     }

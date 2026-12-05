@@ -2134,6 +2134,21 @@
             ]
           },
           {
+            "feature": "KeyboardBuiltInEffectsWithoutEffectReadback",
+            "basis": "SynapseAndUpstreamSourceBackedWithoutPhysicalValidation",
+            "sources": [
+              "evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json",
+              "https://apps.razer.com/synapse/products/624/mw/6737.6b47e5cb8059a1bdacfb.js;SHA256=C36EFB8BD1F15DC65F8C235895EFA5F20A59D71D45BC6D22BF92D88C9C8D79F7",
+              "https://apps.razer.com/synapse/products/624/mw/main.c661207b6abe5eb319cb.js;SHA256=50DFF3488639F22BD3890596A047378D14CB52334A49EDDCEDDAFC7EAF0669C2",
+              "https://apps.razer.com/synapse/products/624/mw/rzDevice25.1672779ed3e58b9415ca.js;SHA256=F696504C78559A2E04E503F8CF7B069D87F1298BFB767677912CD649EEB49456",
+              "https://apps.razer.com/synapse/products/624/ui/static/js/main.2709843a.js;SHA256=48359BAFE13C56156017A81A72E82CEDB3F44BAD5A52BB921D4FBE96E1F1A1FE",
+              "https://apps.razer.com/synapse/products/624/mw/rzDevice25LedMatrix.41a9a87e480e7e8e752a.js;SHA256=9BBA49FAE78CF93BB397A4EE76BDD147234C83DA5BFE63FF412A25E2143125CE",
+              "https://apps.razer.com/synapse/products/624/mw/rzDevice25LedMatrixBlade.c61a8d4fcda5f10441ea.js;SHA256=9293920B3D6B4065F4539972C8A69E87FF3C79354309F6BA214FA4D8BD430CAF",
+              "https://apps.razer.com/synapse/products/624/mw/rzDevice25LedMatrixBlade2.58b0677575a642f3900f.js;SHA256=1D0A0B7FDB95DE34A8D14BB9F3E8C20B3D84E9F68A5D8470BEA5FA8621CEE958",
+              "https://apps.razer.com/synapse/products/624/mw/rzDevice25LedMatrixBladeWattage.42a7744269064ea241c2.js;SHA256=A83F5FE396DABF9D5FB1AA1DAF77CC65E0927BE2D23EDDD4CC3A19633AC002F5"
+            ]
+          },
+          {
             "feature": "AutomaticFanHandback",
             "basis": "SynapseSourceBackedWithoutPhysicalValidation",
             "sources": [
@@ -2239,7 +2254,7 @@
             ]
           },
           {
-            "feature": "KeyboardEffectsFramesAndHyperBoost",
+            "feature": "HostDrawnEffectsFramesAndHyperBoost",
             "basis": "NotEstablished",
             "sources": [
               "https://apps.razer.com/synapse/products/624/mw/6737.6b47e5cb8059a1bdacfb.js;SHA256=C36EFB8BD1F15DC65F8C235895EFA5F20A59D71D45BC6D22BF92D88C9C8D79F7",
@@ -4068,6 +4083,20 @@
             ]
           },
           {
+            "feature": "KeyboardBuiltInEffectsWithoutEffectReadback",
+            "basis": "SynapseSourceBackedWithoutPhysicalValidation",
+            "sources": [
+              "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json",
+              "https://apps.razer.com/synapse/products/630/mw/main.6098ef0f83a9cd1c24a9.js;SHA256=57D83A4D3928BE973205AF873268D65662A1833452165EA8199F816D27BAB51B",
+              "https://apps.razer.com/synapse/products/630/mw/6737.71d0d0b36aad77ffb446.js;SHA256=80A872631CBD5E16F713467DA13B9B7D76889487E22A6CE3DB854A15E1631558",
+              "https://apps.razer.com/synapse/products/630/mw/rzDevice25.7fc62fb8a269279f7b9e.js;SHA256=940EE59B6B034BEE82B77779323617F817D8D400F7BF526058BFD10CDC1568BA",
+              "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrixBlade.5258f7f0a1f14ad07643.js;SHA256=494AD54804E7DBFB10CA6D405EB4A307B6DDF614BC5013C01280135E4CAA972F",
+              "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrixBladeWattage.cb42c79fefbfdc6d1216.js;SHA256=E75F29F664214B9F08295F22CBDB2B75614E0D0240B0D0044E18DE2ED1621325",
+              "https://apps.razer.com/synapse/products/630/ui/static/js/main.64a01e0e.js;SHA256=1C5A6D450F5E544FE8855FFF92D95BC3ABCE2697574CC58D37AA76817D9F95E5",
+              "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrix.0bdbcce58345eb489009.js;SHA256=CAFDC975CC5A5E1B69EE0145B84B91B52EF6AFDABE19BF2B481067A58A3B8279"
+            ]
+          },
+          {
             "feature": "AutomaticFanHandback",
             "basis": "SynapseSourceBackedWithoutPhysicalValidation",
             "sources": [
@@ -4166,7 +4195,7 @@
             ]
           },
           {
-            "feature": "KeyboardEffectsFramesAndHyperBoost",
+            "feature": "HostDrawnEffectsFramesAndHyperBoost",
             "basis": "NotEstablished",
             "sources": [
               "https://apps.razer.com/synapse/products/630/mw/main.6098ef0f83a9cd1c24a9.js;SHA256=57D83A4D3928BE973205AF873268D65662A1833452165EA8199F816D27BAB51B",
@@ -4182,6 +4211,163 @@
       },
       "physicalBackendEvidence": [],
       "windowsRegistryProductName": "Blade 15 Advanced Model (Mid 2021) - RZ09-0409",
+      "windowsControlUsage": null
+    },
+    {
+      "modelNumber": "RZ09-0406",
+      "productName": "Razer Blade 17",
+      "modelYear": 2021,
+      "usbVendorId": "1532",
+      "usbProductId": "0279",
+      "supportBasis": "SourceReviewed",
+      "isOfficiallySupported": true,
+      "hasPhysicalValidation": false,
+      "experimentalProfile": {
+        "supportsBatteryProtection": false,
+        "evidenceSource": "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js",
+        "adapterPowerEvidenceSource": "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js",
+        "features": [
+          {
+            "feature": "PerformanceAndCustomCpu0To3Gpu0To2",
+            "basis": "SynapseSourceBackedWithoutPhysicalValidation",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "IndependentKeyboardBrightnessAndLogo",
+            "basis": "SynapseSourceBackedWithoutPhysicalValidation",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "AutomaticFanHandback",
+            "basis": "SynapseSourceBackedWithoutPhysicalValidation",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "FixedAndCurveFanWrites",
+            "basis": "SynapseSourceBackedPresetFixedAndAcCurvesWithFreshDynamicFanRanges",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "ManualFanRangeBalanced2300To4300Step100",
+            "basis": "SynapseSourceBackedFixedAndHostCurveWithFreshDynamicRangeWithoutPhysicalValidation",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "ManualBaselinePerformanceChanges",
+            "basis": "PresetChangesRequireFreshDestinationRangeContinuity",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "ChargeLimits50To80Step5AndOff",
+            "basis": "NotEstablished",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "MaximumFans",
+            "basis": "NotEstablished",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "AdapterPowerClassification",
+            "basis": "SynapseSourceBacked",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          },
+          {
+            "feature": "OrdinaryThermalControlsOnUnclassifiedExternalPower",
+            "basis": "SynapseSourceBackedWithoutPhysicalValidation",
+            "sources": [
+              "evidence/source-reviewed-blades/2026-11-14-unclassified-external-thermal.json"
+            ]
+          },
+          {
+            "feature": "KeyboardEffectsFramesAndHyperBoost",
+            "basis": "NotEstablished",
+            "sources": [
+              "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+              "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+              "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+              "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"
+            ]
+          }
+        ]
+      },
+      "physicalBackendEvidence": [],
+      "windowsRegistryProductName": "Blade 17 (Mid 2021) - RZ09-0406",
       "windowsControlUsage": null
     },
     {

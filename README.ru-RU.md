@@ -44,6 +44,7 @@ Razer Blade. Оно позволяет настраивать производи
 | Razer Blade 15 (2022) | `RZ09-0421` |
 | Razer Blade 17 (2022) | `RZ09-0423` |
 | Razer Blade 14 (2021) | `RZ09-0370` |
+| Razer Blade 17 (середина 2021 года) | `RZ09-0406` |
 | Razer Blade 15 Advanced (середина 2021 года) | `RZ09-0409` |
 | Razer Blade 15 Base (начало 2021 года) | `RZ09-0369` |
 | Razer Blade 15 Base (начало 2020 года) | `RZ09-0328` |
@@ -59,9 +60,8 @@ OpenBlade показывает доступные для вашей модели
 а функции моделей и сведения о тестировании — в [руководстве по поддержке моделей](docs/ru-RU/experimental-blade-support.md).
 
 Если вашего ноутбука Razer нет в списке, выберите в OpenBlade пункт
-**Помочь добавить поддержку**. Сохраните отчёт об идентификации, затем следуйте
-[руководству Synapse Observer](https://github.com/OpenBladeProject/synapse-observer#send-evidence),
-чтобы собрать и отправить данные о своей модели.
+**Помочь добавить поддержку**, сохраните отчёт об идентификации и приложите его к
+[запросу на поддержку](https://github.com/OpenBladeProject/openblade-core/issues/new?template=device-support.yml).
 
 <a id="features"></a>
 ## Возможности
@@ -125,8 +125,7 @@ OpenBlade работает самостоятельно. Если вы хоти�
 [руководстве разработчика](docs/developer-guide.md). Правила участия в проекте
 приведены в [AGENTS.md](AGENTS.md) и [VERSIONING.md](VERSIONING.md).
 
-Связанные репозитории: [документация пользователя](https://github.com/OpenBladeProject/openblade-docs),
-[Synapse Observer](https://github.com/OpenBladeProject/synapse-observer) и
+Связанные репозитории: [документация пользователя](https://github.com/OpenBladeProject/openblade-docs) и
 [фирменные материалы](https://github.com/OpenBladeProject/openblade-branding).
 
 <a id="license"></a>

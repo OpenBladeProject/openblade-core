@@ -59,7 +59,7 @@ apply and forget the last target, so the next confirmed status applies again.
 
 | Managed | Native |
 | --- | --- |
-| `Observe`, `MarkUnavailable` | `power_mode::Automation::observe`, `unavailable`; the status is decoded by `power_mode/status.rs` from the v91 status the Agent's subscription already verified |
+| `Observe`, `MarkUnavailable` | `power_mode::Automation::observe`, `unavailable`; the status is decoded by `power_mode/status.rs` from the v92 status the Agent's subscription already verified |
 | Loop wiring | `power_mode::publish_status`, called by `installed_monitor` for each status update, as the other status roles are |
 | `RunApplyAsync` | `power_mode::serve` and `run_one`: one runner owned by the feature lifetime |
 | `WindowsPowerModeController` | `power_mode/windows.rs` (`UserPowerModes`), behind the `Supplier` port |

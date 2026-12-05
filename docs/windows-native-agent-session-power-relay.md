@@ -29,7 +29,7 @@ callback never unwinds into Windows and always returns 0 (`:104-132`).
 
 `OnPowerNotification` (`SessionPowerTransitionRelay.cs:48-110`) maps type 4 to
 suspend and types 7 and 18 to resume and ignores every other type and a
-repeated direction. Each transition is a new request: protocol 91, a new
+repeated direction. Each transition is a new request: protocol 92, a new
 request id, the relay instance and its start (QPC at construction), the next
 sequence, the QPC timestamp and the kind.
 

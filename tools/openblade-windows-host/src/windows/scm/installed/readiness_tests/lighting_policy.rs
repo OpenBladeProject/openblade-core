@@ -41,7 +41,7 @@ const FOREIGN: &str = "S-1-5-21-111-222-333-1002";
 fn request(n: u8, operation: &str, body: Value) -> Value {
     let mut request = json!({
         "operation": operation,
-        "version": 91,
+        "version": 92,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
     });
     let members = request.as_object_mut().unwrap();
@@ -156,7 +156,7 @@ fn reply(response: &Value) -> (i64, &str) {
 /// The status another user of the console session reads.
 async fn foreign_status(rig: &Rig) -> Value {
     rig.request_as(
-        json!({"operation":"getStatus","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}),
+        json!({"operation":"getStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}),
         USER,
         FOREIGN,
     )

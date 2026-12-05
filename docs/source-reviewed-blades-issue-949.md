@@ -46,6 +46,77 @@ NotEstablished decision for each model; keyboard-driver and audio integration
 are not admitted. Software tests cover failure and recovery, while physical
 setting changes, restoration and lifecycle behavior remain untested.
 
+## RZ09-0409 BIOS package review for issue #1032
+
+The [Razer BIOS 2.02 updater](https://mysupport.razer.com/app/answers/detail/a_id/5589)
+is a 9,997,056-byte NSIS carrier named `RazerUpdater_v1.1.1.3_CH570-BIOSv0202.exe`.
+Windows validated its Razer USA Ltd. Authenticode signature. We used
+[7-Zip 26.06](https://github.com/ip7z/7zip/releases/tag/26.06) to list and extract
+the selected members and [UEFIExtract A76](https://github.com/LongSoft/UEFITool/releases/tag/A76)
+to generate a structural report for the BIOS image. Both tools ran offline
+against the downloaded bytes. The updater and its payloads were treated as data.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Razer BIOS carrier | 9,997,056 | `79D1AC3BA8E74F84C5E9AF9CA47865A9BB8B5743C0EE8BE90E5CB33FC7803B09` |
+| `CH570_0202.bin` | 33,554,432 | `2F6053079DD2FAA25AA1354176523215194EDDA1E173BD2B224CCB0BFBCFE510` |
+| `CH570_0202_FWU.bin` | 3,736,960 | `360CE5C334462FBEF17556A43E4E5250999F6CA88C72ED76C3B97243DB5BC3EC` |
+
+`torden.ini` lists RZ09-0409 with subsystem IDs `1A582017`, `1A582018`, and
+`1A58201A`. All three leave `ECVER` and `ECExec` blank. The selected
+`FlashAFUWin.bat` identifies `CH570_0202.bin` as the host BIOS payload and
+`CH570_0202_FWU.bin` as the Intel Management Engine update. The BIOS report
+identifies Intel descriptor, ME, and BIOS regions. Its `HidKeyboardDxe` entry
+is a host UEFI driver. The archive inventory and parsed regions yielded no
+separately attributable keyboard MCU or embedded-controller image. The
+structural report cannot rule out unidentified embedded content.
+
+The [pinned Synapse product 630 manifest review](https://github.com/OpenBladeProject/blade-driver-catalog/blob/7898de4c8e77aeb6481af67505e0b291d4120ae4/evidence/source-reviews/rz09-0409.json#L9-L25)
+lists the Windows driver `NormalDriver_PID0276Drv` and `BladeDLL` as the
+declared resources. The signed driver archive contains Windows installation
+files and no separately attributable keyboard firmware member. The inspected
+`BladeNative` export table has no keyboard-effect API.
+
+### Exact Synapse keyboard lighting
+
+Razer's [lighting-engine manifest for product 630](https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_630_0.json)
+selects interface 2 and `rzDevice25LedMatrixSkipSetEffect` for the wired
+device. The manifest SHA-256 is
+`BF643510DFD4EDAAAC505FDEB63A3588122F644045DA17D64F4DFE73D48CD808`.
+The pinned middleware selects the legacy `03/0A` effect setter and
+`03/0B` RGB row writer.
+
+| Synapse product 630 resource | SHA-256 |
+| --- | --- |
+| [Product effect options](https://apps.razer.com/synapse/products/630/mw/main.6098ef0f83a9cd1c24a9.js) | `57D83A4D3928BE973205AF873268D65662A1833452165EA8199F816D27BAB51B` |
+| [Wired middleware dispatcher](https://apps.razer.com/synapse/products/630/mw/rzDevice25.7fc62fb8a269279f7b9e.js) | `940EE59B6B034BEE82B77779323617F817D8D400F7BF526058BFD10CDC1568BA` |
+| [Wired matrix effect encoder](https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrix.0bdbcce58345eb489009.js) | `CAFDC975CC5A5E1B69EE0145B84B91B52EF6AFDABE19BF2B481067A58A3B8279` |
+
+An [exact-device Synapse capture](https://github.com/openrazer/openrazer/issues/1574#issuecomment-939770310)
+contains eleven sequences of rows 0 through 5 followed by Custom activation.
+The device descriptor identifies `1532:0276`. The capture records outgoing
+reports for those operations. It contains no effect readback or restoration
+round trip. The PCAP SHA-256 is
+`6A9E3DACE703FCD75C2FB2B24CDE4813A8E79AC5050784FA956A1475C550C04F`.
+
+The [shared Synapse library](https://apps.razer.com/synapse/products/630/mw/rzDevice25.7fc62fb8a269279f7b9e.js)
+defines a `0F/82` Chroma getter. The [middleware caller](https://apps.razer.com/synapse/products/630/mw/6737.71d0d0b36aad77ffb446.js)
+uses it on its Bluetooth branch. Its wired branch uses cached profile
+settings. The reviewed RZ09-0421 CH580 image makes `0F/82` a candidate to
+investigate, but the shared library and CH580 use different request
+lengths. On exact `0276`, OpenBlade offers Off, Static, Breathing, Spectrum
+and Wave using the pinned Synapse 630 encoder, through the same intent-only
+path as RZ09-0370. The active effect stays OpenBlade intent, as in Synapse;
+brightness and logo keep their own readback. A profile with an effect applies
+it again on full power, profile and resume transitions.
+Host-rendered effects still need exact-model ownership and restoration evidence.
+
+### Fixed-speed fan report
+
+The diagnostic export in [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032)
+predates the failed 3700 RPM request. An export immediately after that failure
+would help distinguish a pre-submission rejection from a controller response.
+
 ## Late-2019 identity evidence
 
 The [owner's primary system report](https://forum.manjaro.org/t/login-screen-not-showing-up-50-of-time-nvidia/83863)

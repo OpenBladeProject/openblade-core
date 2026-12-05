@@ -167,7 +167,7 @@ public sealed partial class ManagedMailboxCorrectionTests
     // be: a batch oplock on a file opened for reading with the given sharing,
     // or a read and handle-caching oplock on a directory listed sharing
     // nothing. Disposing it closes the handle, which ends the break.
-    private sealed class UnacknowledgedOplock : IDisposable
+    private sealed class UnacknowledgedOplock : IOplockHolder
     {
         private const uint GenericRead = 0x80000000, ListDirectory = 0x00000001, OpenExisting = 3, Overlapped = 0x40000000, BackupSemantics = 0x02000000;
         private const uint RequestBatchOplock = 0x00090008, RequestOplock = 0x00090240;
@@ -217,7 +217,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         }
 
         // The oplock request completes when its break starts.
-        internal bool BreakRequested => completed.WaitOne(0);
+        public bool BreakRequested => completed.WaitOne(0);
 
         public void Dispose()
         {

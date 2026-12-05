@@ -36,7 +36,7 @@ Only one host can hold the fixed protected lease. A prior session without a
 matching resolved closure blocks enrollment even if its process has exited;
 that situation requires explicit reconciliation.
 
-Use a normal-user copy of the matching Capture client, such as the build output;
+Use a normal-user copy of the matching `OpenBlade.Capture` client, such as the build output;
 the client does not need access to the protected payload. The administrator-owned
 receipt under `C:\ProgramData\OpenBladeCpuVoltageSessions` grants the enrolled
 user read access and binds the pipe to the host process identity.

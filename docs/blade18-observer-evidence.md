@@ -1,12 +1,12 @@
-# Blade 18 Synapse Observer evidence
+# Blade 18 legacy evidence
 
 Tracking: [#739](https://github.com/OpenBladeProject/openblade-core/issues/739).
 
-The [Observer bundle](https://github.com/user-attachments/files/33499731/blade-evidence-20261015-1459.zip)
+The [legacy recording bundle](https://github.com/user-attachments/files/33499731/blade-evidence-20261015-1459.zip)
 identifies Razer `Blade 18 - RZ09-0484`, USB `1532:02A0`, BIOS `2.09`.
 BIOS and regional SKU are provenance, not new admission restrictions.
 The ZIP SHA-256 is `2833BE5F8D02445050872A4E577648A8CB5337A4455CB9E68335B77B8E2736F2`;
-the collector is `0.2.8+1046bac54a76292762ca94cd376371667780b90f`.
+the recording tool build is `0.2.8+1046bac54a76292762ca94cd376371667780b90f`.
 
 ## Retained observations
 
@@ -70,9 +70,9 @@ Zero-based byte offsets in these pinned files locate the relevant definitions:
 ## Resulting support and remaining gaps
 
 OpenBlade admits all twelve valid Custom CPU/GPU combinations. Boost/High and
-Boost/Low have additional Observer request evidence. High/High and Boost/Medium
+Boost/Low have additional recorded request evidence. High/High and Boost/Medium
 are source-backed extrapolations from the exact model's independent cluster
-setters and complete numeric level definitions. Capture coverage is not a
+setters and complete numeric level definitions. Recorded coverage is not a
 firmware pair restriction. Initial reads and recovery can represent all twelve.
 
 The setter uses the shortest path, confirms each changed cluster independently,
@@ -112,13 +112,13 @@ baseline, independent readback, exact restoration, and fresh admission. Sleep
 and resume remain a separate attended step when needed.
 ## Follow-up bundle: 2026-10-16
 
-The [second Observer bundle](https://github.com/user-attachments/files/33530069/blade-evidence-20261016-063420.zip)
+The [second legacy recording bundle](https://github.com/user-attachments/files/33530069/blade-evidence-20261016-063420.zip)
 has SHA-256 `8251A08A69CB7BDF503B137C86DEAEFDD851F2B5EB63F746B1896C98688A1BF6`
-and collector `0.2.10+6c70d0f03ce07048e1e2a331da4f3d571bbcbfbf`.
+and recording tool build `0.2.10+6c70d0f03ce07048e1e2a331da4f3d571bbcbfbf`.
 The exact model, HID identity, and BIOS are unchanged. It contains 83,915
 observations, 180 complete retained requests, and twelve semantic thermal
 acknowledgements. All 201 response bodies were omitted. No records were rejected,
-but the observer reports two dropped queue events near the end. The sanitized
+but the recording tool reports two dropped queue events near the end. The sanitized
 requests are in `tests/OpenBlade.Protocol.Tests/Fixtures/Blade18ObserverFollowupRequests.json`.
 
 | Complete user-reported action | Starting, target, and restored selection | Retained request evidence |
@@ -170,9 +170,9 @@ restoration, and relevant lifecycle checks remain separate OpenBlade validation.
 
 ## Follow-up bundle: 2026-10-17
 
-The [third Observer bundle](https://github.com/user-attachments/files/33595838/blade-evidence-20261017-122040.zip)
+The [third legacy recording bundle](https://github.com/user-attachments/files/33595838/blade-evidence-20261017-122040.zip)
 has SHA-256 `1485C6A5DFE829D2BFA0EE53BBAB60B49C19150F62487456C04DEF1F0DAB99CD`
-and collector `0.2.11+eb765c6fe47d995f12563baf172ab3d666644d74`.
+and recording tool build `0.2.11+eb765c6fe47d995f12563baf172ab3d666644d74`.
 Identity remains RZ09-0484 / `1532:02A0`, BIOS 2.09. It contains 46,389
 observations, no rejected records, and complete Fire/Wheel, logo, and fan action
 windows. `Blade18ObserverControlsRequests.json` retains 69 reviewed numeric
@@ -276,8 +276,8 @@ held when either ID is present; make/release follows snapshot set differences,
 not a flag byte. The sources do not label which ID the physical key emits.
 
 The [decoder recovery](blade18-fn-decoder.md) pins the additional SDK hash,
-native RVAs, exact-model dispatch chain, and offline verification. Another
-capture is not required to establish the decoder. Diagnostics record its static
+native RVAs, exact-model dispatch chain, and offline verification. No further
+evidence is required to establish the decoder. Diagnostics record its static
 provenance. PR #786 now correlates this snapshot with ordinary keyboard edges
 and implements the default Fn shortcuts through the existing Session Agent
 hook and typed action queues. Live input behavior remains unvalidated; see the
@@ -308,8 +308,8 @@ recorded separately.
 
 The complete-frame median interval is 46.343 ms; OpenBlade caps playback at
 20 frames per second and skips missed frames. Each frame writes six SET-only
-rows. The capture has no row GETs or RGB readback; custom-mode activation occurs
-on effect entry, not after each frame. The captured transaction IDs cycle
+rows. The recording has no row GETs or RGB readback; custom-mode activation occurs
+on effect entry, not after each frame. The recorded transaction IDs cycle
 `00`–`1F`; the serialized session uses `01`–`1F` because its API reserves zero.
 The exact-model 6×16 type never imports another model's holes, key map, or oracle.
 
@@ -358,7 +358,7 @@ Since PR #987 it leaves only that override unknown on Blade 18 (2023): the charg
 limit stays confirmed and usable, because its limiter writes never depended on the
 override. A limiter write stays blocked while OpenBlade last read or confirmed the
 override as on. The fix needs the owner's normal
-OpenBlade checks for physical confirmation, not another Synapse capture.
+OpenBlade checks for physical confirmation, not another recording.
 
 ## Owner checks after initialization recovery, 2026-10-19
 
@@ -393,16 +393,16 @@ existing source and evidence before considering any further owner request.
 ### Owner follow-up
 
 Ask for one ZIP from **About > Export diagnostics**, with the existing settings
-left unchanged. There is no need to repeat the Observer checklist, reproduce a
+left unchanged. There is no need to repeat the earlier checklist, reproduce a
 failed write, change CPU/GPU pairs, or discharge the battery for another test.
 The ordinary OpenBlade export includes cached device verification, confirmed
 state, experimental write-pause state, bounded command/query history, and the
-Session Agent's persistent logs. The Observer inventory bundles do not include
+Session Agent's persistent logs. The earlier inventory bundles do not include
 that service recovery state. Pause further fan tests while restoration remains
 unconfirmed; use the export to identify the next concrete issue on our side.
 
-Treat Fn+F2 as the laptop's independent media-key behavior. Do not ask for another
-Fn capture unless the existing source, input-stage diagnostics and topology logs
+Treat Fn+F2 as the laptop's independent media-key behavior. Do not ask for further
+Fn evidence unless the existing source, input-stage diagnostics and topology logs
 leave a specific unresolved gap. An inactive GPU or two equal idle thermal-zone
 samples do not justify a benchmark or sensor stress test. Temporary full charge
 was skipped, so it remains untested rather than a reported failure.

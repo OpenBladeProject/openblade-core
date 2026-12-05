@@ -25,7 +25,7 @@ the change and reset every component to its right to zero:
 - `PATCH` (`Z`): a backward-compatible defect or security fix, measured
   performance improvement, packaging correction, reliability improvement, or
   small presentation refinement that does not add a distinct capability.
-- `NONE`: documentation, tests, capture evidence, CI changes, dependency
+- `NONE`: documentation, tests, evidence records, CI changes, dependency
   maintenance, and behavior-preserving internal refactors alone do not require
   a product-version bump.
 
@@ -231,10 +231,10 @@ Allowed types:
 - `test`: test-only change
 - `build`: build or packaging logic
 - `ci`: continuous integration
-- `chore`: maintenance, capture evidence, or dependency work
+- `chore`: maintenance, evidence records, or dependency work
 - `revert`: revert of an earlier commit
 
-Common scopes are `tray`, `service`, `protocol`, `session`, `setup`, `capture`,
+Common scopes are `tray`, `service`, `protocol`, `session`, `setup`, `evidence`,
 and `release`. Scopes are optional and should identify a real boundary, not a
 ticket number.
 
