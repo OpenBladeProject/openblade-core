@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-03",
+  "trackingIssue": "https://github.com/OpenBladeProject/openblade-core/issues/1038",
+  "baseCoreRevision": "6fabab3f47f492b8ee13ffd1c9a0c513be5a0532",
+  "model": {
+    "modelNumber": "RZ09-0370",
+    "productName": "Blade 14 - RZ09-0370",
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "0270"
+    },
+    "vendorProductId": 624
+  },
+  "sourceHandling": "Static vendor sources and pinned upstream sources were read as inert data. No vendor code, driver or installer was executed, and no USB capture or Synapse Observer recording was used. Hashes are of the original served bytes.",
+  "physicalValidationPerformed": false,
+  "vendorSources": [
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/main.c661207b6abe5eb319cb.js",
+      "sha256": "50dff3488639f22bd3890596a047378d14cb52334a49eddceddafc7eaf0669c2",
+      "finding": "Product 624 device config declares WAVE_DIRECTION \"LeftRight\" and claimInterface 2."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/6737.6b47e5cb8059a1bdacfb.js",
+      "sha256": "c36efb8bd1f15dc65f8c235895efa5f20a59d71d45bc6d22bf92d88c9c8d79f7",
+      "finding": "WAVE_DIRECTION enum is {LEFT:1, RIGHT:2, UP:3, DOWN:4}; LeftRight products use 1 and 2."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/rzDevice25.1672779ed3e58b9415ca.js",
+      "sha256": "f696504c78559a2e04e503f8cf7b069d87f1298bfb767677912cd649eeb49456",
+      "finding": "Effect encoder (module 37744) builds the 03/0A arguments: Off [0]; Wave [1,dir]; Breathing random [3,3], single [3,1,R,G,B], dual [3,2,R1,G1,B1,R2,G2,B2]; Spectrum [4]; Static [6,R,G,B]. It also has Reactive [2,...] and CustomFrame [5,0]."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/rzDevice25LedMatrixBladeWattage.42a7744269064ea241c2.js",
+      "sha256": "a83f5fe396dabf9d5fb1aa1daf77cc65e0927be2d23eddd4cc3a19633ac002f5",
+      "finding": "The product 624 lighting class sets effects through 03/0A and host frames through 03/0B rows. It has no matrix effect getter, so Synapse keeps the effect as its own saved state."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/3159.f9241eb131d613535eb9.js",
+      "sha256": "a01019c6af1b05fefc73c0eae43e3697adadfcf61c6342658a5306e639ee6fbc",
+      "finding": "Command-constant module 48967 used by the product 624 chain."
+    }
+  ],
+  "upstreamSources": [
+    {
+      "project": "OpenRazer",
+      "commit": "477f4d6d3ab7e9deb6310d5bd3742560c5cbe80d",
+      "files": [
+        {
+          "path": "driver/razerkbd_driver.c",
+          "sha256": "767c46eab2955983a2ed3d37f699166f8bf893319d06f8bb6af1c92d4de54eb3",
+          "finding": "USB_DEVICE_ID_RAZER_BLADE_14_2021 creates matrix_effect_none, wave, spectrum, breath and static (L5891-L5929). Each setter's 0270 case uses the razer_chroma_standard_matrix_* builders."
+        },
+        {
+          "path": "driver/razerchromacommon.c",
+          "sha256": "23bc58cf7a1d8c91a6f397087b55ff897340c68d76be48e01f2e2b9274d8c9bf",
+          "finding": "The standard matrix builders send 03/0A with the same argument layouts as the Synapse 624 encoder."
+        },
+        {
+          "path": "daemon/openrazer_daemon/hardware/keyboards.py",
+          "sha256": "c3f94a18b86c0371d23a53d5a1303775eb4c5e2e26919aa1a6175933cb7bdc03",
+          "finding": "RazerBlade142021 (L1951-L1965) exposes wave, static, spectrum, none and breath random/single/dual, with no effect getter. Argument naming differs from Synapse 624 without changing the bytes sent: OpenRazer uses data_size 8 for breathing and labels wave direction 1 as right, while Synapse 624 uses data_size 1/2/2/5/8/1/4 per variant."
+        }
+      ]
+    },
+    {
+      "project": "OpenRGB",
+      "commit": "4e7aa49d68aca6c959eb2a9b48a6d6fc35f744a6",
+      "record": "2026-11-13-upstream-lighting.json",
+      "finding": "blade_14_2021_device (RazerDevices.cpp L3579-L3598) uses the standard matrix effect setters for 1532:0270."
+    }
+  ],
+  "firmware": {
+    "package": "0370-bios.exe",
+    "packageSha256": "4477f0c16b6bf98cbc81152a90e734ae3a1b250b46a98422aae6aeb09c236bfa",
+    "image": "P1108.rom",
+    "imageSha256": "c39d1df88dca0225a7107bb576d6303fbc1c8993ad674f9f811c40d4df0939cc",
+    "finding": "BIOS region only; it holds no 1532:0270 keyboard controller image, so no firmware effect getter can be reviewed."
+  },
+  "admitted": {
+    "effects": [
+      "Off",
+      "Static",
+      "Breathing",
+      "Spectrum",
+      "Wave"
+    ],
+    "breathingColorModes": [
+      "Random",
+      "Single",
+      "Dual"
+    ],
+    "waveDirections": [
+      "Leftward (1)",
+      "Rightward (2)"
+    ],
+    "command": "03/0A, LED 5 is implied by the matrix setter; variable reply, no echo required.",
+    "state": "The effect is OpenBlade intent and is never reported as a confirmed readback. Brightness (03/03 with 03/83 readback) and logo keep their own readback.",
+    "order": "A visible effect applies its brightness first. Off, or a lit effect leaving zero brightness, is sent while the keyboard is dark.",
+    "uncertainSubmission": "Stops further writes and reports the write as indeterminate. It is never replayed."
+  },
+  "notAdmitted": [
+    {
+      "feature": "Host-drawn effects and custom frames (03/0B)",
+      "reason": "No effect getter, so there is no baseline to restore after host frames end."
+    },
+    {
+      "feature": "Reactive, Ripple and Starlight",
+      "reason": "Not part of OpenBlade's admitted built-in effect set for this backend."
+    },
+    {
+      "feature": "Firmware function-key toggle (02/06)",
+      "reason": "OpenRazer creates fn_toggle only for the Blade Late 2016, QHD and Stealth blocks (L5860-L5889), not for 1532:0270. Synapse 624 enables no firmware Fn swap and remaps keys on the host through Driver mode."
+    }
+  ]
+}

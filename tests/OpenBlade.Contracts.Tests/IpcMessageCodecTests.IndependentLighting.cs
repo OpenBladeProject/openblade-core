@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace OpenBlade.Contracts.Tests;
 
 public sealed partial class IpcMessageCodecTests
@@ -49,6 +51,28 @@ public sealed partial class IpcMessageCodecTests
         Assert.DoesNotContain("controlsKeyboardEffect", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("independentLighting", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("supportsIndependentLightingControls", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Protocol51_HidesKeyboardEffectReadbackUnavailableWhileCurrentProtocolCarriesIt()
+    {
+        ServiceStatusSnapshot status = CreateStatus();
+        status = status with
+        {
+            Capabilities = status.Capabilities! with { KeyboardEffectReadbackUnavailable = true },
+        };
+
+        ServiceStatusSnapshot current = await RoundTripStatusAsync(status);
+        Assert.True(current.Capabilities!.KeyboardEffectReadbackUnavailable);
+
+        using MemoryStream stream = new();
+        await IpcMessageCodec.WriteProtocol51ReadOnlyServerFrameAsync(stream,
+            Protocol51Frame(status, PerformancePreset.Balanced, response: true), default);
+        Assert.True(ReadFrozenProtocol51Frame(stream).Status!.WritesBlocked);
+        JsonObject capabilities = FramedJsonObject(stream)["status"]!["capabilities"]!.AsObject();
+        Assert.False(capabilities.ContainsKey("keyboardEffectReadbackUnavailable"));
+        Assert.DoesNotContain("keyboardEffectReadbackUnavailable",
+            FramedJsonObject(stream).ToJsonString(), StringComparison.OrdinalIgnoreCase);
     }
 
     private static ServiceStatusSnapshot CreateIndependentStatus()
