@@ -135,6 +135,8 @@ async fn a_started_call_past_its_budget_is_abandoned_and_finishes_on_the_lane() 
     // Started before its budget ended, so it could not be withdrawn.
     assert_eq!(called, Called::Abandoned);
     assert!(claim.started());
+    // Its claim records the abandonment for a call that reads it.
+    assert!(claim.abandoned());
     assert!(!claim.withdraw());
     release.send(()).unwrap();
     assert_eq!(lane.call(LONG, |_| 7).await, Called::Done(7));

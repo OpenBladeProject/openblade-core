@@ -95,12 +95,16 @@ fn the_record_admits_what_this_composition_serves() {
         record["supportsTemporaryFullCharge"],
         cfg!(feature = "service-temporary-charge-v1")
     );
-    // GPU overclock has two blockers: the GPU-only `setGpuClockTuning`,
-    // checked here, and the confirmed offsets, which publication checks
-    // (`capability_record::serialize_confirmed_state`). Serving the request
-    // fails here so the record is reviewed with it.
+    // Managed's GPU overclock is published only where the GPU clock lane is
+    // compiled; a status without a composed lane nulls it again
+    // (`Snapshot::with_gpu_clock_lane`). The GPU-only `setGpuClockTuning` is
+    // not served yet: serving it fails here so the record is reviewed with
+    // it.
     assert!(!serves("setGpuClockTuning"));
-    assert!(record["gpuOverclock"].is_null());
+    assert_eq!(
+        record["gpuOverclock"].is_null(),
+        !cfg!(feature = "service-gpu-clock-tuning-v1")
+    );
     assert_eq!(
         record["hyperBoostAccess"] == 2,
         cfg!(all(
@@ -220,10 +224,9 @@ mod projections {
         found
     }
 
-    /// Publishing confirmed GPU offsets while the record keeps managed's
-    /// GPU overclock absent fails in development, whatever projection added
-    /// them.
-    #[cfg(debug_assertions)]
+    /// Publishing confirmed GPU offsets in a build without the GPU clock lane
+    /// fails in development, whatever projection added them.
+    #[cfg(all(debug_assertions, not(feature = "service-gpu-clock-tuning-v1")))]
     #[test]
     #[should_panic(expected = "confirmedState.gpuClockOffsets is published")]
     fn publishing_gpu_offsets_needs_the_gpu_overclock_record() {
@@ -234,6 +237,44 @@ mod projections {
             .unwrap()
             .insert("gpuClockOffsets".into(), json!({}));
         let _ = crate::service_status::encode_status_event(&observed);
+    }
+
+    /// The GPU clock lane's projection: without a composed lane the record's
+    /// GPU overclock is null and no offsets are published, whatever is
+    /// offered; with one the record is managed's ReadWrite envelope and the
+    /// confirmed state carries the lane's confirmed offsets, or null. A
+    /// status with no confirmed state gains none.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    #[test]
+    fn the_gpu_clock_lane_publishes_its_record_and_confirmed_offsets() {
+        let offsets = json!({"deviceName":"NVIDIA GeForce RTX 5090 Laptop GPU"});
+        let observed = || read(ObservedPerformance::BalancedAutomatic, true);
+        let published = |status: Snapshot| {
+            let encoded: Value = serde_json::from_slice(
+                &crate::service_status::encode_status_event(&status).unwrap(),
+            )
+            .unwrap();
+            let status = &encoded["status"];
+            (
+                status["capabilities"]["gpuOverclock"].clone(),
+                status["confirmedState"]["gpuClockOffsets"].clone(),
+            )
+        };
+        let (record, confirmed) =
+            published(observed().with_gpu_clock_lane(false, Some(offsets.clone())));
+        assert_eq!((record, confirmed), (Value::Null, Value::Null));
+        let (record, confirmed) = published(observed().with_gpu_clock_lane(true, None));
+        assert_eq!(record["access"], 2);
+        assert_eq!(record["coreOffsetMegahertz"]["maximum"], 400);
+        assert_eq!(record["memoryOffsetMegahertz"]["maximum"], 3000);
+        assert_eq!(confirmed, Value::Null);
+        let (record, confirmed) =
+            published(observed().with_gpu_clock_lane(true, Some(offsets.clone())));
+        assert_eq!(record["access"], 2);
+        assert_eq!(confirmed, offsets);
+        let unread = base().with_gpu_clock_lane(true, Some(offsets));
+        assert!(unread.confirmed_state.is_none());
+        assert!(capabilities(&unread).unwrap()["gpuOverclock"].is_null());
     }
 
     /// The identified record is exact RZ09-0581 data and a confirmed state

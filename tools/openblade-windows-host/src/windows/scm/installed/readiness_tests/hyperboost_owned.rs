@@ -785,6 +785,10 @@ async fn entry_refuses_unclassified_external_power() {
 #[path = "hyperboost_status.rs"]
 mod status;
 
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+#[path = "hyperboost_gpu_exit.rs"]
+mod gpu_exit;
+
 /// A pending one-shot record pauses a HyperBoost entry with managed's
 /// pending message (ServiceControlRuntime.cs 6921-6924): no row and no
 /// setter. Once the record is read, the entry goes.

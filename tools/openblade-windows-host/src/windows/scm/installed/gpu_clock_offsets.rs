@@ -200,6 +200,40 @@ impl Capabilities {
             && (self.core.minimum..=self.core.maximum).contains(&offsets.core_megahertz)
             && (self.memory.minimum..=self.memory.maximum).contains(&offsets.memory_megahertz)
     }
+
+    /// Managed `GpuClockOffsetCapabilities.IsWellFormed`, which the status
+    /// codec requires of a published confirmation.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(super) fn is_well_formed(&self) -> bool {
+        !self.name.trim().is_empty()
+            && self.name.encode_utf16().count() <= NAME_CAPACITY
+            && self.core.is_well_formed()
+            && self.memory.is_well_formed()
+    }
+
+    /// Managed's v92 encoding of `GpuClockOffsetCapabilities`, computed
+    /// members included (`gpu-clock-offset-status-vectors.json`).
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(super) fn status(&self) -> serde_json::Value {
+        let range = |range: &Range| {
+            serde_json::json!({
+                "minimumMegahertz": range.minimum,
+                "maximumMegahertz": range.maximum,
+                "currentMegahertz": range.current,
+                "isWellFormed": range.is_well_formed(),
+            })
+        };
+        serde_json::json!({
+            "deviceName": self.name,
+            "core": range(&self.core),
+            "memory": range(&self.memory),
+            "current": {
+                "coreMegahertz": self.core.current,
+                "memoryMegahertz": self.memory.current,
+            },
+            "isWellFormed": self.is_well_formed(),
+        })
+    }
 }
 
 /// Managed `GpuClockOffsetSettings.IsWellFormed`.
@@ -574,6 +608,9 @@ pub(super) struct Management<N> {
     /// The retain flag of the NVML submission in progress, read only if a
     /// panic unwinds out of it.
     submitting: Option<bool>,
+    /// The claim of the worker call in progress (`Worker::call_blocking`):
+    /// once its caller abandoned it, no submission begins (`submit`).
+    call: Option<Claim>,
 }
 
 /// The admission rules that need no NVML session: well-formed offsets, and a
@@ -593,6 +630,9 @@ fn request_rules(offsets: GpuClockOffsets, retain: bool) -> Result<(), WriteErro
     }
     Ok(())
 }
+
+/// Managed's KnownNotApplied reply for a write canceled before it began.
+pub(super) const CANCELED: &str = "GPU clock tuning was canceled before the NVIDIA write started.";
 
 /// Managed's refusal of offsets outside the driver's ranges or the envelope.
 fn outside_ranges() -> WriteError {
@@ -616,11 +656,23 @@ impl<N: Nvml> Management<N> {
             uncertain_prior: State::Unknown,
             ungated_query_attempted: false,
             submitting: None,
+            call: None,
         }
     }
 
     pub(super) fn state(&self) -> State {
         self.state
+    }
+
+    /// The offsets OpenBlade manages and confirmed, within the envelope, or
+    /// None in any other state: what managed's status publishes
+    /// (`ReadManagedGpuClockOffsetsAsync`'s `confirmedManagedGpuClockOffsets`).
+    /// Reads nothing.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(super) fn confirmed(&self) -> Option<&Capabilities> {
+        self.confirmed
+            .as_ref()
+            .filter(|_| self.state == State::Managed)
     }
 
     /// Managed `ReadManagedGpuClockOffsetsAsync`: the offsets OpenBlade
@@ -708,6 +760,13 @@ impl<N: Nvml> Management<N> {
         if !self.policy.admits(offsets) {
             return Err(outside_ranges());
         }
+        // Managed's cancellation check before the NVIDIA write
+        // (`WindowsVerifiedBladeDeviceProvider.cs:2037-2045`): a call its
+        // caller abandoned, which has replied without it, begins no
+        // submission. One already begun runs to its end.
+        if self.call.as_ref().is_some_and(Claim::abandoned) {
+            return Err(WriteError::new(Failure::NotApplied, CANCELED));
+        }
         self.submitting = Some(retain);
         let result = self.controller.set(offsets);
         self.submitting = None;
@@ -749,6 +808,7 @@ impl<N: Nvml> Management<N> {
     /// driver may hold its offsets. A panic outside a submission left the
     /// state as the last completed step recorded it.
     fn recover_from_panic(&mut self) {
+        self.call = None;
         self.controller.shutdown();
         if let Some(retain) = self.submitting.take() {
             self.enter_uncertain(retain);
@@ -879,7 +939,7 @@ impl<N: Nvml> Management<N> {
 }
 
 pub(super) use super::withdrawal_lane::Called;
-use super::withdrawal_lane::{Lane, Recover};
+use super::withdrawal_lane::{Claim, Lane, Recover};
 
 impl<N: Nvml> Recover for Management<N> {
     fn recover_from_panic(&mut self) {
@@ -916,14 +976,21 @@ impl<N: Nvml + 'static> Worker<N> {
     /// [`call`](Self::call) for a caller off the async runtime, or one that
     /// must measure `budget` on the real clock: it blocks this thread until
     /// the call ends or `budget` runs out, with the same withdrawal,
-    /// abandonment and panic rules.
+    /// abandonment and panic rules. The management watches the call's claim
+    /// while it runs, so an abandoned call begins no submission
+    /// ([`Management::submit`]).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn call_blocking<R: Send + 'static>(
         &self,
         budget: Duration,
         job: impl FnOnce(&mut Management<N>) -> R + Send + 'static,
     ) -> Called<R> {
-        self.0.call_blocking(budget, job)
+        self.0.call_blocking(budget, move |management, claim| {
+            management.call = Some(claim.clone());
+            let result = job(management);
+            management.call = None;
+            result
+        })
     }
 }
 

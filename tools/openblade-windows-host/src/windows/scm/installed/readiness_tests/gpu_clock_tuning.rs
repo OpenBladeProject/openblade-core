@@ -893,3 +893,85 @@ async fn a_preflight_outlasting_the_rest_of_its_request_is_refused() {
     assert_eq!((writes(&rig), fake.sets()), (firmware, sets));
     rig.stop().await;
 }
+
+const STATUS_VECTORS: &str =
+    include_str!("../../../../../tests/data/gpu-clock-offset-status-vectors.json");
+
+/// Managed's status after each GPU clock outcome of a performance override
+/// (`gpu-clock-offset-status-vectors.json`), replayed through the dispatcher:
+/// the confirmed offsets after a confirmed write, and null after a relinquish
+/// or an uncertain submission. Each row starts confirmed Balanced and takes
+/// the GPU-only setter, as the managed row does. The managed fake names its
+/// GPU "Test NVIDIA GPU"; native publishes the one name it admits, the only
+/// deviation.
+#[tokio::test]
+async fn managed_gpu_clock_offset_status_vectors_replay_through_the_dispatcher() {
+    let vectors: Value = serde_json::from_str(STATUS_VECTORS).unwrap();
+    let rows = vectors["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        let name = row["name"].as_str().unwrap();
+        let fake = Fake::new(0, 0);
+        let (rig, _, _) = rig_at(0, &fake);
+        let reply = rig.set(1, tuned(1, true, 125, 500)).await;
+        assert_eq!(reply["result"]["status"], 1, "{name}: {reply}");
+        let reply = match name {
+            "confirmed" => reply,
+            "relinquished" => rig.set(2, value(1, 1)).await,
+            "uncertain" => {
+                fake.with(|d| {
+                    d.sets_fail = true;
+                    d.storing_failures = 1;
+                    d.lose_on_set = true;
+                });
+                rig.set(2, tuned(1, true, 150, 600)).await
+            }
+            other => panic!("unknown row {other}"),
+        };
+        assert_eq!(reply["result"]["status"], row["status"], "{name}: {reply}");
+        let mut published =
+            observed(&rig).await["status"]["confirmedState"]["gpuClockOffsets"].clone();
+        if let Some(offsets) = published.as_object_mut() {
+            assert_eq!(
+                offsets["deviceName"], "NVIDIA GeForce RTX 5090 Laptop GPU",
+                "{name}"
+            );
+            offsets["deviceName"] = json!("Test NVIDIA GPU");
+        }
+        assert_eq!(published, row["gpuClockOffsets"], "{name}");
+        rig.stop().await;
+    }
+}
+
+/// A status publishes the GPU overclock record and confirmed offsets only
+/// beside a composed lane: a rig without one publishes managed's
+/// absent-backend record and no offsets, and one with it publishes the
+/// ReadWrite envelope.
+#[tokio::test]
+async fn the_gpu_overclock_record_follows_the_composed_lane() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.port.state.lock().unwrap().selectors = [0; 2];
+    let status = observed(&rig).await;
+    assert!(status["status"]["confirmedState"].is_object(), "{status}");
+    assert!(status["status"]["capabilities"]["gpuOverclock"].is_null());
+    assert!(status["status"]["confirmedState"]["gpuClockOffsets"].is_null());
+    rig.stop().await;
+    let fake = Fake::new(0, 0);
+    let (rig, _, _) = rig_at(0, &fake);
+    let status = observed(&rig).await;
+    assert_eq!(
+        status["status"]["capabilities"]["gpuOverclock"]["access"],
+        2
+    );
+    assert!(status["status"]["confirmedState"]["gpuClockOffsets"].is_null());
+    rig.stop().await;
+}
+
+/// A fresh thermal observation's reply, whose status confirms a state.
+pub(super) async fn observed(rig: &Rig) -> Value {
+    // The metadata probe production runs before it serves observations.
+    assert_eq!(rig.get().await["success"], true);
+    let observed = rig.request(json!({"operation":"observeState","version":92,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    assert_eq!(observed["success"], true, "{observed}");
+    observed
+}

@@ -558,10 +558,35 @@ takes the [restore recipe](#hyperboost-exit-to-a-battery-preset-service-thermal-
 An entry stores no intent; an exit stores none either and restores the saved
 one.
 
+With [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)
+composed, an explicit exit (`setHyperBoost` false) also restores the saved
+tuning, as managed's restore applies it after the firmware exit
+(`SetGpuClockOffsetsAsync`). No GPU call precedes the exit's rows: the step
+selects the tuning (`Half::Deferred`), and only after the firmware readback
+confirmed the destination, under the same write admission, does one GPU call
+read the managed offsets and decide the half as for a confirmed destination:
+the relinquish when no tuning is saved, nothing when the offsets match,
+otherwise the GPU-only setter, never the paired write. The pace reserves
+nothing for it. Any GPU failure after the confirmed exit, a pending
+confirmation, an unresponsive or abandoned call, a call left no time to
+start, a refused or failed setter, or saved tuning managed would not accept,
+replies Failed (status 3) with managed's not-fully-restored text,
+`HyperBoost is off, but the prior performance intent was not fully restored.
+<reason> OpenBlade will not retry an indeterminate write.` A call that is
+indeterminate, or that outlives the request, fences every thermal writer until
+a read-only resolution, and is never replayed. A call that outlives the
+request begins no NVML submission afterwards, so its setter never follows the
+reply (see [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)).
+An uncertain or outstanding GPU
+submission found before the rows still refuses the exit at the shared GPU
+fence, as managed's pending confirmation does. A lifecycle exit, like a
+reconciliation, keeps the saved GPU clock effect refused.
+
 Only an entry needs an admitted saved intent. As managed submits every exit and
 skips only its restore step (`restoreIntentSkipped`, 7118-7127), an exit whose
-saved intent native cannot restore, a saved GPU clock effect or no saved
-destination at the class, still leaves HyperBoost. It writes managed's unowned
+saved intent native cannot restore, a saved GPU clock effect without a composed
+lane or at a lifecycle exit, or no saved destination at the class, still
+leaves HyperBoost. It writes managed's unowned
 exit, the Balanced restore (`ownedHyperBoostBaseMode ?? Balanced`, 7066; the
 `hyperboost-restore-balanced` pair has the Balanced pair's payloads), as a
 Balanced row with no requested override, and settles on an independent read of
@@ -679,9 +704,31 @@ Native differs from managed here in these ways:
   native gives its shared unclassified-power refusal.
 - A class change between the request's reading and a setter's reading stops
   an entry, because HyperBoost is never the saved destination.
-- An exit whose saved intent carries a GPU clock effect writes the Balanced
-  restore and says the tuning was not applied, where managed, which has a GPU
-  clock writer, restores the saved preset with its tuning.
+- Without a composed GPU clock lane, or at a lifecycle exit, an exit whose
+  saved intent carries a GPU clock effect writes the Balanced restore and
+  says the tuning was not applied, where managed, which has a GPU clock
+  writer, restores the saved preset with its tuning.
+- An explicit exit that restores GPU clock tuning matches managed's replies
+  except in wording: the restored and not-fully-restored replies name the
+  performance intent only (managed's " and fan intent" and " or fan" are
+  dropped). A GPU-only setter that fails after the confirmed exit, refused
+  outside the driver's ranges, for example, leaves writes admitted; managed
+  also sets its HyperBoost journal safety block, which blocks them. The
+  replay of `hyperboost-gpu-exit-vectors.json` asserts these two differences
+  literally, beside the shared status, firmware destination, NVML writes,
+  driver offsets, management state and published
+  `confirmedState.gpuClockOffsets`. Managed counts its exit as one HyperBoost
+  write, where native writes the destination's pair. Failures the vectors do
+  not record (an unresponsive or abandoned call, no time left, unsupported
+  saved tuning) have native tests of their own.
+- Saved tuning managed `IsWellFormed` refuses exits the firmware and replies
+  the not-fully-restored text with managed's unsupported-value reason. Managed
+  refuses such tuning when it loads the saved configuration, so its exit never
+  reaches it.
+- An entry still refuses a saved GPU clock effect at the class with managed's
+  intent text, where managed admits it (`IsSupportedHyperBoostRestoreIntent`,
+  7144-7155) and its exit restores it; native lifts that refusal for the exit
+  only.
 - An exit with no saved destination at the class writes the Balanced restore
   and says so, where managed says the saved setting isn't available.
 - An outstanding owned fan change refuses the exit and asks for a restart,
@@ -1650,17 +1697,48 @@ Native deviations:
   pending confirmation alone, without any step's reply.
 - Each NVML call is bounded by what remains of the request less a 500 ms reply
   margin, and by 5 seconds; a paired step reserves 1 second of the pace for
-  its submission. A call that never started refuses the step. A call that did
-  not finish replies Failed and indeterminate before the deadline, keeps
-  running on the worker, and fences every thermal writer until it ends.
-- Triggers, profile saves, convergence, fan handback and drift reconciliation
-  keep the GPU refusal. Managed's fan handback preserves GPU management
+  the submission. A call left less than 50 ms (`MIN_CALL_BUDGET`) does not
+  start, since an NVML call could not answer in time. An explicit HyperBoost
+  exit reserves nothing: its GPU call runs after the firmware exit, and one
+  left no time to start replies the exit's not-fully-restored status 3. A
+  call that never started refuses any other step. A call that did not finish
+  replies Failed and indeterminate before the deadline, keeps running on the
+  worker, and fences every thermal writer until it ends.
+- An abandoned call begins no NVML submission. As managed checks its
+  cancellation before the NVIDIA write
+  (`WindowsVerifiedBladeDeviceProvider.cs:2037-2045`), `Management::submit`
+  reads the call's claim (`withdrawal_lane::Claim::abandoned`) after the
+  preflight and ends with KnownNotApplied, `GPU clock tuning was canceled
+  before the NVIDIA write started.`, leaving the driver and the management
+  state unchanged. This covers the paired, GPU-only and deferred exit
+  halves. A submission already begun runs to its end and the worker records
+  what the driver did. The reply stays indeterminate, because the outcome is
+  unknown when it is sent.
+- An explicit HyperBoost exit restores the saved tuning with its destination
+  ([owned HyperBoost](#owned-hyperboost-service-hyperboost-v1)).
+- Triggers, profile saves, convergence, fan handback, drift reconciliation and
+  lifecycle HyperBoost exits keep the GPU refusal. Managed's fan handback
+  preserves GPU management
   (`ApplyPerformancePreservingGpuClockManagementOutcomeAsync`).
 - `Storage::gpu_incomplete` treats a saved GPU clock effect as one at every
   power class, where managed selects no tuning off external power. That
   battery case is left with the reconciliation paths.
-- `setGpuClockTuning` and the status projection of confirmed offsets are not
-  served yet.
+- The status publishes managed's RZ09-0581 `gpuOverclock` record (core
+  -1000..400, memory -1000..3000, `ReadWrite`, enable and disable) beside a
+  composed lane, and managed's absent-backend record without one: a build
+  without the feature, or a worker that did not start. Its
+  `confirmedState.gpuClockOffsets` is what the last finished GPU call left
+  confirmed (`Management::confirmed`), in managed's encoding
+  (`gpu-clock-offset-status-vectors.json`). Nothing is published while a
+  submission runs, in low power, or after a resume the management has not
+  crossed. Managed refreshes the offsets from the driver on every state read
+  while the dGPU is active; native publishes the last call's confirmation and
+  reads no driver for a status, so an offset changed outside OpenBlade shows
+  only after the next GPU call.
+- `setGpuClockTuning` is not served yet, so a GPU-only change while HyperBoost
+  is active is refused as unsupported. The published record already reports
+  `ReadWrite` for it; that is interim, and `setGpuClockTuning` (stage 8c)
+  must land before the feature ships.
 
 ## Saved profiles (`service-profiles-v1`)
 

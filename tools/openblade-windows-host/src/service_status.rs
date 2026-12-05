@@ -1885,6 +1885,22 @@ impl Snapshot {
         self.external_changes = changes;
         self
     }
+    /// Managed's GPU clock tuning members. Without a composed GPU clock lane
+    /// the record's `gpuOverclock` is null, as managed publishes it without
+    /// its backend, and no offsets are confirmed. With one, a confirmed
+    /// state's `gpuClockOffsets` is `confirmed`, the managed offsets the lane
+    /// last confirmed, or null when none are.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(crate) fn with_gpu_clock_lane(mut self, composed: bool, confirmed: Option<Value>) -> Self {
+        if !composed && let Some(record) = self.capabilities.as_mut() {
+            record.insert("gpuOverclock".into(), Value::Null);
+        }
+        if let Some(state) = self.confirmed_state.as_mut() {
+            let confirmed = confirmed.filter(|_| composed).unwrap_or(Value::Null);
+            state.insert("gpuClockOffsets".into(), confirmed);
+        }
+        self
+    }
     /// Whether this is the active client's view, the only one that carries
     /// `thermalConvergence` (`ControlRequestHandler`).
     #[cfg(feature = "service-profile-triggers-v1")]
