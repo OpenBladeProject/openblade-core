@@ -1538,10 +1538,16 @@ async fn a_fan_request_keeps_the_saved_lighting_override_in_status() {
     fresh_observe(&rig).await;
     assert_eq!(set(&rig, 1, Some(OFF_ONLY), 1).await.0, 1);
     let publications = rig.source.lock().await.publications().unwrap();
-    let fan = rig.request(fan_request(101, Some(1), 3700)).await;
-    assert_eq!(fan["result"]["status"], 1, "{fan}");
-    let published = serde_json::to_value(&publications.borrow().active).unwrap();
-    assert_eq!(published["lightingOverride"]["lifetime"], 1, "{published}");
+    // The fan request's own publication keeps it, for a set and for a clear.
+    for (n, mode) in [(101, Some(1)), (102, None)] {
+        let fan = rig.request(fan_request(n, mode, 3700)).await;
+        assert_eq!(fan["result"]["status"], 1, "{fan}");
+        let published = serde_json::to_value(&publications.borrow().active).unwrap();
+        assert_eq!(
+            published["lightingOverride"]["lifetime"], 1,
+            "{n}: {published}"
+        );
+    }
     let status = rig.get().await;
     assert_eq!(status["status"]["lightingOverride"]["lifetime"], 1);
     assert_eq!(status["status"]["desiredState"]["lighting"]["source"], 4);

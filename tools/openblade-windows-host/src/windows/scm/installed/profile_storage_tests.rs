@@ -1302,7 +1302,7 @@ mod firmware_override {
     use super::*;
 
     fn shows_defaults(storage: &Storage) -> bool {
-        !storage.allow_untested_firmware().unwrap()
+        !storage.saved_preferences().unwrap().allow_untested_firmware
     }
 
     fn cases() -> [Case; 1] {
@@ -1310,7 +1310,7 @@ mod firmware_override {
             name: "override",
             save: |storage| storage.save_firmware_override(true).unwrap(),
             reread: |storage| {
-                assert!(storage.allow_untested_firmware().unwrap());
+                assert!(storage.saved_preferences().unwrap().allow_untested_firmware);
                 storage.save_firmware_override(true).unwrap()
             },
             shows_defaults,
@@ -1336,7 +1336,7 @@ mod firmware_override {
     fn an_unchanged_value_is_not_written_and_a_changed_one_is_read_back() {
         let model = Model::committed();
         let storage = model.storage();
-        assert!(!storage.allow_untested_firmware().unwrap());
+        assert!(!storage.saved_preferences().unwrap().allow_untested_firmware);
         assert!(matches!(
             storage.save_firmware_override(false).unwrap(),
             PreferencesSave::Unchanged(_)
@@ -1353,12 +1353,13 @@ mod firmware_override {
         assert_eq!(saved[0], prior[0]);
         assert_ne!(saved[1], prior[1]);
         assert_ne!(saved[2], prior[2]);
-        assert!(storage.allow_untested_firmware().unwrap());
+        assert!(storage.saved_preferences().unwrap().allow_untested_firmware);
         assert!(
             Storage::open(Box::new(model.clone()), SID)
                 .unwrap()
-                .allow_untested_firmware()
+                .saved_preferences()
                 .unwrap()
+                .allow_untested_firmware
         );
         assert!(matches!(
             storage.save_firmware_override(true).unwrap(),

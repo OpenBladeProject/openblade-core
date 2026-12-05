@@ -1285,9 +1285,11 @@ impl Runtime {
     /// unknown AC status or the low-power gate refuse nothing, as managed
     /// admits such a request with the active session and an admitted
     /// configuration. It keeps `capture`'s fences against another user's
-    /// fan or temporary-charge owner, whose store the Service caches, but
-    /// not its release of an ended temporary-charge owner (a
-    /// journal reservation, not the device). The store's own transaction and quarantine apply.
+    /// fan or temporary-charge owner, whose store the Service caches. It skips
+    /// `capture`'s release of an ended temporary-charge owner, which frees a
+    /// journal reservation and not the device, so an ended owner from another
+    /// pair keeps refusing the save until a capture or `temporary_event_needed`
+    /// releases it. The store's own transaction and quarantine apply.
     #[cfg(feature = "service-firmware-override-v1")]
     pub(super) fn preferences_storage(
         &self,
@@ -1887,7 +1889,11 @@ impl Runtime {
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)?
                 .clone()
-                .unwrap_or((3, Value::Null));
+                // A request that selected nothing (a clear that only hands back an
+                // owned change) reads saved intent at the unknown class, which
+                // retires no temporary override (`status_query_power`); a guessed
+                // AC class could.
+                .unwrap_or((UNKNOWN_POWER, Value::Null));
             let mut base = status_snapshot
                 .clone()
                 .without_private_policy()

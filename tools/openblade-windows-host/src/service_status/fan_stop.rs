@@ -17,6 +17,10 @@ use std::io;
 use super::Snapshot;
 use crate::service_frame::invalid;
 
+/// The members of `fanStopStatus` that belong to the user's projection: managed
+/// reports them only to the active client.
+const USER_MEMBERS: [&str; 3] = ["settings", "automationState", "automationPauseReason"];
+
 /// Managed `FanStopController.UnavailableMessage`.
 pub(crate) const UNAVAILABLE: &str =
     "Fan stop is unavailable: the service backend and controller-loss recovery are not validated.";
@@ -204,10 +208,11 @@ impl Snapshot {
         ) else {
             return;
         };
-        for member in ["settings", "automationState", "automationPauseReason"] {
+        for member in USER_MEMBERS {
             mine[member] = theirs[member].clone();
         }
     }
+
     /// Drops the user's settings and automation, which managed reports only
     /// to the active client, and the `canStop` projected for the user's
     /// pair: managed decides it for the caller (`RefreshAsync`), and a pair
@@ -215,7 +220,7 @@ impl Snapshot {
     pub(super) fn without_fan_stop_automation(&mut self) {
         if let Some(status) = self.feature_fields.get_mut("fanStopStatus") {
             let public = public_status();
-            for member in ["settings", "automationState", "automationPauseReason"] {
+            for member in USER_MEMBERS {
                 status[member] = public[member].clone();
             }
         }

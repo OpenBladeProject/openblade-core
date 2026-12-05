@@ -799,14 +799,17 @@ const UNCLASSIFIED_CUSTOM_REJECTED: &str = "The requested intent was rejected: T
 /// reading lacks fresh Windows AC presence or the confirmed state is HyperBoost
 /// (`CanAdmitUnclassifiedExternalControl`); no intent is stored.
 pub(super) const UNCLASSIFIED_BLOCKED: &str = "Hardware application was not confirmed. The external power adapter could not be classified; overrides and control writes are blocked.";
+/// The class of a saved-intent read whose power source is not confirmed: it
+/// retires no temporary override.
+pub(super) const UNKNOWN_POWER: i32 = -1;
 /// The class a status projection reads saved intent at: the base only when
 /// fresh Windows power agrees with it (battery, or AC presence for the base's
-/// external class), and unknown (-1) otherwise.
+/// external class), and `UNKNOWN_POWER` otherwise.
 pub(super) fn status_query_power(base: i32, fresh: &dyn Fresh) -> i32 {
     match (base, fresh.on_battery()) {
         (1, Some(true)) => 1,
         (base, Some(false)) if base != 1 => base,
-        _ => -1,
+        _ => UNKNOWN_POWER,
     }
 }
 /// The class `thermalConvergence` is derived at from a status projection's
@@ -1452,10 +1455,11 @@ impl Runtime {
     }
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
-    /// managed's Fan Stop automation and the lighting override at `query`.
-    /// The caller has compared the override document with `store`'s bytes
-    /// (`Storage::current_override`), so the lighting member is the typed
-    /// value the store holds.
+    /// managed's Fan Stop automation, the lighting override at `query` and the
+    /// firmware compatibility override. The caller has compared the override
+    /// document with `store`'s bytes (`Storage::current_override`), so the
+    /// lighting member is the typed value the store holds. The saved
+    /// preferences are read once, and only when a member needs them.
     pub(super) fn project_saved_members(
         &self,
         projected: Snapshot,
@@ -1465,14 +1469,33 @@ impl Runtime {
         session: u32,
         query: i32,
     ) -> io::Result<Snapshot> {
+        #[cfg(any(
+            feature = "service-fan-stop-v1",
+            feature = "service-firmware-override-v1"
+        ))]
+        let saved = std::cell::OnceCell::new();
+        #[cfg(any(
+            feature = "service-fan-stop-v1",
+            feature = "service-firmware-override-v1"
+        ))]
+        let preferences =
+            || -> io::Result<&openblade_domain::profile_set::preferences::Preferences> {
+                if saved.get().is_none() {
+                    let _ = saved.set(store.saved_preferences()?);
+                }
+                Ok(saved.get().expect("set above"))
+            };
         #[cfg(feature = "service-fan-stop-v1")]
-        let projected = self.project_fan_stop(projected, store, fresh, sid, session)?;
+        let projected = {
+            let settings = preferences()?.fan_stop_settings.unwrap_or_default();
+            self.project_fan_stop(projected, store, &settings, fresh, sid, session)?
+        };
         #[cfg(feature = "service-lighting-v1")]
         let projected =
             projected.lighting_intent(store.verified_lighting_override(query)?.as_ref());
         #[cfg(feature = "service-firmware-override-v1")]
-        let projected =
-            projected.with_allow_untested_firmware(|| store.allow_untested_firmware())?;
+        let projected = projected
+            .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;
         let _ = (store, fresh, sid, session, query);
         Ok(projected)
     }

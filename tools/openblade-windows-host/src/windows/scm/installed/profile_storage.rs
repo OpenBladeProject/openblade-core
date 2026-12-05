@@ -686,14 +686,27 @@ impl Storage {
         })
     }
 
+    /// The saved preferences as managed projects them: its default
+    /// preferences where the aggregate is quarantined
+    /// (`BatteryConfigurationStore` quarantine preferences). One read and
+    /// validation of the aggregate, for a projection that needs several members
+    /// (`Runtime::project_saved_members`).
+    #[cfg(any(
+        feature = "service-fan-stop-v1",
+        feature = "service-firmware-override-v1"
+    ))]
+    pub(in super::super) fn saved_preferences(&self) -> io::Result<Preferences> {
+        Ok(self.admitted_preferences()?.unwrap_or_default())
+    }
+
     /// The saved Fan Stop settings, as managed projects
     /// `preferences.FanStopSettings`: managed's defaults where the aggregate
-    /// is quarantined (`BatteryConfigurationStore` quarantine preferences).
+    /// is quarantined.
     #[cfg(feature = "service-fan-stop-v1")]
     pub(in super::super) fn fan_stop_settings(&self) -> io::Result<FanStopSettings> {
         Ok(self
-            .admitted_preferences()?
-            .and_then(|preferences| preferences.fan_stop_settings)
+            .saved_preferences()?
+            .fan_stop_settings
             .unwrap_or_default())
     }
 
@@ -739,15 +752,6 @@ impl Storage {
         edit: impl FnOnce(&mut Preferences) -> bool,
     ) -> io::Result<PreferencesSave> {
         self.save_preferences(edit)
-    }
-
-    /// Managed `preferences.AllowUntestedFirmware`: false where the
-    /// aggregate is not admitted (managed's default preferences).
-    #[cfg(feature = "service-firmware-override-v1")]
-    pub(in super::super) fn allow_untested_firmware(&self) -> io::Result<bool> {
-        Ok(self
-            .admitted_preferences()?
-            .is_some_and(|preferences| preferences.allow_untested_firmware))
     }
 
     /// Managed `SetFirmwareCompatibilityOverrideAsync` from the stored

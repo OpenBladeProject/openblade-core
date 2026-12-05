@@ -298,9 +298,9 @@ async fn a_malformed_value_closes_the_connection() {
     rig.stop().await;
 }
 
-/// An accepted fan request publishes the saved override, for a set and for a
-/// clear: its publication is rebased onto the latest status and carries every
-/// saved member (`Runtime::project_saved_members`).
+/// An accepted fan request's own publication carries the saved override, for a
+/// set and for a clear: the fan step projects the saved members
+/// (`Runtime::project_saved_members`) and the rebase keeps them.
 #[tokio::test]
 async fn an_accepted_fan_request_publishes_the_saved_override() {
     let rig = fan_rig_with(0, 0, 2);
@@ -322,11 +322,11 @@ async fn an_accepted_fan_request_publishes_the_saved_override() {
     rig.stop().await;
 }
 
-/// The override request is Blocked, with nothing written, while another user
-/// holds a fan owner: that user's cached store must not be replaced
+/// The override request is Blocked, with nothing written, while another
+/// (SID, session) pair holds a fan owner: that user's cached store must not be replaced
 /// (`Runtime::preferences_storage`).
 #[tokio::test]
-async fn another_users_fan_owner_blocks_the_save() {
+async fn another_pairs_fan_owner_blocks_the_save() {
     let rig = fan_rig_with(0, 0, 2);
     rig.get().await;
     let fan = rig.request(fan_request(101, Some(1), 3700)).await;
@@ -361,5 +361,46 @@ async fn another_users_fan_owner_blocks_the_save() {
     );
     assert!(!publish);
     assert_eq!(*rig.files.bytes.lock().unwrap(), prior);
+    rig.stop().await;
+}
+
+/// The same fence for a temporary-charge owner of another pair: Blocked with
+/// the capture's reason, nothing written and nothing published.
+#[tokio::test]
+async fn another_pairs_temporary_charge_owner_blocks_the_save() {
+    let rig = fan_rig_with(0, 0, 2);
+    rig.get().await;
+    let full = rig
+        .request(battery_request(1, "setFullChargeOverride", json!(true)))
+        .await;
+    assert_eq!(full["result"]["status"], 1, "{full}");
+    let publications = rig.source.lock().await.publications().unwrap();
+    let revision = publications.borrow().active.revision();
+    let prior = rig.files.bytes.lock().unwrap().clone();
+    // Session 8 is admitted by the store factory, so only the fence refuses it.
+    rig.custody.current_session.store(8, Ordering::Release);
+    let (outcome, publish) = rig
+        .runtime
+        .set_firmware_override(
+            MailboxSource::Reader(rig.reader.clone()),
+            Caller {
+                session: 8,
+                control_session: Some(8),
+                ..USER
+            },
+            SID.into(),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.status, 2, "{}", outcome.message);
+    assert!(
+        outcome
+            .message
+            .starts_with("Saved configuration or the current session is unavailable: ")
+    );
+    assert!(!publish);
+    assert_eq!(*rig.files.bytes.lock().unwrap(), prior);
+    assert_eq!(publications.borrow().active.revision(), revision);
     rig.stop().await;
 }

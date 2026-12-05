@@ -1207,13 +1207,11 @@ impl StatusSource for GuardedStatus {
                     if let Some(status) = status {
                         let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
                         if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                            // The fan step projected its own policy; the drift
-                            // its readback confirmed is published as every
+                            // The fan step projected its own thermal policy; the
+                            // rest, the saved Battery family and the drift its
+                            // readback confirmed included, is projected as every
                             // other status's is.
-                            #[cfg(feature = "service-profile-triggers-v1")]
-                            {
-                                status = reader.with_drift(status)?;
-                            }
+                            status = reader.project_beside_thermal(status)?;
                             reader.retain_mutation(&status);
                         }
                         status.set_observation_revision(

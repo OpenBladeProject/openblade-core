@@ -721,7 +721,12 @@ impl Runtime {
     pub(super) fn project_fan_stop(
         &self,
         projected: Snapshot,
+        #[cfg_attr(
+            not(feature = "service-fan-stop-guardian-client-v1"),
+            allow(unused_variables)
+        )]
         store: &Storage,
+        settings: &FanStopSettings,
         #[cfg_attr(
             not(feature = "service-fan-stop-guardian-client-v1"),
             allow(unused_variables)
@@ -730,7 +735,6 @@ impl Runtime {
         sid: &str,
         session: u32,
     ) -> io::Result<Snapshot> {
-        let settings = store.fan_stop_settings()?;
         let eligibility = self.fan_stop.borrow().view(sid, session);
         // This pair's next Stop, where a guardian controller could run one.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -742,7 +746,7 @@ impl Runtime {
             }
             None => projected,
         };
-        Ok(projected.with_fan_stop_automation(&settings, &eligibility))
+        Ok(projected.with_fan_stop_automation(settings, &eligibility))
     }
 }
 
