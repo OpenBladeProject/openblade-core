@@ -114,12 +114,16 @@ fn assert_private_agree(n: u32, published: &Value, read: &Value) {
 /// With a Static renderer the publication and the next read also carry the
 /// public renderer ownership the runtime decides
 /// (`ReadSource::project_public`), which replacing the retained policy with
-/// the fan request's does not drop.
+/// the fan request's does not drop. The saved lighting preferences are not
+/// the defaults, so the two agree on the owner's saved values.
 #[cfg(feature = "service-lighting-policy-v1")]
 #[tokio::test]
 async fn an_owned_renderer_is_published_as_the_next_status_read_carries_it() {
     const OWNERSHIP: &str = "lightingRendererOwnership";
-    let rig = fan_rig_with(0, 0, 2);
+    let files = MemoryFiles::default();
+    files.profiles_with(2, Some(2));
+    super::lighting_policy::commit_lighting(&files, 0, true, 1);
+    let rig = fan_rig_files(0, 0, files);
     rig.get().await;
     rig.start_static_renderer().await;
     let publications = rig.source.lock().await.publications().unwrap();
@@ -131,6 +135,11 @@ async fn an_owned_renderer_is_published_as_the_next_status_read_carries_it() {
         let published = serde_json::to_value(&publications.borrow().active).unwrap();
         let read = rig.get().await["status"].clone();
         assert_private_agree(n, &published, &read);
+        assert_eq!(
+            published["alwaysOverrideExternalLightingChanges"], true,
+            "{n}: {published}"
+        );
+        assert_eq!(published["lightingRefreshRate"], 1, "{n}: {published}");
         assert_eq!(published[OWNERSHIP], owned, "{n}: {published}");
         assert_eq!(read[OWNERSHIP], owned, "{n}: {read}");
     }
