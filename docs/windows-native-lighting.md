@@ -379,7 +379,8 @@ codec.
 
 Every applied lighting request saves its override as `LastKnownLighting`, as
 managed's `TryPersistRememberedLightingIntentAsync` does.
-`setExternalLightingOverridePolicy` stays unserved.
+`setExternalLightingOverridePolicy` is served with `service-lighting-policy-v1`
+(slice L4b); without it the generic unsupported reply remains.
 
 ## Status
 
@@ -427,8 +428,8 @@ Each is named by a test where one applies:
   request reads them again. Managed reads lighting in every observation
   (`a_thermal_read_publishes_no_lighting_members_interim_divergence`).
 - The status carries no `lightingRendererOwnership`.
-- `setExternalLightingOverridePolicy` is not served and gets the generic
-  unsupported reply
+- `setExternalLightingOverridePolicy` is served only with
+  `service-lighting-policy-v1` and otherwise gets the generic unsupported reply
   (`every_absent_managed_operation_gets_the_typed_unsupported_reply`).
 
 ## Other differences from managed
@@ -622,10 +623,10 @@ Four are served:
 | `setKeyboardLightingControlMode(OpenBlade)` | under the gate and the device-free preferences capture (the session's exact identity, with no lifecycle, power or competing-controller admission, as managed admits it): Stored "already" unless the saved mode delegates; otherwise the mode is saved, the other preferences kept, and the status published with managed's message, "OpenBlade keyboard lighting control is enabled. No lighting change was applied.", which the diagnostic history records as a Stored summary |
 | `reportWindowsDynamicLightingAdvisory` | under the gate: the control session, then Blocked "does not match the verified laptop", since the exact model is not a listed LampArray model |
 
-`setExternalLightingOverridePolicy`, `setLightingSuppression`,
-`pulseReactiveKey`, `pushAmbientLightingFrame` and `setPlaybackMuteIndicator`
-are decoded and refused in every composition, so they keep managed's
-unsupported reply until their slices land. A ladder that would admit a
+`setExternalLightingOverridePolicy` and `setLightingSuppression` are served by
+slice L4b (below). `pulseReactiveKey`, `pushAmbientLightingFrame` and
+`setPlaybackMuteIndicator` are decoded and refused in every composition, so
+they keep managed's unsupported reply until their slices land. A ladder that would admit a
 request to a backend native does not have replies managed's unsupported text
 and changes nothing; no native capability record reaches one.
 
@@ -682,6 +683,90 @@ replayed by `service_status/lighting_ops_tests.rs` and
   answers an operation it does not serve with `success: false` and no body.
   No exact model's request reaches it.
 
+## Suppression and the override policy (slice L4b)
+
+`setLightingSuppression` and `setExternalLightingOverridePolicy` are served
+with `service-lighting-policy-v1`. The table, the ladders and managed's
+literal replies are `openblade_domain::lighting_policy` (`Suppressions`); the
+host owns the locks and the stores (`installed/lighting_suppression.rs`) and
+writes only through `Runtime::apply_at`, the one apply the job owner
+(`lighting_mutation.rs`) exposes. No command ID or value is new: managed's
+`forceWrite` only decides whether an already admitted setter is sent when the
+keyboard already reads its target (`LightingJob::forced`).
+
+### Suppressions
+
+The reasons (display off, user idle), the write an aggregate change still
+owes and the console display's own report are in memory, never saved, and the
+reasons are published as `lightingSuppressions` in every view, with the
+ownership. The ladder is managed's (ServiceControlRuntime.cs 5180-5317):
+
+| Step | Reply |
+|---|---|
+| a delegated keyboard | Blocked, the delegation text |
+| the reason already in the requested state and nothing owed | Stored, "Lighting power policy state is already current." |
+| suppress a reason the profile at the last classified power does not enable | Blocked, "The requested lighting power policy is not enabled." |
+| the low-power gate is set | the change is recorded and, on an aggregate edge, the write is owed; Stored, "...without a firmware write while the low-power gate is active." No read or write |
+| another controller present (the write capture refuses it) | the same record; Stored, "...without changing externally controlled lighting." |
+| power is not classified | Blocked, "...the external power adapter could not be classified; lighting power policy writes are blocked." |
+| no aggregate edge and nothing owed | Stored, "Lighting power policy state was updated." |
+| otherwise | the desired lighting is applied with `forceWrite`; Applied becomes "Keyboard lighting was switched off by the lighting power policy." or "...restored from the current OpenBlade settings." and clears what was owed |
+
+The desired lighting is the override or profile lighting at the classified
+power (`apply_at`), with the suppressions applied: any reason turns it into
+Off with no logo mode (managed `ResolveHardwareDesired`). `setLightingOverride`
+applies the same projection, so an override stored while a reason holds writes
+Off. `LastKnownLighting` remembers the unsuppressed lighting. A forced lit
+write starts its renderer anew.
+
+The console display is read by the origin tick (`observe_console_display`,
+with `service-profile-triggers-v1`): each off or on transition is recorded
+whatever the policy, and outside the low-power gate it requests the
+display-off reason for the console user, as managed's lifecycle loop does. A
+user activation on the lifecycle tick clears the reasons and what they owe,
+and a saved profile removes the reasons its policy at the current power no
+longer enables.
+
+### The override policy
+
+`setExternalLightingOverridePolicy` saves `alwaysOverrideExternalLightingChanges`
+under the device-free preferences capture and publishes the preferences with
+managed's message. Enabling it while the keyboard is delegated is refused.
+Enabling then applies the desired lighting with `forceWrite` (a Failed result
+is prefixed "The preference was saved, but the last lighting effect could not
+be reapplied."). Disabling replies Stored, "External lighting changes will be
+preserved." and releases the renderer when the write capture finds another
+controller.
+
+### Differences from managed
+
+- A competing controller is refused by the write capture whether the override
+  policy is on or off, so no write reaches the keyboard beside one. A request
+  that managed applies beside a controller with the policy on is recorded and
+  owed as managed records it for a yielding policy; the policy-on admission
+  waits for the ownership slice, which owns the tick, the keepalive and the
+  stream beside the same admission.
+- Managed's power-change transition (5260-5268) runs no lighting step in
+  native, and `AdoptDisplayOffSuppressionForPowerSource` runs when
+  `setLightingOverride` next resolves its lighting, not at the power change.
+  The policy and class it reads are the profile's at the last classified
+  power, which a lighting job, a thermal step or the lifecycle tick classifies.
+- The independent-lighting reply (5278-5289) is unreachable: the exact model
+  has no independent lighting contract. The domain keeps its text and rule.
+- Disabling releases the renderer on any competing controller. Managed keeps
+  an explicitly owned renderer beside Synapse; native has no explicit
+  ownership yet.
+- `AcknowledgeIntentionalWithoutReadback` clears a lighting external-change
+  latch that no native path sets yet.
+- The Service's own display transitions publish with the next status read,
+  which carries every public member.
+- A reapply with nothing saved is refused ("The saved lighting could not be
+  resolved; lighting was not changed."); managed resolves its default
+  profiles, which are Off. Enabling in standby saves the preference and
+  applies nothing.
+- A suppression request checks the classified power class again when its
+  write job runs: a class that changed in between writes nothing.
+
 ## Guards
 
 `lighting_guard_tests.rs` fails when non-test source names a lighting setter,
@@ -689,7 +774,9 @@ the matrix frame encoder or the handshake outside its codec, the recipe and
 the semantic admission, builds a lighting job outside `lighting_mutation.rs`,
 changes the class, query or setter IDs the codecs build, or enables
 `lighting-setters` from another feature. It also fails when a lighting policy
-file names a report, setter, job, frame, renderer handle or write permit.
+file names a report, setter, job, frame, renderer handle or write permit, and
+when managed's `forceWrite` is set outside the job owner or read outside the
+two recipes.
 
 ## Validation still needed
 
@@ -726,8 +813,8 @@ is composed, run the checks in both modes.
 
 - Reactive, Ripple, AmbientAwareness, AudioMeter, Sequence, the Session
   Agent frame operations (`pulseReactiveKey`, `pushAmbientLightingFrame`,
-  `setPlaybackMuteIndicator`), lighting suppression, the restore loop, the
-  Dynamic Lighting advisory observation and `setExternalLightingOverridePolicy`.
+  `setPlaybackMuteIndicator`), the restore loop and the
+  Dynamic Lighting advisory observation.
 - Lighting in power-source transitions and profile reconciliation, the
   periodic lighting read, and managed's low-power Off and resume restore.
 - The native fixture-manifest corpus for lighting must land before lighting
