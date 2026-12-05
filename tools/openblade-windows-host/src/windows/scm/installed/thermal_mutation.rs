@@ -597,9 +597,10 @@ pub(super) struct Runtime {
     // request before any read or write.
     #[cfg(feature = "service-hyperboost-v1")]
     hyperboost: Rc<std::cell::OnceCell<hyperboost::Probes>>,
-    // GPU clock tuning on the explicit performance path (`thermal_gpu`).
-    // The native composition sets it when its worker starts; unset keeps
-    // every GPU clock effect refused as incomplete (`Cause::Gpu`). Every
+    // GPU clock tuning (`thermal_gpu`): the explicit performance path, the
+    // exit of HyperBoost and the reconciliations. The native composition
+    // sets it when its worker starts; unset keeps every GPU clock effect
+    // refused as incomplete (`Cause::Gpu`). Every
     // thermal writer reads its fence (`Runtime::gpu_fence`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu: Rc<std::cell::OnceCell<Arc<thermal_gpu::Lane>>>,
@@ -1818,19 +1819,14 @@ impl Runtime {
         let Staged::Value(value) = staged;
         #[cfg(not(feature = "service-performance-shortcut-v1"))]
         let requested = OnceLock::from(Requested::new(value)?);
-        // The GPU half (`thermal_gpu`) belongs to every step but a HyperBoost
-        // entry: a step that stores intent, a reconciliation, which applies
-        // the saved tuning as managed's transition does, an exit of HyperBoost,
-        // and a `setGpuClockTuning` request, which is only that half. An entry
-        // writes nothing to the GPU, and its exit restores the tuning.
+        // The GPU half (`thermal_gpu`) belongs to every step: a step that stores
+        // intent, a reconciliation, which applies the saved tuning as managed's
+        // transition does, an exit of HyperBoost, which restores it, and a
+        // `setGpuClockTuning` request, which is only that half. A HyperBoost
+        // entry holds the lane too, to know it is composed, and prepares no
+        // half: it writes nothing to the GPU.
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
-        let gpu = {
-            #[cfg(feature = "service-hyperboost-v1")]
-            let enters = hyperboost.as_ref().is_some_and(|step| step.enable);
-            #[cfg(not(feature = "service-hyperboost-v1"))]
-            let enters = false;
-            self.gpu.get().filter(|_| !enters).cloned()
-        };
+        let gpu = self.gpu.get().cloned();
         let permit = Arc::new(RequestPermit {
             storage,
             fresh,
@@ -2313,9 +2309,8 @@ struct RequestPermit {
     cause: Mutex<Cause>,
     // Reader refusal is Option-valued; retain typed trust loss across that boundary.
     fatal: Arc<Mutex<Option<&'static str>>>,
-    // GPU clock tuning (`thermal_gpu`) for an explicit request and an
-    // explicit HyperBoost exit; a reconciliation and a lifecycle exit keep
-    // every GPU clock effect refused as incomplete.
+    // GPU clock tuning (`thermal_gpu`), held by every step when the Service
+    // composes the lane.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu: Option<Arc<thermal_gpu::Lane>>,
     // The lifecycle this step was admitted under.
@@ -2595,11 +2590,8 @@ impl RequestPermit {
         self.requested.get().and_then(|r| r.value.as_ref())
     }
     /// Whether the Service composes the GPU clock lane (`Runtime::gpu_lane_composed`),
-    /// which carries its fence into every permit.
-    fn gpu_lane_composed(&self) -> bool {
-        self.gpu_fence.is_some()
-    }
-    /// Whether this step writes GPU clock tuning itself (`thermal_gpu`).
+    /// which every step holds: a saved GPU clock effect is then restorable
+    /// intent.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     fn gpu_composed(&self) -> bool {
         self.gpu.is_some()
@@ -3290,12 +3282,7 @@ impl Permit for RequestPermit {
             if let Some(transition) = &self.transition
                 && let Some(exclusion) = transition.decide(
                     baseline,
-                    drift_intent(
-                        &self.storage,
-                        power,
-                        profile.as_ref(),
-                        self.gpu_lane_composed(),
-                    )?,
+                    drift_intent(&self.storage, power, profile.as_ref(), self.gpu_composed())?,
                 )?
             {
                 self.set_cause(Cause::Excluded(exclusion));

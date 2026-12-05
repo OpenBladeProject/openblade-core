@@ -469,7 +469,7 @@ impl RequestPermit {
         let Some(saved) = self.storage.desired(power, profile.as_ref())? else {
             return refuse(INTENT_NOT_ADMITTED, 2);
         };
-        if !self.gpu_lane_composed() && self.storage.gpu_incomplete(power, profile.as_ref())? {
+        if !self.gpu_composed() && self.storage.gpu_incomplete(power, profile.as_ref())? {
             return refuse(INTENT_NOT_ADMITTED, 2);
         }
         // 7134-7140: `PowerSourcePolicy.IsExternal`, a classified external

@@ -419,3 +419,56 @@ async fn an_abandoned_submission_on_a_reconciliation_fences_writes_until_it_ends
     assert_eq!(state(&lane), "Managed");
     rig.stop().await;
 }
+
+/// A reading that already shows the intent a reconciliation applies is
+/// OpenBlade's own, whatever it held before (`thermal_drift::Tracker::decide`):
+/// the preset moved outside OpenBlade to the one the application's end selects
+/// is adopted, not paused over. The saved tuning must not hide that
+/// destination from the drift decision, which compares the same intent as the
+/// step applies (`drift_intent`).
+#[tokio::test]
+async fn a_reading_that_shows_the_new_intent_is_adopted_with_a_saved_tuning() {
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_game(), 0);
+    let lane = compose(&rig, &fake, Arc::default());
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    let applied = report(&rig, 1, Some(GAME)).await;
+    assert_eq!(applied["result"]["status"], 1, "{applied}");
+    wired(&rig).await;
+    watch.left().await;
+    // Outside OpenBlade: Balanced, which the rule's end selects.
+    rig.port.state.lock().unwrap().selectors = [0; 2];
+    let status = observed(&rig, 1).await;
+    assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+    let ended = report(&rig, 2, Some(r"C:\Tools\Other.exe")).await;
+    assert_eq!(ended["result"]["status"], 1, "{ended}");
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    rig.stop().await;
+}
+
+/// A saved tuning at every class the adapter could classify as leaves a
+/// reconciliation nothing to refuse from saved intent alone
+/// (`refused_by_saved_intent`): the step reads firmware and applies it.
+#[tokio::test]
+async fn a_tuning_saved_at_every_external_class_is_applied() {
+    let files = tuned_game();
+    let mut document = files.document("profiles.json");
+    document["profiles"]["usbC"]["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(files, SILENT);
+    let lane = compose(&rig, &fake, Arc::default());
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    rig.get().await;
+    wired(&rig).await;
+    let left = watch.left().await;
+    assert!(left.firmware && left.gpu);
+    assert_eq!(
+        (left.performance, left.offsets, left.management.as_str()),
+        (1, (125, 500), "Managed")
+    );
+    rig.stop().await;
+}
