@@ -445,7 +445,11 @@ fn a_deferred_exit_half_decides_and_submits_in_one_call() {
     assert_eq!(m.state(), State::Relinquished);
     let unsupported = complete(&mut m, Half::Unsupported);
     assert_eq!(
-        (unsupported.applied, unsupported.failed, unsupported.message.as_str()),
+        (
+            unsupported.applied,
+            unsupported.failed,
+            unsupported.message.as_str()
+        ),
         (false, false, UNSUPPORTED)
     );
     assert_eq!(fake.sets(), sets);
