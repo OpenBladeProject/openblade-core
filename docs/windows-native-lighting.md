@@ -564,7 +564,7 @@ Every status carries managed's lighting policy members:
 
 | Member | Native value |
 |---|---|
-| `lightingRendererOwnership` | the renderer this process owns, by managed's `OwnershipFor`; None while the device is unverified or once a low-power boundary ended the renderer |
+| `lightingRendererOwnership` | the renderer this process owns, by managed's `OwnershipFor`, in every view and on every publication, a metadata refresh included; None once a low-power boundary ended the renderer, or while the custody refuses the renderer's frames (`ReadCustody::authorize_frame`), which is native's lost device (see below) |
 | `lightingSuppressions` | `[]`: native has no suppression yet |
 | `keyboardLightingControlMode` | the saved mode in the owner's view, OpenBlade otherwise |
 | `alwaysOverrideExternalLightingChanges` | the saved policy in the owner's view, false otherwise |
@@ -574,6 +574,18 @@ The owner's view reads the committed preferences once per projection
 (`Runtime::project_lighting_preferences`); a foreign user's view, the inactive
 publication and a status without a private projection keep managed's
 inactive-session values (`ControlRequestHandler.ProjectStatus`).
+
+Managed publishes no ownership for an unverified device
+(ServiceControlRuntime.cs 19952, 20187), which in its steady state is a lost
+one: absent, removed, or arrived again and not yet verified. Native's
+published `deviceVerified` holds only on a device-reading mutation's own
+publication, until the next metadata refresh, so it is not that condition.
+Native masks the ownership when the custody refuses the renderer's own
+frames: the custody's sticky revocation when the device's original custody
+is lost, a retained fatal failure, the loaded origin's lifetime, or no
+active lifecycle epoch (`Runtime::lighting_ownership`). A renderer that
+custody refuses cannot draw. A rebased thermal publication keeps the
+ownership the latest status carries, whatever `deviceVerified` it copies.
 
 ### Requests
 
@@ -586,7 +598,7 @@ Four are served:
 | `setIndependentLightingOverride` | Blocked, "The exact model has no independent lighting contract." No gate. |
 | `pushUniformLightingFrame` | Blocked: standby, then the delegation, then unavailable controls, then "Uniform host-rendered lighting is unavailable for this laptop." No gate. |
 | `setKeyboardLightingControlMode(WindowsDynamicLighting)` | Blocked, "Windows Dynamic Lighting is not available for this keyboard.", before the saved mode is compared |
-| `setKeyboardLightingControlMode(OpenBlade)` | under the gate: Stored "already" unless the saved mode delegates; otherwise the mode is saved, the other preferences kept, and the status published |
+| `setKeyboardLightingControlMode(OpenBlade)` | under the gate: Stored "already" unless the saved mode delegates; otherwise the mode is saved, the other preferences kept, and the status published with managed's message, "OpenBlade keyboard lighting control is enabled. No lighting change was applied.", which the diagnostic history records as a Stored summary |
 | `reportWindowsDynamicLightingAdvisory` | under the gate: the control session, then Blocked "does not match the verified laptop", since the exact model is not a listed LampArray model |
 
 `setExternalLightingOverridePolicy`, `setLightingSuppression`,
@@ -595,6 +607,11 @@ are decoded and refused in every composition, so they keep managed's
 unsupported reply until their slices land. A ladder that would admit a
 request to a backend native does not have replies managed's unsupported text
 and changes nothing; no native capability record reaches one.
+
+Before the first status publication after a start, each served request is
+refused with "Status is not initialized." and reads nothing, as the
+neighbouring status-dependent operations are; managed initializes its status
+before any of these requests (`EnsureInitialized`).
 
 Managed's codec rows, runtime replies, status members and renderer ownership
 are recorded by `ServiceControlRuntimeTests.NativeLightingPolicyVectors` in
@@ -622,9 +639,10 @@ replayed by `service_status/lighting_ops_tests.rs` and
   (`uniform/color` in the verified scenario); both are Blocked before any
   device. Native publishes the saved mode only in the owner's private
   projection, so a delegated keyboard without one is refused as unavailable
-  controls rather than as delegated. Unknown or unclassified external power
-  reads as unavailable controls, where managed may admit fresh unclassified
-  evidence and then refuse on the capability.
+  controls rather than as delegated. Native's metadata publishes every
+  external power, classified or not, as unknown (3), so any external power
+  reads as unavailable controls, where managed may admit fresh evidence and
+  then refuse on the capability.
 - A status without the owner's private projection (before the first
   mutation after a start, or when the projection failed) carries the
   inactive-session preference values, where managed shows the saved
@@ -636,6 +654,13 @@ replayed by `service_status/lighting_ops_tests.rs` and
   the quarantine text. A request capture the mode cannot take (a competing
   controller, a locked session) is refused before the save, where managed
   saves.
+- The saved mode's publication keeps the renderer ownership, where managed
+  publishes None with it until its next status. Its message leads every
+  view, followed by the standing diagnostics each native view appends.
+- A ladder that would reach a backend native does not have answers in a
+  successful response frame with a Failed result, where managed's dispatcher
+  answers an operation it does not serve with `success: false` and no body.
+  No exact model's request reaches it.
 
 ## Guards
 
@@ -687,3 +712,13 @@ is composed, run the checks in both modes.
   periodic lighting read, and managed's low-power Off and resume restore.
 - The native fixture-manifest corpus for lighting must land before lighting
   joins a packaged tuple or makes the Tray path reachable.
+- The uniform, ambient, pulse and mute slices that can admit a request must:
+  - take "controls unavailable" from fresh per-request admission, not from
+    the published `writesBlocked`, `deviceVerified` or
+    `activePowerSource == 3`, which L4a's refusal-only uniform ladder reads;
+  - read the delegation from the saved preferences, not from the published
+    mode, which views without the owner's projection mask;
+  - not reuse `LightingView::uniform` for the ambient, pulse or mute
+    ladders;
+  - record the verified `uniform/color` row again once a model with uniform
+    frames is admitted.
