@@ -704,22 +704,34 @@ impl GuardedStatus {
             return Ok(());
         }
         self.origin.verify()?;
-        // Unchanged metadata, as across a lock or a notice that keeps the
-        // Windows power kind, publishes nothing.
-        let Some((_, changed)) = self.inner.observe_power().await? else {
-            return Ok(());
-        };
-        // As `refresh_publications` does after its observation: project the
-        // retained thermal state and the user's policy over the new metadata.
         #[cfg(feature = "service-mailbox-observation-v1")]
-        if changed
-            && let (Some(publisher), Some(metadata)) = (&self.inner.publisher, &self.inner.metadata)
-        {
-            self.mailbox.decorate(publisher, metadata.clone())?;
-        }
+        let observed = Self::observe_power(&mut self.inner, &self.mailbox).await?;
         #[cfg(not(feature = "service-mailbox-observation-v1"))]
-        let _ = changed;
+        let observed = self.inner.observe_power().await?;
+        if observed.is_none() {
+            return Ok(());
+        }
         self.origin.verify()
+    }
+    /// Observes Windows power into `inner`'s status metadata. Unchanged
+    /// metadata, as across a lock or a notice that keeps the Windows power
+    /// kind, publishes nothing. Changed metadata is decorated as
+    /// `refresh_publications` decorates its observation, before any await:
+    /// the retained thermal state, the user's policy and the public facts
+    /// over the new metadata, so no subscriber sees the raw metadata status.
+    /// It takes the fields it uses, so a caller may hold the runtime.
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    async fn observe_power(
+        inner: &mut ObservedStatus,
+        mailbox: &super::mailbox_read::MailboxSource,
+    ) -> io::Result<Option<Power>> {
+        let Some((power, changed)) = inner.observe_power().await? else {
+            return Ok(None);
+        };
+        if changed && let (Some(publisher), Some(metadata)) = (&inner.publisher, &inner.metadata) {
+            mailbox.decorate(publisher, metadata.clone())?;
+        }
+        Ok(Some(power))
     }
     #[cfg(feature = "service-temporary-charge-v1")]
     fn publish_battery_update(
@@ -1089,7 +1101,8 @@ impl StatusSource for GuardedStatus {
                     // One observation per tick: with or without evidence, the
                     // power-source pass below does not refresh again.
                     observed = true;
-                    if let Some((power, _)) = self.inner.observe_power().await? {
+                    if let Some(power) = Self::observe_power(&mut self.inner, &self.mailbox).await?
+                    {
                         let battery = power == Power::Battery;
                         let known_source = power != Power::Unknown;
                         // The SCM ingress already advanced the fence. Coalesce

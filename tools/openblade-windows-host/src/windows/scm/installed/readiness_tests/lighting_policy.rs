@@ -92,7 +92,12 @@ fn files_with(mode: i32, always_override: bool, refresh_rate: i32) -> MemoryFile
 
 /// Commits `files`' profiles and preferences with the given lighting
 /// members.
-fn commit_lighting(files: &MemoryFiles, mode: i32, always_override: bool, refresh_rate: i32) {
+pub(super) fn commit_lighting(
+    files: &MemoryFiles,
+    mode: i32,
+    always_override: bool,
+    refresh_rate: i32,
+) {
     let mut document = files.document(PREFERENCES);
     let preferences = &mut document["preferences"];
     preferences["keyboardLightingControlMode"] = json!(mode);
@@ -739,6 +744,134 @@ async fn the_low_power_status_shows_the_lighting_preferences() {
         members(&inactive_status(&rig).await),
         expected["notInteractive"]
     );
+    rig.stop().await;
+}
+
+/// Starts the Static renderer, saves a 70% charge limit and arms a
+/// temporary full charge on external power: the renderer ownership the
+/// status then publishes.
+#[cfg(feature = "service-temporary-charge-v1")]
+async fn arm_temporary_charge(rig: &Rig) -> Value {
+    rig.get().await;
+    rig.start_static_renderer().await;
+    let limit = battery_request(950, "setBatteryPolicy", json!({"chargeLimitPercent": 70}));
+    let limit = rig.request(limit).await;
+    assert_eq!(limit["result"]["status"], 1, "{limit}");
+    rig.get().await;
+    let full = rig
+        .request(battery_request(951, "setFullChargeOverride", json!(true)))
+        .await;
+    assert_eq!(full["result"]["status"], 1, "{full}");
+    let owned = published(rig).await["lightingRendererOwnership"].clone();
+    assert_ne!(owned, 0);
+    owned
+}
+
+/// A temporary-charge tick that finds battery power publishes its Windows
+/// power observation, then the battery update rebased on it. Both carry the
+/// Static renderer and the owner's saved lighting preferences: the
+/// observation is decorated before the battery event awaits
+/// (`GuardedStatus::observe_power`), and the battery update carries the
+/// public facts (`ReadSource::project_public`). The battery update also
+/// carries the saved charge limit. The observation does not: the power
+/// notice has ended the battery request's capture, so its Battery family is
+/// the unprojected one until the battery event admits a capture again.
+/// The unverified status lists no refresh rate, so the saved 60 Hz shows as
+/// 30 Hz there; the saved override shows that the owner's view is projected.
+#[cfg(feature = "service-temporary-charge-v1")]
+#[tokio::test]
+async fn every_publication_of_a_temporary_charge_tick_keeps_the_owners_status() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+    let rig = Rig::new(files_with(0, true, 1));
+    let owned = arm_temporary_charge(&rig).await;
+
+    let mut publications = rig.source.lock().await.publications().unwrap();
+    publications.borrow_and_update();
+    // Windows now reports battery power, which changes the metadata and
+    // starts the battery-source event.
+    rig.port.state.lock().unwrap().actual = 0;
+    rig.metadata.store(1, Ordering::Release);
+    rig.custody.lifecycle.ingress(POWER, 10);
+    // Every publication a subscriber can see while the tick runs.
+    let mut seen = Vec::new();
+    {
+        let tick = rig.process_power_source();
+        tokio::pin!(tick);
+        loop {
+            tokio::select! {
+                biased;
+                changed = publications.changed() => {
+                    changed.unwrap();
+                    let active = &publications.borrow_and_update().active;
+                    seen.push(serde_json::to_value(active).unwrap());
+                }
+                result = &mut tick => {
+                    result.unwrap();
+                    break;
+                }
+            }
+        }
+    }
+    assert_eq!(seen.len(), 2, "the observation and the battery update");
+    let update = &seen[1];
+    assert_eq!(update["fullChargeOverride"], false, "{update}");
+    assert_eq!(
+        update["desiredState"]["battery"]["configuredPolicy"]["chargeLimitPercent"], 70,
+        "{update}"
+    );
+    for (n, status) in seen.iter().enumerate() {
+        assert_eq!(status["activePowerSource"], 1, "{n}: {status}");
+        assert_eq!(
+            members(status),
+            json!({
+                "lightingRendererOwnership": owned,
+                "lightingSuppressions": [],
+                "keyboardLightingControlMode": 0,
+                "alwaysOverrideExternalLightingChanges": true,
+                "lightingRefreshRate": 0,
+            }),
+            "{n}"
+        );
+    }
+    rig.stop().await;
+}
+
+/// A battery update publishes the renderer ownership as it is when it
+/// publishes (`ReadSource::project_public`), not as the status it rebases
+/// on had it. Here a suspend and resume end the Static renderer without a
+/// publication, and the tick's observation finds the metadata unchanged,
+/// so nothing decorates the status before the battery update.
+#[cfg(all(
+    feature = "service-temporary-charge-v1",
+    feature = "service-profile-triggers-v1"
+))]
+#[tokio::test]
+async fn a_battery_update_publishes_the_renderer_ownership_as_it_is_now() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+    const SUSPEND: u32 = 4;
+    const RESUME: u32 = 18;
+    let rig = Rig::new(files_with(0, true, 1));
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_low_power(move || custody.lifecycle.low_power());
+    let owned = arm_temporary_charge(&rig).await;
+    // The status already shows battery power.
+    rig.metadata.store(1, Ordering::Release);
+    rig.get().await;
+    let before = published(&rig).await;
+    assert_eq!(before["lightingRendererOwnership"], owned, "{before}");
+    rig.custody.lifecycle.ingress(POWER, SUSPEND);
+    rig.custody.lifecycle.ingress(POWER, RESUME);
+    rig.port.state.lock().unwrap().actual = 0;
+    rig.custody.lifecycle.ingress(POWER, 10);
+    rig.process_power_source().await.unwrap();
+    let update = published(&rig).await;
+    assert!(
+        update["revision"].as_u64() > before["revision"].as_u64(),
+        "{update}"
+    );
+    assert_eq!(update["fullChargeOverride"], false, "{update}");
+    assert_eq!(update["lightingRendererOwnership"], 0, "{update}");
     rig.stop().await;
 }
 
