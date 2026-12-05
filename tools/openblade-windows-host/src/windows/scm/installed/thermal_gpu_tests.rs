@@ -466,6 +466,62 @@ fn a_deferred_exit_half_decides_and_submits_in_one_call() {
     assert_eq!(lost(Half::Unsupported).unwrap().message, UNSUPPORTED);
 }
 
+/// A non-paired half left less than [`MIN_CALL_BUDGET`] starts nothing: the
+/// exit's deferred half and a GPU-only setter reply not applied, write
+/// nothing and fence nothing. The budget just below the floor comes first,
+/// since a worker given it would finish the call.
+#[test]
+fn a_non_paired_half_without_time_starts_nothing() {
+    let fake = Fake::new(0, 0);
+    let lane = lane(&fake);
+    let boundary = Boundary::default();
+    let not_started = Some(Completed::failed(not_applied(NOT_STARTED)));
+    for budget in [MIN_CALL_BUDGET - Duration::from_millis(1), Duration::ZERO] {
+        for half in [
+            Half::Deferred(Some(tuning(true, 125, 500))),
+            Half::Deferred(None),
+            Half::GpuOnly {
+                tuning: tuning(true, 125, 500),
+                initial: None,
+            },
+        ] {
+            assert_eq!(
+                lane.complete(boundary, half, budget),
+                not_started,
+                "{half:?}"
+            );
+        }
+    }
+    assert_eq!((fake.sets(), fake.inits()), (0, 0));
+    assert!(!lane.fenced(boundary, CALL_BUDGET));
+}
+
+/// A deferred half whose management holds an unresolvable uncertain
+/// submission replies managed's pending block and writes nothing, whether
+/// it relinquishes or restores tuning.
+#[test]
+fn a_deferred_half_under_an_uncertain_submission_is_pending() {
+    let fake = Fake::new(0, 0);
+    let mut m = management(&fake);
+    let wanted = tuning(true, 125, 500);
+    fail_mid_pair(&fake);
+    assert!(m.set(wanted.effective(), true).is_err());
+    fake.with(|d| {
+        d.sets_fail = false;
+        d.queries_fail = true;
+    });
+    assert!(!resolve(&mut m, wanted, "lost.", |_, _| false).applied);
+    assert_eq!(m.state(), State::SubmissionUncertain);
+    let (sets, inits) = (fake.sets(), fake.inits());
+    fake.with(|d| d.queries_fail = false);
+    for next in [None, Some(tuning(true, 150, 600))] {
+        let completed = complete(&mut m, Half::Deferred(next));
+        assert_eq!(completed, Completed::blocked(PENDING), "{next:?}");
+    }
+    assert_eq!((fake.sets(), fake.inits()), (sets, inits));
+    assert_eq!(m.state(), State::SubmissionUncertain);
+}
+
 fn lane(fake: &Fake) -> Lane {
     let driver = fake.clone();
     Lane::new(

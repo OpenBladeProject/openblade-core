@@ -574,7 +574,10 @@ replies Failed (status 3) with managed's not-fully-restored text,
 `HyperBoost is off, but the prior performance intent was not fully restored.
 <reason> OpenBlade will not retry an indeterminate write.` A call that is
 indeterminate, or that outlives the request, fences every thermal writer until
-a read-only resolution, and is never replayed. An uncertain or outstanding GPU
+a read-only resolution, and is never replayed. A call that outlives the
+request begins no NVML submission afterwards, so its setter never follows the
+reply (see [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)).
+An uncertain or outstanding GPU
 submission found before the rows still refuses the exit at the shared GPU
 fence, as managed's pending confirmation does. A lifecycle exit, like a
 reconciliation, keeps the saved GPU clock effect refused.
@@ -1694,12 +1697,23 @@ Native deviations:
   pending confirmation alone, without any step's reply.
 - Each NVML call is bounded by what remains of the request less a 500 ms reply
   margin, and by 5 seconds; a paired step reserves 1 second of the pace for
-  the submission. An explicit HyperBoost exit reserves nothing: its GPU call
-  runs after the firmware exit, and one left no time to start replies the
-  exit's not-fully-restored status 3. A call that never started refuses
-  any other step. A call that did not finish replies
-  Failed and indeterminate before the deadline, keeps running on the worker,
-  and fences every thermal writer until it ends.
+  the submission. A call left less than 50 ms (`MIN_CALL_BUDGET`) does not
+  start, since an NVML call could not answer in time. An explicit HyperBoost
+  exit reserves nothing: its GPU call runs after the firmware exit, and one
+  left no time to start replies the exit's not-fully-restored status 3. A
+  call that never started refuses any other step. A call that did not finish
+  replies Failed and indeterminate before the deadline, keeps running on the
+  worker, and fences every thermal writer until it ends.
+- An abandoned call begins no NVML submission. As managed checks its
+  cancellation before the NVIDIA write
+  (`WindowsVerifiedBladeDeviceProvider.cs:2037-2045`), `Management::submit`
+  reads the call's claim (`withdrawal_lane::Claim::abandoned`) after the
+  preflight and ends with KnownNotApplied, `GPU clock tuning was canceled
+  before the NVIDIA write started.`, leaving the driver and the management
+  state unchanged. This covers the paired, GPU-only and deferred exit
+  halves. A submission already begun runs to its end and the worker records
+  what the driver did. The reply stays indeterminate, because the outcome is
+  unknown when it is sent.
 - An explicit HyperBoost exit restores the saved tuning with its destination
   ([owned HyperBoost](#owned-hyperboost-service-hyperboost-v1)).
 - Triggers, profile saves, convergence, fan handback, drift reconciliation and

@@ -23,12 +23,13 @@
 //!   A saved manual fan intent is left to the fan writer.
 //! - With GPU clock tuning composed, an explicit exit also restores the saved
 //!   tuning (`thermal_gpu`), as managed's restore applies it after the
-//!   firmware exit (`SetGpuClockOffsetsAsync`): `Lane::prepare` reads the
-//!   managed offsets before any row, and the GPU-only setter
-//!   (`Lane::complete`) runs only after the firmware readback confirmed the
-//!   destination, under the same write admission. A GPU half that fails after
-//!   the confirmed exit is managed's not-fully-restored reply (Failed); an
-//!   uncertain one fences every thermal writer and is never replayed.
+//!   firmware exit (`SetGpuClockOffsetsAsync`). No GPU call precedes the
+//!   rows: the step selects the tuning (`thermal_gpu::Half::Deferred`), and
+//!   one call after the firmware readback confirmed the destination, under
+//!   the same write admission, reads the managed offsets and then relinquishes,
+//!   matches or takes the GPU-only setter (`Lane::complete`). Any GPU failure
+//!   after the confirmed exit is managed's not-fully-restored reply (Failed);
+//!   an uncertain one fences every thermal writer and is never replayed.
 //! - An exit is submitted even when the saved intent cannot be restored, as
 //!   managed's is (`restoreIntentSkipped`, 7118-7127): a saved GPU clock
 //!   effect this exit cannot restore (a lifecycle exit, or no composed lane),

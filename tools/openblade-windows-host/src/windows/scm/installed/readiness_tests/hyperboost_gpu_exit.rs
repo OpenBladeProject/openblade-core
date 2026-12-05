@@ -356,8 +356,9 @@ async fn a_hung_gpu_read_after_the_exit_is_not_fully_restored() {
     rig.stop().await;
 }
 
-/// A slow device paces the exit's rows with no reserve for its GPU-only
-/// half: the firmware exits and the tuning is restored.
+/// A slow device paces the exit's rows, and the pace reserves nothing for
+/// the GPU-only half: the firmware exits, and the half runs on what remains
+/// of the request, which here leaves it time to restore the tuning.
 #[tokio::test]
 async fn a_slow_device_exits_with_a_gpu_only_half() {
     let fake = Fake::new(0, 0);
@@ -429,4 +430,103 @@ async fn a_malformed_tuning_fails_after_the_firmware_exit() {
     assert_eq!(fake.sets(), sets);
     assert_eq!(state(&lane), State::Managed);
     rig.stop().await;
+}
+
+/// A GPU half whose first read hangs past its budget, with the tuning reset
+/// outside OpenBlade: the exit replies indeterminate after its firmware
+/// exit, and the call it abandoned submits no setter once released, as
+/// managed cancels before the NVIDIA write. The cancel leaves the driver
+/// and the management as they were, and the fence clears with the call.
+#[tokio::test]
+async fn an_abandoned_gpu_read_submits_no_setter_after_the_reply() {
+    keep_real_clock();
+    let fake = Fake::new(0, 0);
+    let hold = Arc::new(StdMutex::new(None::<mpsc::Receiver<()>>));
+    let (rig, lane) = rig_with(tuned_files(), &fake, |_| {
+        let hold = hold.clone();
+        move || -> Activity {
+            Box::new(move || {
+                if let Some(hold) = hold.lock().unwrap().take() {
+                    let _ = hold.recv();
+                }
+                Some(true)
+            })
+        }
+    });
+    manage(&lane);
+    reset_outside(&fake);
+    let sets = fake.sets();
+    let (release, held) = mpsc::channel();
+    *hold.lock().unwrap() = Some(held);
+    let result = rig.hyperboost(1, false).await;
+    assert_eq!(
+        result["result"],
+        json!({"status":3,"message":format!("{NOT_RESTORED} Performance write is indeterminate: GPU clock tuning did not finish within its budget. {NO_RETRY}")}),
+        "{result}"
+    );
+    assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2]);
+    assert!(fenced(&rig, Duration::ZERO));
+    release.send(()).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while fenced(&rig, Duration::ZERO) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!fenced(&rig, CALL_BUDGET));
+    assert_eq!(fake.sets(), sets);
+    assert_eq!(fake.current(), (0, 0));
+    assert_eq!(state(&lane), State::Managed);
+    assert_eq!(setters(&rig).len(), 2);
+    rig.stop().await;
+}
+
+/// Saved Balanced on both adapters with `tuning` on both.
+fn files_tuned_on_both(tuning: Value) -> MemoryFiles {
+    let files = MemoryFiles::default();
+    files.profiles_document(1, None, tuning.clone());
+    let mut document = files.document("profiles.json");
+    document["profiles"]["usbC"]["gpuClockTuning"] = tuning;
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    files
+}
+
+/// An adapter class change during the exit to a class whose saved
+/// destination and tuning are the same leaves the exit's GPU half as
+/// decided: valid or no tuning restores it, and a malformed tuning fails
+/// alike after the firmware exit, with no GPU call. The half's boundary
+/// names the power source, so a later change rearms the driver query.
+#[tokio::test]
+async fn a_class_change_to_the_same_tuning_keeps_the_exit_gpu_half() {
+    let valid = json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
+    let malformed = json!({"enabled":true,"offsets":null});
+    for (tuning, status) in [(valid, 1), (Value::Null, 1), (malformed, 3)] {
+        let fake = Fake::new(0, 0);
+        let (rig, lane) = rig_with(files_tuned_on_both(tuning.clone()), &fake, |_| active());
+        manage(&lane);
+        let sets = fake.sets();
+        rig.port.state.lock().unwrap().change_power = Some((2, LIMITED));
+        let result = rig.hyperboost(1, false).await;
+        rig.port.state.lock().unwrap().change_power = None;
+        assert_eq!(result["result"]["status"], status, "{tuning}: {result}");
+        assert_eq!(rig.port.state.lock().unwrap().selectors, [0; 2], "{tuning}");
+        assert_eq!(setters(&rig).len(), 2, "{tuning}");
+        if status == 3 {
+            assert_eq!(
+                result["result"]["message"],
+                format!(
+                    "{NOT_RESTORED} Performance value is not supported by the verified capability table. {NO_RETRY}"
+                ),
+                "{tuning}"
+            );
+            assert_eq!(fake.sets(), sets, "{tuning}");
+            assert_eq!(state(&lane), State::Managed, "{tuning}");
+        } else {
+            assert!(
+                lane.seen_for_tests()
+                    .is_some_and(|seen| seen.source.is_some()),
+                "{tuning}"
+            );
+        }
+        rig.stop().await;
+    }
 }

@@ -1097,3 +1097,41 @@ fn a_blocking_call_that_starts_and_outlasts_its_budget_is_abandoned() {
     );
     assert_eq!(fake.current(), (125, 500));
 }
+
+/// A blocking call abandoned before its submission begins submits nothing
+/// afterwards: once it runs on, its write is refused with managed's
+/// KnownNotApplied cancellation and the management keeps its state. A call
+/// that finishes in time is not affected.
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+#[test]
+fn a_blocking_call_abandoned_before_its_submission_submits_nothing() {
+    let fake = Fake::new(0, 0);
+    let worker = worker(&fake);
+    let (release, hold) = mpsc::channel::<()>();
+    let (report, outcome) = mpsc::channel();
+    let result = worker.call_blocking(Duration::from_millis(100), move |m| {
+        let _ = hold.recv();
+        let _ = report.send(m.set(offsets_of((125, 500)), true));
+    });
+    assert_eq!(result, Called::Abandoned);
+    release.send(()).unwrap();
+    let error = outcome
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        (error.failure, error.message.as_str()),
+        (Failure::NotApplied, CANCELED)
+    );
+    assert_eq!(fake.sets(), 0);
+    assert_eq!(
+        worker.call_blocking(BUDGET, |m| m.state()),
+        Called::Done(State::Unknown)
+    );
+    // The next call is not abandoned: it writes.
+    assert!(matches!(
+        worker.call_blocking(BUDGET, |m| m.set(offsets_of((125, 500)), true).is_ok()),
+        Called::Done(true)
+    ));
+    assert_eq!(fake.current(), (125, 500));
+}

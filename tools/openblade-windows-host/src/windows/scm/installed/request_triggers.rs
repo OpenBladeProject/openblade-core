@@ -33,6 +33,8 @@
 use super::fan::FanRequest;
 use super::profiles::Updated;
 use super::*;
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+use crate::installed::readiness::mailbox_read::GpuClockPublication;
 use crate::installed::readiness::thermal_storage::ProfileSave;
 use openblade_domain::profile_set::{ProfileSet, update::STORED_MESSAGE};
 use tokio::time::timeout_at;
@@ -1352,11 +1354,9 @@ impl Runtime {
         let (gpu, low_power) = (self.gpu.clone(), self.low_power.clone());
         mailbox.publish_gpu_clock_lane(Rc::new(move || {
             let lane = gpu.get()?;
-            Some(
-                crate::installed::readiness::mailbox_read::GpuClockPublication {
-                    confirmed: lane.published(Gate::read(&low_power).generation()),
-                },
-            )
+            Some(GpuClockPublication {
+                confirmed: lane.published(Gate::read(&low_power).generation()),
+            })
         }));
     }
 

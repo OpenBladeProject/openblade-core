@@ -37,7 +37,9 @@
 //! [`REPLY_MARGIN`], and by [`CALL_BUDGET`], so the reply is sent before the
 //! request's deadline. A started call cannot be withdrawn: one that outlives
 //! its budget finishes on the worker after the reply, which reports it as
-//! indeterminate. Until it finishes, and while its result or any other
+//! indeterminate. Once abandoned it begins no NVML submission, as managed
+//! cancels before the NVIDIA write (`Management::submit`); a submission
+//! already begun runs to its end. Until it finishes, and while its result or any other
 //! submission leaves the management uncertain, [`Lane::fenced`] refuses
 //! every native thermal writer (managed `PendingWriteConfirmationTracker`),
 //! after one read-only resolution attempt under the management's own query
@@ -75,6 +77,10 @@ use std::{
 pub(super) const CALL_BUDGET: Duration = Duration::from_secs(5);
 /// What each GPU call leaves of the request for the reply after it.
 pub(super) const REPLY_MARGIN: Duration = Duration::from_millis(500);
+/// The least budget a call starts with: less leaves an NVML call no time to
+/// answer, so the call could only be abandoned. A shorter one is
+/// `NotStarted`, which submitted nothing.
+pub(super) const MIN_CALL_BUDGET: Duration = Duration::from_millis(50);
 /// What the firmware half's pace leaves for the paired NVML submission after
 /// its setters and its read (`Permit::reserve`). An explicit HyperBoost
 /// exit's half reserves nothing: with no time left after its firmware exit,
@@ -303,15 +309,17 @@ impl Lane {
     }
 
     /// One call within `budget` (at most [`CALL_BUDGET`]), recording what it
-    /// leaves even when it finishes after its caller stopped waiting. A zero
-    /// budget starts nothing.
+    /// leaves even when it finishes after its caller stopped waiting. A
+    /// budget below [`MIN_CALL_BUDGET`] starts nothing. A call abandoned at
+    /// its budget's end begins no NVML submission it has not begun
+    /// (`Management::submit`).
     fn call<R: Send + 'static>(
         &self,
         budget: Duration,
         job: impl FnOnce(&mut Management<Backend>) -> R + Send + 'static,
     ) -> Called<R> {
         let budget = budget.min(CALL_BUDGET);
-        if budget.is_zero() {
+        if budget < MIN_CALL_BUDGET {
             return Called::NotStarted;
         }
         let outstanding = self.outstanding.clone();
@@ -440,6 +448,12 @@ impl Lane {
     #[cfg(test)]
     pub(super) fn mark_uncertain_for_tests(&self) {
         self.outstanding.uncertain.store(true, Ordering::SeqCst);
+    }
+
+    /// The boundaries the management last crossed.
+    #[cfg(all(test, feature = "service-hyperboost-v1"))]
+    pub(super) fn seen_for_tests(&self) -> Option<Boundary> {
+        *self.seen.lock().unwrap()
     }
 
     /// One call within [`CALL_BUDGET`], recorded as the lane records its own.

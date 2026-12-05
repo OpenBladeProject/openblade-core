@@ -7,7 +7,9 @@
 //! claim from queued to started, so a caller that stops waiting can withdraw
 //! a call that has not started and know it never will. A call that started
 //! and did not answer within its budget is abandoned: it finishes on the
-//! thread, which keeps what it did. A call that panics is abandoned too; the
+//! thread, which keeps what it did. Its claim records the abandonment, which
+//! a blocking call reads (`Claim::abandoned`) to stop before a step it must
+//! not take once its caller has replied. A call that panics is abandoned too; the
 //! thread recovers its state (`Recover`) before the next call and keeps
 //! serving.
 //!
@@ -63,6 +65,7 @@ pub(super) enum Waiting {
 const QUEUED: u8 = 0;
 const STARTED: u8 = 1;
 const WITHDRAWN: u8 = 2;
+const ABANDONED: u8 = 3;
 
 /// A call's place in the queue. Its caller may keep a clone to learn, after
 /// the call or after dropping it, whether it ever started.
@@ -88,8 +91,24 @@ impl Claim {
         }
     }
 
+    /// Whether the call started, abandoned or not.
     pub(super) fn started(&self) -> bool {
-        self.0.load(Ordering::Acquire) == STARTED
+        matches!(self.0.load(Ordering::Acquire), STARTED | ABANDONED)
+    }
+
+    /// Whether the call started and its caller stopped waiting for it at its
+    /// budget's end: it is still running, and nobody observes its result.
+    #[cfg_attr(not(feature = "service-gpu-clock-tuning-v1"), allow(dead_code))]
+    pub(super) fn abandoned(&self) -> bool {
+        self.0.load(Ordering::Acquire) == ABANDONED
+    }
+
+    /// Marks a started call abandoned. A call that finished just before is
+    /// marked too; it no longer reads its claim.
+    fn abandon(&self) {
+        let _ = self
+            .0
+            .compare_exchange(STARTED, ABANDONED, Ordering::AcqRel, Ordering::Acquire);
     }
 
     fn start(&self) -> bool {
@@ -116,7 +135,7 @@ pub(super) trait Recover {
     fn recover_from_panic(&mut self);
 }
 
-type Run<S> = Box<dyn FnOnce(&mut S) + Send>;
+type Run<S> = Box<dyn FnOnce(&mut S, &Claim) + Send>;
 type Job<S> = (Claim, Run<S>);
 
 /// The thread that owns one `S`. At most one call runs and `waiting` more
@@ -185,7 +204,7 @@ impl<S: Recover + 'static> Lane<S> {
         job: impl FnOnce(&mut S) -> R + Send + 'static,
     ) -> Called<R> {
         let (reply, mut result) = oneshot::channel();
-        let job: Run<S> = Box::new(move |state| {
+        let job: Run<S> = Box::new(move |state, _| {
             let _ = reply.send(job(state));
         });
         if !self.enqueue(waiting, (claim.clone(), job)) {
@@ -202,7 +221,10 @@ impl<S: Recover + 'static> Lane<S> {
             // It started, or stays queued to start; it may have just finished.
             Err(_) => match result.try_recv() {
                 Ok(value) => Called::Done(value),
-                Err(_) => Called::Abandoned,
+                Err(_) => {
+                    claim.abandon();
+                    Called::Abandoned
+                }
             },
         }
     }
@@ -210,18 +232,19 @@ impl<S: Recover + 'static> Lane<S> {
     /// [`call`](Self::call) for a caller off the async runtime, or one that
     /// must measure `budget` on the real clock: it blocks this thread until
     /// the call ends or `budget` runs out, with the same withdrawal,
-    /// abandonment and panic rules.
+    /// abandonment and panic rules. `job` reads its claim to learn whether
+    /// it was abandoned while it runs.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn call_blocking<R: Send + 'static>(
         &self,
         budget: Duration,
-        job: impl FnOnce(&mut S) -> R + Send + 'static,
+        job: impl FnOnce(&mut S, &Claim) -> R + Send + 'static,
     ) -> Called<R> {
         use std::sync::mpsc::RecvTimeoutError;
         let claim = Claim::default();
         let (reply, result) = sync_channel(1);
-        let job: Run<S> = Box::new(move |state| {
-            let _ = reply.send(job(state));
+        let job: Run<S> = Box::new(move |state, claim| {
+            let _ = reply.send(job(state, claim));
         });
         if !self.enqueue(Waiting::Withdraws, (claim.clone(), job)) {
             return Called::NotStarted;
@@ -235,7 +258,10 @@ impl<S: Recover + 'static> Lane<S> {
             Err(RecvTimeoutError::Timeout) if claim.withdraw() => Called::NotStarted,
             Err(RecvTimeoutError::Timeout) => match result.try_recv() {
                 Ok(value) => Called::Done(value),
-                Err(_) => Called::Abandoned,
+                Err(_) => {
+                    claim.abandon();
+                    Called::Abandoned
+                }
             },
         }
     }
@@ -275,7 +301,10 @@ impl<S: 'static> Lane<S> {
     /// Queues `job` with no caller waiting, as a call whose caller is gone.
     #[cfg(test)]
     pub(super) fn enqueue_for_tests(&self, job: impl FnOnce(&mut S) + Send + 'static) {
-        assert!(self.enqueue(Waiting::Withdraws, (Claim::default(), Box::new(job))));
+        assert!(self.enqueue(
+            Waiting::Withdraws,
+            (Claim::default(), Box::new(move |state, _| job(state)))
+        ));
     }
 }
 
@@ -299,7 +328,7 @@ fn run<S: Recover>(
         // an uncertain submission may be the only one. The state is
         // recovered before the next call, so a broken invariant is not
         // observed.
-        if panic::catch_unwind(AssertUnwindSafe(|| job(&mut state))).is_err() {
+        if panic::catch_unwind(AssertUnwindSafe(|| job(&mut state, &claim))).is_err() {
             state.recover_from_panic();
         }
     }

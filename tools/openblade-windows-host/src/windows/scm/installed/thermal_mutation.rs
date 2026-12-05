@@ -2234,9 +2234,10 @@ struct RequestPermit {
     // The lifecycle this step was admitted under.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu_boundary: Mutex<thermal_gpu::Boundary>,
-    // The tuning `resolve` selected (None: none) and the half it left.
+    // The tuning `resolve` selected, malformed tuning included, and the
+    // half it left.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
-    gpu_tuning: Mutex<Option<Option<thermal_gpu::Tuning>>>,
+    gpu_tuning: Mutex<Option<GpuSelection>>,
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu_half: Mutex<Option<thermal_gpu::Half>>,
     // The request's deadline, which bounds both GPU halves.
@@ -2281,6 +2282,10 @@ impl Requested {
         Ok(Self { value, intent })
     }
 }
+/// The tuning a power class selects (None: none), `Err` for tuning managed
+/// `GpuClockTuningSettings.IsWellFormed` refuses.
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+type GpuSelection = Result<Option<thermal_gpu::Tuning>, ()>;
 /// Whether `cause` is a GPU clock failure managed reports as Failed.
 fn gpu_failed(cause: &Cause) -> bool {
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -2484,7 +2489,7 @@ impl RequestPermit {
         &self,
         power: i32,
         profile: Option<&Resolution<'_>>,
-    ) -> io::Result<Result<Option<thermal_gpu::Tuning>, ()>> {
+    ) -> io::Result<GpuSelection> {
         Ok(match self.storage.gpu_tuning(power, profile)? {
             None => Ok(None),
             Some(value) => thermal_gpu::Tuning::parse(&value).map(Some).ok_or(()),
@@ -2495,7 +2500,7 @@ impl RequestPermit {
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     fn gpu_tuning_holds(&self, power: i32, profile: Option<&Resolution<'_>>) -> io::Result<bool> {
         let decided = *self.gpu_tuning.lock().map_err(|_| io::ErrorKind::Other)?;
-        Ok(decided.is_some() && self.gpu_tuning_at(power, profile)?.ok() == decided)
+        Ok(decided.is_some() && Some(self.gpu_tuning_at(power, profile)?) == decided)
     }
     #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
     fn gpu_tuning_holds(&self, _: i32, _: Option<&Resolution<'_>>) -> io::Result<bool> {
@@ -2600,20 +2605,20 @@ impl RequestPermit {
     /// Records the tuning class `power` selects (`gpu_tuning`) and joins the
     /// class to the step's boundary, so both halves rearm the management on
     /// the same classified source change. `Err` for tuning managed
-    /// `GpuClockTuningSettings.IsWellFormed` refuses, recording nothing.
+    /// `GpuClockTuningSettings.IsWellFormed` refuses, which is recorded too,
+    /// so a class change is judged alike for every selection
+    /// (`gpu_tuning_holds`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     fn select_gpu_tuning(
         &self,
         power: i32,
         profile: Option<&Resolution<'_>>,
     ) -> io::Result<Result<(Option<thermal_gpu::Tuning>, thermal_gpu::Boundary), ()>> {
-        let Ok(tuning) = self.gpu_tuning_at(power, profile)? else {
-            return Ok(Err(()));
-        };
-        *self.gpu_tuning.lock().map_err(|_| io::ErrorKind::Other)? = Some(tuning);
+        let selected = self.gpu_tuning_at(power, profile)?;
+        *self.gpu_tuning.lock().map_err(|_| io::ErrorKind::Other)? = Some(selected);
         let mut boundary = self.gpu_boundary.lock().map_err(|_| io::ErrorKind::Other)?;
         boundary.source = Some(power);
-        Ok(Ok((tuning, *boundary)))
+        Ok(selected.map(|tuning| (tuning, *boundary)))
     }
     /// An unclassified adapter that admits no ordinary control: a shortcut
     /// reports managed's own refusal for it.
