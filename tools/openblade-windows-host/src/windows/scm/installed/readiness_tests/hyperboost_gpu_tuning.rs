@@ -236,3 +236,30 @@ async fn ownership_lost_before_the_submission_submits_nothing() {
     assert!(stored(&rig).is_none());
     rig.stop_in_hyperboost().await;
 }
+
+/// The request's reading of the pair is observed as every reading is: firmware
+/// that left HyperBoost since the entry ends the ownership, so a HyperBoost
+/// entered outside OpenBlade afterwards is not admitted as this Service's.
+#[tokio::test]
+async fn a_reading_outside_hyperboost_ends_the_ownership() {
+    let fake = Fake::new(0, 0);
+    let (rig, _) = rig_with(0, &fake);
+    let entered = rig.hyperboost(1, true).await;
+    assert_eq!(entered["result"]["status"], 1, "{entered}");
+    let drift = MailboxSource::Reader(rig.reader.clone()).drift();
+    assert!(!drift.lock().unwrap().left_hyperboost());
+    // Firmware left HyperBoost outside OpenBlade; the request reads Balanced.
+    rig.port.state.lock().unwrap().selectors = [0; 2];
+    let reply = rig.gpu_clock_set(2, 125, 500).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert!(drift.lock().unwrap().left_hyperboost());
+    // A HyperBoost that appears afterwards is not this Service's.
+    rig.port.state.lock().unwrap().selectors = [7; 2];
+    let reply = rig.gpu_clock_set(3, 150, 600).await;
+    assert_eq!(
+        reply["result"]["message"],
+        "GPU clock tuning requires confirmed OpenBlade ownership of active HyperBoost.",
+        "{reply}"
+    );
+    rig.stop().await;
+}

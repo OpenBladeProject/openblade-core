@@ -1876,6 +1876,16 @@ impl Runtime {
             drift.observe(*readback);
             drift.own_performance(destination);
         }
+        // A `setGpuClockTuning` request writes no firmware, so it owns nothing
+        // it read: its reading is observed, as every reading is
+        // (`Tracker::observe`), and a HyperBoost it shows left ends ownership.
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        if let (Ok(Some(readback)), true) = (&result, permit.gpu_clock.is_some()) {
+            self.drift
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .observe(*readback);
+        }
         permit.fresh.verify_health()?;
         let final_proof = if Instant::now() < deadline {
             permit.fresh.authorize()

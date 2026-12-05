@@ -916,3 +916,60 @@ fn the_status_publishes_only_offsets_the_management_confirmed() {
     assert!(lane.complete(resumed, half, CALL_BUDGET).unwrap().failed);
     assert_eq!(lane.published(Some(5)), None);
 }
+
+/// The GPU-only half's replies name the tuning when the half is about it
+/// (`setGpuClockTuning`), and every other reply keeps the performance setting.
+#[test]
+fn a_gpu_only_half_names_the_subject_it_is_about() {
+    let fake = Fake::new(0, 0);
+    let mut m = management(&fake);
+    let wanted = tuning(true, 125, 500);
+    let about = |half: Half| half.about(Subject::GpuClockTuning);
+    let half = about(Half::GpuOnly {
+        tuning: wanted,
+        initial: None,
+        subject: Subject::Performance,
+    });
+    let applied = complete(&mut m, half);
+    assert_eq!(
+        applied,
+        Completed::applied("GPU clock tuning setting applied and confirmed by readback.")
+    );
+    assert_eq!(
+        unadmitted(half).unwrap().message,
+        "GPU clock tuning write was not applied: GPU clock tuning lost its write admission before it was submitted."
+    );
+    assert_eq!(
+        lost(half).unwrap().message,
+        "GPU clock tuning write is indeterminate: GPU clock tuning did not finish within its budget."
+    );
+    assert_eq!(
+        Subject::GpuClockTuning.unchanged(),
+        "GPU clock tuning is already confirmed."
+    );
+    assert_eq!(
+        Subject::GpuClockTuning.unsupported(),
+        "GPU clock tuning value is not supported by the verified capability table."
+    );
+    // Only the GPU-only half carries a subject: the others keep Performance.
+    assert_eq!(about(Half::PairedReuse), Half::PairedReuse);
+    assert_eq!(
+        lost(about(Half::Paired(wanted))).unwrap().message,
+        lost(Half::Paired(wanted)).unwrap().message
+    );
+    // A call that never started submitted nothing and says so with the subject.
+    let lane = Lane::new(
+        Worker::spawn({
+            let fake = fake.clone();
+            move || Management::new(Box::new(fake) as Backend, inactive(), RZ09_0581)
+        })
+        .unwrap(),
+    );
+    let boundary = Boundary::default();
+    assert_eq!(
+        lane.complete(boundary, half, Duration::ZERO)
+            .unwrap()
+            .message,
+        "GPU clock tuning write was not applied: GPU clock tuning did not start."
+    );
+}
