@@ -1624,6 +1624,7 @@ impl Runtime {
     }
 
     /// Latches the lighting doubt, as an unconfirmed submission does.
+    #[cfg(feature = "service-lighting-policy-v1")]
     pub(in super::super) fn latch_lighting_for_tests(&self) {
         self.lighting.latch();
     }

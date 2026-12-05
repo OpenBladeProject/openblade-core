@@ -74,7 +74,7 @@ impl Runtime {
         {
             #[cfg(feature = "service-lighting-policy-v1")]
             let who = (sid.clone(), caller.session);
-            let mut updated = self
+            let updated = self
                 .save_profiles_locked(super::triggers::Saving {
                     mailbox: &mailbox,
                     caller,
@@ -88,11 +88,15 @@ impl Runtime {
                 })
                 .await?;
             #[cfg(feature = "service-lighting-policy-v1")]
-            if updated.1 {
-                updated.0 = self
-                    .after_profile_save(&mailbox, (&who.0, who.1), &storage, deadline, updated.0)
+            let updated = if updated.1 {
+                let (outcome, saved, snapshot) = updated;
+                let outcome = self
+                    .after_profile_save(&mailbox, (&who.0, who.1), &storage, deadline, outcome)
                     .await?;
-            }
+                (outcome, saved, snapshot)
+            } else {
+                updated
+            };
             // Without triggers the block below is the tail instead.
             #[allow(clippy::needless_return)]
             return Ok(updated);
