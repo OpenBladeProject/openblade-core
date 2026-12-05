@@ -18,13 +18,15 @@
 //! does not have (a capability no native record publishes) replies
 //! managed's unsupported text and changes nothing.
 //!
-//! Deviations, each named by a test: the uniform ladder reads unknown or
-//! unclassified external power as unavailable controls, where managed may
-//! admit fresh unclassified evidence and then refuse on the capability; and
-//! a capture the control mode cannot take (a competing controller, a locked
-//! session) is refused before the save, where managed saves in memory.
+//! Deviations, each named by a test: the uniform ladder reads any external
+//! power as unavailable controls, since native's metadata publishes every
+//! external power as unknown (3), where managed may admit fresh evidence and
+//! then refuse on the capability; and a capture the control mode cannot take
+//! (a competing controller, a locked session) is refused before the save,
+//! where managed saves in memory.
 use super::*;
 use crate::{
+    installed::readiness::thermal_mutation::ReadCustody,
     installed::readiness::thermal_storage::{PreferencesSave, QUARANTINE_BLOCKED},
     service_status::{LightingView, Snapshot, StatusRequest},
 };
@@ -58,9 +60,6 @@ impl PolicyRequest {
     }
 }
 
-/// Managed's unsupported-operation text, for a ladder that admits a request
-/// to a backend native does not implement.
-const NO_BACKEND: &str = "IPC request operation is unsupported.";
 /// Native's refusal when the request capture cannot read the saved
 /// preferences, as a thermal policy request words it.
 const PREFERENCES_UNAVAILABLE: &str = "Saved configuration or the current session is unavailable";
@@ -72,10 +71,17 @@ fn reply(reply: Reply) -> Outcome {
     }
 }
 
+/// A ladder that admits a request to a backend native does not implement:
+/// managed's unsupported-operation text as a Failed result. Managed's
+/// dispatcher answers an operation it does not serve with `success: false`
+/// and no body (`StatusResponse::unsupported`); this reply keeps the
+/// successful response frame of the operations native serves. Only a
+/// capability no native record publishes reaches it, so no exact model's
+/// request does.
 fn no_backend() -> Outcome {
     Outcome {
         status: FAILED,
-        message: NO_BACKEND.into(),
+        message: crate::service_status::UNSUPPORTED.into(),
     }
 }
 
@@ -95,9 +101,21 @@ fn ownership(effect: Effect) -> Ownership {
 
 impl Runtime {
     /// The renderer this process owns, as managed publishes it: none once a
-    /// low-power boundary ended it, even before a tick retires it.
-    pub(in super::super) fn lighting_ownership(&self) -> Ownership {
-        if self.crossed_low_power() {
+    /// low-power boundary ended it, even before a tick retires it, and none
+    /// while the device is lost.
+    ///
+    /// Managed publishes None for an unverified device
+    /// (ServiceControlRuntime.cs 19952, 20187), which in its steady state
+    /// is a lost one: absent, removed or re-arrived and not yet verified.
+    /// Native's published `deviceVerified` holds only on a device-reading
+    /// mutation's own publication, so it is not that condition. Native's
+    /// equivalent is the custody refusing the renderer's own frames
+    /// (`ReadCustody::authorize_frame`): its sticky revocation when the
+    /// device's original custody is lost, the loaded origin's lifetime and
+    /// the active lifecycle epoch. A renderer that custody refuses cannot
+    /// draw, so it owns nothing.
+    pub(in super::super) fn lighting_ownership(&self, custody: &dyn ReadCustody) -> Ownership {
+        if self.crossed_low_power() || custody.authorize_frame().is_none() {
             return Ownership::None;
         }
         self.lighting
@@ -223,11 +241,17 @@ impl Runtime {
             }
         };
         Ok(match saved {
-            PreferencesSave::Stored(_) => (reply(policy::control_mode_saved(MODE)), true),
-            PreferencesSave::Unchanged(_) => (reply(policy::control_mode_unchanged(MODE)), false),
-            PreferencesSave::Quarantined => {
-                (Outcome::blocked(QUARANTINE_BLOCKED), false)
+            PreferencesSave::Stored(_) => {
+                let saved = reply(policy::control_mode_saved(MODE));
+                // Managed `history.RecordSummary(Stored, message)`, as a
+                // stored profile save records (`record_stored_profiles`).
+                #[cfg(feature = "service-diagnostics-export-v1")]
+                self.diagnostic_history
+                    .record_summary("Stored", &saved.message);
+                (saved, true)
             }
+            PreferencesSave::Unchanged(_) => (reply(policy::control_mode_unchanged(MODE)), false),
+            PreferencesSave::Quarantined => (Outcome::blocked(QUARANTINE_BLOCKED), false),
             PreferencesSave::Rejected(message) => (
                 Outcome {
                     status: FAILED,

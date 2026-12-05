@@ -1361,7 +1361,7 @@ impl Runtime {
             // Managed's renderer ownership is public: every view carries it,
             // whether or not this user's policy can be read.
             #[cfg(feature = "service-lighting-policy-v1")]
-            let base = base.with_lighting_ownership(runtime.lighting_ownership());
+            let base = base.with_lighting_ownership(runtime.lighting_ownership(custody.as_ref()));
             let (store, fresh) = match runtime.capture(&policy_sid, session, custody.clone()) {
                 Ok(value) => value,
                 Err(error) if is_fatal_admission(&error) => return Err(error),

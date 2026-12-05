@@ -37,8 +37,10 @@ pub(crate) struct LightingPreferences {
 pub(crate) struct LightingView {
     pub(crate) device_verified: bool,
     pub(crate) writes_blocked: bool,
-    /// Managed `PowerSource.ExternalUnknown` (3): native publishes it for
-    /// unknown and unclassified external power alike.
+    /// Managed `PowerSource.ExternalUnknown` (3). Native's metadata
+    /// publishes it for every external power, classified or not (`Snapshot`'s
+    /// construction); only a thermal mutation's own publication carries the
+    /// source it classified.
     pub(crate) unknown_power: bool,
     pub(crate) supports_independent: bool,
     pub(crate) supports_uniform: bool,
@@ -49,11 +51,14 @@ pub(crate) struct LightingView {
 }
 
 impl LightingView {
-    /// The uniform frame ladder's inputs with the live low-power gate.
-    /// Native has no fresh unclassified-adapter admission here, so unknown
-    /// external power reads as unavailable controls: managed refuses there
-    /// too unless fresh evidence admits lighting, and then refuses on the
-    /// capability, which the exact model lacks.
+    /// The uniform frame ladder's inputs with the live low-power gate, for
+    /// L4a's refusal-only ladder on a model without uniform frames. Native
+    /// has no fresh adapter admission here, so external power, which the
+    /// metadata publishes as unknown, reads as unavailable controls: managed
+    /// refuses on unclassified power too unless fresh evidence admits
+    /// lighting, and then refuses on the capability, which the exact model
+    /// lacks. A ladder that can admit a frame must not reuse this view
+    /// (docs/windows-native-lighting.md, Follow-ups).
     pub(crate) fn uniform(&self, low_power: bool) -> UniformAdmission {
         UniformAdmission {
             low_power,
@@ -145,14 +150,19 @@ impl Snapshot {
         self.control_access == 0
     }
 
-    /// Managed `LightingRendererOwnership`: the owned renderer, and None
-    /// while the device is not verified (ServiceControlRuntime.cs 19952).
+    /// Managed `PublishIfChanged(... with { Message = message })` after a
+    /// saved control mode (ServiceControlRuntime.cs 3835-3845).
+    pub(crate) fn with_lighting_policy_message(mut self, message: &str) -> Self {
+        self.set_public_message(message);
+        self
+    }
+
+    /// Managed `LightingRendererOwnership`, a public machine fact every view
+    /// carries. The runtime decides it (`Runtime::lighting_ownership`),
+    /// including when a lost device masks it; this status's own
+    /// `deviceVerified`, which holds only on a device-reading mutation's
+    /// publication, is not that condition.
     pub(crate) fn with_lighting_ownership(mut self, ownership: Ownership) -> Self {
-        let ownership = if self.device_verified {
-            ownership
-        } else {
-            Ownership::None
-        };
         self.feature_fields
             .insert(OWNERSHIP.into(), Value::from(ownership.wire()));
         self

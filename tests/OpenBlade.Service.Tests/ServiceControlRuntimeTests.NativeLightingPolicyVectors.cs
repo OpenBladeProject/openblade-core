@@ -29,12 +29,14 @@ public sealed partial class ServiceControlRuntimeTests
         + "holds a request body and whether IpcMessageCodec.ReadRequestAsync accepts it. A reply row "
         + "runs one request on the exact RZ09-0581 battery and production lighting capabilities, "
         + "with RZ09-0581 firmware and the active user activated: verified observes the device, "
-        + "standby then enters the low-power gate, and unverified has no device. It records the "
-        + "status (ControlOperationStatus as a number), the message, the lighting writes and the "
-        + "saved control mode after it. A status row holds the lighting policy members of each "
-        + "scenario's status in the active view and in ControlRequestHandler's inactive-session and "
-        + "non-interactive projections. An ownership row is ProductionLightingPort.OwnershipFor of "
-        + "each effect.";
+        + "standby then enters the low-power gate, and unverified has no device; seeded is verified "
+        + "with saved Windows Dynamic Lighting, always-override and 60 Hz preferences, and owned is "
+        + "verified with a Static renderer. It records the status (ControlOperationStatus as a "
+        + "number), the message, the lighting writes and the saved control mode after it, and for "
+        + "seeded the status message after the save. A status row holds the lighting policy members "
+        + "of each scenario's status in the active view and in ControlRequestHandler's "
+        + "inactive-session and non-interactive projections; seeded-saved is seeded after the save. "
+        + "An ownership row is ProductionLightingPort.OwnershipFor of each effect.";
 
     private static readonly string[] NativeLightingPolicySections =
         ["codec", "replies", "status", "ownership"];
@@ -63,6 +65,19 @@ public sealed partial class ServiceControlRuntimeTests
 
             sections["status"]!.AsArray().Add(status);
         }
+
+        (JsonArray seededReplies, JsonArray seededStatus) = await LightingPolicySeededAsync();
+        foreach (JsonNode? reply in seededReplies)
+        {
+            sections["replies"]!.AsArray().Add(reply!.DeepClone());
+        }
+
+        foreach (JsonNode? status in seededStatus)
+        {
+            sections["status"]!.AsArray().Add(status!.DeepClone());
+        }
+
+        sections["status"]!.AsArray().Add(await LightingPolicyOwnedAsync());
 
         if (!string.IsNullOrEmpty(output))
         {
@@ -228,29 +243,9 @@ public sealed partial class ServiceControlRuntimeTests
         return rows;
     }
 
-    private async Task<(JsonArray Replies, JsonObject Status)> LightingPolicyScenarioAsync(string scenario)
-    {
-        DeviceCapabilities capabilities = NativeProfileDeviceCapabilities(out ProfileSetValidator validator);
-        string directory = Path.Combine(Path.GetTempPath(), "openblade-lighting-policy-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
+    private async Task<(JsonArray Replies, JsonObject Status)> LightingPolicyScenarioAsync(string scenario) =>
+        await WithLightingPolicyRuntimeAsync(scenario != "unverified", preferences: null, async (context, runtime) =>
         {
-            TestContext context = CreateContext(
-                providerAvailable: scenario != "unverified",
-                firmwareVersions: new FirmwareVersions("1.00", "1.00", "1.0.0.0", "Unavailable", "RZ09-0581"),
-                profileValidator: validator,
-                userConfigurationRepository: new RecordingUserConfigurationRepository(
-                    new Dictionary<string, ProfileSet>
-                    {
-                        [AdvisoryUser.Value] = ProfileDefaults.CreateSafeDefaults(),
-                        [OtherAdvisoryUser.Value] = ProfileDefaults.CreateSafeDefaults(),
-                    },
-                    directory));
-            using ServiceControlRuntime runtime = context.Runtime;
-            context.Device.Capabilities = capabilities;
-            await runtime.ObserveAsync(CancellationToken.None);
-            await runtime.ActivateUserAsync(AdvisoryUser, static () => true, CancellationToken.None);
-            await runtime.ObserveAsync(CancellationToken.None);
             if (scenario == "standby")
             {
                 Assert.True(context.LowPowerGate.Enter());
@@ -280,35 +275,122 @@ public sealed partial class ServiceControlRuntimeTests
             var replies = new JsonArray();
             foreach ((string name, Func<Task<ControlOperationResult>> run) in requests)
             {
-                int writes = context.Device.LightingSetCalls;
-                ControlOperationResult result = await run();
-                replies.Add(new JsonObject
-                {
-                    ["scenario"] = scenario,
-                    ["request"] = name,
-                    ["status"] = (int)result.Status,
-                    ["message"] = result.Message,
-                    ["lightingWrites"] = context.Device.LightingSetCalls - writes,
-                    ["mode"] = (int)runtime.GetStatus().KeyboardLightingControlMode,
-                });
+                replies.Add(await LightingPolicyReplyAsync(scenario, name, context, runtime, run));
             }
 
-            ServiceStatusSnapshot active = runtime.GetStatus();
-            return (replies, new JsonObject
+            return (replies, LightingPolicyStatus(scenario, runtime.GetStatus()));
+        });
+
+    // The verified device with saved non-default lighting preferences: the
+    // status before the save shows them in the active view only, and taking
+    // the keyboard back from Windows Dynamic Lighting is managed's Stored
+    // save, whose message the status then carries.
+    private async Task<(JsonArray Replies, JsonArray Status)> LightingPolicySeededAsync() =>
+        await WithLightingPolicyRuntimeAsync(true,
+            new BatteryAutomationPreferences(
+                ProtectionEnabled: true,
+                AlwaysOverrideExternalLightingChanges: true,
+                KeyboardLightingControlMode: KeyboardLightingControlMode.WindowsDynamicLighting,
+                LightingRefreshRate: LightingRefreshRate.SixtyHz),
+            async (context, runtime) =>
             {
-                ["scenario"] = scenario,
-                ["active"] = LightingPolicyMembers(active),
-                ["inactiveSession"] = LightingPolicyMembers(
-                    ProjectForAccess(active, SessionControlAccess.InactiveSession)),
-                ["notInteractive"] = LightingPolicyMembers(
-                    ProjectForAccess(active, SessionControlAccess.NotInteractive)),
+                JsonObject before = LightingPolicyStatus("seeded", runtime.GetStatus());
+                JsonObject reply = await LightingPolicyReplyAsync("seeded", "mode/openBlade", context, runtime,
+                    () => runtime.SetKeyboardLightingControlModeAsync(
+                        KeyboardLightingControlMode.OpenBlade, CancellationToken.None));
+                ServiceStatusSnapshot saved = runtime.GetStatus();
+                reply["statusMessage"] = saved.Message;
+                return (new JsonArray(reply), new JsonArray(before, LightingPolicyStatus("seeded-saved", saved)));
             });
+
+    // A Static renderer the verified device owns: every view carries its
+    // ownership.
+    private async Task<JsonObject> LightingPolicyOwnedAsync() =>
+        await WithLightingPolicyRuntimeAsync(true, preferences: null, async (_, runtime) =>
+        {
+            ControlOperationResult lit = await runtime.SetLightingOverrideAsync(
+                new ManualOverride<LightingSettings>(
+                    LightingSettingsFactory.Static(new RgbColor(200, 10, 5), 10), OverrideLifetime.Persistent),
+                CancellationToken.None);
+            Assert.Equal(ControlOperationStatus.Applied, lit.Status);
+            return LightingPolicyStatus("owned", runtime.GetStatus());
+        });
+
+    // Exact RZ09-0581 battery and production lighting capabilities and
+    // firmware, observed and with the advisory user activated, as each
+    // scenario starts. Saved preferences, when given, are that user's.
+    private async Task<T> WithLightingPolicyRuntimeAsync<T>(
+        bool providerAvailable,
+        BatteryAutomationPreferences? preferences,
+        Func<TestContext, ServiceControlRuntime, Task<T>> body)
+    {
+        DeviceCapabilities capabilities = NativeProfileDeviceCapabilities(out ProfileSetValidator validator);
+        string directory = Path.Combine(Path.GetTempPath(), "openblade-lighting-policy-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            IUserConfigurationRepository repository = preferences is null
+                ? new RecordingUserConfigurationRepository(
+                    new Dictionary<string, ProfileSet>
+                    {
+                        [AdvisoryUser.Value] = ProfileDefaults.CreateSafeDefaults(),
+                        [OtherAdvisoryUser.Value] = ProfileDefaults.CreateSafeDefaults(),
+                    },
+                    directory)
+                : new MappedUserConfigurationRepository(
+                    new Dictionary<string, BatteryConfiguration>
+                    {
+                        [AdvisoryUser.Value] = new BatteryConfiguration(
+                            ProfileDefaults.CreateSafeDefaults(), preferences, Recovered: false),
+                    },
+                    directory);
+            TestContext context = CreateContext(
+                providerAvailable: providerAvailable,
+                firmwareVersions: new FirmwareVersions("1.00", "1.00", "1.0.0.0", "Unavailable", "RZ09-0581"),
+                profileValidator: validator,
+                userConfigurationRepository: repository);
+            using ServiceControlRuntime runtime = context.Runtime;
+            context.Device.Capabilities = capabilities;
+            await runtime.ObserveAsync(CancellationToken.None);
+            await runtime.ActivateUserAsync(AdvisoryUser, static () => true, CancellationToken.None);
+            await runtime.ObserveAsync(CancellationToken.None);
+            return await body(context, runtime);
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    private static async Task<JsonObject> LightingPolicyReplyAsync(
+        string scenario,
+        string name,
+        TestContext context,
+        ServiceControlRuntime runtime,
+        Func<Task<ControlOperationResult>> run)
+    {
+        int writes = context.Device.LightingSetCalls;
+        ControlOperationResult result = await run();
+        return new JsonObject
+        {
+            ["scenario"] = scenario,
+            ["request"] = name,
+            ["status"] = (int)result.Status,
+            ["message"] = result.Message,
+            ["lightingWrites"] = context.Device.LightingSetCalls - writes,
+            ["mode"] = (int)runtime.GetStatus().KeyboardLightingControlMode,
+        };
+    }
+
+    private static JsonObject LightingPolicyStatus(string scenario, ServiceStatusSnapshot active) => new()
+    {
+        ["scenario"] = scenario,
+        ["active"] = LightingPolicyMembers(active),
+        ["inactiveSession"] = LightingPolicyMembers(
+            ProjectForAccess(active, SessionControlAccess.InactiveSession)),
+        ["notInteractive"] = LightingPolicyMembers(
+            ProjectForAccess(active, SessionControlAccess.NotInteractive)),
+    };
 
     private static ServiceStatusSnapshot ProjectForAccess(
         ServiceStatusSnapshot snapshot, SessionControlAccess access) =>

@@ -1147,39 +1147,37 @@ impl StatusSource for GuardedStatus {
                     .await?;
                 return Ok((outcome, None));
             }
-            // Managed's lighting policy ladders and the OpenBlade control mode
-            // (`lighting_policy`). Each reads the latest published status
-            // where managed reads its cached one, which before the first
-            // publication is managed's unverified status; a saved control mode
-            // is projected again for this user and published.
-            #[cfg(feature = "service-lighting-policy-v1")]
-            if let Some(policy) = super::thermal_mutation::LightingPolicyRequest::of(&request) {
-                let view = || {
-                    publisher
-                        .as_ref()
-                        .map_or_else(Default::default, |publisher| {
-                            publisher.borrow().active.lighting_view()
-                        })
-                };
-                let (outcome, changed) = runtime
-                    .lighting_policy(&mailbox, caller, &sid, policy, &view)
-                    .await?;
-                let Some(publisher) = publisher.filter(|_| changed) else {
-                    return Ok((outcome, None));
-                };
-                let mut status = publisher.borrow().active.clone();
-                if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                    status = reader.current_policy(status)?;
-                }
-                let status = publish_next(&publisher, status)?;
-                return Ok((outcome, Some(status)));
-            }
             let Some(publisher) = publisher else {
                 return Ok((
                     super::thermal_mutation::Outcome::blocked("Status is not initialized."),
                     None,
                 ));
             };
+            // Managed's lighting policy ladders and the OpenBlade control mode
+            // (`lighting_policy`), after the initialization check managed's
+            // `EnsureInitialized` makes, so no save completes unpublished.
+            // Each reads the latest published status where managed reads its
+            // cached one; a saved control mode is projected again for this
+            // user and published with managed's message.
+            #[cfg(feature = "service-lighting-policy-v1")]
+            if let Some(policy) = super::thermal_mutation::LightingPolicyRequest::of(&request) {
+                let view = || publisher.borrow().active.lighting_view();
+                let (outcome, changed) = runtime
+                    .lighting_policy(&mailbox, caller, &sid, policy, &view)
+                    .await?;
+                if !changed {
+                    return Ok((outcome, None));
+                }
+                let mut status = publisher.borrow().active.clone();
+                if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                    status = reader.current_policy(status)?;
+                }
+                let status = publish_next(
+                    &publisher,
+                    status.with_lighting_policy_message(&outcome.message),
+                )?;
+                return Ok((outcome, Some(status)));
+            }
             if let Some(battery) = request.battery_request() {
                 let request_id = request.header().1.to_owned();
                 let (outcome, update) = runtime

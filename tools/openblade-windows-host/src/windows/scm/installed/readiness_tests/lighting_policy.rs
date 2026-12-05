@@ -9,11 +9,13 @@
 //!
 //! Native publishes a verified status when a mutation has read the device,
 //! and the next metadata refresh (any `getStatus`) publishes the retained,
-//! unverified status again; until then it is managed's unverified scenario.
-//! A Balanced performance override (`verify`) is the rig's verifying
-//! mutation. Every native published status is write-blocked between fresh
-//! reads, so the uniform ladder, which reads that status as managed reads
-//! its cache, stops at the controls step (`CONTROLS_UNAVAILABLE`).
+//! unverified status again. Before any mutation, after the first refresh,
+//! it is managed's unverified scenario; a policy request before that first
+//! publication is refused as every status-dependent request is. A Balanced
+//! performance override (`verify`) is the rig's verifying mutation. Every
+//! native published status is write-blocked between fresh reads, so the
+//! uniform ladder, which reads that status as managed reads its cache, stops
+//! at the controls step (`CONTROLS_UNAVAILABLE`).
 use super::*;
 
 const VECTORS: &str = include_str!("../../../../../tests/data/lighting-policy-vectors.json");
@@ -204,8 +206,9 @@ async fn exchange_as(rig: &Rig, request: &Value, caller: Caller) -> Vec<u8> {
 
 /// Replays one scenario's reply rows on a fresh rig each. Native has no
 /// active-user SID apart from the caller's own token, so a report from
-/// another user of the control session reads as the active user's
-/// (`advisory/other-user`); and a caller that lost the control session is
+/// another user of the control session, sent here with a foreign SID, reads
+/// as the active user's (`advisory/other-user`); and a caller that lost the
+/// control session is
 /// closed without a reply, as every native mutation is, where managed
 /// answers Blocked (`advisory/lost-session`). A verified native status is
 /// still write-blocked, so a uniform frame stops at the controls step where
@@ -222,9 +225,12 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
         assert_eq!(row["lightingWrites"], 0, "{name}");
         let files = files_with(0, false, 0);
         let rig = Rig::new(files.clone());
-        // Managed's unverified scenario has no device: the rig's published
-        // status stays unverified until a mutation reads the device.
-        if scenario != "unverified" {
+        // Managed's unverified scenario has no device: the rig's first
+        // published status stays unverified until a mutation reads the
+        // device.
+        if scenario == "unverified" {
+            rig.get().await;
+        } else {
             verify(&rig).await;
         }
         setup(&rig);
@@ -241,7 +247,12 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
                 "{name}"
             );
         } else {
-            let response = rig.request(request).await;
+            let sid = if name == "advisory/other-user" {
+                FOREIGN
+            } else {
+                SID
+            };
+            let response = rig.request_as(request, USER, sid).await;
             let expected = match name {
                 "advisory/other-user" => MISMATCH,
                 "uniform/color" if scenario == "verified" => CONTROLS_UNAVAILABLE,
@@ -292,76 +303,153 @@ async fn managed_standby_replies_replay_through_the_dispatcher() {
     assert_eq!(replayed, 8);
 }
 
+/// The recorded members of one managed status scenario, in each view.
+fn status_row(name: &str) -> Value {
+    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+    vectors["status"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["scenario"] == name)
+        .unwrap_or_else(|| panic!("{name}"))
+        .clone()
+}
+
+/// The owner's status `own` and the foreign and inactive views the rig
+/// publishes beside it hold the members of managed's `name` scenario.
+async fn assert_views(rig: &Rig, own: &Value, name: &str) {
+    let expected = status_row(name);
+    assert_eq!(members(own), expected["active"], "{name}");
+    assert_eq!(
+        members(&foreign_status(rig).await),
+        expected["inactiveSession"],
+        "{name}"
+    );
+    assert_eq!(
+        members(&inactive_status(rig).await),
+        expected["notInteractive"],
+        "{name}"
+    );
+}
+
 /// The members managed publishes, in the owner's view and in the views of a
 /// foreign user and of the inactive publication, unverified and verified.
+/// The members do not follow the verification, so the refresh after the
+/// verifying mutation publishes the same ones.
 #[tokio::test]
 async fn status_members_match_managed_in_every_view() {
-    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
-    let scenario = |name: &str| {
-        vectors["status"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["scenario"] == name)
-            .unwrap()
-            .clone()
-    };
     let rig = Rig::new(files_with(0, false, 0));
-    for (name, verified) in [("unverified", false), ("verified", true)] {
-        let expected = scenario(name);
-        let own = if verified {
-            verify(&rig).await
-        } else {
-            rig.get().await["status"].clone()
-        };
-        assert_eq!(own["deviceVerified"], verified, "{name}");
-        assert_eq!(members(&own), expected["active"], "{name}");
-        assert_eq!(
-            members(&foreign_status(&rig).await),
-            expected["inactiveSession"],
-            "{name}"
-        );
-        assert_eq!(
-            members(&inactive_status(&rig).await),
-            expected["notInteractive"],
-            "{name}"
-        );
-    }
+    let own = rig.get().await["status"].clone();
+    assert_eq!(own["deviceVerified"], false);
+    assert_views(&rig, &own, "unverified").await;
+    let own = verify(&rig).await;
+    assert_views(&rig, &own, "verified").await;
+    let refreshed = rig.get().await["status"].clone();
+    assert_eq!(refreshed["deviceVerified"], false);
+    assert_views(&rig, &refreshed, "verified").await;
     rig.stop().await;
 }
 
-/// The saved preferences show only in the owner's view, with the refresh
-/// rate the capabilities list (`ProjectCommittedLightingPreferences`);
-/// every other view keeps managed's inactive-session values.
+/// Managed's standby members, after the low-power gate has closed.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn standby_status_members_match_managed_in_every_view() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+    const SUSPEND: u32 = 4;
+    let rig = Rig::new(files_with(0, false, 0));
+    verify(&rig).await;
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_low_power(move || custody.lifecycle.low_power());
+    rig.custody.lifecycle.ingress(POWER, SUSPEND);
+    let own = rig.get().await["status"].clone();
+    assert_views(&rig, &own, "standby").await;
+    rig.stop().await;
+}
+
+/// Non-default saved preferences show only in the owner's view, with the
+/// refresh rate the capabilities list (`ProjectCommittedLightingPreferences`);
+/// every other view keeps managed's inactive-session values. Taking the
+/// keyboard back from Windows Dynamic Lighting replies and publishes
+/// managed's "enabled" message, keeps the other preferences, and still masks
+/// them in every other view.
 #[tokio::test]
 async fn saved_preferences_show_only_in_the_owners_view() {
-    let rig = Rig::new(files_with(1, true, 1));
+    let files = files_with(1, true, 1);
+    let rig = Rig::new(files.clone());
     let own = verify(&rig).await;
     let rates = own["capabilities"]["supportedLightingRefreshRates"].clone();
     assert_eq!(rates, json!([0, 1]), "the exact model lists 60 Hz");
-    assert_eq!(
-        members(&own),
-        json!({
-            "lightingRendererOwnership": 0,
-            "lightingSuppressions": [],
-            "keyboardLightingControlMode": 1,
-            "alwaysOverrideExternalLightingChanges": true,
-            "lightingRefreshRate": 1,
-        })
-    );
+    assert_views(&rig, &own, "seeded").await;
     // The retained status a refresh publishes keeps the owner's projection.
     let refreshed = rig.get().await["status"].clone();
     assert_eq!(refreshed["deviceVerified"], false);
-    assert_eq!(members(&refreshed), members(&own));
-    let masked = json!({
-        "lightingRendererOwnership": 0,
-        "lightingSuppressions": [],
-        "keyboardLightingControlMode": 0,
-        "alwaysOverrideExternalLightingChanges": false,
-        "lightingRefreshRate": 0,
-    });
-    assert_eq!(members(&foreign_status(&rig).await), masked);
-    assert_eq!(members(&inactive_status(&rig).await), masked);
+    assert_views(&rig, &refreshed, "seeded").await;
+
+    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+    let row = vectors["replies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["scenario"] == "seeded")
+        .unwrap()
+        .clone();
+    assert_eq!(row["request"], "mode/openBlade");
+    let before = written(&rig);
+    let response = rig.request(named(2, "mode/openBlade")).await;
+    assert_eq!(
+        reply(&response),
+        (
+            row["status"].as_i64().unwrap(),
+            row["message"].as_str().unwrap()
+        )
+    );
+    assert_eq!(saved(&files)[0], row["mode"]);
+    assert_eq!(written(&rig), before);
+    // Managed's message is the public one, which leads every view; each
+    // view still appends its standing diagnostics, as every native
+    // publication does.
+    let message = row["statusMessage"].as_str().unwrap();
+    let saved_status = published(&rig).await;
+    for status in [saved_status.clone(), inactive_status(&rig).await] {
+        let shown = status["message"].as_str().unwrap();
+        assert!(shown.starts_with(message), "{shown}");
+    }
+    assert_views(&rig, &saved_status, "seeded-saved").await;
+    let refreshed = rig.get().await["status"].clone();
+    assert_views(&rig, &refreshed, "seeded-saved").await;
+    rig.stop().await;
+}
+
+/// The Static renderer's ownership is a public fact every view carries, on
+/// the setter's own publication and on every refresh after it, which
+/// publishes an unverified status (managed's owned scenario). Only a lost
+/// custody, which managed reads as an unverified device, masks it.
+#[tokio::test]
+async fn the_renderer_ownership_survives_a_status_refresh() {
+    const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
+    let rig = Rig::new(files_with(0, false, 0));
+    rig.port.state.lock().unwrap().lighting = [0x40, 1, 0];
+    let payload = format!(
+        r#"{{"operation":"setLightingOverride","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{{"value":{STATIC},"lifetime":1}}}}"#
+    );
+    let set = rig
+        .request_payload("setLightingOverride", payload.into_bytes(), USER, SID)
+        .await;
+    assert_eq!(set["result"]["status"], 1, "{set}");
+    let own = published(&rig).await;
+    assert_views(&rig, &own, "owned").await;
+    for _ in 0..2 {
+        let refreshed = rig.get().await["status"].clone();
+        assert_eq!(refreshed["deviceVerified"], false);
+        assert_views(&rig, &refreshed, "owned").await;
+    }
+
+    rig.custody.live.store(false, Ordering::Release);
+    let lost = rig.get().await["status"].clone();
+    assert_eq!(lost["lightingRendererOwnership"], 0, "{lost}");
+    assert_eq!(foreign_status(&rig).await["lightingRendererOwnership"], 0);
+    assert_eq!(inactive_status(&rig).await["lightingRendererOwnership"], 0);
     rig.stop().await;
 }
 
@@ -394,15 +482,44 @@ async fn the_openblade_mode_is_saved_published_and_kept_across_a_restart() {
     rig.stop().await;
 
     // A restart reloads the saved mode: a reply other than "already" would
-    // mean the delegated mode came back.
+    // mean the delegated mode came back. Before the first publication the
+    // request is refused, as every status-dependent request is, and reads
+    // nothing (managed initializes first, `EnsureInitialized`).
     let restarted = Rig::restarted(files.clone());
     let prior = files.bytes.lock().unwrap().clone();
     let before = written(&restarted);
-    assert_eq!(reply(&restarted.request(mode(4, 0)).await), (0, ALREADY));
+    assert_eq!(
+        reply(&restarted.request(mode(4, 0)).await),
+        (2, "Status is not initialized.")
+    );
+    restarted.get().await;
+    assert_eq!(reply(&restarted.request(mode(5, 0)).await), (0, ALREADY));
     assert_eq!(*files.bytes.lock().unwrap(), prior);
     assert_eq!(saved(&files), json!([0, true, 1]));
     assert_eq!(written(&restarted), before);
     restarted.stop().await;
+}
+
+/// Before the first publication the policy arm is refused as its
+/// neighbours are, so taking the keyboard back cannot save a mode that no
+/// status publishes.
+#[tokio::test]
+async fn the_mode_is_not_saved_before_the_first_publication() {
+    let files = files_with(1, true, 1);
+    let rig = Rig::new(files.clone());
+    let prior = files.bytes.lock().unwrap().clone();
+    let before = written(&rig);
+    assert_eq!(
+        reply(&rig.request(mode(1, 0)).await),
+        (2, "Status is not initialized.")
+    );
+    assert_eq!(*files.bytes.lock().unwrap(), prior);
+    assert_eq!(saved(&files), json!([1, true, 1]));
+    assert_eq!(written(&rig), before);
+    rig.get().await;
+    assert_eq!(reply(&rig.request(mode(2, 0)).await), (0, SAVED));
+    assert_eq!(saved(&files), json!([0, true, 1]));
+    rig.stop().await;
 }
 
 /// Managed refuses delegation without a LampArray before it compares the
@@ -508,5 +625,42 @@ async fn the_runtime_refuses_a_caller_outside_the_control_session() {
     }
     assert_eq!(*files.bytes.lock().unwrap(), prior);
     assert_eq!(written(&rig), before);
+    rig.stop().await;
+}
+
+/// Managed records a saved control mode in the diagnostic history
+/// (`history.RecordSummary(Stored, message)`); an unchanged mode returns
+/// before it and records nothing.
+#[cfg(feature = "service-diagnostics-export-v1")]
+#[tokio::test]
+async fn a_saved_mode_is_recorded_in_the_history() {
+    let files = files_with(1, false, 0);
+    let rig = Rig::new(files.clone());
+    verify(&rig).await;
+    let history = rig.runtime.diagnostic_history();
+    let before = history.snapshot().unwrap().results.len();
+    assert_eq!(reply(&rig.request(mode(1, 0)).await), (0, SAVED));
+    assert_eq!(reply(&rig.request(mode(2, 0)).await), (0, ALREADY));
+    let recorded: Vec<(String, String, String, Option<String>)> =
+        history.snapshot().unwrap().results[before..]
+            .iter()
+            .map(|r| {
+                (
+                    r.subsystem.clone(),
+                    r.action.clone(),
+                    r.status.clone(),
+                    r.detail.clone(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        recorded,
+        [(
+            "Service".to_owned(),
+            "Reconcile".to_owned(),
+            "Stored".to_owned(),
+            Some(SAVED.to_owned()),
+        )]
+    );
     rig.stop().await;
 }

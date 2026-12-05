@@ -478,7 +478,10 @@ impl HyperBoostStatus {
 
 #[cfg(feature = "installed-service-candidate")]
 mod unserved;
-#[cfg(feature = "service-lifecycle-shutdown-v1")]
+#[cfg(any(
+    feature = "service-lifecycle-shutdown-v1",
+    feature = "service-lighting-policy-v1"
+))]
 pub(crate) use unserved::UNSUPPORTED;
 #[cfg(feature = "installed-service-candidate")]
 pub(crate) use unserved::UnservedRequest;
@@ -2833,6 +2836,9 @@ impl Snapshot {
             result.lighting_override = self.lighting_override.clone();
             result.desired_state.lighting = self.desired_state.lighting.clone();
         }
+        // The saved preferences are this delta's; the renderer ownership is
+        // a public fact `latest` already carries, independent of the
+        // `deviceVerified` a fresh read below may copy.
         #[cfg(feature = "service-lighting-policy-v1")]
         self.copy_lighting_preferences(&mut result);
         result.diagnostics.private = self.diagnostics.private.clone();
