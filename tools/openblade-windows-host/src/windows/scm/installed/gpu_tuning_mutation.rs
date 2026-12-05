@@ -160,20 +160,17 @@ impl RequestPermit {
         false
     }
 
-    /// Managed's pending-confirmation block (`pendingWriteConfirmations`): an
-    /// unsettled row of this store, or the GPU fence, which resolves a pending
-    /// submission read-only within what remains of the request.
-    fn gpu_clock_pending(&self) -> io::Result<bool> {
-        if self.storage.pending() {
-            self.set_cause(Cause::ThermalPending(self.storage.pending_reason()?));
-            return Ok(true);
-        }
+    /// Managed's pending-confirmation block (`pendingWriteConfirmations`) for a
+    /// GPU submission that is outstanding or uncertain: the fence resolves it
+    /// read-only within what remains of the request. An unsettled row of the
+    /// store is the shared write pause's, before the job.
+    fn gpu_fenced(&self) -> bool {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
-        if self.thermal_fenced(remaining) {
+        let fenced = self.thermal_fenced(remaining);
+        if fenced {
             self.set_cause(Cause::ThermalPending(PENDING_PERFORMANCE));
-            return Ok(true);
         }
-        Ok(false)
+        fenced
     }
 
     /// The destination the saved policy selects at class `power` with its
@@ -221,7 +218,7 @@ impl RequestPermit {
             return Ok(self.refuse_gpu_clock(POWER, BLOCKED));
         }
         self.observe_power(power)?;
-        if self.gpu_clock_pending()? {
+        if self.gpu_fenced() {
             return Ok(false);
         }
         // The pair was read for this request, so the HyperBoost state is
@@ -301,7 +298,7 @@ impl RequestPermit {
             if !power_unchanged {
                 return Ok(self.refuse_gpu_clock(ADMISSION_LOST, BLOCKED));
             }
-            if self.gpu_clock_pending()? {
+            if self.gpu_fenced() {
                 return Ok(false);
             }
             #[cfg(feature = "service-hyperboost-v1")]

@@ -5,9 +5,10 @@
 //! (`hyperboost::Step::restores_gpu`). Every NVML call is scripted.
 use super::*;
 use crate::installed::readiness::gpu_clock_offsets::{
-    Activity, Management, RZ09_0581, Worker, fake::Fake,
+    Activity, Called, Management, RZ09_0581, Worker, fake::Fake,
 };
 use crate::installed::readiness::thermal_gpu::{Backend, Lane};
+use openblade_domain::profile_set::model::GpuClockOffsets;
 
 const RECONCILE: &str =
     "HyperBoost restoration requires read-only reconciliation before GPU tuning.";
@@ -48,6 +49,21 @@ impl Rig {
         assert!(!response["result"].is_null(), "{response}");
         response
     }
+}
+
+/// Leaves the management Managed, so a read of the driver would query it.
+fn manage(lane: &Lane) {
+    let Called::Done(Ok(_)) = lane.call_for_tests(|m| {
+        m.set(
+            GpuClockOffsets {
+                core_megahertz: 10,
+                memory_megahertz: 10,
+            },
+            true,
+        )
+    }) else {
+        panic!("the managed offsets");
+    };
 }
 
 fn stored(rig: &Rig) -> Option<Value> {
@@ -121,7 +137,9 @@ async fn owned_hyperboost_admits_the_request_and_the_exit_restores_its_tuning() 
 async fn a_pending_or_unreadable_managed_journal_refuses_the_request() {
     for (case, journal) in [("pending", Some(Some(journal_in(1)))), ("unreadable", None)] {
         let fake = Fake::new(0, 0);
-        let (rig, _) = rig_with(0, &fake);
+        let (rig, lane) = rig_with(0, &fake);
+        manage(&lane);
+        let driver = (fake.sets(), fake.inits());
         *rig.hyperboost.journal.lock().unwrap() = journal;
         let reply = rig.gpu_clock_set(1, 125, 500).await;
         assert_eq!(
@@ -129,7 +147,8 @@ async fn a_pending_or_unreadable_managed_journal_refuses_the_request() {
             json!({"status":2,"message":RECONCILE}),
             "{case}: {reply}"
         );
-        assert_eq!((fake.sets(), fake.inits()), (0, 0), "{case}");
+        // Refused before anything is read from the driver.
+        assert_eq!((fake.sets(), fake.inits()), driver, "{case}");
         assert!(setters(&rig).is_empty(), "{case}");
         assert!(stored(&rig).is_none(), "{case}");
         rig.stop().await;
@@ -185,5 +204,35 @@ async fn a_journal_that_changes_before_the_submission_submits_nothing() {
     assert_eq!(fake.sets(), 0);
     assert!(stored(&rig).is_none());
     *rig.hyperboost.journal.lock().unwrap() = Some(None);
+    rig.stop_in_hyperboost().await;
+}
+
+/// HyperBoost that stops being this Service's between the request's admission
+/// and its submission (a reading shows firmware out of it, which ends the
+/// ownership, `Tracker::left_hyperboost`) refuses the submission: nothing is
+/// submitted or stored.
+#[tokio::test]
+async fn ownership_lost_before_the_submission_submits_nothing() {
+    let fake = Fake::new(0, 0);
+    let (rig, _) = rig_with(0, &fake);
+    let entered = rig.hyperboost(1, true).await;
+    assert_eq!(entered["result"]["status"], 1, "{entered}");
+    let (drift, base) = (
+        MailboxSource::Reader(rig.reader.clone()).drift(),
+        rig.port.state.lock().unwrap().power_reads,
+    );
+    rig.port.state.lock().unwrap().on_power = Some(Arc::new(move |read| {
+        if read == base + 2 {
+            drift.lock().unwrap().leave_hyperboost();
+        }
+    }));
+    let reply = rig.gpu_clock_set(2, 125, 500).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status":2,"message":"HyperBoost ownership changed before GPU tuning."}),
+        "{reply}"
+    );
+    assert_eq!(fake.sets(), 0);
+    assert!(stored(&rig).is_none());
     rig.stop_in_hyperboost().await;
 }

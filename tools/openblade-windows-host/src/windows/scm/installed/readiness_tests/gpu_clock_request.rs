@@ -305,7 +305,16 @@ async fn a_lost_admission_submits_nothing_and_stores_nothing() {
         rig.stop().await;
     }
     assert!(replies.contains(APPLIED), "{replies:?}");
+    // The admission lost at each point it is taken: before the recheck, between
+    // it and the call (the GPU half's own refusal), and after the readback
+    // (the commit's, which keeps the confirmed hardware and stores nothing).
     assert!(replies.contains(LOST), "{replies:?}");
+    for expected in [
+        "GPU clock tuning write was not applied: GPU clock tuning lost its write admission before it was submitted.",
+        "Confirmed hardware intent could not be committed: write admission was lost before the intent was saved.",
+    ] {
+        assert!(replies.contains(expected), "{expected}: {replies:?}");
+    }
 }
 
 /// A client that disconnects once its NVML write has begun loses only the
