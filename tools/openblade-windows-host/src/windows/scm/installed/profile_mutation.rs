@@ -89,6 +89,8 @@ impl Runtime {
             if updated.1 {
                 self.remove_disabled_after_save(&storage)?;
             }
+            // Without triggers the block below is the tail instead.
+            #[allow(clippy::needless_return)]
             return Ok(updated);
         }
         #[cfg(not(feature = "service-profile-triggers-v1"))]
