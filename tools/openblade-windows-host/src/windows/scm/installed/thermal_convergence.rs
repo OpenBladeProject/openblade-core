@@ -446,7 +446,10 @@ impl Runtime {
         profile: Option<&Resolution<'_>>,
     ) -> io::Result<Observation> {
         let confirmed = base.confirmed_thermal();
-        let intent = drift_intent(storage, query, profile)?;
+        // Managed's classifier compares the GPU offsets too
+        // (`ThermalConvergenceClassifier`); native reads none, so a saved GPU
+        // clock effect stays an intent with no comparable destination (D9).
+        let intent = drift_intent(storage, query, profile, false)?;
         let projected =
             intent.fans == Fans::Unplanned && confirmed.fans == Some(FanMode::AUTOMATIC.0);
         let desired = Intent {

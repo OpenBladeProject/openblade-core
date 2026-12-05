@@ -13,6 +13,9 @@ mod convergence_loop;
 #[cfg(feature = "service-fan-stop-v1")]
 #[path = "fan_stop_lifecycle.rs"]
 mod fan_stop_lifecycle;
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+#[path = "gpu_tuning_restore.rs"]
+mod gpu_tuning_restore;
 #[cfg(feature = "service-hyperboost-v1")]
 #[path = "hyperboost_lifecycle.rs"]
 mod hyperboost_lifecycle;

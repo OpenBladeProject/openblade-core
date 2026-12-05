@@ -815,6 +815,8 @@ jobs:
               ($gpuTuning + 'request_triggers'),
               ($gpuConvergence + 'convergence_loop'),
               ($gpuConvergence + 'gpu_clock_tuning'),
+              # A saved GPU tuning on the reconciliation paths.
+              ($gpuConvergence + 'gpu_tuning_restore'),
               ($gpuFans + 'gpu_clock_tuning'),
               ($hyperboostExit + 'hyperboost'),
               ($hyperboostExit + 'thermal_presets'),

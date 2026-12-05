@@ -21,7 +21,12 @@
 //!   restores the saved intent; on RZ09-0581 every saved base is a direct exit
 //!   (`CanExitHyperBoostDirectlyTo`), so native writes the destination once.
 //!   A saved manual fan intent is left to the fan writer.
-//! - With GPU clock tuning composed, an explicit exit also restores the saved
+//! - With GPU clock tuning composed, an entry is admitted over a saved GPU clock
+//!   effect and writes nothing to the GPU: managed admits the intent when the
+//!   GPU overclock capability is ReadWrite (`IsSupportedHyperBoostRestoreIntent`),
+//!   and its entry writes only HyperBoost. The exit restores the tuning.
+//! - With GPU clock tuning composed, an exit, explicit or at the battery
+//!   boundary of a reconciliation, also restores the saved
 //!   tuning (`thermal_gpu`), as managed's restore applies it after the
 //!   firmware exit (`SetGpuClockOffsetsAsync`). No GPU call precedes the
 //!   rows: the step selects the tuning (`thermal_gpu::Half::Deferred`), and
@@ -32,8 +37,7 @@
 //!   an uncertain one fences every thermal writer and is never replayed.
 //! - An exit is submitted even when the saved intent cannot be restored, as
 //!   managed's is (`restoreIntentSkipped`, 7118-7127): a saved GPU clock
-//!   effect this exit cannot restore (a lifecycle exit, or no composed lane),
-//!   or no saved destination at the class.
+//!   effect without a composed lane, or no saved destination at the class.
 //!   It then writes managed's unowned exit,
 //!   the Balanced restore pair (`ownedHyperBoostBaseMode ?? Balanced`, 7066;
 //!   `hyperboost-restore-balanced` has the Balanced pair's payloads), settles on
@@ -204,8 +208,8 @@ fn observe_pad(cancelled: &AtomicBool) -> Pad {
 /// unapplied (managed `restoreIntentSkipped`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Skipped {
-    /// The saved intent carries a GPU clock effect this step cannot restore
-    /// (`Cause::Gpu`).
+    /// The saved intent carries a GPU clock effect and no GPU lane is
+    /// composed to restore it (`Cause::Gpu`).
     Gpu,
     /// No saved destination at this class (`Cause::NoEligiblePolicy`).
     NoPolicy,
@@ -253,10 +257,6 @@ const RESTORE_BASE: Destination =
 /// One HyperBoost request, carried by its permit.
 pub(super) struct Step {
     pub(super) enable: bool,
-    /// Whether an exit restores the saved GPU clock tuning with its
-    /// destination: an explicit exit does; a lifecycle exit, like a
-    /// reconciliation, keeps every GPU clock effect refused (`Skipped::Gpu`).
-    restores_gpu: bool,
     probes: Probes,
     /// The saved destination at the fresh reading's class, which the status
     /// projects as desired: neither an entry nor a restore-only exit
@@ -277,7 +277,6 @@ impl Step {
     pub(super) fn new(enable: bool, probes: Probes) -> Self {
         Self {
             enable,
-            restores_gpu: !enable,
             probes,
             saved: Mutex::new(None),
             skipped: Mutex::new(None),
@@ -287,17 +286,9 @@ impl Step {
     /// A lifecycle exit, with the `Exited` slot its caller keeps.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn lifecycle(probes: Probes) -> (Self, Exited) {
-        let step = Self {
-            restores_gpu: false,
-            ..Self::new(false, probes)
-        };
+        let step = Self::new(false, probes);
         let exited = step.exited.clone();
         (step, exited)
-    }
-    /// Whether this step takes the GPU clock half (`Step::restores_gpu`).
-    #[cfg_attr(not(feature = "service-gpu-clock-tuning-v1"), allow(dead_code))]
-    pub(super) fn restores_gpu(&self) -> bool {
-        self.restores_gpu
     }
     pub(super) fn saved(&self) -> io::Result<Option<Destination>> {
         self.saved
@@ -409,8 +400,8 @@ impl RequestPermit {
             if self.storage.outstanding_fan() {
                 return refuse(FAN_HANDBACK_EXIT, 2);
             }
-            // With the GPU clock lane (an explicit exit only, `Step::restores_gpu`)
-            // a saved GPU clock effect blocks nothing: the step restores it.
+            // With the GPU clock lane a saved GPU clock effect blocks nothing:
+            // the step restores it.
             let selection = select(
                 &self.storage,
                 power,
@@ -466,8 +457,11 @@ impl RequestPermit {
             return refuse(EXTERNAL_POWER, 2);
         }
         // 7121-7132: the saved intent this class restores must be admitted.
-        // An owned fan change without its handback, or a GPU clock effect the
-        // exit could not restore, is not.
+        // An owned fan change without its handback is not, and a GPU clock
+        // effect is not unless the GPU lane is composed
+        // (`IsSupportedHyperBoostRestoreIntent`: managed admits it when its
+        // GPU overclock capability is ReadWrite, which the lane publishes).
+        // The entry writes nothing to the GPU; the exit restores the tuning.
         if self.storage.outstanding_fan() {
             self.set_cause(Cause::FanHandbackPending);
             return Ok(None);
@@ -475,7 +469,7 @@ impl RequestPermit {
         let Some(saved) = self.storage.desired(power, profile.as_ref())? else {
             return refuse(INTENT_NOT_ADMITTED, 2);
         };
-        if self.storage.gpu_incomplete(power, profile.as_ref())? {
+        if !self.gpu_lane_composed() && self.storage.gpu_incomplete(power, profile.as_ref())? {
             return refuse(INTENT_NOT_ADMITTED, 2);
         }
         // 7134-7140: `PowerSourcePolicy.IsExternal`, a classified external

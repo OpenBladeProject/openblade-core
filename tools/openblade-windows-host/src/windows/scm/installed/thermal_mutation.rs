@@ -1798,8 +1798,13 @@ impl Runtime {
         let application = self.foreground(&sid, caller.session);
         #[cfg(feature = "service-profile-triggers-v1")]
         if let Some(classes) = reconcile
-            && let Some(refused) =
-                refused_by_saved_intent(&storage, &application, classes, fresh.as_ref())?
+            && let Some(refused) = refused_by_saved_intent(
+                &storage,
+                &application,
+                classes,
+                fresh.as_ref(),
+                self.gpu_lane_composed(),
+            )?
         {
             return Ok(refused);
         }
@@ -1813,25 +1818,18 @@ impl Runtime {
         let Staged::Value(value) = staged;
         #[cfg(not(feature = "service-performance-shortcut-v1"))]
         let requested = OnceLock::from(Requested::new(value)?);
-        // The GPU half (`thermal_gpu`) belongs to a step that stores intent,
-        // to an explicit HyperBoost exit, which restores the saved tuning
-        // with its destination (`hyperboost::Step::restores_gpu`), and to a
-        // `setGpuClockTuning` request, which is only that half. A
-        // reconciliation and a lifecycle exit keep every GPU clock effect
-        // refused as incomplete.
+        // The GPU half (`thermal_gpu`) belongs to every step but a HyperBoost
+        // entry: a step that stores intent, a reconciliation, which applies
+        // the saved tuning as managed's transition does, an exit of HyperBoost,
+        // and a `setGpuClockTuning` request, which is only that half. An entry
+        // writes nothing to the GPU, and its exit restores the tuning.
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         let gpu = {
             #[cfg(feature = "service-hyperboost-v1")]
-            let restores_gpu = hyperboost
-                .as_ref()
-                .is_some_and(hyperboost::Step::restores_gpu);
+            let enters = hyperboost.as_ref().is_some_and(|step| step.enable);
             #[cfg(not(feature = "service-hyperboost-v1"))]
-            let restores_gpu = false;
-            let writes_tuning = gpu_clock.is_some();
-            self.gpu
-                .get()
-                .filter(|_| !stores_nothing || restores_gpu || writes_tuning)
-                .cloned()
+            let enters = false;
+            self.gpu.get().filter(|_| !enters).cloned()
         };
         let permit = Arc::new(RequestPermit {
             storage,
@@ -2172,9 +2170,10 @@ impl Runtime {
 }
 /// A reconciliation's performance step refused from saved intent alone, before
 /// any firmware read or transaction pair (`Runtime::reconcile_locked`): at every
-/// class its reading could find, the saved policy carries a GPU clock effect,
-/// which has no native writer, or selects no destination. The step would read
-/// the adapter only to reach the same refusal at whichever class it found.
+/// class its reading could find, the saved policy carries a GPU clock effect
+/// and no GPU lane is composed to apply it (`gpu_composed`), or selects no
+/// destination. The step would read the adapter only to reach the same
+/// refusal at whichever class it found.
 /// `classes` must cover every class fresh Windows power admits, or the reading
 /// could find one the trigger did not change, which writes nothing either but
 /// replies so. A store or profile read that fails is a transient refusal; a
@@ -2185,6 +2184,7 @@ fn refused_by_saved_intent(
     application: &Foreground,
     classes: Classes,
     fresh: &dyn Fresh,
+    gpu_composed: bool,
 ) -> io::Result<Option<Stepped>> {
     if classes != Classes::admitted(fresh) {
         return Ok(None);
@@ -2198,13 +2198,15 @@ fn refused_by_saved_intent(
             // expires a temporary kept for another (`Storage::unexpired`).
             let cause = storage.unexpired(|| {
                 let profile = layer.at(class)?;
-                Ok(if storage.gpu_incomplete(class, profile.as_ref())? {
-                    Some(Cause::Gpu)
-                } else if storage.desired(class, profile.as_ref())?.is_none() {
-                    Some(Cause::NoEligiblePolicy)
-                } else {
-                    None
-                })
+                Ok(
+                    if !gpu_composed && storage.gpu_incomplete(class, profile.as_ref())? {
+                        Some(Cause::Gpu)
+                    } else if storage.desired(class, profile.as_ref())?.is_none() {
+                        Some(Cause::NoEligiblePolicy)
+                    } else {
+                        None
+                    },
+                )
             })?;
             let Some(cause) = cause else {
                 return Ok(None);
@@ -2350,6 +2352,16 @@ impl Runtime {
     /// permit that outlives that lifecycle builds its own: owned Stop's
     /// settle-only and handback permits take one at Stop, after the power or
     /// session change that moved the owner's epoch.
+    /// Whether the GPU clock lane is composed, which publishes managed's
+    /// `GpuOverclock` ReadWrite record: a saved GPU clock effect is then
+    /// restorable intent (managed `IsSupportedHyperBoostRestoreIntent`), and
+    /// every step but a HyperBoost entry applies it.
+    pub(super) fn gpu_lane_composed(&self) -> bool {
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        return self.gpu.get().is_some();
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        false
+    }
     pub(super) fn gpu_fence(&self) -> GpuFence {
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         if let Some(lane) = self.gpu.get().cloned() {
@@ -2581,6 +2593,11 @@ impl RequestPermit {
     /// shortcut that has not staged one.
     fn value(&self) -> Option<&Override> {
         self.requested.get().and_then(|r| r.value.as_ref())
+    }
+    /// Whether the Service composes the GPU clock lane (`Runtime::gpu_lane_composed`),
+    /// which carries its fence into every permit.
+    fn gpu_lane_composed(&self) -> bool {
+        self.gpu_fence.is_some()
     }
     /// Whether this step writes GPU clock tuning itself (`thermal_gpu`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -3273,7 +3290,12 @@ impl Permit for RequestPermit {
             if let Some(transition) = &self.transition
                 && let Some(exclusion) = transition.decide(
                     baseline,
-                    drift_intent(&self.storage, power, profile.as_ref())?,
+                    drift_intent(
+                        &self.storage,
+                        power,
+                        profile.as_ref(),
+                        self.gpu_lane_composed(),
+                    )?,
                 )?
             {
                 self.set_cause(Cause::Excluded(exclusion));
@@ -3384,15 +3406,17 @@ impl Permit for RequestPermit {
 }
 /// The thermal intent a reconciliation's drift decision compares at class
 /// `power` (`thermal_drift::Desired`): the destination `select` resolves,
-/// none for an incomplete GPU clock policy, and the saved fan mode toward
-/// it. Both steps compare the same intent, whichever reads first.
+/// none for a GPU clock policy no composed lane applies (`gpu_composed`), and
+/// the saved fan mode toward it. Both steps compare the same intent, whichever
+/// reads first, so both pass what the Service composes.
 #[cfg(feature = "service-profile-triggers-v1")]
 pub(super) fn drift_intent(
     storage: &Storage,
     power: i32,
     profile: Option<&Resolution<'_>>,
+    gpu_composed: bool,
 ) -> io::Result<thermal_drift::Desired> {
-    let performance = if storage.gpu_incomplete(power, profile)? {
+    let performance = if !gpu_composed && storage.gpu_incomplete(power, profile)? {
         None
     } else {
         storage

@@ -197,6 +197,14 @@ impl FanPermit {
         }
         Ok(desired.map(|(p, _)| p))
     }
+    /// Whether the Service composes the GPU clock lane, which carries its
+    /// fence into every permit (`Runtime::gpu_lane_composed`): the
+    /// reconciliation's drift decision compares the intent its performance
+    /// step does.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn gpu_lane_composed(&self) -> bool {
+        self.gpu_fence.is_some()
+    }
     fn observe_power(&self, power: i32) -> io::Result<()> {
         let generation = self
             .fresh
@@ -614,8 +622,10 @@ impl Permit for FanPermit {
         // tries a subsystem.
         #[cfg(feature = "service-profile-triggers-v1")]
         if let Some(transition) = &self.transition
-            && let Some(exclusion) =
-                transition.decide(baseline, drift_intent(&self.storage, power, profile)?)?
+            && let Some(exclusion) = transition.decide(
+                baseline,
+                drift_intent(&self.storage, power, profile, self.gpu_lane_composed())?,
+            )?
         {
             *self.excluded.lock().map_err(|_| io::ErrorKind::Other)? = Some(exclusion);
             return Ok(None);
