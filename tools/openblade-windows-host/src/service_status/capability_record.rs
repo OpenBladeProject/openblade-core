@@ -11,8 +11,9 @@
 //! composes (HyperBoost read only and pad-less observed only, as its
 //! read-only fallback does; THX; observed local dimming). Each group then
 //! replaces the members its backend makes managed publish, restricted to what
-//! native admits; a group whose control native cannot complete yet (GPU
-//! clock tuning) keeps managed's absent-backend members. The managed
+//! native admits. A status without a composed GPU clock lane publishes
+//! managed's absent-backend `gpuOverclock` (`Snapshot::with_gpu_clock_lane`).
+//! The managed
 //! generator (`ServiceControlRuntimeTests.NativeCapabilityRecordVectors`)
 //! records each composition through the v91 codec, and the tests replay it.
 //!
@@ -59,14 +60,15 @@ impl Composition {
             feature = "service-hyperboost-v1",
             feature = "service-profile-triggers-v1"
         )),
-        // Managed's GPU overclock needs what native does not publish yet: the
-        // tray's GPU offset editor reads its ranges from
-        // `confirmedState.gpuClockOffsets`, which no native status carries,
-        // and a GPU-only change while HyperBoost is active is sent as
-        // `setGpuClockTuning`, which no composition serves. Until both are,
-        // publish managed's absent-backend `gpuOverclock` (null). Each blocker
-        // has a tripwire: `serialize_confirmed_state` and `capability_tests`.
-        gpu_clock_tuning: false,
+        // Managed's RZ09-0581 GPU overclock: the tray's GPU offset editor
+        // reads its ranges from `confirmedState.gpuClockOffsets`, which the
+        // composed lane publishes once it confirms them
+        // (`Snapshot::with_gpu_clock_lane`); a status without the lane
+        // publishes the absent-backend record. A GPU-only change while
+        // HyperBoost is active is sent as `setGpuClockTuning`, which no
+        // composition serves yet (`capability_tests`): it is refused as an
+        // unsupported request.
+        gpu_clock_tuning: cfg!(feature = "service-gpu-clock-tuning-v1"),
         fan_stop: cfg!(feature = "service-fan-stop-v1"),
         one_shot: cfg!(feature = "service-one-shot-laptop-controls-v1"),
     };
@@ -120,11 +122,10 @@ pub(crate) fn record(composition: Composition, identified: bool) -> FeatureRecor
     record
 }
 
-/// Serializes a published confirmed state. Managed's GPU overclock record
-/// needs the confirmed offsets the tray's editor reads, so a confirmed state
-/// that carries non-null `gpuClockOffsets` while this build keeps `gpuOverclock`
-/// absent fails in development: whichever projection starts publishing the
-/// offsets, the record is reviewed with it.
+/// Serializes a published confirmed state. Confirmed GPU clock offsets are
+/// published only beside managed's GPU overclock record, so a confirmed
+/// state that carries non-null `gpuClockOffsets` in a build without the GPU
+/// clock lane fails in development.
 pub(crate) fn serialize_confirmed_state<S: serde::Serializer>(
     state: &Option<FeatureRecord>,
     serializer: S,

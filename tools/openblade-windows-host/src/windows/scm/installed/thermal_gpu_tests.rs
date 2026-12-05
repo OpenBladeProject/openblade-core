@@ -701,3 +701,88 @@ fn a_queued_call_withdrawn_at_its_budget_is_retired_and_fences_nothing() {
     assert!(!lane.fenced(Boundary::default(), CALL_BUDGET));
     assert_eq!(fake.current(), (125, 500));
 }
+
+/// The status publishes what the last finished call left confirmed, under
+/// the gate generation it crossed (managed `confirmedManagedGpuClockOffsets`):
+/// nothing before a confirmation, the envelope-clipped confirmation after it,
+/// nothing at another gate generation or in low power, nothing while a
+/// submission that may change the offsets runs, and nothing once a resume or
+/// an uncertain submission leaves none confirmed.
+#[test]
+fn the_status_publishes_only_offsets_the_management_confirmed() {
+    let fake = Fake::new(0, 0);
+    let lane = lane(&fake);
+    let at = Boundary {
+        gate: Some(3),
+        power: Some(1),
+        source: Some(0),
+    };
+    let wanted = tuning(true, 125, 500);
+    let confirmed = |core: i32, memory: i32| {
+        json!({
+            "deviceName": "NVIDIA GeForce RTX 5090 Laptop GPU",
+            "core": {"minimumMegahertz": -1000, "maximumMegahertz": 400, "currentMegahertz": core, "isWellFormed": true},
+            "memory": {"minimumMegahertz": -1000, "maximumMegahertz": 3000, "currentMegahertz": memory, "isWellFormed": true},
+            "current": {"coreMegahertz": core, "memoryMegahertz": memory},
+            "isWellFormed": true,
+        })
+    };
+    // A preflight confirms nothing.
+    assert_eq!(
+        lane.prepare(at, Some(wanted), false, CALL_BUDGET),
+        Prepared::Proceed(Half::Paired(wanted))
+    );
+    assert_eq!(lane.published(Some(3)), None);
+    assert!(
+        lane.complete(at, Half::Paired(wanted), CALL_BUDGET)
+            .unwrap()
+            .applied
+    );
+    assert_eq!(lane.published(Some(3)), Some(confirmed(125, 500)));
+    // Another gate generation, or low power, publishes nothing.
+    assert_eq!(lane.published(Some(4)), None);
+    assert_eq!(lane.published(None), None);
+    // While the GPU-only submission runs nothing is published.
+    let next = tuning(true, 200, 600);
+    let Prepared::Proceed(half) = lane.prepare(at, Some(next), true, CALL_BUDGET) else {
+        panic!("the GPU-only setter");
+    };
+    assert_eq!(lane.published(Some(3)), Some(confirmed(125, 500)));
+    let (release, hold) = std::sync::mpsc::channel();
+    fake.with(|d| d.hold = Some(hold));
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| lane.complete(at, half, CALL_BUDGET));
+        let start = std::time::Instant::now();
+        while lane.published(Some(3)).is_some() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(lane.published(Some(3)), None);
+        release.send(()).unwrap();
+        assert!(running.join().unwrap().unwrap().applied);
+    });
+    assert_eq!(lane.published(Some(3)), Some(confirmed(200, 600)));
+    // A resume withdraws the confirmation at the next call.
+    let resumed = Boundary {
+        gate: Some(5),
+        ..at
+    };
+    assert!(matches!(
+        lane.prepare(resumed, Some(next), true, CALL_BUDGET),
+        Prepared::Proceed(Half::GpuOnly { initial: None, .. })
+    ));
+    assert_eq!(lane.published(Some(5)), None);
+    assert_eq!(lane.published(Some(3)), None);
+    // An uncertain submission leaves none.
+    let Prepared::Proceed(half) = lane.prepare(resumed, Some(next), true, CALL_BUDGET) else {
+        panic!("the GPU-only setter");
+    };
+    assert!(lane.complete(resumed, half, CALL_BUDGET).unwrap().applied);
+    assert_eq!(lane.published(Some(5)), Some(confirmed(200, 600)));
+    let Prepared::Proceed(half) = lane.prepare(resumed, Some(wanted), true, CALL_BUDGET) else {
+        panic!("the GPU-only setter");
+    };
+    fail_mid_pair(&fake);
+    fake.with(|d| d.lose_on_set = true);
+    assert!(lane.complete(resumed, half, CALL_BUDGET).unwrap().failed);
+    assert_eq!(lane.published(Some(5)), None);
+}

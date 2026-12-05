@@ -201,6 +201,30 @@ enum Gate {
     Low,
 }
 
+impl Gate {
+    /// The lifecycle's low-power gate now (`Runtime::low_power`); set,
+    /// unreadable or exhausted is `Low`. A composition that does not wire it
+    /// reads clear.
+    fn read(low_power: &std::cell::OnceCell<LowPowerProbe>) -> Self {
+        match low_power.get().map(|read| read()) {
+            None => Self::Clear(0),
+            Some(Some(transition)) if !transition.suspending() => {
+                Self::Clear(transition.generation)
+            }
+            Some(_) => Self::Low,
+        }
+    }
+
+    /// The clear generation, or None in low power.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn generation(self) -> Option<u64> {
+        match self {
+            Self::Clear(generation) => Some(generation),
+            Self::Low => None,
+        }
+    }
+}
+
 /// The classified classes fresh Windows power admits before any adapter
 /// reading: battery, or on AC the two classified external classes, which
 /// only the step's own adapter reading tells apart. Unknown power admits
@@ -1299,13 +1323,7 @@ impl Runtime {
     /// never admits a write. Test composition that does not wire it reads
     /// clear.
     fn gate(&self) -> Gate {
-        match self.low_power.get().map(|read| read()) {
-            None => Gate::Clear(0),
-            Some(Some(transition)) if !transition.suspending() => {
-                Gate::Clear(transition.generation)
-            }
-            Some(_) => Gate::Low,
-        }
+        Gate::read(&self.low_power)
     }
 
     /// The lifecycle a GPU clock step is admitted under
@@ -1315,15 +1333,27 @@ impl Runtime {
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     pub(super) fn gpu_boundary(&self) -> super::thermal_gpu::Boundary {
         super::thermal_gpu::Boundary {
-            gate: match self.gate() {
-                Gate::Clear(generation) => Some(generation),
-                Gate::Low => None,
-            },
+            gate: self.gate().generation(),
             power: self.power_generation.get().and_then(|read| read()),
             // The class the step resolves (`RequestPermit::prepare_gpu`); a
             // writer's fence resolves none, which keeps the class last seen.
             source: None,
         }
+    }
+
+    /// Publishes the GPU clock lane in `mailbox`'s statuses
+    /// (`MailboxSource::publish_gpu_clock_lane`): whether one is composed
+    /// (`Runtime::gpu`), and the offsets it confirmed under the gate
+    /// generation each publication reads (`thermal_gpu::Lane::published`).
+    /// The lane and the gate are read at each publication, so a lane or a
+    /// gate composed after this is published too.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(super) fn publish_gpu_clock_lane(&self, mailbox: &MailboxSource) {
+        let (gpu, low_power) = (self.gpu.clone(), self.low_power.clone());
+        mailbox.publish_gpu_clock_lane(Rc::new(move || {
+            let lane = gpu.get()?;
+            Some(lane.published(Gate::read(&low_power).generation()))
+        }));
     }
 
     /// Whether the GPU clock lane fences every native thermal writer now

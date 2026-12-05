@@ -1659,8 +1659,20 @@ Native deviations:
 - `Storage::gpu_incomplete` treats a saved GPU clock effect as one at every
   power class, where managed selects no tuning off external power. That
   battery case is left with the reconciliation paths.
-- `setGpuClockTuning` and the status projection of confirmed offsets are not
-  served yet.
+- The status publishes managed's RZ09-0581 `gpuOverclock` record (core
+  -1000..400, memory -1000..3000, `ReadWrite`, enable and disable) beside a
+  composed lane, and managed's absent-backend record without one: a build
+  without the feature, or a worker that did not start. Its
+  `confirmedState.gpuClockOffsets` is what the last finished GPU call left
+  confirmed (`Management::confirmed`), in managed's encoding
+  (`gpu-clock-offset-status-vectors.json`). Nothing is published while a
+  submission runs, in low power, or after a resume the management has not
+  crossed. Managed refreshes the offsets from the driver on every state read
+  while the dGPU is active; native publishes the last call's confirmation and
+  reads no driver for a status, so an offset changed outside OpenBlade shows
+  only after the next GPU call.
+- `setGpuClockTuning` is not served yet, so a GPU-only change while HyperBoost
+  is active is refused as unsupported.
 
 ## Saved profiles (`service-profiles-v1`)
 

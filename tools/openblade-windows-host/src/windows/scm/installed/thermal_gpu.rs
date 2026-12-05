@@ -237,12 +237,21 @@ impl Drop for Running {
     }
 }
 
-/// One clock-offset worker, the boundaries its management last saw, and its
-/// outstanding calls.
+/// The confirmation the status publishes (`Lane::published`): the managed
+/// offsets a finished call left confirmed, and the gate generation its
+/// management had crossed then.
+struct Published {
+    offsets: Capabilities,
+    gate: Option<u64>,
+}
+
+/// One clock-offset worker, the boundaries its management last saw, its
+/// outstanding calls and the confirmation the status publishes.
 pub(super) struct Lane {
     worker: Worker<Backend>,
     seen: Arc<Mutex<Option<Boundary>>>,
     outstanding: Arc<Outstanding>,
+    published: Arc<Mutex<Option<Published>>>,
 }
 
 impl Lane {
@@ -251,7 +260,25 @@ impl Lane {
             worker,
             seen: Arc::new(Mutex::new(None)),
             outstanding: Arc::default(),
+            published: Arc::default(),
         }
+    }
+
+    /// Managed status's `confirmedState.gpuClockOffsets` at gate generation
+    /// `gate` (`Capabilities::status`): what the last finished call left
+    /// confirmed (`Management::confirmed`), or None when nothing is, while a
+    /// submission runs, in low power (`gate` None), or after a resume the
+    /// management has not crossed yet, whose next call withdraws the
+    /// confirmation (`cross`). It reads nothing from the driver: a status
+    /// publishes what a GPU call last confirmed.
+    pub(super) fn published(&self, gate: Option<u64>) -> Option<Value> {
+        let published = self.published.lock().ok()?;
+        published
+            .as_ref()
+            .filter(|published| gate.is_some() && published.gate == gate)
+            .map(|published| &published.offsets)
+            .filter(|offsets| offsets.is_well_formed())
+            .map(Capabilities::status)
     }
 
     /// One call within `budget` (at most [`CALL_BUDGET`]), recording what it
@@ -267,6 +294,7 @@ impl Lane {
             return Called::NotStarted;
         }
         let outstanding = self.outstanding.clone();
+        let (seen, published) = (self.seen.clone(), self.published.clone());
         outstanding.calls.fetch_add(1, Ordering::SeqCst);
         let called = self.worker.call_blocking(budget, move |management| {
             let running = Running(outstanding);
@@ -275,6 +303,7 @@ impl Lane {
                 management.state() == State::SubmissionUncertain,
                 Ordering::SeqCst,
             );
+            publish(&published, &seen, management.confirmed());
             drop(running);
             result
         });
@@ -358,10 +387,13 @@ impl Lane {
             Half::GpuOnly { .. } => false,
             Half::Paired(_) | Half::PairedReuse => true,
         };
-        let seen = self.seen.clone();
+        let (seen, published) = (self.seen.clone(), self.published.clone());
         Some(
             match self.call(budget, move |management| {
                 cross(management, &seen, boundary);
+                // The submission may change the offsets: none is published
+                // until the call records what it left.
+                publish(&published, &seen, None);
                 complete(management, half)
             }) {
                 Called::Done(completed) => completed,
@@ -434,6 +466,25 @@ pub(super) fn confirmed(completed: Option<&Completed>) -> &'static str {
         Some(_) => {
             "Bounded thermal preset confirmed by independent paired readback, and GPU clock tuning by fresh readback after an indeterminate submission."
         }
+    }
+}
+
+/// Records `confirmed` as the status's confirmation, under the gate
+/// generation in `seen`. A poisoned record publishes nothing.
+fn publish(
+    published: &Mutex<Option<Published>>,
+    seen: &Mutex<Option<Boundary>>,
+    confirmed: Option<&Capabilities>,
+) {
+    let gate = seen
+        .lock()
+        .ok()
+        .and_then(|seen| seen.and_then(|seen| seen.gate));
+    if let Ok(mut published) = published.lock() {
+        *published = confirmed.map(|offsets| Published {
+            offsets: offsets.clone(),
+            gate,
+        });
     }
 }
 

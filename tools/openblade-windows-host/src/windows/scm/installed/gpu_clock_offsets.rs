@@ -200,6 +200,38 @@ impl Capabilities {
             && (self.core.minimum..=self.core.maximum).contains(&offsets.core_megahertz)
             && (self.memory.minimum..=self.memory.maximum).contains(&offsets.memory_megahertz)
     }
+
+    /// Managed `GpuClockOffsetCapabilities.IsWellFormed`, which the status
+    /// codec requires of a published confirmation.
+    pub(super) fn is_well_formed(&self) -> bool {
+        !self.name.trim().is_empty()
+            && self.name.encode_utf16().count() <= NAME_CAPACITY
+            && self.core.is_well_formed()
+            && self.memory.is_well_formed()
+    }
+
+    /// Managed's v91 encoding of `GpuClockOffsetCapabilities`, computed
+    /// members included (`gpu-clock-offset-status-vectors.json`).
+    pub(super) fn status(&self) -> serde_json::Value {
+        let range = |range: &Range| {
+            serde_json::json!({
+                "minimumMegahertz": range.minimum,
+                "maximumMegahertz": range.maximum,
+                "currentMegahertz": range.current,
+                "isWellFormed": range.is_well_formed(),
+            })
+        };
+        serde_json::json!({
+            "deviceName": self.name,
+            "core": range(&self.core),
+            "memory": range(&self.memory),
+            "current": {
+                "coreMegahertz": self.core.current,
+                "memoryMegahertz": self.memory.current,
+            },
+            "isWellFormed": self.is_well_formed(),
+        })
+    }
 }
 
 /// Managed `GpuClockOffsetSettings.IsWellFormed`.
@@ -621,6 +653,16 @@ impl<N: Nvml> Management<N> {
 
     pub(super) fn state(&self) -> State {
         self.state
+    }
+
+    /// The offsets OpenBlade manages and confirmed, within the envelope, or
+    /// None in any other state: what managed's status publishes
+    /// (`ReadManagedGpuClockOffsetsAsync`'s `confirmedManagedGpuClockOffsets`).
+    /// Reads nothing.
+    pub(super) fn confirmed(&self) -> Option<&Capabilities> {
+        self.confirmed
+            .as_ref()
+            .filter(|_| self.state == State::Managed)
     }
 
     /// Managed `ReadManagedGpuClockOffsetsAsync`: the offsets OpenBlade

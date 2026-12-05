@@ -1214,6 +1214,12 @@ impl Drop for ReadLease {
     }
 }
 
+/// The GPU clock lane as a status publishes it
+/// (`Runtime::publish_gpu_clock_lane`): None without a composed lane, else
+/// the managed offsets it last confirmed, if any.
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+pub(super) type GpuClockLane = Rc<dyn Fn() -> Option<Option<serde_json::Value>>>;
+
 // Cloned for each maintenance pass, monitor run and request, and dropped
 // with it. The reader is large only where live readings sit beside the
 // widest writer set; boxing it would add an indirection to every read to
@@ -1242,6 +1248,15 @@ impl MailboxSource {
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn confirmed_manual_fans(&self) -> bool {
         matches!(self, Self::Reader(reader) if reader.confirmed_manual_fans())
+    }
+    /// Publishes `lane` in every status the reader projects
+    /// (`ReadSource::project_beside_thermal`); without a reader there is no
+    /// confirmed state to publish it in.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(super) fn publish_gpu_clock_lane(&self, lane: GpuClockLane) {
+        if let Self::Reader(reader) = self {
+            *reader.gpu_clock_lane.borrow_mut() = Some(lane);
+        }
     }
     /// The reader's confirmed thermal drift (`thermal_drift`); without a
     /// reader, a tracker nothing observes.
@@ -1485,6 +1500,10 @@ pub(super) struct ReadSource {
     // permits, which decide on the worker thread.
     #[cfg(feature = "service-profile-triggers-v1")]
     drift: Arc<Mutex<super::thermal_drift::Tracker>>,
+    // The GPU clock lane's publication, set by the runtime that composes it
+    // (`Runtime::publish_gpu_clock_lane`); unset publishes no lane.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    gpu_clock_lane: Rc<RefCell<Option<GpuClockLane>>>,
     #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
     driver_mode: Rc<driver_mode::Cadence>,
     #[cfg(feature = "service-live-readings-v1")]
@@ -1619,6 +1638,8 @@ impl ReadSource {
             newest_job: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: Arc::default(),
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            gpu_clock_lane: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
             driver_mode: Rc::default(),
             #[cfg(feature = "service-live-readings-v1")]
@@ -2655,11 +2676,11 @@ impl ReadSource {
         self.project_beside_thermal(value)
     }
     /// Every projection `current_policy` applies after the thermal one: the
-    /// saved Battery family, the drift, the shortcut preview, the laptop-control
-    /// status and Fan Stop's write fence. A publisher that rebases a step's
-    /// snapshot onto the latest status and has projected the thermal family
-    /// itself (the fan request) applies this one, so no family can be dropped
-    /// from its publication.
+    /// saved Battery family, the drift, the shortcut preview, the
+    /// laptop-control status, the GPU clock lane and Fan Stop's write fence.
+    /// A publisher that rebases a step's snapshot onto the latest status and
+    /// has projected the thermal family itself (the fan request) applies this
+    /// one, so no family can be dropped from its publication.
     pub(super) fn project_beside_thermal(&self, value: Snapshot) -> io::Result<Snapshot> {
         let value = project_private_policy(
             value,
@@ -2677,6 +2698,15 @@ impl ReadSource {
         let value = value.with_shortcut_preview(self.shortcut_preview.borrow().as_ref());
         #[cfg(feature = "service-one-shot-laptop-controls-v1")]
         let value = self.with_one_shot(value);
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        let value = {
+            let lane = self
+                .gpu_clock_lane
+                .borrow()
+                .as_ref()
+                .and_then(|lane| lane());
+            value.with_gpu_clock_lane(lane.is_some(), lane.flatten())
+        };
         // Managed `ProjectFanStopStatus` ORs `RequiresRecovery` into
         // `WritesBlocked` over every other projection.
         #[cfg(feature = "service-fan-stop-v1")]
