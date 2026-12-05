@@ -26,6 +26,7 @@ public sealed partial class ServiceControlRuntimeTests
         + "and then runs its steps. match: enter HyperBoost with the confirmed offsets equal to the tuning. "
         + "drifted: the confirmed offsets read core 0, memory 0 before the entry. reenter: enter, "
         + "SetGpuClockTuningAsync with core 150, memory 600 while HyperBoost is owned, exit, enter again. "
+        + "batteryBoundary: enter, then HandlePowerSourceChangedAsync to Battery, which exits the owned HyperBoost. "
         + "A reconcile row starts a runtime on PluggedIn whose saved profiles are Balanced plugged in with "
         + "enabled tuning core 125, memory 500, Battery Saver on battery without tuning and a Game rule that "
         + "overrides only the plugged-in preset (Performance); it reports Game, which applies Performance "
@@ -51,7 +52,7 @@ public sealed partial class ServiceControlRuntimeTests
     {
         string? output = Environment.GetEnvironmentVariable(RegenerateNativeGpuTuningRestoreVectors);
         var entries = new JsonArray();
-        foreach (string name in new[] { "match", "drifted", "reenter" })
+        foreach (string name in new[] { "match", "drifted", "reenter", "batteryBoundary" })
         {
             entries.Add(await NativeGpuTuningEntryAsync(name));
         }
@@ -143,6 +144,14 @@ public sealed partial class ServiceControlRuntimeTests
                 CancellationToken.None));
             await Step("exit", () => runtime.SetHyperBoostAsync(false, CancellationToken.None));
             await Step("enterAgain", () => runtime.SetHyperBoostAsync(true, CancellationToken.None));
+        }
+
+        if (name == "batteryBoundary")
+        {
+            NativeGpuTuningCounters before = NativeGpuTuningCounters.Of(context);
+            context.Telemetry.Current = CreateTelemetry(PowerSource.Battery);
+            await runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
+            steps.Add(NativeGpuTuningStep(context, "powerToBattery", null, before));
         }
 
         return new JsonObject { ["name"] = name, ["steps"] = steps };
