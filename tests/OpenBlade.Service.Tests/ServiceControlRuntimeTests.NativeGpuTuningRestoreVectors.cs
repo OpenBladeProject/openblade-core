@@ -39,8 +39,13 @@ public sealed partial class ServiceControlRuntimeTests
         + "profiles on a second runtime with firmware at Silent and offsets core 0, memory 0, then the same "
         + "user again, an observation and ReapplyChangedSettingsAsync after the offsets drift to core 0, "
         + "memory 0 again. profileSaved runs ReconcileStartupProfileAsync, then UpdateProfilesAsync with the "
-        + "plugged-in tuning changed to core 150, memory 600. Each step "
-        + "records the reply when the call has one, the performance, HyperBoost, fan and GPU writes it "
+        + "plugged-in tuning changed to core 150, memory 600. The Same rule overrides the plugged-in preset with the "
+        + "power profile's own (Balanced). sameThenOther and sameThenLease report Same, then another application or "
+        + "the lease expiry; the Drift rows set the confirmed offsets to core 0, memory 0 outside OpenBlade between "
+        + "them; gameDriftThenOther and startupDriftThenGame do so beside a preset change; "
+        + "driftedOverBatteryRoundTripGame does so before a round trip to battery; sameProfileSaved changes the "
+        + "active Same rule's plugged-in preset to Silent. Each step "
+        + "records the reply when the call has one, the changes outside OpenBlade the status publishes, the performance, HyperBoost, fan and GPU writes it "
         + "made, the GPU management calls, the confirmed state after it, the desired tuning and whether "
         + "the status then blocks writes.";
 
@@ -177,6 +182,17 @@ public sealed partial class ServiceControlRuntimeTests
                     {
                         PluggedIn = new ApplicationPowerProfileOverride { Performance = PerformancePreset.Performance },
                     }),
+                // A rule whose preset is the power profile's own, so reporting it
+                // changes no preset and leaves only the tuning to compare.
+                new ApplicationProfileDefinition(
+                    Guid.Parse("aaaaaaaa-0000-4000-8000-000000000099"),
+                    "Same",
+                    @"C:\Games\Same.exe",
+                    ApplicationActivationMode.Foreground,
+                    new ApplicationProfileOverrideSet
+                    {
+                        PluggedIn = new ApplicationPowerProfileOverride { Performance = PerformancePreset.Balanced },
+                    }),
             ],
         };
         Guid instance = Guid.Parse("cccccccc-bbbb-cccc-dddd-000000000012");
@@ -306,6 +322,85 @@ public sealed partial class ServiceControlRuntimeTests
             await Step(context, steps, "powerUnchanged", () => Void(() => PowerChanged(context, PowerSource.PluggedIn)));
         });
 
+        // Offsets another tool changed while an application's rule is active:
+        // the next report or the lease expiry compares them as managed does.
+        await Row("sameThenOther", async (context, _, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+        });
+        await Row("sameDriftThenOther", async (context, _, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+        });
+        await Row("sameThenLease", async (context, clock, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            await Step(context, steps, "leaseExpired", () => Void(async () =>
+            {
+                clock.ExpireLeases();
+                await WaitForPowerProfile(context);
+                await context.Runtime.ObserveAsync(CancellationToken.None);
+            }));
+        });
+        await Row("sameDriftThenLease", async (context, clock, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "leaseExpired", () => Void(async () =>
+            {
+                clock.ExpireLeases();
+                await WaitForPowerProfile(context);
+                await context.Runtime.ObserveAsync(CancellationToken.None);
+            }));
+        });
+        await Row("gameDriftThenOther", async (context, _, steps) =>
+        {
+            await Step(context, steps, "gameReported", () => Report(context, @"C:\Games\Game.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+        });
+        await Row("startupDriftThenGame", async (context, _, steps) =>
+        {
+            await Step(context, steps, "startup", () => Void(
+                () => context.Runtime.ReconcileStartupProfileAsync(CancellationToken.None)));
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "gameReported", () => Report(context, @"C:\Games\Game.exe")!);
+        });
+        await Row("driftedOverBatteryRoundTripGame", async (context, _, steps) =>
+        {
+            await Step(context, steps, "gameReported", () => Report(context, @"C:\Games\Game.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "powerToBattery", () => Void(() => PowerChanged(context, PowerSource.Battery)));
+            await Step(context, steps, "powerToPluggedIn", () => Void(() => PowerChanged(context, PowerSource.PluggedIn)));
+        });
+        // A save that changes the active rule's preset, with its tuning agreed.
+        await Row("sameProfileSaved", async (context, _, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            ProfileSet current = context.Runtime.GetStatus().Profiles!;
+            ApplicationProfileDefinition same = current.ApplicationProfiles[1];
+            ProfileSet edited = current with
+            {
+                ApplicationProfiles =
+                [
+                    current.ApplicationProfiles[0],
+                    same with
+                    {
+                        Overrides = same.Overrides with
+                        {
+                            PluggedIn = same.Overrides.PluggedIn! with { Performance = PerformancePreset.Silent },
+                        },
+                    },
+                    .. current.ApplicationProfiles.Skip(2),
+                ],
+            };
+            await Step(context, steps, "profileSaved", () => context.Runtime.UpdateProfilesAsync(
+                edited, CancellationToken.None)!);
+        });
+
         await Row("profileSaved", async (context, _, steps) =>
         {
             await Step(context, steps, "startup", () => Void(
@@ -425,6 +520,9 @@ public sealed partial class ServiceControlRuntimeTests
                     ["memoryMegahertz"] = desired.EffectiveOffsets.MemoryMegahertz,
                 },
             ["writesBlocked"] = status.WritesBlocked,
+            ["externalChanges"] = new JsonArray(status.ExternalChanges
+                .Select(change => (JsonNode)change.ToString())
+                .ToArray()),
         };
     }
 }
