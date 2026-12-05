@@ -79,6 +79,25 @@ public sealed class ProductionBatteryFactoryIntegrationTests
             BatteryValidationFactory.CreateWindowsRz090528ProductionBattery().Capabilities.LocalDimming);
     }
 
+    // Shared vectors pin the exact RZ09-0581 composition. Hosted runners are not
+    // RZ09-0581 laptops, so the composition must follow the supplied identity
+    // rather than the registry of the host running the tests.
+    [Fact]
+    public void ComposedProductionFactoryFollowsTheSuppliedIdentityNotTheHost()
+    {
+        DeviceCapabilities exact = ProductionBatteryFactory.CreateWindowsComposedFor(
+            ExactRz090581Identity(biosVersion: null, HostFirmwareCompatibility.ModelScoped)).Capabilities;
+        DeviceCapabilities other = ProductionBatteryFactory.CreateWindowsComposedFor(new(
+            new HostIdentityEvidence("Razer", "Blade 16 - RZ09-0528", Sku: null, BiosVersion: null),
+            null,
+            HostFirmwareCompatibility.ModelScoped)).Capabilities;
+
+        Assert.True(exact.SupportsManualFansOnLimitedPower);
+        Assert.Equal(ThxAudioProductIds.Rznb12, exact.ThxAudio?.ProductId);
+        Assert.False(other.SupportsManualFansOnLimitedPower);
+        Assert.Null(other.ThxAudio);
+    }
+
     [Fact]
     public void Rz090581ProductionPolicies_DoNotRequireABiosVersionWhenModelScoped()
     {

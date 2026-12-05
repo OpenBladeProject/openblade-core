@@ -106,6 +106,8 @@ public sealed class IpcWireShapeManifestTests
             90 => "5272DE3A5FC984CA2D9E78FB756E1667E07D26C7A11B1AAE61794E63E5B87BCE",
             // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
             91 => "DE09D4A668CFE07994C19270C9668E9711E35E190029194BA5076526B783D52A",
+            // Protocol 92 admits confirmed Custom with unreported levels; JSON fields and types equal 91.
+            92 => "DE09D4A668CFE07994C19270C9668E9711E35E190029194BA5076526B783D52A",
             _ => null,
         };
 
