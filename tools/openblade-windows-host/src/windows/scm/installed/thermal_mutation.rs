@@ -1765,6 +1765,24 @@ impl Runtime {
         let Staged::Value(value) = staged;
         #[cfg(not(feature = "service-performance-shortcut-v1"))]
         let requested = OnceLock::from(Requested::new(value)?);
+        // The GPU half (`thermal_gpu`) belongs to a step that stores intent,
+        // and to an explicit HyperBoost exit, which restores the saved tuning
+        // with its destination (`hyperboost::Step::restores_gpu`). A
+        // reconciliation and a lifecycle exit keep every GPU clock effect
+        // refused as incomplete.
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        let gpu = {
+            #[cfg(feature = "service-hyperboost-v1")]
+            let restores_gpu = hyperboost
+                .as_ref()
+                .is_some_and(hyperboost::Step::restores_gpu);
+            #[cfg(not(feature = "service-hyperboost-v1"))]
+            let restores_gpu = false;
+            self.gpu
+                .get()
+                .filter(|_| !stores_nothing || restores_gpu)
+                .cloned()
+        };
         let permit = Arc::new(RequestPermit {
             storage,
             fresh,
@@ -1789,16 +1807,16 @@ impl Runtime {
             selected_source: Mutex::new(None),
             cause: Mutex::new(Cause::CurrentAdmission),
             fatal: self.fatal.clone(),
+            // Read only for a step with the GPU half, so a build without a
+            // lane reads the gate exactly as it did.
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
-            gpu: self.gpu.get().filter(|_| !stores_nothing).cloned(),
-            #[cfg(feature = "service-gpu-clock-tuning-v1")]
-            // Read only for a composed lane, so a build without one reads the
-            // gate exactly as it did.
-            gpu_boundary: Mutex::new(if self.gpu.get().is_some() && !stores_nothing {
+            gpu_boundary: Mutex::new(if gpu.is_some() {
                 self.gpu_boundary()
             } else {
                 thermal_gpu::Boundary::default()
             }),
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            gpu,
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu_tuning: Mutex::new(None),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -1885,14 +1903,19 @@ impl Runtime {
                 failed: failed.failed,
             });
         }
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        let gpu_unapplied = gpu
+            .as_ref()
+            .filter(|c| !c.applied)
+            .map(|c| c.message.as_str());
         #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
-        let gpu_applied = true;
+        let (gpu_applied, gpu_unapplied) = (true, None);
         let accepted = permit.accepted.load(Ordering::Acquire);
         let requested_applied = permit
             .value()
             .is_none_or(|v| destination.is_some_and(|d| v.value == d.wire()));
         let outcome = if let Some(outcome) =
-            permit.hyperboost_reply(observed.is_some(), destination)?
+            permit.hyperboost_reply(observed.is_some(), destination, gpu_unapplied)?
         {
             outcome
         } else if observed.is_some() && requested_applied && gpu_applied {
@@ -2203,8 +2226,9 @@ struct RequestPermit {
     cause: Mutex<Cause>,
     // Reader refusal is Option-valued; retain typed trust loss across that boundary.
     fatal: Arc<Mutex<Option<&'static str>>>,
-    // GPU clock tuning (`thermal_gpu`) for an explicit request; a
-    // reconciliation keeps every GPU clock effect refused as incomplete.
+    // GPU clock tuning (`thermal_gpu`) for an explicit request and an
+    // explicit HyperBoost exit; a reconciliation and a lifecycle exit keep
+    // every GPU clock effect refused as incomplete.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu: Option<Arc<thermal_gpu::Lane>>,
     // The lifecycle this step was admitted under.
@@ -2413,14 +2437,15 @@ impl RequestPermit {
         &self,
         confirmed: bool,
         destination: Option<Destination>,
+        gpu_failed: Option<&str>,
     ) -> io::Result<Option<Outcome>> {
         #[cfg(feature = "service-hyperboost-v1")]
         if let Some(step) = &self.hyperboost {
             return self
-                .hyperboost_outcome(step, confirmed, destination)
+                .hyperboost_outcome(step, confirmed, destination, gpu_failed)
                 .map(Some);
         }
-        let _ = (confirmed, destination);
+        let _ = (confirmed, destination, gpu_failed);
         Ok(None)
     }
     /// The destination a step's status projects as desired: the step's own,
@@ -2500,7 +2525,7 @@ impl RequestPermit {
         desired: Option<Destination>,
     ) -> io::Result<Option<Cause>> {
         use openblade_domain::thermal_mutation::Plan;
-        let (Some(lane), Some(destination)) = (&self.gpu, desired) else {
+        let Some(destination) = desired else {
             return Ok(None);
         };
         let plan = Plan::from_observation(baseline, destination);
@@ -2508,6 +2533,24 @@ impl RequestPermit {
         if plan == Plan::NoDirectPath {
             return Ok(None);
         }
+        self.prepare_gpu_half(power, profile, plan == Plan::Unchanged)
+    }
+    /// `Lane::prepare` for the tuning class `power` selects, with
+    /// `firmware_unchanged` whether no paired write is needed: the firmware
+    /// destination is already confirmed, or (an explicit HyperBoost exit) it
+    /// is written and confirmed before the GPU-only setter. None when the step
+    /// has no lane or proceeds with the half it keeps (`gpu_half`); else the
+    /// cause that refuses it with nothing written.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn prepare_gpu_half(
+        &self,
+        power: i32,
+        profile: Option<&Resolution<'_>>,
+        firmware_unchanged: bool,
+    ) -> io::Result<Option<Cause>> {
+        let Some(lane) = &self.gpu else {
+            return Ok(None);
+        };
         let Ok(tuning) = self.gpu_tuning_at(power, profile)? else {
             return Ok(Some(Cause::GpuRefused {
                 message: thermal_gpu::UNSUPPORTED.into(),
@@ -2523,7 +2566,7 @@ impl RequestPermit {
             *boundary
         };
         Ok(
-            match lane.prepare(boundary, tuning, plan == Plan::Unchanged, self.gpu_budget()) {
+            match lane.prepare(boundary, tuning, firmware_unchanged, self.gpu_budget()) {
                 thermal_gpu::Prepared::Proceed(half) => {
                     *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? = Some(half);
                     None
@@ -2875,8 +2918,10 @@ impl Permit for RequestPermit {
             .as_ref()
             .is_some_and(hyperboost::Step::restores_only)
     }
-    // A paired NVML submission follows the firmware setters inside the
-    // request (`thermal_gpu::Lane::complete`).
+    // An NVML submission follows the firmware setters inside the request
+    // (`thermal_gpu::Lane::complete`): a paired one, or the GPU-only setter
+    // after an explicit HyperBoost exit. A step whose firmware destination
+    // is already confirmed paces no setter.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     fn reserve(&self) -> std::time::Duration {
         match *self
@@ -2884,9 +2929,11 @@ impl Permit for RequestPermit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
-            Some(thermal_gpu::Half::Paired(_) | thermal_gpu::Half::PairedReuse) => {
-                thermal_gpu::COMPLETE_RESERVE
-            }
+            Some(
+                thermal_gpu::Half::Paired(_)
+                | thermal_gpu::Half::PairedReuse
+                | thermal_gpu::Half::GpuOnly { .. },
+            ) => thermal_gpu::COMPLETE_RESERVE,
             _ => std::time::Duration::ZERO,
         }
     }

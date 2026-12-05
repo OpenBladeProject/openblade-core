@@ -262,6 +262,38 @@ async fn a_pending_gpu_confirmation_holds_the_boundary_exit() {
     rig.stop_in_hyperboost().await;
 }
 
+/// A lifecycle exit takes no GPU half, as a reconciliation does not: with the
+/// GPU clock lane composed and tuning saved, the battery boundary's exit
+/// writes the saved battery intent and makes no GPU call, so the management
+/// is neither relinquished nor written. Only an explicit exit restores the
+/// tuning (`hyperboost::Step::restores_gpu`).
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+#[tokio::test]
+async fn a_boundary_exit_takes_no_gpu_half() {
+    use super::super::super::super::gpu_clock_tuning::compose;
+    use crate::installed::readiness::gpu_clock_offsets::{Called, State, fake::Fake};
+    let rig = owned().await;
+    let fake = Fake::new(0, 0);
+    let lane = compose(&rig, &fake, Arc::default());
+    let mut document = rig.files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
+    rig.files.put("profiles.json", document);
+    rig.files.commit_configuration();
+    unplug(&rig);
+    tick(&rig).await;
+    let status = rig.get().await;
+    assert!(hyperboost_off(&status), "{status}");
+    assert_eq!(performance(&status), &saved_battery_performance(&rig));
+    assert!(!owns(&rig));
+    assert_eq!(fake.sets(), 0);
+    let Called::Done(state) = lane.call_for_tests(|m| m.state()) else {
+        panic!("the management state");
+    };
+    assert_eq!(state, State::Unknown);
+    rig.stop().await;
+}
+
 const SELECTOR_SILENT: u8 = 5;
 const ALREADY_OFF: &str = "HyperBoost is already off.";
 

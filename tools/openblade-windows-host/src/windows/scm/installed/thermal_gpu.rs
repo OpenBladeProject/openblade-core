@@ -66,8 +66,8 @@ use std::{
 pub(super) const CALL_BUDGET: Duration = Duration::from_secs(5);
 /// What each GPU call leaves of the request for the reply after it.
 pub(super) const REPLY_MARGIN: Duration = Duration::from_millis(500);
-/// What the firmware half's pace leaves for a paired submission and its
-/// read (`Permit::reserve`).
+/// What the firmware half's pace leaves for the NVML submission after its
+/// setters and its read (`Permit::reserve`).
 pub(super) const COMPLETE_RESERVE: Duration = Duration::from_secs(1);
 /// The bound on [`Lane::fenced`]'s read-only resolution attempt, which runs
 /// before the writer's own rows.

@@ -21,9 +21,18 @@
 //!   restores the saved intent; on RZ09-0581 every saved base is a direct exit
 //!   (`CanExitHyperBoostDirectlyTo`), so native writes the destination once.
 //!   A saved manual fan intent is left to the fan writer.
+//! - With GPU clock tuning composed, an explicit exit also restores the saved
+//!   tuning (`thermal_gpu`), as managed's restore applies it after the
+//!   firmware exit (`SetGpuClockOffsetsAsync`): `Lane::prepare` reads the
+//!   managed offsets before any row, and the GPU-only setter
+//!   (`Lane::complete`) runs only after the firmware readback confirmed the
+//!   destination, under the same write admission. A GPU half that fails after
+//!   the confirmed exit is managed's not-fully-restored reply (Failed); an
+//!   uncertain one fences every thermal writer and is never replayed.
 //! - An exit is submitted even when the saved intent cannot be restored, as
 //!   managed's is (`restoreIntentSkipped`, 7118-7127): a saved GPU clock
-//!   effect this exit cannot restore, or no saved destination at the class.
+//!   effect this exit cannot restore (a lifecycle exit, or no composed lane),
+//!   or no saved destination at the class.
 //!   It then writes managed's unowned exit,
 //!   the Balanced restore pair (`ownedHyperBoostBaseMode ?? Balanced`, 7066;
 //!   `hyperboost-restore-balanced` has the Balanced pair's payloads), settles on
@@ -243,6 +252,10 @@ const RESTORE_BASE: Destination =
 /// One HyperBoost request, carried by its permit.
 pub(super) struct Step {
     pub(super) enable: bool,
+    /// Whether an exit restores the saved GPU clock tuning with its
+    /// destination: an explicit exit does; a lifecycle exit, like a
+    /// reconciliation, keeps every GPU clock effect refused (`Skipped::Gpu`).
+    restores_gpu: bool,
     probes: Probes,
     /// The saved destination at the fresh reading's class, which the status
     /// projects as desired: neither an entry nor a restore-only exit
@@ -263,6 +276,7 @@ impl Step {
     pub(super) fn new(enable: bool, probes: Probes) -> Self {
         Self {
             enable,
+            restores_gpu: !enable,
             probes,
             saved: Mutex::new(None),
             skipped: Mutex::new(None),
@@ -272,9 +286,17 @@ impl Step {
     /// A lifecycle exit, with the `Exited` slot its caller keeps.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn lifecycle(probes: Probes) -> (Self, Exited) {
-        let step = Self::new(false, probes);
+        let step = Self {
+            restores_gpu: false,
+            ..Self::new(false, probes)
+        };
         let exited = step.exited.clone();
         (step, exited)
+    }
+    /// Whether this step takes the GPU clock half (`Step::restores_gpu`).
+    #[cfg_attr(not(feature = "service-gpu-clock-tuning-v1"), allow(dead_code))]
+    pub(super) fn restores_gpu(&self) -> bool {
+        self.restores_gpu
     }
     pub(super) fn saved(&self) -> io::Result<Option<Destination>> {
         self.saved
@@ -386,12 +408,32 @@ impl RequestPermit {
             if self.storage.outstanding_fan() {
                 return refuse(FAN_HANDBACK_EXIT, 2);
             }
-            let selection = select(&self.storage, power, profile.as_ref(), baseline, false)?;
+            // With the GPU clock lane (an explicit exit only, `Step::restores_gpu`)
+            // a saved GPU clock effect blocks nothing: the step restores it.
+            let selection = select(
+                &self.storage,
+                power,
+                profile.as_ref(),
+                baseline,
+                self.gpu_composed(),
+            )?;
             let Some(cause) = selection.blocked else {
                 let Some(desired) = selection.desired else {
                     // `select` names its cause whenever it selects nothing.
                     return Ok(None);
                 };
+                // The GPU half's first step, before any row, as for every
+                // explicit step. Managed restores the tuning with the GPU-only
+                // setter after its firmware exit, so the half is decided as
+                // for a confirmed firmware destination: nothing (`Matches`)
+                // or the GPU-only setter, never the paired write. A refusal
+                // (an uncertain submission, an unresponsive read, or tuning
+                // managed would not accept) writes nothing.
+                #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                if let Some(cause) = self.prepare_gpu_half(power, profile.as_ref(), true)? {
+                    self.set_cause(cause);
+                    return Ok(None);
+                }
                 self.accept(power, step, baseline, desired.0, Some(desired))?;
                 return Ok(Some(desired.0));
             };
@@ -519,14 +561,30 @@ impl RequestPermit {
         true
     }
     /// The reply of a HyperBoost step. `confirmed` is the independent read
-    /// of the step's destination.
+    /// of the step's destination; `gpu_failed` is the reply of an exit's GPU
+    /// half that did not apply after it (`thermal_gpu::Completed`).
     pub(super) fn hyperboost_outcome(
         &self,
         step: &Step,
         confirmed: bool,
         destination: Option<Destination>,
+        gpu_failed: Option<&str>,
     ) -> io::Result<Outcome> {
         if confirmed {
+            // Managed's not-fully-restored exit (7736-7739): HyperBoost is
+            // off, and the GPU half's reason follows. As for the restored
+            // reply, native names the performance intent only. Managed also
+            // sets its journal safety block, which fences later writes;
+            // native fences only an uncertain GPU submission
+            // (`thermal_gpu::Lane::fenced`).
+            if let (false, Some(reason)) = (step.enable, gpu_failed) {
+                return Ok(Outcome {
+                    status: 3,
+                    message: format!(
+                        "HyperBoost is off, but the prior performance intent was not fully restored. {reason} OpenBlade will not retry an indeterminate write."
+                    ),
+                });
+            }
             let skipped = step.skipped()?;
             let message = match (step.enable, destination, skipped) {
                 (true, _, _) => ENTERED.into(),
