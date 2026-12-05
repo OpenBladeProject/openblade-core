@@ -25,7 +25,7 @@ use super::stream::ticks;
 use super::*;
 use crate::{
     discovery::performance::StepTarget,
-    installed::readiness::thermal_storage::{Foreground, PreferencesSave},
+    installed::readiness::thermal_storage::{Foreground, PreferencesSave, QUARANTINE_BLOCKED},
     service_status::LIGHTING_PERSISTENT,
 };
 use openblade_domain::profile_set::LightingSettings;
@@ -47,8 +47,6 @@ const UNRESOLVED: &str =
     "The saved lighting could not be resolved; keyboard brightness was not changed.";
 const RATE_UNAVAILABLE: &str =
     "The lighting refresh rate cannot change while laptop controls are unavailable.";
-/// Managed `ConfigurationQuarantineBlockedMessage`.
-const QUARANTINE_BLOCKED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
 
 /// Managed `LightingBrightnessProtocol.RawToPercent`: `raw * 100 / 255`
 /// rounded to the nearest whole percent (no tie is possible).

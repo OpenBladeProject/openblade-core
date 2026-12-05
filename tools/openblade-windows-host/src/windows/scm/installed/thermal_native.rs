@@ -571,10 +571,16 @@ pub(super) fn admit_frame(
 /// check, as managed admits such a request with the active session and an
 /// admitted configuration only. It authorizes no read or write. Test
 /// composition injects its own `Fresh`, so only the native factory builds it.
-#[cfg(feature = "service-firmware-override-v1")]
+#[cfg(any(
+    feature = "service-firmware-override-v1",
+    feature = "service-lighting-policy-v1"
+))]
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 pub(super) struct PreferencesGuard(Identity);
-#[cfg(feature = "service-firmware-override-v1")]
+#[cfg(any(
+    feature = "service-firmware-override-v1",
+    feature = "service-lighting-policy-v1"
+))]
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 impl PreferencesGuard {
     pub(super) fn capture(

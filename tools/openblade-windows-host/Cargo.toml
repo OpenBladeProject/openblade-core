@@ -196,6 +196,14 @@ service-hyperboost-v1 = ["service-thermal-hyperboost-exit-v1", "openblade-domain
 # No capture evidence covers a native write, so no packaged composition
 # implies it, and both package readers refuse it by name.
 service-lighting-v1 = ["service-thermal-mutation-v1", "openblade-protocol/lighting-setters"]
+# Keyboard lighting policy on exact RZ09-0581, slice L4a: the lighting
+# status members the Session Agent loops read, typed bodies for the nine
+# lighting policy and input operations, managed's refusal ladders for the
+# four it refuses on this model, and the OpenBlade keyboard lighting
+# control mode, saved in the preferences. It writes no hardware, but it
+# extends the unadmitted lighting composition, so no packaged composition
+# implies it, and both package readers refuse it by name.
+service-lighting-policy-v1 = ["service-lighting-v1", "service-profiles-v1"]
 # One-shot laptop controls on exact RZ09-0581 (`applyOneShotLaptopControl`):
 # the startup animation, function-key primary, Gaming Mode and microphone
 # mute indicator setters of the reviewed managed fixture, each behind a

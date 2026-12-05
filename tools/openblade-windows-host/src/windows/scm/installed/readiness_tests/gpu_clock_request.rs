@@ -447,7 +447,11 @@ async fn an_abandoned_call_submits_nothing_late() {
 /// request left confirmed.
 #[tokio::test]
 async fn the_request_publishes_what_the_next_status_read_carries() {
-    const MEMBERS: [&str; 9] = [
+    const MEMBERS: [&str; 13] = [
+        "keyboardLightingControlMode",
+        "alwaysOverrideExternalLightingChanges",
+        "lightingRefreshRate",
+        "fanStopStatus",
         "profiles",
         "performanceOverride",
         "fanOverride",

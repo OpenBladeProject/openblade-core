@@ -250,3 +250,35 @@ fn only_the_lighting_composition_enables_the_setters() {
     assert_eq!(enabling.len(), 1, "{enabling:?}");
     assert!(enabling[0].starts_with("service-lighting-v1 = ["));
 }
+
+/// The lighting policy slice (L4a) only refuses, saves a preference and
+/// publishes status: its files name no report, setter, job, frame,
+/// renderer handle or write permit, so a later change that reaches a device
+/// from them is reviewed here first.
+#[test]
+fn the_lighting_policy_reaches_no_command() {
+    const POLICY: [&str; 4] = [
+        "rust/crates/openblade-domain/src/lighting_policy.rs",
+        "tools/openblade-windows-host/src/service_status/lighting_ops.rs",
+        "tools/openblade-windows-host/src/service_status/lighting_policy.rs",
+        "tools/openblade-windows-host/src/windows/scm/installed/lighting_policy.rs",
+    ];
+    const DEVICE: [&str; 9] = [
+        "RazerReport",
+        "LightingSet",
+        "LightingJob",
+        "LightingTarget",
+        "MatrixStream",
+        "TransitionSet",
+        "encode_feature_report",
+        "Permit",
+        "submit",
+    ];
+    for file in POLICY {
+        let text = fs::read_to_string(root().join(file)).unwrap();
+        for ident in DEVICE {
+            assert!(!names(&text, ident), "{file} names {ident}");
+        }
+        assert!(!text.contains(".mutate("), "{file} mutates");
+    }
+}

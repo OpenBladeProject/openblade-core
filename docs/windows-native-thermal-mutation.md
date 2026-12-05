@@ -5221,6 +5221,10 @@ of an ended temporary-charge owner, which frees a journal reservation and not
 the device. An ended owner from another pair therefore keeps refusing the save
 until a capture or `temporary_event_needed` releases it.
 
+The lighting policy's OpenBlade control mode takes the same accessor
+([lighting policy](windows-native-lighting.md#requests)), so it compiles
+with either feature.
+
 The thermal policy requests keep `capture_intent`, whose competing-controller
 and unknown-power refusals are a documented deviation of theirs
 (`thermal_policy_mutation.rs`). Moving them to this accessor would drop those
