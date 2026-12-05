@@ -1763,12 +1763,6 @@ impl Runtime {
         let proof = fresh.authorize();
         fresh.verify_health()?;
         let Some(proof) = proof else {
-            // Managed's `ResolveCurrentPowerSourceAsync` refuses a Windows power
-            // kind that is not external as the request's power refusal.
-            #[cfg(feature = "service-gpu-clock-tuning-v1")]
-            if gpu_clock.is_some() && fresh.on_battery() != Some(false) {
-                return Ok(Stepped::transient(Outcome::blocked(gpu_tuning::POWER)));
-            }
             // An explicit request while the low-power gate is set stores its
             // intent without any read or write, as managed stores it before
             // its write admission refuses (`store_performance_deferred`).
