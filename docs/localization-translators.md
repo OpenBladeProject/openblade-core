@@ -63,7 +63,7 @@ The default command renders fixed en-US context through the disconnected localiz
 preview, writes a folder under `artifacts/localization/translator/`, and creates a ZIP
 with sorted entries and fixed timestamps. Child renderers use a process-local 96-DPI
 compatibility context, a fixed light theme, software installer rendering, and sanitized
-sample data. Captured pixels use a fixed review-safe color palette so harmless renderer
+sample data. Rendered pixels use a fixed review-safe color palette so harmless renderer
 antialias variation cannot change package bytes. Snapshot mode omits commit build metadata
 from the displayed app version,
 so an incremental build cannot leak a superseded head into an otherwise current package.
@@ -79,9 +79,9 @@ under a surface/stage and unique failure ID. Each frame is bounded to 32 MiB. A 
 failure contains `previous.bgra` and `candidate.bgra` plus `metadata.json` with each
 frame's dimensions and SHA-256; `metadata.json` is the completion marker, so a directory
 without it is partial evidence from a failed retention attempt. This retention applies to
-the snapshot capture and translator-export workflows that invoke that script. Direct
+the snapshot and translator-export workflows that invoke that script. Direct
 localization harness launches are outside the configured workflow, and performance-row
-`--capture` output is intentionally outside localization capture/export scope. Successful
+`--capture` output is intentionally outside localization snapshot/export scope. Successful
 renders create no failure-evidence directory.
 
 Validate a returned workbook before opening it:

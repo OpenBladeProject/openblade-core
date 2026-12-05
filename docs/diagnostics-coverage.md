@@ -30,7 +30,7 @@ including the common driver and exact model's keyboard filter when both fail.
 | --- | --- |
 | Service and Protocol | Owned ILogger exceptions and Trace events enter diagnostic history; command, transition and firmware observations remain in their existing typed snapshots. |
 | Session Agent | Persistent runtime log plus supervised SnapTap terminal status, display/audio/input-observer/lighting/automation and current-user IPC failures. |
-| Tray and Tray.Core | Persistent runtime and crash logs, presentation/IPC/persistence/update/export failures, SnapTap status and optional THX diagnostic capture. |
+| Tray and Tray.Core | Persistent runtime and crash logs, presentation/IPC/persistence/update/export failures, SnapTap status and optional THX diagnostics. |
 | Platform and Display | Driver binding, INF/service/driver-store/catalog validation, native access and display mutation failures flow through their hosting process. |
 | Setup | The existing installer log retains exception trees and stack locations alongside its step journal. |
 | Local-development broker | Its existing retained logger receives structured exception detail and Trace events. This developer component is separate from installed-product runtime exports. |
@@ -84,7 +84,7 @@ result or exception. Diagnostic-sink failures cannot replace the operation's
 result or trigger hardware recovery. Input processing records terminal failure
 outside the input loop; it does not write an event for every key.
 
-Developer capture tools and physical-validation artifacts remain separate from
+Developer validation tools and physical-validation artifacts remain separate from
 ordinary support exports. Source-backed support, setter acknowledgements and
 simulated tests do not establish physical effectiveness or successful recovery.
 

@@ -15,9 +15,9 @@ an independent review of the final patched tree.
 | Heartbeats called mutable runtime admission outside its gate | Confirmed. Heartbeats use a separate immutable snapshot/volatile-flag callback; they perform no HID or OS query and cannot race ordinary controls after lease release. |
 | Continuous monitoring repeatedly collected expensive immutable data | Confirmed source overhead; its actual runtime cost was not measured. Cheap continuation checks are sampled once per second. Fresh command admission remains; only pinned driver bytes and the boot EC version are cached. |
 | Publishing the helper into the service output could replace shared binaries | Confirmed overwrite risk. Publish the helper separately, require identical shared-file hashes, and copy only its four unique runtime files. A reference to the service assembly alone was not established as a defect. |
-| Capture and product duplicated native pin/open code | Confirmed. Both now use the same bounded native acquisition implementation. |
+| The validation tool and product duplicated native pin/open code | Confirmed. Both now use the same bounded native acquisition implementation. |
 | Product precheck accepted unsupported initial power sources | Confirmed. Entry explicitly requires resolved USB-C; a clean refusal does not become unresolved recovery. The generic downward-power policy remains available after entry. |
-| Startup heartbeat timing could expire before connection | Confirmed. A bounded ten-second first-heartbeat grace precedes the normal five-second lease. Capture's existing default is unchanged. |
+| Startup heartbeat timing could expire before connection | Confirmed. A bounded ten-second first-heartbeat grace precedes the normal five-second lease. The validation tool's existing default is unchanged. |
 
 Additional checks found a missing capability projection and the distinction
 between zero PWM and zero tach. The service now projects exact-device backend

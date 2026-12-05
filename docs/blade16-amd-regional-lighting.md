@@ -114,7 +114,7 @@ regional validation, or authorize hardware tests, installation or new commands.
 Fresh exact-device, controller, ownership, session and applicable power checks,
 restoration and stop-on-ambiguity requirements remain in force.
 
-Legacy captured rendering/calibration assets can retain their appearance role.
+Legacy recorded rendering/calibration assets can retain their appearance role.
 They do not own command admission or regional physical-map authority. The
 model-specific source proof supplies that boundary separately from recorded
 physical validation.

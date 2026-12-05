@@ -81,7 +81,7 @@ completion, source changes and disposal. It checks exactly one freshness
 notification on no-sample completion and none on completion after a newer sample.
 Actual CSV open/close actions each rebuild once; failed and superseded loads
 preserve the displayed source without rebuilding, including the awaited action
-wrapper and command feedback. It also captures a real rendered PNG.
+wrapper and command feedback. It also saves a real rendered PNG.
 That harness measures constructor allocation/time and a three-second idle
 interval using a disconnected window. Those values do not measure installed
 startup, live sensor latency or whole-system idle power.

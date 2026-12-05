@@ -42,12 +42,12 @@ The developer [entry and Auto-exit coordinators](../src/OpenBlade.Capture/So6120
 sequence the host-mailbox path independently of the MCU gate/bank backend.
 The fixed prepared experiments admit Balanced or Silent through their outer
 admission, preserving the selected profile; the generic exit restores
-the captured, separately admitted Balanced, Performance, Battery Saver,
+the recorded, separately admitted Balanced, Performance, Battery Saver,
 Silent or Battery Balanced profile. It does not switch through Balanced or
 offer an arbitrary new destination. Custom requires a retained-settings
 contract that this slice does not supply.
 
-Entry captures Automatic (`36=00`), an idle policy command (`0A=00`), a nonzero
+Entry records Automatic (`36=00`), an idle policy command (`0A=00`), a nonzero
 PWM cycle, and an override with bits 5 and 6 clear. Read-only bank-zero index
 `06` maps to `802E3`; its bit 0 gates the `FE` path at `15E4A..15E54`.
 Requested duties must fit the observed cycle; they are counts, not percentages
@@ -57,7 +57,7 @@ or RPM. These checks do not independently authorize a cooling level.
    write through a separately admitted read. Unchanged fields are not claimed.
 2. Recheck the full expected controls and enter `FE` last. Observe actual duty
    separately; matching samples do not prove a mechanical effect or causality.
-3. For Auto exit, restore the captured normal selector directly and observe
+3. For Auto exit, restore the recorded normal selector directly and observe
    both that selector and `Manual=00`. Restore the changed owned override and
    staged bytes, then confirm the final controls. There is no redundant manual,
    policy-command, gate, bank or paired-HID write. Original inactive staged

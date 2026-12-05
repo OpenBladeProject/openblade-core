@@ -95,7 +95,7 @@ Dispatch `8000918A..80009198` separates FE/FF from normal selectors.
 FE checks F0.6 at `800096F2..800096FA`. Stores `8000971C/8000974E` copy
 B8/B9 to actual PWM unchanged, including zero; equality merely skips an
 already-equal store. Permission absent falls back to selector zero at
-`800097AE`, which is not exact restoration of an arbitrary captured profile.
+`800097AE`, which is not exact restoration of an arbitrary recorded profile.
 Normal feedback also stores zero at `80008292/800082FE`.
 
 Cycle initialization `8000720C..80007214` writes `B7` (183); runtime must read
@@ -119,7 +119,7 @@ F0 is a whole-byte mapped write. Bit 5 suppresses update paths at
 `8000C0F2`, `8000FFC2`, `80013DC8` and `80014C28`; bits 3/4 affect charger
 policy at `8000CA10/8000CA30`; bit 1 affects state/input behavior at
 `8000D6B4/8000D770`; bit 0 selects another PWM path at `8000EA66`.
-Preserve unowned bits. Require a captured normal selector, manual flags zero,
+Preserve unowned bits. Require a saved normal selector, manual flags zero,
 policy command idle, bits 5/6 initially clear, active state, a valid live cycle,
 and bounded requested/actual duty. Stage B8/B9, set only permission bit 6,
 then select FE last.
@@ -128,7 +128,7 @@ then select FE last.
 
 Supervisor `80008946` checks active state and skips normal feedback
 `8000822A` only for selector FE at `8000898C..8000899C`. Permission bit 6
-does not gate this normal feedback branch. Restoring the captured normal
+does not gate this normal feedback branch. Restoring the saved normal
 selector therefore leaves FE before clearing permission. Independently observe
 normal selector/manual zero/policy idle, restore the owned override byte, then
 restore inactive staging bytes. Reobserve all owned controls; do not infer

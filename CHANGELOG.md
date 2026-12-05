@@ -7,7 +7,11 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Support Blade 17 (Mid 2021, RZ09-0406) with temperatures, fan speeds, Balanced and Custom modes with CPU Boost, Automatic, fixed fans and fan curves from 2300 to 4300 RPM, keyboard brightness and logo lighting. Physical validation is pending. ([#1050](https://github.com/OpenBladeProject/openblade-core/pull/1050))
+- Support Blade 17 (Mid 2021, RZ09-0406) with temperatures, fan speeds, Balanced and Custom modes with CPU Boost, Automatic fans, fixed fans and fan curves from 2300 to 4300 RPM in Balanced, keyboard brightness and logo lighting. Physical validation is pending. ([#1050](https://github.com/OpenBladeProject/openblade-core/pull/1050))
+
+### Fixed
+
+- Experimental fan Stop on Blade 16 (2026, RZ09-0581) no longer refuses to start when the keyboard reports a nonzero HID firmware version. ([#1039](https://github.com/OpenBladeProject/openblade-core/pull/1039))
 
 ## [0.79.5-nightly.120] - 2026-12-05
 

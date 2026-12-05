@@ -355,9 +355,9 @@
     {
       "model": "RZ09-0406",
       "pid": "0279",
-      "primaryEvidence": "Exact-model Synapse independent fields (product 633, normalized-identical to reviewed product 630 LED and command modules); pinned OpenRazer/OpenRGB setter cross-check after MCU inventory",
-      "mcuAvailabilityRecord": "2026-11-13-mcu-availability.json",
-      "upstreamReview": "2026-11-13-upstream-lighting.json",
+      "primaryEvidence": "Exact-model Synapse product 633 independent LED fields; its LED and command modules are normalized-identical to reviewed product 630 (RZ09-0409). See 2026-12-05-rz09-0406.json.",
+      "mcuAvailabilityRecord": "Not performed for this addition; no exact-model keyboard MCU inventory.",
+      "upstreamReview": "Not performed for this addition; OpenRazer pins the PID only.",
       "brightness": true,
       "logo": [
         "Off",
@@ -366,14 +366,14 @@
       ],
       "writableEffects": [],
       "independentFieldControls": true,
-      "frameTransport": "Upstream setters are evidence only; independent firmware effect baseline/restoration is not established.",
-      "geometry": "Not admitted by this backend; exact upstream declarations are recorded separately.",
+      "frameTransport": "Not admitted; no MCU or upstream frame review for this model.",
+      "geometry": "Not admitted by this backend; no exact-model geometry reviewed.",
       "keyMap": "No exact physical input-to-light map admitted.",
       "readback": "Independent brightness and available logo fields; keyboard effect/RGB unavailable.",
       "restoration": "Field-specific baseline and readback; no effect or pixel write.",
       "gaps": [
-        "No exact-model keyboard MCU located in reviewed sources.",
-        "Upstream effect getters use software intent, without an independently confirmed firmware baseline."
+        "No keyboard MCU inventory or upstream lighting cross-check was performed for this model.",
+        "Synapse quick effects use software intent, without an independently confirmed firmware baseline."
       ],
       "physicalValidation": "Pending for these additions."
     },

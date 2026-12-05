@@ -58,10 +58,9 @@ OpenBlade 是一款免费的 Razer Blade 笔记本管理工具，在 Windows 系
 OpenBlade 会根据你的型号显示可用设置。兼容性信息见[使用指南](https://openblade.sh/zh-CN/)，
 各型号的功能和测试详情见[型号支持指南](docs/zh-CN/experimental-blade-support.md)。
 
-如果你的 Razer 笔记本尚未列出，请在 OpenBlade 中选择**协助添加支持**。
-保存设备身份报告，然后按照
-[Synapse Observer 指南](https://github.com/OpenBladeProject/synapse-observer#send-evidence)
-收集并提交该型号的测试资料。
+如果你的 Razer 笔记本尚未列出，请在 OpenBlade 中选择**协助添加支持**，
+保存设备身份报告，并将其附加到
+[支持请求](https://github.com/OpenBladeProject/openblade-core/issues/new?template=device-support.yml)中。
 
 <a id="features"></a>
 
@@ -118,8 +117,7 @@ OpenBlade 检查并确认补丁有效后，才允许两者同时运行。详见
 架构、构建、测试和硬件工具的说明见[开发者指南](docs/developer-guide.md)。
 贡献规则见 [AGENTS.md](AGENTS.md) 和 [VERSIONING.md](VERSIONING.md)。
 
-相关仓库：[用户文档](https://github.com/OpenBladeProject/openblade-docs)、
-[Synapse Observer](https://github.com/OpenBladeProject/synapse-observer) 和
+相关仓库：[用户文档](https://github.com/OpenBladeProject/openblade-docs) 和
 [品牌资源](https://github.com/OpenBladeProject/openblade-branding)。
 
 <a id="license"></a>

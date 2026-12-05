@@ -151,7 +151,7 @@ limit the ownership conclusion.
 
 This establishes an independent EC byte transport for these exact MCU
 images. Its gate and bank ownership need a bounded contract.
-Verified Auto also needs independent confirmation of the captured normal
+Verified Auto also needs independent confirmation of the recorded normal
 selector, stage bytes and override permission. A guardian using this
 transport must retain its handback ability if the caller exits.
 
@@ -170,7 +170,7 @@ metadata 1. The I²C RX path diverts writes for metadata 1 to scratch. For
 bank 1 the six read descriptors all alias a single reset-cleared RAM byte:
 `81449` on 0423 and 0484, `8144D` on 0509, and `81451` on 0529.
 
-The model starts in FE with override bit 6 set and a captured all-zero
+The model starts in FE with override bit 6 set and a recorded all-zero
 normal baseline. If another master selects bank 1 after the initial
 bank-zero check, the I²C writes can leave FE and the override intact while
 the same-bank reads return zero for every field. Returning the bank to
@@ -379,7 +379,7 @@ foreground engine then consumes the combined-read frame in place of
 the intended selector write. This is a firmware scheduling
 counterexample to exclusive ownership through host-side serialization.
 It needs a queued write, an enabled bridge gate and interrupt delivery
-in that window. It does not establish a failure rate or a captured
+in that window. It does not establish a failure rate or a recorded
 failure. The exact bytes and call edges were checked offline in all
 four images.
 
@@ -580,7 +580,7 @@ write to this word. The reviewed S3 save-state module walks boot-script
 records, so a direct-address scan cannot rule out a later write via a
 record or an indirect PCI helper.
 
-On a matching host already running Linux, the narrow capture is:
+On a matching host already running Linux, the narrow read is:
 
 ```bash
 cat /sys/class/dmi/id/{sys_vendor,product_name,bios_version,ec_firmware_release}
@@ -591,7 +591,7 @@ Keep the vendor/device pair with the 16-bit word and the BIOS and EC
 versions. The mask for fixed `2E/2F` forwarding is `0x1000`. A set bit
 shows that fixed forwarding is enabled at the time of the sample. A
 clear bit only describes that fixed route. A missing or failed read,
-or an all-ones value, leaves decode unknown. The capture does not
+or an all-ones value, leaves decode unknown. The read does not
 enter Super I/O configuration, issue an EC command, or record machine
 serials. [pciutils setpci manual](https://github.com/pciutils/pciutils/blob/master/setpci.man)
 · [Linux DMI attributes](https://github.com/torvalds/linux/blob/master/drivers/firmware/dmi-id.c)
@@ -717,7 +717,7 @@ from a native USB getter to actual PWM3 at `F01808` on KI890.
 
 An exact-board enumeration is still needed to establish whether the
 EC USB endpoint is connected and visible to the host. The selector
-round trip would also leave the captured override and staged duties to
+round trip would also leave the recorded override and staged duties to
 restore through separately reviewed operations. Neither KI890
 revision's recovered components or expanded main volume contain the
 EC USB device identity literals. That static scan leaves host
@@ -743,7 +743,7 @@ endpoint enumerates. [OpenRazer RZ09-0529 report](https://github.com/openrazer/o
 The shared duty coordinator now stages all three channels before
 entering FE and requires observed actual duty for all three. The journal
 binds the third target at creation and rejects missing third-stage,
-third-duty or third-tach observations. Auto restores the captured
+third-duty or third-tach observations. Auto restores the recorded
 selector, override and changed staging bytes in that order. Simulation
 covers the round trip and fencing when readback is lost after submission.
 The live guardian still admits only two-channel contracts. Connecting

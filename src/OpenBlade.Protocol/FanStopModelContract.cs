@@ -125,7 +125,12 @@ internal sealed class FanStopModelContract
         observed.Failure is null && observed.Evidence is { } host
         && host.Manufacturer == Host.Manufacturer && host.ProductName == Host.ProductName;
 
-    internal bool MatchesHid(HidHandleIdentity hid) => hid == ControlHid;
+    // The HID firmware version is device metadata, not part of the operational
+    // identity: exact RZ09-0581 units report a nonzero one (see a6173dcb).
+    internal bool MatchesHid(HidHandleIdentity hid) =>
+        hid.VendorId == VendorId && hid.ProductId == ProductId
+        && hid.UsagePage == ControlHid.UsagePage && hid.Usage == ControlHid.Usage
+        && hid.FeatureReportByteLength == ControlHid.FeatureReportByteLength;
 
     internal bool IsTargetHidPath(string path)
     {

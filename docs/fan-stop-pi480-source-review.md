@@ -86,7 +86,7 @@ through 80011A0A when cache/refresh/manual state and 8044E require it. It can
 clear manual flags at 80012238 and updates last-normal cache at 80012244;
 FE preserves that cache. Supervisor 8001196E skips normal feedback 80011252
 only for selector FE at 800119B8, and calls it at 800119BC otherwise. Permission
-bit 6 does not gate this normal feedback call. Restore the captured normal
+bit 6 does not gate this normal feedback call. Restore the saved normal
 selector, observe normal selector/manual-zero/policy-idle, then restore owned
 override and inactive staging bytes exactly. The permission-absent fallback
 sets selector zero at 80012660 and is not exact restoration.
