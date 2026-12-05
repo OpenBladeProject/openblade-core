@@ -7,7 +7,7 @@ verified its original owned fields, completed the journal and released native
 ownership. Both fans had nonzero PWM and tach in the final Auto observation.
 
 This result covers exact RZ09-0581 / `1532:02E0`, SO6120 EC 1.04, reported BIOS
-4.01, USB-C Balanced, and frozen Capture commit
+4.01, USB-C Balanced, and frozen validation-tool commit
 `1ceb0112d03f24f0fb1661df266fc691ba9bac0d`. These firmware versions identify this
 developer test; they do not establish a production version allowlist.
 The installed application was not changed by this test. The later
@@ -70,7 +70,7 @@ another model, Silent direct duty, unlimited Stop duration or an ordinary
 unattended Stop switch. The existing source and exact-device admission rules
 remain in force.
 
-The completed machine attempt marker and original captures remain retained.
+The completed machine attempt marker and original result files remain retained.
 No further EC command was issued after the verified Auto handback. Installed-service
 delegation and startup ownership reconciliation remain separate integration
 work; this developer test does not enable the production backend.

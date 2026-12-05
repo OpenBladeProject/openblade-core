@@ -177,7 +177,6 @@ public sealed partial class MainViewModel
             && left.ChargeLimits.SetEquals(right.ChargeLimits)
             && left.SupportsKeyboardBrightness == right.SupportsKeyboardBrightness
             && left.SupportsIndependentLightingControls == right.SupportsIndependentLightingControls
-            && left.KeyboardEffectsWriteOnly == right.KeyboardEffectsWriteOnly
             && left.SupportsVaporChamberLighting == right.SupportsVaporChamberLighting
             && left.SupportsTouchpadStatusIndicator == right.SupportsTouchpadStatusIndicator
             && left.SupportsBreathingColorSelection == right.SupportsBreathingColorSelection

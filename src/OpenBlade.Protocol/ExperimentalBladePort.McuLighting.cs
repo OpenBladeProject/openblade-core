@@ -12,7 +12,15 @@ internal sealed partial class ExperimentalBladePort
             // CH580/DI780/PI480's selected Synapse setter clears the custom
             // overlay before its equality shortcuts and activates saved LED 5
             // state. The caller separately restores requested active brightness.
-            byte[] arguments = CreateLegacyMatrixEffectArguments(settings);
+            byte[] arguments = settings.Effect switch
+            {
+                LightingEffect.Off => [0],
+                LightingEffect.Spectrum => [4],
+                LightingEffect.Static => [6, settings.Color.Red, settings.Color.Green, settings.Color.Blue],
+                LightingEffect.Breathing => CreateReviewedMcuBreathingArguments(settings, legacy: true),
+                LightingEffect.Wave => [1, ReviewedMcuWaveDirection(settings)],
+                _ => throw new CapabilityUnavailableException("This MCU lighting destination is not admitted."),
+            };
             RequireWriteAdmission();
             await ExchangeAsync("KeyboardLighting", 0x03, 0x0A, arguments, true, token,
                 variableResponse: true, payloadValidator: static value => value.Length <= RazerReport.MaximumPayloadLength,
@@ -38,16 +46,6 @@ internal sealed partial class ExperimentalBladePort
         }
         await ConfirmReviewedMcuEffectAsync(settings, token).ConfigureAwait(false);
     }
-
-    private static byte[] CreateLegacyMatrixEffectArguments(LightingSettings settings) => settings.Effect switch
-    {
-        LightingEffect.Off => [0],
-        LightingEffect.Spectrum => [4],
-        LightingEffect.Static => [6, settings.Color.Red, settings.Color.Green, settings.Color.Blue],
-        LightingEffect.Breathing => CreateReviewedMcuBreathingArguments(settings, legacy: true),
-        LightingEffect.Wave => [1, ReviewedMcuWaveDirection(settings)],
-        _ => throw new CapabilityUnavailableException("This MCU lighting destination is not admitted."),
-    };
 
     private bool NeedsReviewedMcuColorBridge(LightingSettings requested, ReadOnlySpan<byte> actual)
     {

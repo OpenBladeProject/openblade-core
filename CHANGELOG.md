@@ -7,12 +7,30 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- When Razer software may be blocking laptop controls, OpenBlade lists what it found and asks whether to stop it. After you confirm, OpenBlade checks laptop access again. ([#1034](https://github.com/OpenBladeProject/openblade-core/pull/1034))
-- Choose Off, Static, Breathing, Spectrum, and Wave on the Blade 15 Advanced (Mid 2021, RZ09-0409). OpenBlade sends the chosen effect when you request it. The active effect stays unknown, and profiles leave the effect alone. ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
+- The Blade 14 (2021, RZ09-0370) now has keyboard effects: Off, Static, Breathing, Spectrum and Wave. The keyboard does not report its current effect, so OpenBlade cannot detect a change made elsewhere. Physical validation is pending. ([#1045](https://github.com/OpenBladeProject/openblade-core/pull/1045))
+- The Blade 15 Advanced (Mid 2021, RZ09-0409) now has keyboard effects: Off, Static, Breathing, Spectrum and Wave. As on the Blade 14 (2021), the keyboard does not report its current effect, so a profile with an effect applies it again on power, profile and resume changes. Physical validation is pending. ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
 
 ### Fixed
 
-- Remove the incorrect **Incompatible hardware** warning from Dashboard and About on source-reviewed Blade laptops such as the Blade 15 Advanced (Mid 2021, RZ09-0409). ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
+- Dashboard and About no longer show an incorrect **Incompatible hardware** warning on source-reviewed Blade laptops such as the Blade 15 Advanced (Mid 2021, RZ09-0409). ([#1033](https://github.com/OpenBladeProject/openblade-core/pull/1033))
+- Experimental fan Stop on Blade 16 (2026, RZ09-0581) no longer refuses to start when the keyboard reports a nonzero HID firmware version. ([#1039](https://github.com/OpenBladeProject/openblade-core/pull/1039))
+
+## [0.79.5-nightly.120] - 2026-12-05
+
+### Added
+
+- When Razer software may be blocking laptop controls, OpenBlade lists what it found and asks whether to stop it. After you confirm, OpenBlade checks laptop access again. ([#1034](https://github.com/OpenBladeProject/openblade-core/pull/1034))
+
+### Changed
+
+- **Help add support** now opens OpenBlade's laptop support request form, where you attach the saved identity report. It no longer sends you to Synapse Observer. ([#1043](https://github.com/OpenBladeProject/openblade-core/pull/1043))
+
+### Fixed
+
+- Source-reviewed laptops, such as the Blade 16 (2023, RZ09-0483), are recognized again while Razer services such as Chroma SDK run. They now handle running Razer software the same way as the Blade 16 (2026) and Blade 16 (2025). ([#1046](https://github.com/OpenBladeProject/openblade-core/pull/1046))
+- Display settings now list every refresh rate the built-in screen supports, such as 60 Hz and 144 Hz on the Blade 14 (2021, RZ09-0370). Before, laptops whose screen does not use the newer DisplayID timing format showed only the current rate. ([#1044](https://github.com/OpenBladeProject/openblade-core/pull/1044))
+- Experimental Razer-driver media keys no longer stop working when the laptop freezes briefly around a display or power change on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528) and Blade 18 (2023, RZ09-0484). OpenBlade restarts its key helper on its own. ([#1035](https://github.com/OpenBladeProject/openblade-core/pull/1035))
+- Experimental Razer-driver media keys no longer stop working when the active window changes while you press a function key, for example when Alt+F4 closes a window, on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528) and Blade 18 (2023, RZ09-0484). ([#1047](https://github.com/OpenBladeProject/openblade-core/pull/1047))
 
 ## [0.78.1-nightly.119] - 2026-11-30
 
@@ -1347,7 +1365,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.79.5-nightly.120...HEAD
+[0.79.5-nightly.120]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...v0.79.5-nightly.120
 [0.78.1-nightly.119]: https://github.com/OpenBladeProject/openblade-core/compare/v0.77.1...v0.78.1-nightly.119
 [0.77.1]: https://github.com/OpenBladeProject/openblade-core/compare/v0.65.1-nightly.117...v0.77.1
 [0.65.1-nightly.117]: https://github.com/OSSBlade/openblade-core/compare/v0.64.2-nightly.116...v0.65.1-nightly.117

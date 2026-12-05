@@ -16,7 +16,7 @@ no second Claude review of those corrections is claimed.
 | Temporary admission failures permanently paused waiting | Confirmed. Out-of-scope and transient unowned admission states reset waiting; fresh entry gates still run before any command. Guardian admission refresh follows completion reconciliation so cached terminal status cannot overwrite the fresh result. Recovery is never treated as a transient retry opportunity. |
 | Every full profile transition was classified as an explicit mode change | Confirmed. Pauses now belong to explicit mode/profile intent boundaries. Lower-power transitions retain waiting intent; known increases still pause it, as requested. The review's battery-to-USB-C example remains a deliberate power increase. |
 | Sampling gaps and gate contention could prevent entry | Partially confirmed: acquisition latency was counted twice and is corrected. Truly missing observations still reset the interval. The claim that normal contention makes entry rarely possible was not measured. No background writer, stale-sample credit or speculative timing relaxation was added. |
-| Resume could overwrite a concurrent pause | Confirmed. Eligibility, generation and pause reason now change in one atomic state transition. Enable/Resume compare against the state captured at ingress; concurrent manual or lifecycle boundaries win, including when already paused. |
+| Resume could overwrite a concurrent pause | Confirmed. Eligibility, generation and pause reason now change in one atomic state transition. Enable/Resume compare against the state recorded at ingress; concurrent manual or lifecycle boundaries win, including when already paused. |
 | Rejected drafts appeared in the collapsed policy summary | Confirmed. Summaries use service-confirmed policy, while editable drafts have an unsaved indicator. Rejected settings, Resume and direct Stop/Auto actions show failure feedback rather than claiming saved settings. |
 | Guardian notifications could sample and start a new Stop | Confirmed. Notification reconciliation cannot enter the automatic-start path. Only the cancelable periodic maintenance path can sample for entry and start Stop. A notification regression verifies no sensor read or new activation. |
 | Stop sampling repeatedly closed an ordinary fan-curve GPU session | Confirmed. Stop may borrow an existing unexpired active-D0 session without extending its idle deadline. Temporary, expired, failed or inactive sessions are released. Separate fresh command observations remain; a hidden shared sample cache was not introduced. |
@@ -41,7 +41,7 @@ No installation, live fan command, or new physical validation was performed.
 
 The final full solution build completed with zero warnings or errors. All
 12,455 current test cases have passing results across the 17 project runs and
-focused reruns, with no skips. Complete affected suites passed Capture 1,129,
+focused reruns, with no skips. Complete affected suites passed OpenBlade.Capture 1,129,
 Contracts 603 and Service 2,657. The Tray run passed 2,696 cases and timed out
 one localization lifecycle case; that unchanged case passed alone in 20 seconds
 under its original 75-second limit. The final focused 26 also passed, including

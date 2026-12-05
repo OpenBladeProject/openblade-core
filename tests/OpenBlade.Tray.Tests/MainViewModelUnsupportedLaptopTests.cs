@@ -143,7 +143,7 @@ public sealed partial class MainViewModelTests
         Assert.Equal([UnsupportedLaptopReport.SupportGuideUri], launcher.Opened);
         Assert.Equal(1, launcher.SavesAtLaunch);
         Assert.Equal(
-            @"Identity report saved to C:\Users\Test\Desktop\OpenBlade-identity-report.zip. Follow the Synapse Observer guide in your browser to collect and submit evidence.",
+            @"Identity report saved to C:\Users\Test\Desktop\OpenBlade-identity-report.zip. Attach it to the support request that opened in your browser.",
             viewModel.OperationStatusMessage);
     }
 

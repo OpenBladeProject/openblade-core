@@ -146,7 +146,7 @@ USB cleanup would not alone establish recovery from host-process death.
 
 On the EC, inactive-state reset `0x1488A`, power transitions and permission
 clearing can leave `FE`. They select a normal policy or reset state; they do
-not restore an independently captured host baseline. No bounded active-mode
+not restore an independently recorded host baseline. No bounded active-mode
 lease or exact handback was established.
 
 The subsequent [Auto exit review](so6120-direct-pwm-handback.md) describes a

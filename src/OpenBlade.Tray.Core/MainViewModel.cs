@@ -707,7 +707,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     public bool CanRequestHardwareControl => CanControlHardware;
 
     public string UnsupportedLaptopMessage => TrayText.Get(
-        "Save a short identity report, then follow the Synapse Observer guide to help add support for this laptop.");
+        "Save a short identity report, then attach it to a support request to help add support for this laptop.");
 
     public bool IsUnsupportedLaptop =>
         IsConnected
@@ -4413,11 +4413,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
     public bool IsKeyboardEffectUnconfirmed => UsesIndependentLightingControls || lightingEditor.IsEffectUnconfirmed;
 
-    public string KeyboardEffectDescription => Capabilities.KeyboardEffectsWriteOnly
-        ? TrayText.Get("OpenBlade can send keyboard effects. The active effect cannot be read.")
-        : IsKeyboardEffectUnconfirmed
-            ? TrayText.Get("The active effect was set outside OpenBlade and cannot be read from firmware.")
-            : TrayText.Get("Choose a supported keyboard lighting effect.");
+    public string KeyboardEffectDescription => IsKeyboardEffectUnconfirmed
+        ? TrayText.Get("The active effect was set outside OpenBlade and cannot be read from firmware.")
+        : TrayText.Get("Choose a supported keyboard lighting effect.");
 
     public int LightingBrightnessEditor
     {
@@ -4650,8 +4648,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
     }
 
-    public bool IsLogoLightingVisible => AvailableLogoLightingModeOptions.Count > 0
-        && (!Capabilities.KeyboardEffectsWriteOnly || UsesIndependentLightingControls);
+    public bool IsLogoLightingVisible => AvailableLogoLightingModeOptions.Count > 0;
 
     public bool ShowObservedTouchpadLighting =>
         Capabilities.ObservedLightingZones.Contains(ObservedLightingZone.Touchpad);
@@ -6478,7 +6475,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 ControlsKeyboardEffect = Capabilities.SupportsIndependentLightingControls || preset.Lighting.ControlsKeyboardEffect,
             }, CommandCapabilities)
             && preset.Lighting.LogoMode is null
-            && (!Capabilities.KeyboardEffectsWriteOnly || preset.Lighting.IndependentControls is null)
             && Capabilities.LightingEffects.Contains(preset.Lighting.Effect)
             && (preset.Lighting.Parameters is not SequenceLightingParameters sequence
                 || string.Equals(
@@ -6499,10 +6495,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         EnsureImportedSequenceOption(preset.Lighting);
         LoadLightingEditor(preset.Lighting with
         {
-            LogoMode = Capabilities.KeyboardEffectsWriteOnly ? null : LogoLightingModeEditor,
-            IndependentControls = Capabilities.KeyboardEffectsWriteOnly
-                ? null
-                : MergeIndependentLighting(LightingDraft.IndependentControls, preset.Lighting.IndependentControls),
+            LogoMode = LogoLightingModeEditor,
+            IndependentControls = MergeIndependentLighting(LightingDraft.IndependentControls, preset.Lighting.IndependentControls),
             ControlsKeyboardEffect = Capabilities.SupportsIndependentLightingControls || preset.Lighting.ControlsKeyboardEffect,
         });
         lightingEditor.SetDirty(true);
@@ -7089,7 +7083,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             await SetIndependentLightingAsync(requested, token);
             return;
         }
-        bool writeOnlyKeyboardEffect = Capabilities.KeyboardEffectsWriteOnly && requested.ControlsKeyboardEffect;
         PowerSource sourceAtStart = ActivePowerSource;
         long revisionAtStart = latestAcceptedRevision;
         long connectionAtStart = connectionGeneration;
@@ -7109,8 +7102,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 result =>
                 {
                     resultStatus = result.Status;
-                    if (!writeOnlyKeyboardEffect
-                        && result.Status is (ControlOperationStatus.Applied or ControlOperationStatus.Stored)
+                    if (result.Status is ControlOperationStatus.Applied
+                            or ControlOperationStatus.Stored
                         && lightingPresentationGeneration == presentationGenerationAtStart)
                     {
                         MarkActiveProfileDraft(sourceAtStart, lighting: requested);
@@ -7130,15 +7123,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 {
                     if (!lightingEditor.ClearDirtyIfUnchanged(requested with { ControlsKeyboardEffect = false }))
                     {
-                        return;
-                    }
-                    if (writeOnlyKeyboardEffect)
-                    {
-                        lightingEditor.SetEffectUnconfirmed(true);
-                        if (latestStatus is { } observedStatus)
-                        {
-                            ApplyLightingPresentation(observedStatus, IsCheckingLaptopConnection(observedStatus));
-                        }
                         return;
                     }
                     if (resultStatus == ControlOperationStatus.Applied
@@ -8443,7 +8427,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 token);
             string message = opened
                 ? TrayText.Format(
-                    "Identity report saved to {0}. Follow the Synapse Observer guide in your browser to collect and submit evidence.",
+                    "Identity report saved to {0}. Attach it to the support request that opened in your browser.",
                     savedPath)
                 : SavedWithoutBrowserMessage(savedPath);
             await dispatcher.InvokeAsync(
@@ -8478,7 +8462,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
         static string SavedWithoutBrowserMessage(string path) =>
             TrayText.Format(
-                "Identity report saved to {0}. Open {1} for steps to collect and submit evidence.",
+                "Identity report saved to {0}. Open {1} and attach it to a support request.",
                 path,
                 UnsupportedLaptopReport.SupportGuideUri);
     }
@@ -8811,7 +8795,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         {
             PowerProfile saved = GetProfile(ActivePowerSource);
             LightingSettings current = activeProfileDraft.Lighting ?? LightingDraft;
-            if (UsesIndependentLightingControls || Capabilities.KeyboardEffectsWriteOnly)
+            if (UsesIndependentLightingControls)
             {
                 IndependentLightingSettings? savedControls = saved.Lighting.IndependentControls;
                 IndependentLightingSettings? currentControls = current.IndependentControls;
@@ -8859,8 +8843,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     }
 
     private ActiveProfileDraftValues SaveableProfileValues => new(
-        !UsesIndependentLightingControls && !Capabilities.KeyboardEffectsWriteOnly
-            && LogoLightingModeEditor is { } logoMode
+        !UsesIndependentLightingControls && LogoLightingModeEditor is { } logoMode
             && Capabilities.LogoLightingModes.Contains(logoMode) ? logoMode : null,
         SupportsStartupAnimation ? StartupAnimationEnabled : null,
         SupportsFunctionKeyPrimary

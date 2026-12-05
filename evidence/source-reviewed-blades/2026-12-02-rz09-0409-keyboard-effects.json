@@ -45,7 +45,7 @@
     "WaveLeftward": "01 01",
     "WaveRightward": "01 02"
   },
-  "confirmation": "A matched response acknowledges the submitted command. The active keyboard effect and parameters remain unknown.",
-  "brightness": "Independent 03/83 readback confirms the brightness target for non-Off effects. A differing reading permits one guarded 03/03 write and another 03/83 read.",
-  "ownership": "Direct explicit requests only. Profile application, reconnect and recovery never replay this effect request. Host framing and effect restoration are outside this admission."
+  "confirmation": "A matched response acknowledges the submitted command. No wired source has an effect getter, so the active keyboard effect and parameters stay OpenBlade intent, as in Synapse.",
+  "brightness": "Shared with RZ09-0370 (UsesIntentOnlyMatrixEffects): 03/83 baseline, one guarded 03/03 write only when the target differs, and 03/83 readback. A visible effect gets its brightness first; Off, or a lit effect leaving zero brightness, is staged while the keyboard is dark. Logo keeps its own readback.",
+  "ownership": "Each effect write passes fresh write admission and stops without replay on an uncertain submission. A profile that controls the effect re-applies it on full transitions, as for RZ09-0370. Host framing and effect restoration are outside this admission."
 }

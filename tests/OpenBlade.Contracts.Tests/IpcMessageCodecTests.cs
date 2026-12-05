@@ -1043,45 +1043,6 @@ public sealed partial class IpcMessageCodecTests
     }
 
     [Fact]
-    public async Task WriteOnlyKeyboardEffects_RoundTripAndOmittedDefaultsFalse()
-    {
-        using MemoryStream encoded = new();
-        await IpcMessageCodec.WriteServerFrameAsync(
-            encoded,
-            new ServiceStatusEvent(
-                OpenBladeIpc.ProtocolVersion,
-                CreateStatus() with
-                {
-                    Capabilities = DeviceCapabilities.Unavailable() with
-                    {
-                        LightingEffects = new HashSet<LightingEffect> { LightingEffect.Static },
-                        SupportsIndependentLightingControls = true,
-                        KeyboardEffectsWriteOnly = true,
-                    },
-                }),
-            CancellationToken.None);
-        encoded.Position = 0;
-        ServiceStatusEvent roundTrip = Assert.IsType<ServiceStatusEvent>(
-            await IpcMessageCodec.ReadServerFrameAsync(encoded, CancellationToken.None));
-        Assert.True(roundTrip.Status.Capabilities!.KeyboardEffectsWriteOnly);
-
-        JsonObject json = FramedJsonObject(encoded);
-        JsonObject status = Assert.IsType<JsonObject>(json["status"]);
-        JsonObject capabilities = Assert.IsType<JsonObject>(status["capabilities"]);
-        Assert.True(capabilities.Remove("keyboardEffectsWriteOnly"));
-        using MemoryStream legacy = FrameJson(json.ToJsonString());
-        ServiceStatusEvent decoded = Assert.IsType<ServiceStatusEvent>(
-            await IpcMessageCodec.ReadServerFrameAsync(legacy, CancellationToken.None));
-        Assert.False(decoded.Status.Capabilities!.KeyboardEffectsWriteOnly);
-
-        using MemoryStream projected = new();
-        await IpcMessageCodec.WriteProtocol51ReadOnlyServerFrameAsync(projected, roundTrip, default);
-        JsonObject projectedCapabilities = FramedJsonObject(projected)["status"]!["capabilities"]!.AsObject();
-        Assert.False(projectedCapabilities.ContainsKey("keyboardEffectsWriteOnly"));
-        Assert.Empty(projectedCapabilities["lightingEffects"]!.AsArray());
-    }
-
-    [Fact]
     public async Task LimitedPowerManualFanCapability_RoundTripsAndOmittedDefaultsFalse()
     {
         using MemoryStream encoded = new();

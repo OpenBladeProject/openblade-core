@@ -86,7 +86,7 @@ Normal selectors0..7 dispatch at14EF6 onward. FE returns without overwriting
 last-normal cache8034F. Normal reload153DC depends on cache mismatch, refresh,
 manual state and8044E;1568C may clear manual flags and156AC updates the cache.
 Supervisor148D8 calls feedback1457E at14924 unless selector isFE (14920).
-F0bit6 does not gate this normal feedback call. Thus restore the captured normal
+F0bit6 does not gate this normal feedback call. Thus restore the recorded normal
 selector first, independently observe normal selector/manual-zero/policy-idle,
 restore owned override bits, then restore inactive staging exactly. No forced
 Balanced intermediate or permission-first reset is established.

@@ -6,60 +6,6 @@ namespace OpenBlade.Tray.Tests;
 public sealed partial class MainViewModelTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WriteOnlyKeyboardEffect_SubmitsExplicitlyAndKeepsActiveEffectUnknown(bool import)
-    {
-        var client = new FakeServiceClient();
-        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
-        await viewModel.StartAsync();
-        DeviceCapabilities capabilities = DeviceCapabilities.SafeTargetDefaults() with
-        {
-            SupportsIndependentLightingControls = true,
-            SupportsKeyboardBrightness = true,
-            KeyboardEffectsWriteOnly = true,
-            LightingEffects = new HashSet<LightingEffect> { LightingEffect.Off, LightingEffect.Spectrum },
-        };
-        ServiceStatusSnapshot initial = CreateStatus(true, false, capabilities: capabilities);
-        client.Publish(initial with
-        {
-            ConfirmedState = initial.ConfirmedState! with
-            {
-                Lighting = null,
-                IndependentLighting = new(Brightness: 66),
-            },
-        });
-        await WaitUntilAsync(() => viewModel.CanControlLighting && viewModel.UsesIndependentLightingControls);
-        Assert.Null(viewModel.SelectedLightingEffectOption);
-
-        if (import)
-        {
-            var preset = new KeyboardLightingPreset("Spectrum", "User", null, 1,
-                LightingSettingsFactory.SpectrumCycling(66));
-            Assert.True(viewModel.TryImportKeyboardLighting(preset));
-        }
-        else
-        {
-            viewModel.SelectedLightingEffectOption = Assert.Single(viewModel.AvailableLightingEffectOptions,
-                option => option.Effect == LightingEffect.Spectrum);
-        }
-        LightingSettings draft = viewModel.LightingDraft;
-        Assert.True(draft.ControlsKeyboardEffect);
-        Assert.Null(draft.IndependentControls);
-        Assert.Null(draft.LogoMode);
-        Assert.Equal(66, draft.Brightness);
-        Assert.True(viewModel.SetLightingCommand.CanExecute(draft));
-
-        await Assert.IsType<AsyncRelayCommand>(viewModel.SetLightingCommand).ExecuteAsync(draft);
-
-        Assert.Equal(draft, client.LightingOverride?.Value);
-        Assert.True(viewModel.IsKeyboardEffectUnconfirmed);
-        Assert.Null(viewModel.SelectedLightingEffectOption);
-        Assert.False(viewModel.HasLightingProfileDraft);
-        Assert.False(viewModel.IsLightingApplyPending);
-    }
-
-    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

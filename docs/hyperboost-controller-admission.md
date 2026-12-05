@@ -25,7 +25,7 @@ remains visible when its separate controller checks retain it.
 A helper without verified Razer path and product metadata, a process named
 `RGS`, or a service borrowing the updater display name remains a HyperBoost
 blocker. The helper's other controller checks, lighting
-conflict behavior, strict capture, and developer hardware-validation guards
+conflict behavior, the developer tool's strict checks, and developer hardware-validation guards
 are unchanged.
 
 OpenBlade omits verified patched AppEngine processes from controller discovery.

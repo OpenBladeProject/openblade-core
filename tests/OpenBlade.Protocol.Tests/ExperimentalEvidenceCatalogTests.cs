@@ -186,6 +186,28 @@ public sealed class ExperimentalEvidenceCatalogTests
                         feature.Sources[1]);
                     Assert.Equal("Pending", snapshot.PhysicalValidation);
                 }
+                else if (feature.Feature == "KeyboardBuiltInEffectsWithoutEffectReadback")
+                {
+                    // Neither model has a keyboard MCU image; each effect review is
+                    // its own local record plus that exact product's Synapse sources.
+                    // Only RZ09-0370's review adds pinned OpenRazer and OpenRGB.
+                    (string basis, string record, string synapseProduct) = model.ProductId switch
+                    {
+                        0x0270 => ("SynapseAndUpstreamSourceBackedWithoutPhysicalValidation",
+                            "evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json", "624"),
+                        0x0276 => ("SynapseSourceBackedWithoutPhysicalValidation",
+                            "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json", "630"),
+                        _ => throw new Xunit.Sdk.XunitException($"Unexpected intent-only effect model {model.ModelNumber}."),
+                    };
+                    Assert.Equal(basis, feature.Basis);
+                    Assert.Equal(record, feature.Sources[0]);
+                    Assert.All(feature.Sources.Skip(1), source =>
+                    {
+                        Assert.StartsWith($"https://apps.razer.com/synapse/products/{synapseProduct}/", source);
+                        Assert.Matches(@";SHA256=[0-9A-F]{64}$", source);
+                    });
+                    Assert.Equal("Pending", snapshot.PhysicalValidation);
+                }
                 else if (model.ThermalPolicy is not null)
                 {
                     Assert.Equal("Supported", snapshot.SupportStatus);

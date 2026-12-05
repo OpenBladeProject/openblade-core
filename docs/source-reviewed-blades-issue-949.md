@@ -104,10 +104,11 @@ defines a `0F/82` Chroma getter. The [middleware caller](https://apps.razer.com/
 uses it on its Bluetooth branch. Its wired branch uses cached profile
 settings. The reviewed RZ09-0421 CH580 image makes `0F/82` a candidate to
 investigate, but the shared library and CH580 use different request
-lengths. On exact `0276`, OpenBlade offers explicit Off, Static, Breathing,
-Spectrum and Wave requests using the pinned Synapse encoder. Command success
-reports submission with the active effect unknown. Brightness has its own
-readback. Effect choices do not become saved or automatic profile actions.
+lengths. On exact `0276`, OpenBlade offers Off, Static, Breathing, Spectrum
+and Wave using the pinned Synapse 630 encoder, through the same intent-only
+path as RZ09-0370. The active effect stays OpenBlade intent, as in Synapse;
+brightness and logo keep their own readback. A profile with an effect applies
+it again on full power, profile and resume transitions.
 Host-rendered effects still need exact-model ownership and restoration evidence.
 
 ### Fixed-speed fan report

@@ -118,7 +118,6 @@ internal static class ServiceStatusSnapshotComparer
             && left.WritableSpecialKeySlots == right.WritableSpecialKeySlots
             && left.LampArrayLightingAccess == right.LampArrayLightingAccess
             && left.SupportsIndependentLightingControls == right.SupportsIndependentLightingControls
-            && left.KeyboardEffectsWriteOnly == right.KeyboardEffectsWriteOnly
             && left.SupportsVaporChamberLighting == right.SupportsVaporChamberLighting
             && left.SupportsTouchpadStatusIndicator == right.SupportsTouchpadStatusIndicator
             && left.ObservedPowerSourceBehaviors.SequenceEqual(
@@ -153,6 +152,7 @@ internal static class ServiceStatusSnapshotComparer
             && left.LogoLightingModes.SetEquals(right.LogoLightingModes)
             && left.OneShotLaptopControls.SetEquals(right.OneShotLaptopControls)
             && left.HostManagedLaptopControls.SetEquals(right.HostManagedLaptopControls)
+            && left.KeyboardEffectReadbackUnavailable == right.KeyboardEffectReadbackUnavailable
             && left.ChargeLimits.SetEquals(right.ChargeLimits)
             && left.SupportsKeyboardBrightness == right.SupportsKeyboardBrightness
             && left.SupportsBreathingColorSelection == right.SupportsBreathingColorSelection

@@ -71,7 +71,7 @@ internal static class SnapTapDriverLoop
                     () => heartbeat.Set(), admitting),
                 () => !shouldStop() && AllReleased() && (functionContext is null || functionContext.Ready), CanOutput, purpose,
                 () => !shouldStop());
-            output = new DriverKeyboardOutput(DecideOutput, SendDriverOutput);
+            output = CreateOutput(DecideOutput, () => stopping, shouldStop, SendDriverOutput);
             if (functionContext is not null)
             {
                 functionProcessor = new(output.SendFunctionRow, functionContext.Publish, functionContext.Reset);
@@ -165,7 +165,9 @@ internal static class SnapTapDriverLoop
                         // GetForegroundWindow may briefly return null during activation.
                         // Close without reading queued input; only the guardian may rearm
                         // a fresh worker after verified cleanup of this subscription.
-                        foregroundPause = CanPauseForForegroundLoss(processor) && functionProcessor?.HasTrackedKeys != true;
+                        // A held function key, as when Alt+F4 closes the window before F4
+                        // is released, is drained below; the pause is decided after it.
+                        foregroundPause = CanPauseForForegroundLoss(processor);
                         loopFailure = ForegroundUnavailableFailure(foreground != 0, layout != 0, processor.ArePhysicallyReleased);
                         break;
                     }
@@ -282,6 +284,13 @@ internal static class SnapTapDriverLoop
                 publisher.Publish(SnapTapRuntimeState.Off);
                 return publisher.Failed ? 1 : 0;
             }
+            // A context stop can fail after the loop ended for another reason, such as
+            // the supervisor's stop after a missed heartbeat. Name its step instead of a
+            // generic CleanupFailed; the pause below still needs certain output.
+            if (!functionStopped)
+            {
+                functionContextFailure ??= functionContext!.DescribeStopFailure();
+            }
             bool stopped = !processor.Faulted && closed && functionDrained && functionStopped
                 && functionProcessor?.OutputUncertain != true && (!releaseAttempted || keysReleased);
             // Counts only: diagnostics never record which keys were held.
@@ -295,12 +304,16 @@ internal static class SnapTapDriverLoop
                     : null;
             DiagnosticFailure? terminalFailure = session.Failure ?? releaseFailure ?? functionProcessor?.Failure ?? processor.Failure ?? loopFailure;
             bool failed = !stopped || publisher.Failed;
-            if (foregroundPause && !failed && session.Failure is null && processor.Failure is null)
+            if (CanTakeForegroundPause(foregroundPause, failed, session.Failure, processor.Failure,
+                functionProcessor?.Failure, output.DeliveredCount))
             {
                 publisher.Publish(SnapTapRuntimeState.Paused, loopFailure);
                 return CleanPauseExitCode;
             }
-            if (functionContextFailure is not null && terminalFailure is null
+            // A foreground pause, as at a display transition, whose only other failure is
+            // the context stop above takes this pause too, under the same certain-output gate.
+            bool foregroundOnly = foregroundPause && ReferenceEquals(terminalFailure, loopFailure);
+            if (functionContextFailure is not null && (terminalFailure is null || foregroundOnly)
                 && CanPauseForFunctionRowContext(processor.Faulted, closed, publisher.Failed,
                     functionProcessor?.Faulted == true, functionProcessor?.OutputUncertain == true,
                     output.ReleaseUncertain, output.DeliveredCount, functionContext!.StopCompleted))
@@ -352,9 +365,9 @@ internal static class SnapTapDriverLoop
             progress?.Dispose();
         }
 
-        void SendDriverOutput(SnapTapKeyStroke stroke)
+        void SendDriverOutput(SnapTapKeyStroke stroke, Func<bool>? canSubmit = null)
         {
-            transport!.Send(stroke);
+            transport!.Send(stroke, canSubmit);
             // Start the deadline once the driver has accepted the key: each send first
             // repeats full admission, which can take over a second under load. Only
             // this thread's Pump hands observed keys to the tracker, so a key that
@@ -388,6 +401,25 @@ internal static class SnapTapDriverLoop
         !IsOutputTargetCurrent(targetWindow, targetLayout, currentWindow, currentLayout, true)
             ? DriverOutputDecision.TargetChanged
             : !stopping && stopRequested ? DriverOutputDecision.StopRequested : DriverOutputDecision.Allowed;
+
+    // A forwarded function-row key replaces the physical key, which Windows delivers to
+    // whatever window has focus. Binding it to the SnapTap target refused it whenever
+    // focus moved during its send, such as the F4 release after Alt+F4 closed the
+    // window, and that refusal latched the worker as uncertain output. Only the stop
+    // refuses it now; a refusal is still decided before submission.
+    internal static DriverOutputDecision FunctionRowOutputDecision(bool stopping, bool stopRequested) =>
+        !stopping && stopRequested ? DriverOutputDecision.StopRequested : DriverOutputDecision.Allowed;
+
+    // The worker's output wiring: A/D strokes use the target-bound decision and the
+    // transport's construction-time check; function-row strokes use the stop-only
+    // decision for both the first check and the transport's final pre-submission check.
+    internal static DriverKeyboardOutput CreateOutput(Func<DriverOutputDecision> decideAd, Func<bool> stopping,
+        Func<bool> stopRequested, Action<SnapTapKeyStroke, Func<bool>?> send)
+    {
+        DriverOutputDecision DecideFunctionRow() => FunctionRowOutputDecision(stopping(), stopRequested());
+        return new(decideAd, stroke => send(stroke, null), DecideFunctionRow,
+            stroke => send(stroke, () => DecideFunctionRow() == DriverOutputDecision.Allowed));
+    }
 
     // Records how long the last per-mutation admission took, for stall diagnostics.
     internal static bool TimedAdmission(Func<bool> admit, SnapTapWorkerProgress? progress)
@@ -452,6 +484,14 @@ internal static class SnapTapDriverLoop
         int deliveredKeysHeld, bool contextStopCompleted) =>
         !processorFaulted && sessionClosed && !statusFailed && !functionFaulted && !functionOutputUncertain
         && !releaseUncertain && deliveredKeysHeld == 0 && contextStopCompleted;
+
+    // An idle foreground loss pauses only after the stop proved certain output: every
+    // function key held at the loss was drained and released, nothing faulted, and no
+    // key this worker delivered is still down in Windows.
+    internal static bool CanTakeForegroundPause(bool foregroundLoss, bool failed, DiagnosticFailure? sessionFailure,
+        DiagnosticFailure? snapFailure, DiagnosticFailure? functionFailure, int deliveredCount) =>
+        foregroundLoss && !failed && sessionFailure is null && snapFailure is null && functionFailure is null
+        && deliveredCount == 0;
 
     internal static bool CanPauseForForegroundLoss(SnapTapDriverInputProcessor processor) =>
         !processor.Faulted && processor.Winner == 0 && processor.ArePhysicallyReleased;

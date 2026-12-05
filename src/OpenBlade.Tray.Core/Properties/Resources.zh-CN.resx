@@ -1149,9 +1149,6 @@
   <data name="Temporary full charge state unavailable" xml:space="preserve">
     <value>临时充满电状态不可用</value>
   </data>
-  <data name="OpenBlade can send keyboard effects. The active effect cannot be read." xml:space="preserve">
-    <value>OpenBlade 可以设置键盘灯效，但无法读取当前灯效。</value>
-  </data>
   <data name="The active effect was set outside OpenBlade and cannot be read from firmware." xml:space="preserve">
     <value>当前效果并非由 OpenBlade 设置，且无法从固件中读取。</value>
   </data>
@@ -1483,17 +1480,17 @@
   <data name="Identity report not saved." xml:space="preserve">
     <value>设备信息报告未保存。</value>
   </data>
-  <data name="Identity report saved to {0}. Follow the Synapse Observer guide in your browser to collect and submit evidence." xml:space="preserve">
-    <value>设备信息报告已保存到 {0}。请按照浏览器中的 Synapse Observer 指南收集并提交资料。</value>
+  <data name="Identity report saved to {0}. Attach it to the support request that opened in your browser." xml:space="preserve">
+    <value>设备信息报告已保存到 {0}。请将其附加到浏览器中打开的支持请求。</value>
   </data>
-  <data name="Identity report saved to {0}. Open {1} for steps to collect and submit evidence." xml:space="preserve">
-    <value>设备信息报告已保存到 {0}。请打开 {1} 查看收集和提交资料的步骤。</value>
+  <data name="Identity report saved to {0}. Open {1} and attach it to a support request." xml:space="preserve">
+    <value>设备信息报告已保存到 {0}。请打开 {1}，并将报告附加到支持请求。</value>
   </data>
   <data name="Identity report failed: {0}" xml:space="preserve">
     <value>设备信息报告失败：{0}</value>
   </data>
-  <data name="Save a short identity report, then follow the Synapse Observer guide to help add support for this laptop." xml:space="preserve">
-    <value>若要帮助添加对此笔记本电脑的支持，请保存一份简短的设备信息报告，然后按照 Synapse Observer 指南收集并提交资料。</value>
+  <data name="Save a short identity report, then attach it to a support request to help add support for this laptop." xml:space="preserve">
+    <value>若要帮助添加对此笔记本电脑的支持，请保存一份简短的设备信息报告，并将其附加到支持请求。</value>
   </data>
   <data name="Boost" xml:space="preserve">
     <value>增强</value>
@@ -1570,16 +1567,16 @@
   <data name="THX Competitive Mode" xml:space="preserve">
     <value>THX 竞技模式</value>
   </data>
-  <data name="Choose EQ presets, then capture." xml:space="preserve">
+  <data name="Choose EQ presets, then load current settings." xml:space="preserve">
     <value>请先选择均衡器预设，再获取当前音效设置。</value>
   </data>
   <data name="Saved audio settings are available for this power profile." xml:space="preserve">
     <value>此电源配置中已有保存的音效设置。</value>
   </data>
-  <data name="Current audio settings captured. Save the profile to keep them." xml:space="preserve">
+  <data name="Current audio settings loaded. Save the profile to keep them." xml:space="preserve">
     <value>已获取当前音效设置。请保存到电源配置中以保留这些设置。</value>
   </data>
-  <data name="Choose an EQ preset for both outputs before capturing audio settings." xml:space="preserve">
+  <data name="Choose an EQ preset for both outputs before loading audio settings." xml:space="preserve">
     <value>获取音效设置前，请分别为扬声器和耳机选择均衡器预设。</value>
   </data>
   <data name="Close Synapse and THX Spatial Audio before connecting." xml:space="preserve">

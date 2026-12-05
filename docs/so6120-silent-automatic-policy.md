@@ -72,7 +72,7 @@ byte of integer `(word - 2731) / 10` in `0x8035E`, then publishes channel 7.
 Together these establish a strong battery-temperature interpretation, inferred
 from the exact data path and the standard. The factory conditions correspond
 roughly to below 33 degrees Celsius for stage 1 to fall and 35 degrees Celsius
-to rise from stage 0. Preserve the integer comparisons when analyzing captures;
+to rise from stage 0. Preserve the integer comparisons when analyzing recorded data;
 this is not a calibrated physical measurement or a reading of this laptop.
 Override bit 5 in `0x80425` skips conversion while still publishing the cached
 derived byte. The new identification does not assign units to the other inputs.

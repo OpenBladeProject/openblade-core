@@ -18,10 +18,25 @@ internal sealed partial class ExperimentalBladePort
     private static bool SupportsOnlyIndependentLighting(ExperimentalBladeModel model) =>
         SupportsIndependentLighting(model) && !SupportsReviewedMcuLighting(model);
 
-    // Product 630 selects the legacy Synapse matrix setter on exact 0276.
-    // Its wired source does not establish an active-effect reader.
-    private static bool UsesSynapseWriteOnlyKeyboardEffects(ExperimentalBladeModel model) =>
-        model.ProductId == 0x0276;
+    // Built-in keyboard effects through the standard 03/0A matrix setter, with
+    // no effect getter. Each exact product was reviewed separately and found to
+    // encode the same arguments; neither model's evidence admits the other:
+    // RZ09-0370 (1532:0270): Synapse 624 effect encoder, pinned OpenRazer
+    //   (RazerBlade142021) and OpenRGB (blade_14_2021_device);
+    //   evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json.
+    // RZ09-0409 (1532:0276): Synapse 630 wired LED-matrix encoder (interface 2;
+    //   its only 0F/82 caller is on the Bluetooth path);
+    //   evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json.
+    // Like Synapse, OpenBlade applies its own selection without firmware readback.
+    internal static bool UsesIntentOnlyMatrixEffects(ExperimentalBladeModel model) =>
+        IntentOnlyMatrixEffectEvidence(model) is not null;
+
+    internal static string? IntentOnlyMatrixEffectEvidence(ExperimentalBladeModel model) => model.ProductId switch
+    {
+        0x0270 => "evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json",
+        0x0276 => "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json",
+        _ => null,
+    };
 
     private static bool UsesLegacyReviewedMcuEffectSetter(ExperimentalBladeModel model) =>
         model.ProductId is 0x0245 or 0x028A or 0x028B or 0x028C;

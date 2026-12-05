@@ -109,7 +109,7 @@ Translations must not change:
   switches;
 - registry paths, service and process names, URLs, filenames, extensions, or
   notification tags;
-- trace messages, diagnostic keys, protocol values, or sanitized capture
+- trace messages, diagnostic keys, protocol values, or sanitized legacy evidence
   terminology.
 
 Product names such as OpenBlade, Razer, NVIDIA, and Windows remain unchanged
@@ -164,7 +164,7 @@ en-US as the neutral catalog and do not package qps-ploc.
 
 For an unattended tray review, also set
 `OPENBLADE_LOCALIZATION_SNAPSHOT_DIR` to an empty output directory. The tray
-starts in a disconnected, read-only snapshot path, captures each primary page
+starts in a disconnected, read-only snapshot path, saves a screenshot of each primary page
 and the tray dashboard, then exits. It does not start the service, Session
 Agent, tray icon, or hardware integration. The installer snapshot test uses the
 same output variable and renders its states without planning or applying a Burn
@@ -175,7 +175,7 @@ not alter translator packages. The installed app continues to display local
 times. The screenshot render profile records this UTC policy and the bounded
 rounded-edge alpha canonicalization used for reproducible native flyouts.
 
-Tray visual smoke tests, installer UI tests, and the capture wrapper run their
+Tray visual smoke tests, installer UI tests, and the screenshot wrapper run their
 windows without displaying them on the user's screen. Rendering,
 localization, layout, and logical keyboard-focus checks still run. An isolation
 failure fails the test; it does not show a window on the user's desktop.
@@ -187,12 +187,12 @@ harness omits Explorer switcher registration on desktops without a shell.
 
 The SnapTap information snapshot renders its existing localized content through
 WinUI's flyout presenter template in the disconnected window. RenderTargetBitmap
-cannot capture a Popup surface directly. The capture checks for visible detail
+cannot render a Popup surface directly. The screenshot checks for visible detail
 and an opaque flyout surface before writing the PNG, so transparent text-only
 images fail. This reviews the flyout's content and appearance; popup placement
 and interactive dismissal are separate from the snapshot.
 
-Run the checked-in capture wrapper so every WPF state gets a fresh testhost and
+Run the checked-in screenshot wrapper so every WPF state gets a fresh testhost and
 cannot inherit retained render state from the preceding image:
 
 ```powershell
@@ -200,7 +200,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
     -File build\Capture-LocalizationSnapshots.ps1
 ```
 
-Pass `-Culture qps-ploc`, `-Culture zh-CN`, or `-Culture ru-RU` to capture one
+Pass `-Culture qps-ploc`, `-Culture zh-CN`, or `-Culture ru-RU` to render one
 catalog. Each culture is written to its own directory beneath the requested
 output root.
 

@@ -247,15 +247,6 @@ public interface IServiceControlRuntime
         ManualOverride<LightingSettings>? value,
         CancellationToken token);
 
-    Task<ControlOperationResult> SetLightingOverrideAsync(
-        ManualOverride<LightingSettings>? value,
-        Func<bool> stillControlsSession,
-        CancellationToken token) => stillControlsSession()
-            ? SetLightingOverrideAsync(value, token)
-            : Task.FromResult(new ControlOperationResult(
-                ControlOperationStatus.Blocked,
-                "The active Windows session changed before the lighting request started."));
-
     Task<ControlOperationResult> SetIndependentLightingOverrideAsync(
         ManualOverride<IndependentLightingSettings>? value,
         CancellationToken token) => Task.FromResult(new ControlOperationResult(
@@ -1858,10 +1849,6 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 ProfileSetValidator thermalEditValidator = editCapabilities is null
                     ? validator : ProfileSetValidator.CreateForDeviceCapabilities(editCapabilities);
                 thermalEditValidator.ValidateChangedThermalIntent(profiles, Automation.Profiles);
-                if ((editCapabilities ?? deviceProvider.ExperimentalCapabilities)?.KeyboardEffectsWriteOnly == true)
-                {
-                    ProfileSetValidator.ValidateChangedWriteOnlyKeyboardEffectIntent(profiles, Automation.Profiles);
-                }
                 if (profiles.Battery.StopFansInBatterySaver
                     && !Automation.Profiles.Battery.StopFansInBatterySaver
                     && editCapabilities?.SupportsBatterySaverFanStop != true)
@@ -3023,27 +3010,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
 
     public Task<ControlOperationResult> SetLightingOverrideAsync(
         ManualOverride<LightingSettings>? value,
-        CancellationToken token) => SetLightingOverrideAsync(value, static () => true, token);
-
-    public Task<ControlOperationResult> SetLightingOverrideAsync(
-        ManualOverride<LightingSettings>? value,
-        Func<bool> stillControlsSession,
         CancellationToken token)
     {
-        DeviceCapabilities? capabilities = GetStatus().Capabilities ?? deviceProvider.ExperimentalCapabilities;
-        if (capabilities?.KeyboardEffectsWriteOnly == true
-            && value?.Value is { ControlsKeyboardEffect: true } requested)
-        {
-            if (requested.IndependentControls is not null || requested.LogoMode is not null)
-            {
-                return Task.FromResult(new ControlOperationResult(ControlOperationStatus.Blocked,
-                    "Send the keyboard effect separately from the independent brightness and logo controls."));
-            }
-            return SubmitWriteOnlyKeyboardEffectAsync(
-                LightingSettingsFactory.NormalizeLegacyOff(requested),
-                stillControlsSession,
-                token);
-        }
         if (value is not null && GetStatus().Capabilities is
             { SupportsIndependentLightingControls: true, LightingEffects.Count: 0 })
         {
@@ -3078,85 +3046,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     && normalized.Value.Effect != LightingEffect.Off
                     && IsExplicitLightingOwnership(
                         GetStatus().LightingRendererOwnership);
-            },
-            stillControlsSession: stillControlsSession);
-    }
-
-    private async Task<ControlOperationResult> SubmitWriteOnlyKeyboardEffectAsync(
-        LightingSettings requested,
-        Func<bool> stillControlsSession,
-        CancellationToken token)
-    {
-        EnsureInitialized();
-        await operationGate.WaitAsync(token).ConfigureAwait(false);
-        try
-        {
-            PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token).ConfigureAwait(false);
-            long powerGeneration = Interlocked.Read(ref windowsPowerGeneration);
-            try
-            {
-                await RefreshControllerPresenceAndRelinquishLightingAsync(token).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (!token.IsCancellationRequested)
-            {
-                DiagnosticTrace.TraceException(nameof(ServiceControlRuntime),
-                    nameof(SubmitWriteOnlyKeyboardEffectAsync), exception);
-                return new(ControlOperationStatus.Blocked, "OpenBlade could not check for other lighting controllers.");
-            }
-
-            bool WriteAuthorityCurrent() =>
-                stillControlsSession()
-                && !lowPowerGate.IsActive
-                && !IsKeyboardLightingDelegated
-                && lightingSuppressions.Count == 0
-                && HasFreshDirectControlPowerContext()
-                && Interlocked.Read(ref windowsPowerGeneration) == powerGeneration
-                && GetStatus() is { DeviceVerified: true, WritesBlocked: false };
-
-            bool WriteAllowed()
-            {
-                if (token.IsCancellationRequested)
-                {
-                    return false;
-                }
-                try
-                {
-                    // The port invokes this inside the serialized write. Observe only;
-                    // the normal controller refresh can retire ports and take their gates.
-                    ControllerPresenceObservation controllers = controllerPresenceMonitor.Observe();
-                    return controllers.DetectionWarning is null
-                        && !controllers.PotentialControllers.Any(CompetingControllerProcesses.Contains)
-                        && WriteAuthorityCurrent();
-                }
-                catch (Exception exception)
-                {
-                    DiagnosticTrace.TraceException(nameof(ServiceControlRuntime),
-                        nameof(SubmitWriteOnlyKeyboardEffectAsync), exception);
-                    return false;
-                }
-            }
-
-            if (ControllerMayOwnLighting(GetStatus()) || !WriteAuthorityCurrent())
-            {
-                return new(ControlOperationStatus.Blocked, "The keyboard effect cannot be sent right now.");
-            }
-            return await ApplyScopedIntentAsync(
-                DeviceSubsystem.Lighting,
-                powerSource,
-                (coordinator, _, cancellationToken) =>
-                    coordinator.SubmitWriteOnlyKeyboardEffectAsync(requested, WriteAllowed, cancellationToken),
-                token,
-                stageDesired: desired => desired with
-                {
-                    Lighting = desired.Lighting with { Value = requested },
-                },
-                stillControlsSession: stillControlsSession,
-                writeOnlyKeyboardEffect: true).ConfigureAwait(false);
-        }
-        finally
-        {
-            operationGate.Release();
-        }
+            });
     }
 
     public async Task<ControlOperationResult> StepKeyboardBrightnessAsync(
@@ -15005,8 +14895,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             ConfirmedDeviceState?,
             ThermalTransitionTrace?>? observeScopedOutcome = null,
         PendingBatteryIntentCommit? pendingBatteryIntentCommit = null,
-        bool gpuClockTuningOnly = false,
-        bool writeOnlyKeyboardEffect = false)
+        bool gpuClockTuningOnly = false)
     {
         if (fanStopController.RequiresRecovery)
         {
@@ -15031,9 +14920,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         }
         if (subsystem == DeviceSubsystem.Lighting && lowPowerGate.IsActive)
         {
-            return writeOnlyKeyboardEffect
-                ? new(ControlOperationStatus.Blocked, "The laptop entered a low-power transition.")
-                : DeferLightingIntentForLowPower();
+            return DeferLightingIntentForLowPower();
         }
         if (subsystem == DeviceSubsystem.Performance)
         {
@@ -15133,31 +15020,6 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             stillControlsSession,
             thermalExecutionOptions);
         ScopedApplyOutcome outcome = execution.Outcome;
-        if (writeOnlyKeyboardEffect)
-        {
-            ConfirmedDeviceState? observed = cachedConfirmed is null
-                ? null : cachedConfirmed with { Lighting = null };
-            if (outcome.WriteAttempted && desired.Lighting.Value.Effect != LightingEffect.Off)
-            {
-                // An effect request can also change brightness. Publish the next actual
-                // observation rather than retaining the old value or reporting intent.
-                driftTracker.InvalidateIndependentBrightnessBaseline();
-                if (observed?.IndependentLighting is { } fields)
-                {
-                    IndependentLightingSettings remaining = fields with { Brightness = null };
-                    observed = observed with { IndependentLighting = remaining.IsWellFormed ? remaining : null };
-                }
-            }
-            if (outcome.ConfirmationUnavailable)
-            {
-                // Keep effect confirmation separate from the independently readable fields.
-                // A brightness or logo observation cannot release a possibly submitted effect.
-                SetPendingWriteConfirmation(subsystem, new PendingWriteConfirmation(
-                    powerSource, desired, observed ?? UnknownConfirmedState));
-            }
-            return PublishScopedIntentOutcome(subsystem, powerSource, current, observed, outcome,
-                acknowledgeUnverifiedWrite: false);
-        }
         RecordConfirmedResumeWrites(subsystem, outcome);
         bool lightingExternalBeforeReadback =
             driftTracker.ExternalChanges.Contains(DeviceSubsystem.Lighting);
@@ -15981,8 +15843,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         PowerSource powerSource,
         ServiceStatusSnapshot current,
         ConfirmedDeviceState? confirmed,
-        ScopedApplyOutcome outcome,
-        bool acknowledgeUnverifiedWrite = true)
+        ScopedApplyOutcome outcome)
     {
         if (outcome.ReadbackMatched)
         {
@@ -15991,7 +15852,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             pendingWriteConfirmations.Remove(subsystem);
             driftTracker.ConfirmIntentional(subsystem, matched: true);
         }
-        else if (acknowledgeUnverifiedWrite && outcome.Result.Status == ControlResultStatus.Applied)
+        else if (outcome.Result.Status == ControlResultStatus.Applied)
         {
             pendingWriteConfirmations.Remove(subsystem);
             driftTracker.AcknowledgeIntentionalWithoutReadback(subsystem);

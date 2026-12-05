@@ -358,10 +358,11 @@ public sealed record DeviceCapabilities(
     // effect or RGB restoration baseline can be read. Older frames default off.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool SupportsIndependentLightingControls { get; init; }
-    // The listed keyboard effects are explicit submissions. Effect state
-    // stays unknown, and these effects are excluded from profile automation.
+
+    // The keyboard effect setter has no corresponding getter (RZ09-0370). A
+    // submitted effect stays OpenBlade intent; it is never a confirmed readback.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    public bool KeyboardEffectsWriteOnly { get; init; }
+    public bool KeyboardEffectReadbackUnavailable { get; init; }
     public bool SupportsVaporChamberLighting { get; init; }
     public bool SupportsTouchpadStatusIndicator { get; init; }
 

@@ -293,7 +293,7 @@ internal static class SnapTapDriverSupervisor
                         && observedWorkerFailure is null;
                     // Not clean: the journal still latches before cleanup below.
                     bool contextPause = IsFunctionRowContextPause(worker.ExitCode, finalStatus, worker.Id, workerStartedAt)
-                        && observedWorkerFailure is null;
+                        && AdmitsFunctionRowContextPause(observedWorkerFailure);
                     if (worker.ExitCode != 0 && !cleanPause && !contextPause && observedWorkerFailure is null)
                     {
                         observedWorkerFailure = SnapTapDiagnosticFailure.Create(
@@ -401,7 +401,8 @@ internal static class SnapTapDriverSupervisor
                             rearming = true;
                             continue;
                         }
-                        observedWorkerFailure = contextFailure;
+                        // Keep an observed stall as the cause; the worker's own reason stays in the context.
+                        observedWorkerFailure ??= contextFailure;
                     }
                     if (cleanPause)
                     {
@@ -429,7 +430,8 @@ internal static class SnapTapDriverSupervisor
                     {
                         return PublishTerminal(endpoint.Profile,
                             exitCode == 3 ? SnapTapRuntimeState.Unavailable : SnapTapRuntimeState.Failed,
-                            observedWorkerFailure, exitCode);
+                            WithWorkerSummary(observedWorkerFailure,
+                                MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt)), exitCode);
                     }
                     return exitCode;
                 }
@@ -483,7 +485,9 @@ internal static class SnapTapDriverSupervisor
     }
 
     // Two worker pauses are clean: a focus loss in the input loop, and a hook or
-    // subscription enable refused before submission during hook setup. Neither submitted output.
+    // subscription enable refused before submission during hook setup. Neither leaves output
+    // uncertain: the focus-loss pause may follow drained function keys, but only after they
+    // were released and nothing the worker delivered is still down (CanTakeForegroundPause).
     internal static bool IsCleanPause(
         int exitCode, SnapTapRuntimeStatus? status, int processId, DateTimeOffset startedAt) =>
         exitCode == SnapTapDriverLoop.CleanPauseExitCode
@@ -518,6 +522,13 @@ internal static class SnapTapDriverSupervisor
             Cause: null,
             Related: null,
         };
+
+    // A late input heartbeat alone proves only a stall (see IsCleanStall), so it does not
+    // bar a context pause: the worker honoured the stop and still proved certain output.
+    // This happens when the system is frozen around a display or power transition and the
+    // context's bounded stop steps time out too. Any other observed failure still latches.
+    internal static bool AdmitsFunctionRowContextPause(DiagnosticFailure? observed) =>
+        observed is null || observed == HeartbeatTimeoutFailure(started: true);
 
     // Stall diagnostics never decide recovery: the failure record stays the exact
     // HeartbeatTimeoutFailure so IsCleanStall and IsKilledStall keep matching it.
@@ -611,9 +622,38 @@ internal static class SnapTapDriverSupervisor
             observedWorkerFailure?.MayHaveSubmitted == true, observedWorkerFailure,
             processExitCode: workerExitCode) with
         {
-            Context = $"WorkerReason={workerReported?.Reason ?? "None"}; "
-                + $"WorkerStage={workerReported?.Stage ?? "None"}; WorkerContext={workerReported?.Context ?? "None"}",
+            Context = WorkerSummary(workerReported),
         }).LimitDetails();
+
+    // The worker has no log and the supervisor's terminal status replaces the worker's,
+    // so keep its reason and exception type names (never messages) ahead of its own
+    // context, which LimitDetails may cut. The native error is the first in its cause chain.
+    internal static string WorkerSummary(DiagnosticFailure? workerReported) =>
+        $"WorkerReason={workerReported?.Reason ?? "None"}; "
+        + $"WorkerStage={workerReported?.Stage ?? "None"}; "
+        + $"WorkerException={workerReported?.ExceptionType ?? "None"}; "
+        + $"WorkerInnerException={workerReported?.Cause?.ExceptionType ?? "None"}; "
+        + $"WorkerNativeError={FirstNativeError(workerReported)?.ToString(CultureInfo.InvariantCulture) ?? "None"}; "
+        + $"WorkerMayHaveSubmitted={(workerReported is null ? "None" : workerReported.MayHaveSubmitted ? "True" : "False")}; "
+        + $"WorkerContext={workerReported?.Context ?? "None"}";
+
+    private static int? FirstNativeError(DiagnosticFailure? failure)
+    {
+        for (int depth = 0; failure is not null && depth < 8; depth++, failure = failure.Cause)
+        {
+            if (failure.NativeErrorCode is { } code) { return code; }
+        }
+        return null;
+    }
+
+    // A supervisor-observed failure published after a worker exit that needs no recovery,
+    // such as a heartbeat timeout followed by the worker's own exit 0 with Failed, would
+    // otherwise hide the worker's reason. An observed failure that is the worker's own
+    // already carries it.
+    internal static DiagnosticFailure WithWorkerSummary(DiagnosticFailure observed, DiagnosticFailure? workerReported) =>
+        observed.Component != SnapTapDiagnosticFailure.Supervisor || workerReported is null || observed.Context is not null
+            ? observed
+            : (observed with { Context = WorkerSummary(workerReported) }).LimitDetails();
 
     internal static bool TryReconcileHooks(
         IRazerSnapTapHookTransport guardian,

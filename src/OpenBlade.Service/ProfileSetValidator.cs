@@ -208,31 +208,6 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
     internal void ValidateStoredCustomIntent(ProfileSet profiles)
         => ValidateCore(profiles, validateCustomCapabilities: false);
 
-    internal static void ValidateChangedWriteOnlyKeyboardEffectIntent(ProfileSet requested, ProfileSet saved)
-    {
-        foreach (PowerSource source in new[] { PowerSource.PluggedIn, PowerSource.Battery, PowerSource.UsbC })
-        {
-            ValidateEffect(ProfileForSource(requested, source).Lighting, ProfileForSource(saved, source).Lighting);
-            foreach (ApplicationProfileDefinition application in requested.ApplicationProfiles)
-            {
-                ApplicationProfileDefinition? prior = saved.ApplicationProfiles
-                    .FirstOrDefault(item => item.Id == application.Id);
-                ValidateEffect(application.Overrides.ForPowerSource(source)?.Lighting,
-                    prior?.Overrides.ForPowerSource(source)?.Lighting);
-            }
-        }
-
-        static void ValidateEffect(LightingSettings? next, LightingSettings? prior)
-        {
-            if (next is { ControlsKeyboardEffect: true }
-                && (next with { IndependentControls = null, LogoMode = null })
-                    != (prior is null ? null : prior with { IndependentControls = null, LogoMode = null }))
-            {
-                throw Invalid("This laptop accepts keyboard effects only as direct lighting requests.");
-            }
-        }
-    }
-
     internal void ValidateChangedThermalIntent(ProfileSet requested, ProfileSet saved)
     {
         foreach (PowerSource source in new[] { PowerSource.PluggedIn, PowerSource.Battery, PowerSource.UsbC })

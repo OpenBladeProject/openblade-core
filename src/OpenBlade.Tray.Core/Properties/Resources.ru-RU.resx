@@ -1149,9 +1149,6 @@
   <data name="Temporary full charge state unavailable" xml:space="preserve">
     <value>Состояние временной зарядки до 100% недоступно</value>
   </data>
-  <data name="OpenBlade can send keyboard effects. The active effect cannot be read." xml:space="preserve">
-    <value>OpenBlade может менять эффекты клавиатуры. Текущий эффект недоступен для чтения.</value>
-  </data>
   <data name="The active effect was set outside OpenBlade and cannot be read from firmware." xml:space="preserve">
     <value>Активный эффект был задан вне OpenBlade и не может быть прочитан из прошивки.</value>
   </data>
@@ -1483,17 +1480,17 @@
   <data name="Identity report not saved." xml:space="preserve">
     <value>Отчёт об устройстве не сохранён.</value>
   </data>
-  <data name="Identity report saved to {0}. Follow the Synapse Observer guide in your browser to collect and submit evidence." xml:space="preserve">
-    <value>Отчёт об устройстве сохранён в {0}. Следуйте руководству Synapse Observer в браузере, чтобы собрать и отправить данные.</value>
+  <data name="Identity report saved to {0}. Attach it to the support request that opened in your browser." xml:space="preserve">
+    <value>Отчёт об устройстве сохранён в {0}. Приложите его к запросу на поддержку, открытому в браузере.</value>
   </data>
-  <data name="Identity report saved to {0}. Open {1} for steps to collect and submit evidence." xml:space="preserve">
-    <value>Отчёт об устройстве сохранён в {0}. Откройте {1}, чтобы узнать, как собрать и отправить данные.</value>
+  <data name="Identity report saved to {0}. Open {1} and attach it to a support request." xml:space="preserve">
+    <value>Отчёт об устройстве сохранён в {0}. Откройте {1} и приложите его к запросу на поддержку.</value>
   </data>
   <data name="Identity report failed: {0}" xml:space="preserve">
     <value>Не удалось подготовить отчёт об устройстве: {0}</value>
   </data>
-  <data name="Save a short identity report, then follow the Synapse Observer guide to help add support for this laptop." xml:space="preserve">
-    <value>Чтобы помочь добавить поддержку этого ноутбука, сохраните краткий отчёт об устройстве, затем следуйте руководству Synapse Observer, чтобы собрать и отправить данные.</value>
+  <data name="Save a short identity report, then attach it to a support request to help add support for this laptop." xml:space="preserve">
+    <value>Чтобы помочь добавить поддержку этого ноутбука, сохраните краткий отчёт об устройстве и приложите его к запросу на поддержку.</value>
   </data>
   <data name="Boost" xml:space="preserve">
     <value>Турбо</value>
@@ -1570,16 +1567,16 @@
   <data name="THX Competitive Mode" xml:space="preserve">
     <value>Соревновательный режим THX</value>
   </data>
-  <data name="Choose EQ presets, then capture." xml:space="preserve">
+  <data name="Choose EQ presets, then load current settings." xml:space="preserve">
     <value>Выберите пресеты эквалайзера, затем считайте настройки.</value>
   </data>
   <data name="Saved audio settings are available for this power profile." xml:space="preserve">
     <value>Для этого профиля питания сохранены настройки звука.</value>
   </data>
-  <data name="Current audio settings captured. Save the profile to keep them." xml:space="preserve">
+  <data name="Current audio settings loaded. Save the profile to keep them." xml:space="preserve">
     <value>Текущие настройки звука считаны. Сохраните профиль питания, чтобы сохранить эти настройки.</value>
   </data>
-  <data name="Choose an EQ preset for both outputs before capturing audio settings." xml:space="preserve">
+  <data name="Choose an EQ preset for both outputs before loading audio settings." xml:space="preserve">
     <value>Перед считыванием настроек звука выберите пресеты эквалайзера для динамиков и наушников.</value>
   </data>
   <data name="Close Synapse and THX Spatial Audio before connecting." xml:space="preserve">

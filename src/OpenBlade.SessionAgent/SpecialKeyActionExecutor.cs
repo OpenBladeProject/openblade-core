@@ -156,11 +156,6 @@ public sealed class SpecialKeyActionExecutor : ISpecialKeyActionExecutor
     {
         ServiceStatusSnapshot status = await serviceClient.GetStatusAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (status.Capabilities?.KeyboardEffectsWriteOnly == true)
-        {
-            throw new InvalidOperationException("The active keyboard effect is unknown. Choose an effect directly.");
-        }
-
         IReadOnlySet<LightingEffect>? supported = status.Capabilities?.LightingEffects;
         if (supported is null || supported.Count == 0)
         {

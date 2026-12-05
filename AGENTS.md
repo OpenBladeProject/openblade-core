@@ -62,17 +62,19 @@ files or components and inspect the combined diff before verification.
 
 ## Proportionate execution and authorization reuse
 
-Prefer Synapse's exact-model or demonstrably shared vendor definitions as the
-first evidence source for hardware semantics. Pin and review that source before
-implementing it. Use user diagnostics when Synapse data is missing, does not work,
-or conflicts with observed behavior; do not require users to repeat evidence
+Ground hardware semantics in the exact model's vendor files: Synapse device
+modules and installed components, MCU firmware images, and BIOS images, or
+demonstrably shared vendor definitions. Pin and review each source before
+implementing it. USB and HID traffic recordings are not an evidence source. Use
+user diagnostics when these files are missing, do not work, or conflict with
+observed behavior; do not require users to repeat evidence
 already established by vendor code. Distinguish source-backed behavior from
 physical observations. This preference does not admit new firmware commands,
 weaken exact-device checks, or waive fresh per-write safety admission.
 
 Use the smallest workflow that resolves a concrete uncertainty and completes
-required verification and reviews. Before adding a check, capture, study, or
-validation step, identify what remains uncertain and how its result will affect
+required verification and reviews. Before adding a check, study, or validation
+step, identify what remains uncertain and how its result will affect
 the next action. Reuse conclusive evidence while the relevant source, device,
 and conditions remain unchanged; repeat a check only when a change, failure,
 or unresolved concern justifies it. Exact-head and fresh per-write safety
@@ -85,7 +87,7 @@ existing rule requires fresh approval, including attended sleep/resume testing.
 This policy grants no hardware authority and waives no required review,
 approval, or safety requirement.
 
-For authorized hardware validation, prefer one captured, typed, reversible test
+For authorized hardware validation, prefer one typed, reversible test
 that resolves the uncertainty: read and save the confirmed baseline, pass fresh
 exact-device and applicable safety admission, apply one value, confirm it by
 readback, restore the exact saved state, and verify restoration by readback.
@@ -105,7 +107,7 @@ requirement.
 Every prerequisite gate or intermediate hardware write must have a concrete
 reason: a firmware command contract, an observed direct-transition failure, or
 an actual cleanup or restoration dependency. Document that reason near the gate
-and in its focused test. A captured starting state is validation provenance,
+and in its focused test. A recorded starting state is validation provenance,
 not proof that firmware requires that state. Missing profile permutations or a
 large validation matrix do not establish a prerequisite.
 
@@ -121,8 +123,9 @@ the new uncertainty with a short typed, reversible round trip. Validate each
 materially different command sequence or backend; do not require every profile,
 fan subtype, or connector combination when source inspection shows the same
 commands and relevant conditions. Record the device and conditions exercised,
-and any behavior left untested. Reuse existing capture evidence; require new
-captures only for an unknown command or a concrete unresolved result.
+and any behavior left untested. Reuse existing evidence; require new Synapse,
+MCU firmware or BIOS review only for an unknown command or a concrete
+unresolved result.
 
 Tests should assert the requested outcome, necessary ordering, and failure
 handling rather than preserve historical intermediate states. Expand validation
@@ -161,9 +164,9 @@ remaining uncertainty.
 
 OpenBlade is a lightweight Windows utility for Razer Blade laptops. The
 architecture admits capabilities only for an exact product name and HID
-identity. Physically validated capabilities use sanitized, reviewed capture
-evidence. Source-reviewed capabilities use separately reviewed, pinned vendor
-or upstream model and command definitions. Both are officially supported;
+identity. Physically validated capabilities have also passed reviewed on-device
+validation. Source-reviewed capabilities use separately reviewed, pinned vendor
+(Synapse, MCU firmware or BIOS) or upstream model and command definitions. Both are officially supported;
 physical validation is tracked separately and must not be inferred from source
 review. Individual unfinished controls and separately experimental integrations
 retain their own evidence and access limits. Host admission verifies the Razer manufacturer and
@@ -171,7 +174,7 @@ exact product name in both Windows registry sources; SKU is diagnostic metadata
 and must not reject a variant of an admitted product. Developer validation may
 pin a SKU for reproducibility. Hardware-specific backends retain their own
 device and driver checks.
-Captured BIOS versions are provenance by default; a capability may impose a
+BIOS versions recorded during validation are provenance by default; a capability may impose a
 firmware restriction only through an explicit reviewed admission rule. No
 shipped capability pins an exact BIOS version. Source-reviewed HyperBoost on
 RZ09-0482 and RZ09-0483 enforces the separately reviewed minimum MCU versions
@@ -256,7 +259,7 @@ hardware writes, installations, or unattended sleep/resume tests.
 - `src/OpenBlade.Setup`: transactional install, repair, shutdown, and uninstall.
 - `tests/*`: project-aligned tests plus `Build.Tests` release-payload checks.
 - `evidence`: core-owned immutable sanitized legacy evidence and its provenance
-  map. Use Synapse Observer for new observations.
+  map. New evidence comes from Synapse files, MCU firmware and BIOS images.
 - `build`: publish, package, and deployment scripts.
 
 ## Settings cell presentation
@@ -343,7 +346,7 @@ See [UI typography](docs/ui-typography.md) for the semantic scale and table use.
    exact-device, and competing-controller safety checks pass, without changing
    the saved fan intent. A first observation or matching desired state does not
    establish fan ownership; only a successful service fan write does.
-   Capture-backed lighting admission is owned by the approved embedded oracle and
+   Physically validated lighting admission is owned by the approved embedded oracle and
    the reviewed semantic admission manifest. The manifest compares the actual
    device identity, command contracts, report geometry, layout mask, supported
    values, and a known-answer encoded report; unrelated source edits do not
@@ -415,7 +418,8 @@ See [UI typography](docs/ui-typography.md) for the semantic scale and table use.
    cleanup and released-input checks in [SnapTap](docs/snap-tap.md). A live supervisor
    that had to terminate its own stalled worker may rearm, or close its journal on
    stop, under those same checks, within the bounded stall-rearm budget. So may a worker that
-   stopped after a function-row media action, its reset or the Fn source failed while its
+   stopped after a function-row media action, its reset or the Fn source failed, or whose
+   function-row stop failed after a stall or focus loss, while its
    keyboard output and final native-brightness reset stayed certain and no forwarded key was down. A separate, explicitly
    user-initiated elevated helper may install each of the seven reviewed models'
    separately pinned complete stack after exact host, topology, package hash and
@@ -576,19 +580,19 @@ hardware writes, installations, service changes or attended lifecycle tests.
 ### Tray async context
 
 `OpenBlade.Tray.Core` deliberately uses two async-context modes. Command paths
-capture the WinUI context: the bare `await Task.Yield()` in
+resume on the WinUI context: the bare `await Task.Yield()` in
 `AsyncRelayCommand.RunAsync` is the mechanism, and `SetPerformanceAsync`,
 `SetCustomPerformanceAsync`, `ApplyFanControlAsync`, `SetLightingAsync`,
 `SetChargeLimitAsync`, `ToggleBatteryProtectionAsync`, and
 `ToggleFullChargeAsync` mutate bound state in a `finally` after an await.
 `UpdateCheckViewModel.RunAutomaticCheckAsync`, `CheckCoreAsync` and
-`InstallCoreAsync` also capture the UI context because they mutate bound update
+`InstallCoreAsync` also resume on the UI context because they mutate bound update
 status after awaiting the release client or update installer. `FirmwareUpdateAssistantViewModel.RunAutomaticCheckAsync` and
-`CheckAsync` capture it for the same reason after awaiting the Razer firmware
+`CheckAsync` resume on it for the same reason after awaiting the Razer firmware
 client.
-`TrayCompleteShutdownCoordinator.ShutdownAsync` also captures it because its
+`TrayCompleteShutdownCoordinator.ShutdownAsync` also resumes on it because its
 Session Agent signaling and tray-exit callbacks are UI-affine.
-`App.RunElevatedServiceControlHelperAsync` captures it after off-dispatcher
+`App.RunElevatedServiceControlHelperAsync` resumes on it after off-dispatcher
 service work because `Exit()` must run on the WinUI thread.
 Background pumps, loops, queues, and `ServiceClient` use
 `ConfigureAwait(false)`.
@@ -597,7 +601,7 @@ xunit runs without a `SynchronizationContext`, so tests cannot distinguish
 these modes or detect a wrong annotation in a UI-affine path. Do not enable
 CA2007 or bulk-add `ConfigureAwait(false)` in Tray.Core.
 
-## Hardware and capture safety
+## Hardware safety
 
 - Treat writes outside the exact model's reviewed command contract as unsafe
   and unsupported. The upstream-derived experimental backend admits only its
@@ -611,13 +615,13 @@ CA2007 or bulk-add `ConfigureAwait(false)` in Tray.Core.
   [Power Mode Control and local dimming](docs/developer-guide.md#power-mode-control-and-local-dimming).
 - Keep validation proportionate. For transitions using commands already admitted
   for the exact device, prefer a direct test through OpenBlade's typed,
-  reversible path. Vendor UI availability or a new capture matrix is not a
+  reversible path. Vendor UI availability or a new evidence matrix is not a
   prerequisite for that test. Add evidence steps only for a concrete risk, such
-  as an uncaptured command, an unrecoverable state, or an unexplained readback.
+  as an unreviewed command, an unrecoverable state, or an unexplained readback.
 - Read/query first. For a new write, save prior confirmed state, show the exact
   action, apply one value, read it back, and restore it.
 - Explicit approval for unattended hardware validation extends only to
-  captured, typed, reversible operations. Before each such operation, read and
+  reviewed, typed, reversible operations. Before each such operation, read and
   save the prior confirmed state, pass fresh exact-device and applicable safety
   admission, confirm the result by readback, and restore the saved state. If
   submission or readback becomes ambiguous, stop further writes and reconcile
@@ -633,20 +637,14 @@ CA2007 or bulk-add `ConfigureAwait(false)` in Tray.Core.
   that shared path. Record the connector used and any source-specific behavior
   left untested; do not repeat a disruptive lifecycle test solely to match the
   connector in the original report.
-- Use [Synapse Observer](https://github.com/OpenBladeProject/synapse-observer)
-  for new protocol observations. Save the baseline, record one deliberate
-  action, restore the saved value, and verify restoration.
-- The private legacy USBPcap tooling is obsolete. If a maintainer must
-  reproduce an archived workflow, never run USBPcap capture and OpenBlade
-  control against the same interface at the same time. `USBPcapCMD` must run
-  in its own process group and receive a targeted `CTRL_BREAK_EVENT`; never
-  call `GenerateConsoleCtrlEvent` with process group `0`. Force termination is
-  an explicit fallback that may lose buffered capture data.
-- Never commit raw PCAP files, device serials, user paths, or unsanitized
-  payloads. Capture provenance and restoration results belong in the sanitized
-  annotation.
-- Preserve untracked `.capture-control-*` and `.query-control-*` directories
-  unless their owner explicitly asks to remove them.
+- Derive new protocol semantics from the exact model's Synapse files, MCU
+  firmware and BIOS images. Pin each source by version and SHA-256, record the
+  reviewed function, table or offset, and keep vendor bytes out of Git.
+- Never commit vendor binaries, device serials, user paths, or unsanitized
+  payloads. Source provenance and restoration results belong in the sanitized
+  evidence record.
+- Preserve untracked `.*-control-*` working directories unless their owner
+  explicitly asks to remove them.
 
 ### Legacy evidence history boundary
 
@@ -656,7 +654,7 @@ tests, and documentation under `evidence/legacy-captures`. Its
 revision, original path, and SHA-256 for each imported file. A normal clone,
 build, and test run needs no private repository access.
 
-Older super-repo commits used a `captures` submodule. Its history was rewritten;
+Older super-repo commits used a legacy evidence submodule. Its history was rewritten;
 super-repo commit `568fa88` is the boundary. Commits before it reference
 submodule commits absent from the remote, so historical recursive checkouts,
 bisects across the boundary, and CI re-runs can fail by design. Investigate
@@ -693,7 +691,7 @@ unrelated worktrees and checkout changes.
 7. For hardware changes, establish exact-model source evidence and software
    failure/recovery coverage before claiming source-reviewed support. Claim
    physical validation only after the relevant on-device checks are complete,
-   following Hardware and capture safety. Keep those two statuses separate.
+   following Hardware safety. Keep those two statuses separate.
 8. Update `CHANGELOG.md` under `Unreleased` for user-visible changes. Every
    new or materially changed changelog bullet must include a Markdown link to
    its implementing pull request, using
@@ -741,7 +739,7 @@ unrelated worktrees and checkout changes.
    publication must use `build/Complete-NightlyRelease.ps1`, which validates
    live release history and the source snapshot against current `main` before
    making the draft public. A draft PR alone does not complete the changelog.
-9. Commit and push coherent slices. Do not bundle capture evidence, product
+9. Commit and push coherent slices. Do not bundle evidence records, product
    code, history maintenance, and unrelated formatting in one commit.
 10. Preserve the line endings declared by `.editorconfig` and `.gitattributes`.
    Patch application can insert LF-only lines into an existing CRLF file, and
@@ -848,7 +846,7 @@ Follow [VERSIONING.md](VERSIONING.md). The short form is:
   `type(optional-scope): imperative summary`.
 - Typical subjects are `feat(tray): add special-key bindings`,
   `fix(service): retain device state during reconnect`, and
-  `chore(capture): record restored fan validation`.
+  `chore(evidence): record restored fan validation`.
 - Do not capitalize the first word after the colon or end the subject with a
   period. Keep it at or below 72 characters when practical.
 

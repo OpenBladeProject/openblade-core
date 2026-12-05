@@ -119,7 +119,7 @@ port commands, is a more relevant next measurement.
 
 The [Event 7 instruction audit](so6120-acpi-event-coverage.md) separately
 establishes conditional external-root and EC-query coverage, and the nested
-and reentrant blind spots. No additional quiet capture is needed to infer
+and reentrant blind spots. No additional quiet recording is needed to infer
 that static distinction.
 
 v2 provenance (SHA-256):
@@ -204,7 +204,7 @@ Device-control provenance (SHA-256):
 - Raw-QPC export: `0a9c48fa9c645dc341aebca03285e0f995b6cefccc881f0748d824a2a2b58e9f`
 - Raw-QPC inspection: `af1a1648aa2fd19db79352aa31dfab50b93cd49df84ce959a7c9ac3fbd01efe9`
 
-Raw captures, exports and process/path identities remain in ignored local
+Raw recordings, exports and process/path identities remain in ignored local
 artifacts. No physical-action window, AML evaluation or fan command was
 included in this authorization. Independent review verified the native
 lifecycle and raw-timestamp qualification. Offline decoding did not repeat

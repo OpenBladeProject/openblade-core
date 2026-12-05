@@ -364,7 +364,7 @@ public sealed class ControlRequestHandler
                     cancellationToken)),
             SetLightingOverrideRequest set => Result(
                 request.RequestId,
-                await runtime.SetLightingOverrideAsync(set.Value, stillControlsSession, cancellationToken)),
+                await runtime.SetLightingOverrideAsync(set.Value, cancellationToken)),
             SetIndependentLightingOverrideRequest set => Result(
                 request.RequestId,
                 await runtime.SetIndependentLightingOverrideAsync(set.Value, cancellationToken)),

@@ -207,7 +207,7 @@ are distinct from the canonical C# exact-destination-span error contract: a
 [The fixture contract](../tests/Fixtures/Parity/README.md) defines the exact JSON
 consumed by C# and the Rust report/profile tests. Stage 6 consumes all 14 profile cases.
 It pins the reviewed source revision and independent expected values. These are
-synthetic software vectors, separate from production capture/admission evidence.
+synthetic software vectors, separate from production admission evidence.
 Existing tests remain in place.
 
 Migrated helpers run both readers against these same files. Full profile
@@ -415,7 +415,7 @@ binding; ordinary developer builds create their own manifest from current inputs
 Protocol is shared by Service, Capture and FirmwareSmoke; the native reference
 and payload follow those graphs. Startup gates precede laptop-control work. The existing
 fresh identity, capability, controller, power, session, ownership and readback
-checks, journals and handback remain host code. The capture-backed lighting
+checks, journals and handback remain host code. The physically validated lighting
 semantic manifest still checks its command/geometry/layout/known-answer contract;
 source edits alone do not change that contract. No firmware command or model
 capability is added, and no installation or physical validation is claimed.

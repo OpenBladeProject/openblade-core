@@ -9,25 +9,6 @@ public sealed class HybridLightingIntentPersistenceTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "OpenBlade.HybridLightingIntentTests", Guid.NewGuid().ToString("N"));
 
-    [Fact]
-    public void WriteOnlyKeyboardEffect_RejectsNewAutomaticEffectAndRetainsExistingEffectContext()
-    {
-        ProfileSet original = ProfileDefaults.CreateSafeDefaults();
-        LightingSettings effect = LightingSettingsFactory.SpectrumCycling(70) with
-        {
-            ControlsKeyboardEffect = true,
-        };
-        ProfileSet legacy = original with { PluggedIn = original.PluggedIn with { Lighting = effect } };
-        Assert.Throws<InvalidDataException>(() =>
-            ProfileSetValidator.ValidateChangedWriteOnlyKeyboardEffectIntent(legacy, original));
-
-        ProfileSet independentEdit = legacy with
-        {
-            PluggedIn = legacy.PluggedIn with { Lighting = effect with { IndependentControls = new(Brightness: 40) } },
-        };
-        ProfileSetValidator.ValidateChangedWriteOnlyKeyboardEffectIntent(independentEdit, legacy);
-    }
-
     [Theory]
     [InlineData(25, false)]
     [InlineData(26, true)]

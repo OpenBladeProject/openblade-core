@@ -187,11 +187,45 @@ public sealed class SnapTapDriverSupervisorTests
         Assert.Equal(1, failure.ProcessExitCode);
         Assert.Equal("HeartbeatTimeout", failure.Cause?.Reason);
         Assert.False(failure.MayHaveSubmitted);
-        Assert.StartsWith("WorkerReason=OutputCountMismatch; WorkerStage=InputLoop; WorkerContext=x", failure.Context);
+        Assert.StartsWith("WorkerReason=OutputCountMismatch; WorkerStage=InputLoop; WorkerException=None; "
+            + "WorkerInnerException=None; WorkerNativeError=None; WorkerMayHaveSubmitted=False; WorkerContext=x", failure.Context);
         Assert.True(failure.Context!.Length <= 8192);
 
         DiagnosticFailure unreported = SnapTapDriverSupervisor.RecoveryRequiredFailure("InputLoop", null, 4, null);
-        Assert.Equal("WorkerReason=None; WorkerStage=None; WorkerContext=None", unreported.Context);
+        Assert.Equal("WorkerReason=None; WorkerStage=None; WorkerException=None; WorkerInnerException=None; "
+            + "WorkerNativeError=None; WorkerMayHaveSubmitted=None; WorkerContext=None", unreported.Context);
+    }
+
+    [Fact]
+    public void RecoveryRequiredKeepsTheWorkersExceptionTypesWithoutItsMessage()
+    {
+        var timeout = new IOException("Keyboard driver submission timed out.",
+            new System.ComponentModel.Win32Exception(995, "secret detail"));
+        DiagnosticFailure reported = SnapTapDiagnosticFailure.FromException(
+            SnapTapDiagnosticFailure.Worker, "ProcessInput", "InputLoop", "InputFailed", timeout, true);
+        var heartbeat = new DiagnosticFailure("SnapTapSupervisor", "Run", "InputLoop", "HeartbeatTimeout", true);
+
+        DiagnosticFailure failure = SnapTapDriverSupervisor.RecoveryRequiredFailure("Reconciliation", heartbeat, 1, reported);
+
+        Assert.Equal("WorkerReason=InputFailed; WorkerStage=InputLoop; WorkerException=IOException; "
+            + "WorkerInnerException=Win32Exception; WorkerNativeError=995; WorkerMayHaveSubmitted=True; WorkerContext=None",
+            failure.Context);
+        Assert.DoesNotContain("secret", failure.Context);
+        Assert.DoesNotContain("timed out", failure.Context);
+
+        // A heartbeat timeout published after the worker's own exit 0 keeps the worker's summary.
+        DiagnosticFailure observed = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
+        DiagnosticFailure published = SnapTapDriverSupervisor.WithWorkerSummary(observed, reported);
+        Assert.Equal("HeartbeatTimeout", published.Reason);
+        Assert.StartsWith("WorkerReason=InputFailed; WorkerStage=InputLoop; WorkerException=IOException;", published.Context);
+        Assert.Same(observed, SnapTapDriverSupervisor.WithWorkerSummary(observed, null));
+        Assert.Same(reported, SnapTapDriverSupervisor.WithWorkerSummary(reported, reported));
+
+        DiagnosticFailure native = SnapTapDriverSupervisor.RecoveryRequiredFailure("Reconciliation", null, 1,
+            SnapTapDiagnosticFailure.FromException(SnapTapDiagnosticFailure.Worker, "ProcessInput", "InputLoop",
+                "InputFailed", new System.ComponentModel.Win32Exception(31)));
+        Assert.Contains("WorkerException=Win32Exception; WorkerInnerException=None; WorkerNativeError=31; "
+            + "WorkerMayHaveSubmitted=False;", native.Context);
     }
 
     [Fact]
@@ -226,11 +260,71 @@ public sealed class SnapTapDriverSupervisorTests
         // A clean pause and a context pause never share an exit.
         Assert.False(SnapTapDriverSupervisor.IsCleanPause(9, status, 123, start));
         Assert.False(SnapTapDriverSupervisor.IsCleanPause(SnapTapDriverLoop.CleanPauseExitCode, status, 123, start));
-        // A context pause after a heartbeat timeout is neither stall kind: it latches.
+        // A context pause after a heartbeat timeout is neither stall kind: it takes the
+        // context-pause branch, which the input-loop heartbeat timeout alone does not bar.
         DiagnosticFailure stall = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
         Assert.False(SnapTapDriverSupervisor.IsCleanStall(stall, 9, status, 123, start));
         Assert.False(SnapTapDriverSupervisor.IsKilledStall(stall, false, 9, null));
         Assert.False(SnapTapDriverSupervisor.IsKilledStall(stall, true, 9, null));
+    }
+
+    [Fact]
+    public void FunctionRowContextPauseAdmitsOnlyNoObservedFailureOrAnInputLoopHeartbeatTimeout()
+    {
+        Assert.True(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(null));
+        Assert.True(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(
+            SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true)));
+        // A startup stall keeps its own budget, and every other observation latches.
+        Assert.False(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(
+            SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: false)));
+        Assert.False(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(
+            SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true) with { Context = "x" }));
+        Assert.False(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(SnapTapDiagnosticFailure.Create(
+            SnapTapDiagnosticFailure.Supervisor, "SuperviseWorker", "WorkerExit", "UnexpectedExit", processExitCode: 1)));
+        Assert.False(SnapTapDriverSupervisor.AdmitsFunctionRowContextPause(
+            new DiagnosticFailure("SnapTapWorker", "Run", "InputLoop", "OutputFailed", true)));
+    }
+
+    [Fact]
+    public void FunctionRowStopOutcomeKeepsOutputCertainOnlyForSlowNonOutputSteps()
+    {
+        TimeSpan bound = TimeSpan.FromMilliseconds(20);
+        var never = new TaskCompletionSource();
+
+        // The 2026-12-02 shape: the observer outlives its bound, every later step still runs.
+        var slowObserver = new FunctionRowDriverStopOutcome(bound);
+        bool pumpRan = false;
+        slowObserver.Run("Observer", output: false, () => never.Task);
+        slowObserver.Run("Pump", output: true, () => { pumpRan = true; return Task.CompletedTask; });
+        slowObserver.Run("StatusClient", output: false, () => never.Task);
+        Assert.True(pumpRan);
+        Assert.True(slowObserver.Failed);
+        Assert.True(slowObserver.OutputCertain);
+        Assert.Equal("Condition=StopFailed; Step=Observer; Outcome=TimedOut; FailedSteps=2; "
+            + "ExceptionType=TimeoutException; InnerExceptionType=None", slowObserver.Describe());
+
+        // The pump's final native-brightness reset may still be in flight.
+        var slowPump = new FunctionRowDriverStopOutcome(bound);
+        slowPump.Run("Pump", output: true, () => never.Task);
+        Assert.False(slowPump.OutputCertain);
+
+        // A step's own exception is a fault, even a TimeoutException, and never certain.
+        var faulted = new FunctionRowDriverStopOutcome(bound);
+        faulted.Run("Observer", output: false, () => Task.FromException(new TimeoutException()));
+        Assert.False(faulted.OutputCertain);
+        Assert.StartsWith("Condition=StopFailed; Step=Observer; Outcome=Faulted; FailedSteps=1", faulted.Describe());
+        var thrown = new FunctionRowDriverStopOutcome(bound);
+        thrown.Run("ActionClient", output: false, () => throw new IOException());
+        Assert.False(thrown.OutputCertain);
+
+        // Cancellation of the observation during its own stop is expected, not a failure.
+        var canceled = new FunctionRowDriverStopOutcome(bound);
+        canceled.Run("Observation", output: false, () => Task.FromCanceled(new CancellationToken(true)), () => true);
+        Assert.False(canceled.Failed);
+        Assert.Null(canceled.Describe());
+        var unexpected = new FunctionRowDriverStopOutcome(bound);
+        unexpected.Run("Observation", output: false, () => Task.FromCanceled(new CancellationToken(true)), () => false);
+        Assert.False(unexpected.OutputCertain);
     }
 
     [Fact]

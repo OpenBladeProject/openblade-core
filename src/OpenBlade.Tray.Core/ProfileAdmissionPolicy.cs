@@ -64,8 +64,6 @@ internal static class ProfileAdmissionPolicy
             || capabilities.CustomPerformance?.Supports(draft.CustomPerformance) == true)
         && (ThermalCombinationSupported(draft.Performance, draft.Fans, capabilities)
             || RetainsThermalIntent(draft, current))
-        && (!capabilities.KeyboardEffectsWriteOnly || !draft.Lighting.ControlsKeyboardEffect
-            || draft.Lighting == current.Lighting)
         && (capabilities.SupportsIndependentLightingControls
             && (!draft.Lighting.ControlsKeyboardEffect || capabilities.LightingEffects.Count == 0)
             ? LightingSupported(draft.Lighting, capabilities)
