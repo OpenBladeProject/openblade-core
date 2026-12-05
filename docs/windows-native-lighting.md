@@ -573,7 +573,12 @@ Every status carries managed's lighting policy members:
 The owner's view reads the committed preferences once per projection
 (`Runtime::project_lighting_preferences`); a foreign user's view, the inactive
 publication and a status without a private projection keep managed's
-inactive-session values (`ControlRequestHandler.ProjectStatus`).
+inactive-session values (`ControlRequestHandler.ProjectStatus`). Every
+projection of the owner's saved members carries them
+(`Runtime::project_saved_members`), so an accepted fan request publishes
+them with its reply. Where the write capture admits nothing, in low power,
+the read-only projection with Fan Stop (`Runtime::project_saved_read_only`)
+shows them too, since they read the store alone.
 
 Managed publishes no ownership for an unverified device
 (ServiceControlRuntime.cs 19952, 20187), which in its steady state is a lost

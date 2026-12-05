@@ -694,3 +694,58 @@ async fn a_competing_controller_does_not_refuse_the_control_mode() {
     }
 }
 
+/// An accepted fan request, set and clear, publishes the owner's committed
+/// lighting preferences as the next status read does
+/// (`Runtime::project_saved_members`), and the inactive publication keeps
+/// managed's inactive-session values.
+#[tokio::test]
+async fn an_accepted_fan_request_publishes_the_lighting_preferences() {
+    let files = MemoryFiles::default();
+    files.profiles_with(2, Some(2));
+    commit_lighting(&files, 1, true, 1);
+    let rig = fan_rig_files(0, 0, files);
+    rig.get().await;
+    let expected = status_row("seeded");
+    let publications = rig.source.lock().await.publications().unwrap();
+    for (n, fan_mode) in [(101, Some(1)), (102, None)] {
+        let revision = publications.borrow().active.revision();
+        let fan = rig.request(fan_request(n, fan_mode, 3700)).await;
+        assert_eq!(fan["result"]["status"], 1, "{fan}");
+        let publication = publications.borrow().clone();
+        assert!(publication.active.revision() > revision, "{n}");
+        let active = serde_json::to_value(&publication.active).unwrap();
+        let inactive = serde_json::to_value(&publication.inactive).unwrap();
+        assert_eq!(members(&active), expected["active"], "{n}");
+        assert_eq!(members(&inactive), expected["notInteractive"], "{n}");
+    }
+    rig.stop().await;
+}
+
+/// In low power the write capture admits nothing, and the read-only
+/// projection still shows the owner's saved lighting preferences beside the
+/// saved Fan Stop members (`Runtime::project_saved_read_only`), as managed's
+/// status does.
+#[cfg(all(
+    feature = "service-fan-stop-v1",
+    feature = "service-profile-triggers-v1"
+))]
+#[tokio::test]
+async fn the_low_power_status_shows_the_lighting_preferences() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+    const SUSPEND: u32 = 4;
+    let rig = Rig::new(files_with(1, true, 1));
+    verify(&rig).await;
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_low_power(move || custody.lifecycle.low_power());
+    rig.custody.lifecycle.ingress(POWER, SUSPEND);
+    let own = rig.get().await["status"].clone();
+    assert!(own["fanStopStatus"].is_object(), "{own}");
+    let expected = status_row("seeded");
+    assert_eq!(members(&own), expected["active"]);
+    assert_eq!(
+        members(&inactive_status(&rig).await),
+        expected["notInteractive"]
+    );
+    rig.stop().await;
+}

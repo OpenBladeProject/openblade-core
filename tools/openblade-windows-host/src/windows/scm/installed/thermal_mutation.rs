@@ -1496,8 +1496,10 @@ impl Runtime {
         })
     }
     /// `base` with the saved members a status carries where its pair's write
-    /// capture admits nothing (`project_fan_stop_read_only`), bound to the
-    /// pair's user so another user's view is redacted as an admitted one is.
+    /// capture admits nothing (`project_fan_stop_read_only`) and, with the
+    /// lighting policy, the committed lighting preferences, which read the
+    /// store alone. It is bound to the pair's user so another user's view is
+    /// redacted as an admitted one is.
     #[cfg(feature = "service-fan-stop-v1")]
     fn project_saved_read_only(
         &self,
@@ -1506,9 +1508,10 @@ impl Runtime {
         sid: &str,
         session: u32,
     ) -> io::Result<Snapshot> {
-        Ok(self
-            .project_fan_stop_read_only(base, store, sid, session)?
-            .bind_private_user(sid))
+        let projected = self.project_fan_stop_read_only(base, store, sid, session)?;
+        #[cfg(feature = "service-lighting-policy-v1")]
+        let projected = self.project_lighting_preferences(projected, store)?;
+        Ok(projected.bind_private_user(sid))
     }
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
