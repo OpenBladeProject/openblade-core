@@ -45,8 +45,8 @@ and both stored targets must be restorable within the existing 2,000–5,400 RPM
 contract. Each named operation exposes no target-value parameter.
 
 `build/Invoke-BatterySaverLowFanValidation.ps1` saves installed state and hashes,
-uses an elevated child for the sole-owner handoff, and invokes the built Capture
-command once. The child waits for both SCM Stopped and the original service
+uses an elevated child for the sole-owner handoff, and invokes the built developer
+validation command once. The child waits for both SCM Stopped and the original service
 process to exit. It leaves the installed executable files unchanged. After
 confirmed restoration, the normal-integrity parent restores the original user
 process presence and confirms saved profile and override intent.
@@ -74,10 +74,10 @@ No alternate sequence or uncertain write is replayed.
 
 ## Initial experiment: automatic baseline
 
-Software validation: 2,691 Protocol tests and 505 Capture tests pass, including
+Software validation: 2,691 Protocol tests and 505 OpenBlade.Capture tests pass, including
 33 focused runner tests. An independent source safety review passed.
 
-The first owner handoff stopped before invoking Capture because an installed
+The first owner handoff stopped before invoking the validation command because an installed
 owner remained alive after SCM reported Stopped. No 1,500 RPM request was
 submitted. The service and original user processes resumed; a fresh typed status
 read confirmed Battery Saver / Automatic and active exact-device admission. The
@@ -151,9 +151,9 @@ firmware policy remains an alternative explanation.
 The recorded `spunDown: true` describes the observed tachometer sequence. It does
 not establish causal control, a physical minimum, steady 1,500 RPM rotation,
 persistent fan-off under load, restart behavior or another model's behavior.
-The original capture and its historical interpretation remain immutable; this
+The original recording and its historical interpretation remain immutable; this
 section corrects the inference drawn from them. Normal control ranges remain
-unchanged. The updated probe passed 2,717 Protocol and 505 Capture tests,
+unchanged. The updated probe passed 2,717 Protocol and 505 OpenBlade.Capture tests,
 including 59 focused runner cases, and independent safety review; those checks
 did not establish hardware causation.
 
@@ -209,7 +209,7 @@ is documented separately in [Silent low-fan observations](silent-low-fan-validat
 A bounded A/B/A sequence could distinguish a target effect from the existing
 firmware policy without introducing another command or a baseline-mode reset:
 
-1. Capture the exact Automatic baseline, original stored targets and tachometer
+1. Record the exact Automatic baseline, original stored targets and tachometer
    readings. Admit the exact device, battery source, controller absence,
    ownership, local session and fresh safe thermal readings before each write.
 2. Select the reviewed Battery Saver/manual mode and confirm it independently.

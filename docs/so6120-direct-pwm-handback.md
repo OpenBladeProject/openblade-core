@@ -60,7 +60,7 @@ definition of a successful handback.
 | Permission byte `0x80425` | Remains unchanged. Bit 6 can still suppress recomputation of non-fan contributor `0x80493` under its normal gates. |
 | Staged duty `0x80394/0x80395` | Remains stored, though the normal selector stops consuming it through `FE`. |
 | Generic MCU gate and changed bank state | Not closed or restored by the normal thermal command. |
-| Targets and saved normal state | A profile change can affect them. Preserve the intended admitted normal performance profile and account for captured state during cleanup. |
+| Targets and saved normal state | A profile change can affect them. Preserve the intended admitted normal performance profile and account for saved state during cleanup. |
 
 The [register review](so6120-ec-register-semantics.md) documents why replacing
 the whole permission byte with zero is not a valid cleanup shortcut. A complete
@@ -100,7 +100,7 @@ and verifies the EC selector and manual state independently. Ambiguous
 submission stops further writes and permits read-only reconciliation.
 
 The developer [Auto-exit coordinator](../src/OpenBlade.Capture/DirectDutyAutomaticExit.cs)
-uses the captured or explicitly intended performance profile. It always submits
+uses the saved or explicitly intended performance profile. It always submits
 both admitted Auto channels, even after the first independently matches. For
 Custom, the intended CPU/GPU levels must match independently observed retained
 levels. Legacy GPU offsets are host-only intent and are excluded from firmware
@@ -123,7 +123,7 @@ closed-gate proof contains no invented fresh bank value. An adapter lacking
 these properties is refused before any mutation.
 
 Results preserve the underlying readback/journal cause alongside submission
-uncertainty. Invalid captured manual flags are refused before acquisition;
+uncertainty. Invalid saved manual flags are refused before acquisition;
 acquisition failure leaves claim status unknown. Session-release failure is
 reported separately and cannot overwrite an earlier failure or erase already
 confirmed fan handback and hardware cleanup. It still prevents overall success.

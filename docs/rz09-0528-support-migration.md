@@ -39,7 +39,7 @@ The coverage ledger uses these states:
 | `ProductionAdmitted` | Exact-device evidence, guarded implementation, tests, and proportionate validation are complete. |
 | `SetterValidated` | A reversible exact-device write was validated but is not yet a production capability. |
 | `QueryValidated` | Independent readback is validated; mutation is not admitted. |
-| `Captured` | Sanitized evidence exists, but production admission is incomplete. |
+| `Captured` | Sanitized legacy evidence exists, but production admission is incomplete. |
 | `SoftwareOnly` | The behavior is implemented and tested without claiming a firmware capability. |
 | `Absent` | The exact model or visible vendor UI does not expose the capability in that context. |
 | `NotInvestigated` | No conclusion is allowed. |
@@ -59,7 +59,7 @@ The separately reviewed Windows-driver [SnapTap backend](snap-tap.md#supported-d
 | Logo lighting | Off, Static, Breathing, and getter |
 | Battery | Protection off, 50–80% limits in 5% steps, limit query, and temporary-full-charge query/enable/cancel |
 | AC performance | Balanced, Silent, Performance, Custom, exact admitted CPU/GPU combinations, and readback |
-| Battery performance | Battery Saver and Battery Balanced on battery power, captured from Synapse and validated by a typed round trip with readback and restoration |
+| Battery performance | Battery Saver and Battery Balanced on battery power, recorded from Synapse and validated by a typed round trip with readback and restoration |
 | GPU tuning | Enable/disable and core/memory offsets through NVIDIA NVML, with independent NVAPI validation on the exact model |
 | HyperBoost | Direct entry from Silent, Balanced, Performance or Custom with the exact cooling pad or, on the full-power adapter, without it; paired mode-7 readback and restoration to the starting mode, including Custom CPU/GPU levels |
 | Fans and sensors | Automatic, fixed `2000–5000 RPM`, Maximum, host-rendered manual curves, fan RPM query, and exact Windows CPU thermal-zone reading |
@@ -85,7 +85,7 @@ Automatic applies the selected performance mode directly, including saved
 Custom CPU/GPU levels. HyperBoost also enters directly from manual fans on
 either admitted cooling-pad path, with fresh eligibility checks for each write.
 
-The 2025 model keeps its own captured commands and 2000–5000 RPM range. Generic
+The 2025 model keeps its own recorded commands and 2000–5000 RPM range. Generic
 manual readback does not confirm an effective performance preset or exact RPM
 target. See [direct transition commands and validation scope](rz09-0581-direct-control-transitions.md)
 for the implementation evidence and sequences still awaiting physical checks.
@@ -115,11 +115,11 @@ production admission. Earlier limitations remain here as historical context;
 the capability table above and the later production-admission section describe
 the shipped behavior.
 
-The exact `02C6` vendor capture and independent paired readbacks establish
+The exact `02C6` vendor recording and independent paired readbacks establish
 mode 7 and restoration to Performance/Automatic. They do not establish
-padless safety or cooling-pad fan control. The baseline capture contained no
+padless safety or cooling-pad fan control. The baseline recording contained no
 thermal query, so every validation must freshly read Performance/Automatic
-before applying the captured pair. After the vendor capture, the present
+before applying the recorded pair. After the vendor recording, the present
 operator restored High through the vendor UI and confirmed the pad fan kept
 running after vendor software exited. This is attended readiness evidence,
 not independent pad-control or fan-RPM readback. Every run still requires a
@@ -131,9 +131,9 @@ The developer-only command is:
 OpenBlade.Capture validate-rz09-0528-02c6-hyperboost-performance --confirm-target RZ09-0528:1532:02C6:BIOS-2.02:HYPERBOOST:RESTORE-PERFORMANCE --confirm-pad-ready ATTENDED:COOLING-PAD-FAN-READY
 ```
 
-It requires the exact captured host and firmware, one control collection,
-OpenBlade service and competing controllers stopped, no USBPcap capture,
-fresh exact-pad presence, and full-power adapter readback before each write.
+It requires the exact recorded host and firmware, one control collection,
+OpenBlade service and competing controllers stopped, no concurrent traffic
+recording, fresh exact-pad presence, and full-power adapter readback before each write.
 It confirms both channels and restores only the freshly saved Performance
 baseline. Ambiguous submission or readback stops further writes and reports
 manual recovery; it never retries blindly. This short round trip does not
@@ -151,7 +151,7 @@ keeps the cooling-pad dependency in the ownership journal, and preserves the
 entry-time performance and fan intent. Confirmed pad absence during the existing
 observation cycle permits one owned exit; uncertain enumeration does not prove
 disconnection. The non-writable Silent/Balanced access entries are contract
-placeholders and do not establish captured direct-transition evidence. The
+placeholders and do not establish recorded direct-transition evidence. The
 2026 model retains its separately admitted padless Balanced transition.
 GPU tuning was independently validated in Balanced, Silent, Performance and
 Custom modes. A separate exact-device combined validation on 2026-09-27 passed
@@ -247,7 +247,7 @@ state, no external changes and a retired journal
 [low power](../evidence/legacy-captures/annotations/2026-09-29-rz09-0528-padless-hyperboost-low-power-lifecycle.json)).
 The exact-model admission manifest
 `Rz09_0528_02c6_2_02_HyperBoostWithoutCoolingPadAdmission.json` binds all ten
-gates to hash-pinned 2025 evidence. It is model-scoped: BIOS 2.02 is capture
+gates to hash-pinned 2025 evidence. It is model-scoped: BIOS 2.02 is recorded
 provenance, not a firmware restriction.
 
 Typed round trips on the exact laptop confirmed mode 7 and exact restoration
@@ -301,52 +301,36 @@ separate. A discovered value may be documented before it is writable.
 
 For every remaining hardware control:
 
-1. Use [Synapse Observer](https://github.com/OpenBladeProject/synapse-observer)
-   to record the exact device, firmware, power source, visible Synapse page,
-   saved value, and one intended action.
-2. Record an idle baseline and one operator-correlated action for the exact
-   model and controller.
-3. Restore the saved Synapse value and verify the restored state before ending
-   the observation.
-4. Record UTC timing, the action and restoration pair, and sanitized decoded
-   semantics. Keep identifying and raw data private.
-5. Preserve failed, contaminated, and timed-out sessions honestly.
-6. Derive a candidate only from the exact-device delta.
-7. Add a guarded typed query before attempting a write.
-8. Establish independent readback and value discrimination.
-9. Save the prior value, apply one bounded value, read it back, restore it,
+1. Review the exact model's Synapse files, MCU firmware or BIOS image for the
+   command, pinned by version and hash.
+2. Derive a candidate only from that source.
+3. Add a guarded typed query before attempting a write.
+4. Establish independent readback and value discrimination.
+5. Save the prior value, apply one bounded value, read it back, restore it,
    and independently confirm restoration.
-10. Add reviewed sanitized evidence with its own source and provenance, then
-    update the coverage ledger. Keep the fixed legacy `evidence/provenance.json`
-    map unchanged.
-11. Implement the smallest exact-device factory/port change.
-12. Add capability-boundary, failure, rollback, and restoration tests.
-13. Run focused tests, the full solution, and the evidence-provenance contract.
+6. Add the reviewed source and its provenance, then update the coverage
+   ledger. Keep the fixed legacy `evidence/provenance.json` map unchanged.
+7. Implement the smallest exact-device factory/port change.
+8. Add capability-boundary, failure, rollback, and restoration tests.
+9. Run focused tests, the full solution, and the evidence-provenance contract.
 
 An empty coverage leaf is not completion. Advancing a leaf requires updating
 the ledger and its coverage-contract test deliberately.
 
 ## Evidence collection safety
 
-- Use Synapse Observer for new observations and select only the exact model and
-  controller under review.
-- Save the current setting, record one deliberate action, restore the saved
-  value, and verify restoration before ending the observation.
-- Never commit PCAPs, serial numbers, HID paths, device-instance identifiers,
-  local usernames, or private recording hashes.
+- Take new evidence from the exact model's Synapse files, MCU firmware or BIOS
+  image only.
+- Never commit traffic recordings, serial numbers, HID paths, device-instance
+  identifiers, local usernames, or private recording hashes.
 - Sanitized annotations must retain enough timing, decode, restoration, and
   failure information for review without retaining unique identifiers.
 - Save and restore every user-visible setting. Restore the exact saved state
   unless the operator explicitly requests another final state.
 
-The archived implementation log documents the old private USBPcap workflow for
-historical provenance. It is not the current collection procedure. If a
-maintainer must reproduce it, preserve its stricter interface-exclusion and
-target-verification rules.
-
 Continuous Synapse matrix traffic can overwrite the shared feature response.
 Reject mismatched transaction, command-class, and command-ID responses. Never
-weaken validation to make a contended capture pass.
+weaken validation to make a contended recording pass.
 
 ## Windows Dynamic Lighting
 
@@ -374,7 +358,7 @@ owns unrelated logo controls.
   control surface.
 - Keep update checks and release settings under Settings, not About.
 - Preserve the shared card hover and focus behavior. Pointer cancellation,
-  capture loss, scrolling, and entry into a different row must clear any stale
+  lost pointer tracking, scrolling, and entry into a different row must clear any stale
   card highlight. Apply the same full-row hover surface to expandable Settings
   headers; the stock WinUI Expander only highlights its chevron.
 - Keep model-specific ranges and valid combinations in capability data, not
@@ -410,7 +394,7 @@ The maintainability audit produced these high-level fixes:
   the active renderer first;
 - host-rendered lighting presents animated PID `02C6` effects at 30 FPS from
   monotonic deadlines, skips missed deadlines instead of bursting, and
-  interpolates captured 40/50 ms oracle samples at presentation time; idle
+  interpolates recorded 40/50 ms oracle samples at presentation time; idle
   audio frames remain suppressed and pulse scheduling wakes against current
   time;
 - the playback-mute indicator is gated by an explicit exact-device capability;
@@ -477,7 +461,7 @@ Before handoff:
 ## Handoff rule
 
 Keep this file concise and current. Put durable leaf status in the sanitized
-coverage ledger, technical evidence in sanitized capture annotations, and
+coverage ledger, technical evidence in sanitized annotations, and
 chronology only in a new dated implementation note when it is genuinely useful.
 The archived log is historical evidence and must not become the active status
 source again.

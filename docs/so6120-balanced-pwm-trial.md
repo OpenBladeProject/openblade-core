@@ -3,10 +3,10 @@
 The first attended USB-C Balanced attempt on 2026-11-06 stopped during
 staging, before enabling direct PWM. It used reviewed candidate
 `6449acebaf68ca70de1c1015c58db886ce3529ab` on the exact RZ09-0581,
-BIOS 4.01, reported EC 1.04. The operator approved the captured baseline
+BIOS 4.01, reported EC 1.04. The operator approved the recorded baseline
 and the derived increase. USB-C was operator-confirmed context.
 
-| Field | Captured baseline |
+| Field | Recorded baseline |
 |---|---|
 | Selector / manual / override | `00 / 00 / 00` (Balanced / Automatic) |
 | Staging B8 / B9 | `0 / 0` |
@@ -142,7 +142,7 @@ Entry rejected the changed baseline. The 110-record journal verified through
 EOF and contained 26 successful A0 publications and no A1 or setting intent.
 Native close was confirmed without errors. No setting restoration was needed.
 
-The wrapper observed Capture's exit but recorded a null exit code. Its parent
+The wrapper observed the validation tool's exit but recorded a null exit code. Its parent
 rejected that receipt instead of treating it as success. The exact numeric
 exit code is unavailable; subsequent process inspection found both processes
 absent. The frozen launcher and receipts are retained unchanged. This is a
@@ -153,7 +153,7 @@ Harmless child processes reproduced the reporting issue in Windows PowerShell
 null exit codes for actual exits 0, 2 and 3. Starting the child directly through
 `Process.Start` with `UseShellExecute=false` retained its creation handle and
 reported all three codes correctly. The reviewed wrapper correction preserves
-the attended console and fixed command, captures the child PID immediately,
+the attended console and fixed command, records the child PID immediately,
 and rejects a missing numeric exit code. It does not invent the old result.
 
 The next trial must derive and approve a new +4 plan. Keeping the old targets
@@ -163,11 +163,11 @@ fan stop.
 
 ## Permission-prefix trial restored after PWM changed
 
-The next prepared wrapper exited before Capture started. Its historical error
-was not captured, so its cause is unknown. A reviewed continuation preserved
+The next prepared wrapper exited before the validation tool started. Its historical error
+was not recorded, so its cause is unknown. A reviewed continuation preserved
 that failed wrapper's evidence, reconciled the fixed old marker path, and used
 the still-unused hardware-trial approval. The old marker was found at its
-original path and archived with its bytes verified. The frozen Capture candidate
+original path and archived with its bytes verified. The frozen validation-tool candidate
 remained `25740ef30e73dbcac26f14fb824689d0e2cb4967`.
 
 The resulting attended run `1092b8f0-cbc5-4a97-aacf-38e34c85396c` began in
@@ -198,7 +198,7 @@ because FE had not been published. Final independent snapshot 25 confirmed the
 original controls, staging and cycle; actual PWM was `59/51`, under Automatic.
 The journal recorded completion at generation 7 without a fence or remaining
 permission exposure. Native close succeeded without errors or release failures.
-The wrapper observed Capture exit `2`; the parent recorded both Capture and
+The wrapper observed the validation tool exit `2`; the parent recorded both the validation tool and
 wrapper exit `2` and observed the actual processes exit. That code reports the
 unsuccessful direct-duty trial; it does not negate the independently verified restoration.
 
@@ -222,12 +222,12 @@ has not been ruled out.
 
 ## Tolerating ordinary Automatic drift
 
-New prepared plans retain fixed targets of captured PWM +4, but admit a live
+New prepared plans retain fixed targets of recorded PWM +4, but admit a live
 increase of 1–8 counts per fan at each existing entry gate. Exact target
 readback and Auto restoration remain required. The rule is included in the
 plan hash, while old plans keep their strict equality semantics. This avoids
 rejecting a small natural variation solely because it differs from the
-captured sample. It does not admit a target below the fresh reading: the
+recorded sample. It does not admit a target below the fresh reading: the
 observed `4` target against `40` would still refuse direct entry. No targets
 are silently rebased and no extra writes or retries are introduced.
 
@@ -244,14 +244,14 @@ The runner independently restored F0, B8 and B9 to zero. Final snapshot 25
 confirmed the original Balanced/Automatic controls, cycle 183, idle policy
 command and active state 161; Automatic PWM was `48/41`. The journal completed
 without a fence. All 1,382 records verified, matching 331 A0 publications and
-six A1 writes. Native close succeeded with no release failures. Capture and
+six A1 writes. Native close succeeded with no release failures. The validation tool and
 the wrapper both recorded exit 2; the outer PowerShell invocation's exit 1 is
 a separate observation. The prior run's marker was archived with its bytes
 preserved, and this attempt's marker remains retained. Direct PWM is still
 unverified.
 
 This was an Auto startup transition, beyond the range of a tiny-increment
-plan. The next fixed experiment derives half the captured cycle, rounded down,
+plan. The next fixed experiment derives half the recorded cycle, rounded down,
 and requires each target to stay above its fresh reading. At cycle 183, the
 fixed targets are `91/91`; `38/38` would satisfy the PWM comparison. This
 larger absolute target needs its own attended approval. It is a raw count
@@ -262,7 +262,7 @@ relative to the cycle, not a calibrated electrical-duty or RPM claim.
 The separately approved half-cycle trial used candidate
 `b01b548c3dde536c389caa7c8ef72f439feb37bc` on the same exact laptop in
 operator-reported USB-C Balanced. Run
-`49ca8789-76b3-47a7-9fc9-50565a3ac293` captured cycle 183, Automatic controls,
+`49ca8789-76b3-47a7-9fc9-50565a3ac293` recorded cycle 183, Automatic controls,
 zero permission and staging, and actual PWM/tach `0/0`. The operator approved
 fixed targets `91/91` under the half-cycle policy.
 
@@ -280,8 +280,8 @@ state 161, with Automatic PWM `75/75` and raw tach `32/33`. Actual PWM was not
 forced back to the zero baseline; it was again controlled by Automatic.
 The trial reported success, confirmed permission restoration with no remaining
 exposure, and no command fence. Native close succeeded without errors or
-release failures. The wrapper observed Capture exit 0. The parent observed
-wrapper exit 0, verified the Capture receipt, and returned 0.
+release failures. The wrapper observed the validation tool exit 0. The parent observed
+wrapper exit 0, verified the validation-tool receipt, and returned 0.
 
 All 1,714 journal records passed sequence and hash-chain verification. The
 419 native publications comprised 411 A0 reads and eight A1 writes, each

@@ -129,7 +129,7 @@ All five profiles admit Custom CPU/GPU levels Low, Medium, and High. The Blade
 admits all twelve valid CPU/GPU level pairs. Its pinned Synapse policy sets the
 clusters independently; limiting pairs to recorded selections was unnecessary.
 Boost/Medium and High/High are source-backed extrapolations. See the
-[Observer evidence review](blade18-observer-evidence.md). Other profiles
+[Blade 18 legacy evidence review](blade18-observer-evidence.md). Other profiles
 exclude High/High. Unrecognized raw levels remain diagnostic observations and
 cannot become a guessed baseline.
 
@@ -160,7 +160,7 @@ HyperBoost with the exact
 Razer Laptop Cooling Pad or without it on confirmed full-power AC. Each model's
 own pinned Synapse module enables mode 7; padless access uses the same
 commands as source-backed extrapolation and remains physically unvalidated.
-Neither model inherits another model's capture fixtures or validation status.
+Neither model inherits another model's recorded fixtures or validation status.
 See [vendor evidence and transition contract](experimental-hyperboost-evidence.md).
 The shared service journals ownership and restores saved intent, including
 Custom levels and fixed fans. Unknown or mismatched submission/readback pauses
@@ -304,7 +304,7 @@ hash, operation ranges, and timing.
 Starlight shares the existing pure twinkle algorithm and color choices, with
 Short/Medium/Long timing and Single/Dual/Random colors. The original model keeps
 its own hole mask; Blade 18 renders all 96 addresses in its admitted envelope.
-This is software-pattern extrapolation, not a captured Blade 18 Starlight oracle.
+This is software-pattern extrapolation, not a recorded Blade 18 Starlight oracle.
 Reactive, Ripple and Tidal use the [recovered product-672 map and algorithms](blade18-spatial-lighting.md):
 all nine regional layouts, their input bindings and spatial positions. An
 exact-model edition query selects the physical region. Unknown regions retain
@@ -361,13 +361,13 @@ redaction.
 ## Source provenance
 
 - [razer-ctl at `8e12e778`](https://github.com/tdakhran/razer-ctl/tree/8e12e778d303d4ed01eeb2c1e99ce2e97f1c8917)
-  supplies the model/PID table, Blade 16 thermal capture table, and Blade 14
+  supplies the model/PID table, Blade 16 thermal table, and Blade 14
   contributor report.
 - [maintained razer-ctl fork at `9c66e705`](https://github.com/sqmagellan/razer-ctl/tree/9c66e7055a0e31f5ec25c16185e66fde1f50cf4a)
   supplies the exact Blade 18 profile, Maximum Fans commands, Blade 16 frame and
   complete 50-100% battery tests, and the documented delayed GET behavior. Its
   [owner report #1](https://github.com/sqmagellan/razer-ctl/issues/1) confirms
-  one RZ09-0484 unit without raw OpenBlade captures.
+  one RZ09-0484 unit without raw OpenBlade recordings.
 - [blade-control at `bc48c916`](https://github.com/jdsgnrinfo/blade-control/tree/bc48c916d4d6cc47df8c0e32a73ef454dda37cdd)
   remains the original model and battery-exception pin used by the source-reviewed
   profiles.

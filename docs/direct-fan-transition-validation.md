@@ -6,7 +6,7 @@ confirmed full-power AC admission. The result supports removing the separate
 Balanced/Automatic preparation step for this command sequence.
 
 This is physical validation of existing admitted commands, not a new vendor
-capture oracle or a change to production admission. Tracking:
+oracle or a change to production admission. Tracking:
 [issue #750](https://github.com/OpenBladeProject/openblade-core/issues/750),
 [PR #751](https://github.com/OpenBladeProject/openblade-core/pull/751).
 
@@ -25,7 +25,7 @@ override. A typed service operation prepared Performance/Automatic. The tray,
 Session Agent and service then stopped, leaving the developer validator as the
 only control-HID owner. Exact-device, competing-controller, ownership and
 full-power AC admission were checked, including fresh admission before every
-apply and restoration command. USBPcap was not running.
+apply and restoration command.
 
 ## Direct round trip
 
@@ -78,8 +78,8 @@ Balanced gate remains unchanged; removing it is a separate product change.
 The installed service remained
 `0.26.1+86e0d91f964298a6f7a4051997838433d56f7d26` throughout these checks.
 The new developer scenarios were built and tested at
-`4b972e01e58abb598dda3414b0f1473719a1e954`: 1666 Protocol tests and 481 Capture
-tests passed, with a zero-warning Capture build and successful required hosted
+`4b972e01e58abb598dda3414b0f1473719a1e954`: 1666 Protocol tests and 481 `OpenBlade.Capture`
+tests passed, with a zero-warning `OpenBlade.Capture` build and successful required hosted
 checks. Independent review covered the write/readback path and operator recovery.
 
 ### AC and battery round trip: passed
@@ -159,7 +159,7 @@ conditions, without establishing the unique cause of the earlier incident.
 
 The tray, Session Agent, and service stopped before the developer tool ran.
 Fresh identity, ownership, controller, and full-power AC admission applied to
-each setter and restoration. No USBPcap capture ran.
+each setter and restoration.
 
 | Round trip | Confirmed destination | Confirmed restoration |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ each setter and restoration. No USBPcap capture ran.
 | Manual → padless HyperBoost | Paired mode 7/Automatic | Exact paired Balanced/Automatic baseline |
 | Battery limit 80 → 70 → protection Off → 80 | Limit 70 and Off confirmed directly; temporary full charge remained false | Limit 80 with temporary full charge false |
 
-The target-only return used only the captured target commands, with no repeated
+The target-only return used only the recorded target commands, with no repeated
 manual-entry or Balanced preparation. Custom and HyperBoost were entered directly
 from confirmed manual state. No candidate needed an intermediate default. All
 four validators returned success, with no indeterminate partial write or manual

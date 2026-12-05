@@ -4,7 +4,7 @@ These earlier refusals were followed by a
 [successful attended caller-loss test](so6120-guardian-caller-loss-validation.md).
 The historical evidence and outcomes below remain unchanged.
 
-The attended USB-C Balanced attempt on 2026-11-07 used Capture commit
+The attended USB-C Balanced attempt on 2026-11-07 used `OpenBlade.Capture` commit
 `1ceb0112d03f24f0fb1661df266fc691ba9bac0d` on the already admitted RZ09-0581.
 The guardian passed its caller/private-job and console admission while an
 ambient Windows job remained present. This exercises the corrected startup
@@ -12,7 +12,7 @@ path; it does not establish survival of caller loss or an outer job termination.
 
 The baseline refused the fixed half-cycle trial before APPLY:
 
-| Captured field | Value |
+| Recorded field | Value |
 | --- | --- |
 | Profile / fan control | Balanced / Automatic |
 | PWM cycle | 183 |

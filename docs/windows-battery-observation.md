@@ -49,7 +49,7 @@ The current interactive `GetStatus` and `SubscribeStatus` handlers can activate
 user configuration after a cache miss or deferred recovery. That can perform
 hardware work. Protocol-51 compatibility avoids activation but acquires a
 lease that closes thermal admission and changes pending control state.
-Neither route is an inert observer for this experiment. `ObserveState` also
+Neither route is a passive probe for this experiment. `ObserveState` also
 reconciles hardware. No service request is issued by this command.
 
 The current `LiveReadings` contract also lacks per-reading timestamps. Repeated

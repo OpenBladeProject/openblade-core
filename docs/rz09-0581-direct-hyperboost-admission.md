@@ -7,7 +7,7 @@ Balanced padless entry has existing evidence. Silent and Performance passed
 the controlled checks recorded below. Custom Medium/High also passed after
 the initial setup failure was reconciled and reviewed.
 
-The service uses the confirmed starting mode, sends the model's captured
+The service uses the confirmed starting mode, sends the model's reviewed
 HyperBoost pair, and restores the starting mode on exit. For Custom, the existing
 shared restoration path also restores the saved CPU/GPU levels. The factory
 preserves Custom admission and bounds every base mode to overall HyperBoost
@@ -16,9 +16,9 @@ access. Read-only construction cannot gain write access through Custom.
 ## Validation procedure
 
 - Confirm direct Silent, Performance and Custom entry and exact restoration on
-  this laptop through captured, typed, reversible operations. Save the confirmed
+  this laptop through reviewed, typed, reversible operations. Save the confirmed
   baseline, pass fresh exact-device, controller, power and pad checks, apply the
-  captured mode-7 pair, confirm both channels, restore, and confirm restoration.
+  reviewed mode-7 pair, confirm both channels, restore, and confirm restoration.
 - Record the power connector and pad state. Both pad routes use the shared
   transition and restoration handler; one round trip per new base mode validates
   that path. Add a second pad state for concrete eligibility or journaling
@@ -32,8 +32,8 @@ access. Read-only construction cannot gain write access through Custom.
   restoration results before marking the PR ready.
 
 All enable and restoration reports already exist in this model's trusted
-fixtures. New vendor capture is needed only if a concrete protocol uncertainty
-remains; repository guidance permits direct typed validation of captured
+fixtures. New vendor review is needed only if a concrete protocol uncertainty
+remains; repository guidance permits direct typed validation of reviewed
 commands. Never substitute RZ09-0528 evidence for this model's physical results.
 The RZ09-0528 portion of issue #609 was completed by PRs #596 and #610.
 

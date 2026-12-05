@@ -4,7 +4,7 @@ This investigation covers Razer Blade 18 RZ09-0484, USB `1532:02A0`, and
 Synapse product 672. Sources were inspected on 2026-10-18. It identifies
 which features have an exact-model implementation path and which still lack
 one. The work used static source inspection, HTTPS downloads, archive
-extraction, signature checks, and the existing sanitized Observer inventory.
+extraction, signature checks, and the existing sanitized legacy inventory.
 No vendor code, installer, driver operation, input injection, or hardware
 write was executed.
 
@@ -88,7 +88,7 @@ shared RzCommon INF binds that generic child hardware ID. This establishes
 a plausible model-specific control path, but does not complete the
 keyboard interception and output contract.
 
-The existing Observer inventory records a trusted installed
+The existing legacy inventory records a trusted installed
 `RzDev_02a0.sys` with the same 1.0.0.73 version and a different SHA-256:
 `B77F49B11E4012C25A2815791684BE0A9F8DF0CE090797435FE2744CB6DE27A5`.
 The inventory contains no binary with which to determine whether that
@@ -124,7 +124,7 @@ also distinguishes 2023-and-older Blade models. Absence of THX resources in
 the product-672 Synapse manifest therefore does not mean that this laptop
 lacks THX audio.
 
-The original Observer bundle did not provide an audio-stack inventory.
+The original legacy bundle did not provide an audio-stack inventory.
 The subsequent [legacy THX interface review](thx-legacy-interface.md) establishes
 an exact-model experimental COM backend for installed RZ09-0484 components,
 separate from the modern `rznb11` and `rznb12` APIs. Runtime admission verifies
@@ -132,9 +132,9 @@ the actual bound service/APO catalogs and typed responses. The original endpoint
 FX binding and fresh-install sequence remain unresolved; another model's package
 does not supply that evidence.
 
-These native contracts are reviewed separately from firmware captures.
+These native contracts are reviewed separately from firmware command evidence.
 Physical SnapTap and legacy THX validation on RZ09-0484 remains pending.
-Another USB capture would not establish the missing THX installation binding.
+Further firmware command evidence would not establish the missing THX installation binding.
 Static findings do not establish physical input enforcement, audible audio
 processing, independent setting readback or restoration.
 
@@ -167,15 +167,14 @@ the two laptops on which they were validated. NVIDIA temperature uses NVML
 only while the GPU is known to be active. Neither reader loads a Synapse DLL.
 
 The reviewed Product 672 sources did not supply another Windows CPU-temperature
-provider or an exact Blade 18 ACPI-to-CPU mapping. The existing Observer bundle
+provider or an exact Blade 18 ACPI-to-CPU mapping. The existing legacy bundle
 reported an available root/wmi MSAcpi_ThermalZoneTemperature query with zero
 rows. That does not prove that PDH has no usable counter, but it supplies no
-missing path. The recorded Observer version collected WMI without the PDH counters
-OpenBlade reads. [Observer PR #21](https://github.com/OpenBladeProject/synapse-observer/pull/21)
-adds a bounded, read-only check of both known TZRZ paths, recording API and
-counter status, units and measured values separately from WMI. A local
-read-only temperature check can establish availability without a USB capture or
-fan write. Another capture of fan commands would not establish that path.
+missing path. The recorded legacy inventory collected WMI without the PDH counters
+OpenBlade reads. A bounded, read-only local check of both known TZRZ paths,
+recording API and counter status, units and measured values separately from
+WMI, can establish availability without a fan write. Further fan command
+evidence would not establish that path.
 
 Shared middleware monitoring selects measured Temperatures.Package current,
 minimum and maximum values. Its fixed Temperature:100 chart limit is not a
@@ -258,7 +257,7 @@ readback must confirm both the requested flag and unchanged charge policy.
 An ambiguous result pauses writes, and recovery rereads both fields without
 replaying the setter. Other models do not inherit this admission.
 
-## Temporary full charge in the Observer recording
+## Temporary full charge in the legacy recording
 
 The October 17 bundle marks battery.temporaryFullCharge and its query as
 NotInvestigated. It contains three 07/8F [00] query requests and three
