@@ -86,6 +86,13 @@ fn named(n: u8, name: &str) -> Value {
 fn files_with(mode: i32, always_override: bool, refresh_rate: i32) -> MemoryFiles {
     let files = MemoryFiles::default();
     files.profiles(1);
+    commit_lighting(&files, mode, always_override, refresh_rate);
+    files
+}
+
+/// Commits `files`' profiles and preferences with the given lighting
+/// members.
+fn commit_lighting(files: &MemoryFiles, mode: i32, always_override: bool, refresh_rate: i32) {
     let mut document = files.document(PREFERENCES);
     let preferences = &mut document["preferences"];
     preferences["keyboardLightingControlMode"] = json!(mode);
@@ -93,7 +100,6 @@ fn files_with(mode: i32, always_override: bool, refresh_rate: i32) -> MemoryFile
     preferences["lightingRefreshRate"] = json!(refresh_rate);
     files.put(PREFERENCES, document);
     files.commit_configuration();
-    files
 }
 
 fn saved(files: &MemoryFiles) -> Value {
@@ -664,3 +670,27 @@ async fn a_saved_mode_is_recorded_in_the_history() {
     );
     rig.stop().await;
 }
+
+/// The control mode takes the device-free preferences capture, as managed
+/// admits it with the active session and an admitted configuration: a
+/// competing controller, which refuses every write capture, refuses neither
+/// the unchanged mode nor the switch back from Windows Dynamic Lighting.
+#[tokio::test]
+async fn a_competing_controller_does_not_refuse_the_control_mode() {
+    for (saved_mode, expected) in [(0, ALREADY), (1, SAVED)] {
+        let files = files_with(saved_mode, true, 1);
+        let rig = Rig::new(files.clone());
+        rig.get().await;
+        rig.custody.controller.store(true, Ordering::Release);
+        let before = written(&rig);
+        assert_eq!(
+            reply(&rig.request(mode(1, 0)).await),
+            (0, expected),
+            "{saved_mode}"
+        );
+        assert_eq!(saved(&files), json!([0, true, 1]), "{saved_mode}");
+        assert_eq!(written(&rig), before, "{saved_mode}");
+        rig.stop().await;
+    }
+}
+

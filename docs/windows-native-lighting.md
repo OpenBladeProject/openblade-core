@@ -598,7 +598,7 @@ Four are served:
 | `setIndependentLightingOverride` | Blocked, "The exact model has no independent lighting contract." No gate. |
 | `pushUniformLightingFrame` | Blocked: standby, then the delegation, then unavailable controls, then "Uniform host-rendered lighting is unavailable for this laptop." No gate. |
 | `setKeyboardLightingControlMode(WindowsDynamicLighting)` | Blocked, "Windows Dynamic Lighting is not available for this keyboard.", before the saved mode is compared |
-| `setKeyboardLightingControlMode(OpenBlade)` | under the gate: Stored "already" unless the saved mode delegates; otherwise the mode is saved, the other preferences kept, and the status published with managed's message, "OpenBlade keyboard lighting control is enabled. No lighting change was applied.", which the diagnostic history records as a Stored summary |
+| `setKeyboardLightingControlMode(OpenBlade)` | under the gate and the device-free preferences capture (the session's exact identity, with no lifecycle, power or competing-controller admission, as managed admits it): Stored "already" unless the saved mode delegates; otherwise the mode is saved, the other preferences kept, and the status published with managed's message, "OpenBlade keyboard lighting control is enabled. No lighting change was applied.", which the diagnostic history records as a Stored summary |
 | `reportWindowsDynamicLightingAdvisory` | under the gate: the control session, then Blocked "does not match the verified laptop", since the exact model is not a listed LampArray model |
 
 `setExternalLightingOverridePolicy`, `setLightingSuppression`,
@@ -651,9 +651,7 @@ replayed by `service_status/lighting_ops_tests.rs` and
   managed's defaults while the configuration is quarantined, so a fenced
   aggregate replies "already" as managed does after a quarantined load.
   Managed, quarantined after it loaded the delegation, replies Blocked with
-  the quarantine text. A request capture the mode cannot take (a competing
-  controller, a locked session) is refused before the save, where managed
-  saves.
+  the quarantine text.
 - The saved mode's publication keeps the renderer ownership, where managed
   publishes None with it until its next status. Its message leads every
   view, followed by the standing diagnostics each native view appends.

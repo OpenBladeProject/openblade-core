@@ -8,7 +8,7 @@
 //! | `setIndependentLightingOverride` | IndependentLighting.cs 20-24: no gate, the published capability | the same, `independent_override` |
 //! | `pushUniformLightingFrame` | ServiceControlRuntime.cs 5497-5534: no gate, the low-power gate, the delegation and the cached status | the same, `uniform_frame` |
 //! | `setKeyboardLightingControlMode(WindowsDynamicLighting)` | 3739-3745: under the gate, the published LampArray capability | the same refusal before the gate: it reads nothing the gate orders |
-//! | `setKeyboardLightingControlMode(OpenBlade)` | 3726-3851: under the gate, compare, save, publish | the same under the gate and the request capture (`keep_openblade_control`) |
+//! | `setKeyboardLightingControlMode(OpenBlade)` | 3726-3851: under the gate, compare, save, publish | the same under the gate and the device-free preferences capture (`keep_openblade_control`) |
 //! | `reportWindowsDynamicLightingAdvisory` | WindowsDynamicLighting.cs 69-91: under the gate, the session, then the verified listed model | the same, `advisory_report` |
 //!
 //! None of them reaches the lighting job, the renderer or a store other
@@ -18,12 +18,10 @@
 //! does not have (a capability no native record publishes) replies
 //! managed's unsupported text and changes nothing.
 //!
-//! Deviations, each named by a test: the uniform ladder reads any external
-//! power as unavailable controls, since native's metadata publishes every
+//! Deviation, named by a test: the uniform ladder reads any external power
+//! as unavailable controls, since native's metadata publishes every
 //! external power as unknown (3), where managed may admit fresh evidence and
-//! then refuse on the capability; and a capture the control mode cannot take
-//! (a competing controller, a locked session) is refused before the save,
-//! where managed saves in memory.
+//! then refuse on the capability.
 use super::*;
 use crate::{
     installed::readiness::thermal_mutation::ReadCustody,
@@ -195,6 +193,12 @@ impl Runtime {
     /// publish. Managed compares its in-memory preferences, which are its
     /// defaults while the configuration is quarantined, so a quarantined
     /// aggregate replies "already" too.
+    ///
+    /// It takes the device-free preferences capture
+    /// (`Runtime::preferences_storage`): the session's exact identity, with
+    /// no lifecycle, power or competing-controller admission, since managed
+    /// admits it with the active session and an admitted configuration and
+    /// touches no device.
     async fn keep_openblade_control(
         &self,
         mailbox: &MailboxSource,
@@ -214,12 +218,11 @@ impl Runtime {
         reader.custody().verify_integrity()?;
         let unavailable =
             |error: io::Error| Outcome::blocked(format!("{PREFERENCES_UNAVAILABLE}: {error}"));
-        let (storage, fresh) = match self.capture_intent(sid, caller.session, reader.custody()) {
-            Ok(captured) => captured,
+        let storage = match self.preferences_storage(sid, caller.session, reader.custody()) {
+            Ok(storage) => storage,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => return refused(unavailable(error)),
         };
-        fresh.verify_health()?;
         // The projection a preference save retains, so this user's
         // preferences show in status.
         reader.retain_policy(self.thermal_policy(sid.into(), caller.session, reader.custody()));

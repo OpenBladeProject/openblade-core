@@ -5,7 +5,10 @@ use super::thermal_drift;
 use super::thermal_gpu;
 #[cfg(feature = "service-fan-mutation-v2")]
 use super::thermal_native::CleanupGuard;
-#[cfg(feature = "service-firmware-override-v1")]
+#[cfg(any(
+    feature = "service-firmware-override-v1",
+    feature = "service-lighting-policy-v1"
+))]
 use super::thermal_native::PreferencesGuard;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_native::StorageGuard;
@@ -448,7 +451,10 @@ impl Fresh for StorageGuard {
         self.authorize_storage()
     }
 }
-#[cfg(feature = "service-firmware-override-v1")]
+#[cfg(any(
+    feature = "service-firmware-override-v1",
+    feature = "service-lighting-policy-v1"
+))]
 impl Fresh for PreferencesGuard {
     fn verify_health(&self) -> io::Result<()> {
         self.verify_health()
@@ -472,7 +478,10 @@ pub(super) enum Capture {
     /// Saving the user's preferences and touching no device, in any
     /// lifecycle, power or controller state (`PreferencesGuard`); its `Fresh`
     /// never authorizes a read or write.
-    #[cfg(feature = "service-firmware-override-v1")]
+    #[cfg(any(
+        feature = "service-firmware-override-v1",
+        feature = "service-lighting-policy-v1"
+    ))]
     Preferences,
 }
 type Factory =
@@ -1180,7 +1189,10 @@ impl Runtime {
                         sid.to_owned(),
                         session,
                     )?,
-                    #[cfg(feature = "service-firmware-override-v1")]
+                    #[cfg(any(
+                        feature = "service-firmware-override-v1",
+                        feature = "service-lighting-policy-v1"
+                    ))]
                     Capture::Preferences => PreferencesGuard::capture(
                         origin.clone(),
                         custody.clone(),

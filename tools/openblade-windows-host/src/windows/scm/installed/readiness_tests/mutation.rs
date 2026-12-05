@@ -1653,7 +1653,10 @@ impl Rig {
             }
             // Production's preferences capture checks the session identity
             // alone: no lifecycle epoch, power or controller admission.
-            #[cfg(feature = "service-firmware-override-v1")]
+            #[cfg(any(
+                feature = "service-firmware-override-v1",
+                feature = "service-lighting-policy-v1"
+            ))]
             if admission == crate::installed::readiness::thermal_mutation::Capture::Preferences {
                 return Ok((storage.clone(), fresh.clone()));
             }
