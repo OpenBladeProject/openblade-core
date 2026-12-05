@@ -2345,6 +2345,7 @@ impl Runtime {
     /// `GpuOverclock` ReadWrite record: a saved GPU clock effect is then
     /// restorable intent (managed `IsSupportedHyperBoostRestoreIntent`), and
     /// every step but a HyperBoost entry applies it.
+    #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn gpu_lane_composed(&self) -> bool {
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         return self.gpu.get().is_some();
