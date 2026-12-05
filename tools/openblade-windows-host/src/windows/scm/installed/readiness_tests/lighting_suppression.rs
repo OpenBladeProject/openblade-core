@@ -15,7 +15,6 @@ const NOT_ENABLED: &str = "The requested lighting power policy is not enabled.";
 const UPDATED: &str = "Lighting power policy state was updated.";
 const DEFERRED_EXTERNAL: &str =
     "Lighting power policy state was recorded without changing externally controlled lighting.";
-const DEFERRED_LOW_POWER: &str = "Lighting power policy state was recorded without a firmware write while the low-power gate is active.";
 const DELEGATED: &str = "Keyboard lighting is delegated to Windows Dynamic Lighting. OpenBlade did not write the keyboard.";
 const ENABLED: &str = "OpenBlade will reapply its last lighting effect after external changes.";
 const DISABLED: &str = "OpenBlade will preserve confirmed external lighting changes.";
@@ -361,6 +360,7 @@ fn table_empty(rig: &Rig) -> bool {
 #[cfg(feature = "service-profile-triggers-v1")]
 mod triggers {
     use super::*;
+    const DEFERRED_LOW_POWER: &str = "Lighting power policy state was recorded without a firmware write while the low-power gate is active.";
     use openblade_domain::power_setting::{PBT_POWERSETTINGCHANGE, PowerSetting};
     use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
 
