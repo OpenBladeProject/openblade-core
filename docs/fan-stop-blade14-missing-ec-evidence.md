@@ -180,4 +180,4 @@ For any supplied source, review ingress/completion, independent actual-PWM and
 tach observation, every configured fan channel, zero-duty handling and exact
 Automatic restoration before proposing a profile. Existing two-fan contracts
 provide software reuse only after that model's own evidence is complete.
-No further hardware capture or physical test was requested by this review.
+No further hardware recording or physical test was requested by this review.

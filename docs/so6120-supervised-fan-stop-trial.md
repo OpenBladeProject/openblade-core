@@ -18,7 +18,7 @@ The [service guardian integration](so6120-stop-auto-guardian.md) supplies the
 backend through a separately packaged native owner. Exact-device evidence and
 backend availability determine `SupportsFanStop`; fresh entry admission remains
 separate. The old Battery Saver HID/RPM stop path remains disabled. The control
-does not run Capture or install a driver. An existing developer attempt marker
+does not run the developer validation tool or install a driver. An existing developer attempt marker
 blocks acquisition until independently reconciled. Service IPC version 75 carries
 the typed request and pending confirmation states; this requires a coordinated
 product update rather than a tray-only deployment.
@@ -47,12 +47,12 @@ tests do not establish physical validation of the installed path.
 ## Attended result on 2026-11-06
 
 Run `8b5cc38d-0864-4f0a-9ad7-1eb68b1254c7` used the reviewed candidate
-`ae26bd6c9501448861672908297f8443534e8089` in USB-C Balanced. The captured
+`ae26bd6c9501448861672908297f8443534e8089` in USB-C Balanced. The recorded
 cycle was 183. Complete observations showed the following progression:
 
 | Stage | Actual PWM | Raw tach |
 |---|---|---|
-| Captured Auto baseline | 51/43 | 22/19 |
+| Recorded Auto baseline | 51/43 | 22/19 |
 | Confirmed half-cycle spin | 91/91 | 36/36 |
 | First fan zeroed | 0/91 | 13/36, then 0/36 |
 | Both zeroed | 0/0 | 0/12 |
@@ -99,12 +99,12 @@ or limits, and no production fan-stop control has been enabled.
 `validate-so6120-balanced-pwm-stop --plan` is offline. The attended command
 uses the same exact host, firmware provenance, driver, controller, power,
 thermal, ownership, console and one-shot admission as the
-[supervised PWM runner](so6120-supervised-pwm-trial.md). Keep the captured
+[supervised PWM runner](so6120-supervised-pwm-trial.md). Keep the recorded
 USB-C Balanced/Automatic profile; no preparatory profile or RPM command is
 needed. USB-C is operator-reported context, while Windows confirms external
 power.
 
-The approved plan fixes both initial targets at half the captured cycle,
+The approved plan fixes both initial targets at half the recorded cycle,
 rounded down, and fixes the following targets at zero. Cycle 183 yields
 `91/91 -> 0/0 -> Auto`. The new policy is included in the plan digest. Old
 strict +4, bounded +4 and half-cycle approvals keep their previous meanings.
@@ -150,7 +150,7 @@ RPM scale or independent mechanical proof from a raw zero.
 
 ## Restoration and failure handling
 
-The existing generic Auto exit restores the captured normal selector first,
+The existing generic Auto exit restores the recorded normal selector first,
 confirms Manual00, then restores F0 and any staging bytes that differ from
 the saved state. It does not return to 91 before Auto. If a confirmed zero
 already equals a saved staging byte, the durable checkpoint resolves that

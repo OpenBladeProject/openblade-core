@@ -35,12 +35,12 @@ detect every swap between powered connectors. Keep the power connection
 unchanged throughout the attempt. The runner adds no power-classification
 HID command and makes no claim of independent connector verification.
 
-Capture actual PWM, cycle, selector, manual flag, override, staging, policy
+Read actual PWM, cycle, selector, manual flag, override, staging, policy
 and active-state bytes through ordered bank-zero A0 reads. The readings are
 not an atomic snapshot. The +4 commands derive **actual PWM + 4 raw counts on each fan**;
 both need at least four counts of headroom. Do not clamp or silently
 recalculate the targets. Display the complete baseline and derived plan,
-then require approval of that exact in-memory plan and captured profile. The
+then require approval of that exact in-memory plan and recorded profile. The
 fixed command, journal identity and baseline selector must agree.
 
 New plans allow normal Automatic PWM drift: at each existing entry-write
@@ -55,7 +55,7 @@ the dwell is still required. These sequential reads cannot eliminate the
 read-to-publication race.
 
 A separate fixed Balanced command, `validate-so6120-balanced-pwm-half-cycle`,
-derives both targets as `floor(captured cycle / 2)`. At the observed cycle 183,
+derives both targets as `floor(recorded cycle / 2)`. At the observed cycle 183,
 that is `91/91`. Its hash-bound policy requires each fixed target to be strictly
 above the fresh actual reading at every existing entry gate. It has no raw-value
 option, target rebasing or extra setting write. It is intended to tolerate an
@@ -73,7 +73,7 @@ HID RPM response's scale is not automatically applicable to these EC fields.
 The fixed sequence stages B8/B9, enables the owned F0.6 permission and
 publishes selector FE last. Every A1 has a separate admitted A0 confirmation
 and mapped-state observation. Observe actual PWM, wait one second, observe
-again and explicitly return to Auto. Handback restores the captured normal
+again and explicitly return to Auto. Handback restores the recorded normal
 selector directly, confirms Manual00, then restores only the changed owned
 override and original staging bytes. It does not restore sampled actual PWM
 over firmware Automatic, send a paired HID Auto command or detour through
@@ -225,7 +225,7 @@ record and confirmed native handle release. A safely restored cancellation
 is reported separately from a successful trial.
 
 After verified restoration, close and actual process exit, manually reopen
-OpenBlade through its normal shortcut. Confirm the captured profile/Automatic and unchanged
+OpenBlade through its normal shortcut. Confirm the recorded profile/Automatic and unchanged
 saved intent through normal status. If any completion, close or restoration
 result is unresolved, leave it stopped and review the retained evidence.
 Normal Auto may naturally report zero RPM; that alone does not invalidate

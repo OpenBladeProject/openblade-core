@@ -73,6 +73,11 @@ internal static class ExperimentalBladeModels
                         ? "IndependentKeyboardBrightness" : "IndependentKeyboardBrightnessAndLogo",
                         "SynapseSourceBackedWithoutPhysicalValidation", sources) }
                     : []),
+                .. (ExperimentalBladePort.UsesIntentOnlyMatrixEffects(model)
+                    ? new ExperimentalFeatureEvidence[] { new("KeyboardBuiltInEffectsWithoutEffectReadback",
+                        "SynapseAndUpstreamSourceBackedWithoutPhysicalValidation",
+                        ["evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json", .. sources]) }
+                    : []),
                 .. (ExperimentalBladePort.SupportsReviewedMcuLighting(model)
                     ? new ExperimentalFeatureEvidence[] { new("ActiveKeyboardLightingAndBrightness",
                         "ExactMcuAndSynapseSourceBackedWithoutPhysicalValidation",
@@ -142,6 +147,8 @@ internal static class ExperimentalBladeModels
                     ? "KeyTriggeredEffectsSequencesAndHyperBoost"
                     : ExperimentalBladePort.SupportsReviewedMcuLighting(model)
                     ? "CustomFramesAdditionalEffectsAndHyperBoost"
+                    : ExperimentalBladePort.UsesIntentOnlyMatrixEffects(model)
+                    ? "HostDrawnEffectsFramesAndHyperBoost"
                     : ExperimentalBladePort.SupportsIndependentLighting(model)
                     ? "KeyboardEffectsFramesAndHyperBoost" : "LightingAndHyperBoost", "NotEstablished", sources),
             ];

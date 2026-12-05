@@ -1,7 +1,7 @@
 # Blade 16 RZ09-0581 regional lighting
 
 The exact SO6120 MCU 1.07 image contains six regional 6x17 keyboard descriptor
-maps. The former capture-derived hole mask matches its ANSI map at `0xB345`.
+maps. The former hole mask, derived from legacy evidence, matches its ANSI map at `0xB345`.
 Other maps put Enter at slot 48 and the regional key beside Enter at slot 64;
 the ANSI mask forced both black. Usage `64` (the additional ISO key) occupies
 slot 70 on the ISO maps. This is a source-backed explanation for issue #957,
@@ -110,7 +110,7 @@ stop-on-ambiguity behavior and restoration requirements remain in force.
 This review grants no hardware writes, installation, firmware update, new
 commands or unattended validation authority.
 
-Existing captured rendering/calibration assets may continue to define the legacy
+Existing recorded rendering/calibration assets may continue to define the legacy
 canvas appearance. They are not command or regional-layout authority and must
 not gate hardware admission; the exact-model source proof owns that boundary.
 

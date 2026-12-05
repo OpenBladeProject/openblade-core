@@ -144,9 +144,9 @@ commands to any model.
 - Reading: any `07/8F` value made of the four defined bits decodes, and
   temporary full charge is bit `0x04`. Wrong lengths and undefined bits (`0x10`
   to `0x80`) are still rejected and the rejected bytes are kept in diagnostics.
-- Writing: OpenBlade's only captured payloads are enable `04` and cancel `00`.
+- Writing: OpenBlade's only recorded payloads are enable `04` and cancel `00`.
   Each is a whole byte, so by the bit table it would also turn off any other
-  setting that is on; that combination has not been captured. Before every
+  setting that is on; that combination has not been recorded. Before every
   `07/0F` write, explicit or automatic, OpenBlade reads `07/8F` again in the
   same write session and sends the write only if that read is `00` or `04`. If
   CPU boost, maximum fan speed, or local dimming is on, the write is refused
@@ -156,5 +156,5 @@ commands to any model.
   full charge validation run applies the same check before its enable and its
   cancel.
 - OpenBlade does not write combined payloads such as `08` or `0C`. Read-modify-write
-  needs capture and reversible validation of those payloads before it can be
+  needs MCU firmware review and reversible validation of those payloads before it can be
   admitted.

@@ -186,6 +186,21 @@ public sealed class ExperimentalEvidenceCatalogTests
                         feature.Sources[1]);
                     Assert.Equal("Pending", snapshot.PhysicalValidation);
                 }
+                else if (feature.Feature == "KeyboardBuiltInEffectsWithoutEffectReadback")
+                {
+                    // RZ09-0370 has no keyboard MCU image; its effect review is
+                    // the local record plus the exact product 624 sources.
+                    Assert.Equal((ushort)0x0270, model.ProductId);
+                    Assert.Equal("SynapseAndUpstreamSourceBackedWithoutPhysicalValidation", feature.Basis);
+                    Assert.Equal("evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json",
+                        feature.Sources[0]);
+                    Assert.All(feature.Sources.Skip(1), source =>
+                    {
+                        Assert.StartsWith("https://apps.razer.com/synapse/products/624/", source);
+                        Assert.Matches(@";SHA256=[0-9A-F]{64}$", source);
+                    });
+                    Assert.Equal("Pending", snapshot.PhysicalValidation);
+                }
                 else if (model.ThermalPolicy is not null)
                 {
                     Assert.Equal("Supported", snapshot.SupportStatus);

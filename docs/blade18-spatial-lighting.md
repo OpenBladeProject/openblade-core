@@ -2,7 +2,7 @@
 
 PR [#786](https://github.com/OpenBladeProject/openblade-core/pull/786) adds
 experimental Reactive, Ripple and Tidal for exact RZ09-0484 / 1532:02A0.
-The map and effect semantics come from Synapse. No further capture is needed
+The map and effect semantics come from Synapse. No further evidence is needed
 to implement them. OpenBlade appearance and restoration on this laptop remain
 unvalidated; this is source-backed experimental support.
 
@@ -113,7 +113,7 @@ black, secondary, black, black. Random colors use the native 24-color palette:
 RGB channels 0/128/255, excluding grayscale. OpenBlade uses deterministic
 per-wave choices; it does not reproduce Synapse's random seed. Continuous
 sampling approximates native pixel rasterization, so this is not a claim of
-pixel-for-pixel equivalence. No other laptop's captured effect frames or key
+pixel-for-pixel equivalence. No other laptop's recorded effect frames or key
 mask are used.
 
 ## Runtime and verification

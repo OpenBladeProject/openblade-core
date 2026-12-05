@@ -125,7 +125,7 @@ the flush acknowledgement. The persistent attempt marker also survives
 failure (`So6120WindowsDirectDutyPlatform.cs:328-347`). Do not delete it to
 make a restarted helper look like a fresh attempt.
 
-The reviewed handback is direct: restore the captured normal selector, confirm
+The reviewed handback is direct: restore the recorded normal selector, confirm
 normal mode/manual state, then restore owned override/staging bytes. It does
 not first return to half-cycle duty, clear the whole override byte, or select
 a default performance profile
@@ -186,7 +186,7 @@ crashes and would not close the OS/native-hang boundary.
 
 ## Supervised guardian integration
 
-The four supervised PWM commands now launch a separate Capture guardian. The
+The four supervised PWM commands now launch a separate `OpenBlade.Capture` guardian. The
 client holds no hardware resources and sends only heartbeats and an Auto
 request through one inherited anonymous pipe. The owner performs both existing
 BASELINE and APPLY prompts in its own console, creates the same one-shot journal
@@ -336,7 +336,7 @@ confirmed the job-membership refusal. The native child escaped an immediate
 breakaway-enabled kill-on-close job but remained in an outer job. A local WMI
 probe, including explicit breakaway creation flags, also retained job membership.
 The named-job WMI provider returned no instances, leaving ownership unresolved.
-No driver, hardware backend or Capture session was linked into these probes.
+No driver, hardware backend or `OpenBlade.Capture` session was linked into these probes.
 
 Windows [nested-job breakaway](https://learn.microsoft.com/en-us/windows/win32/procthread/nested-jobs)
 can stop at an ancestor that forbids it. Windows

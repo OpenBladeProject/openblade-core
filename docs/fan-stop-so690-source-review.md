@@ -87,7 +87,7 @@ RPM bookkeeping is separate from the measured tach fields; the latter are
 updated by the counter path and divided by 100 at `13A50` onward.
 
 Without permission, FE falls back to the saved factory selector at `15172`.
-That is not an exact restoration. The guardian restores the captured normal
+That is not an exact restoration. The guardian restores the saved normal
 selector first, observes Manual zero, then restores owned F0 and staging bytes.
 Normal selectors 0..7 follow `14D4C..14DA0` and the ordinary feedback policy;
 FE does not overwrite the previous normal-selector cache `8034F`. A normal

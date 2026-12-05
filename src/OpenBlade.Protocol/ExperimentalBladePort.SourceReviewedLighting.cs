@@ -18,6 +18,14 @@ internal sealed partial class ExperimentalBladePort
     private static bool SupportsOnlyIndependentLighting(ExperimentalBladeModel model) =>
         SupportsIndependentLighting(model) && !SupportsReviewedMcuLighting(model);
 
+    // RZ09-0370 (Synapse product 624): the exact product backend, pinned OpenRazer
+    // (RazerBlade142021) and OpenRGB (blade_14_2021_device) all select the keyboard
+    // effect through the standard 03/0A matrix setter, and none has an effect getter.
+    // Like Synapse, OpenBlade applies its own selection without firmware readback. See
+    // evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json.
+    internal static bool UsesIntentOnlyMatrixEffects(ExperimentalBladeModel model) =>
+        model.ProductId == 0x0270;
+
     private static bool UsesLegacyReviewedMcuEffectSetter(ExperimentalBladeModel model) =>
         model.ProductId is 0x0245 or 0x028A or 0x028B or 0x028C;
 
