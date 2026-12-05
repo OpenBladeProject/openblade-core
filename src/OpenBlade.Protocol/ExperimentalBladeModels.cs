@@ -465,6 +465,14 @@ internal static class ExperimentalBladeModels
             "main.6098ef0f83a9cd1c24a9.js", "rzDevice25.7fc62fb8a269279f7b9e.js",
             "940EE59B6B034BEE82B77779323617F817D8D400F7BF526058BFD10CDC1568BA", false,
             cpuBoost: true, turbo: false, silent: false, balancedDc: false, batteryProtection: false),
+        // Three linuxhw DMI reports give this exact product. Product 633 (Dana17-7)
+        // runs the same normalized command, policy and LED modules as product 630,
+        // with its own 2300-4300 RPM fan bounds and CPU Boost selector.
+        // See evidence/source-reviewed-blades/2026-12-05-rz09-0406.json.
+        CreateSourceReviewed("RZ09-0406", "Blade 17 (Mid 2021) - RZ09-0406", 0x0279,
+            "main.e2f29f1598d49b9bac9f.js", "rzDevice25.5079399440268029b181.js",
+            "D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C", false,
+            cpuBoost: true, turbo: false, silent: false, balancedDc: false, batteryProtection: false),
         // CPU Boost requires an EC update; no readable exact-model EC admission is established.
         CreateSourceReviewed("RZ09-0330", "Blade 15 Advanced Model (Early 2020) - RZ09-033", 0x0253,
             "main.11dfb9173b8a1c795ffd.js", "rzDevice25.1dbf16d259718708f12a.js",
@@ -555,6 +563,14 @@ internal static class ExperimentalBladeModels
                 "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrixBladeWattage.cb42c79fefbfdc6d1216.js;SHA256=E75F29F664214B9F08295F22CBDB2B75614E0D0240B0D0044E18DE2ED1621325",
                 "https://apps.razer.com/synapse/products/630/ui/static/js/main.64a01e0e.js;SHA256=1C5A6D450F5E544FE8855FFF92D95BC3ABCE2697574CC58D37AA76817D9F95E5",
                 "https://apps.razer.com/synapse/products/630/mw/rzDevice25LedMatrix.0bdbcce58345eb489009.js;SHA256=CAFDC975CC5A5E1B69EE0145B84B91B52EF6AFDABE19BF2B481067A58A3B8279"],
+            633 => [
+                "https://apps.razer.com/synapse/products/633/mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
+                "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js;SHA256=3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+                "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js;SHA256=D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C",
+                "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBlade.1d07e020522b6a26096a.js;SHA256=A47F3E25DA74A16417070B1B9A9C1C01C48DC66DC08A28B20F0CD40479F6FFB9",
+                "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrixBladeWattage.e9fcab63cca8685c9d42.js;SHA256=FB62FF97EE0DAEE11F1B189F3F4B9934D75DF3CCC3CF9DDB860BFC6FE6337F3D",
+                "https://apps.razer.com/synapse/products/633/ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
+                "https://apps.razer.com/synapse/products/633/mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"],
             581 => [
                 "https://apps.razer.com/synapse/products/581/mw/main.450b813b36b314f7abf0.js;SHA256=F7A863CF5E95D94539ABD3F4C29076E1710901B5D02624EFDC0275265C651D7A",
                 "https://apps.razer.com/synapse/products/581/mw/6737.f49b9965ecd5cf011e43.js;SHA256=5B11C5CD3E26BBD74DAC7A98413AB31315DAFEFAD5B783DBF0CF014E6A33D017",

@@ -4,11 +4,11 @@ namespace OpenBlade.Protocol.Tests;
 
 public sealed partial class SourceReviewedBladeModelTests
 {
-    private static readonly int[] EarlyAcOnlyProductIds = [0x0270, 0x0276];
+    private static readonly int[] EarlyAcOnlyProductIds = [0x0270, 0x0276, 0x0279];
 
     private static bool IsEarlyAcOnly(int product) => EarlyAcOnlyProductIds.Contains(product);
 
-    public static TheoryData<int> EarlyProducts => new() { 0x0270, 0x0276, 0x028C, 0x028A, 0x028B };
+    public static TheoryData<int> EarlyProducts => new() { 0x0270, 0x0276, 0x0279, 0x028C, 0x028A, 0x028B };
     public static TheoryData<int> EarlyBatteryProducts => new() { 0x028C, 0x028A, 0x028B };
 
     [Theory]
@@ -163,6 +163,7 @@ public sealed partial class SourceReviewedBladeModelTests
     [Theory]
     [InlineData(0x0270)]
     [InlineData(0x0276)]
+    [InlineData(0x0279)]
     public async Task EarlyBatteryHandback_PreservesRawZeroAndUnknownBatteryState(int product)
     {
         var session = new Session { Mode = 0, Manual = 1, Adapter = [0, 0x11] };

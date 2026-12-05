@@ -15,6 +15,7 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x026F, false },
         { 0x0270, true },
         { 0x0276, true },
+        { 0x0279, true },
         { 0x02B6, true },
     };
 

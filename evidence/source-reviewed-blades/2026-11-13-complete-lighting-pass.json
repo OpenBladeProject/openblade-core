@@ -353,6 +353,31 @@
       "physicalValidation": "Pending for these additions."
     },
     {
+      "model": "RZ09-0406",
+      "pid": "0279",
+      "primaryEvidence": "Exact-model Synapse independent fields (product 633, normalized-identical to reviewed product 630 LED and command modules); pinned OpenRazer/OpenRGB setter cross-check after MCU inventory",
+      "mcuAvailabilityRecord": "2026-11-13-mcu-availability.json",
+      "upstreamReview": "2026-11-13-upstream-lighting.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [],
+      "independentFieldControls": true,
+      "frameTransport": "Upstream setters are evidence only; independent firmware effect baseline/restoration is not established.",
+      "geometry": "Not admitted by this backend; exact upstream declarations are recorded separately.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Independent brightness and available logo fields; keyboard effect/RGB unavailable.",
+      "restoration": "Field-specific baseline and readback; no effect or pixel write.",
+      "gaps": [
+        "No exact-model keyboard MCU located in reviewed sources.",
+        "Upstream effect getters use software intent, without an independently confirmed firmware baseline."
+      ],
+      "physicalValidation": "Pending for these additions."
+    },
+    {
       "model": "RZ09-0421",
       "pid": "028A",
       "primaryEvidence": "Exact keyboard MCU setters, active bank getter and renderer consumers; selected exact-model vendor UI for labels.",
