@@ -1,13 +1,12 @@
 # RZ09-0528 support migration guide
 
-> Historical record: references to `openblade-captures`, USBPcap, private
-> brokers, and their commands below describe completed work and are not current
-> collection instructions. The sanitized artifacts still required by core are
+> Historical record: references to `openblade-captures`, private brokers, and
+> their commands below describe completed work and are not current
+> instructions. The sanitized artifacts still required by core are
 > stored under [`evidence/legacy-captures`](../evidence/legacy-captures), with
 > source paths, the pinned source revision, and SHA-256 hashes in the
-> [provenance map](../evidence/provenance.json). Use
-> [Synapse Observer](https://github.com/OpenBladeProject/synapse-observer) for
-> new observations.
+> [provenance map](../evidence/provenance.json). New evidence comes from the
+> exact model's Synapse files, MCU firmware and BIOS images.
 
 This guide is the handoff record for extending OpenBlade support to the Razer
 Blade 16 `RZ09-0528`, BIOS `2.02`, USB `1532:02C6`.
@@ -24,8 +23,8 @@ Use `feat/rz09-0528-full-support` in:
 - `openblade-captures`
 - `openblade-docs`
 
-Keep capture evidence, production code, and public documentation in separate
-commits. Never commit raw captures, serial numbers, HID paths, local user paths,
+Keep evidence, production code, and public documentation in separate
+commits. Never commit raw recordings, serial numbers, HID paths, local user paths,
 or device-instance identifiers.
 
 ## Current production status
@@ -45,14 +44,14 @@ model-independent operating-system APIs.
 | Exact host and HID identity | Admitted | Model, BIOS, PID, usage `0001:0002`, and 91-byte feature reports |
 | Keyboard-brightness query | Admitted | `03/83`, arguments `010500` |
 | Keyboard-brightness setter | Admitted | `03/03`, arguments `0105xx` |
-| Lighting effects and logo | Effect bases admitted; parameters partial | Keyboard Off plus Ambient Awareness, Audio Meter, Breathing, Fire, Reactive, Ripple, Spectrum Cycling, Starlight, Static, Tidal, Wave, and Wheel are production-admitted on the exact installed build. Logo Off/Static/Breathing is admitted with selector `00`. Effect-specific parameter combinations retain their individual captured status; no matrix/effect getter is inferred |
+| Lighting effects and logo | Effect bases admitted; parameters partial | Keyboard Off plus Ambient Awareness, Audio Meter, Breathing, Fire, Reactive, Ripple, Spectrum Cycling, Starlight, Static, Tidal, Wave, and Wheel are production-admitted on the exact installed build. Logo Off/Static/Breathing is admitted with selector `00`. Effect-specific parameter combinations retain their individual recorded status; no matrix/effect getter is inferred |
 | Performance and fans | Partially admitted | AC Balanced, Silent, Performance, Custom, exact CPU/GPU combinations, Automatic/fixed/maximum/manual-curve fans, exact 2000-5000 RPM range, and fan RPM; other power-source setters remain unadmitted |
 | Sensors | Admitted | CPU temperature through the exact `\_SB.PCI0.SBRG.EC0.TZRZ` Windows thermal-zone counter; the unrelated `\_TZ.TZ01` zone is never substituted |
 | Model-specific tuning UI | Observed-only | CPU Power Limit 45-95 W in 1 W steps, CPU Voltage Optimizer On/Off plus -30..-1, and GPU Overclock On/Off plus Synapse policy ranges are first-class capabilities. Synapse's CPU backend ultimately requires a Synapse-delivered AMD kernel driver; OpenBlade shows these features without editable controls or taking that dependency |
 | Power-source matrix | Adapter classification admitted; transition lifecycle partial | Three identical exact reads per stable state establish `1111` barrel AC, `0011` battery, and `0711` USB-C, with matching paired thermal readback and restored AC; three directly traversed transitions are query-validated |
 | Battery charge limit | Admitted | Query, 50/55/60/65/70/75/80-percent setters, protection off, readback, and restoration |
 | Temporary full charge | Admitted | Query, enable, cancel, readback, and restoration |
-| Keyboard behavior and special keys | Partially admitted | Function-key primary, Gaming mode, startup-animation, and ownership-aware Normal/Driver device-mode setters; exact PID 02C6 M3/M4/M5 input is live-validated and writable, while M1/M2/Fn+P remain captured and unavailable |
+| Keyboard behavior and special keys | Partially admitted | Function-key primary, Gaming mode, startup-animation, and ownership-aware Normal/Driver device-mode setters; exact PID 02C6 M3/M4/M5 input is live-validated and writable, while M1/M2/Fn+P remain recorded and unavailable |
 | Display controls | Admitted | Refresh, DRR, HDR state, and SDR color profiles through Windows APIs |
 | NVIDIA GPU clock offsets | Query validated, writes gated | Driver query succeeded; exact-model Synapse policy is visible in the UI, but writes remain disabled |
 
@@ -62,15 +61,15 @@ composition selects it only after the exact `RZ09-0528` host gate passes.
 
 ## Brightness evidence chain
 
-Sanitized evidence is stored in the captures repository:
+Sanitized evidence is stored in the `openblade-captures` repository:
 
 - `annotations/2026-07-29-rz09-0528-keyboard-brightness-admission.json`
 - `annotations/2026-07-29-rz09-0528-lighting-query-navigation-negative.json`
 
 The admitted facts are:
 
-- two independent 60-percent captures produced `03/03` arguments `010599`;
-- a 70-percent capture produced `03/03` arguments `0105B3`;
+- two independent 60-percent recordings produced `03/03` arguments `010599`;
+- a 70-percent recording produced `03/03` arguments `0105B3`;
 - `03/83` independently returned raw `153` at 60 percent and raw `49` at
   19 percent;
 - three direct 19-to-60-to-19 OpenBlade round trips restored raw `49`;
@@ -102,14 +101,14 @@ The exact-device facts are:
   request, ten queries and two more reversible validations succeeded;
 - exact reversible validations succeeded for 50, 55, 60, 65, and 75 percent
   and protection off, each with independent readback and restoration;
-- the exact production factory exposes the complete captured ladder plus
+- the exact production factory exposes the complete recorded ladder plus
   protection off and returned the restored 80-percent state;
 - the final firmware and visible Synapse state was restored to 80 percent, and
   keyboard lighting was intentionally left off.
 
-The exact setter encoding is `0x80 + percentage` for the captured 50-to-80
+The exact setter encoding is `0x80 + percentage` for the recorded 50-to-80
 range in five-percent steps. Protection off is `0x50`. Treat that formula as
-device-scoped evidence, not a reason to extrapolate beyond the captured values
+device-scoped evidence, not a reason to extrapolate beyond the recorded values
 or to another PID.
 
 Active Synapse Spectrum traffic can overwrite the shared feature response with
@@ -130,11 +129,11 @@ Sanitized evidence is stored in:
 The exact-device facts are:
 
 - the idle baseline stopped gracefully and contained no setting action;
-- one unchecked-to-checked Synapse capture produced `07/8F 00` followed by
+- one unchecked-to-checked Synapse recording produced `07/8F 00` followed by
   `07/0F 04`;
-- one separately prepared checked-to-unchecked capture produced `07/8F 00`
+- one separately prepared checked-to-unchecked recording produced `07/8F 00`
   followed by `07/0F 00`;
-- the enable and cancel action PCAPs both stopped gracefully and their hashes
+- the enable and cancel action recordings both stopped gracefully and their hashes
   and byte lengths were preserved privately;
 - independent typed queries distinguished inactive `00`, active `04`, and
   restored inactive `00`;
@@ -151,46 +150,19 @@ these commands for another PID or BIOS based on this evidence.
 
 ## Required workflow for every remaining control
 
-1. Record the exact device, firmware, power source, Synapse version, visible
-   page, saved value, and intended single action.
-2. Re-resolve the transient USB address immediately before every capture.
-3. Capture one idle baseline and one action against only that address.
-4. Save hashes, byte lengths, operator-correlated UTC timestamps, shutdown
-   state, and decoded transactions.
-5. Preserve failed and timed-out sessions honestly.
-6. Derive a candidate command only from the exact-device delta.
-7. Add a guarded developer-only typed query before any OpenBlade write.
-8. Establish independent readback and value discrimination.
-9. For a setter, save the prior value, apply one bounded value, read it back,
+1. Review the exact model's Synapse files, MCU firmware or BIOS image for the
+   command, pinned by version and hash.
+2. Derive a candidate command only from that source.
+3. Add a guarded developer-only typed query before any OpenBlade write.
+4. Establish independent readback and value discrimination.
+5. For a setter, save the prior value, apply one bounded value, read it back,
    restore the saved value, and independently confirm restoration.
-10. Add sanitized evidence and update device coverage.
-11. Add the smallest exact-device production factory or port. Do not broaden
-    the PID `02E0` oracle or copy its device-specific assumptions.
-12. Add focused failure, rollback, and capability-boundary tests.
-13. Run the affected tests, the full solution, and the capture-tool tests under
-    Windows PowerShell 5.1.
-14. Commit the evidence and implementation as separate coherent slices.
-
-Never run USBPcap and an OpenBlade HID query or write against the interface at
-the same time.
-
-### Elevated capture broker
-
-When the operator is present, front-load the UAC boundary with the private,
-ignored `.capture-broker` workflow in `openblade-captures/raw`. The established
-broker is fixed to `\\.\USBPcap2`, accepts bounded request files, uses
-`-SkipServiceManagement`, and may use `-SkipAdministratorCheck` only when the
-child process lacks an administrator token while the already-installed driver
-remains accessible.
-
-The broker does not make a transient device address permanent. Immediately
-before every request, visually re-resolve the exact `1532:02C6` device in
-USBView; address `3` was current during the 2026-07-29 sessions. Never submit a
-request if that value no longer matches. Wait for the prior request to finish,
-verify that capture is idle, and only then run a direct HID query. Shut down the
-broker through its sentinel after the elevated matrix is complete. The broker,
-request files, raw PCAPs, hashes that can be correlated to private captures, and
-local identifiers must remain ignored and uncommitted.
+6. Add the reviewed source and its provenance, and update device coverage.
+7. Add the smallest exact-device production factory or port. Do not broaden
+   the PID `02E0` oracle or copy its device-specific assumptions.
+8. Add focused failure, rollback, and capability-boundary tests.
+9. Run the affected tests and the full solution.
+10. Commit the evidence and implementation as separate coherent slices.
 
 Before interpreting a query failure, check whether host-rendered Synapse
 lighting is continuously issuing `03/0B` traffic. Preserve the failure as
@@ -205,9 +177,9 @@ The sanitized matrix is:
 - `decoded/rz09-0528-pid-02c6-bios-2.02-power-source-matrix.json`
 
 Nine successful sessions targeted only the visually reverified
-`\\.\USBPcap2` device address 3 and ended through the sentinel-driven graceful
-stop path. Two earlier sessions failed before capture readiness because a
-USBPcap listing process was active; they remain preserved privately as failures.
+device address 3 and ended through the sentinel-driven graceful
+stop path. Two earlier sessions failed before recording readiness because a
+listing process was active; they remain preserved privately as failures.
 
 The observed source-specific behavior is:
 
@@ -234,7 +206,7 @@ session originally labeled as a USB-C-to-AC restoration was a no-action stable
 USB-C baseline; retain that correction in every downstream interpretation.
 
 The later direct matrix closed the adapter-readback gap without reinterpreting
-the PCAPs: three identical samples per stable state returned `1111` on barrel
+the recordings: three identical samples per stable state returned `1111` on barrel
 AC, `0011` on battery, and `0711` on USB-C. Matching paired `0D/82` responses
 were Performance/Automatic (`02`), Battery Saver/Automatic (`03`), and
 Balanced/Automatic (`00`), and final barrel AC exactly matched the initial
@@ -268,8 +240,8 @@ Work through read/query-backed controls before one-shot setters.
 8. Conflict, timeout, malformed-response, disconnect, and lifecycle validation
    — exact service restart is admitted with independent brightness readback
 9. Cold boot, sign-in, sleep/resume, and reconnect validation
-10. AC, USB-C, and battery transition validation — the physical/UI/USBPcap
-    matrix is captured; exact PID `02C6` USB-C `07/8C` response and independent
+10. AC, USB-C, and battery transition validation — the physical/UI/legacy
+    matrix is recorded; exact PID `02C6` USB-C `07/8C` response and independent
     destination-state readback remain pending
 
 Display controls implemented entirely through Windows APIs may become
@@ -304,7 +276,7 @@ From `openblade-captures`, use Windows PowerShell 5.1:
   -File .\tests\Run-All.ps1
 ```
 
-Do not omit `-NonInteractive` in automation. The capture-evidence regression
+Do not omit `-NonInteractive` in automation. The evidence regression
 deliberately tests a missing mandatory validation mode; an interactive host
 prompts instead of throwing and appears to hang.
 
@@ -326,9 +298,9 @@ convention and run `git diff --check`.
 - `openblade-core` `6cf04ef`: exact-device temporary-full-charge production
   admission and developer validation entry points
 - `openblade-captures` `4d3c128` and `openblade-core` `261046f`: AC Balanced
-  and Silent capture evidence, typed readback, setters, and restoration
+  and Silent recording evidence, typed readback, setters, and restoration
 - `openblade-captures` `35f334d` and `openblade-core` `094397b`: AC
-  Performance capture evidence, admission, and restoration
+  Performance recording evidence, admission, and restoration
 - `openblade-captures` `da15d62`: partial Custom CPU/GPU evidence; Custom
   remains unadmitted
 - `openblade-captures` `56d8b2e` and `openblade-core` `9c86633`: exact-device
@@ -347,7 +319,7 @@ convention and run `git diff --check`.
 - `openblade-captures` `3cd2182` and `openblade-core` `1f25572`: read-only
   NVIDIA clock-offset capability probe and guarded coverage record
 - `openblade-captures` `bf9c3d7` and `openblade-core` `38148fd`, `579a49e`,
-  and `29386c7`: exact fixed-fan capture, device range contract, and fixed-fan
+  and `29386c7`: exact fixed-fan recording, device range contract, and fixed-fan
   admission
 - `openblade-core` `4895f13`: propagate the exact 2000-5000 RPM, 100-RPM-step
   range through service, diagnostics, and tray UI
@@ -363,7 +335,7 @@ convention and run `git diff --check`.
   production admission, bounded validator, and full regression coverage
 - `openblade-docs` `786b98e`: publish the expanded exact-device compatibility
   and protocol summary while retaining `In development` status
-- `openblade-core` `fef9944`: preserve seven captured Synapse quick effects as
+- `openblade-core` `fef9944`: preserve seven recorded Synapse quick effects as
   observed-only capabilities across IPC, diagnostics, and tray UI without
   adding them to the writable effect set
 - `openblade-captures` `9da267e` and `openblade-docs` `6512f86`: align
@@ -392,8 +364,8 @@ convention and run `git diff --check`.
 
 Verification at the battery checkpoint:
 
-- Windows PowerShell 5.1 capture toolkit: all tests passed;
-- sanitized schema-2 annotation: valid, with private PCAP hash verified;
+- Windows PowerShell 5.1 evidence toolkit: all tests passed;
+- sanitized schema-2 annotation: valid, with private recording hash verified;
 - focused RZ09-0528 battery tests: 3 passed;
 - full solution build: 0 warnings and 0 errors;
 - full solution tests: 3,165 passed after removing a temporary diagnostic field
@@ -401,9 +373,9 @@ that changed record equality; the final rebuild also completed cleanly.
 
 Verification at the temporary-full-charge checkpoint:
 
-- enable capture: 2,438 bytes, bounded timeout with graceful stop, sanitized
-  schema-2 annotation valid and private PCAP hash verified;
-- cancel capture: 2,438 bytes, bounded timeout with graceful stop, decoded
+- enable recording: 2,438 bytes, bounded timeout with graceful stop, sanitized
+  schema-2 annotation valid and private recording hash verified;
+- cancel recording: 2,438 bytes, bounded timeout with graceful stop, decoded
   `07/8F 00` followed by `07/0F 00`;
 - independent readback: inactive, active, then restored inactive;
 - reversible validation: `Limit80/False` to `Limit80/True` to
@@ -413,12 +385,12 @@ Verification at the temporary-full-charge checkpoint:
 - focused exact-device protocol tests: 3 passed;
 - full Release build: 0 warnings and 0 errors;
 - full solution tests: 3,165 passed;
-- Windows PowerShell 5.1 capture toolkit: all tests passed.
+- Windows PowerShell 5.1 evidence toolkit: all tests passed.
 
 Performance discovery checkpoint:
 
 - Battery-to-Performance navigation was a negative control: it produced no
-  feature traffic on the captured interface because Synapse had cached the
+  feature traffic on the recorded interface because Synapse had cached the
   page state.
 - The developer-only discriminator must use
   `CreateWindowsRz090528PerformanceFanDiscriminatorQuery`; the generic factory
@@ -429,15 +401,15 @@ Performance discovery checkpoint:
   exact factory and CLI target.
 - At AC Balanced + Auto, `0D/82` readback is `01010000` and `01020000`. At AC
   Silent + Auto, it is `01010500` and `01020500`.
-- Valid host-token Synapse captures decoded paired `0D/02` writes:
+- Valid host-token Synapse recordings decoded paired `0D/02` writes:
   Silent `01010500`, `01020500`; Balanced restoration `01010000`,
   `01020000`.
-- Silent capture: 2,810 bytes, SHA-256
+- Silent recording: 2,810 bytes, SHA-256
   `C37066107F567ED19E56329EE5A1FA790DE535A218AE12374C3BBECE6B010833`.
-- Balanced restoration capture: 2,810 bytes, SHA-256
+- Balanced restoration recording: 2,810 bytes, SHA-256
   `00B866C6B426807FBBB7F8FB73B09634AD2F8109850BF6BD951F6F298E894A32`.
-- Both captures ended through bounded timeout with graceful stop. The earlier
-  sandbox-token attempts reported ready but produced no PCAP; their failed
+- Both recordings ended through bounded timeout with graceful stop. The earlier
+  sandbox-token attempts reported ready but produced no recording; their failed
   state is preserved privately and they are not evidence.
 - Exact production-port validation confirmed
   `Balanced/Automatic -> Silent/Automatic -> Balanced/Automatic`, and three
@@ -450,13 +422,13 @@ Performance discovery checkpoint:
 
 AC Performance follow-up:
 
-- Performance + Auto captured `0D/02 01010200` and `01020200`; exact `0D/82`
+- Performance + Auto recorded `0D/02 01010200` and `01020200`; exact `0D/82`
   readback returned the same `02` mode on both channels.
-- The action capture was 2,810 bytes with SHA-256
+- The action recording was 2,810 bytes with SHA-256
   `61289DAF0E95BA21A6E7661A35272DCF1A2CD35FEDB3C5BE8CE0AF51012FC8D0`.
-- The separate Balanced restoration capture was 2,810 bytes with SHA-256
+- The separate Balanced restoration recording was 2,810 bytes with SHA-256
   `550E8A0BE710A6DEBF9F1BEFC83D5DEF89CDB6D6B1B4D77A3DE07719530DAEE3`.
-- Both captures timed out through the normal graceful-stop path.
+- Both recordings timed out through the normal graceful-stop path.
 - Exact production-port validation confirmed
   `Balanced/Automatic -> Performance/Automatic -> Balanced/Automatic`.
 - AC Balanced, Silent, Performance, and Automatic fans are admitted. Custom,
@@ -469,7 +441,7 @@ AC Custom partial follow-up:
 - On this exact PID, visible CPU Medium reads back as `010102`. This differs
   from the existing PID `02E0` assumptions and must remain device-scoped.
 - Visible GPU Low, Medium, and High map to `010200`, `010201`, and `010202`.
-  All three were independently captured and read back, including a clean
+  All three were independently recorded and read back, including a clean
   High-to-Low restoration.
 - CPU Low and High could not be exercised because Synapse disabled the CPU
   preset controls while CPU Voltage Optimizer was enabled. The optimizer was
@@ -505,7 +477,7 @@ Startup-animation readback follow-up:
   production read set. The production service probe reopened the exact battery
   port, returned `StartupAnimation=True`, and completed with `Success=True`.
 - No startup-animation setter is admitted. Enable/disable writes still require
-  exact setter capture, independent readback, and restoration.
+  exact setter recording, independent readback, and restoration.
 
 Additional keyboard-behavior readbacks:
 
@@ -520,7 +492,7 @@ Additional keyboard-behavior readbacks:
   write Normal/Driver mode.
 - The exact production probe reconfirmed FunctionKeys, Gaming Mode false, and
   Driver mode true with `Success=True`.
-- All corresponding setters remain unavailable until exact captures and
+- All corresponding setters remain unavailable until exact recordings and
   reversible validation exist.
 
 Firmware readback follow-up:
@@ -616,22 +588,22 @@ NVIDIA GPU clock-offset follow-up:
   adjacent offset round trip; never brute-force an undocumented step or infer
   support from setter return values without independent readback.
 
-Elevated capture follow-up:
+Elevated recording follow-up:
 
 - The initially unapproved fixed-fan session remains preserved privately as
-  `Failed` with no PCAP and is not evidence.
+  `Failed` with no recording and is not evidence.
 - After the operator returned, one UAC approval started the private elevated
-  broker and front-loaded the remaining Synapse action captures.
-- Every request targeted only `\\.\USBPcap2` after visually rechecking exact
+  broker and front-loaded the remaining Synapse action recordings.
+- Every request targeted only the exact device after visually rechecking exact
   PID `02C6` at transient address `3`. Every bounded session ended through the
   graceful timeout path and was decoded with Windows PowerShell 5.1.
-- The clean Battery-to-Lighting navigation capture again contained no device
+- The clean Battery-to-Lighting navigation recording again contained no device
   command envelope and no `03/83 010500`. It is a second negative control, not
   readback evidence.
 
 Battery and keyboard-behavior setter follow-up:
 
-- The captured battery ladder is 50=`B2`, 55=`B7`, 60=`BC`, 65=`C1`,
+- The recorded battery ladder is 50=`B2`, 55=`B7`, 60=`BC`, 65=`C1`,
   70=`C6`, 75=`CB`, and 80=`D0`; protection off is `50`.
 - Direct reversible validations for 50, 55, 60, 65, 75, and protection off all
   reported `Applied=True`, `ReadBack=True`, `Restored=True`, and
@@ -654,25 +626,25 @@ Current barrel-AC readback checkpoint:
 - Exact `07/8C` returned `1111` (`FullPower280W`), while the paired `0D/82`
   responses were `01010200` and `01020200`. The earlier exact AC admission
   maps that pair to the current Performance/Automatic state.
-- Capture commit `6299bf7` prepared the complete retry as
+- Evidence commit `6299bf7` prepared the complete retry as
   `tools\Invoke-Rz090528PowerSourceReadbackMatrix.ps1`. Run it under Windows
-  PowerShell 5.1 from the captures repository. It requires explicit
+  PowerShell 5.1 from the `openblade-captures` repository. It requires explicit
   `AC-BASELINE`, `BATTERY`, `USBC`, and `AC-RESTORED` confirmations in that
   order, checks Windows reports Offline only for battery and Online for both
-  powered states, and refuses to capture during the transition interval. It
+  powered states, and refuses to run during the transition interval. It
   takes three identical exact-device queries per state, requires `1111` at
   both barrel-AC endpoints, compares final AC with the baseline, and writes
   only private hash-pinned output plus a private structured summary. Because
-  this is a direct exact-HID query rather than USBPcap capture, it does not use
+  this is a direct exact-HID query rather than a recording, it does not use
   a transient USB device address.
 - The first physical run exposed that `Get-FileHash` was unavailable in the
   launched Windows PowerShell 5.1 environment after its first read-only
-  query. Capture commit `e2cf871` replaces that dependency with an in-process
+  query. Evidence commit `e2cf871` replaces that dependency with an in-process
   SHA-256 implementation and adds a focused regression assertion.
 - The second run completed all three full-AC samples and one battery sample,
   then preserved a battery sample-2 `ProtocolFailure`. The installed
   `OpenBlade` service was running its own source-change and periodic reads on
-  the same feature-report channel. Capture commit `e258614` makes the matrix
+  the same feature-report channel. Evidence commit `e258614` makes the matrix
   stop only that exact service when present, require elevation for that
   isolation, recheck Windows power state after a three-second stabilization
   interval, and restore the service from `finally`.
@@ -689,7 +661,7 @@ Current barrel-AC readback checkpoint:
   thermal readback is QueryValidated until installed-service lifecycle
   validation completes.
 
-Lighting capture follow-up:
+Lighting recording follow-up:
 
 - Exact logo writes use selector `00`: Static emitted `03/02 000400` followed
   by `03/00 000401`; off changed the latter to `000400`; Breathing used
@@ -703,7 +675,7 @@ Lighting capture follow-up:
 - Quick-effect transitions among Spectrum, Static, Starlight, Ripple, Tidal,
   Wave, and Wheel produced only generic Chroma traffic and no reliably
   effect-discriminating payload. At that checkpoint all seven remained
-  captured, not admitted; the later exact row-stream analysis and installed
+  recorded, not admitted; the later exact row-stream analysis and installed
   validation supersede this boundary for Static only. Spectrum gained isolated
   setter validation, but failed installed continuous-renderer lifecycle.
 - `DeviceCapabilities.ObservedLightingEffects` preserves all seven discoveries
@@ -722,7 +694,7 @@ Lighting capture follow-up:
 
 Custom performance and model-specific power-control follow-up:
 
-- Controlled captures established the exact CPU mapping: Low=`00`,
+- Controlled recordings established the exact CPU mapping: Low=`00`,
   Medium=`01`, and High=`02` in `0D/07 0101xx`. The earlier partial-session
   note correlating visible Medium with raw `02` was wrong; raw `02` is High.
 - GPU Low, Medium, and High likewise map to `00`, `01`, and `02` with selector
@@ -768,7 +740,7 @@ Custom performance and model-specific power-control follow-up:
   caused a write. Its own callback timed out and the client was torn down at
   `20:50:19.022Z`.
 - Preserve that run as a failed, mutating discovery session. The exact-hash
-  capture command now checks for `RazerAppEngine` before loading the vendor
+  validation command now checks for `RazerAppEngine` before loading the vendor
   DLL and again immediately before its first getter; if Synapse is active it
   fails before issuing a request. Do not weaken or bypass this interlock.
 - An isolated follow-up shut down only the verified Synapse
@@ -838,11 +810,11 @@ Custom performance and model-specific power-control follow-up:
   phases, and the sanitized annotation preserves the original output hash.
 - Post-fix verification completed with 3,337 passing Release tests across all
   ten core projects, a clean `dotnet format --verify-no-changes`, and 15
-  passing Windows PowerShell 5.1 capture-toolkit suites. Core commits
+  passing Windows PowerShell 5.1 evidence-toolkit suites. Core commits
   `e4fba98` and `cda5b0e` contain the validator and corrected phase telemetry;
-  capture commits `055e8a0` and `518ffa5` contain the wrapper and sanitized
+  evidence commits `055e8a0` and `518ffa5` contain the wrapper and sanitized
   negative-control evidence.
-- Capture commit `3c90b6a` added the next read-only discriminator:
+- Evidence commit `3c90b6a` added the next read-only discriminator:
   `tools\Get-Rz090528CpuTuningModuleOwnership.ps1`. Run it only from elevated
   Windows PowerShell 5.1 while the exact RZ09-0528 Performance/Custom surface
   is visibly open. It gates model and BIOS, verifies the installed Synapse
@@ -854,7 +826,7 @@ Custom performance and model-specific power-control follow-up:
 - The first live launch exposed two toolkit defects without touching a
   setting: failures before output creation were not preserved, and the host
   gate compared the shortened model token `RZ09-0528` instead of Windows'
-  exact SMBIOS string `Blade 16 - RZ09-0528`. Capture commits `5e38083` and
+  exact SMBIOS string `Blade 16 - RZ09-0528`. Evidence commits `5e38083` and
   `b4f5fb9` add private failure-state persistence and correct both the module
   inventory and power-source matrix gates. Their focused Windows PowerShell
   5.1 tests pass. Keep the failed attempt as evidence; do not delete or
@@ -924,7 +896,7 @@ Power-source behavior contract checkpoint:
   duplicate source entries, and participate in status equality. Adding the
   power-source contract field advanced the strict IPC version from 25 to 26;
   the later observed-lighting contract field advanced it from 26 to 27.
-- Do not populate unobserved choices. In particular, the existing captures do
+- Do not populate unobserved choices. In particular, the existing recordings do
   not establish Battery Balanced as available on PID `02C6`.
 - The completed physical source session used the exact read-only
   `query-rz09-0528-02c6-power-source` command. It sends only `07/8C 0000` and
@@ -984,8 +956,8 @@ Latest verification after the battery, fan-range, and behavior checkpoints:
 - tray tests: 613 passed;
 - protocol tests: 1,046 passed after adding the focused power-source query
   sequence guard;
-- capture tests: 223 passed;
-- Windows PowerShell 5.1 capture-evidence, comparison, and device-coverage
+- validation-tool tests: 223 passed;
+- Windows PowerShell 5.1 evidence, comparison, and device-coverage
   regression suites: all passed;
 - contracts tests: 188 passed after adding power-source observation IPC
   coverage;
@@ -1015,7 +987,7 @@ Latest verification after the battery, fan-range, and behavior checkpoints:
 - final full Release suite: 3,198 tests passed across all ten projects;
 - `dotnet format OpenBlade.slnx --verify-no-changes --no-restore`: clean after
   normalizing the touched Windows source files to their declared CRLF policy;
-- Windows PowerShell 5.1 capture-toolkit regression: all four suites passed;
+- Windows PowerShell 5.1 evidence-toolkit regression: all four suites passed;
 - documentation validation: all local links and assets resolved across 11
   HTML pages;
 - final safe read-only exact-device probes reported battery protection on at
@@ -1033,7 +1005,7 @@ Latest verification after the battery, fan-range, and behavior checkpoints:
 - post-change tests: 3,185 passed across all ten projects (Tray 613, Setup
   206, SessionAgent 147, Session 33, Service 684, Display 35, Capture 223,
   FirmwareSmoke 10, Contracts 188, Protocol 1,046);
-- post-change Windows PowerShell 5.1 capture toolkit: all four regression
+- post-change Windows PowerShell 5.1 evidence toolkit: all four regression
   suites passed with `-NonInteractive`;
 - final post-build production probe returned `ReadyWithAccessFallback`, no
   open/query failures, fan RPM `2100/2100`, brightness 0 percent, full-power
@@ -1041,7 +1013,7 @@ Latest verification after the battery, fan-range, and behavior checkpoints:
 - the remaining source-admission blocker is physical evidence: run the new
   read-only probe while truly USB-C-only and while cable-free on battery.
   Do not admit PID `02C6` source setters from the existing UI observations or
-  outgoing capture traffic alone.
+  outgoing recording traffic alone.
 
 Latest post-HDR handoff verification:
 
@@ -1050,7 +1022,7 @@ Latest post-HDR handoff verification:
   (Display 38, Setup 206, Protocol 1,049, Service 685, SessionAgent 147,
   FirmwareSmoke 11, Contracts 190, Capture 232, Tray 613, Session 33);
 - `dotnet format OpenBlade.slnx --verify-no-changes --no-restore`: clean;
-- Windows PowerShell 5.1 capture-toolkit regression: all four suites passed;
+- Windows PowerShell 5.1 evidence-toolkit regression: all four suites passed;
 - documentation validation: all local links and assets resolved across 11 HTML
   pages;
 - the final non-mutating reconnection probe returned adapter `1111` and thermal
@@ -1062,7 +1034,7 @@ Latest post-HDR handoff verification:
   Optimizer on at `-1.000`, and GPU overclock off. No OpenBlade service is
   installed.
 
-When invoking the capture-tool suite from a Node or other redirected-process
+When invoking the evidence-tool suite from a Node or other redirected-process
 harness, retain `-NonInteractive` or close stdin explicitly. Leaving a writable
 stdin pipe open reproduces the intentional missing-parameter prompt and makes
 the test process appear hung even though the validator has not failed.
@@ -1157,7 +1129,7 @@ tested BIOS `2.02` / EC `1.09` / MCU `1.9.0.0` tuple, and explicit
 - performs a ten-second-bounded enumeration every 30 seconds while eligible
   and retries failures after five seconds;
 - filters exact VID/PID in memory and never reports `DeviceInformation.Id`;
-- recomputes the captured geometry-and-virtual-key fingerprint;
+- recomputes the recorded geometry-and-virtual-key fingerprint;
 - treats zero, duplicate, or fingerprint-mismatched exact devices as
   non-controllable observations;
 - publishes only a sanitized state summary when the observation changes.
@@ -1248,7 +1220,7 @@ registration, or binary tree has changed at that point.
 
 The install/update order is deliberate:
 
-1. capture whether the exact package name **and descriptor Publisher** are
+1. check whether the exact package name **and descriptor Publisher** are
    registered for the installing user's SID;
 2. stop the installed Session Agent;
 3. remove only package full names returned by that exact
@@ -1266,7 +1238,7 @@ the new pair is absent.
 
 If any later install step fails, recovery first removes a possibly registered
 new identity while the new descriptor is present, rolls the external tree back,
-then re-registers the old identity only when lifecycle capture proved it was
+then re-registers the old identity only when lifecycle evidence proved it was
 previously active. Uninstall removes the identity after the Session Agent stops
 and before deleting binaries. If binary removal fails, the old registration is
 recreated while the old tree remains available. A failed identity recovery is
@@ -1316,7 +1288,7 @@ thumbprints, or local paths.
 Synapse exposes the M1–M5 shortcut surface on RZ09-0528, but OpenBlade's older
 Session Agent decoders (`Rz09_0581DefaultLaptopKeyRawHidInput` and
 `Rz09_0581PerformanceShortcutRawHidInput`) remain intentionally scoped to the
-RZ09-0581 / PID `02E0` raw-input path. Exact PID `02C6` USBPcap captures first
+RZ09-0581 / PID `02E0` raw-input path. Exact PID `02C6` evidence first
 suggested these identities:
 
 - M1: Fn state plus Page Up usage `01 00 4B`;
@@ -1324,7 +1296,7 @@ suggested these identities:
 - M3, M4, and M5: `04 0A 03`, `04 0A D3`, and `04 0A D4`;
 - Fn+P: Fn state plus `01 00 13`.
 
-Those are capture identities, not automatically usable Windows input events.
+Those are recorded identities, not automatically usable Windows input events.
 The first M1 session is retained as a corrected ordinary Page Up negative
 control. Operator completion-message typing is excluded and raw sessions remain
 private.
@@ -1369,11 +1341,11 @@ For future evidence collection, use the exact-device probe:
 OpenBlade.Capture probe-rz09-0528-02c6-special-keys [seconds] [output-file]
 ```
 
-The capture command feeds MI_01 reports through the same exact PID `02C6`
+The probe command feeds MI_01 reports through the same exact PID `02C6`
 semantic decoder used by the Session Agent and records `DecodedSpecialKey`
 lines. Keep raw output private and commit only hash-pinned sanitized semantics.
 Any future M1/M2/Fn+P admission requires a newly distinguishable Windows input
-event plus independent pass-through/suppression validation; the old USBPcap
+event plus independent pass-through/suppression validation; the old recorded
 identity alone is insufficient.
 
 The retries ran after an independent exact device-mode query returned `Driver`.
@@ -1381,7 +1353,7 @@ Computer Use then inspected Synapse without saving any assignment: the physical
 Fn key was labeled the non-remappable `Razer Hypershift` key, and Page Up's
 Hypershift-layer assignment was still `Page Up`. This rules out the two easy
 explanations—wrong modifier and a remapped key—but does not explain why the
-earlier USBPcap oracle saw the `01` reports while Windows Raw Input did not.
+earlier oracle saw the `01` reports while Windows Raw Input did not.
 Treat that as a transport/collection discrepancy, not as permission to infer
 the missing events. M3-M5 are independently admitted; do not publish or
 suppress M1, M2, or Fn+P until the production path observes distinguishable
@@ -1408,11 +1380,11 @@ validator: Synapse, Razer Elevation Service, Razer Game Manager Service 3, and
 OpenBlade were all inactive. It also received zero Raw Input messages. The
 wrapper restored every controller afterward. Preserve both attempts honestly;
 neither contains a physical key event, so neither advances nor contradicts the
-USBPcap identities and neither permits production actions or suppression.
+identities and neither permits production actions or suppression.
 
 ## Preserve the device-mode negative controls and reversible success
 
-Capture commits `42bdc2d` and `ceb52f0` record three elevated exact-device
+Evidence commits `42bdc2d` and `ceb52f0` record three elevated exact-device
 attempts without publishing raw output:
 
 - the first failed closed on a competing controller before any query or write;
@@ -1435,8 +1407,8 @@ results, and service states. It contains no raw output, device path, serial
 number, or unique USB identifier.
 
 Both exact setters advanced from `SetterValidated` to `ProductionAdmitted` in
-capture commit `6aaf65b` after the ownership-aware production lifecycle landed
-in core commit `3707c49`. The validation command still reports the capture-time
+evidence commit `6aaf65b` after the ownership-aware production lifecycle landed
+in core commit `3707c49`. The validation command still reports the evidence-time
 fact `productionAdmitted=false`; do not rewrite raw provenance to imply that
 the validator itself was a production API.
 
@@ -1615,8 +1587,8 @@ Live exact-device validation completed on `ca45ac9`:
 This sequence is the required validation pattern: select delegation first,
 then reapply the desired external-controller state once, then independently
 read it back across a service restart. Never use the cached Synapse page as
-firmware readback. Sanitized capture commit `f19a60d` records the sequence
-without a packet capture or unique device identifier.
+firmware readback. Sanitized evidence commit `f19a60d` records the sequence
+without a packet recording or unique device identifier.
 
 ## Admit PID 02C6 Normal/Driver mode as an owned lifecycle
 
@@ -1666,7 +1638,7 @@ Final validation at the current transactional-identity checkpoint:
 - Session Agent identity-probe matrix: exact/missing/mismatched package and
   application identity, approved/unavailable array, redaction, failure
   HRESULT, invalid output, and no-overwrite cases passed;
-- Windows PowerShell 5.1 capture toolkit: all 16 regression suites passed;
+- Windows PowerShell 5.1 evidence toolkit: all 16 regression suites passed;
 - public documentation: all local links and assets resolved across 11 pages;
 - post-`c19fe0c` non-mutating production probe:
   `ReadyWithAccessFallback`, exact
@@ -1702,7 +1674,7 @@ selection. The conversion remains tenths Kelvin to Celsius with the existing
 0–115°C plausibility bound.
 
 Installed service build `0.1.0+3449fc71` independently published `45°C` after
-upgrade, and the upgraded tray displayed the same value. Capture revision
+upgrade, and the upgraded tray displayed the same value. Evidence revision
 `8c92256` records the sanitized read-only counter discovery, live service/tray
 validation, privacy boundary, and a Windows PowerShell 5.1 regression test.
 `sensors.cpuTemperature` is therefore `ProductionAdmitted`.
@@ -1733,7 +1705,7 @@ any future model-specific capability, update and test all four surfaces:
 1. factory capability construction;
 2. opened-port capability construction;
 3. service/tray presentation; and
-4. firmware-smoke capture plus exact-model comparison.
+4. firmware-smoke recording plus exact-model comparison.
 
 Installed build `0.1.0+1309a6ec` closed this loop on the exact laptop. Schema-6
 firmware smoke reported all seven Custom combinations, all three observed-only
@@ -1746,11 +1718,11 @@ enabled Static lid-logo selector, and no M1-M5 explanatory footnote.
 
 ## Continuation audit after coverage reconciliation
 
-Capture commit `130eeec` reconciles old narrative notes with the already
+Evidence commit `130eeec` reconciles old narrative notes with the already
 validated three-state power-source matrix and production-admitted Normal/Driver
-device-mode lifecycle. Capture commit `e4f9d7e` then records the exact AMD
+device-mode lifecycle. Evidence commit `e4f9d7e` then records the exact AMD
 kernel-driver boundary without advancing either CPU capability. The core
-coverage checkpoint now pins that later capture revision, the resulting
+coverage checkpoint now pins that later evidence revision, the resulting
 144-leaf counts, and the remaining frontier below.
 
 A fresh read-only installed-product baseline was saved locally under the ignored
@@ -1773,7 +1745,7 @@ hardware mutation or service restart was performed.
 
 Computer Use inspected the installed 828-by-714 window without editing a
 setting. The Laptop cards remained inside the viewport, M1/M2 were disabled
-with their per-row captured-only reason, M3-M5 were available, and there was no
+with their per-row evidence-only reason, M3-M5 were available, and there was no
 M1-M5 footer. The Lighting page contained only the compact keyboard WDL row and
 an independently enabled Static lid-logo selector. WDL delegation applies only
 to keyboard effects and brightness; it does not control the lid logo.
@@ -1829,7 +1801,7 @@ a setting. At 828 by 714:
 
 - the model-specific CPU power, CPU voltage optimizer, and GPU-overclock cards
   fit horizontally and use the concise AMD-driver boundary text;
-- the lower Laptop page shows M1/M2 disabled with their per-row captured-only
+- the lower Laptop page shows M1/M2 disabled with their per-row evidence-only
   reason, M3-M5 available, and no M1-M5 footer;
 - the Lighting page contains one compact WDL keyboard row and an enabled
   Static lid-logo picker whose visible and accessibility text states that it
@@ -1863,7 +1835,7 @@ check.
 
 ## PID 02C6 native keyboard-effect admission
 
-The exact Synapse navigation trace with sanitized raw-capture SHA-256
+The exact Synapse navigation trace with sanitized raw-recording SHA-256
 `8521047904B9A122EE3B36F703F8352B7C0D714BC10F50B6C10527CFDF4D1F17`
 contains native host-rendered keyboard traffic in addition to the separately
 observed Windows LampArray interface. Do not conflate those two transports.
@@ -1886,7 +1858,7 @@ oracles.
 
 The implementation keeps production capabilities at keyboard `Off` while a
 developer-only exact-target validator opts into Static and Spectrum. This
-split is deliberate: captured Synapse traffic proves the write shape but does
+split is deliberate: recorded Synapse traffic proves the write shape but does
 not prove that the production `SetFeature`/`GetFeature` session accepts and
 echoes `03/0B` on this firmware. The validator requires exact confirmation
 `RZ09-0528:1532:02C6:2.02`, refuses to run while the OpenBlade service is
@@ -1913,8 +1885,8 @@ restoration all confirmed. The private schema-1 artifact SHA-256 is
 `0F93FCAA3F28F9312F53F251031EA7F3AE9E9A468B0B7A14508254F3EA8A69CE`;
 its protocol assembly SHA-256 is
 `985F50E0B8ABB1687D9844FB74AD7A8AC379813C48E28E17C9AAA7AFC239FDD4`.
-Capture commit `ca7f0e9` recorded the sanitized isolated result and initially
-advanced Static and Spectrum. Later installed evidence in capture commit
+Evidence commit `ca7f0e9` recorded the sanitized isolated result and initially
+advanced Static and Spectrum. Later installed evidence in evidence commit
 `9673292` corrects that over-admission: Static remains admitted; Spectrum base
 is `SetterValidated`, while its host color sequence and cadence remain
 `Captured`. The first elevated wrapper attempt is preserved as a no-write
@@ -1946,7 +1918,7 @@ Off, Spectrum, and Static. Repeated diagnostic-history entries saying
 reactive/playback hooks, not the cause of the failure.
 
 This first Static failure was consistent with a cross-port feature-report race
-and an uncaptured Static keepalive. The exact battery port and the new lighting
+and an unrecorded Static keepalive. The exact battery port and the new lighting
 port owned independent HID sessions to the same
 `1532:02C6`, usage `0001:0002`, 91-byte control interface. Their per-port locks
 could therefore overlap complete SetFeature/GetFeature exchanges and consume a
@@ -1958,7 +1930,7 @@ The corrective design has two parts:
 1. wrap every exact PID 02C6 battery and lighting command session in one
    process-wide exchange gate, held across the complete SetFeature/GetFeature
    transaction; and
-2. render Static as the captured six-row frame plus latch once. The capture
+2. render Static as the recorded six-row frame plus latch once. The recording
    proves a stable Static frame but does not prove or require a five-second
    Static keepalive. Only Spectrum keeps a continuous renderer, and every frame
    passes through the same cross-port gate as service readbacks.
@@ -2053,7 +2025,7 @@ failure. Its private artifact hashes are:
 
 Do not interpret the green admission probe as full RZ09-0528 feature coverage.
 The sanitized schema-2 coverage ledger is the completion source of truth. At
-capture revision `c1a551d` its 144
+evidence revision `c1a551d` its 144
 leaves contain:
 
 - 72 `ProductionAdmitted`;
@@ -2085,7 +2057,7 @@ The main physical-evidence groups still blocking broader admission are:
   delegates to Windows instead of registering a competing background renderer;
 - M1/M2/Fn+P production discrimination and exact Normal-mode parity. M3-M5 are
   admitted, including the critical PID `02C6` M4 `040AD300` mapping; the
-  generic M1/M2/Fn+P path remains captured and deliberately disabled;
+  generic M1/M2/Fn+P path remains recorded only and deliberately disabled;
 - cold boot, sign-in, sleep/resume, and device reconnect.
 
 The next agent should rerun the coverage-contract test before and after changing
@@ -2094,17 +2066,16 @@ not to weaken the expected set.
 
 The query-only Session Agent command
 `--probe-microphone-mute-state` deduplicates the three default Windows Core
-Audio capture roles, calls only `GetMute`, and emits only endpoint count plus
+Audio recording-device roles, calls only `GetMute`, and emits only endpoint count plus
 Muted/Unmuted/Mixed. It never emits endpoint IDs and contains no `SetMute`
 call. After the physical mute key had been pressed twice, this independent
-readback found one default capture endpoint in the Unmuted state, confirming
+readback found one default recording-device endpoint in the Unmuted state, confirming
 restoration without inferring it from press symmetry.
 
 ## Supersede the Static-only boundary with the exact Quick Effects oracle
 
 The Static-only boundary above is historical evidence and must remain in this
-guide. A later controller-corrected capture targeted USBPcap address 3 on
-`\\.\USBPcap2`; the earlier address-4 attempt is a negative control and must
+guide. A later controller-corrected recording targeted address 3; the earlier address-4 attempt is a negative control and must
 not be treated as target traffic. The successful exact-device oracle exercised
 the complete RZ09-0528 Synapse Quick Effects menu:
 
@@ -2121,7 +2092,7 @@ Off is an OpenBlade state. The list above was the initially visible lower
 portion of the scrollable menu; the correction below supersedes the mistaken
 inference that it was complete.
 
-The capture decoded 7,822 complete six-row frames with no checksum failures.
+The recording decoded 7,822 complete six-row frames with no checksum failures.
 Each frame is six `03/0B` payloads (`FF <row> 00 10 <17 RGB values>`) followed
 by the `03/0A 0500` latch. The critical transport correction is that Synapse
 uses SET-only traffic for continuous frames: it does not issue a GET response
@@ -2140,7 +2111,7 @@ with SHA-256
 `1193D6CC36BFF24706E19A2E5584A04760C68990D3CD194970F83C92988145BD`.
 Both fixtures use the non-identifying evidence ID
 `RZ09-0528-SYNAPSE-QUICK-EFFECTS-ORACLE-20260730`; they deliberately omit the
-private PCAP hash, serial number, and transient identifiers.
+private recording hash, serial number, and transient identifiers.
 
 The exact renderer checkpoint embeds those fixtures, admits the seven menu
 effects plus Off in the production capability set, uses a 45-ms scheduler,
@@ -2151,7 +2122,7 @@ owned renderer state plus delivery/lifecycle evidence.
 Ripple has one remaining evidence boundary. Synthetic A/J input did not cause
 Synapse to emit a pulse, so it established only idle keepalives. The renderer
 and typed pulse path may be tested in software, but the RZ09-0528 physical
-key-to-slot map must not be copied from RZ09-0581. Capture at least one physical
+key-to-slot map must not be copied from RZ09-0581. Record at least one physical
 normal-key pulse, correlate it to the resulting spatial origin, then admit an
 explicit exact-model map and validate the installed Session Agent path.
 
@@ -2171,7 +2142,7 @@ above, RZ09-0528 exposes:
 Static green, brightness 50 percent, and Static logo were restored after this
 inspection. Treat this correction as a migration rule: a scrollable vendor menu
 must be inspected at both endpoints before declaring its feature inventory.
-Never remove a model-specific feature simply because an earlier capture script
+Never remove a model-specific feature simply because an earlier recording script
 started in the middle of the list.
 
 Audio Meter and Fire required new shared contract values rather than being
@@ -2184,20 +2155,20 @@ Reactive use the same typed parameter semantics as the visible Synapse panels,
 but their PID `02C6` renderers and transport remain exact-model classes.
 
 The Computer Use inventory is UI evidence, not a transport oracle or matrix
-readback. Before final production admission, capture the five newly discovered
-effects on USBPcap address 3, sanitize any reusable templates, validate
+readback. Before final production admission, record the five newly discovered
+effects on address 3, sanitize any reusable templates, validate
 OpenBlade's installed lifecycle, and restore Static green at 50 percent.
 
 ## Decode the upper-effect oracle before installed validation
 
-Capture revision `c5fa12d` completes the missing transport oracle. Its private
-session verified transient address 3 immediately before capture, targeted only
-`\\.\USBPcap2`, stopped through the sentinel, and completed gracefully rather
+Evidence revision `c5fa12d` completes the missing transport oracle. Its private
+session verified transient address 3 immediately before recording, targeted only
+address 3, stopped through the sentinel, and completed gracefully rather
 than timing out. Windows PowerShell 5.1 decoded 17,067 transactions. The
 analyzer reconstructed 2,425 complete frames from 14,550 `03/0B` rows and
 2,452 `03/0A 0500` latches, with zero checksum failures and no incomplete tail.
 Static green, keyboard brightness 50 percent, and Static logo were visibly
-restored afterward. Raw PCAPs and their hashes remain ignored/private.
+restored afterward. Raw recordings and their hashes remain ignored/private.
 
 The five Ambient Awareness regions all use the same exact 102-slot, 86-active
 SET-only matrix stream. Their median frame intervals were about 42.6-45.8 ms.
@@ -2213,19 +2184,19 @@ the service remains the sole HID writer. A quiet interval may produce no
 matrix frames, so UI confirmation of a Color Boost change is parameter
 evidence, not firmware readback.
 
-Breathing is uniform across every active slot. The captured seven-second
+Breathing is uniform across every active slot. The recorded seven-second
 shape is approximately two seconds rising, 1.5 seconds full, two seconds
 falling, and 1.5 seconds off. The renderer now starts at the beginning of the
 rise when selected instead of inserting an initial dark quarter-cycle. Dual
-mode alternates colors between cycles, and random mode selects captured-palette
+mode alternates colors between cycles, and random mode selects recorded-palette
 colors; Synapse exposes no duration control on this model.
 
 Fire was not safely representable by the initial generic red/yellow noise
-function: the captured spatial profile is bottom-hot, while that implementation
+function: the recorded spatial profile is bottom-hot, while that implementation
 was vertically inverted. The sanitized 171-frame steady-state oracle has
 50-ms phases, an 8.55-second loop, a 3.5-second startup fade, and SHA-256
 `874C99039C8204950D233EA7ECE6560985CDC6325D576F82D9F12FA841B25128`.
-It contains no PCAP hash or unique identifier. Core embeds this exact-target
+It contains no recording hash or unique identifier. Core embeds this exact-target
 fixture and rejects a changed hash, target, slot mask, timing, or unexpected
 blue channel.
 
@@ -2236,7 +2207,7 @@ not become functional on PID `02C6` by reusing the RZ09-0581 map. Obtain an
 operator-correlated physical normal-key pulse or derive and validate an
 independent exact-model map before enabling the installed input path.
 
-The private evidence hashes are recorded beside the ignored capture. The
+The private evidence hashes are recorded beside the ignored recording. The
 sanitized annotation is
 `annotations/2026-07-30-rz09-0528-full-menu-upper-effects-oracle.json` in
 `openblade-captures`; it intentionally omits those hashes. This split is the
@@ -2249,11 +2220,11 @@ is unresolved.
 
 The follow-up physical-key session
 `20260730-reactive-ripple-physical-j-oracle` completed gracefully through its
-stop sentinel after a fresh address-3 verification on `\\.\USBPcap2`. Windows
+stop sentinel after a fresh address-3 verification. Windows
 PowerShell 5.1 decoded 5,796 transactions. The exact analyzer reconstructed 816
 complete frames from 4,896 `03/0B` rows and 821 `03/0A 0500` latches, with zero
 checksum failures and five honestly discarded incomplete row sets. The raw
-PCAP, decoded transactions, operator timestamps, analysis, and hashes remain
+recording, decoded transactions, operator timestamps, analysis, and hashes remain
 ignored/private.
 
 The operator pressed physical `J` while Synapse was set to Reactive green at
@@ -2270,11 +2241,11 @@ The operator separately reported that every effect looked visually correct.
 Record that as visual confirmation only. It is useful installed-behavior
 evidence, but it is not a matrix GET, effect getter, or independent firmware
 readback. Static green, brightness 50 percent, and Static logo were visibly
-restored before the capture stopped.
+restored before the recording stopped.
 
 The read-only PID `02C6` LampArray probe supplies the rest of the ordinary-key
 geometry without borrowing PID `02E0` ownership. Its 85 lamp indices project
-row-for-row into the independently captured 6x17 matrix. The physical `J`
+row-for-row into the independently recorded 6x17 matrix. The physical `J`
 oracle cross-checks LampArray index 53 to matrix slot 59. This projection also
 exposes a critical product difference: Right Alt is LampArray index 77 and
 matrix slot 91 on RZ09-0528. Slot 94 belongs to unmapped LampArray index 78;
@@ -2354,7 +2325,7 @@ remained present with zero Synapse processes.
 Reactive and Ripple were both set to green at 50 percent. The operator pressed
 physical `J` and confirmed that Reactive lit only the origin key and that
 Ripple began at `J` and spread across the keyboard. This closes the installed
-Session Agent delivery check for that independently captured slot-59 oracle.
+Session Agent delivery check for that independently recorded slot-59 oracle.
 It does not promote every projected key or fabricate matrix readback.
 
 The pass finished by selecting Static, restoring color `47E10C` at 50 percent,
@@ -2363,7 +2334,7 @@ installed process/version check reported a Running service, one Session Agent,
 one tray, zero Synapse processes, and the exact `5466d9c` ProductVersion on all
 three binaries.
 
-Capture revision `c1a551d` commits the sanitized lifecycle annotation
+Evidence revision `c1a551d` commits the sanitized lifecycle annotation
 `annotations/2026-07-30-rz09-0528-openblade-full-lighting-lifecycle.json`,
 advances the twelve non-Off effect `base` leaves to `ProductionAdmitted`, and
 keeps the following boundaries explicit:
@@ -2377,7 +2348,7 @@ keeps the following boundaries explicit:
 - visual confirmation and installed lifecycle never become firmware readback.
 
 Before changing these statuses, future agents must run both the Windows
-PowerShell 5.1 capture suite and `Rz090528CoverageContractTests`, preserve the
+PowerShell 5.1 recording suite and `Rz090528CoverageContractTests`, preserve the
 historical failed Spectrum annotation, and validate any newly discovered model
 feature as a first-class capability instead of dropping it from the UI.
 
@@ -2419,7 +2390,7 @@ only RZ09-0581 and RZ09-0528, and keeps unsupported devices excluded. The
 RZ09-0528 special-key report decoder remains exact-device code.
 
 Three attempted console Raw Input probes reported zero total messages. They
-ran outside the interactive desktop path required by the capture helper and
+ran outside the interactive desktop path required by the validation helper and
 are therefore retained only as private failed-probe records, not promoted to
 device evidence. Never interpret a zero-message probe from the wrong session
 as proof that a key emits no report.
@@ -2441,7 +2412,7 @@ down, and Fn+F3 volume up checks on installed ProductVersion
 keys worked. No setting was changed for this acceptance pass. The sanitized
 installed lifecycle record is
 `annotations/2026-07-30-rz09-0528-openblade-media-row-regression.json` in the
-capture repository.
+`openblade-captures` repository.
 
 Before extending function-row translation to another model, require that
 model's own Fn-state evidence and add it to the explicit support predicate.
@@ -2462,7 +2433,7 @@ advanced tuning already understand the controls they choose to use.
 
 CPU power limit, CPU voltage optimization, and GPU clock tuning therefore
 remain first-class exact-device capabilities in the contracts, coverage data,
-tests, and this migration guide, including their captured ranges and admission
+tests, and this migration guide, including their recorded ranges and admission
 boundaries. Their observed-only summaries are absent from the Laptop page.
 When a setter is independently validated and admitted, add the real control
 with concise labels and only the information needed to operate it.
@@ -2478,7 +2449,7 @@ power mode, fan mode, charge limit, Gaming mode, or startup animation. Retain
 text only when it communicates an operating constraint or safety behavior the
 user must know. For partial shortcut-key admission, keep every slot in the
 preference and capability model but render only editable slots; do not show
-disabled M1/M2 rows or a capture-status information bar beside working M3-M5
+disabled M1/M2 rows or an evidence-status information bar beside working M3-M5
 controls.
 
 ## Preserve the shared settings-card interaction

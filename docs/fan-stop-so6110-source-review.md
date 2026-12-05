@@ -128,7 +128,7 @@ the same PWM registers at `0x8000740C/0x80007410`. Initialization at
 cycle and bound requests against it. Raw counts, requested zero, actual PWM
 zero, tachometer zero and mechanical stop are separate claims.
 
-The existing coordinator's baseline requirements are supported: captured normal
+The existing coordinator's baseline requirements are supported: recorded normal
 selector, manual flags zero, idle policy command, override bits 5 and 6 clear,
 active state, nonzero cycle, and requested/actual duties within that cycle.
 Staging `B8/B9`, setting only permission bit 6, and selecting `FE` last preserves
@@ -139,7 +139,7 @@ The 0581-specific claim about a bit-6 power contributor is not transferred here.
 
 ## Automatic handback
 
-Restoring the captured normal selector directly leaves the `FE` branch.
+Restoring the recorded normal selector directly leaves the `FE` branch.
 Supervisor `0x80008946` skips ordinary feedback `0x8000822A` only when the
 selector is `FE`, at `0x8000898C..0x8000899C`; permission bit 6 does not gate
 that normal feedback branch. Therefore the shared ordering applies: restore

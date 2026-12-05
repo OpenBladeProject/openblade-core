@@ -26,6 +26,6 @@ the target machine and are not redistributed. Clean installation remains unvalid
 The fixtures contain no vendor binaries and tests make no network requests.
 
 `DriverCatalogApplicability.json` is copied from `catalog/applicability.json` in
-[commit 4908de5](https://github.com/OpenBladeProject/blade-driver-catalog/tree/4908de58125a3b4e135a9cb5baf69d5f2be325d5)
-for RZ09-0369 (23 models, 161 artifact decisions). Other snapshots
+[commit ddec8e2](https://github.com/OpenBladeProject/blade-driver-catalog/tree/ddec8e2d1381d22dd1dcc72913861a50d0457ab4)
+for RZ09-0406 (24 models, 168 artifact decisions). Other snapshots
 retain the original component pins above.

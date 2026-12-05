@@ -4,11 +4,11 @@ Status: calibration completed; physical-action recording pending. The
 [first calibration](so6120-mailbox-calibration.md) stopped cleanly but did not
 qualify the transient-name control or v1 action-window budget. Recorder v2
 prepares the file before tracing and provides a coordinated larger
-capture/export budget. Its separately authorized repeat captured the short
+trace/export budget. Its separately authorized repeat recorded the short
 lifetime but still lacked the close name. Further qualification should target
 the actual device-handle path rather than repeat filesystem variations. A
 separately authorized [device-handle control](so6120-mailbox-calibration.md#separately-authorized-inpout-handle-control)
-subsequently captured a named InpOut close, with the exact lifetime confirmed
+subsequently recorded a named InpOut close, with the exact lifetime confirmed
 using original timestamps from the same saved ETL. That one positive control
 does not make the ordinary-file name controls pass or establish visibility
 of every client. Action-window controls and capacity still need to account
@@ -18,7 +18,7 @@ The plan follows the
 
 The [prepared scripts](../tools/mailbox-observation/README.md) implement the
 bounded recorder, saved-trace export/analysis and offline image inspection.
-Their offline tests use fake sessions and existing captures. Calibration
+Their offline tests use fake sessions and existing traces. Calibration
 checks collection mechanics before action windows;
 marker validity is determined offline afterward and can invalidate a window.
 
@@ -99,7 +99,7 @@ time alone does not establish that the stimulus occurred.
 |---|---|---|
 | Type-C / Thunderbolt | Disconnect and reconnect one already-used, non-storage Type-C peripheral that does not supply AC power, on the relevant port. Keep a separate usable display. | Strongest target hypothesis: `TBCC` logs `TBT` and updates `TYPC`. The known `_Q40 -> UBTC.UFEC -> RECR` path exercises Type-C notification handling, but is **not** an established edge to `TBCC/ECRR`. Record device disappearance/reappearance and any observed `_Q40/UFEC/RECR` events. |
 | AC power policy | One AC -> battery -> AC round trip with a charged battery and the user present. | `_Q13` notifies AC0/BAT0 and conditionally IPF participants. Record actual power-source transitions and `_PSR/_BST` or other relevant method activity. No source-proven edge from this action to `TBCC` exists. |
-| Thermal profile policy | One supported Silent -> Balanced -> Silent round trip, or capture an already-needed profile round trip. | `_Q30` conditionally notifies IETM and calls `TMSW/WLTC`; `_Q33` calls `TMSW`. A supported profile change is a candidate stimulus, not proof those queries will fire. Confirm each profile through existing typed readback and record the methods actually observed. This is a challenge action, not a required intermediate profile for entering direct control. |
+| Thermal profile policy | One supported Silent -> Balanced -> Silent round trip, or record an already-needed profile round trip. | `_Q30` conditionally notifies IETM and calls `TMSW/WLTC`; `_Q33` calls `TMSW`. A supported profile change is a candidate stimulus, not proof those queries will fire. Confirm each profile through existing typed readback and record the methods actually observed. This is a challenge action, not a required intermediate profile for entering direct control. |
 
 Type-C is skipped if no suitable existing peripheral is available. A skipped
 case is untested, not passed. Power/profile actions use normal supported
@@ -132,7 +132,7 @@ not a guarantee against a sudden burst. Cap exhaustion, any lost events or
 buffers, failed stop, or missing control makes that window inconclusive.
 ACPI has a 32 MiB cap and 24 MiB watermark, preserving its 4+4 MiB reserves.
 Offline export/inspection admit at most 256 MiB input, four million events
-and 1.5 GiB JSONL; export has a 300-second deadline. The first capture's
+and 1.5 GiB JSONL; export has a 300-second deadline. The first trace's
 fixed rundown plus projected live records fits the event and byte bounds at 50 seconds,
 with more headroom than 60 seconds. Prefer 50 seconds for the first action
 batch. If calibration cannot support even that duration, revise the agreed
@@ -192,4 +192,4 @@ The inspected ACPI.sys SHA-256 is
 `5de94c7819c690178fef3d656e4f743b2c46bfd58d6fd981e8bdfe7efa3d3022`.
 The reused corrected ETL SHA-256 is
 `38c97eab33dd66a5b98c0566542ae52fae4e26ff797db87012d3ade02432fe35`.
-Raw captures, paths and process identities remain outside Git.
+Raw traces, paths and process identities remain outside Git.

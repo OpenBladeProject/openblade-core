@@ -138,6 +138,16 @@ Fans, HyperBoost or driver/audio integration. Physical validation is pending.
 See the [exact-model review](source-reviewed-blades-issue-949.md) for source pins,
 identity evidence, including the primary report for the late-2019 variant.
 
+## Issue 1048: Blade 17 Mid 2021
+
+| Laptop | Exact Windows product name | USB identity | Synapse product | Controls |
+| --- | --- | --- | --- | --- |
+| Blade 17 (Mid 2021), RZ09-0406 | `Blade 17 (Mid 2021) - RZ09-0406` | `1532:0279` | 633 | Full-power AC Balanced/Custom, CPU 0–3 including Boost, GPU 0–2, Automatic fans; Balanced fixed fans and curves at 2300–4300 RPM; keyboard brightness and logo |
+
+Product 633 runs the same command, policy and LED modules as product 630
+(RZ09-0409) once build identifiers are normalized. Its own sources set the fan
+range. See the [RZ09-0406 source review](source-reviewed-blades-issue-1048.md).
+
 ## Admission and recovery
 
 Close Synapse before changing controls. Running Razer software does not stop

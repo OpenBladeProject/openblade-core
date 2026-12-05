@@ -354,5 +354,5 @@ lease demand, confirmed configured target and measured-speed availability remain
 separate. See the typed request definitions in `OpenBlade.Contracts`.
 
 Tracking: [issue #119](https://github.com/OpenBladeProject/openblade-core/issues/119).
-This implementation supersedes the stale capture-only admission design in draft
+This implementation supersedes the stale recording-only admission design in draft
 PRs #125 and #621; historical physical results retain their original scope.

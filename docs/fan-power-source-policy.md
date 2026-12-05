@@ -89,13 +89,13 @@ all 22 profiles' current preset and range coverage is in the
 
 | Exact Windows product | USB identity | Synapse product | USB-C / limited external | Battery | Basis and exception |
 | --- | --- | --- | --- | --- | --- |
-| `Blade 16 - RZ09-0581` | `1532:02E0` | `736` | Automatic, fixed, smart curve | Automatic, fixed in Saver or Balanced | Production fan backend already admits automatic, fixed, and curve. The preserved observer run physically covered AC fixed only. |
+| `Blade 16 - RZ09-0581` | `1532:02E0` | `736` | Automatic, fixed, smart curve | Automatic, fixed in Saver or Balanced | Production fan backend already admits automatic, fixed, and curve. The preserved legacy run physically covered AC fixed only. |
 | `Blade 16 - RZ09-0528` | `1532:02C6` | `710` | Automatic, fixed, smart curve | Automatic, fixed in Saver or Balanced | Production fan backend admits automatic, fixed, and curve. An older Synapse UI observation showed fixed unavailable on battery and USB-C, so fresh physical validation remains required before treating the newer source behavior as physically confirmed. |
 | `Blade 16 - RZ09-0483` | `1532:029F` | `671` | Automatic only | Automatic, fixed, 2,000–5,000 RPM | Existing Fixed scope is unchanged. Balanced/Silent/Performance/Custom host curves use 2,000–5,000 RPM on confirmed full-power AC only; the lower bound is measured by the upstream owner, not an OpenBlade curve validation. Limited-power Fixed and curves remain blocked. |
 | `Blade 14 - RZ09-0482` | `1532:029D` | `669` | Automatic only | Automatic, fixed, 2,200–5,000 RPM | Existing Fixed scope is unchanged. Balanced/Silent/Custom host curves use the separately source-extrapolated 2,200–5,000 RPM range on confirmed full-power AC only; the floor is not physically validated. Limited-power Fixed and curves remain blocked. |
 | `Blade 14 - RZ09-0530` | `1532:02C5` | `709` | Automatic only | Automatic; fixed in Battery Balanced, 3,400–5,200 RPM with fresh metadata | Full-power AC admits fixed targets and host curves in its reviewed Balanced, Silent, Maximum Power and Custom ranges. Battery Saver remains Automatic. See the complete fan review. |
 | `Blade 15 Base Model (Early 2020) - RZ09-0328` | `1532:0255` | `597` | Automatic only | Automatic only | Fixed targets and host curves require confirmed full-power AC and the reviewed Balanced, Performance (Gaming) or Creator range, intersected with fresh metadata. Existing upstream Silent/Custom controls do not establish a manual range there. |
-| `Blade 18 - RZ09-0484` | `1532:02A0` | `672` | Automatic only | Automatic, shared fixed target in Balanced, 2,200-3,800 RPM | Exact Balanced setters and a rising fan-1 RPM stream are observed. The pinned class-1 stored-target getter is source-backed and must succeed before writes. The earlier ignored-RPM report concerned HyperBoost. Silent also admits linked 3,700-5,300 RPM targets on full external power. Balanced/Silent host curves preserve separate target requests and hold the active preset maximum without temperature data; variable curves and physical RPM independence remain unverified. Custom and Performance manual fans remain unavailable. See [Observer evidence](blade18-observer-evidence.md#follow-up-bundle-2026-10-17). |
+| `Blade 18 - RZ09-0484` | `1532:02A0` | `672` | Automatic only | Automatic, shared fixed target in Balanced, 2,200-3,800 RPM | Exact Balanced setters and a rising fan-1 RPM stream are observed. The pinned class-1 stored-target getter is source-backed and must succeed before writes. The earlier ignored-RPM report concerned HyperBoost. Silent also admits linked 3,700-5,300 RPM targets on full external power. Balanced/Silent host curves preserve separate target requests and hold the active preset maximum without temperature data; variable curves and physical RPM independence remain unverified. Custom and Performance manual fans remain unavailable. See [Blade 18 legacy evidence](blade18-observer-evidence.md#follow-up-bundle-2026-10-17). |
 
 The source-reviewed policy retains battery Fixed on RZ09-0483/RZ09-0482 and
 Balanced-only linked fixed targets on RZ09-0484. RZ09-0530/RZ09-0529 additionally
@@ -129,15 +129,15 @@ path described above. Search anchors in the minified policy files are
 The full official URLs, byte sizes, base-device hashes, and adapter command
 provenance are recorded in [Synapse adapter wattage evidence](synapse-adapter-wattage.md#pinned-vendor-files).
 
-## Preserved physical and observer evidence
+## Preserved physical and legacy evidence
 
-The supplied observer artifacts are retained by filename and hash so their
+The supplied legacy artifacts are retained by filename and hash so their
 limits remain explicit. They contain no user path in this document.
 
 | Artifact | SHA-256 | What it establishes |
 | --- | --- | --- |
 | `final-summary.json` | `E8D3FA74041CBEF8CF47748C9EB5C6BA05CDAACEF52C8FAFF6ED09F88D4B0124` | Lines 133-154 summarize an RZ09-0581 AC user-reported `Automatic -> Fixed 5400 RPM -> Automatic` sequence. Lines 274-280 state that there was no firmware readback, setter validation, or production admission. |
-| `live-workflows-6c61570-final.zip` | `EFB2100C372ABF2A5BC6CC40F1F6F82342E189D1075B42B43A6DAC68B973CEB0` | `manifest.json` lines 3040-3073 contain the AC fan markers. Line 30 says the markers are user-reported and the calls are user-mode evidence. `coverage-draft.json` lines 266-303 leave automatic, fixed bounds, curve writes/readback, and RPM query `NotInvestigated`; lines 306-313 capture only reported fixed-speed evidence. |
+| `live-workflows-6c61570-final.zip` | `EFB2100C372ABF2A5BC6CC40F1F6F82342E189D1075B42B43A6DAC68B973CEB0` | `manifest.json` lines 3040-3073 contain the AC fan markers. Line 30 says the markers are user-reported and the calls are user-mode evidence. `coverage-draft.json` lines 266-303 leave automatic, fixed bounds, curve writes/readback, and RPM query `NotInvestigated`; lines 306-313 record only reported fixed-speed evidence. |
 | `live-battery-78c9395.zip` | `3035F2B04BA6A0C228655E193FB1E8856DB948CA26B73025F07B20C44804A92A` | `manifest.json` lines 2581-2614 contain an RZ09-0581 battery `Balanced -> Battery Saver -> Balanced` performance sequence. `coverage-draft.json` lines 266-303 leave all fan operations `NotInvestigated`. |
 | `live-battery-summary.json` | `9C037312262615826E61F3A1852845D82E2A0EA738836DD30F563C77C2908938` | Lines 20-24 identify battery context and explicitly say `firmwareReadback: false`. |
 

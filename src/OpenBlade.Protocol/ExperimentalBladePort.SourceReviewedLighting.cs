@@ -7,7 +7,7 @@ internal sealed partial class ExperimentalBladePort
     // See evidence/source-reviewed-blades/2026-11-13-lighting-coverage.json.
     internal static bool SupportsIndependentLighting(ExperimentalBladeModel model) =>
         model.ProductId is 0x0234 or 0x0245 or 0x0246 or 0x024C or 0x0253
-            or 0x0268 or 0x026F or 0x0270 or 0x0276 or 0x02B6 || SupportsReviewedMcuLighting(model);
+            or 0x0268 or 0x026F or 0x0270 or 0x0276 or 0x0279 or 0x02B6 || SupportsReviewedMcuLighting(model);
 
     // Seven separately reviewed MCU images implement a bounded active 0F/82
     // getter and matching 0F/02 setters, including actual color parameters.
@@ -17,6 +17,26 @@ internal sealed partial class ExperimentalBladePort
 
     private static bool SupportsOnlyIndependentLighting(ExperimentalBladeModel model) =>
         SupportsIndependentLighting(model) && !SupportsReviewedMcuLighting(model);
+
+    // Built-in keyboard effects through the standard 03/0A matrix setter, with
+    // no effect getter. Each exact product was reviewed separately and found to
+    // encode the same arguments; neither model's evidence admits the other:
+    // RZ09-0370 (1532:0270): Synapse 624 effect encoder, pinned OpenRazer
+    //   (RazerBlade142021) and OpenRGB (blade_14_2021_device);
+    //   evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json.
+    // RZ09-0409 (1532:0276): Synapse 630 wired LED-matrix encoder (interface 2;
+    //   its only 0F/82 caller is on the Bluetooth path);
+    //   evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json.
+    // Like Synapse, OpenBlade applies its own selection without firmware readback.
+    internal static bool UsesIntentOnlyMatrixEffects(ExperimentalBladeModel model) =>
+        IntentOnlyMatrixEffectEvidence(model) is not null;
+
+    internal static string? IntentOnlyMatrixEffectEvidence(ExperimentalBladeModel model) => model.ProductId switch
+    {
+        0x0270 => "evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json",
+        0x0276 => "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json",
+        _ => null,
+    };
 
     private static bool UsesLegacyReviewedMcuEffectSetter(ExperimentalBladeModel model) =>
         model.ProductId is 0x0245 or 0x028A or 0x028B or 0x028C;

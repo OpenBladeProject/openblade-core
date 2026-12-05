@@ -17,10 +17,11 @@ public static class OpenBladeIpc
     // local dimming capability and state, and the local dimming Clear request.
     // Protocol 89 adds the RZ09-0530 keyboard-MCU edition for regional key maps.
     // Protocol 90 reports cooling-pad lighting left in place while OpenBlade controls the fan.
-    // Protocol 91 keeps the protocol 90 contracts and also admits confirmed
-    // Custom performance whose levels the firmware did not report. Protocol 90
+    // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
+    // Protocol 92 keeps the protocol 91 contracts and also admits confirmed
+    // Custom performance whose levels the firmware did not report. Protocol 91
     // peers reject that state, so the two versions cannot share a number.
-    public const int ProtocolVersion = 91;
+    public const int ProtocolVersion = 92;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;
@@ -1468,6 +1469,9 @@ public static class IpcMessageCodec
                 uniformLightingFrames.ShouldSerialize = static (_, _) => false;
                 typeInfo.Properties.Single(property => string.Equals(
                     property.Name, "hostManagedLaptopControls", StringComparison.OrdinalIgnoreCase))
+                    .ShouldSerialize = static (_, _) => false;
+                typeInfo.Properties.Single(property => string.Equals(
+                    property.Name, "keyboardEffectReadbackUnavailable", StringComparison.OrdinalIgnoreCase))
                     .ShouldSerialize = static (_, _) => false;
                 typeInfo.Properties.Single(property => string.Equals(
                     property.Name, "observedFanSpeedRangesByPerformancePreset", StringComparison.OrdinalIgnoreCase))

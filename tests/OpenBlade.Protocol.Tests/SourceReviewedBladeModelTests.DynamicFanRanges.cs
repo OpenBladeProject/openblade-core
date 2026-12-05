@@ -23,6 +23,7 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x026F, PerformancePreset.Creator, 4200, 5400 },
         { 0x0270, PerformancePreset.Balanced, 3300, 5400 },
         { 0x0276, PerformancePreset.Balanced, 3400, 5200 },
+        { 0x0279, PerformancePreset.Balanced, 2300, 4300 },
         { 0x028C, PerformancePreset.Balanced, 3300, 5400 },
         { 0x028C, PerformancePreset.Silent, 3300, 5400 },
         { 0x028A, PerformancePreset.Balanced, 3400, 5200 },
@@ -105,6 +106,44 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal((byte)0, session.Manual);
         Assert.Equal(FanPresetWireMode(preset), session.Mode);
         Assert.DoesNotContain(session.Commands, command => command.CommandId is 0x81 or 0x83 or 0x01);
+    }
+
+    [Theory]
+    [InlineData(3400, true)]
+    [InlineData(3800, false)]
+    public async Task Rz090409_BalancedAcFixedEntryUsesFreshRange(int minimum, bool admitted)
+    {
+        const int targetRpm = 3700;
+        var session = new Session
+        {
+            Adapter = [0x0D, 0x0D],
+            DynamicFanRange = FanMetadata(minimum, 5200),
+        };
+        await using var port = Create(0x0276, session, power: () => PowerSource.PluggedIn);
+        var settings = new FanControlSettings(
+            FanMode.Fixed, targetRpm, FanControlSettings.Default.ManualCurve);
+
+        if (!admitted)
+        {
+            BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(
+                () => port.SetFanControlAsync(settings, default));
+            Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+            Assert.Contains(session.Commands, command => command.ClassId == 0x0D && command.CommandId == 0x83);
+            Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+            Assert.Equal(0, session.Manual);
+            return;
+        }
+
+        await port.SetFanControlAsync(settings, default);
+
+        Assert.Equal(0, session.Mode);
+        Assert.Equal(1, session.Manual);
+        Assert.Equal((targetRpm / 100, targetRpm / 100), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Equal(
+            new byte[] { 0x02, 0x02, 0x01, 0x01 },
+            session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
+                .Select(command => command.CommandId));
+        AssertFreshAdapterBeforeSetters(session);
     }
 
     [Theory]

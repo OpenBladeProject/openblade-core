@@ -10,7 +10,7 @@ namespace OpenBlade.Service.Tests;
 // FanRpmProtocol through the managed RazerReport codec with the three-byte
 // payload length FanRpmQueryPort gives the 0D/88 getter. Battery rows replay the
 // WindowsPowerStateProvider mappings. Native frames are recorded by the Rust tests
-// and decoded here through the real v91 status codec, each with the managed
+// and decoded here through the real v92 status codec, each with the managed
 // capability record of its composition (capability-record-vectors.json).
 public sealed partial class ServiceControlRuntimeTests
 {
@@ -138,7 +138,7 @@ public sealed partial class ServiceControlRuntimeTests
     }
 
     // Every native frame the Rust tests recorded decodes through the strict
-    // v91 codec, and carries the managed record of its composition: the
+    // v92 codec, and carries the managed record of its composition: the
     // identified read-only record beside a confirmed state, and managed's
     // unavailable record without one.
     [Fact]

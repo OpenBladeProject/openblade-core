@@ -116,7 +116,7 @@ native per-core readback instead of treating that callback as passive measuremen
 
 EC optimizer participation and a complete boot-to-SMU activation chain were
 not established. Neither becomes a new prerequisite or command. The live
-command and metadata contracts reuse reviewed exact-model source and capture
+command and metadata contracts reuse reviewed exact-model source and recorded
 evidence; they were not executed again in this source review.
 
 ## Validation and remaining acceptance
@@ -145,6 +145,6 @@ Historical tracking: [#622](https://github.com/OpenBladeProject/openblade-core/i
 product [#623](https://github.com/OpenBladeProject/openblade-core/pull/623),
 validation [#699](https://github.com/OpenBladeProject/openblade-core/pull/699),
 deployment [#700](https://github.com/OpenBladeProject/openblade-core/pull/700),
-and capture [#35](https://github.com/OpenBladeProject/openblade-captures/pull/35)
+and evidence [#35](https://github.com/OpenBladeProject/openblade-captures/pull/35)
 and [#36](https://github.com/OpenBladeProject/openblade-captures/pull/36).
 Preserved original source: `archive/cpu-tuning-full-34ff4948`.

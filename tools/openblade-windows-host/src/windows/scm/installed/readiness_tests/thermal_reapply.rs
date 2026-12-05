@@ -11,7 +11,7 @@ use crate::installed::readiness::thermal_mutation::{
 const VECTORS: &str = include_str!("../../../../../tests/data/thermal-reapply-vectors.json");
 
 fn reapply_request(n: u8) -> Value {
-    json!({"operation":"reapplyChangedSettings","version":91,"requestId":format!("ffffffff-bbbb-cccc-dddd-{n:012}")})
+    json!({"operation":"reapplyChangedSettings","version":92,"requestId":format!("ffffffff-bbbb-cccc-dddd-{n:012}")})
 }
 async fn reapply(rig: &Rig, n: u8) -> Value {
     let reply = rig.request(reapply_request(n)).await;
@@ -485,7 +485,7 @@ async fn a_reapply_in_low_power_starts_no_gpu_call() {
 #[tokio::test]
 async fn a_performance_reapply_pauses_armed_automatic_fan_stop() {
     let (rig, _journal) = converging().await;
-    let enable = json!({"operation":"setFanStopSettings","version":91,"requestId":"ffffffff-bbbb-cccc-dddd-000000000090","settings":{"automaticEnabled":true}});
+    let enable = json!({"operation":"setFanStopSettings","version":92,"requestId":"ffffffff-bbbb-cccc-dddd-000000000090","settings":{"automaticEnabled":true}});
     assert_eq!(rig.request(enable).await["result"]["status"], 0);
     let automation = |status: Value| {
         let status = &status["status"]["fanStopStatus"];

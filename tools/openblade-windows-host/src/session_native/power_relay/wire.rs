@@ -1,4 +1,4 @@
-//! The managed v91 `reportSessionPowerTransition` request and its reply.
+//! The managed v92 `reportSessionPowerTransition` request and its reply.
 //! Encoding refuses exactly the bodies `IpcMessageCodec` refuses, before any
 //! byte is written, and writes the members in managed order.
 use std::io;

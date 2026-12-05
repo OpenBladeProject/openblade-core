@@ -65,6 +65,19 @@ internal sealed partial class ExperimentalBladePort
         ExperimentalBladeModel model,
         bool enabled)
     {
+        if (enabled && UsesIntentOnlyMatrixEffects(model))
+        {
+            // Only the built-in 03/0A effects. Host frames need a restore
+            // destination, and this model has no effect baseline to read.
+            return new HashSet<LightingEffect>
+            {
+                LightingEffect.Off,
+                LightingEffect.Static,
+                LightingEffect.Breathing,
+                LightingEffect.Spectrum,
+                LightingEffect.Wave,
+            };
+        }
         if (!enabled || !SupportsExperimentalLighting(model) || SupportsOnlyIndependentLighting(model))
         {
             return new HashSet<LightingEffect>();
@@ -181,7 +194,8 @@ internal sealed partial class ExperimentalBladePort
 
     internal static bool SupportsExperimentalWaveDirectionSelection(
         ExperimentalBladeModel model) => model.ProductId == 0x02A0
-            || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model);
+            || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model)
+            || UsesIntentOnlyMatrixEffects(model);
 
     internal static bool SupportsExperimentalUniformFrames(
         ExperimentalBladeModel model,
@@ -193,6 +207,7 @@ internal sealed partial class ExperimentalBladePort
         bool enabled) => !enabled
             ? new HashSet<BreathingColorMode>()
             : model.ProductId == 0x02A0 || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model)
+                || UsesIntentOnlyMatrixEffects(model)
                 ? new HashSet<BreathingColorMode>(Enum.GetValues<BreathingColorMode>())
                 : model.ProductId == 0x0255
                 ? new HashSet<BreathingColorMode>
@@ -564,6 +579,11 @@ internal sealed partial class ExperimentalBladePort
         {
             throw new CapabilityUnavailableException(
                 "The requested lighting setting is not admitted for this experimental model.");
+        }
+        if (UsesIntentOnlyMatrixEffects(model))
+        {
+            await SetIntentOnlyMatrixLightingAsync(settings, cancellationToken).ConfigureAwait(false);
+            return;
         }
 
         ExperimentalGridLightingEffect? gridEffect = IsExperimentalGridRequest(settings)
@@ -1220,7 +1240,8 @@ internal sealed partial class ExperimentalBladePort
                     .Contains(parameters.ColorMode),
             LightingEffect.Wave => settings.Parameters is
                 WaveLightingParameters { Direction: LightingDirection.Rightward }
-                || (model.ProductId == 0x02A0 || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model))
+                || (model.ProductId == 0x02A0 || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model)
+                    || UsesIntentOnlyMatrixEffects(model))
                     && settings.Parameters is WaveLightingParameters,
             LightingEffect.Sequence => settings.Parameters is SequenceLightingParameters sequence
                 && (model.ProductId == 0x02A0 && sequence.LayoutId == KeyboardLightingLayoutIds.Rz09_0484

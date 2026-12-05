@@ -2,9 +2,9 @@
 
 The service applies admitted destinations without a separate Balanced or
 Automatic preparation step on RZ09-0581 (2026) and RZ09-0528 (2025). Each
-production factory uses its own exact-device admission and complete captured
+production factory uses its own exact-device admission and complete recorded
 manual state/target command set. RZ09-0581 uses its trusted embedded fixture;
-RZ09-0528 uses its code-defined captured catalog and 2000–5000 RPM range.
+RZ09-0528 uses its code-defined catalog and 2000–5000 RPM range.
 Other backends retain their existing thermal transition path. An omitted
 capability defaults to false. Direct-transition capability was introduced in
 service IPC version 64; the limited-power manual fan capability requires IPC
@@ -62,7 +62,7 @@ typed fan paths to fixed speed on battery and fixed speed or curves on USB-C.
 Owned manual fans still hand back to firmware Automatic at shutdown. This change
 does not remove keyboard Normal-mode handoff or lifecycle ownership cleanup.
 
-The reusable captured-command and attended validation evidence is maintained in
+The reusable recorded-command and attended validation evidence is maintained in
 [PR #751](https://github.com/OpenBladeProject/openblade-core/pull/751). The Native
 I/O serialization dependency is
 [PR #753](https://github.com/OpenBladeProject/openblade-core/pull/753).
@@ -112,7 +112,7 @@ state, while settled EC state and GPU wattage still need a physical round trip.
 ## RZ09-0528 evidence and validation scope
 
 The 2025 factory retains its own paired `0D/02` manual-state commands and
-`0D/01` target commands. Its captured mode-7 pair is pinned in
+`0D/01` target commands. Its recorded mode-7 pair is pinned in
 `Fixtures/Rz09_0528_02c6_2_02_HyperBoostProduction.json`; the
 [exact vendor round trip](../evidence/legacy-captures/annotations/2026-09-27-rz09-0528-hyperboost-vendor-round-trip.json)
 records that pair and Performance restoration with the cooling pad connected.

@@ -59,7 +59,7 @@ OpenBlade fails closed when identity, evidence, or state cannot be confirmed.
   handle, and it serializes every hardware operation.
 - The protocol layer encodes validated 90-byte Razer reports. Service IPC
   exposes typed operations only; there is no raw-command endpoint.
-- Physically validated writes retain their captured command and confirmation
+- Physically validated writes retain their reviewed command and confirmation
   contracts. Source-reviewed setters use separately reviewed, pinned upstream
   definitions with decoded baselines and independent readback. Both retain fresh
   exact-device and controller checks.
@@ -82,9 +82,9 @@ checks. BIOS and EC versions remain evidence provenance; an untested BIOS is
 admitted and reported as model-scoped. HyperBoost on RZ09-0482 and
 RZ09-0483 additionally checks its reviewed minimum MCU version before entry;
 see [source-reviewed support](experimental-blade-support.md). Only an identity
-that explicitly pins exact versions checks SKU and BIOS version. Capture tools
-are kept outside the installed product, may pin an exact BIOS version for
-reproducibility, and raw captures are never production
+that explicitly pins exact versions checks SKU and BIOS version. Developer
+validation tools are kept outside the installed product, may pin an exact BIOS
+version for reproducibility, and their local artifacts are never production
 admission artifacts.
 
 Source-reviewed supported profiles are recognized automatically by `ExperimentalBladeFactory`
@@ -115,7 +115,7 @@ guides distinguish that evidence from other models and unvalidated fresh setup.
 ## Direct fan-entry validation
 
 The developer-only RZ09-0581 validator tests Performance/Automatic to fixed
-5400 RPM using the captured manual-state and target commands, without a
+5400 RPM using the reviewed manual-state and target commands, without a
 Balanced preparation write. First save the installed service state and confirm
 Performance/Automatic on full-power AC. Stop the installed tray, Session Agent,
 and service before running the validator so it is the only control-HID owner.
@@ -183,7 +183,7 @@ their process and attempt before publication, so stale helper output cannot
 replace the current failure. SnapTap records terminal failures through its
 existing background status writer, without per-key logging. Battery report
 and unexpected Session Agent dispatch failures retain the same bounded
-metadata in `OpenBlade.SessionAgent.log`; THX capture failures retain it in
+metadata in `OpenBlade.SessionAgent.log`; THX diagnostic failures retain it in
 `thx-audio.json`.
 
 `diagnostic-export.json` lists included, absent, unrequested and failed
@@ -221,9 +221,7 @@ model leave it false. The tray then
 shows **This laptop isn't supported yet** with **Help add support**. That action
 uses the same export, keeps only `versions.json` and `device-verification.json`,
 saves them as `OpenBlade-identity-report.zip` without tray logs, and opens the
-[Synapse Observer guide](https://github.com/OpenBladeProject/synapse-observer).
-The guide explains collection and submission to an existing or new model-support
-request. `device.json` is left out because it has a serial-number field.
+support guide in the browser. `device.json` is left out because it has a serial-number field.
 
 If device controls are disabled after identity verification succeeds, check
 `configuration.json`'s `status.message` and `command-results.json`. Protocol
@@ -298,9 +296,8 @@ policy, setup transactions, and release-payload boundaries.
 The sanitized legacy fixtures required by those tests are stored in
 `evidence/legacy-captures`, with their original paths, source revision, and
 SHA-256 hashes recorded in `evidence/provenance.json`. A normal clone needs no
-private repository access. Use
-[Synapse Observer](https://github.com/OpenBladeProject/synapse-observer) for new
-protocol observations.
+private repository access. New protocol semantics come from the exact model's
+Synapse files, MCU firmware and BIOS images, pinned by version and SHA-256.
 
 ## Publish and install
 
@@ -374,10 +371,10 @@ A read-only inspection of the installed Synapse 4 code found this reply decoder
 in Synapse's shared Blade device code (`rzDevice25`), not only in RZ09-0581
 code. Synapse changes one bit at a time with read-modify-write. In the inspected
 code, its local dimming action writes `0x08` on Blade series 10 to 12 and
-toggles Windows HDR on other series. Captured evidence covers less: the
+toggles Windows HDR on other series. Recorded evidence covers less: the
 RZ09-0581 shows `00`, `04` and `08` in the field and in local tests, while the
-RZ09-0528 captures show only `00` and `04`. The other bit meanings come from
-Synapse's code, not captures.
+RZ09-0528 evidence shows only `00` and `04`. The other bit meanings come from
+Synapse's code, not recorded evidence.
 
 On the RZ09-0581, Synapse follows Windows HDR while it runs: turning HDR on sets
 `0x08`, turning it off clears it, and the bit stays set after Synapse exits.
@@ -395,7 +392,7 @@ runs:
 - Before every `07/0F` write, read `07/8F` freshly in the same write session.
   Temporary full charge requires `00` or `04`; otherwise nothing is sent and
   the product names the other settings that are on. Developer validation reports
-  the refusal as `EnableFailed` or `CancelFailed`. Captured full-charge writes
+  the refusal as `EnableFailed` or `CancelFailed`. Reviewed full-charge writes
   remain limited to bare `00` and `04`.
 - Source-reviewed Maximum Fans on `029F`, `029D` and `02A0` uses `00` and `02`
   writes backed by upstream or exact Synapse source. Its fresh guard refuses CPU boost, temporary full charge, or
@@ -407,12 +404,12 @@ When you admit a model, check its panel:
 - **OLED, or no local dimming hardware** (the RZ09-0581 today): don't offer a
   local dimming control. Read `0x08` and leave it untouched.
 - **Mini-LED with local dimming**: offer an explicit **Clear** action, shown
-  only while `0x08` is set. Use the captured payloads: write `00`, or `04` when
+  only while `0x08` is set. Use the reviewed payloads: write `00`, or `04` when
   full charge is on, so only `0x08` changes. Confirm by readback, and refuse if
   `0x01` or `0x02` is set. Gate it on that model's exact identity and panel
   evidence, for example its mini-LED resolution reading. Don't clear the bit
   automatically, since it may be a real display setting. Any other combined
-  payload needs capture and reversible validation first.
+  payload needs exact-model source review and reversible validation first.
 
 Current admissions:
 
@@ -463,7 +460,7 @@ dotnet run --project src\OpenBlade.Capture -- `
 plan; subsets, reordering, and other rates are rejected before hardware opens.
 
 Choose `marker` for a Spectrum base with a 12-bit per-frame counter suitable
-for high-speed video, or `tidal` for the captured five-second green/blue Tidal
+for high-speed video, or `tidal` for the fixed five-second green/blue Tidal
 motion used for direct operator comparison across the three rates.
 
 The run replaces the current keyboard effect. That unknown pre-test effect
@@ -505,12 +502,10 @@ The installed-product firmware workflow starts with a read-only baseline:
 .\scripts\Test-FirmwareUpdate.ps1 -Phase Baseline
 ```
 
-Use [Synapse Observer](https://github.com/OpenBladeProject/synapse-observer)
-for new protocol observations. Keep raw recordings, serial numbers, user paths,
-and unsanitized payloads out of the repository. If a maintainer reproduces a
-historical private USBPcap workflow, never run it and OpenBlade control against
-the same interface at the same time. Preserve the saved state and verify its
-restoration after every authorized write.
+New protocol semantics come from the exact model's Synapse files, MCU firmware
+and BIOS images, pinned by version and SHA-256. Keep vendor binaries, serial
+numbers, user paths, and unsanitized payloads out of the repository. Preserve
+the saved state and verify its restoration after every authorized write.
 
 ## Keyboard lighting file format
 

@@ -120,7 +120,7 @@ The byte at exact image address `001808` is **00 in all four images**. Thus the
 host can receive a normal completed zero even though it did not read `F01808`.
 This counterexample assumes the pending callback's normal success branch is
 reached; it demonstrates why the presently reviewed contract cannot establish
-address integrity. It is not a captured hardware failure. A descriptor readback
+address integrity. It is not a recorded hardware failure. A descriptor readback
 before publication only narrows this race: cleanup can run after verification.
 Command zero, a duty range check, a repeated zero, or a timeout do not provide
 an ownership proof. After the command, normal cleanup has erased the address,

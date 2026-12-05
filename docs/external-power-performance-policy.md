@@ -52,4 +52,4 @@ choosing or restricting performance modes.
 Offline verification covers source eligibility, exact-model capability filtering,
 Custom and HyperBoost application/restoration, source changes and failure paths.
 No new low-power physical trial is claimed by this change. Existing physical
-captures and developer-only validation plans retain their historical conditions.
+validation records and developer-only validation plans retain their historical conditions.

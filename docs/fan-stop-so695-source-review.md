@@ -141,7 +141,7 @@ Missing permission selects the factory/default byte at `8600B` through
 Requested-RPM bookkeeping multiplies request bytes `80330/80331` by 100 into
 `80500/80502`; it does not read tachometers.
 
-The existing baseline gates apply: captured normal selector, manual flags
+The existing baseline gates apply: saved normal selector, manual flags
 zero, idle policy command, active state, override bits 5 and 6 clear, a fresh
 nonzero cycle, and requested/actual duties within that cycle. Stage `B8/B9`,
 set only owned permission bit 6, then select `FE` last. Preserve unrelated
@@ -154,7 +154,7 @@ contributor at `11156..1115E`; bit 5 suppresses reviewed sensor paths at
 Normal selector `0..7` admission is at `14D48..14D56`. Supervisor `14732`
 reads the selector at `14776`; `1477A` skips ordinary feedback `143D8` only
 for `FE`. This normal feedback route does not require permission bit 6 to be
-cleared first. Restoring a captured normal selector therefore leaves direct
+cleared first. Restoring a saved normal selector therefore leaves direct
 duty and permits normal feedback before owned override/staging restoration.
 
 Table reload depends on last-normal selector `8034F`, refresh/manual state,

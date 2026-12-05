@@ -76,7 +76,7 @@ reload at 14D3C depends on cache, refresh/manual state and 8044E. It calls
 142EC, can clear manual flags at 14FC8 and updates the cache at 14FD0.
 Supervisor 14258 skips feedback 13EFE only for FE at 142A0; otherwise it
 calls feedback at 142A4 without requiring permission bit 6 clear first.
-Restore the captured normal selector, independently observe normal selector,
+Restore the saved normal selector, independently observe normal selector,
 manual zero and policy idle, then restore owned override and inactive staging.
 
 Without permission FE sets selector zero at 14C94, which is not exact saved

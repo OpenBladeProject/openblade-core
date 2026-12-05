@@ -586,6 +586,13 @@
       "hyperBoostWithoutCoolingPadGates": null
     },
     {
+      "modelNumber": "RZ09-0406",
+      "usbVendorId": "1532",
+      "usbProductId": "0279",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
       "modelNumber": "RZ09-0287",
       "usbVendorId": "1532",
       "usbProductId": "0234",

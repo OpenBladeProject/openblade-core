@@ -2,7 +2,7 @@
 
 Static review on 2026-10-18 recovered the wired RZ09-0484 (`1532:02A0`)
 Razer-key decoder from Synapse's exact product configuration, shared mapping
-SDK, and native mapping engine. A new capture is not required to establish
+SDK, and native mapping engine. No recording is required to establish
 this decoder. Live input availability and shortcut behavior remain untested.
 
 ## Pinned sources
@@ -143,7 +143,7 @@ and keyboard lighting executors. Navigation uses typed Windows shortcuts.
 
 Offline tests cover the decoder, exact identities, press/repeat/release latches,
 cancellation, status admission and action routing. No hardware writes, live
-input injection, installation, driver changes or new capture were performed.
+input injection, installation, driver changes or recording were performed.
 Physical validation must still establish that the report is available without
 Synapse, that Fn reports precede the ordinary keys, and that firmware or another
 controller does not produce duplicate actions. The hook's ordinary keyboard
@@ -178,5 +178,5 @@ diagnostics.
 
 The checkpoints preserve the exact-host, local-session and exclusive-keyboard
 gates, confirmation before action, bounded queues and stop-on-ambiguity behavior.
-They require no new input observer, IPC field, firmware command or owner test
+They require no new input monitor, IPC field, firmware command or owner test
 round.

@@ -6,9 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping OpenBlade support more laptops. Follow the [Synapse Observer guide](https://github.com/OpenBladeProject/synapse-observer#send-evidence) to collect device information, optionally record Synapse settings, and save an evidence ZIP. Review the ZIP before attaching it below; issues and attachments are public. A device-information ZIP is useful even if recording is unavailable.
+        Thanks for helping OpenBlade support more laptops. In OpenBlade, select **Help add support**, save `OpenBlade-identity-report.zip`, and attach it below. Review the ZIP first; issues and attachments are public. An identity report from an older OpenBlade version is also accepted.
 
-        Search existing device-support requests for your model before opening a new one. If OpenBlade also saved `OpenBlade-identity-report.zip`, attach it alongside the observer ZIP. An identity report from an older OpenBlade version is also accepted.
+        Search existing device-support requests for your model before opening a new one. Support is built from your model's Synapse files, MCU firmware and BIOS, so you don't need to record anything in Synapse.
   - type: input
     id: laptop-name
     attributes:
@@ -35,21 +35,21 @@ body:
   - type: input
     id: openblade-version
     attributes:
-      label: OpenBlade version (if installed)
-      description: Open OpenBlade and go to **About**. Leave this blank if you only used Synapse Observer.
+      label: OpenBlade version
+      description: Open OpenBlade and go to **About**.
       placeholder: 0.27.3
     validations:
       required: false
   - type: upload
     id: identity-report
     attributes:
-      label: Evidence ZIP
-      description: Attach the ZIP saved by Synapse Observer, or an OpenBlade identity report. Include any collection errors or skipped settings in the notes below.
+      label: Identity report
+      description: Attach the `OpenBlade-identity-report.zip` saved from **Help add support**.
     validations:
       required: true
       accept: ".zip"
   - type: textarea
     id: synapse-features
     attributes:
-      label: Synapse features and collection notes (optional)
-      description: List the controls Synapse offers, which settings you recorded, your Synapse and Observer versions, and any errors, skipped steps, or settings you could not restore.
+      label: Synapse features and notes (optional)
+      description: List the controls Synapse offers on this laptop, your Synapse version, and anything else that helps.
