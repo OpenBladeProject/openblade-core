@@ -68,6 +68,7 @@ public static class RazerBladeModelCatalog
         new("RZ09-0301", "Razer Blade 15 Advanced", 2019) { UsbVendorId = "1532", UsbProductId = "0245", SupportBasis = BladeSupportBasis.SourceReviewed },
         new("RZ09-0300", "Razer Blade 15 Base", 2019) { UsbVendorId = "1532", UsbProductId = "0246", SupportBasis = BladeSupportBasis.SourceReviewed },
         new("RZ09-0409", "Razer Blade 15 Advanced", 2021) { UsbVendorId = "1532", UsbProductId = "0276", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0406", "Razer Blade 17", 2021) { UsbVendorId = "1532", UsbProductId = "0279", SupportBasis = BladeSupportBasis.SourceReviewed },
         new("RZ09-0287", "Razer Blade Pro 17", 2019) { UsbVendorId = "1532", UsbProductId = "0234", SupportBasis = BladeSupportBasis.SourceReviewed },
         new("RZ09-0314", "Razer Blade Pro 17", 2019) { UsbVendorId = "1532", UsbProductId = "024C", SupportBasis = BladeSupportBasis.SourceReviewed },
     ];

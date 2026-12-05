@@ -22,6 +22,7 @@ on the listed AC presets.
 | RZ09-0369 | Balanced/Gaming/Creator 4200–5400 |
 | RZ09-0328 | Balanced 4300–5500; Performance/Creator 4900–5500 |
 | RZ09-0370 | Balanced 3300–5400 |
+| RZ09-0406 | Balanced 2300–4300 |
 | RZ09-0409 | Balanced 3400–5200 |
 | RZ09-0427 | Balanced/Silent 3300–5400 |
 | RZ09-0421 | Balanced/Silent 3400–5200 |

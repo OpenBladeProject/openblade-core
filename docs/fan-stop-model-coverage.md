@@ -36,6 +36,7 @@ separately; the new models do not inherit RZ09-0581's physical results.
 | Blade 15 Advanced RZ09-0301 | No exact Stop contract yet | [Exact MCU bridge traced](fan-stop-reader-and-ec-followup.md#seven-models-with-missing-receiver-evidence). Receiver-side zero handling, actual duty and verified Auto remain open. |
 | Blade 15 Base RZ09-0300 | No exact Stop contract yet | [Signed D3 BIOS 1.03 inspected](fan-stop-blade15-missing-ec-evidence.md), including both exact Base 2019 variants. [Host EC interfaces traced](fan-stop-missing-model-host-interfaces.md); fan semantics still missing. |
 | Blade 15 Advanced RZ09-0409 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-blades-issue-949.md) only; no Stop commands admitted. |
+| Blade 17 RZ09-0406 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-blades-issue-1048.md) only; no Stop commands admitted. |
 | Blade Pro 17 RZ09-0287 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-blades-issue-949.md) only; no Stop commands admitted. |
 | Blade Pro 17 RZ09-0314 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-blades-issue-949.md) only; no Stop commands admitted. |
 
