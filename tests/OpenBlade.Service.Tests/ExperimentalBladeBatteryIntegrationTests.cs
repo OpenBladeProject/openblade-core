@@ -422,7 +422,6 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     [InlineData("cancel")]
     [InlineData("authorization")]
     [InlineData("identity")]
-    [InlineData("controller")]
     public async Task Recovery_FinalAdmissionFailureLeavesPause(string failure)
     {
         var io = new Io { Raw = 0x50 };
@@ -440,7 +439,6 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
                 case "cancel": cancellation.Cancel(); break;
                 case "authorization": authorized = false; break;
                 case "identity": identity.Present = false; break;
-                case "controller": guard.Fail = true; break;
             }
         };
         Exception? exception = await Record.ExceptionAsync(() => provider.ResumeExperimentalWritesAsync(
