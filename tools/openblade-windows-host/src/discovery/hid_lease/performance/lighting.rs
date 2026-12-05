@@ -296,19 +296,14 @@ impl LightingJob {
         }
     }
 
-    /// This job with managed `forceWrite` set: it writes its target although
-    /// the keyboard already reads it. Only whether an admitted setter is sent
-    /// changes, never which one or its value.
+    /// This job with managed `forceWrite` set. Force skips only the shortcut
+    /// that ends a write whose baseline already matches (`Unchanged`): the
+    /// per-setter comparisons and a retained renderer stay, as managed's
+    /// port keeps them, so no setter is sent that the target does not need.
     #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
     pub(crate) fn forced(mut self) -> Self {
         self.force = true;
         self
-    }
-
-    /// Whether the job writes its target although the keyboard already reads
-    /// it, and starts a renderer anew that it would retain.
-    pub(crate) fn force(&self) -> bool {
-        self.force
     }
 
     /// The read-only resolution of an earlier job in doubt: the baseline
@@ -721,10 +716,8 @@ impl<P: Port> Reader<P, ReadAdmission> {
             return Some(());
         };
         job.observe(Some(baseline), None);
-        let writes_brightness = job.force || raw != target.brightness;
-        let writes_logo = target
-            .logo
-            .is_some_and(|logo| job.force || baseline.logo != Some(logo));
+        let writes_brightness = raw != target.brightness;
+        let writes_logo = target.logo.is_some_and(|logo| baseline.logo != Some(logo));
         // The setters and their readbacks, then a restore of each or the
         // final read, whichever is longer, each charged at the measured pace,
         // with the off confirmation's wait as fixed time. Too little time

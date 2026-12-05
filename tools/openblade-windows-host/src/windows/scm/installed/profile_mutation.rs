@@ -72,7 +72,9 @@ impl Runtime {
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
         #[cfg(feature = "service-profile-triggers-v1")]
         {
-            let updated = self
+            #[cfg(feature = "service-lighting-policy-v1")]
+            let who = (sid.clone(), caller.session);
+            let mut updated = self
                 .save_profiles_locked(super::triggers::Saving {
                     mailbox: &mailbox,
                     caller,
@@ -87,7 +89,9 @@ impl Runtime {
                 .await?;
             #[cfg(feature = "service-lighting-policy-v1")]
             if updated.1 {
-                self.remove_disabled_after_save(&storage)?;
+                updated.0 = self
+                    .after_profile_save(&mailbox, (&who.0, who.1), &storage, deadline, updated.0)
+                    .await?;
             }
             // Without triggers the block below is the tail instead.
             #[allow(clippy::needless_return)]
@@ -100,16 +104,21 @@ impl Runtime {
             Ok(match storage.save_profiles(profiles)? {
                 ProfileSave::Stored => {
                     self.record_stored_profiles();
+                    let stored = Outcome {
+                        status: 0,
+                        message: STORED_MESSAGE.into(),
+                    };
                     #[cfg(feature = "service-lighting-policy-v1")]
-                    self.remove_disabled_after_save(&storage)?;
-                    (
-                        Outcome {
-                            status: 0,
-                            message: STORED_MESSAGE.into(),
-                        },
-                        true,
-                        None,
-                    )
+                    let stored = self
+                        .after_profile_save(
+                            &mailbox,
+                            (&sid, caller.session),
+                            &storage,
+                            deadline,
+                            stored,
+                        )
+                        .await?;
+                    (stored, true, None)
                 }
                 // Managed `Failed`.
                 ProfileSave::Rejected(message) => (Outcome { status: 3, message }, false, None),

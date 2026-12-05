@@ -159,7 +159,7 @@ pub(super) fn reply(response: &Value) -> (i64, &str) {
 }
 
 /// The status another user of the console session reads.
-async fn foreign_status(rig: &Rig) -> Value {
+pub(super) async fn foreign_status(rig: &Rig) -> Value {
     rig.request_as(
         json!({"operation":"getStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}),
         USER,
@@ -170,7 +170,7 @@ async fn foreign_status(rig: &Rig) -> Value {
 }
 
 /// The inactive publication, which no interactive caller owns.
-async fn inactive_status(rig: &Rig) -> Value {
+pub(super) async fn inactive_status(rig: &Rig) -> Value {
     let publications = rig.source.lock().await.publications().unwrap();
     serde_json::to_value(&publications.borrow().inactive).unwrap()
 }

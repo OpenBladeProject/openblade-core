@@ -4,7 +4,7 @@
 //! and external-controller deferrals, the override policy's save, reapply and
 //! release, the console display's own suppression, and the rules that clear,
 //! adopt and remove the reasons.
-use super::lighting_override::{OFF, STATIC_GREEN, frames, lit, set, setters};
+use super::lighting_override::{OFF, STATIC_GREEN, frames, lit, sent, set, setters};
 use super::lighting_policy::{commit_lighting, published, reply, request, saved, written};
 use super::*;
 
@@ -143,16 +143,25 @@ async fn an_override_stored_while_suppressed_writes_off() {
     rig.stop().await;
 }
 
-/// `forceWrite`: an Off that the keyboard already reads is written again.
+/// `forceWrite` skips only the shortcut that ends a write whose baseline
+/// already matches: an Off the keyboard already reads is written and read
+/// back, though no setter that its target does not need is sent.
 #[tokio::test]
-async fn force_writes_an_off_the_keyboard_already_reads() {
+async fn force_skips_only_the_unchanged_shortcut() {
     let rig = Rig::new(files(true, false, false));
+    rig.get().await;
     lit(&rig, [0, 1, 0]);
+    // Classifies power, as any lighting job does.
     assert_eq!(set(&rig, 1, Some(OFF), 1).await.0, 1);
-    let before = setters(&rig);
+    let before = sent(&rig).len();
+    let setters_before = setters(&rig);
     let off = rig.request(suppression(2, DISPLAY, true)).await;
     assert_eq!(reply(&off), (1, SUPPRESSED_OFF));
-    assert_eq!(setters(&rig) - before, 1);
+    assert_eq!(setters(&rig), setters_before, "no needless setter");
+    assert!(
+        sent(&rig).len() - before >= 4,
+        "the forced job reads its write back"
+    );
     rig.stop().await;
 }
 
@@ -246,7 +255,7 @@ async fn enabling_the_override_policy_saves_it_and_reapplies_the_lighting() {
     let enabled = rig.request(override_policy(2, true)).await;
     assert_eq!(reply(&enabled).0, 1, "{enabled}");
     assert_eq!(saved(&files), json!([0, true, 0]));
-    assert!(frames(&rig) > drawn, "the lighting is drawn again");
+    assert_eq!(frames(&rig), drawn, "managed retains an unchanged renderer");
     let status = published(&rig).await;
     assert_eq!(status["alwaysOverrideExternalLightingChanges"], true);
     assert!(status["message"].as_str().unwrap().starts_with(ENABLED));
@@ -337,11 +346,6 @@ async fn adoption_and_removal_follow_the_profile() {
         table().reasons().collect::<Vec<_>>(),
         [SuppressionReason::DisplayOff]
     );
-    // The same profile still enables it: nothing leaves.
-    rig.runtime
-        .remove_disabled_after_save(&rig.storage)
-        .unwrap();
-    assert!(table().any());
     rig.stop().await;
 
     let rig = Rig::new(files(false, false, false));
@@ -355,6 +359,235 @@ async fn adoption_and_removal_follow_the_profile() {
 
 fn table_empty(rig: &Rig) -> bool {
     !rig.runtime.suppressions_for_tests().any()
+}
+
+const PENDING: &str =
+    "Lighting was not written because OpenBlade must confirm the current laptop state first.";
+const MEMBERS: [&str; 6] = [
+    "lightingSuppressions",
+    "lightingRendererOwnership",
+    "keyboardLightingControlMode",
+    "alwaysOverrideExternalLightingChanges",
+    "lightingRefreshRate",
+    "message",
+];
+
+/// Every L4b writer takes the lighting doubt gate: a latched doubt is
+/// resolved by a read and never written over, the reply is managed's pending
+/// refusal, and the table keeps the change without owing a write.
+#[tokio::test]
+async fn a_suppression_under_a_latched_doubt_writes_nothing() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    let before = setters(&rig);
+    rig.runtime.latch_lighting_for_tests();
+    let refused = rig.request(suppression(2, DISPLAY, true)).await;
+    assert_eq!(reply(&refused), (2, PENDING));
+    assert_eq!(setters(&rig), before);
+    assert!(!rig.runtime.lighting_latched_for_tests(), "a complete read");
+    assert_eq!(suppressions(&rig).await, json!([0]));
+    assert!(!rig.runtime.suppressions_for_tests().write_pending());
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn enabling_the_override_policy_under_a_latched_doubt_writes_nothing() {
+    let files = files(false, false, false);
+    let rig = Rig::new(files.clone());
+    rig.get().await;
+    rig.start_static_renderer().await;
+    let before = setters(&rig);
+    let drawn = frames(&rig);
+    rig.runtime.latch_lighting_for_tests();
+    let refused = rig.request(override_policy(2, true)).await;
+    assert_eq!(reply(&refused), (2, PENDING));
+    assert_eq!((setters(&rig), frames(&rig)), (before, drawn));
+    assert_eq!(saved(&files), json!([0, true, 0]), "the preference is kept");
+    assert!(!rig.runtime.lighting_latched_for_tests());
+    rig.stop().await;
+}
+
+/// A locked console is not refused by managed; native records the change and
+/// owes the write, which the next request after the unlock applies.
+#[tokio::test]
+async fn a_locked_console_records_the_change_and_owes_the_write() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    rig.custody.scoped_fresh.store(true, Ordering::Release);
+    rig.custody.current_console.store(false, Ordering::Release);
+    let before = written(&rig);
+    let deferred = rig.request(suppression(2, DISPLAY, true)).await;
+    assert_eq!(reply(&deferred).0, 0, "{deferred}");
+    assert!(reply(&deferred).1.contains("waits for the active session"));
+    assert_eq!(suppressions(&rig).await, json!([0]));
+    assert_eq!(written(&rig), before);
+    rig.custody.current_console.store(true, Ordering::Release);
+    assert_eq!(
+        reply(&rig.request(suppression(3, DISPLAY, true)).await),
+        (1, SUPPRESSED_OFF)
+    );
+    rig.stop().await;
+}
+
+/// A suppressed override takes the same projection as the apply: with the
+/// semantic admission withheld nothing is written.
+#[tokio::test]
+async fn a_suppressed_override_needs_the_semantic_admission_too() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await),
+        (1, SUPPRESSED_OFF)
+    );
+    rig.runtime.withhold_lighting_approval_for_tests();
+    let before = setters(&rig);
+    let stored = set(&rig, 3, Some(STATIC_GREEN), 1).await;
+    assert_ne!(stored.0, 1, "{stored:?}");
+    assert_eq!(setters(&rig), before);
+    rig.stop().await;
+}
+
+/// A profile save that disables the last held reason restores the lighting
+/// through the real save hook, and managed's reply stands when it applies.
+#[tokio::test]
+async fn a_profile_save_restores_the_lighting_it_released() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await),
+        (1, SUPPRESSED_OFF)
+    );
+    assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    for source in ["pluggedIn", "battery", "usbC"] {
+        profiles[source]["lightingPowerPolicy"]["turnOffWhenDisplayTurnsOff"] = json!(false);
+    }
+    let drawn = frames(&rig);
+    let saved = rig
+        .request(json!({"operation":"updateProfiles","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .await;
+    assert_eq!(saved["result"]["status"], 0, "{saved}");
+    assert_eq!(suppressions(&rig).await, json!([]));
+    assert_ne!(rig.port.state.lock().unwrap().lighting[0], 0);
+    assert!(frames(&rig) > drawn);
+    rig.stop().await;
+}
+
+/// The restore takes the gate too: under a latched doubt it writes nothing
+/// and the reply says the profiles were stored.
+#[tokio::test]
+async fn a_profile_save_restore_under_a_latched_doubt_writes_nothing() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await),
+        (1, SUPPRESSED_OFF)
+    );
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    for source in ["pluggedIn", "battery", "usbC"] {
+        profiles[source]["lightingPowerPolicy"]["turnOffWhenDisplayTurnsOff"] = json!(false);
+    }
+    let before = setters(&rig);
+    rig.runtime.latch_lighting_for_tests();
+    let saved = rig
+        .request(json!({"operation":"updateProfiles","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .await;
+    let (status, message) = reply(&saved);
+    assert_eq!(status, 0, "{saved}");
+    assert!(message.starts_with("Profiles were stored. Lighting restore result: "));
+    assert!(message.ends_with(PENDING), "{message}");
+    assert_eq!(setters(&rig), before);
+    rig.stop().await;
+}
+
+/// A fresh Service has classified no power, so the profile's policy reads as
+/// disabled until a job classifies it (the documented window).
+#[tokio::test]
+async fn before_any_classification_an_enabled_reason_reads_as_not_enabled() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await),
+        (2, NOT_ENABLED)
+    );
+    rig.stop().await;
+}
+
+/// Each new request's publication is the status the next read returns, in
+/// the owner's, another user's and the inactive view.
+#[tokio::test]
+async fn a_suppression_publication_equals_the_next_status_read() {
+    let rig = Rig::new(files(true, false, true));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+        1
+    );
+    let published = published(&rig).await;
+    let read = rig.get().await["status"].clone();
+    for member in &MEMBERS[..5] {
+        assert_eq!(published[*member], read[*member], "{member}");
+    }
+    assert_eq!(read["lightingSuppressions"], json!([0]));
+    for view in [
+        super::lighting_policy::foreign_status(&rig).await,
+        super::lighting_policy::inactive_status(&rig).await,
+    ] {
+        assert_eq!(view["lightingSuppressions"], json!([0]));
+        assert_eq!(
+            view["lightingRendererOwnership"],
+            published["lightingRendererOwnership"]
+        );
+    }
+    rig.stop().await;
+}
+
+/// A pending one-shot record pauses the suppression apply before any read,
+/// and a fenced guardian startup does the same; the change is kept.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_pauses_the_suppression_apply() {
+    use super::one_shot::{PAUSED, pend};
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    pend(&rig).await;
+    let before = setters(&rig);
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await),
+        (2, PAUSED)
+    );
+    assert_eq!(setters(&rig), before);
+    assert_eq!(suppressions(&rig).await, json!([0]));
+    rig.stop().await;
+}
+
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_pauses_the_suppression_apply_and_the_policy_reapply() {
+    use crate::service_status::fan_stop::RECOVERY;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    let before = setters(&rig);
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await),
+        (2, RECOVERY)
+    );
+    assert_eq!(
+        reply(&rig.request(override_policy(3, true)).await),
+        (2, RECOVERY)
+    );
+    assert_eq!(setters(&rig), before);
+    rig.stop().await;
 }
 
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -373,6 +606,23 @@ mod triggers {
             .read_console_display(move || custody.lifecycle.console_display());
         rig.runtime
             .read_console(|| Some((SID.to_owned(), USER.session)));
+    }
+
+    /// The first lifecycle tick, with a console user: the Service's own
+    /// activation of that user, as `Runtime::native` composes it.
+    async fn activate(rig: &Rig) {
+        wired(rig);
+        let epoch = rig.custody.clone();
+        rig.runtime
+            .read_admission_epoch(move || epoch.lifecycle.active());
+        let custody = rig.custody.clone();
+        rig.runtime
+            .read_power_generation(move || custody.lifecycle.observe_power_kind(None));
+        rig.custody.lifecycle.observe_power_kind(Some(2));
+        let reconcile = rig.source.lock().await.reconcile_lifecycle();
+        if let Some(reconcile) = reconcile {
+            reconcile.await.unwrap();
+        }
     }
 
     fn display(rig: &Rig, level: u32) {
@@ -503,8 +753,68 @@ mod triggers {
             reply(&rig.request(suppression(2, DISPLAY, true)).await),
             (1, SUPPRESSED_OFF)
         );
-        rig.runtime.lighting_activated();
+        // The first lifecycle tick activates the console user.
+        activate(&rig).await;
         assert!(!rig.runtime.suppressions_for_tests().any());
+        rig.stop().await;
+    }
+
+    /// A disable in standby replies as managed does and neither captures nor
+    /// releases anything.
+    #[tokio::test]
+    async fn disabling_the_override_policy_in_low_power_is_preserved() {
+        let files = files(false, false, true);
+        let rig = Rig::new(files.clone());
+        wired(&rig);
+        rig.get().await;
+        rig.start_static_renderer().await;
+        rig.custody.lifecycle.ingress(POWER, 4);
+        rig.custody.controller.store(true, Ordering::Release);
+        let disabled = rig.request(override_policy(2, false)).await;
+        assert_eq!(reply(&disabled), (0, PRESERVED));
+        assert_eq!(saved(&files), json!([0, false, 0]));
+        rig.stop().await;
+    }
+
+    /// The display tick takes the doubt gate too.
+    #[tokio::test]
+    async fn the_display_tick_under_a_latched_doubt_writes_nothing() {
+        let rig = Rig::new(files(true, false, false));
+        wired(&rig);
+        rig.get().await;
+        rig.start_static_renderer().await;
+        display(&rig, 1);
+        tick(&rig).await;
+        let before = setters(&rig);
+        rig.runtime.latch_lighting_for_tests();
+        display(&rig, 0);
+        tick(&rig).await;
+        assert_eq!(setters(&rig), before);
+        assert_ne!(rig.port.state.lock().unwrap().lighting[0], 0);
+        rig.stop().await;
+    }
+
+    /// A locked console at the display-off transition keeps the report, and
+    /// the write the transition owes is applied by the next request.
+    #[tokio::test]
+    async fn a_display_off_while_locked_is_recorded_and_owed() {
+        let rig = Rig::new(files(true, false, false));
+        wired(&rig);
+        rig.get().await;
+        rig.start_static_renderer().await;
+        display(&rig, 1);
+        tick(&rig).await;
+        rig.custody.scoped_fresh.store(true, Ordering::Release);
+        rig.custody.current_console.store(false, Ordering::Release);
+        display(&rig, 0);
+        tick(&rig).await;
+        let table = rig.runtime.suppressions_for_tests();
+        assert!(table.write_pending() && table.any());
+        rig.custody.current_console.store(true, Ordering::Release);
+        assert_eq!(
+            reply(&rig.request(suppression(2, DISPLAY, true)).await),
+            (1, SUPPRESSED_OFF)
+        );
         rig.stop().await;
     }
 }

@@ -42,7 +42,7 @@ pub(super) fn lit(rig: &Rig, lighting: [u8; 3]) {
     rig.port.state.lock().unwrap().lighting = lighting;
 }
 /// The lighting reports the job sent, as (command, mutation).
-fn sent(rig: &Rig) -> Vec<(u8, bool)> {
+pub(super) fn sent(rig: &Rig) -> Vec<(u8, bool)> {
     let s = rig.port.state.lock().unwrap();
     s.lighting_sent.iter().map(|s| (s.0, s.2)).collect()
 }

@@ -691,15 +691,17 @@ literal replies are `openblade_domain::lighting_policy` (`Suppressions`); the
 host owns the locks and the stores (`installed/lighting_suppression.rs`) and
 writes only through `Runtime::apply_at`, the one apply the job owner
 (`lighting_mutation.rs`) exposes. No command ID or value is new: managed's
-`forceWrite` only decides whether an already admitted setter is sent when the
-keyboard already reads its target (`LightingJob::forced`).
+`forceWrite` skips only the shortcut that ends a write whose baseline already
+matches (`LightingJob::forced`); the per-setter comparisons and a retained
+renderer stay, as managed's port keeps them.
 
 ### Suppressions
 
 The reasons (display off, user idle), the write an aggregate change still
 owes and the console display's own report are in memory, never saved, and the
 reasons are published as `lightingSuppressions` in every view, with the
-ownership. The ladder is managed's (ServiceControlRuntime.cs 5180-5317):
+ownership. The ladder follows managed's (ServiceControlRuntime.cs 5180-5317), with the
+differences listed below:
 
 | Step | Reply |
 |---|---|
@@ -716,8 +718,7 @@ The desired lighting is the override or profile lighting at the classified
 power (`apply_at`), with the suppressions applied: any reason turns it into
 Off with no logo mode (managed `ResolveHardwareDesired`). `setLightingOverride`
 applies the same projection, so an override stored while a reason holds writes
-Off. `LastKnownLighting` remembers the unsuppressed lighting. A forced lit
-write starts its renderer anew.
+Off. `LastKnownLighting` remembers the unsuppressed lighting.
 
 The console display is read by the origin tick (`observe_console_display`,
 with `service-profile-triggers-v1`): each off or on transition is recorded
@@ -751,6 +752,33 @@ controller.
   `setLightingOverride` next resolves its lighting, not at the power change.
   The policy and class it reads are the profile's at the last classified
   power, which a lighting job, a thermal step or the lifecycle tick classifies.
+- Every L4b write takes the writers' gate before it classifies power
+  (`lighting_write_gate`, shared with `setLightingOverride`): the Fan Stop
+  startup fence and the pending laptop-control record pause it, and a
+  latched lighting doubt is resolved by a read, never written over. The reply
+  is managed's pending refusal. The table keeps the change and owes no write.
+  A request that needs no apply (a second reason) meets the same gate.
+- A locked console session is not refused by managed's lighting write, and
+  native's write capture refuses it. The change is recorded and owed
+  (Stored, "...the write waits for the active session to be admitted.") and
+  the next request after the unlock applies it. The Service's display tick
+  records a display-off the same way. A lighting capture that admits the
+  locked session waits with the policy-on admission (L4e).
+- A profile save that removes the last held reason restores the lighting
+  through the full admission and the gate, and a restore that is not Applied
+  replies "Profiles were stored. Lighting restore result: ...". A restore
+  that cannot be admitted (another controller, a locked session) leaves the
+  keyboard as it is.
+- The configured check reads the profile at the last classified power. A
+  fresh Service has classified none, so an enabled reason reads as not
+  enabled until a job classifies power; classifying first would read the
+  device before a check that managed makes without it.
+- Native checks another controller before it classifies power, where
+  managed classifies first, and publishes the saved preference's status
+  message with the other standing diagnostics of its views.
+- Disabling the policy in standby replies as managed does and releases
+  nothing; disabling beside another controller releases the renderer and
+  publishes the ownership.
 - The independent-lighting reply (5278-5289) is unreachable: the exact model
   has no independent lighting contract. The domain keeps its text and rule.
 - Disabling releases the renderer on any competing controller. Managed keeps

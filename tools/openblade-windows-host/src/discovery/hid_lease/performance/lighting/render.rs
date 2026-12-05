@@ -183,7 +183,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             layout,
         };
         let waking = raw == 0 && target.brightness != 0;
-        let retained = !waking && !job.force() && target.previous == Some(renderer);
+        let retained = !waking && target.previous == Some(renderer);
         let writes_logo = target.logo.is_some_and(|logo| baseline.logo != Some(logo));
         let early_brightness = !waking && raw != target.brightness;
         // The new renderer's first frame is drawn before anything is sent: an

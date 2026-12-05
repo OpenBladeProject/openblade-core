@@ -176,6 +176,15 @@ impl Lit {
     }
 }
 
+/// Managed's suppression projection of `settings` (`ResolveHardwareDesired`,
+/// 20331): Off with no logo mode, keeping `ControlsKeyboardEffect`.
+fn suppressed_lighting(settings: &LightingSettings) -> LightingSettings {
+    LightingSettings {
+        controls_keyboard_effect: settings.controls_keyboard_effect,
+        ..LightingSettings::off()
+    }
+}
+
 /// Managed `Pid02E0LightingTiming.IdleKeepaliveInterval`: an owned Static
 /// renderer's frame cadence.
 pub(in super::super) const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
@@ -1040,23 +1049,7 @@ impl Runtime {
         };
         fresh.verify_health()?;
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
-        // Managed refuses every lighting mutation while its Fan Stop guardian
-        // blocks ordinary hardware (`ExecuteScopedMutationAsync`,
-        // ServiceControlRuntime.cs 15159; the device provider's delegation,
-        // `WindowsVerifiedBladeDeviceProvider.cs` 3240-3250). That includes
-        // the read-only resolution of a latched doubt below, which the
-        // record's pause does not cover: only the owner exchanges with the
-        // device while it holds the lease.
-        #[cfg(feature = "service-fan-stop-v1")]
-        if let Some(pause) = reader.fan_stop_startup().pause() {
-            return Ok(Lit::refused(Outcome::blocked(pause)));
-        }
-        // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176),
-        // before the low-power deferral, as managed's apply checks it. A
-        // latched doubt's resolution only reads, so it is not paused.
-        if !self.lighting.latched()
-            && let Some(pause) = reader.laptop_control_pause()
-        {
+        if let Some(pause) = self.write_pause(&reader) {
             return Ok(Lit::refused(Outcome::blocked(pause)));
         }
         #[cfg(feature = "service-profile-triggers-v1")]
@@ -1089,10 +1082,10 @@ impl Runtime {
             Err(error) => return Ok(Lit::refused(unavailable(&error))),
         };
         let request = match &value {
-            Some(_) if suppressed => Some(Request::Off(LightingTarget {
-                brightness: 0,
-                logo: None,
-            })),
+            Some(value) if suppressed => target(
+                &suppressed_lighting(&value.settings),
+                self.lighting.approved(),
+            ),
             Some(value) => target(&value.settings, self.lighting.approved()),
             None => None,
         };
@@ -1122,6 +1115,49 @@ impl Runtime {
             controls::remember_lighting(&permit.storage, &value.settings);
         }
         Ok(lit)
+    }
+
+    /// What pauses a lighting write before it reads or writes anything:
+    /// managed refuses every lighting mutation while its Fan Stop guardian
+    /// blocks ordinary hardware (`ExecuteScopedMutationAsync`,
+    /// ServiceControlRuntime.cs 15159; the device provider's delegation,
+    /// `WindowsVerifiedBladeDeviceProvider.cs` 3240-3250), which includes the
+    /// read-only resolution of a latched doubt, and then
+    /// `RequiresReconciliation` (15176), which a latched doubt's read-only
+    /// resolution does not need. Every lighting writer takes it.
+    fn write_pause(&self, reader: &super::super::mailbox_read::ReadSource) -> Option<String> {
+        #[cfg(feature = "service-fan-stop-v1")]
+        if let Some(pause) = reader.fan_stop_startup().pause() {
+            return Some(pause.to_string());
+        }
+        if !self.lighting.latched() {
+            return reader.laptop_control_pause().map(|pause| pause.to_string());
+        }
+        None
+    }
+
+    /// The gate every write of the lighting policy slice takes before it
+    /// classifies power, as `set_lighting` does after the low-power check: the
+    /// pauses, then, for a latched doubt, the read-only resolution and
+    /// managed's pending refusal, never a write. `Some` is the reply.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    async fn lighting_write_gate(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        storage: &Arc<Storage>,
+        fresh: &Arc<dyn Fresh>,
+        deadline: Instant,
+    ) -> io::Result<Option<Lit>> {
+        if let Some(pause) = self.write_pause(reader) {
+            return Ok(Some(Lit::refused(Outcome::blocked(pause))));
+        }
+        if self.lighting.latched() {
+            return self
+                .resolve_lighting_doubt(reader, storage.clone(), fresh.clone(), deadline)
+                .await
+                .map(Some);
+        }
+        Ok(None)
     }
 
     /// Managed `ResolveCurrentPowerSourceAsync` for the apply that follows:
@@ -1190,7 +1226,7 @@ impl Runtime {
         };
         let suppressed = self.lighting.suppressions.get().any();
         let hardware = if suppressed {
-            LightingSettings::off()
+            suppressed_lighting(&desired)
         } else {
             desired.clone()
         };
@@ -1222,7 +1258,7 @@ impl Runtime {
     /// enables (`suppression`).
     fn lighting_suppressed(&self, storage: &Storage) -> io::Result<bool> {
         #[cfg(feature = "service-lighting-policy-v1")]
-        return self.suppressed(storage, None);
+        return self.suppressed(storage);
         #[cfg(not(feature = "service-lighting-policy-v1"))]
         {
             let _ = storage;
@@ -1585,6 +1621,11 @@ impl Runtime {
     /// does.
     pub(in super::super) fn hold_lighting_gate_for_tests(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.gate.try_lock().unwrap()
+    }
+
+    /// Latches the lighting doubt, as an unconfirmed submission does.
+    pub(in super::super) fn latch_lighting_for_tests(&self) {
+        self.lighting.latch();
     }
 
     /// Whether the lighting doubt is latched.

@@ -604,6 +604,7 @@ jobs:
           $lightingPolicyFanStop = @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-fan-stop-v1')
           $lightingPolicyFanStopTriggers = @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-fan-stop-v1,service-profile-triggers-v1')
           $lightingPolicyFirmware = @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-firmware-override-v1')
+          $lightingPolicyOneShot = @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-one-shot-laptop-controls-v1')
           # Beside the temporary full charge, whose power-source tick publishes
           # its observation and battery update with the renderer ownership, and
           # the triggers, whose suspend and resume end the renderer unpublished.
@@ -869,11 +870,13 @@ jobs:
               ($lightingPolicyTriggers + 'lighting_suppression'),
               ($lightingPolicyFanStop + 'lighting_policy'),
               ($lightingPolicyFanStop + 'fan_publication'),
+              ($lightingPolicyFanStop + 'lighting_suppression'),
               ($lightingPolicyFanStopTriggers + 'lighting_policy'),
               ($lightingPolicyFanStopTriggers + 'fan_stop'),
               ($lightingPolicyFanStopTriggers + 'thermal_policy'),
               ($lightingPolicyFirmware + 'lighting_policy'),
               ($lightingPolicyFirmware + 'firmware_override'),
+              ($lightingPolicyOneShot + 'lighting_suppression'),
               ($lightingPolicyTemporary + 'lighting_policy'),
               ($lightingPolicyTemporary + 'temporary_charge'),
               ($oneShot + 'one_shot'),
@@ -1114,6 +1117,7 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-fan-stop-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-fan-stop-v1,service-profile-triggers-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-firmware-override-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-temporary-charge-v1,service-profile-triggers-v1'),
               @('openblade-windows-service-candidate', 'service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-one-shot-laptop-controls-v1'),

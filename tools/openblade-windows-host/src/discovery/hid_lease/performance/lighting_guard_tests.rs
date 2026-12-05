@@ -285,8 +285,8 @@ fn the_lighting_policy_reaches_no_command() {
 }
 
 /// Managed's `forceWrite` (slice L4b) changes only whether an admitted
-/// setter is sent: the job's flag is read in the recipe and the renderer
-/// recipe and set by the one owner that builds jobs, so it reaches no
+/// setter is sent: the job's flag is read only by the write recipe and
+/// set by the one owner that builds jobs, so it reaches no
 /// other file and builds no report.
 #[test]
 fn force_is_read_only_by_the_recipes_and_set_only_by_the_job_owner() {
@@ -318,9 +318,6 @@ fn force_is_read_only_by_the_recipes_and_set_only_by_the_job_owner() {
     );
     assert_eq!(
         readers,
-        [
-            "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting.rs",
-            "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting/render.rs",
-        ]
+        ["tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting.rs"]
     );
 }

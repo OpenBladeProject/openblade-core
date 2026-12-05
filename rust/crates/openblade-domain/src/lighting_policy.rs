@@ -461,6 +461,12 @@ pub const SUPPRESSION_DEFERRED_LOW_POWER: Reply = Reply::stored(
 pub const SUPPRESSION_DEFERRED_EXTERNAL: Reply = Reply::stored(
     "Lighting power policy state was recorded without changing externally controlled lighting.",
 );
+/// A change recorded and owed because the write capture refused for a reason
+/// other than another controller (a locked console session): native's own
+/// reply, where managed admits the write.
+pub const SUPPRESSION_DEFERRED_ADMISSION: Reply = Reply::stored(
+    "Lighting power policy state was recorded; the write waits for the active session to be admitted.",
+);
 pub const SUPPRESSION_UNMANAGED: Reply = Reply::stored(
     "Keyboard brightness is not managed by this profile; its lighting power policy was recorded.",
 );

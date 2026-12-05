@@ -66,16 +66,16 @@ macro_rules! soft {
 
 impl Runtime {
     /// Whether the suppressions make the hardware desired lighting Off, after
-    /// adopting a display-off report the profile at `power` (the last
-    /// classified class when `None`) enables.
-    pub(super) fn suppressed(&self, storage: &Storage, power: Option<i32>) -> io::Result<bool> {
-        self.adopt_display_off(storage, power)?;
+    /// adopting a display-off report the profile at the last classified power
+    /// enables.
+    pub(super) fn suppressed(&self, storage: &Storage) -> io::Result<bool> {
+        self.adopt_at(storage, None)?;
         Ok(self.lighting.suppressions.get().any())
     }
 
     /// Managed `AdoptDisplayOffSuppressionForPowerSource`. The profile is read
     /// only while a display-off report is waiting to be adopted.
-    fn adopt_display_off(&self, storage: &Storage, power: Option<i32>) -> io::Result<()> {
+    fn adopt_at(&self, storage: &Storage, power: Option<i32>) -> io::Result<()> {
         let mut state = self.lighting.suppressions.get();
         if !state.display_reported_off() || state.contains(SuppressionReason::DisplayOff) {
             return Ok(());
@@ -109,22 +109,71 @@ impl Runtime {
             .unwrap_or_default())
     }
 
-    /// Managed `RemoveDisabledLightingSuppressions`, after a profile save. A
-    /// profile the store cannot read leaves the set as it is.
-    pub(in super::super::super) fn remove_disabled_after_save(
+    /// Managed `UpdateProfilesAsync` after a profile save (2145, 2182-2210):
+    /// `RemoveDisabledLightingSuppressions`, and when that left no reason
+    /// held, the lighting restore under the full admission and the writers'
+    /// gate. A restore that is not Applied replaces the reply with "Profiles
+    /// were stored. Lighting restore result: ...". A profile the store cannot
+    /// read leaves the set as it is, and a restore that cannot be admitted
+    /// (another controller, a locked session) leaves the keyboard as it is.
+    pub(in super::super::super) async fn after_profile_save(
         &self,
+        mailbox: &MailboxSource,
+        who: (&str, u32),
         storage: &Storage,
-    ) -> io::Result<()> {
+        deadline: Instant,
+        stored: Outcome,
+    ) -> io::Result<Outcome> {
         let mut state = self.lighting.suppressions.get();
         if !state.any() {
-            return Ok(());
+            return Ok(stored);
         }
         match self.power_policy(storage, None) {
             Ok(policy) if state.remove_disabled(policy) => self.lighting.suppressions.set(state),
             Err(error) if is_fatal_admission(&error) => return Err(error),
-            _ => {}
+            _ => return Ok(stored),
         }
-        Ok(())
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(stored);
+        };
+        if state.any() {
+            return Ok(stored);
+        }
+        let (sid, session) = who;
+        let (storage, fresh) = match self.capture_intent(sid, session, reader.custody()) {
+            Ok(captured) => captured,
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => return Ok(stored),
+        };
+        fresh.verify_health()?;
+        let restored = match self
+            .lighting_write_gate(reader, &storage, &fresh, deadline)
+            .await?
+        {
+            Some(refused) => refused.outcome,
+            None => match self
+                .classify_power(reader, &storage, &fresh, deadline)
+                .await?
+            {
+                Ok(power) => {
+                    self.apply_at(reader, storage, fresh, who, power, true, deadline)
+                        .await?
+                        .outcome
+                }
+                Err(outcome) => outcome,
+            },
+        };
+        Ok(if restored.status == APPLIED {
+            stored
+        } else {
+            Outcome {
+                status: STORED,
+                message: format!(
+                    "Profiles were stored. Lighting restore result: {}",
+                    restored.message
+                ),
+            }
+        })
     }
 
     /// Managed `lightingSuppressions.Clear()` at a user activation (1710).
@@ -234,9 +283,38 @@ impl Runtime {
                     policy::SUPPRESSION_DEFERRED_EXTERNAL,
                 ));
             }
-            Err(error) => return Ok(Lit::refused(unavailable(&error))),
+            // Managed admits the write whatever the session's lock; native's
+            // write capture refuses a locked console, so the change is
+            // recorded and owed, as a yield records it, and the next request
+            // after the unlock applies it (documented deviation).
+            Err(_) => {
+                return Ok(self.defer_suppression(
+                    reason,
+                    suppressed,
+                    policy::SUPPRESSION_DEFERRED_ADMISSION,
+                ));
+            }
         };
         fresh.verify_health()?;
+        // The writers' gate, before anything is classified or written: a
+        // latched doubt is only resolved by a read, and replies managed's
+        // pending refusal. The table keeps its change and owes no write, as
+        // managed's does after a blocked apply.
+        if let Some(refused) = self
+            .lighting_write_gate(reader, &storage, &fresh, deadline)
+            .await?
+        {
+            let before = self.lighting.suppressions.get();
+            let mut state = before;
+            if state.contains(reason) != suppressed {
+                state.change(reason, suppressed);
+            }
+            self.lighting.suppressions.set(state);
+            return Ok(Lit {
+                publish: true,
+                ..refused
+            });
+        }
         let power = match self
             .classify_power(reader, &storage, &fresh, deadline)
             .await?
@@ -281,12 +359,6 @@ impl Runtime {
             }
             Next::Updated => Ok(stored(policy::SUPPRESSION_UPDATED)),
             Next::Apply => {
-                if let Some(pause) = reader.laptop_control_pause() {
-                    return Ok(Lit {
-                        publish: true,
-                        ..Lit::refused(Outcome::blocked(pause))
-                    });
-                }
                 let mut lit = self
                     .apply_at(reader, storage, fresh, who, power, true, deadline)
                     .await?;
@@ -373,10 +445,16 @@ impl Runtime {
             ))
         };
         if self.lighting_low_power() {
+            // Managed refreshes the controller presence and relinquishes
+            // lighting on a disable, which reads nothing in standby.
             return done(
-                Outcome {
-                    status: STORED,
-                    message: POLICY_DEFERRED.into(),
+                if enabled {
+                    Outcome {
+                        status: STORED,
+                        message: POLICY_DEFERRED.into(),
+                    }
+                } else {
+                    reply(policy::OVERRIDE_POLICY_DISABLED)
                 },
                 false,
             );
@@ -389,7 +467,11 @@ impl Runtime {
             // when one is present.
             match captured {
                 Err(error) if is_fatal_admission(&error) => return Err(error),
-                Err(error) if is_competing_controller(&error) => self.lighting.retire(),
+                Err(error) if is_competing_controller(&error) => {
+                    // The released renderer changes the published ownership.
+                    self.lighting.retire();
+                    return done(reply(policy::OVERRIDE_POLICY_DISABLED), true);
+                }
                 _ => {}
             }
             return done(reply(policy::OVERRIDE_POLICY_DISABLED), false);
@@ -400,6 +482,20 @@ impl Runtime {
             Err(error) => return done(unavailable(&error), false),
         };
         fresh.verify_health()?;
+        // The writers' gate (`lighting_write_gate`): a latched doubt is
+        // resolved read-only and never written over.
+        if let Some(refused) = self
+            .lighting_write_gate(reader, &storage, &fresh, deadline)
+            .await?
+        {
+            return Ok((
+                Lit {
+                    publish: true,
+                    ..refused
+                },
+                message,
+            ));
+        }
         // `AcknowledgeIntentionalWithoutReadback(Lighting)` clears the
         // external-change latch, which no native path sets yet.
         let power = match self
@@ -409,9 +505,6 @@ impl Runtime {
             Ok(power) => power,
             Err(outcome) => return done(outcome, false),
         };
-        if let Some(pause) = reader.laptop_control_pause() {
-            return done(Outcome::blocked(pause), false);
-        }
         let mut lit = self
             .apply_at(
                 reader,
@@ -466,7 +559,8 @@ impl Runtime {
                 mailbox,
                 (&sid, session),
                 (SuppressionReason::DisplayOff, !on),
-                Instant::now() + KEEPALIVE_BUDGET,
+                // Classification and a full apply, each a lighting job.
+                Instant::now() + crate::service_frame::RECONCILE_BUDGET,
             )
             .await?;
         // The read cadence publishes what the apply confirmed.
@@ -489,7 +583,8 @@ impl Runtime {
         storage: &Storage,
         power: Option<i32>,
     ) -> bool {
-        self.suppressed(storage, power).unwrap()
+        self.adopt_at(storage, power).unwrap();
+        self.lighting.suppressions.get().any()
     }
 
     /// A console display report, as the origin tick records one.
