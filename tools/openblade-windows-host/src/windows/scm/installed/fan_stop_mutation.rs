@@ -722,7 +722,12 @@ impl Runtime {
     pub(super) fn project_fan_stop(
         &self,
         projected: Snapshot,
+        #[cfg_attr(
+            not(feature = "service-fan-stop-guardian-client-v1"),
+            allow(unused_variables)
+        )]
         store: &Storage,
+        settings: &FanStopSettings,
         #[cfg_attr(
             not(feature = "service-fan-stop-guardian-client-v1"),
             allow(unused_variables)
@@ -741,7 +746,7 @@ impl Runtime {
             }
             None => projected,
         };
-        self.project_saved_fan_stop(projected, store, sid, session)
+        Ok(self.project_saved_fan_stop(projected, settings, sid, session))
     }
 
     /// The same projection for a status read whose write capture admits
@@ -761,7 +766,8 @@ impl Runtime {
             Some(service) => service.project(projected).with_fan_stop_can_stop(false),
             None => projected,
         };
-        self.project_saved_fan_stop(projected, store, sid, session)
+        let settings = store.fan_stop_settings()?;
+        Ok(self.project_saved_fan_stop(projected, &settings, sid, session))
     }
 
     /// Managed `ProjectAutomaticFanStop` over `projected`: `sid`'s saved
@@ -769,13 +775,12 @@ impl Runtime {
     fn project_saved_fan_stop(
         &self,
         projected: Snapshot,
-        store: &Storage,
+        settings: &FanStopSettings,
         sid: &str,
         session: u32,
-    ) -> io::Result<Snapshot> {
-        let settings = store.fan_stop_settings()?;
+    ) -> Snapshot {
         let eligibility = self.fan_stop.borrow().view(sid, session);
-        Ok(projected.with_fan_stop_automation(&settings, &eligibility))
+        projected.with_fan_stop_automation(settings, &eligibility)
     }
 }
 

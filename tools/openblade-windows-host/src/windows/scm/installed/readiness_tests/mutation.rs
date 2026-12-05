@@ -1648,6 +1648,12 @@ impl Rig {
                 let proof = tfc_corrections::CapturedStorage::new(fresh.clone(), session)?;
                 return Ok((storage.clone(), Arc::new(proof)));
             }
+            // Production's preferences capture checks the session identity
+            // alone: no lifecycle epoch, power or controller admission.
+            #[cfg(feature = "service-firmware-override-v1")]
+            if admission == crate::installed::readiness::thermal_mutation::Capture::Preferences {
+                return Ok((storage.clone(), fresh.clone()));
+            }
             let _ = admission;
             if fresh.controller.load(Ordering::Acquire) {
                 return Err(crate::installed::readiness::thermal_mutation::competing_controller());
@@ -1867,6 +1873,18 @@ impl Rig {
         // Preserve the actual encoder bytes. Re-serializing Value sorts object
         // keys and can move the managed polymorphic discriminator out of first place.
         assert!(bytes.starts_with(br#"{"frame":"response","#));
+        // Native has no experimental backend: no published status says otherwise
+        // (the premise of the retired experimental refusals).
+        if let Ok(frame) = serde_json::from_slice::<Value>(&bytes) {
+            for member in ["isExperimentalDevice", "experimentalWritesPaused"] {
+                assert!(
+                    frame["status"]
+                        .get(member)
+                        .is_none_or(|value| value == false),
+                    "{operation}: {member}"
+                );
+            }
+        }
         emit_fixture_frame("peer_response", operation, "response", &bytes);
         println!(
             "NATIVE_THERMAL_EDGE_TRACE {} {}",
@@ -10727,6 +10745,13 @@ mod request_triggers;
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "thermal_policy.rs"]
 mod thermal_policy;
+
+#[cfg(feature = "service-battery-policy-v1")]
+#[path = "fan_publication.rs"]
+mod fan_publication;
+#[cfg(feature = "service-firmware-override-v1")]
+#[path = "firmware_override.rs"]
+mod firmware_override;
 
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness.rs"]

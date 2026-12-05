@@ -5034,6 +5034,115 @@ clock: one run per monitor interval at ticks only, never at a change, the
 passes beside a run in flight, the run polled while the loop waits for the
 source, and the run dropped with the loop.
 
+## Firmware compatibility override (`service-firmware-override-v1`)
+
+A Service built with `service-firmware-override-v1` serves
+`setFirmwareCompatibilityOverride` as managed's
+`SetFirmwareCompatibilityOverrideAsync` does on exact RZ09-0581. It saves one
+preference, `allowUntestedFirmware`, in the user's configuration aggregate and
+touches no device. On this model the value changes no admission: managed
+identifies it with model-scoped firmware admission, so the override never
+gates it, and native's admission is the exact-model metadata observation, which
+has no firmware-version rule to override. The value is stored for the user and
+for the managed Service that reads the same aggregate after a handback.
+
+Managed's order, native's replies:
+
+| Managed | Native |
+|---|---|
+| Not the active interactive session | The runtime's own check refuses before the store; the endpoint answers mutations only for the control session, so the connection closes without a reply. A SYSTEM caller receives the Blocked reply (deviation 7), "Another Windows session currently controls OpenBlade hardware." |
+| `ConfigurationQuarantinedException` | Blocked, managed's quarantine text, with the aggregate untouched |
+| Saved | Stored, "OpenBlade will allow this exact laptop model to run on untested firmware." or "OpenBlade will require the tested firmware baseline." |
+
+The save is the store's transaction every preference save uses: exact backups,
+the `recovery-required` record, the three documents, the verification of the
+stored aggregate and a readback before the reply. Every failure leaves one
+whole aggregate, and a record that cannot be cleared closes the store. A value
+equal to the saved one writes nothing.
+
+### Device-free capture
+
+The request takes `Runtime::preferences_storage`, a shared accessor for a
+request that changes the user's saved preferences and nothing on the device
+(`Capture::Preferences`). It checks the loaded origin's mutation artifact and
+the session's exact primary SID and logon, then opens the user's store. It
+takes no lifecycle epoch and reads no device, power or competing-controller
+state, because managed admits such a request with the active session and an
+admitted configuration only. A competing controller or the low-power gate
+therefore refuses nothing. It keeps `capture`'s fences against another user's
+fan or temporary-charge owner, whose cached store it must not evict
+(`fan_cross_user`, `temporary_cross_user`), and it skips `capture`'s release
+of an ended temporary-charge owner, which frees a journal reservation and not
+the device. An ended owner from another pair therefore keeps refusing the save
+until a capture or `temporary_event_needed` releases it.
+
+The thermal policy requests keep `capture_intent`, whose competing-controller
+and unknown-power refusals are a documented deviation of theirs
+(`thermal_policy_mutation.rs`). Moving them to this accessor would drop those
+refusals and change their replies and tests, so it is not a mechanical change
+and was left.
+
+### Status
+
+The member is `allowUntestedFirmware`. It joins the saved private members every
+retained projection carries (`project_saved_members`): the active user sees the
+saved value, and every other view, the inactive publication, another user's
+status and an unavailable projection included, reads `false`, as managed's
+`ProjectStatus` does. Like the other private members it appears once the
+user's projection exists, which the request itself retains, so a value managed
+saved shows after the user's first storing request (an override, thermal or
+profile save, not `getStatus` or `observeState`, which leave the member
+absent after a restart). Until then it decodes as `false`. The reply is
+followed by a new revision carrying the value. `firmwareCompatibility` stays
+unpublished (see "Retired managed operations" in the Service guide).
+
+### Deviations from managed
+
+1. No observation follows the save (managed `ObserveAsync`, whose failure
+   appends "Laptop status will refresh automatically"). The policy cannot
+   change admission here, so a device read adds a HID round trip and a failure
+   mode without information. The reply never carries that suffix.
+2. No lighting-renderer invalidation when the override is disabled. Managed
+   does it only when its provider `RequiresUntestedFirmwareOverride`, which
+   is never true on this model.
+3. A value equal to the saved one is not rewritten; managed rewrites identical
+   bytes. The reply and the stored state are the same.
+4. A store failure replies Failed with the store's reason, where managed's
+   exception ends the request without a result (as the thermal policy
+   requests do).
+5. The capture is device-free, as above, where the thermal policy requests
+   take the write capture's admission.
+6. The member reads `false` wherever the user's private projection cannot be
+   built (a competing controller refuses its capture), as every private member
+   does, while the save itself is unaffected.
+7. A SYSTEM caller gets Blocked with the inactive-session text, where managed
+   admits LocalSystem as Active and stores (`InteractiveSessionAuthority.cs`
+   43-46). No shipped LocalSystem client sends this request, and native admits
+   mutations from the interactive control session only.
+8. A store that cannot be opened, or a missing Reader, answers the capture
+   reason ("Saved configuration or the current session is unavailable") or the
+   custody text, where managed has no such step; the quarantine text is only
+   for a preserved aggregate.
+9. No publication follows a quarantine refusal, where managed publishes its
+   status. The refusal changes nothing a status carries.
+
+The feature implies `service-profiles-v1`, whose store holds the aggregate,
+and adds the capability marker `service-firmware-override-v1` last. Both
+package readers refuse the feature and the marker by name ("The firmware
+compatibility override is not admitted for packaging."): no packaging stage has
+admitted a native Service that writes the user's configuration.
+
+The reply texts are managed's, read from
+`ServiceControlRuntime.SetFirmwareCompatibilityOverrideAsync`; no managed
+vector records them. `readiness_tests/firmware_override.rs` covers both texts,
+the unchanged value, the quarantine refusal, the inactive-session refusal
+before any store is captured, a competing controller that refuses nothing, a
+refused capture, a restart, the active and other-user projections and the
+closed connection for a malformed value. The shared preference-save fault
+matrix (`profile_storage_tests.rs`, `preference_saves`) runs over the save:
+a failed write at every point, a stranded stage, a preserved aggregate and the
+restart that reads what is durable.
+
 ## Submission, ambiguity and finite transport lifetime
 
 The portable typed pair resolves both 0D/02 reports before the first mutation.

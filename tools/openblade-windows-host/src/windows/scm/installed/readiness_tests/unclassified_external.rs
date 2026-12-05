@@ -9,7 +9,7 @@ use crate::discovery::performance::mutation_fixture::State as Port;
 /// The completed 07/8C forms managed decodes as `AdapterPowerState.Unknown`
 /// with `UnclassifiedAdapterResponseAvailable`.
 #[derive(Clone, Copy, Debug)]
-enum Form {
+pub(super) enum Form {
     /// A correlated FAILED (3) or NOT_SUPPORTED (5) rejection.
     Rejected(u8),
     /// A successful reply with these actual and recommended levels.
@@ -30,7 +30,7 @@ const CLEARED: &str =
 /// Managed `PublishScopedUnavailable` for unclassified power it does not admit.
 const BLOCKED: &str = "Hardware application was not confirmed. The external power adapter could not be classified; overrides and control writes are blocked.";
 
-fn unclassify(rig: &Rig, form: Form) {
+pub(super) fn unclassify(rig: &Rig, form: Form) {
     let mut s = rig.port.state.lock().unwrap();
     match form {
         Form::Rejected(status) => s.power_status = status,
@@ -736,10 +736,10 @@ async fn battery_policy_is_unaffected_by_unclassified_power() {
 }
 
 #[cfg(feature = "service-fan-mutation-v2")]
-mod fans {
+pub(super) mod fans {
     use super::*;
 
-    fn unclassified_fan_rig(selector: u8, manual: u8, form: Form) -> Rig {
+    pub(in super::super) fn unclassified_fan_rig(selector: u8, manual: u8, form: Form) -> Rig {
         let rig = fan_rig(selector, manual);
         unclassify(&rig, form);
         rig

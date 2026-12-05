@@ -460,8 +460,21 @@ async fn a_fan_request_status_carries_the_saved_fan_stop_members() {
         unprojected(&before),
         "no request captured the store"
     );
+    let publications = rig.source.lock().await.publications().unwrap();
     let fan = rig.request(fan_request(101, Some(1), 3700)).await;
     assert_eq!(fan["result"]["status"], 1, "{fan}");
+    // The fan request's own publication carries them too, for a clear as well.
+    for (n, mode) in [(None, Some(1)), (Some(102), None)] {
+        if let Some(n) = n {
+            rig.request(fan_request(n, mode, 3700)).await;
+        }
+        let published = serde_json::to_value(&publications.borrow().active).unwrap();
+        assert_eq!(
+            published["fanStopStatus"]["settings"],
+            settings_over_defaults(&saved),
+            "{published}"
+        );
+    }
     let after = fan_stop(&rig).await;
     assert_eq!(after["settings"], settings_over_defaults(&saved), "{after}");
     assert_ne!(after, unprojected(&after), "{after}");

@@ -1051,6 +1051,7 @@ async fn serve_connection(
                 | StatusRequest::StepKeyboardBrightness { .. }
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
+                | StatusRequest::SetFirmwareCompatibilityOverride { .. }
         )
     {
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1452,6 +1453,7 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 // lighting admission reads the power source over HID.
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
+                | StatusRequest::SetFirmwareCompatibilityOverride { .. }
         )
     {
         RECIPE_BUDGET

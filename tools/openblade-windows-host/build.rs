@@ -278,6 +278,13 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the firmware compatibility override, which saves the user's
+        // configuration.
+        let capabilities = if role == "service" && has("service-firmware-override-v1") {
+            format!("{capabilities},service-firmware-override-v1")
+        } else {
+            capabilities
+        };
         let record = format!(
             "OpenBlade.NativeArtifact.v2\n{id}\n{role}\n{target}\n{source}\n{}\n{}\n{profile}\n{capabilities}\n",
             features.join(","),

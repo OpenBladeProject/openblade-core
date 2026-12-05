@@ -2652,6 +2652,15 @@ impl ReadSource {
                     .map_or(Ok(base.clone()), |policy| policy(base))
             },
         )?;
+        self.project_beside_thermal(value)
+    }
+    /// Every projection `current_policy` applies after the thermal one: the
+    /// saved Battery family, the drift, the shortcut preview, the laptop-control
+    /// status and Fan Stop's write fence. A publisher that rebases a step's
+    /// snapshot onto the latest status and has projected the thermal family
+    /// itself (the fan request) applies this one, so no family can be dropped
+    /// from its publication.
+    pub(super) fn project_beside_thermal(&self, value: Snapshot) -> io::Result<Snapshot> {
         let value = project_private_policy(
             value,
             crate::service_status::PrivatePolicyFamily::Battery,

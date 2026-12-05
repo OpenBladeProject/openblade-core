@@ -34,6 +34,28 @@ fn identity_selects_the_record() {
     assert_eq!(identified["cpuVoltageOptimizer"], Value::Null);
 }
 
+/// The premises of native's typed refusal of `clearLocalDimming`,
+/// `observeCpuTuning`, `setCpuTuning` and `restoreCpuTuning` on RZ09-0581
+/// (`unserved::tests::RETIRED_PARITY`): managed refuses each with no write
+/// because the exact model has no Clear command and no CPU tuning
+/// capability. A record that claims either must review those operations
+/// first. An absent member decodes as null, so absence holds too.
+#[test]
+fn the_record_keeps_the_premises_of_the_retired_refusals() {
+    for record in [identified(), unidentified()] {
+        let record = Value::from(record);
+        for member in ["cpuPowerLimit", "cpuVoltageOptimizer", "intelCpuPowerLimit"] {
+            assert!(
+                record.get(member).is_none_or(Value::is_null),
+                "{member}: {}",
+                record[member]
+            );
+        }
+    }
+    let local_dimming = &Value::from(identified())["localDimming"];
+    assert_eq!(local_dimming["supportsClear"], false);
+}
+
 /// The controls each served request family admits, as the record states
 /// them for this build.
 #[test]
