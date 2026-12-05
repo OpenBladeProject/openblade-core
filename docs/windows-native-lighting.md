@@ -576,9 +576,22 @@ publication and a status without a private projection keep managed's
 inactive-session values (`ControlRequestHandler.ProjectStatus`). Every
 projection of the owner's saved members carries them
 (`Runtime::project_saved_members`), so an accepted fan request publishes
-them with its reply. Where the write capture admits nothing, in low power,
-the read-only projection with Fan Stop (`Runtime::project_saved_read_only`)
+them with its reply. Where a status read's write capture admits nothing, as
+in low power, the thermal policy's read-only projection
+(`Runtime::project_saved_read_only`, built with Fan Stop and the triggers)
 shows them too, since they read the store alone.
+
+Two known deviations remain until the saved-preference projection reads
+every saved member through the preferences capture
+(`Runtime::preferences_storage`):
+
+- A competing controller refuses the write capture, so the owner's view
+  keeps the inactive-session values, the mode save's own publication
+  included.
+- After a fan request, its retained projection has no read-only fallback:
+  in low power, or once a session or power notice ends the request's
+  capture, the owner's view keeps the inactive-session values until a
+  request retains the thermal policy again.
 
 Managed publishes no ownership for an unverified device
 (ServiceControlRuntime.cs 19952, 20187), which in its steady state is a lost
@@ -615,10 +628,11 @@ unsupported reply until their slices land. A ladder that would admit a
 request to a backend native does not have replies managed's unsupported text
 and changes nothing; no native capability record reaches one.
 
-Before the first status publication after a start, each served request is
-refused with "Status is not initialized." and reads nothing, as the
-neighbouring status-dependent operations are; managed initializes its status
-before any of these requests (`EnsureInitialized`).
+Before the first status publication after a start, each of the four served
+requests is refused with "Status is not initialized." and reads nothing.
+Over the pipe only these four operations can receive that reply, and managed
+never returns it: it initializes its status before any request
+(`EnsureInitialized`).
 
 Managed's codec rows, runtime replies, status members and renderer ownership
 are recorded by `ServiceControlRuntimeTests.NativeLightingPolicyVectors` in
