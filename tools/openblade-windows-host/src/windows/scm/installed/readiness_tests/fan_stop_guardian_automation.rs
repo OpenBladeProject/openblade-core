@@ -17,11 +17,11 @@ const SETTINGS_SESSION: &str =
     "The active Windows session changed before Fan Stop settings could be saved.";
 
 pub(super) fn settings(n: u8, settings: Value) -> Value {
-    json!({"operation": "setFanStopSettings", "version": 91, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "settings": settings})
+    json!({"operation": "setFanStopSettings", "version": 92, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "settings": settings})
 }
 
 pub(super) fn resume(n: u8) -> Value {
-    json!({"operation": "resumeAutomaticFanStop", "version": 91, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}")})
+    json!({"operation": "resumeAutomaticFanStop", "version": 92, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}")})
 }
 
 /// Managed's `AutomaticCustomSettings`, with `changes` over them.

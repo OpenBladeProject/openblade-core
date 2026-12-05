@@ -14,7 +14,7 @@ namespace OpenBlade.Service.Tests;
 // ReadForFanStopAsync (fanStop, the guardian's reader in the Custom end mode), over a
 // scripted activity source, power state, driver session and clock, and record what each
 // step returned, how the session was used and when its lease ends. Publication rows write
-// a status carrying the temperature through the real v91 status codec.
+// a status carrying the temperature through the real v92 status codec.
 public sealed partial class ServiceControlRuntimeTests
 {
     private const string NativeGpuTemperatureVectors = "gpu-temperature-vectors.json";
@@ -35,7 +35,7 @@ public sealed partial class ServiceControlRuntimeTests
         + "Each expect is the reading, with its GpuInactive and GpuPoweredDown members unless the read "
         + "was cancelled, whether it was cancelled, the power "
         + "reads of that step, the session's cumulative reads and releases and the timer's absolute due "
-        + "time in milliseconds. A publication row is whether the v91 codec writes a status carrying it.";
+        + "time in milliseconds. A publication row is whether the v92 codec writes a status carrying it.";
 
     private static readonly string[] NativeGpuTemperatureSections =
         ["activity", "power", "sampler", "publication"];

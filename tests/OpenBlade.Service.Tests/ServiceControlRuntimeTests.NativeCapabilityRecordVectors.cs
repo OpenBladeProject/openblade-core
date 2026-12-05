@@ -15,7 +15,7 @@ namespace OpenBlade.Service.Tests;
 // members (HyperBoost, GPU overclock, THX, local dimming, Fan Stop evidence and
 // direct manual fans), merged with the lighting port's record as
 // ReadCapabilitiesAsync merges it, then the native restrictions named in the comment,
-// written through the real v91 status codec. The Rust tests replay every row.
+// written through the real v92 status codec. The Rust tests replay every row.
 public sealed partial class ServiceControlRuntimeTests
 {
     private const string NativeCapabilityRecordVectors = "capability-record-vectors.json";

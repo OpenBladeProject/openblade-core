@@ -18,7 +18,10 @@ public static class OpenBladeIpc
     // Protocol 89 adds the RZ09-0530 keyboard-MCU edition for regional key maps.
     // Protocol 90 reports cooling-pad lighting left in place while OpenBlade controls the fan.
     // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
-    public const int ProtocolVersion = 91;
+    // Protocol 92 keeps the protocol 91 contracts and also admits confirmed
+    // Custom performance whose levels the firmware did not report. Protocol 91
+    // peers reject that state, so the two versions cannot share a number.
+    public const int ProtocolVersion = 92;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;

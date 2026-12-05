@@ -113,7 +113,7 @@ impl LaptopRecord {
 fn request(n: u8, control: i32, enabled: Option<bool>, mode: Option<i32>) -> Value {
     json!({
         "operation": "applyOneShotLaptopControl",
-        "version": 91,
+        "version": 92,
         "requestId": format!("aaaaaaaa-bbbb-cccc-1111-{n:012}"),
         "value": {"control": control, "enabled": enabled, "functionKeyMode": mode},
     })
@@ -194,7 +194,7 @@ fn entries(rig: &Rig) -> Vec<(i64, Value, Value, bool)> {
 /// A fresh observation's published status.
 async fn status(rig: &Rig) -> Value {
     assert_eq!(rig.get().await["success"], true);
-    let observed = rig.request(json!({"operation":"observeState","version":91,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    let observed = rig.request(json!({"operation":"observeState","version":92,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(observed["success"], true, "{observed}");
     observed["status"].clone()
 }
@@ -1293,7 +1293,7 @@ async fn a_job_whose_worker_is_not_confirmed_stopped_replies_pending() {
     let writes = rig.port.state.lock().unwrap().writes;
     let thermal = rig.set(2, value(1, 1)).await;
     assert_eq!(thermal["result"]["message"], PAUSED, "{thermal}");
-    let observed = rig.request(json!({"operation":"observeState","version":91,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    let observed = rig.request(json!({"operation":"observeState","version":92,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(observed["success"], false, "{observed}");
     assert_eq!(
         apply(&rig, 3, 2, Some(true), None).await,
@@ -1929,7 +1929,7 @@ async fn a_dropped_acknowledged_readable_request_is_read_back() {
 
 /// A thermal preset request as managed's client writes it.
 fn thermal_request(n: u8) -> Value {
-    json!({"operation":"setPerformanceOverride","version":91,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value(1, 1)})
+    json!({"operation":"setPerformanceOverride","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"value":value(1, 1)})
 }
 
 /// Answers each one-shot transfer after `latency` on the running clock, as

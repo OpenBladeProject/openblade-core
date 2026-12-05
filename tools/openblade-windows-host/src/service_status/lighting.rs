@@ -115,7 +115,7 @@ mod tests {
     fn bind(value: &str) -> std::io::Result<LightingBody> {
         LightingBody::bind(
             format!(
-                r#"{{"operation":"setLightingOverride","version":91,"requestId":"0b7b2cba-63d1-4b8e-8d1f-8d5ad8b61c4a","value":{value}}}"#
+                r#"{{"operation":"setLightingOverride","version":92,"requestId":"0b7b2cba-63d1-4b8e-8d1f-8d5ad8b61c4a","value":{value}}}"#
             )
             .as_bytes(),
         )

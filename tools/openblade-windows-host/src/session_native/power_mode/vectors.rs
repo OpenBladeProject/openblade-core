@@ -1,7 +1,7 @@
 //! Managed parity: every case of `power-mode-automation-vectors.json`, recorded
 //! from the real `WindowsPowerModeAutomationCoordinator` by
 //! `WindowsPowerModeAutomationNativeVectorTests`, replays through the native
-//! status decode, automation and runner. Each observe step is the v91 status
+//! status decode, automation and runner. Each observe step is the v92 status
 //! fixture with the case's members, decoded as the watcher decodes it. After
 //! each step the runner runs every scheduled apply to its end, as managed runs
 //! one inline in `Observe`; a failed call's retry delay runs its case's

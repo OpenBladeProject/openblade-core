@@ -64,7 +64,7 @@ pub(super) const RESERVE: Duration = Duration::from_millis(500);
 /// How long an observation whose reading has arrived still waits for its
 /// sample, so a slow sample holds neither the reply nor the read source.
 const AFTER_READING: Duration = Duration::from_millis(250);
-/// The GPU temperatures the managed v91 codec writes.
+/// The GPU temperatures the managed v92 codec writes.
 const PUBLISHED: std::ops::RangeInclusive<i32> = 0..=115;
 
 struct Request {

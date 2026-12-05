@@ -14,7 +14,7 @@ use std::sync::{
     mpsc,
 };
 
-/// Only what the managed v91 codec writes is published.
+/// Only what the managed v92 codec writes is published.
 #[tokio::test]
 async fn publication_matches_the_managed_codec() {
     let vectors: Value = serde_json::from_str(include_str!(

@@ -19,7 +19,7 @@ fn request(n: u8, settings: Option<&str>, lifetime: u8) -> Vec<u8> {
         format!(r#"{{"value":{settings},"lifetime":{lifetime}}}"#)
     });
     format!(
-        r#"{{"operation":"setLightingOverride","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{value}}}"#
+        r#"{{"operation":"setLightingOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{value}}}"#
     )
     .into_bytes()
 }
@@ -1053,7 +1053,7 @@ async fn status_publishes_only_what_the_last_job_confirmed() {
 async fn status_writes_lighting_parameters_kind_first() {
     let rig = Rig::new(MemoryFiles::default());
     assert_eq!(set(&rig, 1, Some(STATIC), 1).await.0, 1);
-    let request = br#"{"operation":"getStatus","version":91,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}"#;
+    let request = br#"{"operation":"getStatus","version":92,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}"#;
     let bytes = rig
         .request_bytes("getStatus", request.to_vec(), USER, SID)
         .await;

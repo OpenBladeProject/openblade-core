@@ -12,7 +12,7 @@ const PAUSED_BY_BOUNDARY: &str =
     "Fan Stop settings saved; Automatic Stop remains paused after a concurrent control boundary.";
 
 fn settings(n: u8, enabled: bool) -> Value {
-    json!({"operation": "setFanStopSettings", "version": 91, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "settings": {"automaticEnabled": enabled, "endMode": 1, "secondsBelowLimits": 3}})
+    json!({"operation": "setFanStopSettings", "version": 92, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "settings": {"automaticEnabled": enabled, "endMode": 1, "secondsBelowLimits": 3}})
 }
 
 /// `applied_game` after its console user enabled automatic Stop, which arms

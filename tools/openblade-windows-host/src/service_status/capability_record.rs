@@ -14,7 +14,7 @@
 //! native admits; a group whose control native cannot complete yet (GPU
 //! clock tuning) keeps managed's absent-backend members. The managed
 //! generator (`ServiceControlRuntimeTests.NativeCapabilityRecordVectors`)
-//! records each composition through the v91 codec, and the tests replay it.
+//! records each composition through the v92 codec, and the tests replay it.
 //!
 //! A confirmed state names no model. Every producer of one is a Reader of the
 //! exact RZ09-0581 (`OBSERVED_CAPABILITIES_MODEL`): its performance mailbox
