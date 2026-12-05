@@ -36,7 +36,7 @@ use openblade_domain::profile_set::{
 use sha2::{Digest, Sha256};
 
 /// Managed `ConfigurationQuarantineBlockedMessage`.
-const QUARANTINE_BLOCKED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
+pub(in super::super) const QUARANTINE_BLOCKED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
 /// A transaction that left the exact prior aggregate in place.
 const RESTORED: &str = "The requested intent was rejected: The configuration aggregate could not be replaced. The saved configuration is unchanged.";
 /// A transaction whose restore could not be confirmed.

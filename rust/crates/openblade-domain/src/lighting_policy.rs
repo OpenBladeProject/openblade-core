@@ -156,9 +156,6 @@ pub fn lamp_array_model(model: &str) -> bool {
     LAMP_ARRAY_MODELS.contains(&model)
 }
 
-/// Managed `ConfigurationQuarantineBlockedMessage`.
-pub const CONFIGURATION_QUARANTINED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
-
 /// `SetIndependentLightingOverrideAsync` (IndependentLighting.cs:20-24),
 /// after the codec admitted the value: the capability refusal, or `None` to
 /// proceed. It takes no gate and reads only the published capabilities.

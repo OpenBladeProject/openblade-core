@@ -36,7 +36,7 @@
 //! request holds the gate it observes a release that ended while it waited,
 //! before anything arms.
 use super::*;
-use crate::installed::readiness::thermal_storage::PreferencesSave;
+use crate::installed::readiness::thermal_storage::{PreferencesSave, QUARANTINE_BLOCKED};
 use crate::service_status::fan_stop::UNAVAILABLE;
 use openblade_domain::fan_stop::eligibility::{Boundary, Eligibility};
 use openblade_domain::profile_set::preferences::FanStopSettings;
@@ -82,8 +82,6 @@ const BATTERY_SESSION: &str =
     "The active Windows session changed before the fan preference could be saved.";
 const BATTERY_UNSUPPORTED: &str = "Battery Saver fan stop is unavailable on this device.";
 const BATTERY_SAVED: &str = "Battery Saver fan-stop preference saved.";
-/// Managed `ConfigurationQuarantineBlockedMessage`.
-const QUARANTINE_BLOCKED: &str = "OpenBlade preserved an unsupported or invalid configuration. Thermal settings are read-only until the service restarts with a valid configuration.";
 
 /// Managed `FanStopMode.Automatic`.
 const AUTOMATIC: i32 = 0;

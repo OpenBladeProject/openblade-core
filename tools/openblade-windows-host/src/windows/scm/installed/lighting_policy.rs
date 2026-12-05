@@ -25,7 +25,7 @@
 //! session) is refused before the save, where managed saves in memory.
 use super::*;
 use crate::{
-    installed::readiness::thermal_storage::PreferencesSave,
+    installed::readiness::thermal_storage::{PreferencesSave, QUARANTINE_BLOCKED},
     service_status::{LightingView, Snapshot, StatusRequest},
 };
 use openblade_domain::lighting_policy::{self as policy, ControlMode, Ownership, Reply};
@@ -226,7 +226,7 @@ impl Runtime {
             PreferencesSave::Stored(_) => (reply(policy::control_mode_saved(MODE)), true),
             PreferencesSave::Unchanged(_) => (reply(policy::control_mode_unchanged(MODE)), false),
             PreferencesSave::Quarantined => {
-                (Outcome::blocked(policy::CONFIGURATION_QUARANTINED), false)
+                (Outcome::blocked(QUARANTINE_BLOCKED), false)
             }
             PreferencesSave::Rejected(message) => (
                 Outcome {
