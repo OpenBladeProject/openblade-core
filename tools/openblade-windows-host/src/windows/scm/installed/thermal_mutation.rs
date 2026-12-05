@@ -1360,15 +1360,39 @@ impl Runtime {
                 Ok(value) => value,
                 Err(error) if is_fatal_admission(&error) => return Err(error),
                 Err(_) => {
-                    return Ok(base.private_policy_unavailable(
+                    let unavailable = base.private_policy_unavailable(
                         crate::service_status::PrivatePolicyFamily::Thermal,
-                    ));
+                    );
+                    // Low power refuses the write capture and not the
+                    // storage-only one, which reads the saved Fan Stop members.
+                    #[cfg(all(
+                        feature = "service-fan-stop-v1",
+                        feature = "service-profile-triggers-v1"
+                    ))]
+                    match runtime.capture_saved(&policy_sid, session, custody.clone()) {
+                        Ok(store) => {
+                            return runtime.project_saved_read_only(
+                                unavailable,
+                                &store,
+                                &policy_sid,
+                                session,
+                            );
+                        }
+                        Err(error) if is_fatal_admission(&error) => return Err(error),
+                        Err(_) => {}
+                    }
+                    return Ok(unavailable);
                 }
             };
             fresh.verify_health()?;
             let admitted = fresh.authorize().is_some();
             fresh.verify_health()?;
             if !admitted {
+                // Nothing here reads or writes the device, so a status
+                // outside an admitted capture still shows the saved members.
+                #[cfg(feature = "service-fan-stop-v1")]
+                return runtime.project_saved_read_only(base, &store, &policy_sid, session);
+                #[cfg(not(feature = "service-fan-stop-v1"))]
                 return Ok(base);
             }
             let power = base.thermal_power_source();
@@ -1422,6 +1446,21 @@ impl Runtime {
                 query,
             )
         })
+    }
+    /// `base` with the saved members a status carries where its pair's write
+    /// capture admits nothing (`project_fan_stop_read_only`), bound to the
+    /// pair's user so another user's view is redacted as an admitted one is.
+    #[cfg(feature = "service-fan-stop-v1")]
+    fn project_saved_read_only(
+        &self,
+        base: Snapshot,
+        store: &Storage,
+        sid: &str,
+        session: u32,
+    ) -> io::Result<Snapshot> {
+        Ok(self
+            .project_fan_stop_read_only(base, store, sid, session)?
+            .bind_private_user(sid))
     }
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):

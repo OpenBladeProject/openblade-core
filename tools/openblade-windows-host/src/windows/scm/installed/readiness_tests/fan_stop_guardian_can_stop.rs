@@ -652,3 +652,50 @@ async fn the_maintenance_pass_never_reads_while_fenced_or_delegated() {
     drop(lease);
     guarded.rig.stop().await;
 }
+
+/// A status read in low power, past its write capture's refusal, shows the
+/// owner's saved settings and automation but offers no Stop, though the
+/// controller's own status could (the owner's `canStop` was true before),
+/// and another pair's view of it stays redacted.
+#[tokio::test]
+async fn a_status_in_low_power_shows_the_saved_settings_and_offers_no_stop() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
+    // The capture the suspend leaves `Ok` and unauthorizing, and, where the
+    // storage-only capture exists, the one it refuses outright.
+    for scoped in [
+        false,
+        #[cfg(feature = "service-profile-triggers-v1")]
+        true,
+    ] {
+        let guarded = guarded();
+        bind(&guarded).await;
+        arm(&guarded).await;
+        fresh_observe(&guarded.rig).await;
+        assert_eq!(guarded.can_stop().await, true, "{scoped}");
+        guarded
+            .rig
+            .custody
+            .scoped_fresh
+            .store(scoped, Ordering::Release);
+        // PBT_APMSUSPEND.
+        guarded
+            .rig
+            .custody
+            .lifecycle
+            .ingress(SERVICE_CONTROL_POWEREVENT, 4);
+        // Whatever the controller itself published: the pair's `canStop` is
+        // decided by the projection, and none is decided here.
+        let mut published = guarded.hold().status().expect("the controller published");
+        published.can_stop = true;
+        guarded.hold().publish(published);
+        let status = guarded.fan_stop().await;
+        assert_eq!(status["settings"]["automaticEnabled"], true, "{scoped}");
+        assert_eq!(status["canStop"], false, "{scoped}");
+        let get = json!({"operation": "getStatus", "version": 91, "requestId": "aaaaaaaa-bbbb-cccc-dddd-000000000099"});
+        let other = guarded.rig.request_as(get, USER, OTHER).await;
+        let other = &other["status"]["fanStopStatus"];
+        assert_eq!(other["settings"]["automaticEnabled"], false, "{scoped}");
+        assert_eq!(other["canStop"], false, "{scoped}");
+        guarded.rig.stop().await;
+    }
+}

@@ -1021,6 +1021,8 @@ jobs:
               # The read-only observation lane alone carries older unused-code
               # warnings, so the Driver-mode read is linted beside every write.
               @('openblade-windows-service-candidate', 'service-keyboard-driver-mode-read-v1,service-profiles-v1'),
+              # The live readings alone, which gate the code only they use.
+              @('openblade-windows-service-candidate', 'service-live-readings-v1'),
               # The live readings for the same reason, also beside the Driver-mode read.
               @('openblade-windows-service-candidate', 'service-live-readings-v1,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-keyboard-driver-mode-read-v1,service-live-readings-v1,service-profiles-v1'),

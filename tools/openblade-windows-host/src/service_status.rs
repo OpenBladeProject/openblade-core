@@ -1334,6 +1334,7 @@ pub(crate) use record::FeatureRecord;
 
 // Internal diagnostic provenance never crosses the v91 wire. Battery updates
 // replace one family; private policy text is dropped at the redaction boundary.
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy)]
 pub(crate) enum PrivatePolicyFamily {
     Thermal,

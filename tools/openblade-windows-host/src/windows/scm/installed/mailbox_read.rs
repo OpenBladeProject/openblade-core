@@ -96,16 +96,19 @@ struct ReadLease {
     resources: Mutex<Option<Resources>>,
     proof: ReadAdmission,
     retirement_name: String,
+    #[cfg(feature = "service-thermal-mutation-v1")]
     recovery_only: bool,
     // 0 acquired, 1 revoked/quarantined, 2 successfully retired.
     state: AtomicU8,
 }
 
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Debug)]
 pub(super) enum ActivationFailure {
     KnownUnpublished(io::Error),
     Uncertain(io::Error),
 }
+#[cfg(feature = "service-thermal-mutation-v1")]
 impl ActivationFailure {
     fn error(self) -> io::Error {
         match self {
@@ -145,6 +148,7 @@ impl CleanupScope {
 
 pub(super) trait ReadCustody: Send + Sync {
     fn authorize(&self) -> Option<ReadAdmission>;
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
         None
     }
@@ -195,6 +199,7 @@ pub(super) trait ReadCustody: Send + Sync {
     ) -> io::Result<()> {
         Err(deny())
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_retire_prepared(&self, _expected: Option<&[u8]>, _bytes: &[u8]) -> io::Result<()> {
         Err(deny())
     }
@@ -325,6 +330,7 @@ impl ReadCustody for GuardedReadCustody {
     fn authorize_storage(&self) -> bool {
         self.verify_integrity().is_ok() && self.original.authorize_storage()
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
         self.verify_integrity().ok()?;
         self.original.authorize_owned_stop()
@@ -343,6 +349,7 @@ impl ReadCustody for GuardedReadCustody {
         self.original
             .journal_replace_cleanup(scope, expected, bytes)
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_retire_prepared(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.verify_integrity()?;
         self.original.journal_retire_prepared(expected, bytes)
@@ -786,10 +793,9 @@ impl ReadLease {
             ],
         );
         let acquisition_name = format!("read-acquired-{}.bin", origin.epoch);
-        let mut recovery_only = false;
-        let mut retirement_name = format!("read-retired-{}.bin", origin.epoch);
+        let retirement_name = format!("read-retired-{}.bin", origin.epoch);
         #[cfg(feature = "service-thermal-mutation-v1")]
-        match record(&root, &acquisition_name, &mut held) {
+        let (recovery_only, retirement_name) = match record(&root, &acquisition_name, &mut held) {
             Ok(prior) => {
                 let fields = lines(&prior, "OpenBlade.NativeMailboxRead.v1", 4)?;
                 if fields[0] != digest(&mapping)
@@ -812,20 +818,21 @@ impl ReadLease {
                 // Actual exclusion and writer handles are already held. Reopening
                 // read-only does not retire the prior owner or reuse its budget.
                 // This process can never activate a writer from this acquisition.
-                recovery_only = true;
                 let suffix = format!("{}-{}-{}", origin.epoch, origin.pid, origin.created);
-                retirement_name = format!("read-recovery-retired-{suffix}.bin");
+                let retirement_name = format!("read-recovery-retired-{suffix}.bin");
                 create_attempt_record(
                     &root,
                     &format!("read-recovery-acquired-{suffix}.bin"),
                     &acquisition,
                 )?;
+                (true, retirement_name)
             }
             Err(error) if matches!(error.raw_os_error(), Some(2 | 3)) => {
                 create_attempt_record(&root, &acquisition_name, &acquisition)?;
+                (false, retirement_name)
             }
             Err(error) => return Err(error),
-        }
+        };
         #[cfg(not(feature = "service-thermal-mutation-v1"))]
         create_attempt_record(&root, &acquisition_name, &acquisition)?;
         let proof = ReadAdmission {
@@ -845,6 +852,7 @@ impl ReadLease {
             })),
             proof,
             retirement_name,
+            #[cfg(feature = "service-thermal-mutation-v1")]
             recovery_only,
             state: AtomicU8::new(0),
         }))
@@ -932,6 +940,7 @@ impl ReadCustody for ReadLease {
         }
         owner.journal_replace(expected, bytes)
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
         if self.state.load(Ordering::Acquire) != 0 {
             return None;

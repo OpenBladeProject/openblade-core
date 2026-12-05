@@ -3401,6 +3401,30 @@ writer (`a_fenced_startup_*`).
   that caller's own Fan Stop or thermal request has captured the store.
   Before then, and in another user's view, the status shows the managed
   defaults. `batterySaverFanStopStatus` stays absent.
+- Once that request has retained the pair's policy, a status read shows the
+  saved settings and automation state in low power too, as managed does
+  (`ProjectAutomaticFanStop` reads the preferences whatever the write
+  admission). The write capture is refused there, so the read takes the
+  storage-only capture, which succeeds in low power alone
+  (`Runtime::capture_saved`, with `service-profile-triggers-v1`), or the
+  write capture's own `Ok` that no longer authorizes
+  (`project_fan_stop_read_only`). The projection only reads: `canStop` is
+  `false`, the user binding redacts another pair's view, and every write
+  keeps its own admission. The storage-only capture it may take is not free
+  of effects: it opens the user's store when none is cached (which may write
+  a pending migration), evicts another user's cached store, registers the
+  Fan Stop power sink and updates `captured`, and it also succeeds once the
+  lifecycle is exhausted. A later slice replaces it with an identity-only
+  preference capture, which has none of these effects. A locked session and a competing controller refuse the
+  storage-only capture as well, because it keeps every check of the write
+  capture but the lifecycle epoch, so the status shows the defaults there,
+  where managed shows the saved settings. Reading them needs a capture
+  that skips the lock and controller checks; the later preference-capture
+  slice adds it for every saved-preference member and replaces this deviation. The
+  same applies to the other saved members (profiles, overrides, convergence):
+  they stay at the public view outside an admitted capture, where managed
+  shows them, because their reads change store state
+  (`Storage::current_override` expires a temporary override).
 - Automatic Stop pauses at managed's mode, session and lifecycle
   boundaries here too, so the published pause reason follows managed's.
   Without a guardian and the automatic monitor nothing can enter automatic
