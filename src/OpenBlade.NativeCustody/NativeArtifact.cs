@@ -115,6 +115,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // and its capability marker by name, before the Fan Stop it extends.
         if (features.Contains("service-fan-stop-guardian-client-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-fan-stop-guardian-client-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("The Fan Stop guardian client is not admitted for packaging."); }
+        // The firmware compatibility override saves the user's configuration aggregate, which no packaging stage
+        // has admitted a native Service to write. Refuse its feature and its capability marker by name, before the
+        // Fan Stop and profile store it extends.
+        if (features.Contains("service-firmware-override-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-firmware-override-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The firmware compatibility override is not admitted for packaging."); }
         // Fan Stop is served with its guardian unavailable: it stores settings and refuses Stop.
         // No packaging stage has admitted it. Refuse its feature and its capability marker by name,
         // before the profiles it extends (docs/windows-rust-development-service.md).

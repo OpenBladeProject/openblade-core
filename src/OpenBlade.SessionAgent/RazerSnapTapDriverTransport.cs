@@ -104,10 +104,12 @@ internal sealed class RazerSnapTapDriverTransport : IRazerSnapTapHookTransport, 
         return decoded == RazerSnapTapInputDecodeResult.Decoded;
     }
 
-    internal void Send(SnapTapKeyStroke stroke) =>
+    // canSubmit replaces the construction-time output check for one request; it is
+    // still evaluated after admission, immediately before submission.
+    internal void Send(SnapTapKeyStroke stroke, Func<bool>? canSubmit = null) =>
         io.Request(RazerSnapTapDriverProtocol.SendInputIoControlCode,
             RazerSnapTapDriverProtocol.EncodeOutput(stroke, purpose), 0, 250, false,
-            canOutput ?? (() => false));
+            canSubmit ?? canOutput ?? (() => false));
 
     private void Mutate(uint code, byte[] packet, Func<bool>? canSubmit = null) =>
         io.Request(code, packet, 0, 250, false, canSubmit);

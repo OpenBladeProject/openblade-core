@@ -50,7 +50,8 @@ const UNREADABLE: &str = "The requested intent was rejected: This service cannot
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-firmware-override-v1"
 ))]
 const PREFERENCES_UNREADABLE: &str = "The requested intent was rejected: This service cannot read the configuration back once it is stored. The saved configuration is unchanged.";
 /// A migration at open that left the stored aggregate as it was. The next
@@ -685,14 +686,27 @@ impl Storage {
         })
     }
 
+    /// The saved preferences as managed projects them: its default
+    /// preferences where the aggregate is quarantined
+    /// (`BatteryConfigurationStore` quarantine preferences). One read and
+    /// validation of the aggregate, for a projection that needs several members
+    /// (`Runtime::project_saved_members`).
+    #[cfg(any(
+        feature = "service-fan-stop-v1",
+        feature = "service-firmware-override-v1"
+    ))]
+    pub(in super::super) fn saved_preferences(&self) -> io::Result<Preferences> {
+        Ok(self.admitted_preferences()?.unwrap_or_default())
+    }
+
     /// The saved Fan Stop settings, as managed projects
     /// `preferences.FanStopSettings`: managed's defaults where the aggregate
-    /// is quarantined (`BatteryConfigurationStore` quarantine preferences).
+    /// is quarantined.
     #[cfg(feature = "service-fan-stop-v1")]
     pub(in super::super) fn fan_stop_settings(&self) -> io::Result<FanStopSettings> {
         Ok(self
-            .admitted_preferences()?
-            .and_then(|preferences| preferences.fan_stop_settings)
+            .saved_preferences()?
+            .fan_stop_settings
             .unwrap_or_default())
     }
 
@@ -759,6 +773,23 @@ impl Storage {
         self.save_preferences(edit)
     }
 
+    /// Managed `SetFirmwareCompatibilityOverrideAsync` from the stored
+    /// preferences to the store (`save_preferences`). A value equal to the
+    /// saved one is not written (managed rewrites identical bytes).
+    #[cfg(feature = "service-firmware-override-v1")]
+    pub(in super::super) fn save_firmware_override(
+        &self,
+        enabled: bool,
+    ) -> io::Result<PreferencesSave> {
+        self.save_preferences(|staged| {
+            if staged.allow_untested_firmware == enabled {
+                return false;
+            }
+            staged.allow_untested_firmware = enabled;
+            true
+        })
+    }
+
     /// Managed `ConfigurationIsAdmitted`: the aggregate is committed and this
     /// service neither failed to replace it nor saw it change.
     #[cfg(feature = "service-fan-stop-v1")]
@@ -819,7 +850,8 @@ impl Storage {
     #[cfg(any(
         feature = "service-profile-triggers-v1",
         feature = "service-fan-stop-v1",
-        feature = "service-lighting-v1"
+        feature = "service-lighting-v1",
+        feature = "service-firmware-override-v1"
     ))]
     fn admitted_preferences(&self) -> io::Result<Option<Preferences>> {
         let state = self.state.lock().map_err(|_| denied())?;
@@ -841,7 +873,8 @@ impl Storage {
     #[cfg(any(
         feature = "service-profile-triggers-v1",
         feature = "service-fan-stop-v1",
-        feature = "service-lighting-v1"
+        feature = "service-lighting-v1",
+        feature = "service-firmware-override-v1"
     ))]
     fn save_preferences(
         &self,
@@ -881,7 +914,8 @@ impl Storage {
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-firmware-override-v1"
 ))]
 fn configuration_quarantined(state: &State) -> bool {
     state.configuration_failed || state.configuration_changed
@@ -927,7 +961,8 @@ pub(in super::super) enum PolicyChange {
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
-    feature = "service-lighting-v1"
+    feature = "service-lighting-v1",
+    feature = "service-firmware-override-v1"
 ))]
 #[derive(Debug, PartialEq)]
 pub(in super::super) enum PreferencesSave {

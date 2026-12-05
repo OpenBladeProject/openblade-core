@@ -1055,6 +1055,7 @@ async fn serve_connection(
                 | StatusRequest::PushUniformLightingFrame { .. }
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
+                | StatusRequest::SetFirmwareCompatibilityOverride { .. }
         )
     {
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1456,6 +1457,7 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 // lighting admission reads the power source over HID.
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
+                | StatusRequest::SetFirmwareCompatibilityOverride { .. }
                 // Each waits for the operation gate (`lighting_policy`).
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }

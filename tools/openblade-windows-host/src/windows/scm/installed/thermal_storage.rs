@@ -38,7 +38,8 @@ pub(super) use battery::TemporaryTaken;
 mod profiles;
 #[cfg(any(
     feature = "service-fan-stop-v1",
-    all(feature = "service-lighting-v1", feature = "service-profiles-v1")
+    all(feature = "service-lighting-v1", feature = "service-profiles-v1"),
+    feature = "service-firmware-override-v1"
 ))]
 pub(super) use profiles::PreferencesSave;
 #[cfg(feature = "service-profiles-v1")]
@@ -47,7 +48,8 @@ pub(super) use profiles::ProfileSave;
 /// save the quarantine refuses (`PreferencesSave::Quarantined`).
 #[cfg(any(
     feature = "service-fan-stop-v1",
-    all(feature = "service-lighting-v1", feature = "service-profiles-v1")
+    all(feature = "service-lighting-v1", feature = "service-profiles-v1"),
+    feature = "service-firmware-override-v1"
 ))]
 pub(super) use profiles::QUARANTINE_BLOCKED;
 #[cfg(feature = "service-profile-triggers-v1")]

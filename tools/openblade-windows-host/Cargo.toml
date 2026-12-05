@@ -232,6 +232,17 @@ service-lifecycle-shutdown-v1 = ["service-thermal-mutation-v1"]
 # composition accepts power events. No packaged composition implies it, and
 # both package readers refuse it by name.
 service-session-power-relay-v1 = ["service-thermal-mutation-v1"]
+# The firmware compatibility override (`setFirmwareCompatibilityOverride`):
+# managed's active-session save of `allowUntestedFirmware` in the user's
+# configuration aggregate, its two reply texts and its quarantine refusal, and
+# the member's publication to the active user. It reads no device and writes no
+# hardware, and on exact RZ09-0581 the value changes no admission (the model's
+# firmware admission is model-scoped). It changes the user's saved
+# configuration, which no packaging stage has admitted a native Service to do,
+# so no packaged composition implies it (it needs the profile store, whose
+# configuration aggregate holds the preference), and both package
+# readers refuse it by name.
+service-firmware-override-v1 = ["service-profiles-v1"]
 # The installed-driver package binding and WinVerifyTrust catalog checks
 # (`driver_trust`), shared by the driver-API backends that load or open an
 # installed driver's files. It reads only.

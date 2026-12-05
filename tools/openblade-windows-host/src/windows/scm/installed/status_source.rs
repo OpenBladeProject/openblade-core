@@ -619,6 +619,7 @@ pub(super) trait StatusOrigin: Send + Sync {
     fn normal_stop(&self) {
         self.revoke();
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn admit_owned_stop(&self) -> io::Result<()> {
         Err(io::ErrorKind::PermissionDenied.into())
     }
@@ -638,6 +639,7 @@ impl StatusOrigin for crate::loaded_origin::Origin {
     fn normal_stop(&self) {
         self.revoke_for_stop()
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn admit_owned_stop(&self) -> io::Result<()> {
         self.verify_owned_stop()
     }
@@ -751,7 +753,8 @@ impl GuardedStatus {
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
-    feature = "service-hyperboost-v1"
+    feature = "service-hyperboost-v1",
+    feature = "service-firmware-override-v1"
 ))]
 fn publish_reconciled(
     publisher: &watch::Sender<Arc<Publication>>,
@@ -783,7 +786,8 @@ fn publish_preview(
     feature = "service-performance-shortcut-v1",
     feature = "service-hyperboost-v1",
     feature = "service-lighting-v1",
-    feature = "service-one-shot-laptop-controls-v1"
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-firmware-override-v1"
 ))]
 fn publish_next(
     publisher: &watch::Sender<Arc<Publication>>,
@@ -1230,13 +1234,11 @@ impl StatusSource for GuardedStatus {
                     if let Some(status) = status {
                         let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
                         if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                            // The fan step projected its own policy; the drift
-                            // its readback confirmed is published as every
+                            // The fan step projected its own thermal policy; the
+                            // rest, the saved Battery family and the drift its
+                            // readback confirmed included, is projected as every
                             // other status's is.
-                            #[cfg(feature = "service-profile-triggers-v1")]
-                            {
-                                status = reader.with_drift(status)?;
-                            }
+                            status = reader.project_beside_thermal(status)?;
                             reader.retain_mutation(&status);
                         }
                         status.set_observation_revision(
@@ -1445,6 +1447,25 @@ impl StatusSource for GuardedStatus {
                     // Managed publishes the saved settings, profile and
                     // automation state with its reply: project this user
                     // again on the latest status.
+                    let latest = publisher.borrow().active.clone();
+                    let status = publish_reconciled(&publisher, &mailbox, latest)?;
+                    Ok((outcome, Some(status)))
+                }
+                // Managed `SetFirmwareCompatibilityOverrideAsync`
+                // (`Runtime::set_firmware_override`): it publishes the saved
+                // value with its reply, so this user is projected again on
+                // the latest status.
+                #[cfg(feature = "service-firmware-override-v1")]
+                crate::service_status::StatusRequest::SetFirmwareCompatibilityOverride {
+                    enabled,
+                    ..
+                } => {
+                    let (outcome, stored) = runtime
+                        .set_firmware_override(mailbox.clone(), caller, sid, enabled)
+                        .await?;
+                    if !stored {
+                        return Ok((outcome, None));
+                    }
                     let latest = publisher.borrow().active.clone();
                     let status = publish_reconciled(&publisher, &mailbox, latest)?;
                     Ok((outcome, Some(status)))

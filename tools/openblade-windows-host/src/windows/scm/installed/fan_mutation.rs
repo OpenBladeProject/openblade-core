@@ -1266,6 +1266,68 @@ impl Runtime {
         }
         captured
     }
+    /// Whether another user's fan write has not joined or is pending, or that
+    /// user still owes a manual-fan release: that user's store must stay cached.
+    fn fan_cross_user(&self, sid: &str, session: u32) -> bool {
+        let pending = self.fan_pending.borrow().clone();
+        let owner = self.fan_owner.borrow().clone();
+        pending.iter().chain(owner.iter()).any(|p| {
+            (!p.joined.load(Ordering::Acquire)
+                || p.storage.pending()
+                || p.storage.outstanding_fan())
+                && (p.sid != sid || p.session != session)
+        })
+    }
+    /// The store of `sid`'s saved preferences for a request that changes
+    /// them and nothing on the device (`Capture::Preferences`). It is
+    /// admitted by the session's exact primary identity alone: it reads no
+    /// device and takes no lifecycle epoch, so a competing controller, an
+    /// unknown AC status or the low-power gate refuse nothing, as managed
+    /// admits such a request with the active session and an admitted
+    /// configuration. It keeps `capture`'s fences against another user's
+    /// fan or temporary-charge owner, whose store the Service caches. It skips
+    /// `capture`'s release of an ended temporary-charge owner, which frees a
+    /// journal reservation and not the device, so an ended owner from another
+    /// pair keeps refusing the save until a capture or `temporary_event_needed`
+    /// releases it. The store's own transaction and quarantine apply.
+    #[cfg(feature = "service-firmware-override-v1")]
+    pub(super) fn preferences_storage(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<Arc<Storage>> {
+        if self.fan_cross_user(sid, session) || self.temporary_cross_user(sid, session) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let (storage, fresh) = (self.factory)(sid, session, custody, Capture::Preferences)?;
+        fresh.verify_health()?;
+        Ok(storage)
+    }
+    /// The store of a status read whose write capture was refused: the
+    /// storage-only capture, whose `Fresh` authorizes no read or write, so
+    /// only the saved members are projected from it. It keeps every check of
+    /// the write capture but the lifecycle epoch, so it succeeds in low
+    /// power, and also once the lifecycle is exhausted. A locked session or
+    /// a competing controller refuses it too, and the status keeps the
+    /// defaults there. Reading through it is not free of effects: it opens
+    /// the user's store when none is cached (which may write a pending
+    /// migration), evicts another user's cached store, registers the Fan
+    /// Stop power sink and updates `captured`. An identity-only preference
+    /// capture is to replace it.
+    #[cfg(all(
+        feature = "service-fan-stop-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn capture_saved(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<Arc<Storage>> {
+        self.capture_scoped(sid, session, custody, false, Capture::Storage)
+            .map(|(store, _)| store)
+    }
     // Only explicit typed TFC false can select fresh same-SID recovery. This
     // never renews the old automatic proof or bypasses the shared fan fence.
     pub(super) fn capture_temporary_cancel(
@@ -1285,14 +1347,7 @@ impl Runtime {
         capture: Capture,
     ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
         self.reconcile_temporary_owner()?;
-        let pending = self.fan_pending.borrow().clone();
-        let owner = self.fan_owner.borrow().clone();
-        if pending.iter().chain(owner.iter()).any(|p| {
-            (!p.joined.load(Ordering::Acquire)
-                || p.storage.pending()
-                || p.storage.outstanding_fan())
-                && (p.sid != sid || p.session != session)
-        }) {
+        if self.fan_cross_user(sid, session) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let recovery = explicit_cancel
@@ -1858,7 +1913,10 @@ impl Runtime {
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)?
                 .clone()
-                .unwrap_or((3, Value::Null));
+                // A request that selected nothing reads saved intent at the class
+                // this step classified, where `observe_power` has already retired
+                // what that class retires.
+                .unwrap_or((class.unwrap_or(UNKNOWN_POWER), Value::Null));
             let mut base = status_snapshot
                 .clone()
                 .without_private_policy()
@@ -1908,8 +1966,8 @@ impl Runtime {
                 Some(_) => permit.storage.current_fan_override(power)?,
                 None => permit.value.clone(),
             };
-            Ok(Some(
-                base.fan_intent(
+            let projected = base
+                .fan_intent(
                     fan_override.as_ref(),
                     if settings.is_null() {
                         None
@@ -1919,8 +1977,18 @@ impl Runtime {
                     power,
                     &outcome.message,
                 )
-                .bind_private_user(&sid),
-            ))
+                .bind_private_user(&sid);
+            // The saved members every projection carries (Fan Stop settings,
+            // lighting, the firmware override), which `rebase_thermal_mutation`
+            // keeps for the publication.
+            Ok(Some(self.project_saved_members(
+                projected,
+                &permit.storage,
+                permit.fresh.as_ref(),
+                &sid,
+                caller.session,
+                power,
+            )?))
         };
         match project() {
             Ok(snapshot) => Ok(Stepped {

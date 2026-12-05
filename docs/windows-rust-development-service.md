@@ -1575,6 +1575,18 @@ entry would be lost when managed takes over. Admitting the feature needs that
 family in managed first. The feature is source-reviewed and has not been run
 on a laptop; its attended RZ09-0581 validation is a separate step.
 
+#### Firmware compatibility override
+
+A Service built with `service-firmware-override-v1` serves
+`setFirmwareCompatibilityOverride` on exact RZ09-0581: it saves the user's
+`allowUntestedFirmware` preference with managed's two reply texts, its
+quarantine refusal and the active-session check, and publishes the value to the
+active user. It touches no device, and on this model the value changes no
+admission. The save needs no lifecycle, power or controller admission. See
+[Firmware compatibility override](windows-native-thermal-mutation.md#firmware-compatibility-override-service-firmware-override-v1)
+for the deviations. Both package readers refuse the feature and its marker by
+name.
+
 #### Disconnected requests
 
 A client that disconnects cancels no mutation request, as managed runs every
@@ -1884,6 +1896,51 @@ failure. Neither path changes state.
 contributes its actual frames to the `OPENBLADE_NATIVE_THERMAL_RESPONSES`
 corpus, and the managed fact requires the unsupported reply to decode through
 the v91 codec.
+
+#### Retired managed operations
+
+On the exact RZ09-0581 managed answers eight operations with a constant
+refusal that reads no device, writes nothing and persists nothing. Native keeps
+them in the unsupported list above. Nothing sends them on that model: the Tray
+has no sender for `setExperimentalFeatures`, offers a resume only for an
+experimental device, hides CPU tuning without a CPU capability and the
+local-dimming Clear without `supportsClear`, and the two validation operations
+come only from FirmwareSmoke.
+
+| Operation | Why managed refuses on RZ09-0581 |
+|---|---|
+| `setExperimentalFeatures` | Retired on every model: always Blocked, "Experimental support is enabled automatically for recognized laptops." |
+| `resumeExperimentalWrites` | Needs the experimental backend; the production factory builds this model, so it is always Blocked |
+| `observeCpuTuning`, `setCpuTuning`, `restoreCpuTuning` | The model has no CPU capability, so each is Blocked at admission (the AMD tuning journals belong to other models) |
+| `validatePadlessHyperBoostLifecycle`, `validateThermalExternalDrift` | A release Service never authorizes them: the managed assembly markers default to false and only developer builds set them (`build/Publish.ps1` for LocalDev, `build/Build-PadlessHyperBoostLifecycleValidation.ps1`) |
+| `clearLocalDimming` | `localDimming.supportsClear` is false, so it is Blocked; no Clear command is admitted for this model |
+
+Differences from managed that stay, because the refusal is not observable to a
+shipped client:
+
+- Native replies `success: false` with the unsupported error. Managed replies
+  `success: true` with a constant Blocked result, or an access failure for the
+  validation and experimental-recovery requests from an unauthorized caller.
+- The native refusal takes no per-operation access policy and no user
+  configuration activation, and for `clearLocalDimming` it skips managed's
+  controller refresh and lighting-renderer yield.
+- Native has no validation-marker feature and serves neither validation
+  operation. Native has no experimental backend, so its status never reports
+  an experimental device or paused experimental writes.
+
+Tripwires fail when a premise of this classification changes:
+`unserved::tests::retired_managed_operations_stay_unserved_in_every_composition`
+(the eight stay unserved), `the_record_keeps_the_premises_of_the_retired_refusals`
+(no `supportsClear`, no CPU capability),
+`status_never_reports_an_experimental_device_or_paused_experimental_writes` and
+`no_native_validation_marker_feature_exists`. Serving one of the eight needs
+this table reviewed against managed first.
+
+Native does not publish `status.firmwareCompatibility`. It decodes as `Unknown`,
+which the Tray treats like `Tested` and `ModelScoped`. Managed reports `Tested`
+when the BIOS is in its validated list and `ModelScoped` otherwise. The member
+feeds diagnostics only, and a captured BIOS version is provenance, not
+admission, so publishing it is deferred.
 
 ## Compile the installed service launch boundary
 

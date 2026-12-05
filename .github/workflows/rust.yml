@@ -632,6 +632,11 @@ jobs:
           $shutdown = @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1')
           $relay = @('openblade-windows-service-candidate', 'service-session-power-relay-v1')
           $lifecycle = @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1,service-session-power-relay-v1')
+          # The firmware compatibility override, alone and beside the lifecycle
+          # triggers and every writer, whose retained projections it joins.
+          $firmwareOverride = @('openblade-windows-service-candidate', 'service-firmware-override-v1')
+          $firmwareOverrideTriggers = @('openblade-windows-service-candidate', 'service-firmware-override-v1,service-profile-triggers-v1')
+          $firmwareOverrideWide = @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-firmware-override-v1')
           # One run per filter, so a filter that matches no test fails the step.
           foreach ($run in @(
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::object_tests'),
@@ -892,6 +897,15 @@ jobs:
               ($lifecycle + 'lifecycle_operations'),
               ($lifecycle + 'lifecycle_ops'),
               ($lifecycle + 'unserved'),
+              # The firmware compatibility override: its store transaction, its
+              # request and the member it publishes, with the capture it takes.
+              ($firmwareOverride + 'firmware_override'),
+              ($firmwareOverride + 'unserved'),
+              ($firmwareOverride + 'native_package'),
+              ($firmwareOverride + 'service_status::capability'),
+              ($firmwareOverrideTriggers + 'firmware_override'),
+              ($firmwareOverrideTriggers + 'thermal_policy'),
+              ($firmwareOverrideWide + 'firmware_override'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'capability_tests'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'readiness::tests::observation'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'driver_mode_absent'),
@@ -1032,6 +1046,8 @@ jobs:
               # The read-only observation lane alone carries older unused-code
               # warnings, so the Driver-mode read is linted beside every write.
               @('openblade-windows-service-candidate', 'service-keyboard-driver-mode-read-v1,service-profiles-v1'),
+              # The live readings alone, which gate the code only they use.
+              @('openblade-windows-service-candidate', 'service-live-readings-v1'),
               # The live readings for the same reason, also beside the Driver-mode read.
               @('openblade-windows-service-candidate', 'service-live-readings-v1,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-keyboard-driver-mode-read-v1,service-live-readings-v1,service-profiles-v1'),
@@ -1086,6 +1102,11 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1'),
               @('openblade-windows-service-candidate', 'service-session-power-relay-v1'),
               @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1,service-session-power-relay-v1'),
+              # The firmware compatibility override alone and beside the triggers
+              # and every writer.
+              @('openblade-windows-service-candidate', 'service-firmware-override-v1'),
+              @('openblade-windows-service-candidate', 'service-firmware-override-v1,service-profile-triggers-v1'),
+              @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-firmware-override-v1'),
               # The Fan Stop startup fence beside every writer it holds.
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'),
               # The Fan Stop guardian backend alone and beside those writers.

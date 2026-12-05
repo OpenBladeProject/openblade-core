@@ -293,6 +293,12 @@ pub(crate) enum StatusRequest {
         #[serde(deserialize_with = "object")]
         value: OneShotLaptopControl,
     },
+    /// Managed `SetFirmwareCompatibilityOverrideRequest`.
+    SetFirmwareCompatibilityOverride {
+        version: i32,
+        request_id: String,
+        enabled: bool,
+    },
     /// Managed `SetExternalLightingOverridePolicyRequest`.
     SetExternalLightingOverridePolicy {
         version: i32,
@@ -490,7 +496,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 38] = [
+    pub(crate) const OPERATIONS: [&'static str; 39] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -520,6 +526,7 @@ impl StatusRequest {
         "stepKeyboardBrightness",
         "setLightingRefreshRate",
         "applyOneShotLaptopControl",
+        "setFirmwareCompatibilityOverride",
         "setExternalLightingOverridePolicy",
         "setIndependentLightingOverride",
         "setKeyboardLightingControlMode",
@@ -563,15 +570,16 @@ impl StatusRequest {
             Self::StepKeyboardBrightness { .. } => 26,
             Self::SetLightingRefreshRate { .. } => 27,
             Self::ApplyOneShotLaptopControl { .. } => 28,
-            Self::SetExternalLightingOverridePolicy { .. } => 29,
-            Self::SetIndependentLightingOverride { .. } => 30,
-            Self::SetKeyboardLightingControlMode { .. } => 31,
-            Self::SetLightingSuppression { .. } => 32,
-            Self::PulseReactiveKey { .. } => 33,
-            Self::PushAmbientLightingFrame { .. } => 34,
-            Self::PushUniformLightingFrame { .. } => 35,
-            Self::SetPlaybackMuteIndicator { .. } => 36,
-            Self::ReportWindowsDynamicLightingAdvisory { .. } => 37,
+            Self::SetFirmwareCompatibilityOverride { .. } => 29,
+            Self::SetExternalLightingOverridePolicy { .. } => 30,
+            Self::SetIndependentLightingOverride { .. } => 31,
+            Self::SetKeyboardLightingControlMode { .. } => 32,
+            Self::SetLightingSuppression { .. } => 33,
+            Self::PulseReactiveKey { .. } => 34,
+            Self::PushAmbientLightingFrame { .. } => 35,
+            Self::PushUniformLightingFrame { .. } => 36,
+            Self::SetPlaybackMuteIndicator { .. } => 37,
+            Self::ReportWindowsDynamicLightingAdvisory { .. } => 38,
         }]
     }
 
@@ -596,11 +604,12 @@ impl StatusRequest {
         const SHUTDOWN: bool = cfg!(feature = "service-lifecycle-shutdown-v1");
         const RELAY: bool = cfg!(feature = "service-session-power-relay-v1");
         const ONE_SHOT: bool = cfg!(feature = "service-one-shot-laptop-controls-v1");
+        const FIRMWARE_OVERRIDE: bool = cfg!(feature = "service-firmware-override-v1");
         const LIGHTING_POLICY: bool = cfg!(feature = "service-lighting-policy-v1");
         // A lighting operation whose slice has not landed keeps the typed
         // unsupported reply whatever the composition (`lighting_ops`).
         const LATER: bool = false;
-        const COMPILED: [bool; 38] = [
+        const COMPILED: [bool; 39] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -630,6 +639,7 @@ impl StatusRequest {
             LIGHTING && PROFILES,
             LIGHTING && PROFILES,
             ONE_SHOT,
+            FIRMWARE_OVERRIDE,
             LATER,
             LIGHTING_POLICY,
             LIGHTING_POLICY,
@@ -848,6 +858,11 @@ impl StatusRequest {
                 ..
             }
             | Self::SetLightingRefreshRate {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetFirmwareCompatibilityOverride {
                 version,
                 request_id,
                 ..
@@ -1085,6 +1100,13 @@ impl StatusRequest {
             return Err(invalid("lighting refresh rate is undefined"));
         }
         self.validate_lighting_policy()?;
+        if matches!(self, Self::SetFirmwareCompatibilityOverride { .. })
+            && !cfg!(feature = "service-firmware-override-v1")
+        {
+            return Err(invalid(
+                "signed firmware compatibility override composition is unavailable",
+            ));
+        }
         // Managed `IpcMessageCodec`: a value that `IsWellFormed`.
         if let Self::ApplyOneShotLaptopControl { value, .. } = self {
             if !cfg!(feature = "service-one-shot-laptop-controls-v1") {
@@ -1485,6 +1507,7 @@ pub(crate) use record::FeatureRecord;
 
 // Internal diagnostic provenance never crosses the v91 wire. Battery updates
 // replace one family; private policy text is dropped at the redaction boundary.
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy)]
 pub(crate) enum PrivatePolicyFamily {
     Thermal,
@@ -2624,6 +2647,8 @@ impl Snapshot {
         // The saved policy is the user's, as managed reports it only to the
         // active client.
         result.feature_fields.remove("thermalConvergence");
+        #[cfg(feature = "service-firmware-override-v1")]
+        result.set_allow_untested_firmware(false);
         #[cfg(feature = "service-fan-stop-v1")]
         result.without_fan_stop_automation();
         result.lighting_override = None;
@@ -2824,11 +2849,23 @@ impl Snapshot {
                 result.feature_fields.insert(member.into(), v.clone());
             }
         }
-        if let Some(v) = self.desired_state.feature_fields.get("fanControl") {
+        // The saved members the fan step projected beside them.
+        #[cfg(feature = "service-firmware-override-v1")]
+        if let Some(v) = self.feature_fields.get("allowUntestedFirmware") {
             result
-                .desired_state
                 .feature_fields
-                .insert("fanControl".into(), v.clone());
+                .insert("allowUntestedFirmware".into(), v.clone());
+        }
+        #[cfg(feature = "service-fan-stop-v1")]
+        result.carry_fan_stop_automation(self);
+        // The custom destination travels with the performance member.
+        for member in ["fanControl", "customPerformance"] {
+            if let Some(v) = self.desired_state.feature_fields.get(member) {
+                result
+                    .desired_state
+                    .feature_fields
+                    .insert(member.into(), v.clone());
+            }
         }
         result.desired_state.performance = self.desired_state.performance.clone();
         #[cfg(feature = "service-lighting-v1")]
@@ -2879,6 +2916,27 @@ impl Snapshot {
         #[cfg(feature = "service-performance-shortcut-v1")]
         let value = value.with_shortcut_preview(None);
         value
+    }
+}
+
+#[cfg(feature = "service-firmware-override-v1")]
+impl Snapshot {
+    /// Managed `AllowUntestedFirmware`, which is the saved preference of the
+    /// active user (`ProjectStatus`) and false for every other view: set
+    /// from the user's store for an active status, false otherwise.
+    pub(crate) fn with_allow_untested_firmware(
+        mut self,
+        saved: impl FnOnce() -> io::Result<bool>,
+    ) -> io::Result<Self> {
+        // Only the active view carries the value, so no other view reads it.
+        let enabled = self.control_access == 0 && saved()?;
+        self.set_allow_untested_firmware(enabled);
+        Ok(self)
+    }
+
+    fn set_allow_untested_firmware(&mut self, enabled: bool) {
+        self.feature_fields
+            .insert("allowUntestedFirmware".into(), Value::Bool(enabled));
     }
 }
 

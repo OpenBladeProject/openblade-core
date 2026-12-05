@@ -774,6 +774,18 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The firmware compatibility override saves the user's configuration
+    // aggregate, which no packaging stage has admitted a native Service to
+    // write. Refuse its feature and its capability marker by name, before the
+    // Fan Stop and profile store it extends.
+    const FIRMWARE_OVERRIDE: &str = "service-firmware-override-v1";
+    if has(FIRMWARE_OVERRIDE)
+        || value
+            .split(',')
+            .any(|capability| capability == FIRMWARE_OVERRIDE)
+    {
+        return Err(deny());
+    }
     // Fan Stop is served with its guardian unavailable: it stores settings
     // and refuses Stop. No packaging stage has admitted it, so refuse its
     // feature and its capability marker by name, before the profiles it

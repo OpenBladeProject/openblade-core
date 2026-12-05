@@ -248,6 +248,9 @@ async fn a_low_power_boundary_pauses_an_armed_stop() {
     const SUSPEND: u32 = 4;
     for aged_out in [false, true] {
         let rig = armed(Rig::new(files())).await;
+        // The production-shaped capture refuses every write while suspended.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        rig.custody.scoped_fresh.store(true, Ordering::Release);
         let custody = rig.custody.clone();
         rig.runtime
             .read_low_power(move || custody.lifecycle.low_power());
@@ -261,13 +264,172 @@ async fn a_low_power_boundary_pauses_an_armed_stop() {
             .prepare_for_low_power(&MailboxSource::Reader(rig.reader.clone()))
             .await
             .unwrap();
-        // Read without a request: the status a low-power read projects
-        // depends on the composition, not on this pause.
         assert_eq!(
             owner_view(&rig),
             (Mode::Paused, PauseReason::SessionChanged),
             "{aged_out}"
         );
+        // The status read the production-shaped capture leaves to the
+        // storage-only capture shows the saved settings with that pause.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        assert_eq!(automation(&rig).await, (json!(2), json!(3)), "{aged_out}");
         rig.stop().await;
     }
+}
+
+/// Where a status read's write capture admits nothing, and what puts the rig
+/// there. A locked session and a competing controller refuse the storage-only
+/// capture as well in production, so neither is a case here: the status keeps
+/// the defaults there.
+#[derive(Clone, Copy, Debug)]
+enum Refused {
+    /// A suspend the capture does not refuse: it is `Ok`, authorizes nothing.
+    Unadmitted,
+    /// A suspend the production-shaped capture refuses outright. Only the
+    /// storage-only capture (`capture_saved`) then reads the saved members.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    LowPower,
+}
+
+impl Refused {
+    fn enter(self, rig: &Rig) {
+        use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
+        // PBT_APMSUSPEND.
+        const SUSPEND: u32 = 4;
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if matches!(self, Self::LowPower) {
+            rig.custody.scoped_fresh.store(true, Ordering::Release);
+        }
+        rig.custody
+            .lifecycle
+            .ingress(SERVICE_CONTROL_POWEREVENT, SUSPEND);
+    }
+}
+
+fn every_refusal() -> Vec<Refused> {
+    vec![
+        Refused::Unadmitted,
+        #[cfg(feature = "service-profile-triggers-v1")]
+        Refused::LowPower,
+    ]
+}
+
+/// Managed `ProjectAutomaticFanStop` projects the active user's saved
+/// settings and automation state whatever the write admission, so a status
+/// read in low power shows them, where it showed the defaults.
+#[tokio::test]
+async fn a_status_outside_an_admitted_capture_shows_the_saved_settings_and_automation() {
+    for refused in every_refusal() {
+        let rig = armed(Rig::new(files())).await;
+        let before = fan_stop(&rig).await;
+        refused.enter(&rig);
+        let status = fan_stop(&rig).await;
+        assert_eq!(status["settings"], before["settings"], "{refused:?}");
+        assert_eq!(status["settings"]["automaticEnabled"], true, "{refused:?}");
+        assert_eq!(status["settings"]["secondsBelowLimits"], 3, "{refused:?}");
+        assert_eq!(
+            (&status["automationState"], &status["automationPauseReason"]),
+            (&json!(1), &json!(0)),
+            "{refused:?}"
+        );
+        assert_eq!(status["canStop"], false, "{refused:?}");
+        no_hardware(&rig);
+        rig.stop().await;
+    }
+}
+
+/// The projection shows what the eligibility holds: a paused Stop reads as
+/// paused with its reason.
+#[tokio::test]
+async fn a_status_outside_an_admitted_capture_shows_a_paused_automation() {
+    for refused in every_refusal() {
+        let rig = armed(Rig::new(files())).await;
+        rig.request(mode(1, json!(0))).await;
+        assert_eq!(owner_view(&rig), (Mode::Paused, PauseReason::ManualAuto));
+        refused.enter(&rig);
+        assert_eq!(automation(&rig).await, (json!(2), json!(1)), "{refused:?}");
+        rig.stop().await;
+    }
+}
+
+/// Another pair's view of the same status stays redacted: the saved
+/// settings and automation belong to the user whose capture retained them.
+#[tokio::test]
+async fn another_pair_s_status_outside_an_admitted_capture_stays_redacted() {
+    let get = json!({"operation": "getStatus", "version": 91, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000097"});
+    for refused in every_refusal() {
+        let rig = armed(Rig::new(files())).await;
+        refused.enter(&rig);
+        let own = rig.request(get.clone()).await;
+        assert_eq!(
+            own["status"]["fanStopStatus"]["settings"]["automaticEnabled"], true,
+            "{refused:?}"
+        );
+        let other = rig.request_as(get.clone(), USER, OTHER).await;
+        let public = public_status();
+        for member in ["settings", "automationState", "automationPauseReason"] {
+            assert_eq!(
+                other["status"]["fanStopStatus"][member], public[member],
+                "{refused:?} {member}"
+            );
+        }
+        assert_eq!(
+            other["status"]["fanStopStatus"]["canStop"], false,
+            "{refused:?}"
+        );
+        no_hardware(&rig);
+        rig.stop().await;
+    }
+}
+
+/// The projection admits nothing: a write in the same state is refused as it
+/// was, and nothing reaches the mailbox.
+#[tokio::test]
+async fn a_write_outside_an_admitted_capture_is_still_refused() {
+    for refused in every_refusal() {
+        let rig = armed(Rig::new(files())).await;
+        refused.enter(&rig);
+        automation(&rig).await;
+        let reply = rig.set(1, value(2, 1)).await;
+        assert_eq!(reply["result"]["status"], 2, "{refused:?} {reply}");
+        no_hardware(&rig);
+        rig.stop().await;
+    }
+}
+
+/// A fatal admission error in the storage-only capture a low-power status
+/// read takes ends the exchange as every other capture's does, instead of
+/// the status showing the defaults.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn a_fatal_storage_capture_failure_in_a_low_power_status_read_fails_the_exchange() {
+    let rig = armed(Rig::new(files())).await;
+    Refused::LowPower.enter(&rig);
+    rig.custody.storage_fatal.store(true, Ordering::Release);
+    let (mut client, server) = duplex(65536);
+    let source = rig.source.clone();
+    let publications = source.lock().await.publications();
+    let served = serve_connection(
+        Box::new(SidStream {
+            inner: test_stream(server, USER, Fault::None),
+            sid: SID.to_owned(),
+        }),
+        source,
+        publications,
+        Rc::new(Subscriptions::new(2)),
+    );
+    let get = json!({"operation": "getStatus", "version": 91, "requestId": "bbbbbbbb-cccc-dddd-eeee-000000000096"});
+    let exchange = async {
+        crate::service_frame::write_payload(&mut client, &serde_json::to_vec(&get).unwrap())
+            .await
+            .unwrap();
+        crate::service_frame::read_payload(&mut client).await
+    };
+    let (served, reply) = tokio::join!(served, exchange);
+    assert!(
+        matches!(served, Err(ExchangeError::Runtime(_))),
+        "{served:?}"
+    );
+    assert!(reply.is_err());
+    no_hardware(&rig);
 }
