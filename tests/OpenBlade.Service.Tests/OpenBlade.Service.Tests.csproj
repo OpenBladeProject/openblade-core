@@ -39,6 +39,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-native.json" Link="diagnostic-export-native.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-native-private.json" Link="diagnostic-export-native-private.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/gpu-clock-offset-vectors.json" Link="gpu-clock-offset-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/gpu-clock-offset-status-vectors.json" Link="gpu-clock-offset-status-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/lighting-effect-vectors.json" Link="lighting-effect-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/gpu-temperature-vectors.json" Link="gpu-temperature-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/thermal-convergence-vectors.json" Link="thermal-convergence-vectors.json" CopyToOutputDirectory="PreserveNewest" />
@@ -46,6 +47,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/thermal-reapply-vectors.json" Link="thermal-reapply-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/hyperboost-battery-exit-vectors.json" Link="hyperboost-battery-exit-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/hyperboost-owned-vectors.json" Link="hyperboost-owned-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/hyperboost-gpu-exit-vectors.json" Link="hyperboost-gpu-exit-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/hyperboost-journal-vectors.json" Link="hyperboost-journal-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-vectors.json" Link="fan-stop-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-domain-vectors.json" Link="fan-stop-domain-vectors.json" CopyToOutputDirectory="PreserveNewest" />

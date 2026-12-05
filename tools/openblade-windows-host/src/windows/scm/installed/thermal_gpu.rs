@@ -24,11 +24,22 @@
 //!   A paired failure is managed's `The power mode was applied, but GPU clock
 //!   tuning failed.` indeterminate write. Nothing is replayed.
 //!
+//! An explicit HyperBoost exit makes no GPU call before its firmware rows:
+//! managed writes its firmware exit first and applies the tuning after it.
+//! Its step keeps a [`Half::Deferred`] half, and [`Lane::complete`] runs
+//! both halves in one call after the readback, so the firmware destination
+//! is confirmed when the half is decided: the relinquish, nothing, or the
+//! GPU-only setter, never the paired write. One call rather than two keeps
+//! the half's decision and its submission under one budget, one boundary
+//! crossing and one publication, with no gap a second call could lose.
+//!
 //! Each call is bounded by what is left of the request, less
 //! [`REPLY_MARGIN`], and by [`CALL_BUDGET`], so the reply is sent before the
 //! request's deadline. A started call cannot be withdrawn: one that outlives
 //! its budget finishes on the worker after the reply, which reports it as
-//! indeterminate. Until it finishes, and while its result or any other
+//! indeterminate. Once abandoned it begins no NVML submission, as managed
+//! cancels before the NVIDIA write (`Management::submit`); a submission
+//! already begun runs to its end. Until it finishes, and while its result or any other
 //! submission leaves the management uncertain, [`Lane::fenced`] refuses
 //! every native thermal writer (managed `PendingWriteConfirmationTracker`),
 //! after one read-only resolution attempt under the management's own query
@@ -66,8 +77,14 @@ use std::{
 pub(super) const CALL_BUDGET: Duration = Duration::from_secs(5);
 /// What each GPU call leaves of the request for the reply after it.
 pub(super) const REPLY_MARGIN: Duration = Duration::from_millis(500);
-/// What the firmware half's pace leaves for a paired submission and its
-/// read (`Permit::reserve`).
+/// The least budget a call starts with: less leaves an NVML call no time to
+/// answer, so the call could only be abandoned. A shorter one is
+/// `NotStarted`, which submitted nothing.
+pub(super) const MIN_CALL_BUDGET: Duration = Duration::from_millis(50);
+/// What the firmware half's pace leaves for the paired NVML submission after
+/// its setters and its read (`Permit::reserve`). An explicit HyperBoost
+/// exit's half reserves nothing: with no time left after its firmware exit,
+/// [`Lane::complete`] starts nothing and the exit replies not fully restored.
 pub(super) const COMPLETE_RESERVE: Duration = Duration::from_secs(1);
 /// The bound on [`Lane::fenced`]'s read-only resolution attempt, which runs
 /// before the writer's own rows.
@@ -143,6 +160,16 @@ pub(super) enum Half {
     Paired(Tuning),
     /// The paired disable that reuses a confirmed reset.
     PairedReuse,
+    /// An explicit HyperBoost exit's tuning (None: none), decided and
+    /// submitted in one call after the firmware readback, as a step whose
+    /// firmware destination is confirmed decides it.
+    #[cfg_attr(not(feature = "service-hyperboost-v1"), allow(dead_code))]
+    Deferred(Option<Tuning>),
+    /// An explicit HyperBoost exit's saved tuning that managed
+    /// `GpuClockTuningSettings.IsWellFormed` refuses: nothing is submitted,
+    /// and the exit replies [`UNSUPPORTED`] after its firmware exit.
+    #[cfg_attr(not(feature = "service-hyperboost-v1"), allow(dead_code))]
+    Unsupported,
 }
 
 /// [`Lane::prepare`]'s decision.
@@ -237,12 +264,21 @@ impl Drop for Running {
     }
 }
 
-/// One clock-offset worker, the boundaries its management last saw, and its
-/// outstanding calls.
+/// The confirmation the status publishes (`Lane::published`): the managed
+/// offsets a finished call left confirmed, and the gate generation its
+/// management had crossed then.
+struct Published {
+    offsets: Capabilities,
+    gate: Option<u64>,
+}
+
+/// One clock-offset worker, the boundaries its management last saw, its
+/// outstanding calls and the confirmation the status publishes.
 pub(super) struct Lane {
     worker: Worker<Backend>,
     seen: Arc<Mutex<Option<Boundary>>>,
     outstanding: Arc<Outstanding>,
+    published: Arc<Mutex<Option<Published>>>,
 }
 
 impl Lane {
@@ -251,22 +287,43 @@ impl Lane {
             worker,
             seen: Arc::new(Mutex::new(None)),
             outstanding: Arc::default(),
+            published: Arc::default(),
         }
     }
 
+    /// Managed status's `confirmedState.gpuClockOffsets` at gate generation
+    /// `gate` (`Capabilities::status`): what the last finished call left
+    /// confirmed (`Management::confirmed`), or None when nothing is, while a
+    /// submission runs, in low power (`gate` None), or after a resume the
+    /// management has not crossed yet, whose next call withdraws the
+    /// confirmation (`cross`). It reads nothing from the driver: a status
+    /// publishes what a GPU call last confirmed.
+    pub(super) fn published(&self, gate: Option<u64>) -> Option<Value> {
+        let published = self.published.lock().ok()?;
+        published
+            .as_ref()
+            .filter(|published| gate.is_some() && published.gate == gate)
+            .map(|published| &published.offsets)
+            .filter(|offsets| offsets.is_well_formed())
+            .map(Capabilities::status)
+    }
+
     /// One call within `budget` (at most [`CALL_BUDGET`]), recording what it
-    /// leaves even when it finishes after its caller stopped waiting. A zero
-    /// budget starts nothing.
+    /// leaves even when it finishes after its caller stopped waiting. A
+    /// budget below [`MIN_CALL_BUDGET`] starts nothing. A call abandoned at
+    /// its budget's end begins no NVML submission it has not begun
+    /// (`Management::submit`).
     fn call<R: Send + 'static>(
         &self,
         budget: Duration,
         job: impl FnOnce(&mut Management<Backend>) -> R + Send + 'static,
     ) -> Called<R> {
         let budget = budget.min(CALL_BUDGET);
-        if budget.is_zero() {
+        if budget < MIN_CALL_BUDGET {
             return Called::NotStarted;
         }
         let outstanding = self.outstanding.clone();
+        let (seen, published) = (self.seen.clone(), self.published.clone());
         outstanding.calls.fetch_add(1, Ordering::SeqCst);
         let called = self.worker.call_blocking(budget, move |management| {
             let running = Running(outstanding);
@@ -275,6 +332,7 @@ impl Lane {
                 management.state() == State::SubmissionUncertain,
                 Ordering::SeqCst,
             );
+            publish(&published, &seen, management.confirmed());
             drop(running);
             result
         });
@@ -355,13 +413,17 @@ impl Lane {
     ) -> Option<Completed> {
         let paired = match half {
             Half::Relinquished | Half::Matches => return None,
-            Half::GpuOnly { .. } => false,
+            Half::Unsupported => return Some(Completed::blocked(UNSUPPORTED)),
+            Half::GpuOnly { .. } | Half::Deferred(_) => false,
             Half::Paired(_) | Half::PairedReuse => true,
         };
-        let seen = self.seen.clone();
+        let (seen, published) = (self.seen.clone(), self.published.clone());
         Some(
             match self.call(budget, move |management| {
                 cross(management, &seen, boundary);
+                // The submission may change the offsets: none is published
+                // until the call records what it left.
+                publish(&published, &seen, None);
                 complete(management, half)
             }) {
                 Called::Done(completed) => completed,
@@ -388,6 +450,12 @@ impl Lane {
         self.outstanding.uncertain.store(true, Ordering::SeqCst);
     }
 
+    /// The boundaries the management last crossed.
+    #[cfg(all(test, feature = "service-hyperboost-v1"))]
+    pub(super) fn seen_for_tests(&self) -> Option<Boundary> {
+        *self.seen.lock().unwrap()
+    }
+
     /// One call within [`CALL_BUDGET`], recorded as the lane records its own.
     #[cfg(test)]
     pub(super) fn call_for_tests<R: Send + 'static>(
@@ -404,7 +472,10 @@ impl Lane {
 pub(super) fn unadmitted(half: Half) -> Option<Completed> {
     match half {
         Half::Relinquished | Half::Matches => None,
-        Half::GpuOnly { .. } => Some(Completed::failed(not_applied(UNADMITTED))),
+        Half::Unsupported => Some(Completed::blocked(UNSUPPORTED)),
+        Half::GpuOnly { .. } | Half::Deferred(_) => {
+            Some(Completed::failed(not_applied(UNADMITTED)))
+        }
         Half::Paired(_) | Half::PairedReuse => {
             Some(Completed::failed(indeterminate(&paired_detail(UNADMITTED))))
         }
@@ -416,7 +487,10 @@ pub(super) fn unadmitted(half: Half) -> Option<Completed> {
 pub(super) fn lost(half: Half) -> Option<Completed> {
     match half {
         Half::Relinquished | Half::Matches => None,
-        Half::GpuOnly { .. } => Some(Completed::failed(indeterminate(ABANDONED))),
+        Half::Unsupported => Some(Completed::blocked(UNSUPPORTED)),
+        Half::GpuOnly { .. } | Half::Deferred(_) => {
+            Some(Completed::failed(indeterminate(ABANDONED)))
+        }
         Half::Paired(_) | Half::PairedReuse => {
             Some(Completed::failed(indeterminate(&paired_detail(ABANDONED))))
         }
@@ -434,6 +508,25 @@ pub(super) fn confirmed(completed: Option<&Completed>) -> &'static str {
         Some(_) => {
             "Bounded thermal preset confirmed by independent paired readback, and GPU clock tuning by fresh readback after an indeterminate submission."
         }
+    }
+}
+
+/// Records `confirmed` as the status's confirmation, under the gate
+/// generation in `seen`. A poisoned record publishes nothing.
+fn publish(
+    published: &Mutex<Option<Published>>,
+    seen: &Mutex<Option<Boundary>>,
+    confirmed: Option<&Capabilities>,
+) {
+    let gate = seen
+        .lock()
+        .ok()
+        .and_then(|seen| seen.and_then(|seen| seen.gate));
+    if let Ok(mut published) = published.lock() {
+        *published = confirmed.map(|offsets| Published {
+            offsets: offsets.clone(),
+            gate,
+        });
     }
 }
 
@@ -573,6 +666,20 @@ pub(super) fn complete<N: Nvml>(management: &mut Management<N>, half: Half) -> C
             }
         }
         Half::Paired(tuning) => paired(management, tuning),
+        // The firmware readback confirmed the exit's destination, so the
+        // half is decided as for an unchanged one and then submitted. A
+        // relinquish an uncertain submission keeps is managed's pending
+        // block, after the firmware exit.
+        Half::Deferred(tuning) => match prepare(management, tuning, true) {
+            Prepared::Proceed(half) => complete(management, half),
+            Prepared::Pending => Completed::blocked(PENDING),
+            Prepared::Refused { message, failed } => Completed {
+                applied: false,
+                failed,
+                message,
+            },
+        },
+        Half::Unsupported => Completed::blocked(UNSUPPORTED),
         Half::PairedReuse => {
             // Managed `SetGpuClockOffsetManagementState(ResetConfirmed)`. A
             // reset no longer confirmed is submitted instead.

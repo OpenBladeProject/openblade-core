@@ -1080,9 +1080,8 @@ async fn drain_waits_for_a_stalled_observer_only_until_its_deadline() {
     }
 }
 
-/// This composition's capability record with or without a confirmed state.
+/// This composition's capability record with or without a confirmed state,
+/// as a status without a composed GPU clock lane publishes it.
 fn capability_record(identified: bool) -> Value {
-    Value::from(crate::service_status::capability_record::compiled(
-        identified,
-    ))
+    Value::from(crate::service_status::capability_record::without_gpu_clock_lane(identified))
 }

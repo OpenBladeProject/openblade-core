@@ -32819,6 +32819,12 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
         public Action? AfterGpuClockSet { get; set; }
 
+        // Each GPU clock set throws the next of these instead of writing, as the
+        // provider's NVML half does: a known-not-applied refusal changes
+        // nothing, and any other write failure leaves the submission uncertain
+        // with no confirmed offsets (SetGpuClockOffsetsAndUpdateManagement).
+        public Queue<Exception> GpuClockFailures { get; } = new();
+
         // GPU management calls in order: "rearm", "relinquish" and "gpuSet".
         public List<string> GpuManagementCalls { get; } = [];
 
@@ -33364,6 +33370,20 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
                 return Task.FromException(
                     new CapabilityUnavailableException(
                         "GPU clock tuning is unavailable in this test device."));
+            }
+
+            if (GpuClockFailures.TryDequeue(out Exception? gpuFailure))
+            {
+                if (gpuFailure is BladeWriteException
+                    {
+                        SubmissionState: not WriteSubmissionState.KnownNotApplied,
+                    })
+                {
+                    GpuClockOffsetManagementState =
+                        GpuClockOffsetManagementState.SubmissionUncertain;
+                    ConfirmedState = ConfirmedState with { GpuClockOffsets = null };
+                }
+                return Task.FromException(gpuFailure);
             }
 
             GpuManagementCalls.Add("gpuSet");

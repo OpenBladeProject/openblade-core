@@ -422,6 +422,106 @@ fn a_lost_admission_submits_nothing_and_names_the_applied_firmware_half() {
     );
 }
 
+/// An explicit HyperBoost exit's deferred half is decided as for a
+/// confirmed firmware destination, inside the one call after its readback:
+/// a relinquish, nothing, or the GPU-only setter, never the paired write.
+/// Unsupported tuning submits nothing. Each failure path names what it left.
+#[test]
+fn a_deferred_exit_half_decides_and_submits_in_one_call() {
+    let fake = Fake::new(0, 0);
+    let mut m = management(&fake);
+    assert!(m.set(tuning(true, 125, 500).effective(), true).is_ok());
+    let sets = fake.sets();
+    let matched = complete(&mut m, Half::Deferred(Some(tuning(true, 125, 500))));
+    assert!(matched.applied, "{matched:?}");
+    assert_eq!(fake.sets(), sets);
+    let restored = complete(&mut m, Half::Deferred(Some(tuning(true, 150, 600))));
+    assert!(restored.applied, "{restored:?}");
+    assert!(fake.sets() > sets);
+    assert_eq!(fake.current(), (150, 600));
+    let sets = fake.sets();
+    let relinquished = complete(&mut m, Half::Deferred(None));
+    assert!(relinquished.applied, "{relinquished:?}");
+    assert_eq!(m.state(), State::Relinquished);
+    let unsupported = complete(&mut m, Half::Unsupported);
+    assert_eq!(
+        (
+            unsupported.applied,
+            unsupported.failed,
+            unsupported.message.as_str()
+        ),
+        (false, false, UNSUPPORTED)
+    );
+    assert_eq!(fake.sets(), sets);
+    let deferred = Half::Deferred(Some(tuning(true, 125, 500)));
+    assert_eq!(
+        unadmitted(deferred).unwrap().message,
+        "Performance write was not applied: GPU clock tuning lost its write admission before it was submitted."
+    );
+    assert_eq!(
+        lost(deferred).unwrap().message,
+        "Performance write is indeterminate: GPU clock tuning did not finish within its budget."
+    );
+    assert_eq!(unadmitted(Half::Unsupported).unwrap().message, UNSUPPORTED);
+    assert_eq!(lost(Half::Unsupported).unwrap().message, UNSUPPORTED);
+}
+
+/// A non-paired half left less than [`MIN_CALL_BUDGET`] starts nothing: the
+/// exit's deferred half and a GPU-only setter reply not applied, write
+/// nothing and fence nothing. The budget just below the floor comes first,
+/// since a worker given it would finish the call.
+#[test]
+fn a_non_paired_half_without_time_starts_nothing() {
+    let fake = Fake::new(0, 0);
+    let lane = lane(&fake);
+    let boundary = Boundary::default();
+    let not_started = Some(Completed::failed(not_applied(NOT_STARTED)));
+    for budget in [MIN_CALL_BUDGET - Duration::from_millis(1), Duration::ZERO] {
+        for half in [
+            Half::Deferred(Some(tuning(true, 125, 500))),
+            Half::Deferred(None),
+            Half::GpuOnly {
+                tuning: tuning(true, 125, 500),
+                initial: None,
+            },
+        ] {
+            assert_eq!(
+                lane.complete(boundary, half, budget),
+                not_started,
+                "{half:?}"
+            );
+        }
+    }
+    assert_eq!((fake.sets(), fake.inits()), (0, 0));
+    assert!(!lane.fenced(boundary, CALL_BUDGET));
+}
+
+/// A deferred half whose management holds an unresolvable uncertain
+/// submission replies managed's pending block and writes nothing, whether
+/// it relinquishes or restores tuning.
+#[test]
+fn a_deferred_half_under_an_uncertain_submission_is_pending() {
+    let fake = Fake::new(0, 0);
+    let mut m = management(&fake);
+    let wanted = tuning(true, 125, 500);
+    fail_mid_pair(&fake);
+    assert!(m.set(wanted.effective(), true).is_err());
+    fake.with(|d| {
+        d.sets_fail = false;
+        d.queries_fail = true;
+    });
+    assert!(!resolve(&mut m, wanted, "lost.", |_, _| false).applied);
+    assert_eq!(m.state(), State::SubmissionUncertain);
+    let (sets, inits) = (fake.sets(), fake.inits());
+    fake.with(|d| d.queries_fail = false);
+    for next in [None, Some(tuning(true, 150, 600))] {
+        let completed = complete(&mut m, Half::Deferred(next));
+        assert_eq!(completed, Completed::blocked(PENDING), "{next:?}");
+    }
+    assert_eq!((fake.sets(), fake.inits()), (sets, inits));
+    assert_eq!(m.state(), State::SubmissionUncertain);
+}
+
 fn lane(fake: &Fake) -> Lane {
     let driver = fake.clone();
     Lane::new(
@@ -700,4 +800,89 @@ fn a_queued_call_withdrawn_at_its_budget_is_retired_and_fences_nothing() {
     // Only the running call was outstanding; it ended, so nothing fences.
     assert!(!lane.fenced(Boundary::default(), CALL_BUDGET));
     assert_eq!(fake.current(), (125, 500));
+}
+
+/// The status publishes what the last finished call left confirmed, under
+/// the gate generation it crossed (managed `confirmedManagedGpuClockOffsets`):
+/// nothing before a confirmation, the envelope-clipped confirmation after it,
+/// nothing at another gate generation or in low power, nothing while a
+/// submission that may change the offsets runs, and nothing once a resume or
+/// an uncertain submission leaves none confirmed.
+#[test]
+fn the_status_publishes_only_offsets_the_management_confirmed() {
+    let fake = Fake::new(0, 0);
+    let lane = lane(&fake);
+    let at = Boundary {
+        gate: Some(3),
+        power: Some(1),
+        source: Some(0),
+    };
+    let wanted = tuning(true, 125, 500);
+    let confirmed = |core: i32, memory: i32| {
+        json!({
+            "deviceName": "NVIDIA GeForce RTX 5090 Laptop GPU",
+            "core": {"minimumMegahertz": -1000, "maximumMegahertz": 400, "currentMegahertz": core, "isWellFormed": true},
+            "memory": {"minimumMegahertz": -1000, "maximumMegahertz": 3000, "currentMegahertz": memory, "isWellFormed": true},
+            "current": {"coreMegahertz": core, "memoryMegahertz": memory},
+            "isWellFormed": true,
+        })
+    };
+    // A preflight confirms nothing.
+    assert_eq!(
+        lane.prepare(at, Some(wanted), false, CALL_BUDGET),
+        Prepared::Proceed(Half::Paired(wanted))
+    );
+    assert_eq!(lane.published(Some(3)), None);
+    assert!(
+        lane.complete(at, Half::Paired(wanted), CALL_BUDGET)
+            .unwrap()
+            .applied
+    );
+    assert_eq!(lane.published(Some(3)), Some(confirmed(125, 500)));
+    // Another gate generation, or low power, publishes nothing.
+    assert_eq!(lane.published(Some(4)), None);
+    assert_eq!(lane.published(None), None);
+    // While the GPU-only submission runs nothing is published.
+    let next = tuning(true, 200, 600);
+    let Prepared::Proceed(half) = lane.prepare(at, Some(next), true, CALL_BUDGET) else {
+        panic!("the GPU-only setter");
+    };
+    assert_eq!(lane.published(Some(3)), Some(confirmed(125, 500)));
+    let (release, hold) = std::sync::mpsc::channel();
+    fake.with(|d| d.hold = Some(hold));
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| lane.complete(at, half, CALL_BUDGET));
+        let start = std::time::Instant::now();
+        while lane.published(Some(3)).is_some() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(lane.published(Some(3)), None);
+        release.send(()).unwrap();
+        assert!(running.join().unwrap().unwrap().applied);
+    });
+    assert_eq!(lane.published(Some(3)), Some(confirmed(200, 600)));
+    // A resume withdraws the confirmation at the next call.
+    let resumed = Boundary {
+        gate: Some(5),
+        ..at
+    };
+    assert!(matches!(
+        lane.prepare(resumed, Some(next), true, CALL_BUDGET),
+        Prepared::Proceed(Half::GpuOnly { initial: None, .. })
+    ));
+    assert_eq!(lane.published(Some(5)), None);
+    assert_eq!(lane.published(Some(3)), None);
+    // An uncertain submission leaves none.
+    let Prepared::Proceed(half) = lane.prepare(resumed, Some(next), true, CALL_BUDGET) else {
+        panic!("the GPU-only setter");
+    };
+    assert!(lane.complete(resumed, half, CALL_BUDGET).unwrap().applied);
+    assert_eq!(lane.published(Some(5)), Some(confirmed(200, 600)));
+    let Prepared::Proceed(half) = lane.prepare(resumed, Some(wanted), true, CALL_BUDGET) else {
+        panic!("the GPU-only setter");
+    };
+    fail_mid_pair(&fake);
+    fake.with(|d| d.lose_on_set = true);
+    assert!(lane.complete(resumed, half, CALL_BUDGET).unwrap().failed);
+    assert_eq!(lane.published(Some(5)), None);
 }
