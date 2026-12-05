@@ -76,6 +76,7 @@ fn native_admits_every_body_managed_admits_but_the_strict_deviations() {
         .map(|operation| (*operation).to_owned())
         .collect();
     assert_eq!(operations, expected);
+    #[cfg(feature = "installed-service-candidate")]
     for operation in POLICY_OPERATIONS {
         assert!(
             StatusRequest::OPERATIONS.contains(&operation),
@@ -88,6 +89,7 @@ fn native_admits_every_body_managed_admits_but_the_strict_deviations() {
 /// three later ones never do: their well-formed bodies keep managed's
 /// unsupported reply in every composition.
 #[test]
+#[cfg(feature = "installed-service-candidate")]
 fn only_the_policy_ladders_the_control_mode_and_the_suppressions_are_served() {
     let vectors = vectors();
     for row in vectors["codec"].as_array().unwrap() {
