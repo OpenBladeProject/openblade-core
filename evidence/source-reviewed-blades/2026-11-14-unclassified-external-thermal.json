@@ -287,6 +287,18 @@
       "url": "https://apps.razer.com/synapse/products/736/mw/rzDevice25.bcaf2d44cf6bcb983c6f.js",
       "bytes": 280091,
       "sha256": "BC7DC47E18261AB38393589D336C11F321CC431D700ED32147997144F64628CA"
+    },
+    {
+      "id": "633-policy",
+      "url": "https://apps.razer.com/synapse/products/633/mw/6737.41eb8b9f8987ef97d5bf.js",
+      "bytes": 2353861,
+      "sha256": "3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147"
+    },
+    {
+      "id": "633-device",
+      "url": "https://apps.razer.com/synapse/products/633/mw/rzDevice25.5079399440268029b181.js",
+      "bytes": 279030,
+      "sha256": "D422886A84836D3B7FF4288B9398091AB7C070EF7F2967CF58CDF34E2F0B7A1C"
     }
   ],
   "proofs": [
@@ -772,6 +784,27 @@
       "offsetUtf8": 115280,
       "lengthUtf8": 1530,
       "text": "switch(e.packetSizeReturned=c[5],c[0]){case 0:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_NEW_COMMAND,d=!1,e.resendOutCommand=!0;break;case 1:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_BUSY,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_BUSY, retry get:${d}, i:${s}`);break;case 2:e.status=i.STATUS_SUCCESS,e.error=\"\",d=!1,e.resendOutCommand=!1;break;case 3:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_FAILED,d=!1,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_FAILED, retry get:${d}, i:${s}`);break;case 4:t===La.A&&this.ignoreSetDeviceModeTimeoutError?(d=!1,console.log(`${this.name} workaround for setDeviceMode(DriverMode)`),e.status=i.STATUS_SUCCESS,e.error=\"\",e.resendOutCommand=!1):(d=!1,e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_TIMEOUT,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_TIMEOUT, retry get:${d}, i:${s}`));break;case 5:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_COMMAND_NOT_SUPPORTED,d=!1,e.resendOutCommand=!1,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_COMMAND_NOT_SUPPORTED, retry get:${d}, i:${s}`);break;default:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_COMMAND_UNKNOWN,d=!1,e.resendOutCommand=!1,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_COMM"
+    },
+    {
+      "source": "633-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287122,
+      "lengthUtf8": 1265,
+      "text": "st Ve=()=>x(void 0,void 0,void 0,(function*(){const e=r.jf.rzDevice;let t,i,n=!1,o=!1;const a=\"getAdapterWattageLevel\";try{const{jsonData:{adapterWattageLevelEnum:o,recommendedAdapterWattageLevelEnum:r}}=yield e.getAdapterWattageLevel();t=parseInt(o),i=parseInt(r),n=0===t}catch(e){console.log(e)}return 0===t&&je<=5?(console.warn(`${a} has been called ${je} times with adapterWattageLevel: ${t} , recommendedAdapterWattageLevel: ${i}`),yield(0,f.yy)(500*Math.pow(2,je)),!(yield d.A.isOnBatteryPower)&&(je++,yield Ve())):je>5?(console.warn(`${a} has exceeded maximum number of calls: 5, current count: ${je}, returning isLowPower to false`),je=0,!1):(je=0,t<i&&!n&&(o=!0),u.A.isLowPower=o,console.log(`${a} adapterWattageLevel: ${t} , recommendedAdapterWattageLevel: ${i}`),o)})),Ye=e=>x(void 0,void 0,void 0,(function*(){const t=r.jf.rzDevice,i={1:[255,0,0],2:[0,255,0],3:[0,0,255],4:[255,255,0],5:[255,0,255],6:[0,255,255],7:[255,255,255],8:[0,0,0]};try{yield t.setChromaEffectCommon({profileId:1,regionId:11,effectId:1,flags:0,rate:1,numOfColor:1,colorArray:i[e]})}catch(e){console.error(e)}}));function ze(){var e,t,i,n;return x(this,void 0,void 0,(function*(){const o=[\"%c[%s]\",\"color: #0f8;\",\"FIRMWARE\"],a=r.jf.rzDevice,l=r.jf.rzDevice,c=null!==(e=Q.latestFir"
+    },
+    {
+      "source": "633-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1821043,
+      "lengthUtf8": 2724,
+      "text": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;const A=yield(0,d.FI)();y.A.isLowPower=A;const u=yield p.A.isOnBatteryPower;(null==Oe?void 0:Oe.needSwitchCreatorToGamingMode)&&i===r.mNQ.Productivity_Creator_Mode&&(i=r.mNQ.Gaming_Mode);const h=(null===(m=null===(f=s.jf.memoryStorageCache)||void 0===f?void 0:f.compactDeviceData)||void 0===m?void 0:m.fanIdList)||[];if(i!==r.mNQ.Custom_Mode)(null==Oe?void 0:Oe.hasMaxFanSpeedModeEnabled)&&(yield(0,d._w)(Fe.maxFanSpeedMode,Fe.disabled)),yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const{profileId:o,fanMode:r,fanModeValue:a}=v.A.getPerformanceFanModeProfile(n,i,e);if(u&&E.A.getFeatureParam(\"isBalancedDCSupported\",\"yes\")&&r===d.KB?yield c.setThermalFanMode(o,n,d.jM,a):!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e?(console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:o,thermalId:n}),yield c.setThermalFanMode(o,n,d.KB,0)):yield c.setThermalFanMode(o,n,r,a),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}})))));else if(yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const o=(null==Oe?void 0:Oe.customModeSupportsMoreThanAuto)?e:\"auto\",{profileId:r,fanMode:a,fanModeValue:s}=v.A.getPerformanceFanModeProfile(n,i,o);if(!u&&A&&\"manual\"!==e&&\"smartFanCurve\"!==e)console.log(\"%c Low power mode detected: Setting thermal fan mode to BALANCED_MODE_AC\",{profileId:r,thermalId:n}),yield c.setThermalFanMode(r,n,d.KB,0);else if(yield c.setThermalFanMode(r,n,a,s),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}}))))),Oe.hasMaxFanSpeedModeEnabled){const e=n.performanceSettings.maxFanSpeedModeEnabled?Fe.maxFanSpeedModeEnabled:Fe.disabled;yield(0,d._w)(Fe.maxFanSpeedMode,e)}if(yield c.setOverClockingMode(i),i===r.mNQ.Custom_Mode)if(A&&\"manual\"!==e&&\"smartFanCurve\"!==e)yield Promise.all(h.map((n=>ke(this,void 0,void 0,(function*(){const{profileId:o,fanMode:r,fanModeValue:a}=v.A.getPerformanceFanModeProfile(n,i,e);if(yield c.setThermalFanMode(o,n,d.KB,a),\"manual\"===e){const{classId:e,thermalFanSpeed:i}=v.A.getPerformanceFanSpeedProfile(n,t);yield c.setThermalFanSpeed(e,n,i)}})))));else if(!u)if(o)yield(0,O.qq)(a),yield(0,O.k$)();else{const{profileId:e}=v.A.getAdvFanMode(r.U08.CPU_Fan);let t=l?s.kS:n.performanceSettings.cpu;const i=(null==Oe?void 0:Oe.hasAMDOverclock)&&(null==Me?void 0:Me.bladeSeries)===k.IwP.SERIES_11;l&&i&&(t=2),yield c.setAdvFanMode(e,r.U08.CPU_Fan,t),yield c.setAdvFanModeWattage(e,r.U08.GPU_Fan,n.performanceSettings.gpu)}console.log(\"%c taskRunnerSetActivePerformanceMode SUCCESS\",\"back"
+    },
+    {
+      "source": "633-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115292,
+      "lengthUtf8": 1530,
+      "text": "switch(e.packetSizeReturned=c[5],c[0]){case 0:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_NEW_COMMAND,d=!1,e.resendOutCommand=!0;break;case 1:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_BUSY,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_BUSY, retry get:${d}, i:${s}`);break;case 2:e.status=i.STATUS_SUCCESS,e.error=\"\",d=!1,e.resendOutCommand=!1;break;case 3:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_FAILED,d=!1,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_FAILED, retry get:${d}, i:${s}`);break;case 4:t===La.A&&this.ignoreSetDeviceModeTimeoutError?(d=!1,console.log(`${this.name} workaround for setDeviceMode(DriverMode)`),e.status=i.STATUS_SUCCESS,e.error=\"\",e.resendOutCommand=!1):(d=!1,e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_TIMEOUT,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_TIMEOUT, retry get:${d}, i:${s}`));break;case 5:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_COMMAND_NOT_SUPPORTED,d=!1,e.resendOutCommand=!1,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_COMMAND_NOT_SUPPORTED, retry get:${d}, i:${s}`);break;default:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_COMMAND_UNKNOWN,d=!1,e.resendOutCommand=!1,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_COMM"
     }
   ],
   "models": [
@@ -924,6 +957,23 @@
         21,
         22,
         23
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0406",
+      "vendorProductId": 633,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "633-policy",
+        "633-device"
+      ],
+      "proofIndices": [
+        69,
+        70,
+        71
       ],
       "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
       "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"

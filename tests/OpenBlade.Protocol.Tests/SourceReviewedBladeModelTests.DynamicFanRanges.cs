@@ -23,6 +23,7 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x026F, PerformancePreset.Creator, 4200, 5400 },
         { 0x0270, PerformancePreset.Balanced, 3300, 5400 },
         { 0x0276, PerformancePreset.Balanced, 3400, 5200 },
+        { 0x0279, PerformancePreset.Balanced, 2300, 4300 },
         { 0x028C, PerformancePreset.Balanced, 3300, 5400 },
         { 0x028C, PerformancePreset.Silent, 3300, 5400 },
         { 0x028A, PerformancePreset.Balanced, 3400, 5200 },
