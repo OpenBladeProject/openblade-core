@@ -374,6 +374,17 @@ $unknownMetadata = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @('t
 Assert-Equal 'full' $unknownMetadata.Mode 'Unowned metadata must fail closed.'
 $deletedMetadata = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @('tests/OpenBlade.DeploymentClient.Tests/Deleted.csproj')
 Assert-Equal 'full' $deletedMetadata.Mode 'Deleted project metadata must fail closed.'
+$scratchReceiver = 'tests/OpenBlade.CandidateReceipt.Scratch/OpenBlade.CandidateReceipt.Scratch.csproj'
+$custodyConsumer = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
+    'src/OpenBlade.NativeCustody/WindowsNativeEpochFiles.cs')
+Assert-Equal 'affected' $custodyConsumer.Mode 'A NativeCustody source change must use affected validation.'
+Assert-Contains $custodyConsumer.QualityProjects 'tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj' `
+    'A NativeCustody source change must still reach Setup consumers.'
+Assert-NotContains $custodyConsumer.QualityProjects $scratchReceiver `
+    'The fixture-only scratch receiver has no standalone default-configuration build.'
+$scratchSource = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
+    'tests/OpenBlade.CandidateReceipt.Scratch/Program.cs')
+Assert-Equal 'full' $scratchSource.Mode 'Scratch receiver source has no affected owner and must fail closed.'
 $ownedFixtureFile = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
     'tests/Build.Tests/WindowsNativeRoleBurnFixture/Program.cs')
 Assert-Equal 'affected' $ownedFixtureFile.Mode 'A Build.Tests file owned by a test project must be classified by that project.'
