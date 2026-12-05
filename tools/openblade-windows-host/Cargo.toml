@@ -86,9 +86,10 @@ service-profile-triggers-v1 = ["service-profiles-v1"]
 # RZ09-0581: managed ApplyPerformanceOutcomeAsync's NVML preflight, its
 # submission after the confirmed firmware write, the GPU-only setter, the
 # relinquish of unconfigured tuning, and the read-only resolution of an
-# uncertain submission, through the NVML gate, which loads the display
-# driver package's nvml.dll (never the System32 loader stub) only after its
-# signer, catalog and adapter driver-store checks pass (`driver-api-trust`,
+# uncertain submission, and the GPU-only `setGpuClockTuning` request, through
+# the NVML gate, which loads the display driver package's nvml.dll (never the
+# System32 loader stub) only after its signer, catalog and adapter
+# driver-store checks pass (`driver-api-trust`,
 # D3DKMT). It writes NVIDIA driver state, so no packaged composition implies
 # it, and both package readers refuse it by name until a packaging stage
 # admits it.

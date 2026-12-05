@@ -1735,10 +1735,103 @@ Native deviations:
   while the dGPU is active; native publishes the last call's confirmation and
   reads no driver for a status, so an offset changed outside OpenBlade shows
   only after the next GPU call.
-- `setGpuClockTuning` is not served yet, so a GPU-only change while HyperBoost
-  is active is refused as unsupported. The published record already reports
-  `ReadWrite` for it; that is interim, and `setGpuClockTuning` (stage 8c)
-  must land before the feature ships.
+- `setGpuClockTuning` is served by the same feature
+  ([below](#setgpuclocktuning)), so the published `ReadWrite` record is backed
+  wherever it is published, and a GPU-only change while owned HyperBoost is
+  active is admitted.
+
+#### setGpuClockTuning
+
+Managed `SetGpuClockTuningAsync` is the GPU half of a performance step and
+nothing else: it writes no firmware row and no setter. Native runs it as one
+thermal step under the gate (`Runtime::apply_locked`, `gpu_tuning_mutation.rs`):
+the same caller, custody, fresh exact-device and controller admission, fan
+release, write pause, and fresh reading of the pair and the adapter as every
+native thermal request, then the GPU lane's own fence, abandonment check,
+readback and stop-on-ambiguity. Its NVML calls are `thermal_gpu`'s and
+`gpu_clock_offsets`'s; the replies use managed's scoped family with the subject
+`GPU clock tuning` (`thermal_gpu::Subject`). The request decodes only a
+well-formed `GpuClockTuningSettings` (offsets within the contract bounds) and a
+defined lifetime, as managed's codec does.
+
+| Managed (`ServiceControlRuntime.cs`) | Native |
+|---|---|
+| 2422-2427, power external and unchanged | The job's fresh class is PluggedIn or UsbC, else Blocked `GPU clock tuning requires a confirmed, unchanged external power connection.` |
+| pending write confirmations | An unsettled thermal row pauses the request before the job (`write_pause`, its own reply); the GPU fence replies the pending-confirmation text |
+| `GpuWriteBlockReason`: HyperBoost state confirmed | The pair is read for the request; a reading that fails is the shared `Current admission or independent readback did not complete` reply |
+| active HyperBoost needs ownership | Active HyperBoost is admitted only when native owns it (`Storage::owns_hyperboost`, no later reading outside HyperBoost), else `GPU clock tuning requires confirmed OpenBlade ownership of active HyperBoost.` |
+| restoration pending | Managed's HyperBoost journal that is not Relinquished, or that cannot be read, replies `HyperBoost restoration requires read-only reconciliation before GPU tuning.`; a native transition left unsettled is the row pause |
+| competing or unverified controller | The capture's typed refusal replies `GPU clock tuning is blocked by a competing or unverified controller.` |
+| `ApplyGpuClockTuningOutcomeAsync` | `Lane::prepare` with the firmware unchanged: `Matches` replies `GPU clock tuning is already confirmed.`, a submission still pending the pending-confirmation text, and a refusal as the lane reports it |
+| 2498-2537, the fresh checks before the NVIDIA submission | The job reads the adapter again once the GPU half is prepared and refuses a class that moved (`Power or exact-device admission changed before GPU tuning.`), then re-runs the fence, journal and ownership checks (`RequestPermit::recheck_gpu_tuning`); the capture's admission is taken once more immediately before `Lane::complete` |
+| 2546-2587, commit after readback | Once the readback confirms (an applied or an already confirmed result), the override managed stores: `PerformanceOverride { value: desired performance at this class, lifetime, customPerformance: desired, gpuClockTuning: value }`, through the override store, under the request's own write admission. It becomes the saved intent an owned HyperBoost exit restores. A store that cannot take it replies Failed `Confirmed hardware intent could not be committed: ...` |
+
+The reply and the status publication follow managed: the request's own
+publication carries the stored override, the desired performance it selects and
+the offsets the half left confirmed, as the next `getStatus` does
+(`gpu_clock_request::the_request_publishes_what_the_next_status_read_carries`).
+After the submission the request finishes its readback and commit even if its
+client disconnects (`serve_mutation` reads nothing while a request runs). The
+managed vectors (`gpu-clock-tuning-vectors.json`, recorded by
+`ServiceControlRuntimeTests.NativeGpuClockTuningVectors`) are replayed on the
+native rig (`managed_gpu_clock_tuning_vectors_replay_through_the_dispatcher`).
+
+Deviations from managed, each with its reason:
+
+- Native writes no HyperBoost ownership journal. Managed replaces
+  `RestoreIntent.GpuClockTuning` in its journal; native ownership is its own
+  thermal history, and the override this request stores is the restore intent
+  an owned exit reads.
+- Managed's `Automation.PowerSource`, the class automation last applied, has no
+  native counterpart. The class is the one the request's own reading found, and
+  a reading that moves before the submission refuses it.
+  The consequence: an override can be stored at a class whose saved destination
+  is not what firmware holds, and with a saved GPU effect reconciliation
+  refuses (`Storage::gpu_incomplete`), so the mismatch lasts until an explicit
+  performance request.
+- No saved policy selecting a destination native can write (an unadmitted
+  Custom, or a preset not eligible at the class) refuses the request before any
+  write with `No supported performance destination is selected by the current
+  power and profile policy.`: the override it stores carries that destination.
+  Without a saved aggregate native resolves managed's safe-default presets.
+- The status publishes the offsets OpenBlade manages, as for every GPU call.
+  Managed also reports the offsets the driver holds while it does not manage
+  them (the vectors' `Relinquished` rows); native publishes none then, and a
+  `matches` request is judged against managed offsets only, so it needs
+  OpenBlade to have managed them first.
+- A GPU call that outlives its budget replies Failed and indeterminate before
+  the request's deadline and stores nothing; managed has no such budget. The
+  call finishes on the worker, the writers stay fenced until it ends, and an
+  abandoned call begins no NVML write it had not begun
+  (`an_abandoned_call_submits_nothing_late`).
+- A client cannot cancel a native request, which runs to its end whatever its
+  client does; the job's cancellation is the request's drop (its deadline) or
+  Stop. `refusal_before_submission` (unit-tested) gives the cancellation its
+  managed text and precedence at the recheck, and a dropped request submits and
+  stores nothing (`a_dropped_request_submits_nothing`).
+- A stored GPU tuning blocks the next HyperBoost entry and every reconciliation,
+  which refuse a saved GPU clock effect (the existing deviations of owned
+  HyperBoost and of the reconciliation paths): managed admits a restorable
+  saved tuning at entry. Entry admission is unchanged here; managed-parity
+  entry is a follow-up.
+- Refusal order differs where a refusal needs no reading. Managed classifies the
+  power source first. Native admits the competing controller, the unsettled-row
+  pause and the owned Fan Stop release before the job reads the adapter, so with
+  a battery adapter and a competing controller the reply is the controller's,
+  and with an unsettled row the pause's (`combined_refusals_keep_natives_order`).
+  A Windows power kind that is not external, or an adapter that classifies
+  nothing, replies the power refusal. Each native text is managed's literally.
+- Native-only replies: `HyperBoost ownership changed before GPU tuning.` when
+  ownership ends between admission and submission, and, without a composed GPU
+  lane, managed's unsupported text before any admission check, where managed
+  checks capabilities after admission. A GPU-only half that returns no result
+  is reported not applied unless the offsets already matched
+  (`half_reply`).
+- The lane's own pending reply (`Prepared::Pending`) is reachable only when a
+  submission starts between the fence and `prepare`; the fence refuses every
+  case a test can reach, so that arm is a guard.
+- Native counts an NVML submission as the core and memory sets; the vectors
+  compare whether any was made.
 
 ## Saved profiles (`service-profiles-v1`)
 

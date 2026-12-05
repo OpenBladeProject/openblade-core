@@ -1058,6 +1058,7 @@ async fn serve_connection(
                 | StatusRequest::SetLightingSuppression { .. }
                 | StatusRequest::SetExternalLightingOverridePolicy { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
+                | StatusRequest::SetGpuClockTuning { .. }
         )
     {
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1467,6 +1468,7 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 // (`lighting_suppression`).
                 | StatusRequest::SetLightingSuppression { .. }
                 | StatusRequest::SetExternalLightingOverridePolicy { .. }
+                | StatusRequest::SetGpuClockTuning { .. }
         )
     {
         RECIPE_BUDGET

@@ -788,6 +788,9 @@ mod status;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 #[path = "hyperboost_gpu_exit.rs"]
 mod gpu_exit;
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+#[path = "hyperboost_gpu_tuning.rs"]
+mod gpu_tuning;
 
 /// A pending one-shot record pauses a HyperBoost entry with managed's
 /// pending message (ServiceControlRuntime.cs 6921-6924): no row and no

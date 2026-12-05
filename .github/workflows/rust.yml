@@ -806,6 +806,8 @@ jobs:
               # shortcut's marker follows.
               ($shortcutTriggers + 'profiles::'),
               ($gpuTuning + 'gpu_clock_tuning'),
+              # The GPU-only request (`setGpuClockTuning`), which the same feature serves.
+              ($gpuTuning + 'gpu_clock_request'),
               ($gpuTuning + 'thermal_gpu'),
               ($gpuTuning + 'gpu_clock_offsets'),
               ($gpuTuning + 'nvml_library'),
@@ -832,6 +834,8 @@ jobs:
               ($hyperboostAll + 'hyperboost'),
               ($hyperboostAll + 'shortcut'),
               ($hyperboostAll + 'gpu_clock_tuning'),
+              # The request beside owned HyperBoost, whose exit restores its override.
+              ($hyperboostAll + 'gpu_tuning'),
               # The compiled identity, which the owned HyperBoost marker follows.
               ($hyperboostAll + 'profiles::'),
               ($hyperboostAll + 'request_triggers'),

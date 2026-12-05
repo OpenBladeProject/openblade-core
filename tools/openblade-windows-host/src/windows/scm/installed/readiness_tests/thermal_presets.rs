@@ -40,6 +40,9 @@ const SOURCE_REJECTED: &str =
 const COMBINATION_REJECTED: &str = "The requested intent was rejected: The performance and fan combination is not supported by the active validation policy.";
 const RESUBMIT: &str = "Performance intent stored. Performance is saved, not applied. Manual fan intent is preserved. Submit a new performance request after selecting Automatic fans.";
 
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+#[path = "gpu_clock_request.rs"]
+mod gpu_clock_request;
 #[cfg(feature = "service-thermal-hyperboost-exit-v1")]
 #[path = "hyperboost_exit.rs"]
 mod hyperboost_exit;

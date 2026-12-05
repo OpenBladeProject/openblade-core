@@ -130,7 +130,7 @@ mod tests {
     }
 
     // One valid request per variant: each decodes wherever it is compiled.
-    fn variants() -> [StatusRequest; 39] {
+    fn variants() -> [StatusRequest; 40] {
         let id = || ID.to_owned();
         let version = PROTOCOL_VERSION;
         [
@@ -349,6 +349,12 @@ mod tests {
                 request_id: id(),
                 model_number: "RZ09-0528".into(),
                 advisory: 2,
+            },
+            StatusRequest::SetGpuClockTuning {
+                version,
+                request_id: id(),
+                value: serde_json::json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}}),
+                lifetime: 1,
             },
         ]
     }

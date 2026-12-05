@@ -97,10 +97,13 @@ fn the_record_admits_what_this_composition_serves() {
     );
     // Managed's GPU overclock is published only where the GPU clock lane is
     // compiled; a status without a composed lane nulls it again
-    // (`Snapshot::with_gpu_clock_lane`). The GPU-only `setGpuClockTuning` is
-    // not served yet: serving it fails here so the record is reviewed with
-    // it.
-    assert!(!serves("setGpuClockTuning"));
+    // (`Snapshot::with_gpu_clock_lane`). Its ReadWrite access is backed by the
+    // GPU-only `setGpuClockTuning`, which the same feature serves, so no
+    // composition publishes the record without it.
+    assert_eq!(
+        serves("setGpuClockTuning"),
+        cfg!(feature = "service-gpu-clock-tuning-v1")
+    );
     assert_eq!(
         record["gpuOverclock"].is_null(),
         !cfg!(feature = "service-gpu-clock-tuning-v1")

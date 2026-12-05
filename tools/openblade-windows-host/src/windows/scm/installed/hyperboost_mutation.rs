@@ -139,7 +139,7 @@ impl Probes {
     /// Whether managed's journal admits a native HyperBoost write now:
     /// absent, or recognized and Relinquished (`journal_safe`). A read that
     /// fails admits nothing.
-    fn journal_safe(&self) -> bool {
+    pub(super) fn journal_safe(&self) -> bool {
         (self.journal)().is_ok_and(|bytes| hyperboost_journal::journal_safe(bytes.as_deref()))
     }
     /// Managed `CanAdmitUnclassifiedExternalControl`'s journal clauses
@@ -711,6 +711,8 @@ impl Runtime {
                 #[cfg(feature = "service-performance-shortcut-v1")]
                 shortcut: None,
                 hyperboost: Some(step),
+                #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                gpu_clock: None,
                 deadline,
                 status,
             },
@@ -881,6 +883,8 @@ impl Runtime {
                     #[cfg(feature = "service-performance-shortcut-v1")]
                     shortcut: None,
                     hyperboost: Some(step),
+                    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                    gpu_clock: None,
                     deadline,
                     status,
                 },

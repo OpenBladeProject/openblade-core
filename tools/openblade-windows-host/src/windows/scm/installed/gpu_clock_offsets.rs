@@ -39,8 +39,8 @@
 //! leaves the offsets in the driver then, and only a resume invalidates its
 //! confirmation ([`Management::invalidate`]).
 // Only `service-gpu-clock-tuning-v1` composes the backend, through the
-// explicit performance path (`thermal_gpu`); `setGpuClockTuning` is a later
-// slice.
+// explicit performance path and the GPU-only `setGpuClockTuning`
+// (`thermal_gpu`, `gpu_tuning_mutation`).
 #![cfg_attr(not(test), allow(dead_code))]
 
 use openblade_domain::profile_set::model::GpuClockOffsets;

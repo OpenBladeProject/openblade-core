@@ -299,6 +299,16 @@ pub(crate) enum StatusRequest {
         request_id: String,
         enabled: bool,
     },
+    /// Managed `SetGpuClockTuningRequest`: `value` is the managed
+    /// `GpuClockTuningSettings` and `lifetime` an `OverrideLifetime`; both are
+    /// validated at decode as the managed codec validates them.
+    SetGpuClockTuning {
+        version: i32,
+        request_id: String,
+        #[serde(deserialize_with = "object")]
+        value: Value,
+        lifetime: i32,
+    },
     /// Managed `SetExternalLightingOverridePolicyRequest`.
     SetExternalLightingOverridePolicy {
         version: i32,
@@ -496,7 +506,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 39] = [
+    pub(crate) const OPERATIONS: [&'static str; 40] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -536,6 +546,7 @@ impl StatusRequest {
         "pushUniformLightingFrame",
         "setPlaybackMuteIndicator",
         "reportWindowsDynamicLightingAdvisory",
+        "setGpuClockTuning",
     ];
 
     #[cfg(all(test, feature = "installed-service-candidate"))]
@@ -580,6 +591,7 @@ impl StatusRequest {
             Self::PushUniformLightingFrame { .. } => 36,
             Self::SetPlaybackMuteIndicator { .. } => 37,
             Self::ReportWindowsDynamicLightingAdvisory { .. } => 38,
+            Self::SetGpuClockTuning { .. } => 39,
         }]
     }
 
@@ -605,11 +617,12 @@ impl StatusRequest {
         const RELAY: bool = cfg!(feature = "service-session-power-relay-v1");
         const ONE_SHOT: bool = cfg!(feature = "service-one-shot-laptop-controls-v1");
         const FIRMWARE_OVERRIDE: bool = cfg!(feature = "service-firmware-override-v1");
+        const GPU_CLOCK_TUNING: bool = cfg!(feature = "service-gpu-clock-tuning-v1");
         const LIGHTING_POLICY: bool = cfg!(feature = "service-lighting-policy-v1");
         // A lighting operation whose slice has not landed keeps the typed
         // unsupported reply whatever the composition (`lighting_ops`).
         const LATER: bool = false;
-        const COMPILED: [bool; 39] = [
+        const COMPILED: [bool; 40] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -649,6 +662,7 @@ impl StatusRequest {
             LIGHTING_POLICY,
             LATER,
             LIGHTING_POLICY,
+            GPU_CLOCK_TUNING,
         ];
         Self::OPERATIONS
             .iter()
@@ -863,6 +877,11 @@ impl StatusRequest {
                 ..
             }
             | Self::SetFirmwareCompatibilityOverride {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetGpuClockTuning {
                 version,
                 request_id,
                 ..
@@ -1106,6 +1125,23 @@ impl StatusRequest {
             return Err(invalid(
                 "signed firmware compatibility override composition is unavailable",
             ));
+        }
+        // Managed `IpcMessageCodec`: `GpuClockTuningSettings.IsWellFormed` and
+        // `Enum.IsDefined(set.Lifetime)`.
+        if let Self::SetGpuClockTuning {
+            value, lifetime, ..
+        } = self
+        {
+            if !cfg!(feature = "service-gpu-clock-tuning-v1") {
+                return Err(invalid(
+                    "signed GPU clock tuning composition is unavailable",
+                ));
+            }
+            if openblade_domain::thermal_history::validate_gpu_tuning(value).is_err()
+                || !matches!(lifetime, 0 | 1)
+            {
+                return Err(invalid("the GPU clock tuning request is invalid"));
+            }
         }
         // Managed `IpcMessageCodec`: a value that `IsWellFormed`.
         if let Self::ApplyOneShotLaptopControl { value, .. } = self {
