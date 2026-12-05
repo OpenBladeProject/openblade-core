@@ -286,7 +286,7 @@
     },
     {
       "test": "tests/Build.Tests/ReadmeHardwareSupport.Tests.ps1",
-      "patterns": ["README.md"]
+      "patterns": ["README.md", "AGENTS.md"]
     },
     {
       "test": "tests/Build.Tests/SparsePackageIdentity.Tests.ps1",
