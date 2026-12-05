@@ -285,6 +285,12 @@ pub(crate) enum StatusRequest {
         #[serde(deserialize_with = "object")]
         value: OneShotLaptopControl,
     },
+    /// Managed `SetFirmwareCompatibilityOverrideRequest`.
+    SetFirmwareCompatibilityOverride {
+        version: i32,
+        request_id: String,
+        enabled: bool,
+    },
     ObserveState {
         include_live_readings: bool,
         #[serde(default = "all_live_readings")]
@@ -301,16 +307,30 @@ fn all_live_readings() -> u8 {
     ALL_LIVE_READINGS
 }
 
-#[cfg(feature = "service-live-readings-v1")]
+#[cfg(any(
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
 tokio::task_local! {
-    static LIVE_READINGS: u8;
+    /// Set while the observation for an ObserveState is created
+    /// (`StatusRequest::scope_observe_state`): its effective live-reading
+    /// mask.
+    static OBSERVE_STATE: u8;
 }
 
 /// The effective live-reading mask of the ObserveState being served
-/// (`StatusRequest::scope_live_readings`); none for any other read.
+/// (`StatusRequest::scope_observe_state`); none for any other read.
 #[cfg(feature = "service-live-readings-v1")]
 pub(crate) fn requested_live_readings() -> u8 {
-    LIVE_READINGS.try_with(|mask| *mask).unwrap_or(0)
+    OBSERVE_STATE.try_with(|mask| *mask).unwrap_or(0)
+}
+
+/// Whether the observation being created serves an ObserveState
+/// (`StatusRequest::scope_observe_state`), whatever live readings it asked
+/// for. The convergence loop's own read does not.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub(crate) fn serving_observe_state() -> bool {
+    OBSERVE_STATE.try_with(|_| ()).is_ok()
 }
 
 #[cfg(feature = "installed-service-candidate")]
@@ -402,7 +422,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 29] = [
+    pub(crate) const OPERATIONS: [&'static str; 30] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -432,6 +452,7 @@ impl StatusRequest {
         "stepKeyboardBrightness",
         "setLightingRefreshRate",
         "applyOneShotLaptopControl",
+        "setFirmwareCompatibilityOverride",
     ];
 
     #[cfg(all(test, feature = "installed-service-candidate"))]
@@ -466,6 +487,7 @@ impl StatusRequest {
             Self::StepKeyboardBrightness { .. } => 26,
             Self::SetLightingRefreshRate { .. } => 27,
             Self::ApplyOneShotLaptopControl { .. } => 28,
+            Self::SetFirmwareCompatibilityOverride { .. } => 29,
         }]
     }
 
@@ -490,7 +512,8 @@ impl StatusRequest {
         const SHUTDOWN: bool = cfg!(feature = "service-lifecycle-shutdown-v1");
         const RELAY: bool = cfg!(feature = "service-session-power-relay-v1");
         const ONE_SHOT: bool = cfg!(feature = "service-one-shot-laptop-controls-v1");
-        const COMPILED: [bool; 29] = [
+        const FIRMWARE_OVERRIDE: bool = cfg!(feature = "service-firmware-override-v1");
+        const COMPILED: [bool; 30] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -520,6 +543,7 @@ impl StatusRequest {
             LIGHTING && PROFILES,
             LIGHTING && PROFILES,
             ONE_SHOT,
+            FIRMWARE_OVERRIDE,
         ];
         Self::OPERATIONS
             .iter()
@@ -607,20 +631,26 @@ impl StatusRequest {
         }
     }
 
-    /// Runs `observe` with this request's effective live-reading mask as
-    /// the current one (`requested_live_readings`). A read source reads it
-    /// while its observation is created, so the scope need not cover the
-    /// returned future. Without the live-reading read, it only runs `observe`.
+    /// Runs `observe` as the observation this ObserveState serves, with its
+    /// effective live-reading mask as the current one
+    /// (`requested_live_readings`, `serving_observe_state`). A read source
+    /// reads both while its observation is created, so the scope need not
+    /// cover the returned future. Any other request, and a build with
+    /// neither reader, only runs `observe`.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) fn scope_live_readings<R>(&self, observe: impl FnOnce() -> R) -> R {
-        #[cfg(feature = "service-live-readings-v1")]
-        {
-            LIVE_READINGS.sync_scope(self.live_reading_mask(), observe)
+    pub(crate) fn scope_observe_state<R>(&self, observe: impl FnOnce() -> R) -> R {
+        #[cfg(any(
+            feature = "service-live-readings-v1",
+            feature = "service-fan-stop-guardian-client-v1"
+        ))]
+        if self.is_observation() {
+            #[cfg(feature = "service-live-readings-v1")]
+            let mask = self.live_reading_mask();
+            #[cfg(not(feature = "service-live-readings-v1"))]
+            let mask = 0;
+            return OBSERVE_STATE.sync_scope(mask, observe);
         }
-        #[cfg(not(feature = "service-live-readings-v1"))]
-        {
-            observe()
-        }
+        observe()
     }
 
     #[cfg(feature = "installed-service-candidate")]
@@ -723,6 +753,11 @@ impl StatusRequest {
                 ..
             }
             | Self::SetLightingRefreshRate {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetFirmwareCompatibilityOverride {
                 version,
                 request_id,
                 ..
@@ -913,6 +948,13 @@ impl StatusRequest {
             && !matches!(refresh_rate, 0 | 1)
         {
             return Err(invalid("lighting refresh rate is undefined"));
+        }
+        if matches!(self, Self::SetFirmwareCompatibilityOverride { .. })
+            && !cfg!(feature = "service-firmware-override-v1")
+        {
+            return Err(invalid(
+                "signed firmware compatibility override composition is unavailable",
+            ));
         }
         // Managed `IpcMessageCodec`: a value that `IsWellFormed`.
         if let Self::ApplyOneShotLaptopControl { value, .. } = self {
@@ -1314,6 +1356,7 @@ pub(crate) use record::FeatureRecord;
 
 // Internal diagnostic provenance never crosses the v91 wire. Battery updates
 // replace one family; private policy text is dropped at the redaction boundary.
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy)]
 pub(crate) enum PrivatePolicyFamily {
     Thermal,
@@ -2442,6 +2485,8 @@ impl Snapshot {
         // The saved policy is the user's, as managed reports it only to the
         // active client.
         result.feature_fields.remove("thermalConvergence");
+        #[cfg(feature = "service-firmware-override-v1")]
+        result.set_allow_untested_firmware(false);
         #[cfg(feature = "service-fan-stop-v1")]
         result.without_fan_stop_automation();
         result.lighting_override = None;
@@ -2638,11 +2683,23 @@ impl Snapshot {
                 result.feature_fields.insert(member.into(), v.clone());
             }
         }
-        if let Some(v) = self.desired_state.feature_fields.get("fanControl") {
+        // The saved members the fan step projected beside them.
+        #[cfg(feature = "service-firmware-override-v1")]
+        if let Some(v) = self.feature_fields.get("allowUntestedFirmware") {
             result
-                .desired_state
                 .feature_fields
-                .insert("fanControl".into(), v.clone());
+                .insert("allowUntestedFirmware".into(), v.clone());
+        }
+        #[cfg(feature = "service-fan-stop-v1")]
+        result.carry_fan_stop_automation(self);
+        // The custom destination travels with the performance member.
+        for member in ["fanControl", "customPerformance"] {
+            if let Some(v) = self.desired_state.feature_fields.get(member) {
+                result
+                    .desired_state
+                    .feature_fields
+                    .insert(member.into(), v.clone());
+            }
         }
         result.desired_state.performance = self.desired_state.performance.clone();
         #[cfg(feature = "service-lighting-v1")]
@@ -2688,6 +2745,27 @@ impl Snapshot {
         #[cfg(feature = "service-performance-shortcut-v1")]
         let value = value.with_shortcut_preview(None);
         value
+    }
+}
+
+#[cfg(feature = "service-firmware-override-v1")]
+impl Snapshot {
+    /// Managed `AllowUntestedFirmware`, which is the saved preference of the
+    /// active user (`ProjectStatus`) and false for every other view: set
+    /// from the user's store for an active status, false otherwise.
+    pub(crate) fn with_allow_untested_firmware(
+        mut self,
+        saved: impl FnOnce() -> io::Result<bool>,
+    ) -> io::Result<Self> {
+        // Only the active view carries the value, so no other view reads it.
+        let enabled = self.control_access == 0 && saved()?;
+        self.set_allow_untested_firmware(enabled);
+        Ok(self)
+    }
+
+    fn set_allow_untested_firmware(&mut self, enabled: bool) {
+        self.feature_fields
+            .insert("allowUntestedFirmware".into(), Value::Bool(enabled));
     }
 }
 

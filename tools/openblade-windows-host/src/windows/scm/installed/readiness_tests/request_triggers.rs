@@ -1749,25 +1749,55 @@ async fn dropped_at_bound(
 /// write (`record`), a Fixed fan write and a return to Automatic that
 /// carries the next destination (`record_fan`, the last changing both
 /// subsystems). Real time.
-#[tokio::test]
-async fn a_step_dropped_at_its_bound_records_its_own_completed_write() {
-    keep_real_clock();
+///
+/// The cases run side by side, each on a runtime and thread of its own. A
+/// stall holds its fixture's state (`State::before_write`), and a
+/// reconciliation that ran a fan step publishes its reply's status through
+/// that step's retained policy, which reads the test custody's Windows
+/// power from that state. On a shared runtime that reply would freeze the
+/// other rigs until its stall ends, so a later rig's bound could pass
+/// unobserved while its own stall ended and its step finished; that rig
+/// would then reply with the finished step's result, without `UNFINISHED`.
+#[test]
+fn a_step_dropped_at_its_bound_records_its_own_completed_write() {
     const OTHER: &str = r"C:\Tools\Other.exe";
     const GAME: &str = r"C:\Games\Game.exe";
-    let rigs = tokio::join!(
-        dropped_at_bound(
+    type Case = (
+        &'static str,
+        &'static [&'static str],
+        &'static str,
+        ([u8; 2], [u8; 2]),
+    );
+    let cases: [Case; 3] = [
+        (
             r#"{"pluggedIn":{"performance":2}}"#,
             &[OTHER],
             GAME,
-            ([2; 2], [0; 2])
+            ([2; 2], [0; 2]),
         ),
-        dropped_at_bound(PRESET_AND_FIXED, &[OTHER], GAME, ([2; 2], [1; 2])),
-        dropped_at_bound(PRESET_AND_FIXED, &[OTHER, GAME], OTHER, ([0; 2], [0; 2])),
-    );
-    for rig in [rigs.0, rigs.1, rigs.2] {
-        rig.origin.stop();
-        let _ = rig.source.lock().await.drain().await;
-    }
+        (PRESET_AND_FIXED, &[OTHER], GAME, ([2; 2], [1; 2])),
+        (PRESET_AND_FIXED, &[OTHER, GAME], OTHER, ([0; 2], [0; 2])),
+    ];
+    std::thread::scope(|scope| {
+        let cases = cases.map(|(rule, before, dropped, after)| {
+            scope.spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        keep_real_clock();
+                        let rig = dropped_at_bound(rule, before, dropped, after).await;
+                        rig.origin.stop();
+                        let _ = rig.source.lock().await.drain().await;
+                    })
+            })
+        });
+        for case in cases {
+            case.join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        }
+    });
 }
 /// An explicit request whose readback already shows its destination writes
 /// nothing, and that readback is OpenBlade's own (managed

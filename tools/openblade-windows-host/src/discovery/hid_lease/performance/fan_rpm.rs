@@ -13,15 +13,6 @@ use std::sync::{
 /// The pair's own budget: two exchanges with their checkpoints and settles.
 /// A stalled query ends here rather than at the job deadline.
 const QUERY_BUDGET: Duration = Duration::from_secs(1);
-/// Job time the queries never take, kept for retirement, the final admission
-/// check and publication, so a timed-out query cannot cost the thermal read.
-pub(super) const QUERY_RESERVE: Duration = Duration::from_millis(500);
-/// The time one SET or one GET is allowed when deciding whether to send.
-const TRANSFER: Duration = Duration::from_millis(50);
-/// What one exchange needs to complete: its SET, the settle and its GET. A
-/// SET sent without it is likely to time out, which quarantines its ID for
-/// the rest of the process, so no SET is sent with less.
-pub(super) const EXCHANGE: Duration = TRANSFER.saturating_mul(2).saturating_add(SETTLE);
 
 /// How many pairs this process has started to send: shared by the read
 /// source that asks for the pair and the worker thread that sends it. A pair
@@ -135,9 +126,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
             limit.wait(SETTLE).await.ok()?;
             self.checkpoint(authorize, admission, limit).ok()?;
             let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-            if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-                return None;
-            }
+            report_id_zero_reply(length, &frame)?;
             speeds[index] = query.decode(&frame[1..]).ok()?;
             self.checkpoint(authorize, admission, limit).ok()?;
         }

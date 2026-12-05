@@ -3128,3 +3128,42 @@ async fn a_fenced_startup_holds_the_owner() {
     assert_eq!(release(&rig).await, Some(Release::Unsettled));
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
 }
+
+/// A delegated Fan Stop holds the owner as the startup fence does (managed
+/// `BlocksOrdinaryHardware`, ServiceControlRuntime.cs 13019 and 13854): the
+/// maintenance step returns before it reads or sets the keyboard, and a
+/// release is refused without a command. Both resume when the lease drops.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[tokio::test]
+async fn a_delegated_fan_stop_holds_the_owner() {
+    // The acquire.
+    let (rig, _) = owner_rig(NORMAL).await;
+    let lease = rig.reader.delegate_fan_stop().await.expect("a delegation");
+    let sent = keyboard(&rig).len();
+    // The brightness usage a previous process may have left held is not
+    // neutralized either: that lane is not the mailbox reader's to refuse.
+    #[cfg(feature = "service-brightness-hid-usage-v1")]
+    let usages = rig.brightness.lock().unwrap().usages.len();
+    tick(&rig).await;
+    later(&rig).await;
+    assert_eq!(
+        (keyboard(&rig).len(), sets(&rig), mode(&rig)),
+        (sent, 0, NORMAL)
+    );
+    #[cfg(feature = "service-brightness-hid-usage-v1")]
+    assert_eq!(rig.brightness.lock().unwrap().usages.len(), usages);
+    drop(lease);
+    later(&rig).await;
+    assert_eq!(mode(&rig), DRIVER, "the owner acquires once released");
+    rig.stop().await;
+
+    // The release.
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!(mode(&rig), DRIVER);
+    let lease = rig.reader.delegate_fan_stop().await.expect("a delegation");
+    let sent = keyboard(&rig).len();
+    assert_eq!(release(&rig).await, Some(Release::Unsettled));
+    assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
+    drop(lease);
+}

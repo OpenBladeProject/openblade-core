@@ -750,6 +750,42 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The Fan Stop guardian owner holds InpOut and the duty session in its
+    // own process (`fan_stop_process`); the library refuses to build it
+    // beside either entry. Refuse its feature and marker by name too, so no
+    // record can carry it into a package.
+    const FAN_STOP_GUARDIAN: &str = "service-fan-stop-guardian-v1";
+    if has(FAN_STOP_GUARDIAN)
+        || value
+            .split(',')
+            .any(|capability| capability == FAN_STOP_GUARDIAN)
+    {
+        return Err(deny());
+    }
+    // The Service's guardian client launches the guardian process and
+    // delegates the control hardware to it for an owned Stop. No packaging
+    // stage has admitted it: refuse its feature and its capability marker by
+    // name, before the Fan Stop it extends.
+    const FAN_STOP_CLIENT: &str = "service-fan-stop-guardian-client-v1";
+    if has(FAN_STOP_CLIENT)
+        || value
+            .split(',')
+            .any(|capability| capability == FAN_STOP_CLIENT)
+    {
+        return Err(deny());
+    }
+    // The firmware compatibility override saves the user's configuration
+    // aggregate, which no packaging stage has admitted a native Service to
+    // write. Refuse its feature and its capability marker by name, before the
+    // Fan Stop and profile store it extends.
+    const FIRMWARE_OVERRIDE: &str = "service-firmware-override-v1";
+    if has(FIRMWARE_OVERRIDE)
+        || value
+            .split(',')
+            .any(|capability| capability == FIRMWARE_OVERRIDE)
+    {
+        return Err(deny());
+    }
     // Fan Stop is served with its guardian unavailable: it stores settings
     // and refuses Stop. No packaging stage has admitted it, so refuse its
     // feature and its capability marker by name, before the profiles it

@@ -328,7 +328,7 @@
     <value>忽略此固件不匹配并继续运行</value>
   </data>
   <data name="MainWindow_FirmwareOverride_Warning" xml:space="preserve">
-    <value>强制启用控制后，OpenBlade 可能会发送尚未针对此固件验证的已捕获命令。笔记本电脑的确切型号/SKU 和 USB 设备身份检查仍须全部通过。</value>
+    <value>强制启用控制后，OpenBlade 可能会发送尚未针对此固件验证的命令。笔记本电脑的确切型号/SKU 和 USB 设备身份检查仍须全部通过。</value>
   </data>
   <data name="MainWindow_FixedFanSpeedSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>固定风扇转速</value>

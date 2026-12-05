@@ -170,6 +170,13 @@ pub trait Ledger: Prerequisites {
     fn finish(&mut self, result: &MailboxResult, outcome: TransferOutcome) -> Result<(), Raised>;
 }
 
+/// The commands one ledgered transfer publishes: an A0 read, or an A1 write
+/// and its distinct confirming A0. Each is prepared and admitted for
+/// publication through the [`Prerequisites`].
+pub const fn published_commands(write: bool) -> usize {
+    if write { 2 } else { 1 }
+}
+
 /// A mailbox's bounds (managed `So6120SessionOptions`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Options {
@@ -185,6 +192,18 @@ impl Options {
             Some(options) => options,
             None => panic!("the managed default is valid"),
         };
+
+    /// One transaction's deadline.
+    pub const fn transaction_timeout(&self) -> Duration {
+        self.bounds.timeout()
+    }
+
+    /// The wait between two polls of a pending command: the transaction
+    /// timeout spread over its polls, rounded up to a millisecond (managed
+    /// `So6120HostMailboxTransaction.pollIntervalMilliseconds`).
+    pub const fn poll_interval(&self) -> Duration {
+        self.bounds.poll_interval()
+    }
 
     /// Managed `CreateInjected`'s bounds: a transaction timeout in (0, 5 s],
     /// a snapshot timeout from it to one minute, and 1..=1000 polls.
@@ -399,6 +418,17 @@ impl<P: BytePort> Mailbox<P> {
 
     pub fn contract(&self) -> &'static Contract {
         self.contract
+    }
+
+    /// The read commands one [`Mailbox::read_duty`] sends: the board identity
+    /// pair when the contract has one, then every snapshot field.
+    pub fn snapshot_commands(&self) -> usize {
+        let board = if self.contract.board_ssid().is_some() {
+            2
+        } else {
+            0
+        };
+        board + SNAPSHOT_ORDER.len()
     }
 
     /// The mailbox's positive command ledger (managed `CommandEvidence`).

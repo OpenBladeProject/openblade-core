@@ -158,10 +158,11 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
             }
             // Finish all native work and cleanup before committing runtime reconciliation.
             cancellationToken.ThrowIfCancellationRequested();
-            HardwareAccessDecision access = guard.Check();
+            // Competing controllers are advisory here, as in open; the caller's
+            // authorization carries the service's own controller gates.
             if (!port.IsRecoverySessionDrained
                 || identity.ReadExactIdentity() is not { Evidence: not null, Failure: null }
-                || access.DetectionFailure is not null || access.Conflicts.Count != 0 || !stillAuthorized())
+                || !stillAuthorized())
             {
                 throw new CapabilityUnavailableException("Fresh recovery safety admission failed.");
             }
@@ -217,18 +218,8 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         }
         try
         {
-            HardwareAccessDecision access = guard.Check();
-            if (access.DetectionFailure is not null || access.Conflicts.Count != 0)
-            {
-                return result with
-                {
-                    HostIdentityMatched = true,
-                    Stage = BatteryValidationProbeStage.ConflictCheck,
-                    Classification = access.DetectionFailure is not null
-                        ? BatteryValidationProbeClassification.ConflictDetectionFailed
-                        : BatteryValidationProbeClassification.ConflictBlocked,
-                };
-            }
+            // Like the validated service probe, controller presence is advisory:
+            // no controller check is performed, so ConflictCheckPassed stays false.
             List<(OpenedCandidateHandle Handle, HidHandleIdentity Identity)> candidates = FindCandidates();
             int count = candidates.Count;
             foreach (var candidate in candidates)
@@ -238,7 +229,6 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
             return result with
             {
                 HostIdentityMatched = true,
-                ConflictCheckPassed = true,
                 Stage = count == 0 ? BatteryValidationProbeStage.Cardinality : BatteryValidationProbeStage.Ready,
                 Classification = count == 0 ? BatteryValidationProbeClassification.NoExactHandle
                     : BatteryValidationProbeClassification.Ready,
@@ -326,12 +316,8 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         {
             return new(null, HidSessionFailureKind.IdentityBlocked);
         }
-        HardwareAccessDecision access = guard.Check();
-        if (access.DetectionFailure is not null || access.Conflicts.Count != 0)
-        {
-            return new(null, access.DetectionFailure is not null
-                ? HidSessionFailureKind.ConflictDetectionFailed : HidSessionFailureKind.ConflictBlocked);
-        }
+        // Competing Razer controllers are advisory on every source-reviewed path,
+        // as on the validated backends. Service write gates still apply per write.
         // The SKU is diagnostic host metadata; only HyperBoost's vendor recheck reads it.
         string? systemSku = hostEvidence.Sku;
 
@@ -359,7 +345,7 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
                 try
                 {
                     var rawSession = new WindowsRazerHidSession(native.BindSelected(candidate.Handle), io, guard,
-                        TimeProvider.System, lease, ControllerExclusivityPolicy.Strict, TimeSpan.FromMilliseconds(30),
+                        TimeProvider.System, lease, ControllerExclusivityPolicy.Advisory, TimeSpan.FromMilliseconds(30),
                         queryDiagnostics: FirmwareQueryDiagnostics.Process);
                     session = new RazerCommandSessionGate(rawSession, sharedCommandGate, ownsInner: true);
                 }

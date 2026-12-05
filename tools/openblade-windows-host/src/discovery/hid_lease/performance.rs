@@ -5,6 +5,8 @@ use openblade_protocol::{
     REPORT_LENGTH, RazerReport,
     custom_performance::{CustomPerformanceComponent, CustomPerformanceQuery},
 };
+// The feature-report pacing and reply framing the transport shares.
+use openblade_protocol::feature_report::{POLL, SETTLE, report_id_zero_reply};
 use std::{io, sync::atomic::AtomicBool, time::Duration};
 use tokio::time::{Instant, sleep_until};
 
@@ -63,6 +65,15 @@ mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use one_shot::{OneShotJob, OneShotStep};
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod fan_stop_entry;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+pub(crate) use fan_stop_entry::FanStopEntryJob;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod fan_stop_supply;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[allow(unused_imports)] // Shared with the standalone discovery binary.
+pub(crate) use fan_stop_supply::{SupplyQuery, SupplyRead, SupplySends};
 #[cfg(any(test, feature = "service-live-readings-v1"))]
 mod fan_rpm;
 #[cfg(any(test, feature = "service-live-readings-v1"))]
@@ -77,7 +88,8 @@ pub(crate) use mcu_version::{McuQuerySends, McuVersionRead};
 mod mcu_version_tests;
 #[cfg(any(
     feature = "service-keyboard-driver-mode-read-v1",
-    feature = "service-live-readings-v1"
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
 ))]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use worker::Queries;
@@ -122,10 +134,34 @@ const USAGE: (u16, u16) = (1, 2);
 const FRAME_LENGTH: usize = REPORT_LENGTH + 1;
 const CLASS: u8 = 0x0d;
 const GET_THERMAL: u8 = 0x82;
-const SETTLE: Duration = Duration::from_millis(30);
-const POLL: Duration = Duration::from_millis(5);
 const MAX_OBSERVATION: Duration = Duration::from_secs(3);
 type Frame = [u8; FRAME_LENGTH];
+
+/// Job time the read-only queries after the thermal read never take
+/// (`worker::Queries`), kept for retirement, the final admission check and
+/// publication, so a timed-out query cannot cost the thermal read.
+#[cfg(any(
+    test,
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+const QUERY_RESERVE: Duration = Duration::from_millis(500);
+/// The time one SET or one GET is allowed when deciding whether to send.
+#[cfg(any(
+    test,
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+const TRANSFER: Duration = Duration::from_millis(50);
+/// What one query exchange needs to complete: its SET, the settle and its
+/// GET. A SET sent without it is likely to time out, which quarantines its
+/// ID for the rest of the process, so no query SET is sent with less.
+#[cfg(any(
+    test,
+    feature = "service-live-readings-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+const EXCHANGE: Duration = TRANSFER.saturating_mul(2).saturating_add(SETTLE);
 
 pub(crate) use openblade_domain::thermal_observation::ObservedPerformance;
 
@@ -525,6 +561,19 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
             }),
             (reading, _) => reading,
         };
+        // The 07/8C adapter query for `canStop` follows, only when the
+        // thermal read completed and only for a pair in its scope
+        // (`SupplyRead`).
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let reading = match (reading, &job.queries.fan_stop_supply) {
+            (Some(reading), Some(query)) => Some(worker::Reading {
+                fan_stop_supply: self
+                    .read_fan_stop_supply(&mut *authorize, limit, reading.performance, query)
+                    .await,
+                ..reading
+            }),
+            (reading, _) => reading,
+        };
         // The MCU version query comes last, only when the thermal read
         // completed and no earlier query sealed the Reader
         // (`McuVersionRead`): a failed query then costs no other reading.
@@ -673,9 +722,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
             let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
             // The managed HIDClass path accepts 90 (OS omits the prefix
             // from its count) or 91 bytes in the fixed 91-byte buffer.
-            if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-                return None;
-            }
+            report_id_zero_reply(length, &frame)?;
             let reply = request.validate_response(&frame[1..], Some(4)).ok()?;
             let [1, returned_channel, mode, fan] = reply.as_slice() else {
                 return None;
@@ -754,9 +801,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         // Return CPU success directly: GPU invocation owns its admission check.
         query.decode(&frame[1..]).ok()
     }

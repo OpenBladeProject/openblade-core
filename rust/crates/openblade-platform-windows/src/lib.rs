@@ -6,8 +6,14 @@ pub mod application;
 pub mod battery_report;
 pub mod brightness;
 pub mod color_profile;
+#[cfg(feature = "control-hid-feature-report")]
+pub mod control_hid;
 pub mod controller_presence;
 pub mod display;
+#[cfg(feature = "fan-stop-admission")]
+pub mod fan_stop_admission;
+#[cfg(feature = "fan-stop-port")]
+pub mod fan_stop_port;
 pub mod function_row_hook;
 pub mod gpu_apps;
 mod process_query;

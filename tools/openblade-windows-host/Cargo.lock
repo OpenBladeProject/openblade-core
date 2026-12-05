@@ -134,6 +134,7 @@ dependencies = [
  "openblade-platform-windows",
  "openblade-protocol",
  "openblade-types",
+ "openblade-windows-host",
  "serde",
  "serde_json",
  "sha2",

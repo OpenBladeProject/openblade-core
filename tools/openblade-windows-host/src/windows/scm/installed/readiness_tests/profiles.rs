@@ -709,6 +709,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // Fan Stop with its guardian unavailable.
     #[cfg(feature = "service-fan-stop-v1")]
     let expected = format!("{expected},service-fan-stop-v1");
+    // And its guardian client.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    let expected = format!("{expected},service-fan-stop-guardian-client-v1");
     // GPU clock tuning, before the shortcut (build.rs).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     let expected = format!("{expected},service-gpu-clock-tuning-v1");
@@ -735,6 +738,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     let expected = format!("{expected},service-lifecycle-shutdown-v1");
     #[cfg(feature = "service-session-power-relay-v1")]
     let expected = format!("{expected},service-session-power-relay-v1");
+    // And the firmware compatibility override, last (build.rs).
+    #[cfg(feature = "service-firmware-override-v1")]
+    let expected = format!("{expected},service-firmware-override-v1");
     assert_eq!(fields[8], expected);
 }
 

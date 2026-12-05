@@ -214,6 +214,11 @@ impl<B: Boundary> DutyOperation<B> {
     pub fn latest(&self) -> Option<&Checkpoint> {
         self.latest.as_ref()
     }
+    /// The most boundary calls this operation's [`DutyOperation::restore`]
+    /// makes.
+    pub fn restore_calls(&self) -> RestoreCalls {
+        RestoreCalls::most(self.three_channels)
+    }
     /// Set by any unresolved outcome; no later command is admitted.
     pub fn fenced(&self) -> bool {
         self.fenced
@@ -463,6 +468,49 @@ impl<B: Boundary> DutyOperation<B> {
         self.observe_expected(flow)?;
         flow.cleanup_confirmed = true;
         Ok(DutyFailure::None)
+    }
+
+    /// Managed `So6120DutyWorkflow(operation).Result(failure)` before any
+    /// effect: the operation's flags, no observation and no checkpoint. The
+    /// owned Stop reports a refused entry admission this way
+    /// (`So6120OwnedStopSession.EnterStopped`), without using the entry.
+    pub fn declined(&self, failure: DutyFailure) -> DutyResult {
+        self.result(Workflow::default(), failure)
+    }
+
+    /// Managed `So6120OwnedStopSession.VerifyOwnedStop` past its session
+    /// checks: one expected-controls observation of the latest checkpoint,
+    /// which must show zero actual duty on every fan with FE still active.
+    /// A wrong state fences `StateChanged`; any other stop, a known-unsent
+    /// read included, fences `CommandUnresolved` (managed's catch-all).
+    pub fn verify_owned_stop(&mut self) -> ReadResult {
+        const UNRESOLVED: ReadResult = ReadResult {
+            disposition: Disposition::Unresolved,
+            observation: None,
+        };
+        let mut flow = Workflow {
+            checkpoint: self.latest.clone(),
+            ..Workflow::default()
+        };
+        if flow.checkpoint.is_none() {
+            return UNRESOLVED;
+        }
+        match self.observe_expected(&mut flow) {
+            Ok(observation) if owned_stop_verified(&observation, self.three_channels) => {
+                ReadResult {
+                    disposition: Disposition::Confirmed,
+                    observation: Some(observation),
+                }
+            }
+            Ok(_) => {
+                self.fence(DutyFailure::StateChanged);
+                UNRESOLVED
+            }
+            Err(_) => {
+                self.fence(DutyFailure::CommandUnresolved);
+                UNRESOLVED
+            }
+        }
     }
 
     fn check_cancellation(&mut self) -> Result<(), Escape> {
@@ -832,6 +880,36 @@ pub fn owned_stop_entry_allowed(
 /// are bounded by entry admission; Auto transfers by the 60 s Auto budget.
 pub fn owned_stop_transaction_allowed(restoring: bool, auto_elapsed: Option<i64>) -> bool {
     !restoring || auto_elapsed.is_some_and(|elapsed| elapsed < OWNED_STOP_AUTO_LIMIT)
+}
+
+/// The boundary calls one complete [`DutyOperation::restore`] makes at most,
+/// in managed `So6120DirectDutyAutoExit.Restore`'s shape: one exit claim; an
+/// expected observation before the selector, after it and after the other
+/// fields; and for every owned field that changes, its intent, a pre-write
+/// and an admitted observation, one submission, a confirming observation
+/// and one checkpoint. An owner that must keep Auto journalable prices these
+/// calls in its own records ([`DutyOperation::restore_calls`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RestoreCalls {
+    pub claims: usize,
+    pub observations: usize,
+    pub intents: usize,
+    pub submissions: usize,
+    pub checkpoints: usize,
+}
+
+impl RestoreCalls {
+    /// Every owned field changes: the most calls a restore makes.
+    fn most(three_channels: bool) -> Self {
+        let fields = Controls::handback_order(three_channels).len();
+        Self {
+            claims: 1,
+            observations: 3 + 3 * fields,
+            intents: fields,
+            submissions: fields,
+            checkpoints: fields,
+        }
+    }
 }
 
 /// Managed `ObserveStoppedCoast`'s bound: at most four observations, one

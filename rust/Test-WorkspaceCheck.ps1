@@ -65,9 +65,15 @@ try {
     $cases += @(
         @{ Path = $windowsManifest; Before = "target.'cfg(windows)'.dependencies"; After = 'dependencies'; Error = 'Conditional, optional or renamed dependencies*' },
         @{ Path = $windowsManifest; Before = 'Win32_Graphics_Gdi'; After = 'Win32_Graphics_Gdi", "Win32_System_Pipes'; Error = 'Conditional, optional or renamed dependencies*' },
-        @{ Path = $windowsManifest; Before = 'openblade-domain.workspace = true'; After = ''; Error = 'The Windows adapter requires its reviewed Windows-only domain policy dependency*' },
+        # Without the domain edge, fan-stop-admission's domain features must go too, or the
+        # manifest no longer parses.
+        @{ Path = $windowsManifest; Before = 'openblade-domain.workspace = true'; After = ''; AlsoBefore = "`"openblade-domain/fan-stop`",`n    `"openblade-domain/profile-set`","; AlsoAfter = ''; Error = 'The Windows adapter requires its reviewed Windows-only domain policy dependency*' },
         @{ Path = $windowsManifest; Before = 'Win32_System_Threading'; After = 'Win32_System_Pipes'; Error = 'Conditional, optional or renamed dependencies*' },
-        @{ Path = $windowsManifest; Before = 'unsafe_code = "deny"'; After = 'unsafe_code = "allow"'; Error = 'Required lints.rust policy*' }
+        @{ Path = $windowsManifest; Before = 'unsafe_code = "deny"'; After = 'unsafe_code = "allow"'; Error = 'Required lints.rust policy*' },
+        @{ Path = $windowsManifest; Before = '"openblade-domain/fan-stop",'; After = '"openblade-domain/fan-stop", "openblade-domain/thermal-history",'; Error = 'Unreviewed openblade-platform-windows features*' },
+        @{ Path = $windowsManifest; Before = 'scripted-display = []'; After = "scripted-display = []`nhistory = ['openblade-domain/thermal-history']"; Error = 'Unreviewed openblade-platform-windows features*' },
+        @{ Path = $windowsManifest; Before = 'fan-stop-port = ["fan-stop-admission"]'; After = 'fan-stop-port = ["fan-stop-admission", "windows-sys/Win32_System_Pipes"]'; Error = 'Unreviewed openblade-platform-windows features*' },
+        @{ Path = $windowsManifest; Before = 'control-hid-feature-report = ['; After = "control-hid-feature-report = [`n    `"windows-sys/Win32_System_Pipes`","; Error = 'Unreviewed openblade-platform-windows features*' }
     )
 
     # The std CLI is a leaf: only its exact reviewed binary and registry roots.
@@ -108,7 +114,12 @@ try {
         $path = Join-Path $probe $case.Path
         $saved = [IO.File]::ReadAllText($path)
         if (-not $saved.Contains($case.Before)) { throw "Negative test input not found: $($case.Path)" }
-        [IO.File]::WriteAllText($path, $saved.Replace($case.Before, $case.After), [Text.UTF8Encoding]::new($false))
+        $mutated = $saved.Replace($case.Before, $case.After)
+        if ($case.ContainsKey('AlsoBefore')) {
+            if (-not $mutated.Contains($case.AlsoBefore)) { throw "Negative test input not found: $($case.Path)" }
+            $mutated = $mutated.Replace($case.AlsoBefore, $case.AlsoAfter)
+        }
+        [IO.File]::WriteAllText($path, $mutated, [Text.UTF8Encoding]::new($false))
         $savedLock = [IO.File]::ReadAllText((Join-Path $probe 'Cargo.lock'))
         Push-Location $probe
         try {
@@ -190,7 +201,7 @@ try {
         & (Join-Path $probe 'Check-Workspace.ps1')
     }
     finally { Pop-Location }
-    Write-Output 'Workspace guard tests passed: caller location, compiler policies, MSRV, production/dev and thermal-history features and roots, CLI isolation and targets, external package admission, test targets and equivalent TOML.'
+    Write-Output 'Workspace guard tests passed: caller location, compiler policies, MSRV, production/dev and thermal-history features and roots, Windows adapter features, CLI isolation and targets, external package admission, test targets and equivalent TOML.'
 }
 finally {
     # Only remove the unique directory this invocation created under temporary storage.

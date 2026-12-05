@@ -181,9 +181,10 @@ impl Identity {
 }
 /// The fresh Windows power kind: `Some(true)` battery, `Some(false)` AC and
 /// `None` unknown, with the same documented ACLineStatus mapping as lifecycle
-/// Observation.
+/// Observation. The read source's Fan Stop supply query reads it too
+/// (`mailbox_read::fan_stop_supply::NativePower`).
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
-fn windows_on_battery() -> Option<bool> {
+pub(super) fn windows_on_battery() -> Option<bool> {
     let mut status = SYSTEM_POWER_STATUS::default();
     // SAFETY: writable native output.
     if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
@@ -562,6 +563,33 @@ pub(super) fn admit_frame(
         return None;
     }
     custody.authorize_frame()
+}
+/// The admission of a request that changes the user's saved preferences and
+/// nothing on the device (`Capture::Preferences`): the loaded origin's
+/// mutation artifact and the exact primary SID and logon of the session
+/// (`Identity::new`), with no lifecycle epoch, power or competing-controller
+/// check, as managed admits such a request with the active session and an
+/// admitted configuration only. It authorizes no read or write. Test
+/// composition injects its own `Fresh`, so only the native factory builds it.
+#[cfg(feature = "service-firmware-override-v1")]
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
+pub(super) struct PreferencesGuard(Identity);
+#[cfg(feature = "service-firmware-override-v1")]
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
+impl PreferencesGuard {
+    pub(super) fn capture(
+        origin: Arc<Origin>,
+        custody: Arc<dyn ReadCustody>,
+        sid: String,
+        session: u32,
+    ) -> io::Result<Arc<Self>> {
+        let guard = Self(Identity::new(origin, custody, sid, session)?);
+        guard.0.verify_health()?;
+        Ok(Arc::new(guard))
+    }
+    pub(super) fn verify_health(&self) -> io::Result<()> {
+        self.0.verify_health()
+    }
 }
 /// Storage-only admission captured by `WindowsGuard::capture_storage`: an
 /// identity with no lifecycle epoch. It exposes the storage admission and the

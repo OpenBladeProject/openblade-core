@@ -10,7 +10,6 @@
 //! It needs no admission of its own: a Reader exists only for that exact
 //! identity (`reviewed_selection`), which is the fixture's. Another model
 //! has no Reader, so it is never queried.
-use super::fan_rpm::{EXCHANGE, QUERY_RESERVE};
 use super::*;
 use openblade_protocol::mcu_version::{McuVersion, McuVersionQuery};
 use std::sync::{
@@ -126,9 +125,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         let version = query.decode(&frame[1..]).ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         Some(version)

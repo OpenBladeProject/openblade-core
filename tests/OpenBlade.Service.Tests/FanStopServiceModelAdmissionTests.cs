@@ -44,6 +44,21 @@ public sealed class FanStopServiceModelAdmissionTests
     }
 
     [Fact]
+    public void ControlCollectionFirmwareVersionDoesNotBlockAdmission()
+    {
+        foreach (FanStopModelContract contract in FanStopModelContract.All)
+        {
+            So6120SupervisedMetadata metadata = Metadata(contract);
+            So6120HidMetadata control = metadata.HidCandidates[0];
+            metadata = metadata with
+            {
+                HidCandidates = [control with { Identity = control.Identity!.Value with { VersionNumber = 0x0200 } }],
+            };
+            Assert.Equal(So6120AdmissionAssessment.InputsMatched, Assess(contract, Journal(contract), metadata));
+        }
+    }
+
+    [Fact]
     public void GuardianChoosesAnIntendedFirmwareCandidateFromFreshReportedVersion()
     {
         foreach (FanStopModelContract contract in FanStopModelContract.All)
@@ -107,6 +122,7 @@ public sealed class FanStopServiceModelAdmissionTests
     [InlineData("unreadable")]
     [InlineData("wrongPath")]
     [InlineData("wrongIdentity")]
+    [InlineData("wrongPage")]
     [InlineData("wrongUsage")]
     [InlineData("shortReport")]
     public void MissingAmbiguousOrMismatchedControlCollectionRefusesAdmission(string defect)
@@ -124,6 +140,7 @@ public sealed class FanStopServiceModelAdmissionTests
                     "unreadable" => [control, new(control.Path + "2", null, 5)],
                     "wrongPath" => [control with { Path = @"\\?\hid#vid_1532&pid_ffff#fixture" }],
                     "wrongIdentity" => [control with { Identity = new(0x1532, 0xFFFF, 1, 2, 91) }],
+                    "wrongPage" => [control with { Identity = new(contract.VendorId, contract.ProductId, 0x000C, 2, 91) }],
                     "wrongUsage" => [control with { Identity = new(contract.VendorId, contract.ProductId, 1, 1, 91) }],
                     _ => [control with { Identity = new(contract.VendorId, contract.ProductId, 1, 2, 90) }],
                 },

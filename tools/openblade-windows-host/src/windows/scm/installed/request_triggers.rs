@@ -612,6 +612,13 @@ impl Runtime {
         };
         let active = next.active_id().is_some();
         record(next);
+        // Managed pauses an armed automatic Fan Stop when the active
+        // application changes (`ReportApplicationContextAsync`,
+        // ServiceControlRuntime.cs 2307).
+        #[cfg(feature = "service-fan-stop-v1")]
+        if changed {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+        }
         let key = (sid.clone(), caller.session);
         let idle = if active { RENEWED } else { INACTIVE };
         // Managed publishes the new application's desired state before its
@@ -635,6 +642,15 @@ impl Runtime {
             return stored(idle);
         };
         let unapplied = if changed { RECORDED } else { idle };
+        // Managed releases an owned Fan Stop before the transition's first
+        // write (ServiceControlRuntime.cs 16861).
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(refused) = self.release_fan_stop_for_write(reader, deadline).await {
+            return Ok((
+                Outcome::blocked(format!("{unapplied} {}", refused.message)),
+                None,
+            ));
+        }
         let admission = admit_trigger(
             write_pause(reader, &storage)?,
             fresh.as_ref(),
@@ -777,20 +793,42 @@ impl Runtime {
         {
             application.foreground = next.clone();
         }
+        // Managed pauses an armed automatic Fan Stop when the save changes
+        // the intent of the application active before it
+        // (`activeApplicationIntentChanged`, ServiceControlRuntime.cs
+        // 2177-2215): its id, or its intent at a class compared here.
+        #[cfg(feature = "service-fan-stop-v1")]
+        let pause = |intent_changed: bool| {
+            if foreground.active_id().is_some()
+                && (intent_changed || next.active_id() != foreground.active_id())
+            {
+                self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+            }
+        };
         let Some(prior) = prior else {
+            #[cfg(feature = "service-fan-stop-v1")]
+            pause(false);
             return stored();
         };
-        let changed = match intents(&next) {
-            Ok(next) => Classes::of(
-                classes
-                    .iter()
-                    .zip(prior.iter().zip(&next))
-                    .filter(|(_, (prior, next))| prior.thermal_changed(next))
-                    .map(|(&class, _)| class),
-            ),
+        let after = match intents(&next) {
+            Ok(after) => after,
             Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(_) => Classes::of([]),
+            Err(_) => Vec::new(),
         };
+        #[cfg(feature = "service-fan-stop-v1")]
+        pause(
+            prior
+                .iter()
+                .zip(&after)
+                .any(|(prior, after)| prior.changed(after)),
+        );
+        let changed = Classes::of(
+            classes
+                .iter()
+                .zip(prior.iter().zip(&after))
+                .filter(|(_, (prior, after))| prior.thermal_changed(after))
+                .map(|(&class, _)| class),
+        );
         if changed.is_empty() {
             return stored();
         }
@@ -1311,9 +1349,11 @@ impl Runtime {
     }
 
     /// The lifecycle's ordinary write epoch now (`Lifecycle::active`), `None`
-    /// in low power, unreadable or unwired. It only classifies a refusal a
-    /// write's own admission already made; it never admits a write.
-    fn admission_epoch(&self) -> Option<u64> {
+    /// in low power, unreadable or unwired. It classifies a refusal a
+    /// write's own admission already made, and tells the automatic Fan Stop
+    /// monitor when its last capture may still answer a sample's session
+    /// check; it never admits a write.
+    pub(super) fn admission_epoch(&self) -> Option<u64> {
         self.admission_epoch.get().and_then(|read| read())
     }
 

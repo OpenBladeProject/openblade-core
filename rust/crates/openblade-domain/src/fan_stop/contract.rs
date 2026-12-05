@@ -15,6 +15,8 @@ use std::string::String;
 
 /// The Razer USB vendor every contract's control HID uses.
 pub const VENDOR_ID: u16 = 0x1532;
+/// The system manufacturer every contract's exact host identity names.
+pub const MANUFACTURER: &str = "Razer";
 
 /// One reviewed exact-model, exact-firmware direct zero/Auto contract.
 #[derive(Debug, Eq, PartialEq)]
@@ -181,6 +183,10 @@ impl Contract {
 
     pub const fn model(&self) -> &'static str {
         self.model
+    }
+    /// The exact Windows system manufacturer host admission compares.
+    pub const fn manufacturer(&self) -> &'static str {
+        MANUFACTURER
     }
     pub const fn vendor_id(&self) -> u16 {
         VENDOR_ID

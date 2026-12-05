@@ -476,3 +476,33 @@ async fn a_reapply_in_low_power_starts_no_gpu_call() {
     assert!(fenced(&rig, std::time::Duration::ZERO));
     abandon(rig).await;
 }
+
+/// Managed `ReapplyChangedSettingsAsync`: a reapply that targets
+/// Performance pauses an armed automatic Fan Stop with `ModeChanged` once
+/// the adapter is classified (`ServiceControlRuntime.cs` 3939-3952 before
+/// 3969-3971), so one refused on unknown power pauses nothing.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_performance_reapply_pauses_armed_automatic_fan_stop() {
+    let (rig, _journal) = converging().await;
+    let enable = json!({"operation":"setFanStopSettings","version":91,"requestId":"ffffffff-bbbb-cccc-dddd-000000000090","settings":{"automaticEnabled":true}});
+    assert_eq!(rig.request(enable).await["result"]["status"], 0);
+    let automation = |status: Value| {
+        let status = &status["status"]["fanStopStatus"];
+        (
+            status["automationState"].clone(),
+            status["automationPauseReason"].clone(),
+        )
+    };
+    assert_eq!(automation(rig.get().await), (json!(1), json!(0)));
+    drift(&rig, 1).await;
+    assert_eq!(automation(rig.get().await), (json!(1), json!(0)));
+    rig.port.state.lock().unwrap().windows_on_battery = Some(None);
+    let result = reapply(&rig, 1).await;
+    rig.port.state.lock().unwrap().windows_on_battery = None;
+    assert_eq!(result, json!({"status":2,"message":UNCLASSIFIED}));
+    assert_eq!(automation(rig.get().await), (json!(1), json!(0)));
+    assert_eq!(reapply(&rig, 1).await["status"], 1);
+    assert_eq!(automation(rig.get().await), (json!(2), json!(2)));
+    rig.stop().await;
+}

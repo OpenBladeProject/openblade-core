@@ -54,10 +54,10 @@ public sealed class UnsupportedLaptopReportTests
     }
 
     [Fact]
-    public void SupportGuideUri_IsTheSynapseObserverRepository()
+    public void SupportGuideUri_IsTheDeviceSupportIssueForm()
     {
         Assert.Equal(
-            "https://github.com/OpenBladeProject/synapse-observer",
+            "https://github.com/OpenBladeProject/openblade-core/issues/new?template=device-support.yml",
             UnsupportedLaptopReport.SupportGuideUri.ToString());
         Assert.Equal(
             ["versions.json", "device-verification.json"],

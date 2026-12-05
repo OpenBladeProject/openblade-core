@@ -27,9 +27,9 @@ use windows_sys::{
         },
         System::{
             Threading::{
-                GetCurrentProcess, GetProcessId, GetProcessTimes, OpenProcess,
-                PROCESS_QUERY_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
-                WaitForSingleObject,
+                GetCurrentProcess, GetExitCodeProcess, GetProcessId, GetProcessTimes, INFINITE,
+                OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SYNCHRONIZE,
+                QueryFullProcessImageNameW, WaitForSingleObject,
             },
             WindowsProgramming::PUBLIC_OBJECT_BASIC_INFORMATION,
         },
@@ -229,6 +229,23 @@ impl RetainedProcessInstance {
         self.check_live()?;
         let result = self.snapshot.require_service().map_err(Into::into);
         self.state.remember(result)
+    }
+
+    /// Waits without a bound for the retained process to exit, then reads
+    /// its exit code from the same object. Only the signaled object proves
+    /// the exit; the code is read after it.
+    pub(crate) fn wait_exit(&self) -> io::Result<u32> {
+        let process = self.process.as_raw_handle();
+        // SAFETY: the retained original object carries SYNCHRONIZE and
+        // QUERY_INFORMATION; code is writable.
+        unsafe {
+            if WaitForSingleObject(process, INFINITE) != WAIT_OBJECT_0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut code = 0;
+            check(GetExitCodeProcess(process, &mut code))?;
+            Ok(code)
+        }
     }
 
     pub(crate) fn check_pipe_server(&mut self, pipe: BorrowedHandle<'_>) -> Result<()> {

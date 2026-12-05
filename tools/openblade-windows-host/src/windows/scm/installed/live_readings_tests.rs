@@ -141,7 +141,7 @@ impl Rig {
         let publisher = self.publisher.clone();
         let request = Self::request(mask);
         let observation =
-            request.scope_live_readings(|| self.source.observe(status(0), deadline, publisher));
+            request.scope_observe_state(|| self.source.observe(status(0), deadline, publisher));
         observation.await.unwrap()
     }
 
@@ -1186,6 +1186,59 @@ impl Permit for RefusedFanPermit {
     }
     fn cleanup(&self) -> bool {
         true
+    }
+    fn resolve(
+        &self,
+        _: i32,
+        _: crate::discovery::performance::ObservedPerformance,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> io::Result<Option<openblade_domain::thermal_mutation::Destination>> {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+    fn record(&self, _: openblade_domain::thermal_mutation::Progress) -> io::Result<()> {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+}
+
+/// The Fan Stop entry reading sends no setter, so it keeps a retained pair
+/// that a write would drop (`changes_pair`): the failed pair below still
+/// publishes the retained 3200 RPM.
+#[cfg(all(
+    feature = "service-thermal-mutation-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+#[tokio::test]
+async fn a_fan_stop_entry_keeps_the_retained_fan_pair() {
+    let rig = Rig::with_mutation();
+    let first = rig.observe(2).await.unwrap();
+    assert_eq!(readings(&first)[1], &json!(3200));
+    rig.io.replies.lock().unwrap()[1] = Some((2, vec![1, 1, 0x1e]));
+    let permit: Arc<dyn Permit> = Arc::new(RefusedEntryPermit(
+        crate::discovery::performance::FanStopEntryJob::new(|_| false),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(rig.source.mutate(permit, deadline).await.is_err());
+    let observed = rig.observe(2).await.unwrap();
+    assert_eq!(readings(&observed)[1], &json!(3200));
+}
+
+/// A Fan Stop entry permit refused at admission: it authorizes nothing.
+#[cfg(all(
+    feature = "service-thermal-mutation-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+struct RefusedEntryPermit(crate::discovery::performance::FanStopEntryJob);
+
+#[cfg(all(
+    feature = "service-thermal-mutation-v1",
+    feature = "service-fan-stop-guardian-client-v1"
+))]
+impl Permit for RefusedEntryPermit {
+    fn fan_stop_entry(&self) -> Option<&crate::discovery::performance::FanStopEntryJob> {
+        Some(&self.0)
+    }
+    fn authorize(&self) -> Option<ReadAdmission> {
+        None
     }
     fn resolve(
         &self,

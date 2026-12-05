@@ -48,20 +48,14 @@ mod fan_stop_startup;
 #[allow(dead_code)]
 #[path = "ownership.rs"]
 pub(super) mod ownership;
-// NVIDIA's NVML: one loader that admits the display driver package's
-// implementation (never the System32 stub) behind its driver-trust gate, for
-// the GPU temperature reader and the clock-offset backend, and that backend,
-// whose Windows writer only `service-gpu-clock-tuning-v1` composes
-// (`thermal_gpu`).
+// NVIDIA's NVML: the clock-offset backend, whose Windows writer only
+// `service-gpu-clock-tuning-v1` composes (`thermal_gpu`). It and the GPU
+// temperature reader load NVML through the one loader that admits the
+// display driver package's implementation (never the System32 stub) behind
+// its driver-trust gate (`crate::nvml_library`).
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "gpu_clock_offsets.rs"]
 mod gpu_clock_offsets;
-#[cfg(any(
-    feature = "service-live-readings-v1",
-    feature = "service-gpu-clock-tuning-v1"
-))]
-#[path = "nvml_library.rs"]
-mod nvml_library;
 // The claimed, budgeted call thread the GPU worker and the display-brightness
 // lane share.
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -270,7 +264,8 @@ type Mutation = Pin<
     feature = "service-profile-triggers-v1",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-v1",
-    feature = "service-one-shot-laptop-controls-v1"
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-stop-guardian-client-v1"
 ))]
 type Reconciling = Pin<Box<dyn Future<Output = io::Result<()>> + 'static>>;
 /// An observation's laptop-control reconciliation, which yields whether it
@@ -278,6 +273,11 @@ type Reconciling = Pin<Box<dyn Future<Output = io::Result<()>> + 'static>>;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 type Recovering = Pin<Box<dyn Future<Output = io::Result<bool>> + 'static>>;
 trait StatusSource {
+    // Managed `BeginUserAdmission` for a request of any kind that `caller`,
+    // as `sid`, sends (`admit_user`): a pair other than the one that last
+    // acted pauses an armed automatic Fan Stop.
+    #[cfg(feature = "service-fan-stop-v1")]
+    fn admit_user(&mut self, _: Caller, _: &str) {}
     fn process_power_source(&mut self) -> Pending<'_, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -308,6 +308,31 @@ trait StatusSource {
     // awaited after it is released, as a reconciliation is.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn maintain_driver_mode(&mut self) -> Option<Reconciling> {
+        None
+    }
+    // The guardian client's change count (`fan_stop_client::GuardianClient::changes`),
+    // which wakes the Fan Stop maintenance pass between its intervals.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn fan_stop_wake(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
+    // One Fan Stop maintenance pass (`Runtime::maintain_fan_stop`), taken
+    // under the source lock and awaited after it is released.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn maintain_fan_stop(&mut self) -> Option<Reconciling> {
+        None
+    }
+    // One run of the automatic Stop monitor (`Runtime::automatic_fan_stop`),
+    // taken under the source lock and polled beside the maintenance passes
+    // (`maintain_fan_stop_loop`).
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    fn monitor_fan_stop(&mut self) -> Option<Reconciling> {
+        None
+    }
+    // Stop's owned Fan Stop handback (`Runtime::stop_fan_stop`), before the
+    // bounded drain and outside its plan: it has managed's own budget.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn release_fan_stop(&mut self) -> Option<Reconciling> {
         None
     }
     // Notified once for each new suspend generation
@@ -430,6 +455,141 @@ trait StatusSource {
     }
 }
 
+/// The Fan Stop maintenance loop: a pass (`StatusSource::maintain_fan_stop`)
+/// at every `FAN_STOP_MAINTENANCE` tick and at each change of the guardian
+/// client's count, and, with automatic Stop, at most one monitor run in
+/// flight ([`MonitorSlot`]). A run starts only at an interval tick, after
+/// that tick's pass, and is polled beside the passes that follow, so they
+/// keep publishing what the owner's pump reads while it holds the operation
+/// gate through a confirmation. Dropping the loop drops the run, whose
+/// controller guards restore or latch Auto. Only an error ends it.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+async fn maintain_fan_stop_loop(source: &Mutex<Box<dyn StatusSource>>) -> io::Result<()> {
+    let mut wake = source.lock().await.fan_stop_wake();
+    let mut interval = tokio::time::interval(thermal_mutation::FAN_STOP_MAINTENANCE);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut monitor = MonitorSlot::default();
+    loop {
+        let ticked = loop {
+            tokio::select! {
+                _ = interval.tick() => break true,
+                () = woken(&mut wake) => break false,
+                result = monitor.finished() => result?,
+            }
+        };
+        // A run keeps being polled while the source is held: the origin
+        // tick holds it while it waits for the operation gate a run may
+        // hold until it is polled to its end.
+        let mut guarded = loop {
+            tokio::select! {
+                guarded = source.lock() => break guarded,
+                result = monitor.finished() => result?,
+            }
+        };
+        let pass = guarded.maintain_fan_stop();
+        // A Stop ends a pass with its own typed error, as it ends the
+        // origin tick.
+        if pass.is_some() {
+            guarded.verify_origin()?;
+        }
+        let run = monitor.next_run(ticked, &mut **guarded);
+        drop(guarded);
+        if let Some(mut pass) = pass {
+            loop {
+                tokio::select! {
+                    result = &mut pass => {
+                        result?;
+                        break;
+                    }
+                    result = monitor.finished() => result?,
+                }
+            }
+        }
+        if let Some(run) = run {
+            monitor.start(run);
+        }
+    }
+}
+
+/// Completes at the next change of the guardian client's count, and once
+/// more when the client has gone, after which it never completes.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+async fn woken(wake: &mut Option<watch::Receiver<u64>>) {
+    let Some(changes) = wake.as_mut() else {
+        return std::future::pending().await;
+    };
+    if changes.changed().await.is_err() {
+        *wake = None;
+    }
+}
+
+/// The automatic Stop monitor's one run in flight, and the interval ticks
+/// since the last one started.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[derive(Default)]
+struct MonitorSlot {
+    run: Option<Reconciling>,
+    /// `None` before the first run.
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    ticks: Option<u32>,
+}
+
+/// The maintenance ticks in one monitor interval: a run starts at most
+/// once per [`thermal_mutation::FAN_STOP_MONITOR`].
+#[cfg(feature = "service-fan-stop-automatic-v1")]
+const MONITOR_TICKS: u32 = {
+    let (monitor, pass) = (
+        thermal_mutation::FAN_STOP_MONITOR.as_millis(),
+        thermal_mutation::FAN_STOP_MAINTENANCE.as_millis(),
+    );
+    assert!(monitor % pass == 0 && monitor / pass > 0);
+    (monitor / pass) as u32
+};
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+impl MonitorSlot {
+    /// Completes with the run in flight; never without one. Dropping this
+    /// future keeps the run.
+    async fn finished(&mut self) -> io::Result<()> {
+        let Some(run) = self.run.as_mut() else {
+            return std::future::pending().await;
+        };
+        let result = run.await;
+        self.run = None;
+        result
+    }
+
+    /// The run a pass leaves to start: only at an interval tick (`ticked`),
+    /// never at a change, with no run in flight and a whole monitor
+    /// interval since the last one started.
+    fn next_run(&mut self, ticked: bool, source: &mut dyn StatusSource) -> Option<Reconciling> {
+        #[cfg(feature = "service-fan-stop-automatic-v1")]
+        {
+            if !ticked {
+                return None;
+            }
+            if let Some(ticks) = self.ticks.as_mut() {
+                *ticks = ticks.saturating_add(1);
+            }
+            let due = self.run.is_none() && self.ticks.is_none_or(|ticks| ticks >= MONITOR_TICKS);
+            due.then(|| source.monitor_fan_stop()).flatten()
+        }
+        #[cfg(not(feature = "service-fan-stop-automatic-v1"))]
+        {
+            let _ = (ticked, source);
+            None
+        }
+    }
+
+    fn start(&mut self, run: Reconciling) {
+        self.run = Some(run);
+        #[cfg(feature = "service-fan-stop-automatic-v1")]
+        {
+            self.ticks = Some(0);
+        }
+    }
+}
+
 struct Ports {
     endpoint: Box<dyn Endpoint>,
     source: Rc<Mutex<Box<dyn StatusSource>>>,
@@ -452,7 +612,7 @@ fn gate_history() -> std::sync::Arc<crate::diagnostic_export::History> {
         .get_or_init(|| {
             let history = Arc::new(crate::diagnostic_export::History::service());
             let sink = Arc::clone(&history);
-            nvml_library::record_refusals(Box::new(move |category, message| {
+            crate::nvml_library::record_refusals(Box::new(move |category, message| {
                 sink.record_log("Warning", category, message);
             }));
             history
@@ -696,11 +856,25 @@ impl Ports {
                 }
             }
         };
+        // The Fan Stop maintenance pass has its own cadence, the guardian
+        // pump's, and wakes on the client's change count: the origin tick's
+        // steps may each take seconds, and the pump reads what this pass
+        // publishes. It takes the source lock only to take its future.
+        let fan_stop = async {
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            {
+                maintain_fan_stop_loop(&self.source).await
+            }
+            #[cfg(not(feature = "service-fan-stop-guardian-client-v1"))]
+            std::future::pending::<io::Result<()>>().await
+        };
+        tokio::pin!(fan_stop);
         tokio::pin!(origin_check);
         let outcome = loop {
             tokio::select! {
                 biased;
                 result = &mut origin_check => break (result, false),
+                result = &mut fan_stop => break (result, false),
                 result = &mut lighting_stream => break (result, false),
                 signal = &mut *shutdown => break (signal.map_err(|_| lost_shutdown()), true),
                 result = &mut refresh, if publications.is_some() => break (result, false),
@@ -734,6 +908,17 @@ impl Ports {
         // listener ownership or retirement cannot be confirmed.
         let owned = self.endpoint.listener().and_then(Listener::verify);
         let listener = timeout(DRAIN_TIMEOUT, self.endpoint.retire()).await;
+        // An owned Fan Stop returns to Auto before the drain, under its own
+        // budget (managed `PrepareOwnedFanStopShutdownAsync`): the keyboard
+        // and brightness releases below are refused while its delegation
+        // lasts, and run once it has dropped.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        {
+            let release = self.source.lock().await.release_fan_stop();
+            if let Some(release) = release {
+                let _ = release.await;
+            }
+        }
         let deadline = Instant::now() + SOURCE_DRAIN_TIMEOUT;
         let runtime = timeout_at(deadline, async {
             self.source.lock().await.drain_by(deadline).await
@@ -812,7 +997,13 @@ async fn serve_connection(
     // completion can satisfy this GET only when it is newer than this instant,
     // and a relayed report is aged as of it.
     let requested = Instant::now();
-    let guard = source.lock().await.publication_guard();
+    let guard = {
+        #[cfg_attr(not(feature = "service-fan-stop-v1"), allow(unused_mut))]
+        let mut source = source.lock().await;
+        #[cfg(feature = "service-fan-stop-v1")]
+        admit_user(&*stream, &request, caller, &mut **source);
+        source.publication_guard()
+    };
     guard().map_err(ExchangeError::Runtime)?;
     if request.is_subscription() {
         serve_subscription(
@@ -860,6 +1051,7 @@ async fn serve_connection(
                 | StatusRequest::StepKeyboardBrightness { .. }
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
+                | StatusRequest::SetFirmwareCompatibilityOverride { .. }
         )
     {
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -954,7 +1146,7 @@ async fn serve_observation(
                 if caller.access().map_err(Client)? != 0 || Instant::now() >= deadline {
                     return Ok(None);
                 }
-                request.scope_live_readings(|| source.observe_performance(caller, deadline))
+                request.scope_observe_state(|| source.observe_performance(caller, deadline))
             };
             // EOF or another request cancels this single-request connection.
             let mut probe = [0];
@@ -1061,6 +1253,28 @@ fn resolve_caller(stream: &dyn Stream, mut caller: Caller) -> Result<Caller, Exc
         caller.control_session = stream.control_session().map_err(ExchangeError::Runtime)?;
     }
     Ok(caller)
+}
+
+/// Managed `ControlRequestHandler`'s user admission (160-168) for a served
+/// `request`: every request from an interactive caller but a shutdown, a
+/// status read or an observation as much as a mutation, is admitted before
+/// it is dispatched. A session or SID the stream cannot resolve admits
+/// nothing here; the request's own handling answers for it.
+#[cfg(feature = "service-fan-stop-v1")]
+fn admit_user(
+    stream: &dyn Stream,
+    request: &StatusRequest,
+    caller: Caller,
+    source: &mut dyn StatusSource,
+) {
+    if caller.logon != Logon::Interactive
+        || matches!(request, StatusRequest::ShutdownOpenBlade { .. })
+    {
+        return;
+    }
+    if let (Ok(caller), Ok(sid)) = (resolve_caller(stream, caller), stream.user_sid_after_read()) {
+        source.admit_user(caller, &sid);
+    }
 }
 
 fn refresh_caller(stream: &dyn Stream, original: Caller) -> Result<Caller, ExchangeError> {
@@ -1199,7 +1413,10 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
     ) {
         return RECIPE_BUDGET;
     }
-    // So does a Fan Stop request, which writes no hardware either.
+    // So does a Fan Stop request, which writes no hardware either. A guardian
+    // Stop's entry reads the device within its deadline: this budget, or
+    // `RECONCILE_BUDGET` with profile triggers (`reconciles`). The lane bounds
+    // the entry job itself by `RECIPE_BUDGET` from its start.
     #[cfg(feature = "service-fan-stop-v1")]
     if matches!(
         request,
@@ -1236,6 +1453,7 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 // lighting admission reads the power source over HID.
                 | StatusRequest::SetLightingRefreshRate { .. }
                 | StatusRequest::ApplyOneShotLaptopControl { .. }
+                | StatusRequest::SetFirmwareCompatibilityOverride { .. }
         )
     {
         RECIPE_BUDGET
@@ -1260,6 +1478,11 @@ fn reconciles(request: &StatusRequest) -> bool {
                 | StatusRequest::UpdateProfiles { .. }
                 | StatusRequest::ReapplyChangedSettings { .. }
         )
+        // A Fan Stop mode request waits for the guardian owner under the
+        // controller's own budgets (`fan_stop::controller`), which outlast
+        // any request deadline; dropping it would only latch the owner's Auto.
+        || cfg!(feature = "service-fan-stop-guardian-client-v1")
+            && matches!(request, StatusRequest::SetFanStopMode { .. })
 }
 
 /// Serves one mutation request, which runs to its own completion or deadline

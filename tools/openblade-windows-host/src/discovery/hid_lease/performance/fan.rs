@@ -298,9 +298,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 limit.wait(SETTLE).await.ok()?;
                 a.checkpoint(&mut authorize, admission, limit).ok()?;
                 let (length, reply) = a.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-                if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || reply[0] != 0 {
-                    return None;
-                }
+                report_id_zero_reply(length, &reply)?;
                 group.acknowledge(index, &reply[1..])?;
                 permit
                     .record_fan(if cleanup { 41 } else { 11 } + step as u8 * 2)

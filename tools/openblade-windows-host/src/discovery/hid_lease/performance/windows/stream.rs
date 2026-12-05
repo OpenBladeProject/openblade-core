@@ -7,13 +7,13 @@
 use super::super::{
     MatrixReport, MatrixStream, matrix_lane::LaneStream, matrix_lane::MatrixIo, select_matrix,
 };
-use super::{MATRIX_IO, MatrixLease, Operation};
+use super::{Encoded, MATRIX_IO, MatrixLease, Operation};
 use crate::discovery::{
     hid_lease::{LeaseSource, windows::MetadataHandle},
     windows::WindowsMetadata,
 };
-use std::{os::windows::io::AsRawHandle, sync::atomic::AtomicBool};
-use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
+use openblade_platform_windows::control_hid::HidAccess;
+use std::sync::atomic::AtomicBool;
 
 /// The native stream; its lane's thread starts with the first request.
 pub(crate) fn native_matrix_stream() -> std::rc::Rc<dyn MatrixStream> {
@@ -34,7 +34,7 @@ impl MatrixIo for WindowsMatrix {
         let Ok(identity) = select_matrix(&WindowsMetadata, cancelled) else {
             return false;
         };
-        let Ok(handle) = MetadataHandle::open(identity.path(), GENERIC_READ | GENERIC_WRITE) else {
+        let Ok(handle) = MetadataHandle::open(identity.path(), HidAccess::ReadWrite) else {
             return false;
         };
         if identity
@@ -62,7 +62,7 @@ impl MatrixIo for WindowsMatrix {
     }
 
     fn prepare(&mut self, report: &MatrixReport) -> bool {
-        self.prepared = Report::new(*report).ok();
+        self.prepared = Report::set(&Encoded(*report)).ok();
         self.prepared.is_some()
     }
 
@@ -70,7 +70,7 @@ impl MatrixIo for WindowsMatrix {
         let (Some(lease), Some(mut operation)) = (self.lease.as_mut(), self.prepared.take()) else {
             return false;
         };
-        if operation.issue(lease.handle.as_raw_handle(), true).is_err() {
+        if operation.issue(&lease.handle).is_err() {
             return false;
         }
         lease.operation = Some(operation);
@@ -79,8 +79,7 @@ impl MatrixIo for WindowsMatrix {
 
     fn poll(&mut self) -> Option<bool> {
         let lease = self.lease.as_mut()?;
-        Operation::complete(lease.handle.as_raw_handle(), &mut lease.operation)
-            .map(|result| result.is_ok())
+        Operation::complete(&lease.handle, &mut lease.operation).map(|result| result.is_ok())
     }
 
     fn outstanding(&self) -> bool {
@@ -91,7 +90,7 @@ impl MatrixIo for WindowsMatrix {
 
     fn cancel(&mut self) {
         if let Some(lease) = self.lease.as_mut() {
-            Operation::cancel(lease.handle.as_raw_handle(), &mut lease.operation);
+            Operation::cancel(&lease.handle, &mut lease.operation);
         }
     }
 

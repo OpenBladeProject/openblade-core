@@ -602,6 +602,9 @@ struct Custody {
     // refuses them with the typed `competing_controller` error, as
     // `WindowsGuard::capture` does, and every fresh authorization refuses.
     controller: AtomicBool,
+    // A fatal admission error in the storage-only capture alone.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    storage_fatal: AtomicBool,
     fatal_health: AtomicBool,
     integrity_lost: AtomicBool,
     // Loses integrity at the nth check once armed (0 is off).
@@ -669,6 +672,8 @@ impl Custody {
             full_authorizations: AtomicUsize::new(0),
             fresh_refuse: AtomicBool::new(false),
             controller: AtomicBool::new(false),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            storage_fatal: AtomicBool::new(false),
             fatal_health: AtomicBool::new(false),
             integrity_lost: AtomicBool::new(false),
             integrity_lost_at: AtomicUsize::new(0),
@@ -1633,8 +1638,21 @@ impl Rig {
             // same in either mode, as only a refused write capture takes it.
             #[cfg(feature = "service-profile-triggers-v1")]
             if admission == crate::installed::readiness::thermal_mutation::Capture::Storage {
+                if fresh.storage_fatal.load(Ordering::Acquire) {
+                    return Err(
+                        crate::installed::readiness::thermal_mutation::fatal_admission(
+                            "injected storage capture failure",
+                        ),
+                    );
+                }
                 let proof = tfc_corrections::CapturedStorage::new(fresh.clone(), session)?;
                 return Ok((storage.clone(), Arc::new(proof)));
+            }
+            // Production's preferences capture checks the session identity
+            // alone: no lifecycle epoch, power or controller admission.
+            #[cfg(feature = "service-firmware-override-v1")]
+            if admission == crate::installed::readiness::thermal_mutation::Capture::Preferences {
+                return Ok((storage.clone(), fresh.clone()));
             }
             let _ = admission;
             if fresh.controller.load(Ordering::Acquire) {
@@ -1769,6 +1787,25 @@ impl Rig {
             battery_clock,
         }
     }
+    /// Polls `request` until the runtime has entered `count` requests in
+    /// all, so its ingress has run and it waits for the operation gate.
+    #[cfg(feature = "service-fan-stop-v1")]
+    async fn waiting<F>(&self, mut request: std::pin::Pin<&mut F>, count: u64)
+    where
+        F: std::future::Future,
+        F::Output: std::fmt::Debug,
+    {
+        let entered = async {
+            while self.entered.get() < count {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            biased;
+            reply = &mut request => panic!("answered before it waited: {reply:?}"),
+            waited = tokio::time::timeout(HANG_GUARD, entered) => waited.unwrap(),
+        }
+    }
     async fn request(&self, request: Value) -> Value {
         self.request_as(request, USER, SID).await
     }
@@ -1836,6 +1873,18 @@ impl Rig {
         // Preserve the actual encoder bytes. Re-serializing Value sorts object
         // keys and can move the managed polymorphic discriminator out of first place.
         assert!(bytes.starts_with(br#"{"frame":"response","#));
+        // Native has no experimental backend: no published status says otherwise
+        // (the premise of the retired experimental refusals).
+        if let Ok(frame) = serde_json::from_slice::<Value>(&bytes) {
+            for member in ["isExperimentalDevice", "experimentalWritesPaused"] {
+                assert!(
+                    frame["status"]
+                        .get(member)
+                        .is_none_or(|value| value == false),
+                    "{operation}: {member}"
+                );
+            }
+        }
         emit_fixture_frame("peer_response", operation, "response", &bytes);
         println!(
             "NATIVE_THERMAL_EDGE_TRACE {} {}",
@@ -2721,6 +2770,16 @@ fn policy_inputs_change_with_a_temporary_alone() {
     storage.observe_power(2, 1).unwrap();
     changed(&mut seen);
 }
+/// The next frame on a subscription stream, bounded by `HANG_GUARD` on the real
+/// clock. A publication that never arrives fails here with `what`, instead of
+/// leaving the case reading an open pipe for good.
+async fn next_frame(client: &mut (impl AsyncRead + Unpin), what: &str) -> Value {
+    let bytes = tokio::time::timeout(HANG_GUARD, crate::service_frame::read_payload(client))
+        .await
+        .unwrap_or_else(|_| panic!("no {what} frame within {HANG_GUARD:?}"))
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
 async fn fresh_observe(rig: &Rig) -> Value {
     assert_eq!(rig.get().await["success"], true); // Same metadata readiness probe as installed prepare.
     rig.request(json!({"operation":"observeState","version":91,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
@@ -3032,12 +3091,7 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
     );
     let exercise = async {
         crate::service_frame::write_payload(&mut client,&serde_json::to_vec(&json!({"operation":"subscribeStatus","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000090"})).unwrap()).await.unwrap();
-        let _: Value = serde_json::from_slice(
-            &crate::service_frame::read_payload(&mut client)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        next_frame(&mut client, "subscription acknowledgement").await;
         let a = rig.set(91, value(1, 1));
         tokio::pin!(a);
         let entered = async {
@@ -3050,12 +3104,15 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
         desired["gpuClockTuning"] =
             json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
         let request=crate::service_status::StatusRequest::decode(&serde_json::to_vec(&json!({"operation":"setPerformanceOverride","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000092","value":desired})).unwrap()).unwrap();
-        let b = rig.source.lock().await.mutate(
-            USER,
-            SID.into(),
-            request,
-            Instant::now() + std::time::Duration::from_secs(3),
-        );
+        // B waits at the runtime gate for A, which the test holds until B has
+        // queued. A deadline on the real clock would expire there on a loaded
+        // host, and B would settle without the publication read below. The
+        // hang guard is the bound; the recipe keeps its own budget.
+        let b =
+            rig.source
+                .lock()
+                .await
+                .mutate(USER, SID.into(), request, Instant::now() + HANG_GUARD);
         tokio::pin!(b);
         std::future::poll_fn(|cx| {
             assert!(b.as_mut().poll(cx).is_pending());
@@ -3069,23 +3126,13 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
         );
         release.store(true, Ordering::Release);
         assert_eq!(a.await["result"]["status"], 1);
-        let event_a: Value = serde_json::from_slice(
-            &crate::service_frame::read_payload(&mut client)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        let event_a = next_frame(&mut client, "publication of A").await;
         assert_eq!(event_a["status"]["confirmedState"]["performance"], 1);
         let timestamp = rig.reader.last_completed_for_tests();
         assert!(timestamp.is_some());
         let (result, _) = b.await.unwrap();
         assert_eq!(result.status, 2);
-        let event_b: Value = serde_json::from_slice(
-            &crate::service_frame::read_payload(&mut client)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        let event_b = next_frame(&mut client, "publication of B").await;
         assert_eq!(
             event_b["status"]["confirmedState"],
             event_a["status"]["confirmedState"]
@@ -10699,9 +10746,19 @@ mod request_triggers;
 #[path = "thermal_policy.rs"]
 mod thermal_policy;
 
+#[cfg(feature = "service-battery-policy-v1")]
+#[path = "fan_publication.rs"]
+mod fan_publication;
+#[cfg(feature = "service-firmware-override-v1")]
+#[path = "firmware_override.rs"]
+mod firmware_override;
+
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness.rs"]
 mod display_brightness;
 #[cfg(feature = "service-fan-stop-v1")]
 #[path = "fan_stop.rs"]
 mod fan_stop;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "fan_stop_guardian.rs"]
+mod fan_stop_guardian;

@@ -657,7 +657,7 @@ pub(crate) const TRUSTED_INSTALLER: &[u8] = &[
     87, 0, 119, 110, 192, 2, 100, 135,
 ];
 const OBJECT_AND_CONTAINER_INHERIT: u8 = 0x03;
-const INHERIT_ONLY_ACE: u8 = 0x08;
+pub(crate) const INHERIT_ONLY_ACE: u8 = 0x08;
 const DIRECTORY_ACE_FLAGS: u8 = 0x1f;
 const INHERITED_ACE: u8 = 0x10;
 const SAFE_RECORD_RIGHTS: u32 =

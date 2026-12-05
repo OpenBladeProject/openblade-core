@@ -287,6 +287,10 @@ impl ObservedStatus {
         );
         let fan_stop_evidence =
             has_fan_stop_evidence(evidence.as_ref().map(|current| &current.device));
+        // The guardian controller's projection reads the evidence from the
+        // handle it shares with this status (`current_policy`).
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        self.fan_stop_startup.set_evident(fan_stop_evidence);
         // The pending restore the last status reported stands until a
         // journal read establishes another (`HyperBoostStatus::resolved`).
         // Nothing observed establishes none of the members and keeps it,
@@ -525,6 +529,42 @@ pub(super) fn native_status_source(
             inner.fan_stop_startup = mailbox.fan_stop_startup();
             inner.fan_stop_startup.load_windows();
         }
+        // The guardian controller over managed's Windows client
+        // (`WindowsFanStopGuardianClient`), with the startup disposition read
+        // above. The client reports the guardian unavailable, and starts
+        // nothing, when its installation checks fail; its availability reads
+        // the reviewed contract and running EC firmware from the host's
+        // registry and SMBIOS, opening no device.
+        // The pump's input is the continuity the maintenance pass publishes.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        {
+            use openblade_platform_windows::fan_stop_admission::{
+                PROCESS_X64, WindowsAdmissionReaders,
+            };
+            use openblade_windows_host::fan_stop_client::{self, Continuation};
+            let lifetime = origin.clone();
+            let continuity = Arc::new(super::thermal_mutation::FanStopContinuity::new(move || {
+                lifetime.verify().is_err() || lifetime.lifecycle.low_power_or_unknown()
+            }));
+            let pump = continuity.clone();
+            let client = fan_stop_client::windows::installed(
+                inner.fan_stop_startup.disposition(),
+                || {
+                    super::thermal_mutation::fan_stop_availability(
+                        PROCESS_X64,
+                        &WindowsAdmissionReaders,
+                        &WindowsAdmissionReaders,
+                    )
+                },
+                move || pump.admission(),
+            );
+            runtime.compose_fan_stop(
+                Arc::from(client),
+                &mailbox,
+                continuity,
+                super::thermal_mutation::new_fan_stop_operation,
+            );
+        }
         GuardedStatus {
             inner,
             power_epoch: None,
@@ -579,6 +619,7 @@ pub(super) trait StatusOrigin: Send + Sync {
     fn normal_stop(&self) {
         self.revoke();
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn admit_owned_stop(&self) -> io::Result<()> {
         Err(io::ErrorKind::PermissionDenied.into())
     }
@@ -598,6 +639,7 @@ impl StatusOrigin for crate::loaded_origin::Origin {
     fn normal_stop(&self) {
         self.revoke_for_stop()
     }
+    #[cfg(feature = "service-thermal-mutation-v1")]
     fn admit_owned_stop(&self) -> io::Result<()> {
         self.verify_owned_stop()
     }
@@ -711,7 +753,8 @@ impl GuardedStatus {
     feature = "service-profile-triggers-v1",
     feature = "service-fan-stop-v1",
     feature = "service-performance-shortcut-v1",
-    feature = "service-hyperboost-v1"
+    feature = "service-hyperboost-v1",
+    feature = "service-firmware-override-v1"
 ))]
 fn publish_reconciled(
     publisher: &watch::Sender<Arc<Publication>>,
@@ -743,7 +786,8 @@ fn publish_preview(
     feature = "service-performance-shortcut-v1",
     feature = "service-hyperboost-v1",
     feature = "service-lighting-v1",
-    feature = "service-one-shot-laptop-controls-v1"
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-firmware-override-v1"
 ))]
 fn publish_next(
     publisher: &watch::Sender<Arc<Publication>>,
@@ -779,6 +823,14 @@ fn publish_recovery(
     Ok(())
 }
 impl StatusSource for GuardedStatus {
+    // Every served request passes here with its caller's pair before it is
+    // dispatched (`readiness::admit_user`).
+    #[cfg(feature = "service-fan-stop-v1")]
+    fn admit_user(&mut self, caller: Caller, sid: &str) {
+        if let Some(runtime) = &self.mutation {
+            runtime.admit_fan_stop_pair(&caller, sid);
+        }
+    }
     #[cfg(feature = "service-lifecycle-shutdown-v1")]
     fn shutdown(
         &self,
@@ -907,6 +959,74 @@ impl StatusSource for GuardedStatus {
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn low_power_wake(&self) -> Option<Arc<tokio::sync::Notify>> {
         self.origin.low_power_wake()
+    }
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn fan_stop_wake(&self) -> Option<watch::Receiver<u64>> {
+        Some(self.mutation.as_ref()?.fan_stop_service()?.changes())
+    }
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn maintain_fan_stop(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            // Only fatal admission evidence stops the Service. A changed
+            // controller status is published on the latest one.
+            let maintained = runtime.maintain_fan_stop(&mailbox).await?;
+            if maintained.changed {
+                let latest = publisher.borrow().active.clone();
+                publish_reconciled(&publisher, &mailbox, latest)?;
+            }
+            // A message is one publication's, as a one-shot reply's is: the
+            // projection composes the status message anew each time.
+            if let Some(message) = maintained.message {
+                let latest = publisher.borrow().active.clone();
+                publish_next(&publisher, latest.with_status_message(message))?;
+            }
+            // The `canStop` supply read: one observation on the read lane,
+            // as the convergence loop's own read is made, carrying the
+            // supply query and no live reading. A busy reader skips it and the
+            // next pass asks again; a failed or late read is no reading, and
+            // bounds the next one as a read would (`Supply::refresh_due`).
+            if maintained.observe {
+                use super::mailbox_read::fan_stop_supply::{REFRESH_BUDGET, scope_fan_stop_supply};
+                let deadline = Instant::now() + REFRESH_BUDGET;
+                let current = publisher.borrow().active.clone();
+                let observe =
+                    scope_fan_stop_supply(|| mailbox.observe(current, deadline, publisher.clone()));
+                if let Ok(Err(error)) = timeout_at(deadline, observe).await
+                    && super::thermal_mutation::is_fatal_admission(&error)
+                {
+                    return Err(error);
+                }
+            }
+            Ok(())
+        }))
+    }
+    #[cfg(feature = "service-fan-stop-automatic-v1")]
+    fn monitor_fan_stop(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            // The run judges the latest publication: its confirmed preset,
+            // its potential controllers and the fan intent it shows.
+            let status = publisher.borrow().active.clone();
+            if runtime.automatic_fan_stop(&mailbox, &status).await? {
+                let latest = publisher.borrow().active.clone();
+                publish_reconciled(&publisher, &mailbox, latest)?;
+            }
+            Ok(())
+        }))
+    }
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn release_fan_stop(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            runtime.stop_fan_stop(&mailbox).await;
+            Ok(())
+        }))
     }
     #[cfg(feature = "service-lighting-v1")]
     fn maintain_lighting(&mut self, now: Instant) -> Option<super::Reconciling> {
@@ -1089,13 +1209,11 @@ impl StatusSource for GuardedStatus {
                     if let Some(status) = status {
                         let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
                         if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                            // The fan step projected its own policy; the drift
-                            // its readback confirmed is published as every
+                            // The fan step projected its own thermal policy; the
+                            // rest, the saved Battery family and the drift its
+                            // readback confirmed included, is projected as every
                             // other status's is.
-                            #[cfg(feature = "service-profile-triggers-v1")]
-                            {
-                                status = reader.with_drift(status)?;
-                            }
+                            status = reader.project_beside_thermal(status)?;
                             reader.retain_mutation(&status);
                         }
                         status.set_observation_revision(
@@ -1294,13 +1412,9 @@ impl StatusSource for GuardedStatus {
                         }
                         _ => FanStopRequest::Resume,
                     };
-                    let message = publisher
-                        .borrow()
-                        .active
-                        .fan_stop_message()
-                        .map(str::to_owned);
+                    let observed = publisher.borrow().active.clone();
                     let (outcome, changed) = runtime
-                        .fan_stop(mailbox.clone(), caller, sid, request, message)
+                        .fan_stop(mailbox.clone(), caller, sid, request, observed, deadline)
                         .await?;
                     if !changed {
                         return Ok((outcome, None));
@@ -1308,6 +1422,25 @@ impl StatusSource for GuardedStatus {
                     // Managed publishes the saved settings, profile and
                     // automation state with its reply: project this user
                     // again on the latest status.
+                    let latest = publisher.borrow().active.clone();
+                    let status = publish_reconciled(&publisher, &mailbox, latest)?;
+                    Ok((outcome, Some(status)))
+                }
+                // Managed `SetFirmwareCompatibilityOverrideAsync`
+                // (`Runtime::set_firmware_override`): it publishes the saved
+                // value with its reply, so this user is projected again on
+                // the latest status.
+                #[cfg(feature = "service-firmware-override-v1")]
+                crate::service_status::StatusRequest::SetFirmwareCompatibilityOverride {
+                    enabled,
+                    ..
+                } => {
+                    let (outcome, stored) = runtime
+                        .set_firmware_override(mailbox.clone(), caller, sid, enabled)
+                        .await?;
+                    if !stored {
+                        return Ok((outcome, None));
+                    }
                     let latest = publisher.borrow().active.clone();
                     let status = publish_reconciled(&publisher, &mailbox, latest)?;
                     Ok((outcome, Some(status)))

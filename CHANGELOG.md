@@ -9,6 +9,19 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 - When Razer software may be blocking laptop controls, OpenBlade lists what it found and asks whether to stop it. After you confirm, OpenBlade checks laptop access again. ([#1034](https://github.com/OpenBladeProject/openblade-core/pull/1034))
 
+### Changed
+
+- **Help add support** now opens OpenBlade's laptop support request form, where you attach the saved identity report. It no longer sends you to Synapse Observer. ([#1043](https://github.com/OpenBladeProject/openblade-core/pull/1043))
+
+### Fixed
+
+- Source-reviewed laptops, such as the Blade 16 (2023, RZ09-0483), are recognized again while Razer services such as Chroma SDK run. They now handle running Razer software the same way as the Blade 16 (2026) and Blade 16 (2025). ([#1046](https://github.com/OpenBladeProject/openblade-core/pull/1046))
+- Display settings now list every refresh rate the built-in screen supports, such as 60 Hz and 144 Hz on the Blade 14 (2021, RZ09-0370). Before, laptops whose screen does not use the newer DisplayID timing format showed only the current rate. ([#1044](https://github.com/OpenBladeProject/openblade-core/pull/1044))
+- Experimental Razer-driver media keys no longer stop working when the laptop freezes briefly around a display or power change on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528) and Blade 18 (2023, RZ09-0484). OpenBlade restarts its key helper on its own. ([#1035](https://github.com/OpenBladeProject/openblade-core/pull/1035))
+- Experimental Razer-driver media keys no longer stop working when the active window changes while you press a function key, for example when Alt+F4 closes a window, on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528) and Blade 18 (2023, RZ09-0484). ([#1047](https://github.com/OpenBladeProject/openblade-core/pull/1047))
+
+- Experimental fan Stop on Blade 16 (2026, RZ09-0581) no longer refuses to start when the keyboard reports a nonzero HID firmware version. ([#1039](https://github.com/OpenBladeProject/openblade-core/pull/1039))
+
 ## [0.78.1-nightly.119] - 2026-11-30
 
 ### Added

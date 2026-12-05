@@ -48,6 +48,14 @@ impl Bounds {
             poll_interval_ms: (timeout + per_poll - 1) / per_poll,
         })
     }
+
+    pub(super) const fn timeout(&self) -> Duration {
+        Duration::from_nanos(self.timeout.unsigned_abs() * 100)
+    }
+
+    pub(super) const fn poll_interval(&self) -> Duration {
+        Duration::from_millis(self.poll_interval_ms.unsigned_abs())
+    }
 }
 
 /// Managed `Readable`: the typed fields a transaction may read.

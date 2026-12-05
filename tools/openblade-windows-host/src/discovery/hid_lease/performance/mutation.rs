@@ -90,6 +90,13 @@ pub(crate) trait Permit: Send + Sync {
     fn one_shot(&self) -> Option<&super::OneShotJob> {
         None
     }
+    /// The read-only Fan Stop entry job this permit carries, if it is one
+    /// (`Reader::apply_fan_stop_entry`). Its pair is the job's observation;
+    /// its supply travels through the job.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fn fan_stop_entry(&self) -> Option<&super::FanStopEntryJob> {
+        None
+    }
     /// Admits a lighting job at class `power`, which the job classified under
     /// its own admission (`Reader::lighting_power`), and stores its intent:
     /// whether the intent was stored, and so whether the job may continue.
@@ -441,6 +448,12 @@ impl<P: Port> Reader<P, ReadAdmission> {
             self.apply_one_shot(permit, job, limit).await;
             return None;
         }
+        // The Fan Stop entry reads the pair and the adapter and sends no
+        // setter.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(job) = permit.fan_stop_entry() {
+            return self.apply_fan_stop_entry(permit, job, limit).await;
+        }
         if let Some(enabled) = permit.temporary_target() {
             self.apply_temporary_charge(permit, enabled, limit).await;
             return None;
@@ -727,9 +740,7 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         acknowledge(&frame[1..])?;
         permit.record(acknowledged).ok()
     }
@@ -1021,38 +1032,42 @@ impl Power {
         }
     }
 }
-fn watts(level: u8) -> Option<u16> {
-    const LEVELS: [u16; 16] = [
-        0, 40, 45, 60, 65, 80, 90, 100, 120, 130, 150, 180, 200, 230, 250, 310,
-    ];
-    match level {
-        0x11 => Some(280),
-        0x12 => Some(330),
-        0x13 => Some(400),
-        _ => LEVELS.get(level as usize).copied(),
-    }
-}
-impl<P: Port> Attempt<'_, P, ReadAdmission> {
+use openblade_protocol::adapter_power::{AdapterPowerQuery, watts};
+// Any admission: the observation job sends it too (`fan_stop_supply`).
+impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
+    /// One 07/8C reading: a checkpoint, then the exchange (`exchange_power`).
     pub(super) async fn read_power(
         &mut self,
         id: u8,
-        authorize: Authorize<'_, ReadAdmission>,
-        admission: ReadAdmission,
+        authorize: Authorize<'_, A>,
+        admission: A,
         limit: Limit<'_>,
     ) -> Option<Power> {
         self.checkpoint(authorize, admission, limit).ok()?;
-        let query = RazerReport::create(id, 7, 0x8c, &[0, 0]).ok()?;
+        self.exchange_power(id, authorize, admission, limit).await
+    }
+
+    /// The 07/8C exchange alone: its SET, settle, reply checkpoint, GET and
+    /// decode. The caller has passed its own checkpoint just before it.
+    pub(super) async fn exchange_power(
+        &mut self,
+        id: u8,
+        authorize: Authorize<'_, A>,
+        admission: A,
+        limit: Limit<'_>,
+    ) -> Option<Power> {
+        // The protocol crate's shared 07/8C query (the guardian's too).
+        let query = AdapterPowerQuery::new(id);
         let mut frame = [0; FRAME_LENGTH];
         frame[1..].copy_from_slice(&query.encode());
+        let query = query.request();
         self.transfer(Transfer::SendGetter(frame), limit)
             .await
             .ok()?;
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, frame) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || frame[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &frame)?;
         // A correlated terminal rejection completed the query without wattage;
         // every other validation failure is no reading at all.
         if query.is_completed_rejection(&frame[1..]) {

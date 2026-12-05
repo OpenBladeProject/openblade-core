@@ -64,7 +64,10 @@ impl Clean {
 /// is written: two origin ticks. An older one writes nothing until the next
 /// tick confirms a fresh one (`Runtime::stream_frame`).
 const CLEAN_READING_AGE: Duration = Duration::from_secs(1);
-/// The bound on one stream frame, from its render to its completion.
+/// The bound on one stream frame, from its render to its completion. The
+/// automatic Fan Stop decision waits this long for the operation gate a
+/// frame holds (`DECISION_WAIT` in `fan_stop_automatic.rs`): change both
+/// together.
 const FRAME_BUDGET: Duration = Duration::from_millis(500);
 /// The bound on a request's open of the stream's collection, within the
 /// request's deadline: a selection that does not finish in time is cancelled
@@ -278,6 +281,14 @@ impl Runtime {
         };
         // A defensive backstop: the latch already ended the renderer.
         if lighting.latched() {
+            return Ok(Next::Wake);
+        }
+        // Managed writes no frame while its Fan Stop guardian blocks ordinary
+        // hardware (ServiceControlRuntime.cs 14432). The clean reading a
+        // frame needs already ends with the pause; this refuses the frames a
+        // reading taken just before the delegation would still admit.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if self.fan_stop_blocks_hardware() {
             return Ok(Next::Wake);
         }
         let observed = |stream: &Stream| ticks(stream.started, now + started.elapsed());

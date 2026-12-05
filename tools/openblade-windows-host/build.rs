@@ -218,6 +218,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor its guardian client, which runs an owned Stop.
+        let capabilities = if role == "service" && has("service-fan-stop-guardian-client-v1") {
+            format!("{capabilities},service-fan-stop-guardian-client-v1")
+        } else {
+            capabilities
+        };
         // Nor GPU clock tuning, which writes NVIDIA driver state through NVML.
         let capabilities = if role == "service" && has("service-gpu-clock-tuning-v1") {
             format!("{capabilities},service-gpu-clock-tuning-v1")
@@ -269,6 +275,13 @@ fn main() {
         };
         let capabilities = if role == "service" && has("service-session-power-relay-v1") {
             format!("{capabilities},service-session-power-relay-v1")
+        } else {
+            capabilities
+        };
+        // Nor the firmware compatibility override, which saves the user's
+        // configuration.
+        let capabilities = if role == "service" && has("service-firmware-override-v1") {
+            format!("{capabilities},service-firmware-override-v1")
         } else {
             capabilities
         };

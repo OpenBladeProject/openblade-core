@@ -47,9 +47,10 @@
 //! all publish null, as managed does. A value the managed codec refuses
 //! (above 115 C) is published as null rather than refusing the whole reply.
 use super::gpu_temperature::{Pending, RESERVE};
+use crate::pawnio;
 #[cfg(windows)]
 use openblade_windows_host::cpu_worker::windows::Admission;
-use openblade_windows_host::cpu_worker::{PrivateChild, READ_TIMEOUT, Supervisor};
+use openblade_windows_host::cpu_worker::{PrivateChild, Supervisor};
 use std::{cell::RefCell, io};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -59,9 +60,6 @@ use tokio::{
     },
     time::Instant,
 };
-
-#[path = "pawnio.rs"]
-mod pawnio;
 
 struct Request {
     reply: oneshot::Sender<Option<i32>>,
@@ -113,8 +111,9 @@ impl Host {
 
     /// The installed helper behind the PawnIO admission. Its directory is
     /// resolved for each launch, so a failure there is a failed start that
-    /// the launcher records and the back-off retries.
-    #[cfg(windows)]
+    /// the launcher records and the back-off retries. No test build has it:
+    /// the PawnIO machine it inspects does not exist there.
+    #[cfg(all(windows, not(test)))]
     pub(super) fn installed() -> Self {
         use openblade_windows_host::cpu_worker::windows::InstalledLauncher;
         Self::admitted_by(pawnio::Windows, |admission| {
@@ -129,9 +128,7 @@ impl Host {
     where
         M: pawnio::Machine + Send + Sync + 'static,
     {
-        launch(std::sync::Arc::new(move || {
-            pawnio::verify_available(&machine).map(drop)
-        }))
+        launch(std::sync::Arc::new(pawnio::admission(machine)))
     }
 
     fn with_state(state: State) -> Self {
@@ -143,9 +140,25 @@ impl Host {
 
     /// A sample for an observation that publishes by `deadline`, or None
     /// without a source, while a sample runs and another waits, after Stop,
-    /// or without time for one. The first request starts the task.
+    /// or without time for one.
     pub(super) fn request(&self, deadline: Instant) -> Option<Pending> {
-        let until = deadline.checked_sub(RESERVE)?;
+        self.request_until(deadline.checked_sub(RESERVE)?)
+    }
+
+    /// A sample whose time ends at `until`, or None without a source, while
+    /// a sample runs and another waits, after Stop, or once `until` has
+    /// passed.
+    pub(super) fn request_until(&self, until: Instant) -> Option<Pending> {
+        Some(self.reserve_until(until)?.request())
+    }
+
+    /// The waiting place of a sample whose time ends at `until`, taken
+    /// before the request is made, or None as `request_until` refuses. The
+    /// automatic Fan Stop sample holds its CPU half's place here while it
+    /// asks the GPU worker, so a refusal there queues nothing on either
+    /// (`ReadSource::fan_stop_temperatures`); it shares the helper and the
+    /// queue with live readings. The first reservation starts the task.
+    pub(super) fn reserve_until(&self, until: Instant) -> Option<Reservation> {
         if until <= Instant::now() || *self.stopped.borrow() {
             return None;
         }
@@ -161,9 +174,8 @@ impl Host {
         let State::Running(requests) = &*state else {
             return None;
         };
-        let (reply, receiver) = oneshot::channel();
-        match requests.try_send(Request { reply, until }) {
-            Ok(()) => Some(Pending::new(receiver, until)),
+        match requests.clone().try_reserve_owned() {
+            Ok(place) => Some(Reservation { place, until }),
             Err(TrySendError::Full(_)) => None,
             Err(TrySendError::Closed(_)) => {
                 *state = State::Absent;
@@ -177,6 +189,25 @@ impl Host {
     pub(super) fn stop(&self) {
         self.stopped.send_replace(true);
         *self.state.borrow_mut() = State::Absent;
+    }
+}
+
+/// A reader's waiting place, held until its request is made. Dropping it
+/// unused frees the place and asks for nothing.
+pub(super) struct Reservation {
+    place: mpsc::OwnedPermit<Request>,
+    until: Instant,
+}
+
+impl Reservation {
+    /// The request in the reserved place.
+    pub(super) fn request(self) -> Pending {
+        let (reply, receiver) = oneshot::channel();
+        self.place.send(Request {
+            reply,
+            until: self.until,
+        });
+        Pending::new(receiver, self.until)
     }
 }
 
@@ -209,18 +240,14 @@ async fn run<S>(
         if request.unwanted() {
             continue;
         }
-        let started = Instant::now();
-        let sample = tokio::select! {
+        let celsius = tokio::select! {
             biased;
             // Dropping a sample that may have reached the helper retires it.
             _ = stopped.wait_for(|stopped| *stopped) => break,
-            sample = supervisor.sample(&mut attach) => sample,
+            // Ages from its own request; a sample older than one read budget
+            // is not a fresh reading.
+            celsius = supervisor.sample_fresh(&mut attach) => celsius.map(i32::from),
         };
-        // Ages from its own request; a sample older than one read budget is
-        // not a fresh reading.
-        let celsius = sample
-            .and_then(|sample| sample.celsius_for(started, Instant::now(), READ_TIMEOUT))
-            .map(i32::from);
         if Instant::now() < request.until {
             let _ = request.reply.send(celsius);
         }

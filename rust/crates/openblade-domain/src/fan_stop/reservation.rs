@@ -16,6 +16,7 @@
 //! the schema and the transitions.
 
 use super::FanStopSettings;
+use super::guardian::Snapshot;
 use serde::Deserialize;
 use std::fmt::Write as _;
 use std::io;
@@ -26,6 +27,8 @@ use std::vec::Vec;
 pub const DIRECTORY: &str = "FanStopGuardian";
 /// The reservation of an operation that has not been resolved.
 pub const PENDING: &str = "pending.json";
+/// The owner's terminal result in its run root, `{N}\owner-result.json`.
+pub const OWNER_RESULT: &str = "owner-result.json";
 /// Managed `FanStopGuardianTransport.MaximumFrameBytes`.
 pub const MAXIMUM_BYTES: usize = 8192;
 
@@ -71,6 +74,19 @@ impl OperationId {
             value = value << 4 | u128::from(digit);
         }
         Some(Self(value))
+    }
+
+    /// Managed `Guid.TryParseExact(text, "N")`: exactly 32 hex digits, any
+    /// case, as the Service passes an operation to the guardian process.
+    pub fn parse_compact(text: &str) -> Option<Self> {
+        if text.len() != 32 {
+            return None;
+        }
+        text.bytes()
+            .try_fold(0u128, |value, byte| {
+                Some(value << 4 | u128::from(char::from(byte).to_digit(16)?))
+            })
+            .map(Self)
     }
 
     /// The `N` format: 32 lowercase hex digits, as managed names receipts.
@@ -271,6 +287,9 @@ pub trait Files: Inspect {
     fn read(&self, name: &str, limit: usize) -> io::Result<Vec<u8>>;
     /// Renames `from` to `to` in the store, refusing an existing `to`.
     fn rename(&self, from: &str, to: &str) -> io::Result<()>;
+    /// Verifies `operation`'s run root and its [`OWNER_RESULT`], then reads
+    /// at most `limit + 1` bytes of it.
+    fn read_owner_result(&self, operation: OperationId, limit: usize) -> io::Result<Vec<u8>>;
 }
 
 /// Managed `InspectStartup`: Clear without a store or without a pending
@@ -315,6 +334,24 @@ pub fn finish(files: &impl Files, operation: OperationId) -> io::Result<()> {
         PENDING,
         &std::format!("{}.completed.json", operation.compact()),
     )
+}
+
+/// Managed `ReadOwnerResult`: the owner's durable terminal status for
+/// `operation`, at most [`MAXIMUM_BYTES`], decoded as the Service decodes a
+/// live status (`guardian::Snapshot::decode`) after a UTF-8 byte order
+/// mark, which a stream read skips. It must name `operation`, and the
+/// decode refuses a claimed owner exit.
+pub fn read_owner_result(files: &impl Files, operation: OperationId) -> io::Result<Snapshot> {
+    let bytes = files.read_owner_result(operation, MAXIMUM_BYTES)?;
+    if bytes.is_empty() || bytes.len() > MAXIMUM_BYTES {
+        return Err(invalid("Invalid owner result size."));
+    }
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let result = Snapshot::decode(body)?;
+    if result.operation != operation {
+        return Err(invalid("Owner result identity is invalid."));
+    }
+    Ok(result)
 }
 
 /// Managed `AbandonBeforeLaunch`: the matching reservation becomes its

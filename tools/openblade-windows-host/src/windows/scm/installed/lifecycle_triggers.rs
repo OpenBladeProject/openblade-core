@@ -265,16 +265,28 @@ impl Runtime {
     /// attempt for that cause from `status`, which is read only then. Returns
     /// the reconciliation's status, to publish as a report's is.
     ///
-    /// A tick that finds the mutation gate held reads nothing and keeps its
-    /// state but its time, so the transition is seen by a later tick; the
-    /// request holding the gate may have settled the debt by then. Debts
-    /// change only under the gate, so a request's own settlement cannot
-    /// overwrite a debt this tick owed, or the reverse.
+    /// A tick that finds the mutation gate held reads only the low-power
+    /// gate's generation, for automatic Fan Stop's resume boundary, and
+    /// keeps its state but its time, so the transition is seen by a later
+    /// tick; the request holding the gate may have settled the debt by then.
+    /// Debts change only under the gate, so a request's own settlement
+    /// cannot overwrite a debt this tick owed, or the reverse.
     pub(in super::super::super) async fn reconcile_lifecycle(
         &self,
         mailbox: &MailboxSource,
         status: impl FnOnce() -> Snapshot,
     ) -> io::Result<Option<Snapshot>> {
+        let gate = self
+            .low_power
+            .get()
+            .map_or(Some(0), |read| read().map(|t| t.generation));
+        // Managed pauses an armed automatic Fan Stop at the power event's
+        // ingress (`BeginResumeValidationAsync`, ServiceControlRuntime.cs
+        // 13679), without the operation gate, so an enable or resume waiting
+        // for it cannot arm over the boundary. A gap only a sleep explains
+        // is judged under the gate below.
+        #[cfg(feature = "service-fan-stop-v1")]
+        self.fan_stop_gate(gate);
         let Ok(_serial) = self.gate.try_lock() else {
             // The Service is running while a request holds the gate: no gap,
             // unless the gap before it already is one.
@@ -288,29 +300,47 @@ impl Runtime {
         };
         verify_retained_failure(&self.fatal)?;
         let mark = Mark {
-            gate: self
-                .low_power
-                .get()
-                .map_or(Some(0), |read| read().map(|t| t.generation)),
+            gate,
             power: self.power_generation.get().and_then(|read| read()),
         };
         let epoch = self.admission_epoch();
         let low = self.gate() == Gate::Low;
         let now = Instant::now();
         let prior = self.lifecycle.borrow().clone();
-        let (console, activation) =
+        let (console, activated) =
             self.observe_console(prior.as_ref().map(|tick| &tick.console), epoch, low, now);
-        let (causes, expired, mut pending) = match &prior {
+        let activation = activated.is_some();
+        let (causes, slept, expired, mut pending) = match &prior {
             // The first tick has no transition to compare, only the console
             // user's activation.
-            None => (Causes::default(), false, None),
+            None => (Causes::default(), false, false, None),
             Some(prior) => {
                 let causes = Causes::between(prior.mark, mark);
                 let slept = now.saturating_duration_since(prior.at) >= SLEPT;
                 let expired = self.renew_or_expire_lease(causes.boundary || slept || low);
-                (causes, expired, prior.pending)
+                (causes, slept, expired, prior.pending)
             }
         };
+        // Managed's automatic Fan Stop pauses at the same transitions: a gap
+        // only a sleep explains (`BeginResumeValidationAsync`,
+        // ServiceControlRuntime.cs 13679; a gate boundary paused above), a
+        // lease expiry (`ExpireApplicationContextAsync`, 2364) and the
+        // console user's activation (`ActivateUserAsync`, 1699).
+        #[cfg(feature = "service-fan-stop-v1")]
+        {
+            use openblade_domain::fan_stop::eligibility::Boundary;
+            if slept {
+                self.fan_stop_boundary(Boundary::Session);
+            }
+            if expired {
+                self.fan_stop_boundary(Boundary::Mode);
+            }
+            if let Some((sid, session)) = &activated {
+                self.activate_fan_stop(sid, *session);
+            }
+        }
+        #[cfg(not(feature = "service-fan-stop-v1"))]
+        let _ = slept;
         // The last gate boundary, for the resume window of a later power
         // change (`Pending::resume`).
         let boundary = if causes.boundary {
@@ -419,47 +449,48 @@ impl Runtime {
 
     /// Reads the console user when it may have changed: at the first tick,
     /// after the write epoch moved, and every `UNNAMED_POLL` while none is
-    /// known. Says whether a user other than the last one activated is now
-    /// the console user. In low power it reads nothing: no attempt runs
-    /// there, and the notice that clears the gate also moves the epoch, so
-    /// the first clear tick reads. Test composition without a console probe
-    /// activates no one.
+    /// known. Gives the console pair when a user other than the last one
+    /// activated is now the console user. In low power it reads nothing: no
+    /// attempt runs there, and the notice that clears the gate also moves the
+    /// epoch, so the first clear tick reads. Test composition without a
+    /// console probe activates no one.
     fn observe_console(
         &self,
         prior: Option<&Console>,
         epoch: Option<u64>,
         low: bool,
         now: Instant,
-    ) -> (Console, bool) {
+    ) -> (Console, Option<(String, u32)>) {
         let last = prior.cloned().unwrap_or_default();
         let Some(read) = self.console.get() else {
-            return (last, false);
+            return (last, None);
         };
         let current = last.read.is_some_and(|(read, at)| {
             read == epoch && (last.known || now.saturating_duration_since(at) < UNNAMED_POLL)
         });
         if low || current {
-            return (last, false);
+            return (last, None);
         }
         let read_at = Some((epoch, now));
-        let Some((sid, _)) = read() else {
+        let Some((sid, session)) = read() else {
             return (
                 Console {
                     known: false,
                     read: read_at,
                     ..last
                 },
-                false,
+                None,
             );
         };
-        let activation = last.activated.as_deref() != Some(sid.as_str());
+        let activated =
+            (last.activated.as_deref() != Some(sid.as_str())).then(|| (sid.clone(), session));
         (
             Console {
                 known: true,
                 activated: Some(sid),
                 read: read_at,
             },
-            activation,
+            activated,
         )
     }
 
@@ -520,6 +551,19 @@ impl Runtime {
         // so either refusal is retried once it clears (`Pending::gpu_pending`,
         // `Pending::paused`).
         let deadline = Instant::now() + crate::service_frame::RECONCILE_BUDGET;
+        // Managed `HandleGuardianPowerBoundaryAsync`: an owned Fan Stop keeps
+        // a boundary to battery or to a supply only its owner may classify,
+        // and the pause below then parks this debt until the owner releases;
+        // a known stronger supply returns the fans to Auto first.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        {
+            use openblade_domain::fan_stop::eligibility::power;
+            let source = match fresh.on_battery() {
+                Some(true) => power::BATTERY,
+                _ => power::EXTERNAL_UNKNOWN,
+            };
+            self.fan_stop_power_boundary(reader, source, deadline).await;
+        }
         let paused = reader.laptop_control_pause().is_some();
         let pause = write_pause(reader, &storage)?;
         let classes =
@@ -693,12 +737,6 @@ impl Runtime {
     #[cfg(test)]
     pub(in super::super::super) fn lifecycle_unnamed_poll() -> std::time::Duration {
         UNNAMED_POLL
-    }
-
-    /// Holds the mutation gate, as a request in flight does.
-    #[cfg(test)]
-    pub(in super::super::super) fn hold_mutation_gate(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.gate.try_lock().unwrap()
     }
 }
 

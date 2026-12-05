@@ -251,8 +251,9 @@ jobs:
           cargo clippy --locked -p openblade-domain --features hyperboost,thermal-history --all-targets --target ${{ matrix.target }} -- -D warnings
 
       # The Fan Stop domain (thermal policy, guardian reservation store, direct-duty
-      # journal and operation, safety sampler, reviewed contracts and the typed EC
-      # mailbox over a scripted byte port) against the vectors the managed Service
+      # journal and operation, safety sampler, reviewed contracts, the typed EC
+      # mailbox over a scripted byte port, the guardian admission decisions and
+      # the automatic Stop cool timer) against the vectors the managed Service
       # and Capture tests record. It is pure: no test runs a real supplier or port.
       - name: Test and lint the domain fan-stop feature
         if: ${{ !matrix.part }}
@@ -260,6 +261,22 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --locked -p openblade-domain --features fan-stop --target ${{ matrix.target }}
+          # The cool timer's unit tests and managed replay, one run each, so a
+          # selection that matches no test fails the step.
+          foreach ($selection in @(@('--lib', '--', 'fan_stop::automatic'), @('--test', 'fan_stop_automatic_vectors'))) {
+            # Capture the exit code instead of throwing, so the output is printed first.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = cargo test --locked -p openblade-domain --features fan-stop --target ${{ matrix.target }} @selection
+            $exit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $output
+            if ($exit -ne 0) {
+              throw "$selection failed in the domain fan-stop build (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok\. [1-9]')) {
+              throw "No $selection tests ran in the domain fan-stop build."
+            }
+          }
           cargo clippy --locked -p openblade-domain --features fan-stop --all-targets --target ${{ matrix.target }} -- -D warnings
 
       # The workspace build leaves the production Session GPU close backend
@@ -274,6 +291,40 @@ jobs:
             cargo test --locked -p openblade-platform-windows --features $features --target ${{ matrix.target }}
             cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
+
+      # The workspace build also leaves the Fan Stop guardian admission readers
+      # and driver pin off. Their tests use scripted values and private temporary
+      # files only; none reads the registry, firmware tables, SCM, power or
+      # session state, or opens a device.
+      - name: Test and lint the Windows Fan Stop admission readers
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features fan-stop-admission --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features fan-stop-admission --all-targets --target ${{ matrix.target }} -- -D warnings
+
+      # The Fan Stop InpOut mailbox port is off by default too. Its tests drive a
+      # scripted device and the managed port vectors; none opens the InpOut device or
+      # issues an IOCTL.
+      - name: Test and lint the Windows Fan Stop InpOut port
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features fan-stop-port --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features fan-stop-port --all-targets --target ${{ matrix.target }} -- -D warnings
+
+      # The shared control HID feature-report transport is off by default as well.
+      # Its tests use scripted reports only; none opens a HID collection or issues
+      # an IOCTL.
+      - name: Test and lint the Windows control HID transport
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features control-hid-feature-report --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features control-hid-feature-report --all-targets --target ${{ matrix.target }} -- -D warnings
 
       - name: Test the macOS discovery pilot
         if: runner.os == 'macOS'
@@ -333,6 +384,74 @@ jobs:
           # The inert fixture smoke is the only test of the real process exit
           # signal and pipe ownership. It launches only the test fixture.
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --features cpu-worker-fixture --test cpu_worker_windows -- --include-ignored
+
+      # The Fan Stop guardian owner and its process shell compile only in
+      # their own feature, which no Service or Agent build may enable, with
+      # the guardian binary. Their tests drive the owned Stop and the shell
+      # over offline fakes; nothing opens InpOut, a HID device or SCM, and
+      # no process, job or semaphore is created. The guardian's Windows host
+      # adds slice 5a's port; its tests run the journal in a temporary
+      # directory and the adapter query and sampler over scripted channels
+      # and sources. Its production temperature source reads through the
+      # Service's readers, compiled into the library from the same files, so
+      # their tests run in this build too: the GPU sampler, the NVML gate,
+      # the PawnIO admission, the driver trust and the helper transport, with
+      # the guard that no test names a real supplier
+      # (fan_stop_host::temperature). The binary composes the shell, the
+      # owner and the Windows host; clippy --bins checks it and no step runs it.
+      - name: Test and lint the Fan Stop guardian
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $manifest = '../tools/openblade-windows-host/Cargo.toml'
+          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-v1 -- fan_stop_owner
+          cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --features service-fan-stop-guardian-v1 -- -D warnings
+          # One run per filter, so a filter that matches no test fails the step.
+          foreach ($filter in @('fan_stop_owner', 'fan_stop_process', 'fan_stop_host', 'fan_stop_store', 'gpu_sampler', 'nvml_library', 'pawnio', 'driver_trust', 'cpu_worker')) {
+            # Capture the exit code instead of throwing, so the output is printed first.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-host-v1 -- $filter
+            $exit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $output
+            if ($exit -ne 0) {
+              throw "$filter failed in the guardian host build (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok\. [1-9]')) {
+              throw "No $filter tests ran in the guardian host build."
+            }
+          }
+          cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --tests --bins --features service-fan-stop-guardian-host-v1 -- -D warnings
+
+      # The Service's guardian client: the guardian client trait's Windows
+      # implementation over scripted seams. Its tests launch no process,
+      # create no pipe and touch no store; the pipe, the proxy launch and the
+      # retained owner are left to attended validation. The lane also builds
+      # what the client shares with the guardian: its command line, the store
+      # and the overlapped transfer.
+      - name: Test and lint the Fan Stop guardian client
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $manifest = '../tools/openblade-windows-host/Cargo.toml'
+          # One run per filter, so a filter that matches no test fails the step.
+          foreach ($filter in @('fan_stop_client::windows', 'fan_stop_client::tests', 'fan_stop_store')) {
+            # Capture the exit code instead of throwing, so the output is printed first.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-client-v1 -- $filter
+            $exit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $output
+            if ($exit -ne 0) {
+              throw "$filter failed in the guardian client build (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok\. [1-9]')) {
+              throw "No $filter tests ran in the guardian client build."
+            }
+          }
+          cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --all-targets --features service-fan-stop-guardian-client-v1 -- -D warnings
 
       # The default test run builds neither candidate. Run the shared-fixture
       # IPC decoder tests in the Service build that admits every request and
@@ -509,6 +628,11 @@ jobs:
           $shutdown = @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1')
           $relay = @('openblade-windows-service-candidate', 'service-session-power-relay-v1')
           $lifecycle = @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1,service-session-power-relay-v1')
+          # The firmware compatibility override, alone and beside the lifecycle
+          # triggers and every writer, whose retained projections it joins.
+          $firmwareOverride = @('openblade-windows-service-candidate', 'service-firmware-override-v1')
+          $firmwareOverrideTriggers = @('openblade-windows-service-candidate', 'service-firmware-override-v1,service-profile-triggers-v1')
+          $firmwareOverrideWide = @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-firmware-override-v1')
           # One run per filter, so a filter that matches no test fails the step.
           foreach ($run in @(
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::object_tests'),
@@ -602,6 +726,11 @@ jobs:
               ($liveReadings + 'firmware_versions'),
               ($liveReadings + 'gpu_temperature'),
               ($liveReadings + 'cpu_temperature'),
+              # The readers shared with the Fan Stop guardian, in the
+              # Service's own build of them.
+              ($liveReadings + 'gpu_sampler'),
+              ($liveReadings + 'nvml_library'),
+              ($liveReadings + 'pawnio'),
               ($liveReadings + 'fan_rpm'),
               ($liveReadings + 'mcu_version'),
               ($liveReadings + 'readiness::tests::observation'),
@@ -609,15 +738,18 @@ jobs:
               ($liveReadingsProfiles + 'live_readings::tests'),
               ($liveReadingsProfiles + 'firmware_versions'),
               ($liveReadingsProfiles + 'gpu_temperature'),
+              ($liveReadingsProfiles + 'gpu_sampler'),
               ($liveReadingsDriverMode + 'live_readings::tests'),
               ($liveReadingsDriverMode + 'firmware_versions'),
               ($liveReadingsDriverMode + 'gpu_temperature'),
+              ($liveReadingsDriverMode + 'gpu_sampler'),
               ($liveReadingsDriverMode + 'fan_rpm'),
               ($liveReadingsDriverMode + 'mcu_version'),
               ($liveReadingsDriverMode + 'driver_mode::tests'),
               ($liveReadingsFans + 'live_readings::tests'),
               ($liveReadingsFans + 'firmware_versions'),
               ($liveReadingsFans + 'gpu_temperature'),
+              ($liveReadingsFans + 'gpu_sampler'),
               ($liveReadingsFans + 'capability_tests'),
               ($export + 'diagnostic_export'),
               ($export + 'readiness::tests::export'),
@@ -659,6 +791,7 @@ jobs:
               ($gpuTuning + 'gpu_clock_tuning'),
               ($gpuTuning + 'thermal_gpu'),
               ($gpuTuning + 'gpu_clock_offsets'),
+              ($gpuTuning + 'nvml_library'),
               ($gpuTuning + 'withdrawal_lane'),
               ($gpuTuning + 'native_package'),
               ($gpuTuning + 'request_triggers'),
@@ -753,6 +886,15 @@ jobs:
               ($lifecycle + 'lifecycle_operations'),
               ($lifecycle + 'lifecycle_ops'),
               ($lifecycle + 'unserved'),
+              # The firmware compatibility override: its store transaction, its
+              # request and the member it publishes, with the capture it takes.
+              ($firmwareOverride + 'firmware_override'),
+              ($firmwareOverride + 'unserved'),
+              ($firmwareOverride + 'native_package'),
+              ($firmwareOverride + 'service_status::capability'),
+              ($firmwareOverrideTriggers + 'firmware_override'),
+              ($firmwareOverrideTriggers + 'thermal_policy'),
+              ($firmwareOverrideWide + 'firmware_override'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'capability_tests'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'readiness::tests::observation'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'driver_mode_absent'),
@@ -801,6 +943,69 @@ jobs:
             throw "No fenced_startup tests ran."
           }
 
+      # The Service's owned Fan Stop: the backend, the controller and the
+      # hardware delegation over the scripted guardian client, alone and
+      # beside every writer the delegation refuses. No guardian process, pipe or
+      # device is reached.
+      - name: Test the Fan Stop guardian backend and its hardware delegation
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = '../tools/openblade-windows-host/Cargo.toml'
+          $widest = 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'
+          # Capture the exit code instead of throwing, so the output is printed first.
+          $PSNativeCommandUseErrorActionPreference = $false
+          # The client contract and its scripted client, in the library.
+          $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-client-v1 -- fan_stop_client
+          $exit = $LASTEXITCODE
+          $output
+          if ($exit -ne 0) {
+            throw "fan_stop_client failed (exit $exit)."
+          }
+          if (-not ($output -match '^test result: ok. [1-9]')) {
+            throw "No fan_stop_client tests ran."
+          }
+          # Each lane's filter must run tests: the HID worker's entry tests
+          # alone, the read job's canStop supply query on the Reader, in the
+          # installed read source's supply state, on the installed read lane
+          # and in its ObserveState scope alone, the live-readings lane that
+          # compiles `changes_fans` for the entry job and where a write also
+          # drops the retained fan speeds, the supply query's place among the
+          # other observation queries on the shared job, the automatic Fan
+          # Stop temperature sample on the read source's CPU and GPU workers,
+          # which only builds beside live readings, `canStop` past the
+          # status retention with the maintenance read, and automatic Stop:
+          # the monitor's runs and the loop slot that starts them.
+          $client = 'service-fan-stop-guardian-client-v1'
+          $automatic = 'service-fan-stop-automatic-v1'
+          foreach ($lane in @(
+              @($client, 'fan_stop'),
+              @($client, 'mutation_fixture::fan_stop_entry_tests'),
+              @($client, 'mutation_fixture::fan_stop_supply_tests'),
+              @($client, 'fan_stop_guardian::the_can_stop_supply_rides_the_read_job'),
+              @($client, 'mailbox_read::fan_stop_supply::tests'),
+              @($client, 'fan_stop_guardian::only_an_observe_state_observation'),
+              @($client, 'fan_stop_guardian::can_stop::'),
+              @("$widest,$client", 'fan_stop'),
+              @("service-live-readings-v1,$client", 'fan_stop'),
+              @("service-live-readings-v1,$client", 'mcu_version_tests::an_unread_supply_query'),
+              @("service-live-readings-v1,$client", 'fan_stop_temperatures'),
+              @($automatic, 'fan_stop'),
+              @($automatic, 'fan_stop_guardian::automatic::'),
+              @($automatic, 'fan_stop_monitor_loop'),
+              @("$widest,$automatic", 'fan_stop_guardian::automatic::'))) {
+            $features, $filter = $lane
+            $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-service-candidate --features $features -- $filter
+            $exit = $LASTEXITCODE
+            $output
+            if ($exit -ne 0) {
+              throw "$filter failed with $features (exit $exit)."
+            }
+            if (-not ($output -match '^test result: ok. [1-9]')) {
+              throw "No $filter tests ran with $features."
+            }
+          }
+
       # Tests compile the installed Agent's endpoints but not its monitor
       # wiring, which only a non-test build selects. Check that build with
       # the GPU endpoint alone and beside Battery and every Display write.
@@ -830,6 +1035,8 @@ jobs:
               # The read-only observation lane alone carries older unused-code
               # warnings, so the Driver-mode read is linted beside every write.
               @('openblade-windows-service-candidate', 'service-keyboard-driver-mode-read-v1,service-profiles-v1'),
+              # The live readings alone, which gate the code only they use.
+              @('openblade-windows-service-candidate', 'service-live-readings-v1'),
               # The live readings for the same reason, also beside the Driver-mode read.
               @('openblade-windows-service-candidate', 'service-live-readings-v1,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-keyboard-driver-mode-read-v1,service-live-readings-v1,service-profiles-v1'),
@@ -882,8 +1089,20 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1'),
               @('openblade-windows-service-candidate', 'service-session-power-relay-v1'),
               @('openblade-windows-service-candidate', 'service-lifecycle-shutdown-v1,service-session-power-relay-v1'),
+              # The firmware compatibility override alone and beside the triggers
+              # and every writer.
+              @('openblade-windows-service-candidate', 'service-firmware-override-v1'),
+              @('openblade-windows-service-candidate', 'service-firmware-override-v1,service-profile-triggers-v1'),
+              @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-firmware-override-v1'),
               # The Fan Stop startup fence beside every writer it holds.
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'),
+              # The Fan Stop guardian backend alone and beside those writers.
+              @('openblade-windows-service-candidate', 'service-fan-stop-guardian-client-v1'),
+              @('openblade-windows-service-candidate', 'service-live-readings-v1,service-fan-stop-guardian-client-v1'),
+              @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-stop-guardian-client-v1'),
+              # Automatic Stop alone and beside those writers.
+              @('openblade-windows-service-candidate', 'service-fan-stop-automatic-v1'),
+              @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-stop-automatic-v1'),
               @('openblade-windows-agent-candidate', 'agent-display-brightness-write-v1'),
               @('openblade-windows-agent-candidate', 'agent-display-profile-apply-v1'),
               @('openblade-windows-agent-candidate', 'agent-battery-report-v1'),

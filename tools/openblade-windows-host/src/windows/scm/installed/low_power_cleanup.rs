@@ -30,16 +30,20 @@
 //! guard. Managed's SCM callback returns at once; its Session Agent relay
 //! waits the same way for the Service (`SessionPowerTransitionRelay.cs:101-108`).
 //!
-//! The fans are not touched. AGENTS.md rule 1 names only the keyboard's
-//! Normal release at a low-power boundary, and managed restores fans there
-//! only for a Battery Saver fan stop it owns (`OwnsBatterySaverFanStop`,
-//! `ServiceControlRuntime.cs:13069-13087`, property at :21049). Native has
-//! no Fan Stop yet (`openblade_domain::profile_set::policy`), so owned manual
-//! fans stay as they are through the suspend and owned Stop hands them back.
-//! TODO(fan-stop): when Fan Stop lands, restore an owned Battery Saver fan
-//! stop here, after the keyboard, as managed does, under this generation's
-//! cleanup admission. Managed's fan stop restore has no Windows-AC-only
-//! pre-check; do not copy the one owned Stop's handback recipe needs.
+//! Ordinary manual fans are not touched. AGENTS.md rule 1 names only the
+//! keyboard's Normal release at a low-power boundary, so owned manual fans
+//! stay as they are through the suspend and owned Stop hands them back.
+//!
+//! An owned Fan Stop is different: its guardian holds the control hardware,
+//! so with the guardian client (`service-fan-stop-guardian-client-v1`) the
+//! boundary first returns it to Auto (`release_fan_stop_for_lifecycle`,
+//! managed `ReleaseFanStopForLifecycleAsync`), and the keyboard and the
+//! brightness usage are released once the owner has dropped its lease.
+//!
+//! Managed also restores a Battery Saver fan stop it owns here
+//! (`OwnsBatterySaverFanStop`, `ServiceControlRuntime.cs:13069-13087`,
+//! property at :21049). Battery Saver fan stop is not admitted on RZ09-0581
+//! (`fan_stop_mutation`), so native owns none and restores none.
 use super::keyboard::{Boundary, Release};
 use super::*;
 use crate::origin_lifetime::HoldArm;
@@ -117,6 +121,11 @@ impl Runtime {
             return Ok(());
         }
         prepared.generation.set(Some(transition.generation));
+        // Managed pauses an armed automatic Fan Stop at every low-power
+        // boundary first (`PrepareForLowPowerCoreAsync`,
+        // ServiceControlRuntime.cs 13448), with or without a guardian.
+        #[cfg(feature = "service-fan-stop-v1")]
+        self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Session);
         let age = self
             .notice_age
             .get()
@@ -135,6 +144,23 @@ impl Runtime {
             feature = "service-profile-triggers-v1"
         ))]
         let end = Instant::now() + remaining;
+        // Managed returns an owned Fan Stop to Auto at the boundary
+        // (`ReleaseFanStopForLifecycleAsync`, ServiceControlRuntime.cs
+        // 13503-13506), after a keyboard attempt its delegation refuses
+        // without a command, and retries the keyboard once the owner has
+        // released. Here the handback goes first, in what the window holds
+        // beyond the keyboard's share, so a prompt owner leaves the keyboard
+        // its whole share and a slow one leaves the keyboard refused, as
+        // managed's first attempt is. The owner's Auto is latched either
+        // way, and its pump reads the low-power gate by itself.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        let remaining = {
+            let start = Instant::now();
+            let _ = self
+                .release_fan_stop_for_lifecycle(mailbox, remaining.saturating_sub(KEYBOARD_SHARE))
+                .await;
+            remaining.saturating_sub(start.elapsed())
+        };
         // Managed releases a held display-brightness usage first, while the
         // boundary is still this generation's (`PrepareForLowPowerCoreAsync`).
         // It ends every brightness request's wait and needs no gate, so no

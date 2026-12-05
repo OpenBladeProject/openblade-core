@@ -5,6 +5,8 @@ use super::thermal_drift;
 use super::thermal_gpu;
 #[cfg(feature = "service-fan-mutation-v2")]
 use super::thermal_native::CleanupGuard;
+#[cfg(feature = "service-firmware-override-v1")]
+use super::thermal_native::PreferencesGuard;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_native::StorageGuard;
 #[cfg(not(test))]
@@ -152,6 +154,24 @@ mod shortcut;
 pub(super) use fan::FanRequest;
 #[cfg(feature = "service-fan-stop-v1")]
 pub(super) use fan_stop::FanStopRequest;
+#[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
+pub(super) use fan_stop::service::DEFERRED as FAN_STOP_DEFERRED;
+#[cfg(feature = "service-fan-stop-automatic-v1")]
+pub(super) use fan_stop::service::MONITOR_INTERVAL as FAN_STOP_MONITOR;
+#[cfg(all(test, feature = "service-fan-stop-guardian-client-v1"))]
+pub(super) use fan_stop::service::Service as FanStopService;
+#[cfg(all(test, feature = "service-fan-stop-automatic-v1"))]
+pub(super) use fan_stop::service::{Sample as FanStopSample, Temperatures as FanStopTemperatures};
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+// Only the native composition, which no test builds, composes the controller.
+#[cfg_attr(test, allow(unused_imports))]
+pub(super) use fan_stop::{
+    firmware::availability as fan_stop_availability,
+    service::{
+        Continuity as FanStopContinuity, MAINTENANCE_INTERVAL as FAN_STOP_MAINTENANCE,
+        new_operation as new_fan_stop_operation,
+    },
+};
 #[cfg(feature = "service-performance-shortcut-v1")]
 pub(super) use shortcut::Source as ShortcutSource;
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -185,6 +205,9 @@ pub(super) use lighting::{StepRequest, step_lifetime};
 mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(super) use one_shot::{OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause};
+#[cfg(feature = "service-firmware-override-v1")]
+#[path = "firmware_override_mutation.rs"]
+mod firmware_override;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "low_power_cleanup.rs"]
 mod low_power;
@@ -423,6 +446,16 @@ impl Fresh for StorageGuard {
         self.authorize_storage()
     }
 }
+#[cfg(feature = "service-firmware-override-v1")]
+impl Fresh for PreferencesGuard {
+    fn verify_health(&self) -> io::Result<()> {
+        self.verify_health()
+    }
+    // Never a read or write: a preferences capture checks identity only.
+    fn authorize(&self) -> Option<ReadAdmission> {
+        None
+    }
+}
 /// What one request capture admits (`Runtime::capture_scoped`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Capture {
@@ -434,6 +467,11 @@ pub(super) enum Capture {
     /// read or write.
     #[cfg(feature = "service-profile-triggers-v1")]
     Storage,
+    /// Saving the user's preferences and touching no device, in any
+    /// lifecycle, power or controller state (`PreferencesGuard`); its `Fresh`
+    /// never authorizes a read or write.
+    #[cfg(feature = "service-firmware-override-v1")]
+    Preferences,
 }
 type Factory =
     dyn Fn(&str, u32, Arc<dyn ReadCustody>, Capture) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)>;
@@ -554,6 +592,11 @@ pub(super) struct Runtime {
     // Managed's automatic Fan Stop eligibility (`fan_stop::Automation`).
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop: Rc<RefCell<fan_stop::Automation>>,
+    // The guardian controller of an owned Fan Stop (`fan_stop::service`): set
+    // by the native composition and by tests. Unset serves Fan Stop as a
+    // composition without a guardian does.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    fan_stop_guardian: Rc<std::cell::OnceCell<Rc<fan_stop::service::Service>>>,
     // The lighting doubt latch, the session layout byte and the owned Static
     // renderer (`lighting::Session`).
     #[cfg(feature = "service-lighting-v1")]
@@ -756,14 +799,17 @@ const UNCLASSIFIED_CUSTOM_REJECTED: &str = "The requested intent was rejected: T
 /// reading lacks fresh Windows AC presence or the confirmed state is HyperBoost
 /// (`CanAdmitUnclassifiedExternalControl`); no intent is stored.
 pub(super) const UNCLASSIFIED_BLOCKED: &str = "Hardware application was not confirmed. The external power adapter could not be classified; overrides and control writes are blocked.";
+/// The class of a saved-intent read whose power source is not confirmed: it
+/// retires no temporary override.
+pub(super) const UNKNOWN_POWER: i32 = -1;
 /// The class a status projection reads saved intent at: the base only when
 /// fresh Windows power agrees with it (battery, or AC presence for the base's
-/// external class), and unknown (-1) otherwise.
+/// external class), and `UNKNOWN_POWER` otherwise.
 pub(super) fn status_query_power(base: i32, fresh: &dyn Fresh) -> i32 {
     match (base, fresh.on_battery()) {
         (1, Some(true)) => 1,
         (base, Some(false)) if base != 1 => base,
-        _ => -1,
+        _ => UNKNOWN_POWER,
     }
 }
 /// The class `thermalConvergence` is derived at from a status projection's
@@ -781,7 +827,7 @@ pub(super) fn convergence_power(
     fresh: &dyn Fresh,
     storage: &Storage,
 ) -> io::Result<i32> {
-    if matches!(query, 1 | -1) || fresh.on_battery() != Some(false) {
+    if query == 1 || query == UNKNOWN_POWER || fresh.on_battery() != Some(false) {
         return Ok(query);
     }
     Ok(match fresh.power_generation() {
@@ -850,6 +896,8 @@ impl Runtime {
             gpu: Rc::default(),
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop: Rc::default(),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop_guardian: Rc::default(),
             #[cfg(feature = "service-lighting-v1")]
             lighting: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -995,6 +1043,17 @@ impl Runtime {
     pub(super) fn read_console(&self, probe: impl Fn() -> Option<(String, u32)> + 'static) {
         assert!(self.console.set(Box::new(probe)).is_ok());
     }
+    /// Holds the mutation gate, as a request in flight does.
+    #[cfg(all(
+        test,
+        any(
+            feature = "service-profile-triggers-v1",
+            feature = "service-fan-stop-v1"
+        )
+    ))]
+    pub(super) fn hold_mutation_gate(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.gate.try_lock().unwrap()
+    }
     /// Reads owned HyperBoost's pad and journal from `probes`
     /// (`Runtime::hyperboost`); they may be set once.
     #[cfg(all(test, feature = "service-hyperboost-v1"))]
@@ -1080,7 +1139,7 @@ impl Runtime {
         ))]
         {
             let history = Arc::clone(&diagnostic_history);
-            super::nvml_library::record_refusals(Box::new(move |category, message| {
+            crate::nvml_library::record_refusals(Box::new(move |category, message| {
                 history.record_log("Warning", category, message);
             }));
         }
@@ -1114,6 +1173,13 @@ impl Runtime {
                     )?,
                     #[cfg(feature = "service-profile-triggers-v1")]
                     Capture::Storage => WindowsGuard::capture_storage(
+                        origin.clone(),
+                        custody.clone(),
+                        sid.to_owned(),
+                        session,
+                    )?,
+                    #[cfg(feature = "service-firmware-override-v1")]
+                    Capture::Preferences => PreferencesGuard::capture(
                         origin.clone(),
                         custody.clone(),
                         sid.to_owned(),
@@ -1156,6 +1222,8 @@ impl Runtime {
             gpu,
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop: Rc::default(),
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            fan_stop_guardian: Rc::default(),
             #[cfg(feature = "service-lighting-v1")]
             lighting: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1322,15 +1390,39 @@ impl Runtime {
                 Ok(value) => value,
                 Err(error) if is_fatal_admission(&error) => return Err(error),
                 Err(_) => {
-                    return Ok(base.private_policy_unavailable(
+                    let unavailable = base.private_policy_unavailable(
                         crate::service_status::PrivatePolicyFamily::Thermal,
-                    ));
+                    );
+                    // Low power refuses the write capture and not the
+                    // storage-only one, which reads the saved Fan Stop members.
+                    #[cfg(all(
+                        feature = "service-fan-stop-v1",
+                        feature = "service-profile-triggers-v1"
+                    ))]
+                    match runtime.capture_saved(&policy_sid, session, custody.clone()) {
+                        Ok(store) => {
+                            return runtime.project_saved_read_only(
+                                unavailable,
+                                &store,
+                                &policy_sid,
+                                session,
+                            );
+                        }
+                        Err(error) if is_fatal_admission(&error) => return Err(error),
+                        Err(_) => {}
+                    }
+                    return Ok(unavailable);
                 }
             };
             fresh.verify_health()?;
             let admitted = fresh.authorize().is_some();
             fresh.verify_health()?;
             if !admitted {
+                // Nothing here reads or writes the device, so a status
+                // outside an admitted capture still shows the saved members.
+                #[cfg(feature = "service-fan-stop-v1")]
+                return runtime.project_saved_read_only(base, &store, &policy_sid, session);
+                #[cfg(not(feature = "service-fan-stop-v1"))]
                 return Ok(base);
             }
             let power = base.thermal_power_source();
@@ -1375,29 +1467,75 @@ impl Runtime {
                 .bind_private_user(&policy_sid);
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
-            runtime.project_saved_members(projected, &store, &policy_sid, session, query)
+            runtime.project_saved_members(
+                projected,
+                &store,
+                fresh.as_ref(),
+                &policy_sid,
+                session,
+                query,
+            )
         })
+    }
+    /// `base` with the saved members a status carries where its pair's write
+    /// capture admits nothing (`project_fan_stop_read_only`), bound to the
+    /// pair's user so another user's view is redacted as an admitted one is.
+    #[cfg(feature = "service-fan-stop-v1")]
+    fn project_saved_read_only(
+        &self,
+        base: Snapshot,
+        store: &Storage,
+        sid: &str,
+        session: u32,
+    ) -> io::Result<Snapshot> {
+        Ok(self
+            .project_fan_stop_read_only(base, store, sid, session)?
+            .bind_private_user(sid))
     }
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
-    /// managed's Fan Stop automation and the lighting override at `query`.
-    /// The caller has compared the override document with `store`'s bytes
-    /// (`Storage::current_override`), so the lighting member is the typed
-    /// value the store holds.
+    /// managed's Fan Stop automation, the lighting override at `query` and the
+    /// firmware compatibility override. The caller has compared the override
+    /// document with `store`'s bytes (`Storage::current_override`), so the
+    /// lighting member is the typed value the store holds. The saved
+    /// preferences are read once, and only when a member needs them.
     pub(super) fn project_saved_members(
         &self,
         projected: Snapshot,
         store: &Storage,
+        fresh: &dyn Fresh,
         sid: &str,
         session: u32,
         query: i32,
     ) -> io::Result<Snapshot> {
+        #[cfg(any(
+            feature = "service-fan-stop-v1",
+            feature = "service-firmware-override-v1"
+        ))]
+        let saved = std::cell::OnceCell::new();
+        #[cfg(any(
+            feature = "service-fan-stop-v1",
+            feature = "service-firmware-override-v1"
+        ))]
+        let preferences =
+            || -> io::Result<&openblade_domain::profile_set::preferences::Preferences> {
+                if saved.get().is_none() {
+                    let _ = saved.set(store.saved_preferences()?);
+                }
+                Ok(saved.get().expect("set above"))
+            };
         #[cfg(feature = "service-fan-stop-v1")]
-        let projected = self.project_fan_stop(projected, store, sid, session)?;
+        let projected = {
+            let settings = preferences()?.fan_stop_settings.unwrap_or_default();
+            self.project_fan_stop(projected, store, &settings, fresh, sid, session)?
+        };
         #[cfg(feature = "service-lighting-v1")]
         let projected =
             projected.lighting_intent(store.verified_lighting_override(query)?.as_ref());
-        let _ = (store, sid, session, query);
+        #[cfg(feature = "service-firmware-override-v1")]
+        let projected = projected
+            .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;
+        let _ = (store, fresh, sid, session, query);
         Ok(projected)
     }
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
@@ -1526,6 +1664,16 @@ impl Runtime {
         let stores_nothing = reconcile.is_some() || hyperboost.is_some();
         #[cfg(not(feature = "service-hyperboost-v1"))]
         let stores_nothing = reconcile.is_some();
+        // Managed pauses an armed automatic Fan Stop at a Performance
+        // mutation once its session check passes, before the capture or
+        // anything else can refuse it (`ExecuteScopedMutationAsync`,
+        // ServiceControlRuntime.cs 14893-14900; `CyclePerformanceShortcutAsync`,
+        // 2681-2687). Saved intent's reconciliation and HyperBoost change no
+        // mode.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if !stores_nothing {
+            self.fan_stop_boundary(openblade_domain::fan_stop::eligibility::Boundary::Mode);
+        }
         // A reconciliation step writes, so it never takes a storage capture.
         let captured = if stores_nothing {
             self.capture(&sid, caller.session, reader.custody())
@@ -1545,6 +1693,14 @@ impl Runtime {
             }
         };
         fresh.verify_health()?;
+        // Managed releases an owned Fan Stop before a Performance write
+        // (ServiceControlRuntime.cs 6913 for HyperBoost, 15164 for a scoped
+        // intent, 16861 for a transition), and refuses while its recovery
+        // is required.
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if let Some(refused) = self.release_fan_stop_for_write(&reader, deadline).await {
+            return Ok(Stepped::new(refused, None));
+        }
         // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176 for
         // a scoped intent, 6921 for HyperBoost, 16870 for a transition), then
         // the unsettled journal.

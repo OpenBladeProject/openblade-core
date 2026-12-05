@@ -3191,8 +3191,9 @@ Native differs from managed in these ways:
   An adapter only a step's own reading finds unclassified is that step's
   refusal.
 - A power class changed since the last reconciliation is the lifecycle
-  tick's, so no full transition runs first, and native has no automatic
-  fan-stop arming to pause.
+  tick's, so no full transition runs first. A reapply that targets
+  Performance or Fans pauses armed automatic Stop with `ModeChanged`, as
+  managed's does ([Automatic Stop eligibility](#automatic-stop-eligibility-slice-7b)).
 - The manual-fan bridge is stricter than managed's. Native counts an
   outstanding fan row as manual fans and treats saved manual fans at either
   AC class as manual, because the step's own adapter reading is what tells
@@ -3233,7 +3234,9 @@ guardian, its EC mailbox and its ownership lease are planned separately.
   (`ManualAuto`), as managed's `SetFanStopModeAsync` does before it
   dispatches. Managed's source answers Automatic with `Blocked`, not with a
   stored "no ownership" reply; the vectors record that.
-- `resumeAutomaticFanStop` replies managed's `Blocked` refusal.
+- `resumeAutomaticFanStop` replies managed's `Blocked` refusal and arms
+  nothing; with the guardian controller it follows managed's checks
+  ([Automatic Stop eligibility](#automatic-stop-eligibility-slice-7b)).
 - `setFanStopSettings` takes managed's codec checks
   (`FanStopSettings.IsWellFormed`, members optional over managed's
   initialisers, unmapped members refused), then managed's session and
@@ -3241,7 +3244,10 @@ guardian, its EC mailbox and its ownership lease are planned separately.
   document through the profile store's aggregate transaction
   (`Storage::save_fan_stop_settings`). Equal settings are not written
   ("already saved"). Saving them disables, arms or leaves automatic Stop as
-  managed's eligibility does.
+  managed's eligibility does. An enable arms only if no boundary was raised
+  since its ingress; otherwise it is stored and replies managed's "Fan Stop
+  settings saved; Automatic Stop remains paused after a concurrent control
+  boundary."
 - `setBatterySaverFanStop` refuses a preserved configuration first, then
   enabling, because RZ09-0581 has no Battery Saver fan stop
   (`SupportsBatterySaverFanStop` false). Turning it off stores the Battery
@@ -3274,6 +3280,36 @@ projection), and `fan_stop::thermal` ports `FanStopThermalPolicy` for the
 guardian (the `fan-stop` domain feature). `FanStopDomainNativeVectorsTests`
 records both through managed into `tests/data/fan-stop-domain-vectors.json`,
 and `openblade-domain/tests/fan_stop_vectors.rs` replays every row.
+
+`fan_stop::automatic` ports the automatic Stop cool timer and cool predicate
+of `MaintainAutomaticFanStopAsync` (`ServiceControlRuntime.FanStopAutomation.cs`)
+from its epoch check on. `CoolTimer::reset` is `ResetAutomaticFanStopTimer`;
+`CoolTimer::observe` takes one acquisition (reading, start and completion
+ticks, whether its deadline fired) and the current eligibility generation.
+It resets the timer when the generation differs from the one it belongs to,
+resets it on a sample `IsValidSample` refuses, restarts the cool interval
+when the sample started before the last one completed or more than 2 s
+after it (the read's own latency is never counted as a gap), and reports `Due`,
+resetting itself, once valid samples have been cool for
+`secondsBelowLimits`. Cool is CPU below its limit, GPU below its limit
+unless powered down, and, in the Auto end mode, an inactive GPU. The host
+keeps every precondition (settings, eligibility, power, admission, session,
+lifecycle) and calls `reset` where managed resets; the Service's monitor is
+[Automatic Stop](#automatic-stop-slice-7e). Two differences in shape, not behaviour: managed's separate
+epoch check before the read is folded into `observe`, which is equivalent
+because the eligibility must be unchanged across the read for `observe` to
+run at all; and the sample's age is computed from the acquisition's ticks,
+so the host passes no age of its own.
+`ServiceControlRuntimeTests.FanStopAutomaticNativeVectors` drives the real
+runtime through the automatic Fan Stop harness (one `MaintainFanCurveAsync`
+pass per step, manual clock, scripted temperatures, each row in its own
+configuration directory) and records the timer's private state after every
+pass into `tests/data/fan-stop-automatic-vectors.json`;
+`openblade-domain/tests/fan_stop_automatic_vectors.rs` replays every row.
+Managed resets the timer whenever it arms, so the rows reach its epoch
+check by replacing the eligibility with an armed one of the next
+generation; the canceled-read row waits for managed's real 2 s sample
+deadline.
 
 ### Startup fence
 
@@ -3365,9 +3401,37 @@ writer (`a_fenced_startup_*`).
   that caller's own Fan Stop or thermal request has captured the store.
   Before then, and in another user's view, the status shows the managed
   defaults. `batterySaverFanStopStatus` stays absent.
-- Managed also pauses armed automatic Stop at mode, power and lifecycle
-  boundaries. Nothing can arm Stop entry here, so those pauses are not
-  tracked; they would change only the published pause reason.
+- Once that request has retained the pair's policy, a status read shows the
+  saved settings and automation state in low power too, as managed does
+  (`ProjectAutomaticFanStop` reads the preferences whatever the write
+  admission). The write capture is refused there, so the read takes the
+  storage-only capture, which succeeds in low power alone
+  (`Runtime::capture_saved`, with `service-profile-triggers-v1`), or the
+  write capture's own `Ok` that no longer authorizes
+  (`project_fan_stop_read_only`). The projection only reads: `canStop` is
+  `false`, the user binding redacts another pair's view, and every write
+  keeps its own admission. The storage-only capture it may take is not free
+  of effects: it opens the user's store when none is cached (which may write
+  a pending migration), evicts another user's cached store, registers the
+  Fan Stop power sink and updates `captured`, and it also succeeds once the
+  lifecycle is exhausted. A later slice replaces it with an identity-only
+  preference capture, which has none of these effects. A locked session and a competing controller refuse the
+  storage-only capture as well, because it keeps every check of the write
+  capture but the lifecycle epoch, so the status shows the defaults there,
+  where managed shows the saved settings. Reading them needs a capture
+  that skips the lock and controller checks; the later preference-capture
+  slice adds it for every saved-preference member and replaces this deviation. The
+  same applies to the other saved members (profiles, overrides, convergence):
+  they stay at the public view outside an admitted capture, where managed
+  shows them, because their reads change store state
+  (`Storage::current_override` expires a temporary override).
+- Automatic Stop pauses at managed's mode, session and lifecycle
+  boundaries here too, so the published pause reason follows managed's.
+  Without a guardian and the automatic monitor nothing can enter automatic
+  Stop, and without a guardian the power,
+  recovery and completion pauses, which only a guardian's maintenance pass
+  raises, are not taken
+  ([Automatic Stop eligibility](#automatic-stop-eligibility-slice-7b)).
 - A caller outside the control session is closed without a reply, where
   managed answers its session refusal. A store failure replies `Failed` with
   the store's reason, where managed's exception ends the request without a
@@ -3375,9 +3439,11 @@ writer (`a_fenced_startup_*`).
   unknown AC status) replies `Blocked` with the capture reason, where managed
   stores the settings.
 - A preserved aggregate found while serving answers both saves with
-  managed's preserved-configuration replies. Managed's first save over an
+  managed's preserved-configuration replies, and a settings save pauses
+  automatic Stop for a safety condition. Managed's first save over an
   aggregate that changed since it loaded instead raises its quarantine
-  exception and pauses automatic Stop for a safety condition.
+  exception, which pauses it the same way. The quarantined store then
+  projects managed's defaults, so the pause does not show in status.
 - The settings decoder is stricter than managed's web defaults: member names
   must be exact camelCase and numbers must be JSON numbers.
 
@@ -3590,10 +3656,1492 @@ Deviations from managed:
   `JournalUnresolved` first: the panic cannot say which callback write
   failed, so the command reason is kept.
 
-Still to do: the InpOut `BytePort` and its handle (slice 3's later edge),
-driver, SMBIOS and host admission (slice 4), the guardian process and the
-session that wires `Ledger` to the journal (slice 5), and the Service
-backend (slice 6).
+The InpOut `BytePort` and its handle are below (guardian port), and so is
+the owner that wires the session's `Ledger` to the journal, and the
+guardian process that composes them. The Service backend is below (the
+Service's owned Fan Stop).
+Admission is below.
+
+### Guardian admission (domain and readers)
+
+`fan_stop::admission` in `openblade-domain` (`fan-stop`) ports the Service
+owner's admission: the stages of `So6120WindowsSupervisedMetadata`,
+`So6120SupervisedAdmission.MatchesDriver`, the decisions of
+`So6120NativeAcquisition.PinDriverFile`, `So6120ServiceModelAdmission`
+and `So6120ServiceDutyPlatform.Assess`. Each stage reads through a small
+trait. `openblade-platform-windows` implements all six readers (Host,
+Smbios, Hid, ConsoleAndPower, Driver and Controllers) and the driver file
+pin behind its `fan-stop-admission` feature. Every reader is a query: none
+changes a setting or controls a service, the only device it opens is a
+HID interface with no access rights to read its identity, and nothing
+opens `\\.\inpoutx64`. The owner that runs the stages belongs to slices 5
+and 6. The contract table stays `fan_stop::contract`.
+
+- Capture runs managed's stages in order: Platform (Windows, x64
+  process), Host, Smbios, Hid, ConsoleAndPower, Driver, Controllers. The
+  first failing read names its stage and error code. A malformed SMBIOS
+  table is not a read failure: it yields no EC version, which the model
+  check refuses.
+- Host: x64 Windows 11 client (10.0.22000 or later), then the manufacturer
+  and the exact product name in `HARDWARE\DESCRIPTION\System\BIOS`, then in
+  `SYSTEM\CurrentControlSet\Control\SystemInformation`, from the 64-bit
+  registry view, unexpanded. The first failing read is the refusal, with
+  managed's reason and wire value. SKU and BIOS version are read
+  best-effort as diagnostics and never refuse.
+- Smbios: the boot's raw `RSMB` table, 8 bytes to 1 MiB, parsed by a pure
+  function. A header length that disagrees, a structure shorter than its
+  header or past the table, an unterminated string set, a second Type 0, a
+  Type 0 too short for the EC fields or reporting `FFh`, or no four-byte
+  Type 127 yields no EC version.
+- Hid: the present HID interfaces, each target opened as managed's
+  `MetadataOnlyHid` (no access rights, share read and write) for its
+  attributes and caps only. The contract's exact vendor and product, usage
+  page 1, usage 2 and 91-byte feature reports. The HID firmware version is device metadata and
+  is ignored, as managed since 59e98a48 (0.79.2): exact RZ09-0581 units
+  report a nonzero one.
+- ConsoleAndPower: the AC line status, the process session, interactivity
+  and the active console session.
+- Controllers: every process and every Win32 service in any state.
+  `OpenBlade.Service` processes are writers; a known controller process,
+  or a service whose key or display name is a controller alias and that is
+  not stopped, is detected. Like managed, the SCM enumeration omits a
+  service whose security descriptor denies this caller status access.
+- Driver: the `inpoutx64` service's `ImagePath` names
+  `%windir%\System32\Drivers\inpoutx64.sys` (or its `\SystemRoot\`,
+  `%SystemRoot%\` or relative form); the service is a running kernel
+  driver (type 1, status 4); the file is not a reparse point, is exactly
+  15008 bytes and has the reviewed SHA-256; and the DOS device targets
+  `\Device\inpoutx64`. This is raw hardware admission, not the
+  installed-driver API compatibility policy: another InpOut build is
+  refused until it is reviewed.
+- Assessment refuses in managed's order: unresolved power, stale metadata
+  (run, ordering and the 5 s age), the model (journal identity, host, EC
+  version, HID), session, driver, controllers, then handoff. Firmware
+  selection and the initial and acquire refusals keep managed's messages.
+- Fresh per submission: an owner captures again before every command. Once
+  the driver file is pinned it reuses only the boot EC version, because the
+  table is the boot's, and the pinned digest, because the share-read pin
+  prevents writes. The Driver stage still rereads `ImagePath`, the SCM
+  type and status, the reparse attribute, the DOS target and the pin's
+  length. Every other stage is read afresh.
+- The pin checks the path rule first, then refuses a reparse point at every
+  component below the root, opens the file share-read without following a
+  reparse point, and requires the held handle to be a regular file whose
+  normalized final path is the expected one. Only then does it compare the
+  held file's length and SHA-256. While held, the file cannot be written,
+  renamed or deleted. The caller passes a Windows directory read afresh
+  for each pin, as managed rereads it inside `PinDriverFile`.
+- Managed `Assess` also requires the stamp's clock to be the owner's
+  (`ReferenceEquals(stamp.Clock, clock)`). The native stamp carries no
+  clock, so using one monotonic clock for capture and assessment is the
+  owner's contract (slice 5).
+
+`FanStopAdmissionNativeVectorsTests` (`OpenBlade.Service.Tests`,
+regenerated with `OPENBLADE_REGENERATE_NATIVE_FAN_STOP_ADMISSION_VECTORS`)
+records the managed host identity reads, SMBIOS parsing, HID path parsing
+and targeting, driver path rules and metadata, model assessment, firmware
+selection and refusal messages into
+`tools/openblade-windows-host/tests/data/fan-stop-admission-vectors.json`.
+`openblade-domain/tests/fan_stop_admission.rs` replays every row and pins
+the capture, assessment and acquire orders from managed's source, which
+cannot run offline. The platform tests drive the readers' decisions with
+scripted values and the pin against private temporary files, including
+junctions, a leaf symbolic link where one can be made, non-canonical
+Windows directory spellings, and wrong length, digest and path. No test
+reads the registry, firmware tables, SCM, power or session state.
+`FanStopPlatformNativeVectorsTests` (regenerated with
+`OPENBLADE_REGENERATE_NATIVE_FAN_STOP_PLATFORM_VECTORS`) records the HID
+stage's exception HResults, the controller names and their comparisons,
+and managed's alias and process lists into
+`fan-stop-platform-vectors.json`; the HID and Controllers sequences run
+over scripted suppliers against those rows.
+
+Deviations from managed:
+
+- Path and digest text compares without case for ASCII letters only. A
+  non-ASCII case variant that `OrdinalIgnoreCase` would accept is refused.
+- The pin and the reader's file open are stricter, as above. Managed checks
+  only the leaf's reparse attribute and follows a leaf replaced afterwards.
+- A HID interface list containing a lone surrogate is refused, and a
+  registry value containing one decodes to U+FFFD, so neither can match.
+  Registry strings lose one terminating NUL, as managed's `GetValue` does;
+  any other NUL is kept.
+- Failures carry HRESULT codes rather than .NET exception types. Most are
+  `HRESULT_FROM_WIN32` of the failed call, so a missing driver service
+  reports `ERROR_SERVICE_DOES_NOT_EXIST` rather than managed's
+  `InvalidOperationException`. The codes are diagnostic; every failure
+  still refuses.
+- The OS architecture is `IsWow64Process2`'s native machine, as managed's
+  `OSArchitecture`, so an emulated x64 process on Arm64 is refused. A
+  machine managed does not name fails the platform read rather than
+  reporting a mismatch; both refuse.
+- The Windows directory is the system directory
+  (`GetSystemWindowsDirectoryW`), from which the kernel loads drivers,
+  rather than a per-user known folder.
+- Managed's `RegistrySourcesMismatch` checks cannot fail on the
+  model-scoped path, and the developer exact-version identity is not part
+  of the Service's admission; neither is ported.
+- The domain owns the SHA-256 dependency, so the platform feature adds
+  only Windows SDK modules, plus the domain's pure `profile-set` rules for
+  managed's `OrdinalIgnoreCase` name comparisons.
+- The HID probe opens only a `\\?\hid#` interface path. Any other path is
+  refused as its candidate's failure (`ERROR_INVALID_NAME`) without an
+  open; managed opens whatever the enumeration returned.
+- The service list is read to completion with the resume handle. Managed
+  ignores its second `EnumServicesStatusEx` result and can admit a list
+  cut short by a service registered between its two calls.
+
+### Guardian port (InpOut)
+
+`fan_stop_port` (`openblade-platform-windows`, `fan-stop-port`) ports
+`So6120InpOutBytePort`, `So6120OwnedInpOutHandle` and
+`So6120NativeAcquisition.OpenDevice`. Its one entry, `open_mailbox`, takes
+the held driver pin, opens `\\.\inpoutx64` with no access rights and
+returns the domain `Mailbox` over the port, which exposes nothing else.
+The port issues only the reviewed byte IOCTLs on the fixed `0x300`/`0x301`
+pair, with managed's encodings and result mapping
+(`fan-stop-platform-vectors.json`). It holds its own share of the pin
+until its handle closes; a release that is not known clean keeps the pin
+for the process.
+
+Deviations from managed:
+
+- One port at a time per process. Opening takes a process latch before the
+  device, as managed takes its `Global\OpenBlade.SO6120.SupervisedDirectDuty`
+  semaphore, and refuses with managed's "already active" message while a
+  port is open. A failed or unresolved release keeps the latch for the
+  process, as managed retains an unresolved owner. The latch is
+  process-wide, where managed's semaphore is machine-wide.
+- The device is opened overlapped, so a request the driver stack pends is
+  bounded by its budget: it is cancelled and drained for 250 ms. One that
+  still has not completed reports `MayHavePerformed`, keeps its buffers for
+  the process, and fences the port: later calls are refused as by a
+  disposed managed port, and the release fails. Managed blocks instead.
+- That bound covers only pended requests. The reviewed driver completes
+  its byte IOCTLs in dispatch (`so6120-host-mailbox-contract.md`), so a
+  stall there blocks the call as it blocks managed: the budget is not a
+  watchdog for the guardian.
+- A request whose event or buffers cannot be allocated is reported not
+  performed. The port never raises.
+
+The port's tests drive its sequences over a scripted device and its
+overlapped machinery over a private temporary file opened as the device
+is: an immediate refusal, a synchronous completion, a request that pends
+and completes, one cancelled after its budget, and one abandoned. No test
+opens `\\.\inpoutx64`.
+
+### Guardian owner composition (slice 5b)
+
+`fan_stop_owner` in `tools/openblade-windows-host`, behind the
+`service-fan-stop-guardian-v1` feature that no Service or Agent build may
+enable, composes the owner the separate guardian process hosts for one
+owned Stop. It ports `Program.ExecuteOwner`, `So6120ServiceDutyPlatform`
+(acquisition, per-command admission, the entry and continuation hooks and
+the power reads), `So6120ServiceStopProgress`, and
+`So6120DirectDutySession` with `So6120OwnedStopSession`. The decisions stay
+in `fan_stop::duty`, `mailbox`, `journal`, `admission` and `sampler`; the
+owner only composes them. Every operating-system effect crosses the `Host`,
+`Clock` and `Safety` seams: the admission readers, the driver pin, the
+typed mailbox factory (slice 5a's `fan_stop_port::open_mailbox`, which
+never hands out its InpOut port), the adapter-power query, the journal
+files, the sampler worker, the stop signal and the `ReturningToAutomatic`
+publication.
+
+- Order: the caller's stop, firmware selection, the identity, the stop
+  again, the developer marker, the first admitted capture, the sampler's
+  first proof, the stop again, the pin, a second admitted capture with the
+  pin held, the mailbox, the stop again, the USB-C read, the journal, the
+  journaled direct-zero entry, the coast, then held Stop or Auto.
+- Every command captures and assesses afresh on the owner's one clock;
+  every write has a durable intent and transfer record first; any refused
+  admission, failed record or unresolved transfer fences at once, and Auto
+  is attempted at most once, never after a fence.
+- The terminal rule is managed's catch: no possible mutation, no pending
+  native command and a confirmed release refuse; anything else is
+  `RecoveryRequired`, which keeps the mailbox, the pin and the journal.
+  The mailbox and the pin are released only explicitly: dropping a held
+  owner or a recovery, or unwinding through one, leaks them rather than
+  closing the port or releasing the pin with FE active.
+- A held owner offers `hold`, `auto` and `caller_lost`. The owned-Stop
+  verification read stays crate-private: `hold` already runs managed's
+  power-transition verification, so the process shell has no caller for it.
+- Terminal texts are cut at managed's 1024, 900 and 640 UTF-16 code units.
+
+Deviations from managed:
+
+- An existing journal in the run root is inspected before acquisition.
+  Managed refuses it only at journal creation, after opening the port; the
+  owner reports a pending one as recovery and a complete one as refused,
+  with nothing opened. A present journal it cannot open, check or read,
+  such as one a live owner holds unshared, is also recovery: it may record
+  a submission, so it is reconciled read-only rather than refused as
+  managed's failed `CreateNew` open is (`Program.cs` 219, 322-345). A
+  store or run root it cannot verify, before any journal is found, is
+  refused with its cause, as managed refuses.
+- A caller's verification read is admitted only while the held Stop's
+  remaining verifications and Auto stay journalable. The journal is
+  bounded (4096 records, 8 MiB) and each snapshot journals about 53
+  records. The reserve counts Auto's records from the restore's shape
+  (`DutyOperation::restore_calls`) plus two held verifications (only a
+  power downgrade verifies, and an upgrade ends Stop), and prices bytes
+  from the largest snapshot, write and record already appended, doubled.
+  The doubling rests on Auto's time budget: its transfers are declined
+  after 60 s and each further poll waits 16 ms, so the slowest Auto the
+  budget allows adds less than one more Auto at the fastest EC. A test
+  derives that Auto from the two constants. A declined read sends
+  nothing, reports that the reserve declined it, and leaves Stop held.
+- The owner's own verifications (at most four in the coast and one per
+  power downgrade) are not reserve-gated, as managed's are not. At the
+  slowest EC whose entry and Auto fit their budgets, Stop holds through
+  all of them and Auto completes.
+- The coast's one-second wait reads the caller's stop every 100 ms, where
+  managed's wait returns as the stop is raised.
+
+The capture readers recheck the SYSTEM identity at every capture, as
+managed does; slice 5c-2's Windows host supplies them. The USB-C entry gate
+and the Balanced baseline are kept for parity with managed and document its
+evidence scope; they are to be revisited after attended RZ09-0581
+validation. The guardian performs the reviewed 07/8C adapter-power query
+itself, under the Service's delegated lease, as managed does (AGENTS.md
+rule 6).
+
+### Guardian process shell (slice 5c-1)
+
+`fan_stop_process`, behind `service-fan-stop-guardian-host-v1` (the
+owner's feature with the Windows host below), is managed
+`OpenBlade.FanStop.Guardian`'s `Program` around the owner engine, built as
+the `openblade-fan-stop-guardian` binary and installed, like managed's, as
+`OpenBlade.FanStop.Guardian.exe`. Both package readers refuse the feature
+and its marker by name, and the library refuses to build it beside either
+entry.
+
+- Roles: the **proxy** (`--proxy <pipe> <operation> <store>`) is the
+  Service's direct child. It joins a private job that kills its members
+  when its last handle closes, starts the owner in its own hidden console
+  broken away from that job with exactly three inherited handles (the
+  control pipe's read end and query handles to the job and to itself),
+  writes the owner's identity frame to standard output and sends the
+  Service's liveness (1, or 2 once the Service has exited) every 500 ms
+  until the owner exits. The **owner** (`--owner ... --control --job
+  --caller`) verifies that isolation, connects to the Service's pipe and
+  checks its server against the reserved Service process, waits for both
+  channels' first heartbeat, then runs the engine. It alone holds the
+  exclusion, InpOut, the pin, the journal and the duty session, and it
+  outlives the proxy and the Service.
+- Before acquisition: the caller's stop and the reserved policy, the
+  `Starting` status, LocalSystem in session zero, then
+  `Global\OpenBlade.SO6120.SupervisedDirectDuty` taken without waiting. A
+  second owner, managed or native, is refused there as "An SO6120 owner is
+  already active." before its host exists. The exclusion goes with a
+  confirmed release and stays held after an unresolved outcome.
+- Held loop: the caller's Auto, the caller's loss or the Service's own exit
+  ends Stop through the engine's one Auto; otherwise one admission step, a
+  `Stopped` status whenever the confirmed power source changes, and a
+  500 ms wait that a stop ends early. Losing a channel during the coast
+  also ends in that one Auto. `ReturningToAutomatic` is published before
+  Auto's first write.
+- Caller channels: each lease lapses after 5 s, or 10 s before its first
+  heartbeat; byte 1 renews, byte 2 asks for Auto, anything else, an end of
+  stream or a malformed or foreign command is a loss, and the first reason
+  wins. Statuses go out through a one-slot queue that keeps the newest,
+  each write within 2 s; a failed write loses the Service channel. The
+  terminal status is sent before the owner exits.
+- Terminal result: `Completed` and `Refused` are recorded in
+  `owner-result.json`, created new and written through, before they are
+  published. A recording failure, an earlier owner's result included,
+  publishes `RecoveryRequired` and parks; so does an unresolved engine
+  outcome, with the exclusion, port, pin and journal held for the life of
+  the process. A Service pipe that does not connect within 10 s or whose
+  server is not the reserved Service is recorded as managed's startup
+  refusal, before anything is acquired.
+
+`FanStopGuardianShellNativeVectorsTests` records managed's statuses, Service
+commands, lease steps, owner-result records and identity frame
+(`fan-stop-guardian-shell-vectors.json`); the domain's status builders and
+codecs and the host's leases and store replay them. The scenarios run the
+real engine over its fakes and count Auto's EC selector handbacks. No test
+creates a process, job, pipe or semaphore, or opens InpOut or a HID device.
+
+Deviations from managed:
+
+- The proxy writes the identity frame without a deadline of its own on
+  standard output. The Service's client bounds its read of that frame and
+  the pipe connection together at managed's 15 s
+  (`WindowsFanStopGuardianClient.cs` 154); the 5 s there is
+  `FanStopController.ConfirmationBudget`, which is not this bound.
+- The installed image and its directory are checked over the rules that
+  apply to them: an inherit-only rule, such as Program Files'
+  `(A;OICIIOID;GA;;;CO)`, grants nothing on the object, and managed, which
+  ignores generic rights, admits it too. An effective grant of a write,
+  delete, ownership or permission right, generic ones included, to an
+  untrusted principal is refused. The store keeps reading every rule, as
+  the Service's startup read does: Setup creates it with a protected
+  SYSTEM and Administrators DACL, which carries no template.
+- The owner connects to the Service's pipe at the identification level,
+  as the other native clients do, so the Service can read its token. It
+  still checks the pipe server's process.
+- A panic after the exclusion is taken publishes `RecoveryRequired` and
+  parks with the exclusion and everything the engine holds; the engine
+  keeps its pin and port through an unwind. Managed refuses an exception
+  it can prove sent no EC command; a panic carries no such proof. The
+  guardian builds with `panic = "unwind"`, the default for this crate.
+- The exclusion is taken after `Starting`, where managed first selects the
+  firmware contract, reading the host family and firmware metadata
+  (`Program.cs` 206-211); here that read follows the exclusion, inside the
+  engine. Neither opens InpOut or a HID device before the exclusion.
+- A `Refused` whose recording fails reports the recording's failure and no
+  progress reason; managed reports the original admission failure.
+- The store path is admitted only already normalized, where managed
+  normalizes it; the Service's image path is compared exactly, where
+  managed ignores case; and session zero is read from the process token.
+- A lost observation of the Service process counts as its exit: the hold
+  ends in Auto, and the proxy stops its pump.
+
+Kept from managed, or more conservative than it:
+
+- An unresolved engine outcome keeps the exclusion held, including a
+  journal found incomplete after a confirmed native release, where managed
+  has already released it in `acquisition.Dispose()`.
+- Any process that can create `Global\OpenBlade.SO6120.SupervisedDirectDuty`
+  first, a standard user's included, makes every owner refuse Stop. Managed
+  has the same exposure; it denies Stop and cannot start one.
+
+### Guardian Windows host (slice 5c-2)
+
+`fan_stop_host` in `tools/openblade-windows-host`, behind
+`service-fan-stop-guardian-host-v1` (the owner's feature plus slice 5a's
+`fan-stop-port`), is the guardian process's `Host` and `Clock`. The process
+shell (slice 5c-1) builds one per run from the request's operation, the
+clock it also gives the owner, and a `Shell` of closures: the stop request,
+the delegated reservation and the original Service's liveness. The host
+performs no I/O for any of them. The shell publishes `ReturningToAutomatic`
+itself, through its own wrapper of the host.
+
+- Admission readers, the process facts, the driver pin and the typed
+  mailbox are slice 5a's, unchanged. `SharedPin` shares the pin with
+  5a's `open_mailbox`, which keeps its own share and its process latch;
+  `OwnerActive` and a failed device open keep managed's exception types and
+  messages.
+- The journal lives in the run root `<ProgramData>\OpenBlade\FanStopGuardian\<operation N>`.
+  The store is pinned and verified as the Service verifies it at startup
+  (`fan_stop_store`, shared with the Service). The run root is opened or
+  created relative to the store without following a reparse point, and
+  must be a plain directory that passes managed `VerifyProtectedPath`'s
+  owner and DACL rules. The file is created new and unshared with
+  write-through, rechecked, and every write is flushed before it returns.
+  Reads while the writer is held go through its handle. A read reports
+  not found exactly when the store, the run root or the file is absent;
+  any refused check reports another error.
+- The 07/8C query is the protocol crate's codec under managed
+  `FanStopAdapterPowerReader`'s policy: only the eight reviewed models, each
+  with its own gate; strict controller exclusivity before the open and again
+  immediately before submission; transaction 1 and a 5 s deadline; a
+  correlated, successful two-byte reply only, with no unclassified-response
+  allowance; and a state outside Synapse's classified set reads Unknown.
+  The query reaches the control-collection channel only as a report type
+  nothing else can build.
+- The production channel, `WindowsAdapterChannel`, runs that report over
+  the shared control HID transport (`openblade_platform_windows::control_hid`,
+  feature `control-hid-feature-report`), which the Service's firmware and
+  matrix leases also use. Each exchange selects the contract's one control
+  collection under the admission HID rule and opens it as managed's control
+  opener does: read/write, or with zero access when Windows denies that
+  open (`ERROR_ACCESS_DENIED` only), since feature reports need no data
+  access. The Service's firmware lease opens the control collection the
+  same way; its matrix leases stay read/write only, as managed's matrix
+  writer does. Either handle must describe the contract's identity: the
+  exchange requires it, rechecks exclusivity on the opened collection
+  before the set and the identity before the get, and keeps managed's 30 ms
+  settle and 3 s exchange timeout. As managed does, it checks its deadline
+  immediately before the set and the get and issues neither once the
+  deadline has passed. A report that does not drain within
+  managed's 5 s cleanup window keeps its handle for the process lifetime.
+- Every owner capture first requires the process token to be LocalSystem's
+  primary token in session 0 (managed `RequireSystemSession`,
+  `So6120ServiceDutyPlatform.cs` 204, 400-405), read afresh through
+  `Host::system_session`.
+- A failed `CoCreateGuid` yields the empty GUID. The owner refuses an
+  empty controller session identifier before acquisition, and the journal
+  refuses an empty request or transfer identifier before recording it.
+- The safety sampler is the domain's `SafetySampler` on a worker thread,
+  with each observation (volatile admission, then the temperature read)
+  on a reader thread that owns the temperature source. A cycle outliving
+  the maximum sample age ends Stop; its read is cancelled and awaited, never
+  retried or overlapped, and the source is dropped only after its last
+  read returns.
+
+Deviations from managed:
+
+- Creating a journal refuses a missing store; managed creates it. The
+  Service and setup own the protected store, and the guardian creates
+  nothing above its run root.
+- The run root's owner and DACL are verified when the journal is created,
+  before any hardware command; managed verifies them only when it records
+  the owner result.
+- Machine data is resolved from the ProgramData known folder, not passed
+  by the shell.
+- A driver pin that cannot be read is refused with its Windows error as an
+  `InvalidOperationException`; managed raises the read's own exception.
+- The RZ09-0581 and RZ09-0528 query gates are the guardian process's own;
+  managed shares them with that process's other feature commands, which
+  the guardian does not send.
+- A sampler preparation that outlives its 10 s bound, or that a stop
+  request ends, is left to finish on its reader thread, and no cycle
+  starts. The stop request is polled every 50 ms; managed's token cancels
+  the wait at once.
+
+Deviations considered and kept at parity:
+
+- Every query uses transaction 1, as managed's fresh `ValidationRunContext`
+  per read does. A reply that an earlier exchange left in the firmware's
+  mailbox after timing out, in this owner or an earlier one, carries the
+  same transaction and would pass correlation; the Service avoids that with
+  its process-wide transaction pool. Within one owner a failed exchange
+  leaves the power path unresolved, and no later query is sent. Managed has
+  the same exposure, so the guardian keeps parity until physical validation
+  shows whether the firmware retains such a reply.
+
+The owner seams changed with this slice: `start_safety` takes the run's
+volatile-admission binding, which the owner and the sampler both observe
+through `observe_volatile_admission`, `query_adapter_power` takes the
+run's admitted contract, and `Host::system_session` is new.
+
+The host takes its temperature source as an injected `TemperatureSource`.
+The production source is the next section's.
+
+The tests run the journal in a temporary directory, with a junction for
+the reparse refusals, and the query, sampler, pin adapter and host signals
+over scripted channels, collections, interface lists, sources, clocks and
+pins. Managed `FanStopAdapterPowerNativeVectorsTests` records the 07/8C
+query, states and level decoding that the protocol crate's tests compare.
+No test opens InpOut, a HID device, PawnIO, NVML or the real guardian store.
+
+### Guardian temperature source (slice 5d)
+
+`fan_stop_host::temperature::Temperatures` is the production
+`TemperatureSource`: managed `SafeWindowsFanTemperatureSource` as
+`So6120ServiceDutyPlatform.CreateTemperatureSource` builds it. It reads
+through the readers the Service's live readings use.
+
+- CPU: the installed `OpenBlade.CpuTemperature.exe --worker` helper in its
+  kill-on-close job, behind the read-only PawnIO admission before every
+  launch, under managed's reader (`cpu_worker::Supervisor`,
+  `InstalledLauncher`, `pawnio::admission`). `prepare` is `PrepareAsync`:
+  the Ready exchange within 10 s, never a temperature. A sample is one
+  exchange within 1 s, aged from its own request
+  (`Supervisor::sample_fresh`, which the Service's reader also uses).
+  Nothing is cached.
+- GPU: NVML behind the workload and D-state reads (`gpu_sampler`), through
+  `ReadAsync`, or `ReadForFanStopAsync` in the Custom end mode. The sampler
+  takes managed `ReadCoreAsync`'s three flags as its reader:
+  `ReadForFanStopAsync` reads an idle D0 GPU at once and never renews the
+  NVML session, borrowing a lease another reader holds and ending a session
+  it opened itself. A sample also reports managed's `GpuInactive` (the
+  counters report no workload) and `GpuPoweredDown` (D3 and no reported
+  workload; a D-state that changed under the read is Unknown, not D3).
+- Each reader runs on a thread the source owns. The supervisor's runtime
+  keeps observing its helper between samples, and the GPU thread ends a
+  held NVML session at the end of its lease, as managed's timer does. A
+  read asks both readers at once and returns when both have replied. A
+  source whose readers could not start keeps the cause, and its
+  preparation and every read fail with it.
+- Both readers watch the cycle's own cancellation flag, which the sampler
+  shares with its source. It stops the GPU sample after the step it is in.
+  A started CPU sample keeps its own 1 s bound. A cancelled read is no
+  reading.
+- Dropping the source ends both threads after the read they are in: the
+  NVML session ends, and the helper's job closes, which ends a helper that
+  still runs. The CPU thread first waits for a launch still in flight. The
+  owner's thread never reads a sensor or waits for one, so no reading
+  delays the return to Automatic.
+- No value is judged in the source. An incomplete, implausible or stale
+  reading is the domain thermal policy's to refuse, and a cycle past its
+  bound is the sampler worker's.
+
+One implementation, two hosts. The Service is hosted by its binary and the
+guardian by the library, and the two never build together. The shared
+readers (`driver_trust`, `pawnio`, `nvml_library`, `gpu_sampler`) are
+private modules declared at both crate roots from the same files; the
+helper transport (`cpu_worker`) is the library's. A build therefore
+compiles each reader once, into the crate that hosts its process. The
+Service's own modules keep only its scheduling: the wait of an observation
+for its sample and what it publishes (`installed::gpu_temperature`,
+`installed::cpu_temperature`). `service-fan-stop-guardian-host-v1` gains
+`driver-api-trust` and D3DKMT for the readers. It still does not imply
+`installed-service-candidate`.
+
+Test isolation follows from that layout: each crate's test build compiles
+its own copy of the readers, so `cfg(test)` decides what exists in it. A
+library module linked by a binary's tests would not see that binary's
+`cfg(test)`. No test build of either crate compiles:
+
+- the NVML loader's Windows side, its process-wide gate and its `load`,
+  which returns no library there;
+- WinVerifyTrust and the trust cache (`driver_trust::windows`);
+- the PawnIO machine: its SCM, registry and device-node reads;
+- the Windows GPU probes and the NVML calls behind them;
+- the production sources that compose these: `Temperatures::installed`
+  and the Service's installed CPU reader and GPU sampler.
+
+So a test cannot reach those suppliers however it names them. In the
+library's test build the installed helper's directory also does not
+resolve, so a launcher a test builds for it, by its constructor or field
+by field, launches nothing.
+
+Two names stay guarded by text alone, because a test target that links
+the library is not the library's own test build: `InstalledLauncher::new`
+from the Service binary's tests and the integration tests, and
+`Temperatures::installed` from any target built with the guardian host
+feature. `fan_stop_host::temperature`'s tests scan every source file of
+the host crate and pin the exact files that may name each way in and how
+often, that each exclusion above is in place, and that the readers are
+private modules of the two crate roots only. `Temperatures::installed` has
+one caller, the process shell's production composition (below), which no
+test build compiles; the test build's twin of it refuses.
+
+Deviations from managed:
+
+- The CPU and GPU reads of one cycle run side by side; managed reads the
+  workload, the CPU and then the GPU in turn. No value differs.
+- The cancellation of a cycle does not interrupt a started CPU sample,
+  which ends within its own 1 s bound and keeps a healthy helper; managed's
+  token cancels it and retires the helper. A cycle is cancelled only once
+  it has timed out or the sampler stops, so nothing uses that sample.
+- A refusal of the NVML gate is not recorded: the guardian has no
+  diagnostics sink yet, where the Service records it in its history. The
+  GPU temperature is then absent, as for a missing library. Recording it
+  is left to slice 6.
+- The native gates stay stricter than managed's, as for the Service: the
+  NVML library is admitted by its own gate, PawnIO is also checked before
+  each launch, and a session whose lease ends within 250 ms ends before a
+  sample starts.
+
+Managed `ServiceControlRuntimeTests.NativeGpuTemperatureVectors` records
+the sampler rows for all three readers, with both flags, and the native
+replay compares them step by step. The source's tests run the real
+supervisor, sampler, reader threads and sampler worker over in-memory
+helpers and a fake NVML.
+
+### Guardian integration (slice 5e)
+
+The owner role runs the engine over the real Windows host: the process
+shell's three signals become the host's `Shell`, `WindowsAdapterChannel`
+runs the 07/8C query and `Temperatures::installed` is its temperature
+source. `fan_stop_process::host` builds the host from the request the
+engine runs and returns the one `MonotonicClock` both use, so the host's
+run root and the engine's operation and clock come from one place. The
+caller's stop is the sampler's stop request, so a stop ends the sampler's
+preparation too. Nothing else changes: the order, the one Auto and every
+terminal rule are the engine's.
+
+- `Host::run` names the run whose root holds the journal. `stop` refuses a
+  host for any other run, before it looks for a journal or acquires
+  anything.
+- The shell runs only over the fixed guardian store,
+  `<ProgramData>\OpenBlade\FanStopGuardian`, where the host keeps the run's
+  journal. A `<store>` argument naming another directory, even a
+  protected one, is refused as an invalid argument (exit 2), before
+  anything is read or recorded. Managed admits any protected directory
+  named `FanStopGuardian`; the guardian is deliberately stricter, and
+  slice 6 passes the fixed store.
+- The store is checked by one rule, `fan_stop_store`'s, which the Service
+  also uses: every ACE counts, inherit-only ones included. The image and
+  its directory keep slice 5c-1's effective-rule check, and the
+  reservation file (`pending.json`) keeps managed's owner and DACL rule.
+- An earlier journal in the run root is published as the engine decides
+  it, and none of them acquires anything:
+  - a complete one as `Refused`, recorded while no earlier
+    `owner-result.json` exists;
+  - a pending, truncated or unreadable one as `RecoveryRequired`, parked
+    with the exclusion held and nothing recorded;
+  - a store that cannot be verified as `Refused` with its cause, recorded;
+  - a run root that cannot be verified as `RecoveryRequired`, parked with
+    the exclusion released: recording the refusal creates and checks the
+    same root and fails, as managed's does (`FanStopGuardianTransport.cs`
+    148-150, `Program.cs` 332-359).
+- The binary requires `service-fan-stop-guardian-host-v1`. That feature
+  still does not imply `installed-service-candidate` and cannot build with
+  a Service or Agent feature.
+
+The composition tests run the owner role over the host's own constructor
+with fakes below its seams: a channel and a temperature source that touch
+no device. They check the shared clock and operation, the refusal of a
+host for another run, a caller's stop ending the sampler's preparation,
+and a lost caller ending in exactly one Auto.
+
+The Service's backend is the next section. Its launcher and bounded read
+of the identity frame are the Windows client's (slice 6b); a diagnostics
+sink for the NVML gate's refusals is still to do.
+
+## The Service's owned Fan Stop (slice 6c)
+
+`service-fan-stop-guardian-client-v1` (which implies `service-fan-stop-v1`
+and neither guardian feature) ports managed's Service side of an owned Stop:
+`IFanStopGuardianClient`, `GuardianFanStopBackend`, the guardian paths of
+`FanStopController`, and `ServiceControlRuntime.FanStop.cs`. Both package
+readers refuse its feature and its capability marker by name.
+
+| Module | Managed source | What it owns |
+| --- | --- | --- |
+| `fan_stop_client` (library) | `FanStopGuardianClient.cs` | The client trait, `Admission`, `Submission`, the pump's `Continuation`, the `Unavailable` client and a scripted client for tests. |
+| `fan_stop_backend` | `GuardianFanStopBackend.cs` | Operation identity, the hardware lease, monotonic evidence, the permanent fence, one Auto per operation. |
+| `fan_stop_controller` | `FanStopController.cs` 392-417, 446-657 | The status, a manual Stop or Auto, the owned handback and its reconciliation. |
+| `fan_stop_service` | `ServiceControlRuntime.FanStop.cs` | The request, the maintenance pass, the lifecycle releases, the power boundary and what the pump reads. |
+| `fan_stop_firmware` | `FanStopFirmwareAvailability.cs` | Whether a reviewed contract exists for the host and its EC firmware. |
+| `fan_stop_entry`, `performance::fan_stop_entry` | `ServiceControlRuntime.FanStop.cs` 176-198 (`ReadFanStopServiceAdmissionAsync`), `ServiceControlRuntime.cs` 17701-17868 (`ResolveCurrentPowerSourceAsync`) | The entry admission's reading: its permit, and the read-only 0D/82 and 07/8C job the mutation Reader runs. |
+| `fan_stop_startup` | `WindowsVerifiedBladeDeviceProvider.cs` 3195-3250 | The startup fence, the delegation flag and a fence raised later, shared by every writer. |
+
+The production composition (`status_source.rs`) builds the controller over
+the Windows client (`fan_stop_client::windows::installed`, slice 6b). Its
+firmware availability reads the host identity and boot SMBIOS through the
+guardian's admission readers (`WindowsAdmissionReaders`), opening no device.
+The Service inspects the guardian store once at start
+(`fan_stop_startup::load_windows` over the shared `ReservationStore`); the
+status, every writer and the client share that disposition, as managed's
+client reads it once at construction. When the client's installation
+checks fail it reports the guardian unavailable and starts nothing.
+
+Entry reading. A Stop request reads the device afresh under the operation
+gate, as managed's `ReadFanStopServiceAdmissionAsync` does before
+delegation: the thermal pair (`ReadPerformanceFanStateAsync`) and then the
+supply (`ResolveCurrentPowerSourceAsync`). It runs one read-only job through
+`ReadSource::mutate`, under the request capture's fresh exact-device
+admission before each exchange, serialized with every other HID job, and
+bounded by the request's deadline, both the wait for the lane and the job.
+The request runs the job only on Windows AC: Windows battery or unknown
+power refuses the Stop whatever the device reads. The job reads the 0D/82
+pair without the Custom level getters (0D/87), as the fan recipes read
+their confirmations, within the 3 s every observation's pair read has; only
+a Balanced pair is followed by one shared typed 07/8C query
+(`Attempt::read_power`). The entry takes the device and the Balanced preset
+from that pair (`fan_stop_service::entry_admission`), so a preset another
+connection's write changed while the request waited for the gate refuses
+the Stop. The 07/8C reply decodes to managed's `PowerSource`: a full
+adapter is `PluggedIn`, a limited one `UsbC`, and one that classifies
+nothing, or reads battery against Windows AC, `ExternalUnknown`. Windows
+battery by the end of the job makes the supply `Battery`. Only `UsbC`
+admits the Stop. The job sends no setter and records no class, and a
+Windows change while the query is in flight leaves no class. A failed,
+timed-out or malformed 07/8C read classifies nothing, and the Stop is
+refused with managed's admission reply. A job that brings back no pair (a
+failed or late pair read, a job that fails to retire, one past the
+deadline, or one whose admission was lost) refuses it as unobserved,
+managed's reply when its read throws (`FanStopController.cs` 535-537).
+Neither is retried or fenced. Fatal admission evidence the job finds ends
+the request. The reading is not issued while recovery is required or the
+hardware is delegated.
+
+Hardware delegation. `ReadSource::delegate_fan_stop` sets the delegation
+flag first and then waits for the serialization every read and job holds,
+joins a mutation a cancelled caller left running, and stops the reader.
+While the flag is set every writer pauses with managed
+`GuardianHardwareBlockedMessage` (`laptop_control_pause`), observation
+returns without a read, the lighting stream writes no frame, and `mutate`
+and `mutate_cleanup_in` refuse every permit, the owned fan handback
+included. The reader is rebuilt only by the first observation after the
+lease drops. A job that cannot be joined, a settlement left unresolved or a
+reader that does not confirm its stop refuses the delegation in doubt:
+nothing is replayed, nothing is dispatched, and Fan Stop requires recovery
+for the rest of the process. The backend drops the lease only on the
+owner's released receipt.
+
+What the writers' pause does not reach is refused by name. A lighting
+request is refused before the read-only resolution of a latched doubt, the
+keyboard maintenance step returns before it reads or neutralizes anything,
+and the display-brightness release at a boundary replies managed's
+guardian-blocked message and stays owed. Both boundaries return the owned
+Stop to Auto before they release the keyboard and the brightness usage, so
+a release still refused is one the owner did not finish in time.
+
+The fence is one state on the handle the startup read already shared:
+Clear, delegated, or recovery required. Recovery is required when the
+startup disposition was not Clear, and from any fence raised later (an
+unresolved dispatch or Auto, evidence that regressed, an unowned operation,
+an expired Stop confirmation, an unresolved transaction at a Stop request,
+which includes a latched lighting doubt, as managed's pending write
+confirmation does).
+Nothing in the process clears it.
+
+Returning to Auto. A Stop or Auto request waits for the owner under
+managed's bounds (45 s for the Stop confirmation, 60 s for a handback), so
+`setFanStopMode` is not cancelled at the request deadline. Each of these
+ends in one latched Auto request, never repeated:
+
+- a Performance or Fans write, and a profile transition
+  (`release_fan_stop_for_write`), within what the write's deadline leaves;
+- Service stop (`Ports::retire`), before the bounded drain and under its own
+  60 s, after which the client is closed and its run waited for so the
+  handback is archived. The Stop wait hint is extended while the hardware
+  is delegated (`scm_host::stop_wait_hint`);
+- a low-power boundary (`prepare_for_low_power`), in what the notice window
+  holds beyond the keyboard's share;
+- the maintenance pass, when the capture of the pair that started the Stop
+  no longer admits it, or the Service is stopping, or the low-power gate is
+  set;
+- a dropped Stop request, as managed's cancelled one.
+
+A power boundary to battery, or to a supply only the owner may classify,
+keeps the Stop: the lifecycle trigger's debt stays paused by the delegation
+and runs once the owner releases. For a known supply the next maintenance
+pass publishes managed's deferral message as the status message of one
+publication. A known stronger supply releases first.
+
+Deviations from managed:
+
+- The pump's admission is published by the maintenance pass every 500 ms
+  and refused when older than 3 s; managed reads volatile fields at each
+  beat. The Service's stop and the low-power gate are read on the pump's
+  thread.
+- The entry's adapter query reads once, as every native class decision
+  does, where managed takes up to five samples and needs two agreeing known
+  ones: one failed query refuses the Stop, and one USB-C reading admits it.
+  The owner classifies the adapter itself before it acquires anything.
+- The device is read only on Windows AC, once the request's status
+  verified it and every condition that needs no reading holds, and the
+  adapter only after a Balanced pair; managed reads first and refuses those
+  with the same reply.
+- The status must carry a confirmed preset, or the reader must keep a
+  fresh `canStop` supply class (below), for the entry to read the device:
+  both are left only by a read of the exact verified device, and the class
+  only by one of a Balanced pair. Managed's `exact` is `DeviceVerified` with
+  the Fan Stop evidence (`ServiceControlRuntime.FanStop.cs` 181), and it
+  reads the pair under the gate whatever preset the status holds (182-186).
+  A device whose status had no preset, such as Balanced with manual fans,
+  and that is Balanced Automatic by the time the gate is taken is refused
+  here unread where managed admits the Stop. This fails closed: the next
+  status that confirms Balanced admits it.
+- `canStop` projects the preset from the status and the supply from a
+  fresh adapter reading on the read lane. Managed's maintenance
+  (`MaintainFanStopAsync`, `ServiceControlRuntime.FanStop.cs` 258-310)
+  reads both through the same admission (`FanStopController.RefreshAsync`,
+  104-118; the refresh at 300-306). Natively the installed read source adds
+  the already-admitted 07/8C exchange (`Attempt::exchange_power`, which the
+  write steps reach through `read_power`) to its own observation job, after
+  the thermal read, as `Queries` carries the fan
+  speed and MCU version reads (`performance::fan_stop_supply`,
+  `mailbox_read::fan_stop_supply`). The reader is never stopped for it and
+  no mutation-lane job is added. It classifies as the entry reading does
+  (`fan_stop_entry::classify`), and only builds with
+  `service-fan-stop-guardian-client-v1` send it. The Stop request still
+  reads the adapter afresh under the gate; the projected class never admits
+  a Stop. What differs from managed:
+  - Scope. Two observations carry the query: one that serves an
+    `observeState` (`StatusRequest::scope_observe_state`), whether or not
+    it asks for live readings, since its status carries the projection the
+    tray reads; and the Fan Stop maintenance pass's own read for it
+    (`fan_stop_supply::scope_fan_stop_supply`), which asks for no live
+    reading. The convergence loop's periodic read carries none.
+  - Cadence. Managed's maintenance runs every second from
+    `ServiceFanCurveLoop`, once at startup (`ServiceStartupCoordinator.cs`
+    91) and on each guardian snapshot notification
+    (`ServiceControlRuntime.FanStop.cs` 127). Each pass classifies the
+    adapter with at least two agreeing samples of up to five
+    (`ServiceControlRuntime.cs` 571-572, 17750 and 17799), so at least 120
+    queries a minute. Here an `observeState`'s query is sent at most once
+    per 5 s (`INTERVAL`, the thermal read's retention), counted from when
+    the previous sent query settled: at most 12 a minute. A class older
+    than 15 s (`MAXIMUM_AGE`, the interval plus the tray's slowest 10 s
+    cadence) projects no Stop.
+  - Maintenance read. The Fan Stop maintenance pass (every 500 ms, under
+    the operation gate it takes with `try_lock`) makes one read for the
+    query only for the console owner's automatic Stop: armed, its write
+    capture authorizing it now and its saved settings enabling it. A Stop
+    must be possible, the reader neither delegated nor fenced, and Windows
+    on AC. The read is owed `REFRESH_LEAD` (1 s, two passes) before the
+    status's retained thermal read expires, and the source must agree that
+    early (`Supply::refresh_due`): no back-off, and 4 s
+    (`INTERVAL - REFRESH_LEAD`) since the last sent query and since the
+    last job that settled the query or the last maintenance read that
+    started or could not start, whatever either brought back. So it lands
+    before the retained status expires, and a subscriber sees no expiry
+    between reads; it runs about once per interval, and a pair out of
+    scope, for which the query sends nothing, a read that brought nothing
+    back, an owner whose capture refuses the read or a fenced reader is not
+    tried again at the next pass (`Supply::bound_refresh`), so that capture
+    is taken once per bound. Only a busy read lane leaves the read owed. A
+    client's own read renews the retention and defers it.
+    The read is one `observe` on the read lane, as the convergence loop's
+    read is made, bounded by 5 s (`REFRESH_BUDGET`). It takes the reader's
+    serialization with `try_lock`: a busy reader skips it until the next
+    pass, and the holder's read renews the retention. An `observeState`
+    that finds this read holding the lane waits for it
+    (`ReadSource::enter_observation`) and then reads, instead of being
+    refused as for any other busy read; this read waits on nothing an
+    observation holds. It never stops the reader.
+  - Maintenance read side effects. The read is a full observation of the
+    exact device, published as the convergence loop's is, and kept that
+    way: its publication is what keeps the retained status from expiring,
+    and its pair is the query's scope. So, as any observation does, it
+    renews the read that verifies the device for the keyboard Driver-mode
+    step (`ReadSource::driver_mode_verified`), feeds thermal drift
+    tracking, and carries a due 00/84 Driver-mode query and a 00/87 MCU
+    version query while that record lacks it, each at its own cadence and
+    budget. It carries no live reading.
+  - Retention. The kept class, not the status's own 5 s retention of the
+    thermal read (`RETENTION_WINDOW`, `mailbox_read.rs`), bounds `canStop`:
+    a status that still carries a preset must be Balanced, and one whose
+    read expired no longer hides a fresh class. The class is the scope
+    evidence. It is kept only from a Balanced pair of the exact device on
+    Windows AC, at most `MAXIMUM_AGE` old and at the same Windows power
+    generation, and it is dropped by any job that read a pair out of scope,
+    an observation, a write or the Stop entry reading, whether or not it
+    carried the query (`Supply::observed`), so a fresh
+    status with no preset (Balanced with manual fans, a fixed maximum, an
+    observed HyperBoost) shows no Stop over such a pair; before every write
+    that may change the pair (`ReadSource::mutating`: every mutation job
+    but keyboard Driver mode, keyboard lighting, whose keepalive runs every
+    5 s, and the Fan Stop entry reading, which sends no setter); and at a
+    delegation to the guardian, once it holds the read lane, so an
+    observation in flight cannot keep a class after it. The Stop request
+    takes the same evidence, so the Stop a `canStop` past the retention
+    offers is read and judged rather than refused unread. The class is
+    bound to the Windows power generation and its age, not to the reader's
+    admission: a lock, a short resume or a lease revoke leaves it, and only
+    the read decision and this projection use it; the Stop entry reads
+    afresh under fresh admission.
+  - Open deviation. Managed's 1 s loop keeps its status verified, so its
+    tray offers Stop whatever its refresh setting. Here, with automatic
+    Stop off, nothing refreshes the class for a client: a subscription
+    status is read-only for the tray (`deviceVerified` false and
+    `writesBlocked` true while retained, `supportsFanStop` false once
+    expired), so a refresh for a subscriber could not change what it
+    offers. With the tray's refresh at 10 s or Off, it offers Stop only
+    after its own observation, and `canStop` ages out with the class 15 s
+    after its query. Closing this needs a status-model or tray change
+    outside this slice.
+  - Skip conditions. Managed skips the maintenance while automatic Fan Stop
+    is off, nothing is owned, and the backend or the Fan Stop evidence is
+    missing (260-266). Here the query is sent only where a Stop could be
+    admitted: Fan Stop evidence, an available backend, nothing owned or
+    blocking ordinary writes, the Service not ending, a reader that is
+    neither delegated nor fenced, Windows AC, and a Balanced pair. Elsewhere
+    `canStop` is false, as the entry admission would refuse.
+  - Sampling. Managed's adapter reading takes up to five samples and needs
+    two that agree. Here one reading keeps the class, as the entry reading
+    takes one. A query that is not read clears it, so one failed reading
+    makes `canStop` false until a later query reads the adapter.
+  - Failure. As the other observation queries, a query whose SET went out,
+    or may have, and whose reply was not read seals its Reader, is not
+    retried, clears the kept class, and pauses the next query for the
+    shared back-off (15 s, doubling to 300 s), since its transaction ID
+    stays quarantined. That covers a timeout, a malformed or late reply, an
+    admission lost after the SET, a job that brought back no reading after
+    it, and an observation dropped after it, which is accounted when the
+    next query is asked for. A query counts as sent only immediately before
+    its SET, after its last checkpoint and budget check. A reply that was
+    read never backs off: a correlated rejection classifies as unknown
+    external power, and a Windows change by the reply keeps no class. A
+    query that was never sent changes nothing.
+  - Windows power. The query is sent only when Windows reports AC on the
+    worker just before it, and its class is kept only when Windows still
+    reports AC after the reply and at the power generation sampled before
+    the job. A later Windows power-kind change retires it.
+- The owned admission keeps the profile, the power scope and the
+  transaction as admitted at entry: the native status drops its confirmed
+  state when observation stops.
+- `canStop` is published for the pair a status is projected for, once a
+  request has bound that pair's projection. Managed decides it for the
+  caller; here a status for another pair, which no projection decided it
+  for (another user, or the owner outside the console session, whose Stop
+  the entry admission refuses), shows it false.
+- Managed's idle maintenance fences when an admission reports an unresolved
+  transaction. Here only a Stop request and an owned reconciliation do; an
+  idle pass withholds `canStop`.
+- An explicit Auto waits at most 60 s, where managed waits on its listener.
+- `observeState` while the hardware is delegated replies that no fresh
+  observation is available; managed returns its cached status.
+- The status keeps Windows' power classification while delegated; managed
+  publishes the owner's adapter reading (`ObserveGuardianPowerSource`).
+- Managed retires ordinary manual-fan ownership at a confirmed Stop
+  (`AdvanceFanAuthorityEpoch`). Native does not: on RZ09-0581 manual fans
+  leave no preset in the pair, so the entry admission, which needs a
+  Balanced one, refuses a Stop while the Service's manual fans are in
+  effect. An ownership record left over fans that something else returned to
+  Automatic is kept; Stop's handback then finds nothing to change.
+- An Auto asked for while a Stop is still taking its hardware lease is held
+  and forwarded once the client has the operation; managed serializes the
+  two under its operation gate.
+- A system shutdown allows the Service about 5 s. A Stop still held then is
+  handed back by the owner on its own, and the next start finds its
+  reservation unresolved.
+
+Left for later: the guardian's NVML refusal diagnostics. Automatic Stop
+entry is [Automatic Stop](#automatic-stop-slice-7e). The fixture replay
+`fan_stop_guardian.rs` still coexists with
+this backend, driven only by the development host's Fan Stop scenario; its
+retirement is a later item: until then the two models of the policy must be
+kept in step.
+
+### Fan Stop temperatures in the Service (slice 7d)
+
+Managed's automatic monitor samples temperatures through
+`ReadForFanStopAsync` (`ServiceControlRuntime.FanStopAutomation.cs`
+215-222, `FanCurveControl.cs` 383-384): the CPU temperature and the GPU's,
+read idle at once in D0 and never renewing the NVML session, with the
+`GpuInactive` and `GpuPoweredDown` flags its cool predicate uses, under a
+deadline of `MaximumSampleAge` (2 s) linked to the pass. It reads from the
+same `SafeWindowsFanTemperatureSource` the live readings use.
+
+`ReadSource::fan_stop_temperatures(started)` is that sample on the
+installed read source. It asks the read source's existing workers, the
+live readings' (`installed::cpu_temperature`, `installed::gpu_temperature`),
+so the Fan Stop sample shares the CPU helper, the GPU gate, the NVML
+session, the D0 dwell and the last D0 reading with live readings, as
+managed's one source does. The GPU request names the reader
+(`gpu_sampler::Reader::FAN_STOP`, managed's `sampleIdleGpu: true,
+renewActiveGpuSession: false`) and returns the whole reading; live readings
+keep `Reader::LIVE_READINGS` and publish its temperature alone, so their
+behaviour is unchanged. Both requests end at `started` plus
+`FAN_STOP_SAMPLE_AGE`, the domain's `thermal::MAXIMUM_SAMPLE_AGE`, and the
+sample is waited for until then rather than for an observation's 250 ms.
+A reading exists only when both samples answered and the future completes
+before that bound: a pass that resumes later gets none, however early the
+samples answered, as managed's sample counts as cancelled once its linked
+token has fired; the bound is defined once, in `FAN_STOP_SAMPLE_AGE`. It
+sends no HID report and never stops the reader. It yields managed's
+`FanTemperatureReadings` (`sampler::Reading`) unjudged: the domain's
+`thermal::is_valid_sample` is the caller's. No Service process instantiates
+the guardian's `Temperatures`, which would start a second CPU helper.
+
+It builds with `service-live-readings-v1` and
+`service-fan-stop-guardian-client-v1` together, features the automatic
+monitor (`service-fan-stop-automatic-v1`) implies; the monitor is its only
+caller ([Automatic Stop](#automatic-stop-slice-7e)).
+
+Deviations from managed:
+
+- A worker with a sample running and another waiting refuses the Fan Stop
+  sample, where managed's source queues on its semaphore. A refused sample
+  is an invalid one, which restarts the cool interval; managed accepts that
+  contended telemetry may delay entry
+  (`ServiceControlRuntime.FanStopAutomation.cs` 230-233). With the monitor
+  at 1 Hz and the tray's live readings at its 2 s default, one waiting
+  place per worker is enough. A refusal queues nothing on either worker.
+  The GPU worker's standard channel cannot reserve a place, but the CPU
+  reader's tokio channel can, so the CPU reader's waiting place is reserved
+  first, the GPU is asked next and the CPU request fills the reserved place
+  last, which cannot fail. A GPU refusal drops the reservation, a CPU
+  refusal asks the GPU nothing, and no abandoned request holds either
+  worker's one waiting place, even briefly. Asking the CPU first without a
+  reservation would leave its request waiting on a GPU refusal until the
+  running CPU sample ended.
+- The CPU and GPU samples run side by side; managed reads the workload,
+  then the CPU, then the GPU. No value differs. A sample dropped mid-flight,
+  as a dropped monitor pass, leaves both workers usable: its GPU sample
+  stops before its NVML read, a started CPU exchange ends unpublished and a
+  CPU request not yet started is skipped.
+- At the 2 s bound a started CPU exchange keeps its own 1 s budget and a
+  started NVML read finishes, keeping its D0 reading for the next idle
+  live-readings samples, as both workers already do for an observation
+  that stops waiting. The Fan Stop sample gets neither value. Managed's
+  token cancels both and keeps no GPU reading.
+
+### Service guardian client (slice 6b)
+
+`fan_stop_client::windows` is the Service's side of the guardian: managed
+`WindowsFanStopGuardianClient` behind the `GuardianClient` trait. A start
+reserves the run in the guardian store, creates the run's pipe, launches
+the proxy and reads the owner's identity from the proxy's standard output.
+The run thread then authenticates the owner, retains its process object
+and publishes each status the owner sends under the client's own revision.
+A pump sends one command per beat: Heartbeat while the Service admits
+continuing Stop, otherwise one Automatic, after which it writes nothing.
+On a terminal status the client waits for the retained owner to exit,
+reads the owner's durable result and archives the reservation only when
+that result equals the live status, the exit code is 0 and the status is
+released. Any other end publishes `RecoveryRequired`, unresolved, with
+managed's failure text. The client never terminates the proxy or the
+owner, and it never retries a launch.
+
+- The connection and the identity read share one 15 s budget, as
+  managed's startup token does.
+- The pipe is named for the operation, `OpenBlade.FanStop.{pid}.{N}`,
+  created as the only instance, and grants SYSTEM alone. Managed's
+  `CurrentUserOnly` grants the token's owner, which for LocalSystem is
+  Administrators.
+- The client starts outside its lock. A claim refuses a second start and
+  keeps an Auto request or a close made during the start for the new
+  run's pump.
+- A heartbeat that finds the owner's end gone leaves the pipe to the
+  reader, so a terminal status the owner wrote first is still archived.
+  Managed closes the pipe on any failed write. A timeout still closes it.
+- A panic in the run fails it as `Guardian channel failed (Panic).`.
+- LocalSystem and the protected installed image are checked by
+  `guardian_installation`, which the guardian also uses. The client keeps
+  its exception names in its own `failure` module.
+
+The module's documentation lists every deviation from managed, and the
+cases it keeps as managed has them. The tests drive the client through its
+seams with an in-memory store, a scripted pipe, proxy and owner, and a
+thread seam. No test opens a pipe, starts a process or opens the store.
+
+Attended validation on the installed Service covers what the seams stand
+in for:
+
+1. The run's pipe is created as the first instance with the SYSTEM-only
+   DACL. The LocalSystem owner connects at the identification level; a
+   process of another account, an administrator's included, cannot. A
+   second pipe of the same name refuses the run.
+2. The proxy starts without a window in the Service's directory, with no
+   standard input or error and its standard output on the `.Output` pipe.
+   The Service keeps no write end, so the proxy's exit ends that stream.
+3. The identity arrives on that pipe within the shared 15 s budget. A
+   silent proxy fails the run as `OperationCanceledException`, without a
+   hang.
+4. `GetNamedPipeClientProcessId` reports the owner's process, the one the
+   identity names.
+5. The owner's process object opens and reports session 0, the installed
+   image path and a creation time equal to the identity's start. A process
+   that has gone fails as `ArgumentException`.
+6. The retained object reports the owner's exit and its code 0 after its
+   terminal status.
+7. A heartbeat to an owner that has exited fails as a broken pipe, and the
+   Service still reads the owner's queued terminal status, then the end of
+   the stream, and archives the run.
+8. Closing the pipe ends a pending read and a pending write, and the owner
+   reads the end as a request for Auto.
+9. The client admits only the LocalSystem Service in a 64-bit process, the
+   installed image and its directory pass the image rule, and the
+   reservation, its archive and its not-started archive work in
+   `<ProgramData>\OpenBlade\FanStopGuardian`.
+
+## Automatic Stop eligibility (slice 7b)
+
+`fan_stop_mutation::Automation` ports managed's automatic Fan Stop state
+(`ServiceControlRuntime.FanStopAutomation.cs`): the domain `Eligibility`
+(`fan_stop::eligibility`), the pair that owns it, and with the guardian
+client the power baseline and the last guardian operation whose release it
+observed. It is built wherever `service-fan-stop-v1` is, and every pause
+site goes through `Runtime::fan_stop_boundary`, so it has one owner.
+Without a guardian nothing enters automatic Stop, and a pause changes only
+the published `automationState` and `automationPauseReason`, as managed's
+does. The monitor that enters automatic Stop is
+[Automatic Stop](#automatic-stop-slice-7e).
+
+Ingress. A Fan Stop request's session check, the activation of its pair,
+an Automatic request's `ManualAuto` pause and the eligibility an enable or
+a resume arms against are taken before the operation gate, as managed's
+ingress takes them. The arm is a compare-and-exchange against that value,
+so a boundary raised while the request waited makes it fail: an enable is
+stored and replies Stored with managed's "remains paused" message, and a
+resume replies Blocked "A control boundary changed while Automatic Stop
+was resuming; resume again from the active session." With the guardian
+client the ingress first feeds the supply classes write steps queued to the
+power boundary, which managed raises where the step classifies its supply,
+so an arm captured after a write step's reading is not paused by it later.
+Once a Fan Stop request holds the gate it observes the guardian operation's
+release (`Runtime::observe_fan_stop_completion`) before anything arms:
+managed's maintenance pass waits for the gate while a Stop is owned, so a
+Resume queued behind the Automatic request that hands that Stop back finds
+its `CallerRequest` completion already observed and replies the
+resume-again refusal. Every served request of any kind from an interactive
+caller holding the control session as a pair other than the owner, a status
+read, subscription, observation or export as much as a mutation, pauses an
+armed Stop with `SessionChanged` before it is dispatched
+(`readiness::admit_user` through `StatusSource::admit_user` to
+`Runtime::admit_fan_stop_pair`; managed `BeginUserAdmission`,
+`ControlRequestHandler.cs` 160-168). A shutdown request is not admitted,
+as managed's is not.
+
+Resume. With the guardian controller `resumeAutomaticFanStop` checks, as
+managed does, an admitted configuration, automatic Stop enabled, no Fan Stop
+recovery and an available backend, and refuses with managed's message
+otherwise. It needs the backend, not the device's Fan Stop evidence. It then
+arms against the eligibility its ingress took and replies Stored "Automatic
+Stop is waiting for a new cool interval." Without a guardian it is refused.
+
+Settings. A save that changes the thermal policy (end mode, either limit,
+the time above it or either immediate cutoff) while an owned Stop blocks
+thermal writes first hands that Stop back through the owner, bounded by
+what the request's deadline leaves, as a write's handback is. A handback
+that does not apply is the reply and nothing is saved. The session is then
+captured again, and a lost one replies managed's "The active Windows
+session changed before Fan Stop settings could be saved." The handback is
+managed's controller Auto, not its release, so it raises no mode pause;
+the owner's `CallerRequest` completion pauses automatic Stop at the next
+maintenance pass. A save that finds the configuration quarantined pauses
+with `SafetyCondition`.
+
+| Site | Boundary |
+| --- | --- |
+| `setFanStopMode` Automatic, before the gate | `ManualAuto` |
+| An enable, resume or Automatic request from a pair that is not the owner, and the console user a lifecycle tick activates | Activation: the pair becomes the owner |
+| Any served request from another pair holding the control session, but a shutdown | `Session` |
+| `setFanStopSettings` over a quarantined configuration | `Quarantine` |
+| `prepare_for_low_power`, and `release_fan_stop_for_lifecycle` (Service stop, low power) before any early return | `Session` |
+| A lifecycle tick that reads a moved low-power gate generation, once per generation and before it tries the operation gate (`Automation::at_gate`), and a tick under the gate after a slept gap | `Session` |
+| A Performance write or shortcut that stores intent (`apply_locked`) and a Fans write (`apply_fan_locked`, not a lifecycle reconciliation), once the session check passes and before the capture, a lease expiry, a changed application report, a profile save that changes the foreground intent, a reapply that targets Performance or Fans once the adapter is classified, and an owned handback (`release_fan_stop_core`) | `Mode` |
+| Maintenance pass or a Fan Stop request's ingress: a stronger known supply | `Power` |
+| Maintenance pass: Fan Stop recovery required; the pass or a Fan Stop request holding the gate: a guardian status that is unresolved or failed | `Safety` |
+| Maintenance pass or a Fan Stop request holding the gate: a released guardian operation, once per operation | `Released`: a completed thermal exit keeps the eligibility; any other end pauses by its reason |
+
+Power. With the guardian client, each adapter class a write step reads
+(`Storage::observe_power`, whose observer `Runtime::report_fan_stop_power`
+installs at the request capture) and each class the reader's supply query
+keeps (`Schedule::observe`), on an `observeState` or on the maintenance
+pass's own read, is queued (`Readings`, at most 16, a repeat of the last
+one dropped); a class the pass's read keeps is fed at the next pass or
+Fan Stop request. Every maintenance pass feeds the queue in order and then
+Battery while Windows reports battery, and every Fan Stop request's
+ingress feeds the queue; Windows AC with no new class feeds nothing. The
+first known class sets the baseline; a stronger
+one pauses with `PowerChanged`, and a weaker one does not.
+
+`Maintained.changed` also reports a pause the pass raised, with or
+without the gate, so it is published. `readiness_tests/fan_stop_automation.rs`,
+`fan_stop_lifecycle.rs` and `fan_stop_guardian_automation.rs` port
+managed's `AutomaticFanStop*` scenarios for each site: the concurrent
+Automatic against an enable and a resume, the lifecycle boundary against
+a paused resume and against an enable waiting for the gate, a slept gap,
+a disabled Stop across a boundary, another pair's status read, observation
+and mutation, a write its capture refuses, the reconciliation steps that
+leave the Stop armed, the owned policy change, its refusal within the
+request's budget and the session lost during its handback, each Resume
+refusal, a Resume queued behind an owned handback, the idle low-power pause
+with a fresh and an aged-out notice, the recovery pause, the completion of
+each end reason, the published pause of a pass, and the power increase,
+decrease, unclassified supply and a write step's reading before a Resume.
+Unit tests cover the six fields of a thermal policy change and the gate
+generation's once-per-move pause.
+
+Deviations from managed:
+
+- The baseline keeps the last known class across an unclassified supply.
+  Managed's passes through `ExternalUnknown`, after which its next increase
+  never pauses; here an increase across an unclassified gap pauses.
+- The supply query's class is fed once, when the reader keeps it, rather
+  than every pass: a kept class fed again after a newer write-step reading
+  would be a false increase. Managed classifies afresh in each pass.
+- The guardian's own adapter reading (`ObserveGuardianPowerSource`) does
+  not feed the tracker. The owner ends a Stop on a stronger supply itself,
+  and that release pauses with `PowerChanged`.
+- Without a guardian there is no power tracker, completion observation or
+  recovery pause, since nothing could enter automatic Stop.
+- The owner is the user and the session; managed keys it on the user. A
+  second session of the same user sees the activation pause, which fails
+  safe.
+- Another pair's pause is taken under the readiness source lock, which an
+  observation in flight can hold, where managed takes it before waiting for
+  anything. Managed answers a current user's status read from its cache
+  without the admission; native keys the owner on the session as well, so
+  the same user's read from another session pauses, which fails safe.
+- Managed checks the session again after a settings save. The native save
+  is synchronous under the gate, so the session checked before it is still
+  the one in effect; only the handback waits, and the session is checked
+  after it.
+- A resume whose request capture is refused replies the capture's reason,
+  as a settings save does.
+- Fan Stop recovery pauses in the maintenance pass as well as in the
+  automatic monitor, where managed raises it
+  ([Automatic Stop](#automatic-stop-slice-7e)).
+- Low power pauses in `prepare_for_low_power` and again in the guardian's
+  lifecycle release, as managed does; the second changes nothing published.
+- A changed application report and a lease expiry pause only with the
+  lifecycle triggers, the only composition that resolves the report into
+  intent; without them the report is stored and reconciles nothing.
+- The maintenance pass never waits for the gate; managed's waits while a
+  Stop is owned. A Fan Stop request holding the gate therefore observes a
+  release itself before it arms, so a Resume queued behind an owned
+  handback always replies the resume-again refusal, where managed's replies
+  it when its pass wins the gate and otherwise arms and is paused by that
+  pass at once. Both end paused with `ManualAuto`.
+- The boundaries a composition reaches depend on its features. The
+  resume boundary, the slept gap and the console user's activation need the
+  lifecycle triggers; the low-power preparation's pause needs keyboard
+  Driver mode, which runs it; the Service-stop and low-power handback pause
+  needs a guardian. A guardian composition without the triggers or Driver
+  mode therefore crosses a suspend without a pause. The automatic monitor's
+  feature implies the lifecycle triggers, and its capture refuses in low
+  power, so a composition that can enter automatic Stop never enters it
+  across a suspend; without the monitor this changes only the published
+  state.
+- The slept rule pauses on any gap of 5 s (`SLEPT`) or more between ticks
+  that take the gate, a sleep without a suspend notice or not: a power event
+  whose tick waited behind a Stop's confirmation for that long pauses too.
+  It fails safe; managed pauses only at its resume validation.
+
+## Automatic Stop (slice 7e)
+
+`service-fan-stop-automatic-v1` adds managed's automatic Stop monitor
+(`MaintainAutomaticFanStopAsync`, `ServiceControlRuntime.FanStopAutomation.cs`
+195-259). It implies the guardian client, live readings (the temperature
+sample of slice 7d) and the lifecycle triggers (the lifecycle epoch a run
+keys its capture on). Without it nothing enters automatic Stop.
+
+The monitor. The readiness Fan Stop loop (`maintain_fan_stop_loop`) keeps
+one monitor run in flight (`MonitorSlot`). A run starts only at a
+maintenance interval tick, after that tick's pass, with no run in flight and
+at least `MONITOR_TICKS` maintenance ticks (two, one `FAN_STOP_MONITOR`)
+since the last one started; a change of the guardian client's count wakes a
+pass and never a run. The ticks count from the tick a run started at, and a
+pass that ran late delays the start but not the next tick, so after a long
+pass two starts can be one maintenance interval (500 ms) apart. That
+spacing does not count toward the interval: the gap rule judges the
+samples. The passes that follow are polled beside the run, so they keep
+publishing what the owner's pump reads while the run holds the operation
+gate through a Stop's confirmation, and the controller's status (Starting,
+with `canReturnToAutomatic`, while the owner confirms), as managed's status
+reads its controller live; such a pass observes nothing. The run is also
+polled while the loop waits for the status source: the origin tick holds
+the source while its power step waits for the operation gate, which a run
+holds until it is polled to its end. Dropping the loop drops the run.
+
+A run (`Runtime::automatic_fan_stop`, in `fan_stop_automatic.rs`) judges the
+latest publication:
+
+1. Fan Stop recovery pauses an armed Stop with `SafetyCondition` and resets
+   the timer.
+2. Its preconditions, for the pair whose armed eligibility it waits on
+   (`Automation::armed_owner`): that pair's session (`monitor_session`: its
+   write capture authorizes now, the status names no potential controller,
+   the Service is not ending), its saved settings enabled, the transaction
+   resolved and the Stop its status projects (`fan_stop_can_stop`: nothing
+   owned or blocking the thermal writers, the device's Fan Stop evidence, a
+   Balanced or unread preset and a fresh USB-C class). A refusal resets the
+   timer.
+3. The temperature sample (`ReadSource::fan_stop_temperatures`). A sample
+   the workers refuse resets the timer; one that comes back late or not at
+   all is a canceled acquisition, which `CoolTimer::observe` resets.
+4. After the sample it waits for the operation gate at most `DECISION_WAIT`
+   (500 ms), never past the sample's maximum age; a gate held longer skips
+   the decision. The sample's completion time is taken once the gate is
+   held. Under the gate it checks again that the eligibility, the timer's
+   reset count, recovery, the thermal writers' block and the session are as
+   the run read them, and resets the timer otherwise. Nothing awaits
+   between the sample's completion time and `CoolTimer::observe`.
+5. At `Due` (the timer has reset itself) it takes a full capture and one
+   entry reading under the gate it holds (`fan_stop_entry_admission`, the
+   rule a Stop request uses, bounded at 5 s). Its supply feeds the power
+   boundary first. If the eligibility moved, the transaction is unresolved,
+   or the reading does not admit a Stop or does not complete (a mismatched
+   or unknown pair, an adapter query past the budget, a capture that stops
+   authorizing while it runs), the run ends without a further pause. Only
+   fatal admission evidence ends the run with an error, as it ends a
+   request.
+   Otherwise it configures the saved settings and enters the guardian Stop
+   a Stop request would, with a context (`Automatic`) whose request, entry
+   and continuation callbacks all require the eligibility the run read.
+   A Stop that does not apply, or a run dropped while it enters, pauses
+   with `AttemptFailed`, so it is never retried.
+
+Reset sites, as managed's `ResetAutomaticFanStopTimer`: every precondition
+or sample refusal above, a change across the sample, `Due`, every Fan Stop
+mode request once its session check passes, every settings save that
+changes them (managed returns before its reset when nothing changed), each
+released operation the completion
+observation sees, and every arm and disable (through the generation they
+move, on which `CoolTimer::observe` resets).
+
+Q8, the capture cost. `process_inventory::read` over 50 runs on the
+development host (428 processes) took 10.59 ms on average (p50 11.31, p90
+11.70, max 11.88). A write capture runs the inventory twice with its
+authorization, plus a service scan this measurement did not time, so a full
+capture per run costs more than 21 ms each second. A run therefore reuses
+the owner pair's last full capture while the lifecycle epoch it was taken
+at is current (`Monitor::kept`); every session and power event moves the
+epoch, and the status's potential controllers and the Service's end are
+checked on every run. The entry at `Due` always takes a full capture.
+Its limit: a run sees a competing controller only through the status's
+potential-controller list, which a subscriber's or a GET's refresh
+updates, so between refreshes the interval can keep counting across a
+controller the status does not name yet. The full capture at `Due`
+refuses the entry then, and the interval restarts.
+
+F5, the decision's wait for the gate. A lighting stream frame holds the
+operation gate from its `try_lock` to its write's completion, at most its
+500 ms `FRAME_BUDGET` (`lighting_stream.rs`), at 30 or 60 Hz; a
+brightness step holds it for one usage write and its repeats queue on it
+(`display_brightness_mutation.rs`). One second is a whole number of frame
+intervals at both rates, so in the worst case a decision that met a frame
+can meet the same phase a second later, when the sample latency and the
+run's start do not shift it, and two skipped decisions restart the
+interval (the gap rule: the next sample starts more than
+`MAXIMUM_SAMPLE_AGE` after the last one counted). An animated effect can
+therefore delay automatic Stop, for as long as the phase holds. The test fixtures complete a frame or a usage write
+at once and no physical run has timed one, so the hold is not measured;
+the frame budget bounds it. The decision therefore waits for the gate up
+to that bound (`DECISION_WAIT`), within the sample's maximum age, rather
+than depend on the hold being short.
+
+R1, a live reading behind a Fan Stop sample. A live-readings request queued
+on the GPU worker behind a Fan Stop sample waited `AFTER_READING` from its
+own reading, which an idle D0 GPU's NVML start outlasts: a scripted run
+with that start held 500 ms published a null GPU temperature 4 times in
+4. Managed's live read waits on the source's gate for the Fan Stop read.
+The worker now records the Fan Stop samples it holds (`FanStopSamples`),
+and a live request queued behind one waits until `AFTER_READING` after
+that sample's own time; the same run publishes 0 nulls in 4.
+
+Deviations from managed:
+
+- The sample runs outside the operation gate and the decision waits for
+  the gate at most `DECISION_WAIT`, where managed's whole pass holds it: a
+  sample of up to 2 s under the gate would hold every request. A gate held
+  longer, a request through its confirmation, skips the decision as a
+  skipped managed pass would, and the next sample's gap rule judges the
+  interval. Because a request can now reset the timer while a
+  sample is in flight without moving the generation (a mode request or a
+  save), the run also compares the timer's reset count, and a sample taken
+  across a reset is discarded.
+- A run's session check reuses the owner's capture while the lifecycle
+  epoch holds (Q8); managed's admission reads are cached state.
+- One entry reading at `Due` serves both the run's admission and the
+  controller's, where managed's pass and its `SetModeAsync` each read: both
+  run under one gate hold, so nothing can write between them.
+- An entry the reading at `Due` does not admit or complete resets without
+  pausing, where managed's refused `SetModeAsync` pauses `AttemptFailed`. The run's
+  supply check uses the class the reader kept, up to its maximum age old,
+  where managed's pass classifies afresh and would have reset the timer
+  before `Due`.
+- A stronger adapter the reading at `Due` finds pauses `PowerChanged`
+  before anything is dispatched; managed's refused `SetModeAsync` pauses an
+  eligibility its classification already paused. The same feed applies to
+  a Stop request's entry reading, as managed's `ChangePowerSourceCore` sees
+  every classification.
+- The confirmation's continuation also requires the eligibility the run
+  read; managed's checks the owned admission alone. A manual Auto or any
+  other boundary during the confirmation therefore returns the fans to
+  Auto at once, and the Automatic request that raised it finds nothing
+  owned.
+- A Stop that ended releases the delegation, which drops the reader's kept
+  class (slice 7c), so the monitor resets until the next maintenance read
+  keeps a fresh one, at most `INTERVAL` later.
+
+`readiness_tests/fan_stop_guardian_automatic.rs` drives the monitor through
+`StatusSource::monitor_fan_stop` over the scripted guardian client, with a
+scripted temperature source and clock (`Temperatures`): the opt-in and the
+30 s default, the restarted start state, the gap and backward-clock rules,
+refused, canceled, late, invalid and warm samples, a manual Auto before
+the Stop, during the sample and during the confirmation, Resume after a
+manual Auto, the thermal re-arm and the other end reasons' pauses, a
+failed and an uncertain start that is never retried, maintenance passes
+and notifications that never sample, low power, a locked session and
+another console session, the owner's continuity during a confirmation
+past its staleness bound, a dropped run, an entry the reading at `Due`
+refuses, an entry reading at `Due` that does not complete (a mismatched or
+unknown pair, a late adapter query, a refusing capture and a power notice
+during it), a stronger adapter at `Due`, the fence and a caller's
+delegation, the settings and refused-Stop resets, an unchanged save that
+keeps the interval, the status while a Stop confirms, a manual Stop
+confirmed during the sample, the decision's bounded wait for the gate, and
+the Q8 capture reuse. Two of its tests drive the readiness loop over that
+source in real time: an entry reading at `Due` that does not complete,
+after which the loop goes on, and the origin tick's power step during the
+entry reading with a temporary full charge as the charger goes, which
+completes once the reading does.
+`readiness_tests/fan_stop_monitor_loop.rs` drives the loop on the paused
+clock: one run per monitor interval at ticks only, never at a change, the
+passes beside a run in flight, the run polled while the loop waits for the
+source, and the run dropped with the loop.
+
+## Firmware compatibility override (`service-firmware-override-v1`)
+
+A Service built with `service-firmware-override-v1` serves
+`setFirmwareCompatibilityOverride` as managed's
+`SetFirmwareCompatibilityOverrideAsync` does on exact RZ09-0581. It saves one
+preference, `allowUntestedFirmware`, in the user's configuration aggregate and
+touches no device. On this model the value changes no admission: managed
+identifies it with model-scoped firmware admission, so the override never
+gates it, and native's admission is the exact-model metadata observation, which
+has no firmware-version rule to override. The value is stored for the user and
+for the managed Service that reads the same aggregate after a handback.
+
+Managed's order, native's replies:
+
+| Managed | Native |
+|---|---|
+| Not the active interactive session | The runtime's own check refuses before the store; the endpoint answers mutations only for the control session, so the connection closes without a reply. A SYSTEM caller receives the Blocked reply (deviation 7), "Another Windows session currently controls OpenBlade hardware." |
+| `ConfigurationQuarantinedException` | Blocked, managed's quarantine text, with the aggregate untouched |
+| Saved | Stored, "OpenBlade will allow this exact laptop model to run on untested firmware." or "OpenBlade will require the tested firmware baseline." |
+
+The save is the store's transaction every preference save uses: exact backups,
+the `recovery-required` record, the three documents, the verification of the
+stored aggregate and a readback before the reply. Every failure leaves one
+whole aggregate, and a record that cannot be cleared closes the store. A value
+equal to the saved one writes nothing.
+
+### Device-free capture
+
+The request takes `Runtime::preferences_storage`, a shared accessor for a
+request that changes the user's saved preferences and nothing on the device
+(`Capture::Preferences`). It checks the loaded origin's mutation artifact and
+the session's exact primary SID and logon, then opens the user's store. It
+takes no lifecycle epoch and reads no device, power or competing-controller
+state, because managed admits such a request with the active session and an
+admitted configuration only. A competing controller or the low-power gate
+therefore refuses nothing. It keeps `capture`'s fences against another user's
+fan or temporary-charge owner, whose cached store it must not evict
+(`fan_cross_user`, `temporary_cross_user`), and it skips `capture`'s release
+of an ended temporary-charge owner, which frees a journal reservation and not
+the device. An ended owner from another pair therefore keeps refusing the save
+until a capture or `temporary_event_needed` releases it.
+
+The thermal policy requests keep `capture_intent`, whose competing-controller
+and unknown-power refusals are a documented deviation of theirs
+(`thermal_policy_mutation.rs`). Moving them to this accessor would drop those
+refusals and change their replies and tests, so it is not a mechanical change
+and was left.
+
+### Status
+
+The member is `allowUntestedFirmware`. It joins the saved private members every
+retained projection carries (`project_saved_members`): the active user sees the
+saved value, and every other view, the inactive publication, another user's
+status and an unavailable projection included, reads `false`, as managed's
+`ProjectStatus` does. Like the other private members it appears once the
+user's projection exists, which the request itself retains, so a value managed
+saved shows after the user's first storing request (an override, thermal or
+profile save, not `getStatus` or `observeState`, which leave the member
+absent after a restart). Until then it decodes as `false`. The reply is
+followed by a new revision carrying the value. `firmwareCompatibility` stays
+unpublished (see "Retired managed operations" in the Service guide).
+
+### Deviations from managed
+
+1. No observation follows the save (managed `ObserveAsync`, whose failure
+   appends "Laptop status will refresh automatically"). The policy cannot
+   change admission here, so a device read adds a HID round trip and a failure
+   mode without information. The reply never carries that suffix.
+2. No lighting-renderer invalidation when the override is disabled. Managed
+   does it only when its provider `RequiresUntestedFirmwareOverride`, which
+   is never true on this model.
+3. A value equal to the saved one is not rewritten; managed rewrites identical
+   bytes. The reply and the stored state are the same.
+4. A store failure replies Failed with the store's reason, where managed's
+   exception ends the request without a result (as the thermal policy
+   requests do).
+5. The capture is device-free, as above, where the thermal policy requests
+   take the write capture's admission.
+6. The member reads `false` wherever the user's private projection cannot be
+   built (a competing controller refuses its capture), as every private member
+   does, while the save itself is unaffected.
+7. A SYSTEM caller gets Blocked with the inactive-session text, where managed
+   admits LocalSystem as Active and stores (`InteractiveSessionAuthority.cs`
+   43-46). No shipped LocalSystem client sends this request, and native admits
+   mutations from the interactive control session only.
+8. A store that cannot be opened, or a missing Reader, answers the capture
+   reason ("Saved configuration or the current session is unavailable") or the
+   custody text, where managed has no such step; the quarantine text is only
+   for a preserved aggregate.
+9. No publication follows a quarantine refusal, where managed publishes its
+   status. The refusal changes nothing a status carries.
+
+The feature implies `service-profiles-v1`, whose store holds the aggregate,
+and adds the capability marker `service-firmware-override-v1` last. Both
+package readers refuse the feature and the marker by name ("The firmware
+compatibility override is not admitted for packaging."): no packaging stage has
+admitted a native Service that writes the user's configuration.
+
+The reply texts are managed's, read from
+`ServiceControlRuntime.SetFirmwareCompatibilityOverrideAsync`; no managed
+vector records them. `readiness_tests/firmware_override.rs` covers both texts,
+the unchanged value, the quarantine refusal, the inactive-session refusal
+before any store is captured, a competing controller that refuses nothing, a
+refused capture, a restart, the active and other-user projections and the
+closed connection for a malformed value. The shared preference-save fault
+matrix (`profile_storage_tests.rs`, `preference_saves`) runs over the save:
+a failed write at every point, a stranded stage, a preserved aggregate and the
+restart that reads what is durable.
 
 ## Submission, ambiguity and finite transport lifetime
 

@@ -988,6 +988,17 @@ impl Runtime {
         };
         fresh.verify_health()?;
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
+        // Managed refuses every lighting mutation while its Fan Stop guardian
+        // blocks ordinary hardware (`ExecuteScopedMutationAsync`,
+        // ServiceControlRuntime.cs 15159; the device provider's delegation,
+        // `WindowsVerifiedBladeDeviceProvider.cs` 3240-3250). That includes
+        // the read-only resolution of a latched doubt below, which the
+        // record's pause does not cover: only the owner exchanges with the
+        // device while it holds the lease.
+        #[cfg(feature = "service-fan-stop-v1")]
+        if let Some(pause) = reader.fan_stop_startup().pause() {
+            return Ok(Lit::refused(Outcome::blocked(pause)));
+        }
         // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176),
         // before the low-power deferral, as managed's apply checks it. A
         // latched doubt's resolution only reads, so it is not paused.
@@ -1327,6 +1338,16 @@ impl Runtime {
             return true;
         }
         false
+    }
+}
+
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+impl Runtime {
+    /// Whether the lighting doubt is latched: an unconfirmed lighting write,
+    /// which managed counts as a pending write confirmation
+    /// (`fan_stop::service`).
+    pub(super) fn lighting_doubt_latched(&self) -> bool {
+        self.lighting.latched()
     }
 }
 

@@ -101,6 +101,66 @@ service-gpu-clock-tuning-v1 = ["service-profile-triggers-v1", "driver-api-trust"
 # observation are fenced. No packaged composition implies it, and both
 # package readers refuse it by name.
 service-fan-stop-v1 = ["service-profiles-v1", "openblade-domain/fan-stop"]
+# The Service's side of an owned Stop (slice 6): the guardian client
+# contract (`fan_stop_client`) and the backend that drives it, which
+# delegates the control hardware to the guardian for one Stop and returns
+# the fans to Auto on every lifecycle path. The guardian owner and its host
+# stay in their own process, so this implies neither of their features, and
+# no packaged composition implies it: both package readers refuse the Fan
+# Stop it extends by name.
+service-fan-stop-guardian-client-v1 = [
+    "service-fan-stop-v1",
+    "openblade-platform-windows/fan-stop-admission",
+]
+# Automatic Stop (slice 7e): the monitor that samples the temperatures
+# every second while the console owner's automatic Stop is armed, and
+# enters a guardian Stop once they stay below the saved limits for the
+# saved interval. It needs the Service's temperature workers (live
+# readings) and the console activation and resume boundaries (profile
+# triggers). No packaged composition implies it; it extends the guardian
+# client feature, which both package readers refuse by name.
+service-fan-stop-automatic-v1 = [
+    "service-fan-stop-guardian-client-v1",
+    "service-live-readings-v1",
+    "service-profile-triggers-v1",
+]
+# The scripted guardian client (`fan_stop_client::fake`) for tests outside
+# the library: the Service candidate's tests are another crate, so the
+# library's `cfg(test)` does not reach them. Only the dev-dependency on this
+# package enables it, so no non-test build compiles the scripted client. It
+# implies nothing: the module it gates still needs the client feature.
+fan-stop-client-test-support = []
+# The Fan Stop guardian owner (slice 5b): the in-process engine the separate
+# guardian process will host for one owned Stop, over injected seams (byte
+# port factory, admission readers, journal files, power reader, safety
+# sampler, clock). It holds the driver pin and the EC duty session; the
+# Service's `fan_stop_guardian` client is only its proxy. It must never be
+# compiled into the Service or the Session Agent: the library refuses it
+# beside either entry, and no packaged composition implies it.
+service-fan-stop-guardian-v1 = ["openblade-domain/fan-stop"]
+# The guardian process's Windows host for that owner (slice 5c-2): slice
+# 5a's admission readers, driver pin and typed InpOut mailbox, the run's
+# journal in the protected guardian store, the 07/8C adapter-power query
+# policy over an injected control-collection channel, and the safety
+# sampler worker over an injected temperature source. Its production
+# source reads the CPU temperature from the installed helper behind the
+# PawnIO admission and the GPU temperature from NVML behind its gate, the
+# readers the Service's live readings use, compiled from the same files;
+# they need the installed-driver trust and D3DKMT. It sends no HID
+# command but 07/8C and adds no port API. Like the owner, it never builds
+# into the Service or the Session Agent, and no packaged composition
+# implies it. Its 07/8C channel uses the shared control HID transport.
+# The guardian process shell (slice 5c-1, `fan_stop_process`) and its
+# binary `openblade-fan-stop-guardian` build only here: the shell checks its
+# image and store with the guardian store's rules.
+service-fan-stop-guardian-host-v1 = [
+    "service-fan-stop-guardian-v1",
+    "openblade-platform-windows/fan-stop-port",
+    "openblade-platform-windows/control-hid-feature-report",
+    "driver-api-trust",
+    "windows-sys/Wdk_Graphics_Direct3D",
+    "windows-sys/Win32_System_SystemServices",
+]
 # updateProfiles: the typed managed ProfileSet, validated for exact RZ09-0581
 # and committed as the managed aggregate. Saving profiles applies no hardware.
 service-profiles-v1 = ["service-temporary-charge-v1", "openblade-domain/profile-set"]
@@ -164,6 +224,17 @@ service-lifecycle-shutdown-v1 = ["service-thermal-mutation-v1"]
 # composition accepts power events. No packaged composition implies it, and
 # both package readers refuse it by name.
 service-session-power-relay-v1 = ["service-thermal-mutation-v1"]
+# The firmware compatibility override (`setFirmwareCompatibilityOverride`):
+# managed's active-session save of `allowUntestedFirmware` in the user's
+# configuration aggregate, its two reply texts and its quarantine refusal, and
+# the member's publication to the active user. It reads no device and writes no
+# hardware, and on exact RZ09-0581 the value changes no admission (the model's
+# firmware admission is model-scoped). It changes the user's saved
+# configuration, which no packaging stage has admitted a native Service to do,
+# so no packaged composition implies it (it needs the profile store, whose
+# configuration aggregate holds the preference), and both package
+# readers refuse it by name.
+service-firmware-override-v1 = ["service-profiles-v1"]
 # The installed-driver package binding and WinVerifyTrust catalog checks
 # (`driver_trust`), shared by the driver-API backends that load or open an
 # installed driver's files. It reads only.
@@ -217,7 +288,11 @@ installed-service-candidate = [
     "lifecycle-evidence-compile-check",
     "openblade-platform-windows/controller-process-compile-check",
 ]
-hid-identity-compile-check = []
+# The Service HID lease: opened-handle metadata and, with
+# firmware-performance-compile-check, its feature reports, over the shared
+# control HID transport. Only the Service lease features and the guardian
+# host enable that transport; the Session Agent entries never do.
+hid-identity-compile-check = ["openblade-platform-windows/control-hid-feature-report"]
 firmware-performance-compile-check = ["hid-identity-compile-check"]
 controller-admission-compile-check = ["openblade-platform-windows/controller-process-compile-check"]
 lifecycle-evidence-compile-check = [
@@ -253,6 +328,13 @@ path = "src/installed_agent_main.rs"
 required-features = ["native-agent-entry-compile-check"]
 
 [[bin]]
+name = "openblade-fan-stop-guardian"
+path = "src/fan_stop_guardian_main.rs"
+required-features = ["service-fan-stop-guardian-host-v1"]
+test = false
+bench = false
+
+[[bin]]
 name = "openblade-scratch-candidate-receipt"
 path = "tests/fixtures/candidate_receipt.rs"
 required-features = ["scratch-candidate-receipt"]
@@ -268,6 +350,9 @@ sha2 = "=0.10.9"
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
+# Test builds of this package see the library's test support (see
+# `fan-stop-client-test-support`).
+openblade-windows-host = { path = ".", features = ["fan-stop-client-test-support"] }
 tokio = { version = "=1.54.1", features = ["test-util"] }
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
 openblade-types = { path = '../../rust/crates/openblade-types' }

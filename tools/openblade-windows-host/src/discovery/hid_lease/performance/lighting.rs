@@ -989,9 +989,7 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         limit.wait(SETTLE).await.ok()?;
         self.checkpoint(authorize, admission, limit).ok()?;
         let (length, reply) = self.transfer(Transfer::ReceiveReply, limit).await.ok()?;
-        if !matches!(length, REPORT_LENGTH | FRAME_LENGTH) || reply[0] != 0 {
-            return None;
-        }
+        report_id_zero_reply(length, &reply)?;
         let report: [u8; REPORT_LENGTH] = reply[1..].try_into().ok()?;
         request.validate_response(&report, None).ok()?;
         Some(report)

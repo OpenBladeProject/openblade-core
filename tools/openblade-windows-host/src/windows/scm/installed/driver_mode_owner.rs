@@ -462,11 +462,13 @@ impl Runtime {
             return Ok(());
         };
         verify_retained_failure(&self.fatal)?;
-        // Managed returns under its gate while the guardian startup requires
-        // recovery (`BlocksOrdinaryHardware`, ServiceControlRuntime.cs
-        // 13020), before it verifies the device, neutralizes the brightness
-        // usage or reads the keyboard: nothing is read, sent or published.
-        if reader.fan_stop_fenced() {
+        // Managed returns under its gate while its guardian blocks ordinary
+        // hardware (`BlocksOrdinaryHardware`, ServiceControlRuntime.cs
+        // 13020): while the startup requires recovery, and while the
+        // hardware is delegated. It returns before it verifies the device,
+        // neutralizes the brightness usage or reads the keyboard: nothing is
+        // read, sent or published.
+        if reader.fan_stop_blocks() {
             return Ok(());
         }
         // Managed neutralizes a display-brightness usage a previous process
