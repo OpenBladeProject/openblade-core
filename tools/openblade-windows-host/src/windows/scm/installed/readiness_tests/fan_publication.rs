@@ -6,7 +6,7 @@ use super::*;
 
 /// The members a user's projection owns, as the publication and a status
 /// read must agree on them.
-const PRIVATE: [&str; 12] = [
+const PRIVATE: [&str; 14] = [
     "profiles",
     "desiredState",
     "performanceOverride",
@@ -18,6 +18,8 @@ const PRIVATE: [&str; 12] = [
     "fanStopStatus",
     "allowUntestedFirmware",
     "keyboardLightingControlMode",
+    "alwaysOverrideExternalLightingChanges",
+    "lightingRefreshRate",
     "externalChanges",
 ];
 
@@ -64,15 +66,7 @@ async fn an_accepted_fan_request_publishes_what_the_next_status_read_carries() {
         let published = serde_json::to_value(&publications.borrow().active).unwrap();
         assert!(publications.borrow().active.revision() > revision);
         let read = rig.get().await["status"].clone();
-        let (published_members, read_members) = (private(&published), private(&read));
-        for member in PRIVATE {
-            let difference = first_difference(
-                member.into(),
-                &published_members[member],
-                &read_members[member],
-            );
-            assert_eq!(difference, None, "{n}");
-        }
+        assert_private_agree(n, &published, &read);
         // The saved charge limit, not the default, is what it publishes.
         assert_eq!(
             published["desiredState"]["battery"]["configuredPolicy"]["chargeLimitPercent"], 70,
@@ -100,6 +94,45 @@ async fn an_active_temporary_full_charge_survives_a_fan_request_publication() {
         assert_eq!(fan["result"]["status"], 1, "{fan}");
         let published = serde_json::to_value(&publications.borrow().active).unwrap();
         assert_eq!(published["fullChargeOverride"], true, "{n}: {published}");
+    }
+    rig.stop().await;
+}
+
+/// Every member of `PRIVATE` agrees between the publication and the read.
+fn assert_private_agree(n: u32, published: &Value, read: &Value) {
+    let (published_members, read_members) = (private(published), private(read));
+    for member in PRIVATE {
+        let difference = first_difference(
+            member.into(),
+            &published_members[member],
+            &read_members[member],
+        );
+        assert_eq!(difference, None, "{n}");
+    }
+}
+
+/// With a Static renderer the publication and the next read also carry the
+/// public renderer ownership the runtime decides
+/// (`ReadSource::project_public`), which replacing the retained policy with
+/// the fan request's does not drop.
+#[cfg(feature = "service-lighting-policy-v1")]
+#[tokio::test]
+async fn an_owned_renderer_is_published_as_the_next_status_read_carries_it() {
+    const OWNERSHIP: &str = "lightingRendererOwnership";
+    let rig = fan_rig_with(0, 0, 2);
+    rig.get().await;
+    rig.start_static_renderer().await;
+    let publications = rig.source.lock().await.publications().unwrap();
+    let owned = serde_json::to_value(&publications.borrow().active).unwrap()[OWNERSHIP].clone();
+    assert_ne!(owned, 0);
+    for (n, mode) in [(101, Some(1)), (102, None)] {
+        let fan = rig.request(fan_request(n, mode, 3700)).await;
+        assert_eq!(fan["result"]["status"], 1, "{fan}");
+        let published = serde_json::to_value(&publications.borrow().active).unwrap();
+        let read = rig.get().await["status"].clone();
+        assert_private_agree(n, &published, &read);
+        assert_eq!(published[OWNERSHIP], owned, "{n}: {published}");
+        assert_eq!(read[OWNERSHIP], owned, "{n}: {read}");
     }
     rig.stop().await;
 }

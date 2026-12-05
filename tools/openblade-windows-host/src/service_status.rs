@@ -2874,8 +2874,9 @@ impl Snapshot {
             result.desired_state.lighting = self.desired_state.lighting.clone();
         }
         // The saved preferences are this delta's; the renderer ownership is
-        // a public fact `latest` already carries, independent of the
-        // `deviceVerified` a fresh read below may copy.
+        // a public fact the publisher projects again
+        // (`ReadSource::project_public`), independent of the `deviceVerified`
+        // a fresh read below may copy.
         #[cfg(feature = "service-lighting-policy-v1")]
         self.copy_lighting_preferences(&mut result);
         result.diagnostics.private = self.diagnostics.private.clone();

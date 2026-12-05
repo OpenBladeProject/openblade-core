@@ -728,6 +728,11 @@ impl GuardedStatus {
     ) -> io::Result<()> {
         if let Some(publisher) = &self.inner.publisher {
             let mut status = update.apply(publisher.borrow().active.clone());
+            // The battery result carries the public facts as they are now
+            // (`ReadSource::project_public`), not as the latest status had them.
+            if let super::mailbox_read::MailboxSource::Reader(reader) = &self.mailbox {
+                status = reader.project_public(status);
+            }
             status.set_observation_revision(
                 publisher
                     .borrow()
@@ -980,7 +985,11 @@ impl StatusSource for GuardedStatus {
             // A message is one publication's, as a one-shot reply's is: the
             // projection composes the status message anew each time.
             if let Some(message) = maintained.message {
-                let latest = publisher.borrow().active.clone();
+                let mut latest = publisher.borrow().active.clone();
+                // The public facts as they are now (`ReadSource::project_public`).
+                if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                    latest = reader.project_public(latest);
+                }
                 publish_next(&publisher, latest.with_status_message(message))?;
             }
             // The `canStop` supply read: one observation on the read lane,
@@ -1191,6 +1200,10 @@ impl StatusSource for GuardedStatus {
                     // Only the battery/intent result is rebased after the gate.
                     // Preserve current unrelated facts, diagnostics and witness age.
                     let mut status = update.apply(publisher.borrow().active.clone());
+                    // The public facts as they are now (`ReadSource::project_public`).
+                    if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                        status = reader.project_public(status);
+                    }
                     status.set_observation_revision(
                         publisher
                             .borrow()

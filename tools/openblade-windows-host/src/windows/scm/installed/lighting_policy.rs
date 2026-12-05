@@ -98,6 +98,23 @@ fn ownership(effect: Effect) -> Ownership {
 }
 
 impl Runtime {
+    /// Installs the runtime's public status projection on `mailbox`'s
+    /// reader, once, as the runtime is composed: managed's
+    /// `LightingRendererOwnership`, a machine fact every view carries
+    /// whether or not a user's policy can be read. A retained user policy
+    /// (`ReadSource::retain_policy`), which each request replaces, decides
+    /// none of it (`ReadSource::project_public`).
+    pub(in super::super) fn retain_public_status(&self, mailbox: &MailboxSource) {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return;
+        };
+        let runtime = self.clone();
+        let custody = reader.custody();
+        reader.retain_public(Rc::new(move |status| {
+            status.with_lighting_ownership(runtime.lighting_ownership(custody.as_ref()))
+        }));
+    }
+
     /// The renderer this process owns, as managed publishes it: none once a
     /// low-power boundary ended it, even before a tick retires it, and none
     /// while the device is lost.
@@ -112,7 +129,7 @@ impl Runtime {
     /// device's original custody is lost, the loaded origin's lifetime and
     /// the active lifecycle epoch. A renderer that custody refuses cannot
     /// draw, so it owns nothing.
-    pub(in super::super) fn lighting_ownership(&self, custody: &dyn ReadCustody) -> Ownership {
+    fn lighting_ownership(&self, custody: &dyn ReadCustody) -> Ownership {
         if self.crossed_low_power() || custody.authorize_frame().is_none() {
             return Ownership::None;
         }

@@ -433,16 +433,8 @@ async fn saved_preferences_show_only_in_the_owners_view() {
 /// custody, which managed reads as an unverified device, masks it.
 #[tokio::test]
 async fn the_renderer_ownership_survives_a_status_refresh() {
-    const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
     let rig = Rig::new(files_with(0, false, 0));
-    rig.port.state.lock().unwrap().lighting = [0x40, 1, 0];
-    let payload = format!(
-        r#"{{"operation":"setLightingOverride","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{{"value":{STATIC},"lifetime":1}}}}"#
-    );
-    let set = rig
-        .request_payload("setLightingOverride", payload.into_bytes(), USER, SID)
-        .await;
-    assert_eq!(set["result"]["status"], 1, "{set}");
+    rig.start_static_renderer().await;
     let own = published(&rig).await;
     assert_views(&rig, &own, "owned").await;
     for _ in 0..2 {
@@ -746,6 +738,64 @@ async fn the_low_power_status_shows_the_lighting_preferences() {
     assert_eq!(
         members(&inactive_status(&rig).await),
         expected["notInteractive"]
+    );
+    rig.stop().await;
+}
+
+/// The renderer ownership is a public fact the runtime projects on every
+/// status (`ReadSource::project_public`), not a member of a retained user
+/// policy: an accepted fan request, set and clear, replaces that policy, and
+/// its own publication and every status after it carry the Static renderer
+/// in every view.
+#[tokio::test]
+async fn an_accepted_fan_request_keeps_the_renderer_ownership() {
+    let files = MemoryFiles::default();
+    files.profiles_with(2, Some(2));
+    commit_lighting(&files, 0, false, 0);
+    let rig = fan_rig_files(0, 0, files);
+    rig.get().await;
+    rig.start_static_renderer().await;
+    for (n, fan_mode) in [(101, Some(1)), (102, None)] {
+        let fan = rig.request(fan_request(n, fan_mode, 3700)).await;
+        assert_eq!(fan["result"]["status"], 1, "{fan}");
+        assert_views(&rig, &published(&rig).await, "owned").await;
+        for _ in 0..2 {
+            let refreshed = rig.get().await["status"].clone();
+            assert_views(&rig, &refreshed, "owned").await;
+        }
+    }
+    rig.stop().await;
+}
+
+/// A recoverable failure of the owner's policy projection masks the private
+/// members of that view only; the ownership it carries is the one every
+/// other view carries.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn a_failed_policy_projection_keeps_the_renderer_ownership() {
+    let files = files_with(0, false, 0);
+    let rig = Rig::new(files.clone());
+    rig.start_static_renderer().await;
+    let owned = status_row("owned")["active"]["lightingRendererOwnership"].clone();
+    assert_ne!(owned, 0);
+    files.fail_preferences_read.store(1, Ordering::Release);
+    let own = rig.get().await["status"].clone();
+    assert_eq!(files.fail_preferences_read.load(Ordering::Acquire), 0);
+    assert!(
+        own["message"]
+            .as_str()
+            .unwrap()
+            .contains("Saved private policy is unavailable"),
+        "{own}"
+    );
+    assert_eq!(own["lightingRendererOwnership"], owned, "{own}");
+    assert_eq!(
+        inactive_status(&rig).await["lightingRendererOwnership"],
+        owned
+    );
+    assert_eq!(
+        foreign_status(&rig).await["lightingRendererOwnership"],
+        owned
     );
     rig.stop().await;
 }

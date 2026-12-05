@@ -1380,6 +1380,9 @@ type PermitRef = Arc<dyn crate::discovery::performance::mutation::Permit>;
 type IntentFn = Rc<dyn Fn(Snapshot) -> io::Result<Snapshot>>;
 #[cfg(feature = "service-thermal-mutation-v1")]
 type ExpiryFn = Rc<dyn Fn() -> Option<Instant>>;
+/// The public machine facts the runtime decides at each status (`retain_public`).
+#[cfg(feature = "service-lighting-policy-v1")]
+type PublicFn = Rc<dyn Fn(Snapshot) -> Snapshot>;
 #[cfg(feature = "service-thermal-mutation-v1")]
 type MutationLane = (Worker<ReadAdmission>, PermitRef);
 
@@ -1461,6 +1464,10 @@ pub(super) struct ReadSource {
     battery_intent: Rc<RefCell<Option<IntentFn>>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     battery_expiry: Rc<RefCell<Option<ExpiryFn>>>,
+    // The public facts every view carries whichever user's policy is
+    // retained (`project_public`): the lighting renderer ownership.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    public: Rc<RefCell<Option<PublicFn>>>,
     // Managed `PerformanceShortcutPreview`, published with every active
     // status (`current_policy`).
     #[cfg(feature = "service-performance-shortcut-v1")]
@@ -1607,6 +1614,8 @@ impl ReadSource {
             battery_intent: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_expiry: Rc::default(),
+            #[cfg(feature = "service-lighting-policy-v1")]
+            public: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
             shortcut_preview: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -2419,6 +2428,25 @@ impl ReadSource {
     pub(super) fn retain_policy(&self, policy: Rc<dyn Fn(Snapshot) -> io::Result<Snapshot>>) {
         *self.intent.borrow_mut() = Some(policy);
     }
+    /// The runtime's public projection, installed once as it is composed
+    /// (`Runtime::retain_public_status`). Unlike a retained user policy, no
+    /// later request replaces it, so every status carries its facts.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    pub(super) fn retain_public(&self, public: PublicFn) {
+        *self.public.borrow_mut() = Some(public);
+    }
+    /// `value` with the public machine facts the runtime decides now. Every
+    /// status `current_policy` or `project_beside_thermal` projects carries
+    /// them, as does a publication that rebases another family's result on
+    /// the latest status without projecting it again: the battery update and
+    /// the Fan Stop maintenance message.
+    pub(super) fn project_public(&self, value: Snapshot) -> Snapshot {
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if let Some(public) = self.public.borrow().as_ref() {
+            return public(value);
+        }
+        value
+    }
     /// Publishes the confirmed drift as managed `ExternalChanges`. Every
     /// published status is projected here or through `current_policy`.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -2655,12 +2683,15 @@ impl ReadSource {
         self.project_beside_thermal(value)
     }
     /// Every projection `current_policy` applies after the thermal one: the
-    /// saved Battery family, the drift, the shortcut preview, the laptop-control
-    /// status and Fan Stop's write fence. A publisher that rebases a step's
-    /// snapshot onto the latest status and has projected the thermal family
-    /// itself (the fan request) applies this one, so no family can be dropped
-    /// from its publication.
+    /// public facts, the saved Battery family, the drift, the shortcut
+    /// preview, the laptop-control status and Fan Stop's write fence. A
+    /// publisher that rebases a step's snapshot onto the latest status and
+    /// has projected the thermal family itself (the fan request) applies this
+    /// one, so no family can be dropped from its publication.
     pub(super) fn project_beside_thermal(&self, value: Snapshot) -> io::Result<Snapshot> {
+        // After the thermal family, so neither a retained policy nor its
+        // recoverable failure decides a public fact.
+        let value = self.project_public(value);
         let value = project_private_policy(
             value,
             crate::service_status::PrivatePolicyFamily::Battery,

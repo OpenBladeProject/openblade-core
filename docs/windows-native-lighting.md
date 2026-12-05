@@ -564,7 +564,7 @@ Every status carries managed's lighting policy members:
 
 | Member | Native value |
 |---|---|
-| `lightingRendererOwnership` | the renderer this process owns, by managed's `OwnershipFor`, in every view and on every publication, a metadata refresh included; None once a low-power boundary ended the renderer, or while the custody refuses the renderer's frames (`ReadCustody::authorize_frame`), which is native's lost device (see below) |
+| `lightingRendererOwnership` | the renderer this process owns, by managed's `OwnershipFor`, in every view and on every publication, a metadata refresh included: the runtime's public projection (`ReadSource::project_public`), which no user's policy replaces or fails; None once a low-power boundary ended the renderer, or while the custody refuses the renderer's frames (`ReadCustody::authorize_frame`), which is native's lost device (see below) |
 | `lightingSuppressions` | `[]`: native has no suppression yet |
 | `keyboardLightingControlMode` | the saved mode in the owner's view, OpenBlade otherwise |
 | `alwaysOverrideExternalLightingChanges` | the saved policy in the owner's view, false otherwise |
@@ -589,8 +589,10 @@ Native masks the ownership when the custody refuses the renderer's own
 frames: the custody's sticky revocation when the device's original custody
 is lost, a retained fatal failure, the loaded origin's lifetime, or no
 active lifecycle epoch (`Runtime::lighting_ownership`). A renderer that
-custody refuses cannot draw. A rebased thermal publication keeps the
-ownership the latest status carries, whatever `deviceVerified` it copies.
+custody refuses cannot draw. Every publication takes the ownership the
+runtime decides as it is published, one that rebases a step's result on the
+latest status included (the fan request and the battery update), whatever
+`deviceVerified` it copies.
 
 ### Requests
 

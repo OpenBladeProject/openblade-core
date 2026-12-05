@@ -1837,6 +1837,20 @@ impl Rig {
         let bytes = self.request_bytes(operation, payload, caller, sid).await;
         serde_json::from_slice::<Value>(&bytes).unwrap()
     }
+    /// Starts the Static renderer on a lit keyboard through an accepted
+    /// `setLightingOverride`: managed's owned lighting policy scenario.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    async fn start_static_renderer(&self) {
+        const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
+        self.port.state.lock().unwrap().lighting = [0x40, 1, 0];
+        let payload = format!(
+            r#"{{"operation":"setLightingOverride","version":91,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{{"value":{STATIC},"lifetime":1}}}}"#
+        );
+        let set = self
+            .request_payload("setLightingOverride", payload.into_bytes(), USER, SID)
+            .await;
+        assert_eq!(set["result"]["status"], 1, "{set}");
+    }
     /// The response to `payload` exactly as the encoder wrote it, member order
     /// included.
     async fn request_bytes(

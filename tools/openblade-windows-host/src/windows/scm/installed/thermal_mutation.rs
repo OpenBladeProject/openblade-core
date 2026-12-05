@@ -901,7 +901,7 @@ impl Runtime {
         ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)>
         + 'static,
     ) -> Self {
-        Self {
+        let runtime = Self {
             factory: Rc::new(factory),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu: Rc::default(),
@@ -982,7 +982,10 @@ impl Runtime {
             fatal: mailbox.fatal_evidence(),
             #[cfg(test)]
             entered: Rc::default(),
-        }
+        };
+        #[cfg(feature = "service-lighting-policy-v1")]
+        runtime.retain_public_status(mailbox);
+        runtime
     }
     /// Reads the low-power gate from `probe` (`Runtime::low_power`). Test
     /// composition wires its rig's lifecycle here; it may be set once.
@@ -1074,6 +1077,8 @@ impl Runtime {
     #[cfg(not(test))]
     pub(super) fn native(origin: Arc<Origin>, mailbox: &MailboxSource) -> Self {
         let runtime = Self::native_parts(origin, mailbox);
+        #[cfg(feature = "service-lighting-policy-v1")]
+        runtime.retain_public_status(mailbox);
         #[cfg(all(windows, feature = "service-lighting-v1"))]
         runtime.compose_matrix_stream(crate::discovery::performance::native_matrix_stream());
         runtime
@@ -1400,10 +1405,6 @@ impl Runtime {
         Rc::new(move |base| {
             verify_retained_failure(&runtime.fatal)?;
             let base = base.without_private_policy();
-            // Managed's renderer ownership is public: every view carries it,
-            // whether or not this user's policy can be read.
-            #[cfg(feature = "service-lighting-policy-v1")]
-            let base = base.with_lighting_ownership(runtime.lighting_ownership(custody.as_ref()));
             let (store, fresh) = match runtime.capture(&policy_sid, session, custody.clone()) {
                 Ok(value) => value,
                 Err(error) if is_fatal_admission(&error) => return Err(error),
