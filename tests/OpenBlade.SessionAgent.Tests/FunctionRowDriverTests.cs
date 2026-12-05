@@ -89,38 +89,42 @@ public sealed class FunctionRowDriverTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void PlainFunctionKeyBeforeAnyAdInputUsesTheCurrentLoopTarget(bool snapSelected)
+    public void PlainFunctionKeyIsForwardedAcrossAFocusOrLayoutChange(bool snapSelected)
     {
-        var ad = new SnapTapDriverInputProcessor(_ => throw new InvalidOperationException());
-        Assert.Equal((ushort)0, ad.Winner);
-        // The real loop snapshots targetWindow/targetLayout whenever Winner is
-        // zero, including Fn-only and combined sessions before any A/D press.
+        // The real loop snapshots targetWindow/targetLayout for A/D output. A forwarded
+        // function key ignores that target, as the physical key would, in Fn-only and
+        // combined sessions alike; only the stop refuses it.
         nint targetWindow = 7;
         nint targetLayout = 9;
         nint currentWindow = targetWindow;
         nint currentLayout = targetLayout;
+        bool stopRequested = false;
         var purpose = snapSelected ? RazerKeyboardHookPurpose.Combined : Purpose;
         List<SnapTapKeyStroke> sent = [];
-        var function = new FunctionRowDriverInputProcessor(stroke =>
-        {
-            _ = RazerSnapTapDriverProtocol.EncodeOutput(stroke, purpose);
-            if (!SnapTapDriverLoop.IsOutputTargetCurrent(targetWindow, targetLayout,
-                currentWindow, currentLayout, outputAllowed: true))
+        var output = new DriverKeyboardOutput(
+            () => SnapTapDriverLoop.OutputDecision(targetWindow, targetLayout, currentWindow, currentLayout,
+                stopping: false, stopRequested),
+            _ => Assert.Fail("A/D output must not carry function keys."),
+            () => SnapTapDriverLoop.FunctionRowOutputDecision(stopping: false, stopRequested),
+            stroke =>
             {
-                throw new InvalidOperationException("Foreground changed before output.");
-            }
-            sent.Add(stroke);
-        }, _ => Assert.Fail(), () => { });
+                _ = RazerSnapTapDriverProtocol.EncodeOutput(stroke, purpose);
+                sent.Add(stroke);
+            });
+        var function = new FunctionRowDriverInputProcessor(output.SendFunctionRow, _ => Assert.Fail(), () => { });
         Assert.True(function.Handle(new(0x3B, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
-        Assert.Single(sent);
         currentLayout++;
-        Assert.False(function.Handle(new(0x3B, false), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
-        Assert.True(function.OutputUncertain);
-        currentLayout = targetLayout;
-        Assert.False(function.Handle(new(0x3B, false), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
-        Assert.Single(sent);
-        Assert.False(SnapTapDriverLoop.IsOutputTargetCurrent(targetWindow, targetLayout,
-            currentWindow + 1, currentLayout, outputAllowed: true));
+        Assert.True(function.Handle(new(0x3B, false), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        currentWindow = 0;
+        Assert.True(function.Handle(new(0x3C, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        Assert.True(function.Handle(new(0x3C, false), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        Assert.Equal(4, sent.Count);
+        Assert.False(function.OutputUncertain);
+
+        stopRequested = true;
+        Assert.False(function.Handle(new(0x3D, true), Device, false, FunctionKeyPrimaryMode.FunctionKeys, true));
+        Assert.True(output.FunctionStopRefused);
+        Assert.Equal(4, sent.Count);
     }
 
     [Fact]

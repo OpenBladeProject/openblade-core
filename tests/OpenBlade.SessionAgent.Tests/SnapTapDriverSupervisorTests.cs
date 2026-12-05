@@ -187,11 +187,45 @@ public sealed class SnapTapDriverSupervisorTests
         Assert.Equal(1, failure.ProcessExitCode);
         Assert.Equal("HeartbeatTimeout", failure.Cause?.Reason);
         Assert.False(failure.MayHaveSubmitted);
-        Assert.StartsWith("WorkerReason=OutputCountMismatch; WorkerStage=InputLoop; WorkerContext=x", failure.Context);
+        Assert.StartsWith("WorkerReason=OutputCountMismatch; WorkerStage=InputLoop; WorkerException=None; "
+            + "WorkerInnerException=None; WorkerNativeError=None; WorkerMayHaveSubmitted=False; WorkerContext=x", failure.Context);
         Assert.True(failure.Context!.Length <= 8192);
 
         DiagnosticFailure unreported = SnapTapDriverSupervisor.RecoveryRequiredFailure("InputLoop", null, 4, null);
-        Assert.Equal("WorkerReason=None; WorkerStage=None; WorkerContext=None", unreported.Context);
+        Assert.Equal("WorkerReason=None; WorkerStage=None; WorkerException=None; WorkerInnerException=None; "
+            + "WorkerNativeError=None; WorkerMayHaveSubmitted=None; WorkerContext=None", unreported.Context);
+    }
+
+    [Fact]
+    public void RecoveryRequiredKeepsTheWorkersExceptionTypesWithoutItsMessage()
+    {
+        var timeout = new IOException("Keyboard driver submission timed out.",
+            new System.ComponentModel.Win32Exception(995, "secret detail"));
+        DiagnosticFailure reported = SnapTapDiagnosticFailure.FromException(
+            SnapTapDiagnosticFailure.Worker, "ProcessInput", "InputLoop", "InputFailed", timeout, true);
+        var heartbeat = new DiagnosticFailure("SnapTapSupervisor", "Run", "InputLoop", "HeartbeatTimeout", true);
+
+        DiagnosticFailure failure = SnapTapDriverSupervisor.RecoveryRequiredFailure("Reconciliation", heartbeat, 1, reported);
+
+        Assert.Equal("WorkerReason=InputFailed; WorkerStage=InputLoop; WorkerException=IOException; "
+            + "WorkerInnerException=Win32Exception; WorkerNativeError=995; WorkerMayHaveSubmitted=True; WorkerContext=None",
+            failure.Context);
+        Assert.DoesNotContain("secret", failure.Context);
+        Assert.DoesNotContain("timed out", failure.Context);
+
+        // A heartbeat timeout published after the worker's own exit 0 keeps the worker's summary.
+        DiagnosticFailure observed = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
+        DiagnosticFailure published = SnapTapDriverSupervisor.WithWorkerSummary(observed, reported);
+        Assert.Equal("HeartbeatTimeout", published.Reason);
+        Assert.StartsWith("WorkerReason=InputFailed; WorkerStage=InputLoop; WorkerException=IOException;", published.Context);
+        Assert.Same(observed, SnapTapDriverSupervisor.WithWorkerSummary(observed, null));
+        Assert.Same(reported, SnapTapDriverSupervisor.WithWorkerSummary(reported, reported));
+
+        DiagnosticFailure native = SnapTapDriverSupervisor.RecoveryRequiredFailure("Reconciliation", null, 1,
+            SnapTapDiagnosticFailure.FromException(SnapTapDiagnosticFailure.Worker, "ProcessInput", "InputLoop",
+                "InputFailed", new System.ComponentModel.Win32Exception(31)));
+        Assert.Contains("WorkerException=Win32Exception; WorkerInnerException=None; WorkerNativeError=31; "
+            + "WorkerMayHaveSubmitted=False;", native.Context);
     }
 
     [Fact]
