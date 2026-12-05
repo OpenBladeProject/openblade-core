@@ -1467,7 +1467,7 @@ pub(super) struct ReadSource {
     // The public facts every view carries whichever user's policy is
     // retained (`project_public`): the lighting renderer ownership.
     #[cfg(feature = "service-lighting-policy-v1")]
-    public: Rc<RefCell<Option<PublicFn>>>,
+    public: Rc<std::cell::OnceCell<PublicFn>>,
     // Managed `PerformanceShortcutPreview`, published with every active
     // status (`current_policy`).
     #[cfg(feature = "service-performance-shortcut-v1")]
@@ -2429,11 +2429,15 @@ impl ReadSource {
         *self.intent.borrow_mut() = Some(policy);
     }
     /// The runtime's public projection, installed once as it is composed
-    /// (`Runtime::retain_public_status`). Unlike a retained user policy, no
-    /// later request replaces it, so every status carries its facts.
+    /// (`Runtime::retain_public_status`); it may be set once. Unlike a
+    /// retained user policy, no later request replaces it, so every status
+    /// carries its facts.
     #[cfg(feature = "service-lighting-policy-v1")]
     pub(super) fn retain_public(&self, public: PublicFn) {
-        *self.public.borrow_mut() = Some(public);
+        assert!(
+            self.public.set(public).is_ok(),
+            "the public projection is installed once"
+        );
     }
     /// `value` with the public machine facts the runtime decides now. Every
     /// status `current_policy` or `project_beside_thermal` projects carries
@@ -2442,7 +2446,7 @@ impl ReadSource {
     /// the Fan Stop maintenance message.
     pub(super) fn project_public(&self, value: Snapshot) -> Snapshot {
         #[cfg(feature = "service-lighting-policy-v1")]
-        if let Some(public) = self.public.borrow().as_ref() {
+        if let Some(public) = self.public.get() {
             return public(value);
         }
         value
