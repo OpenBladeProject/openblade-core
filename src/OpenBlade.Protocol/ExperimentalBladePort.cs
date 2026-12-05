@@ -217,6 +217,7 @@ internal sealed partial class ExperimentalBladePort(
             ReportsPerformanceWithManualFans = enabled && GetExperimentalFanRange(model) is not null,
             SupportsKeyboardBrightness = SupportsExperimentalKeyboardBrightness(model, enabled),
             SupportsIndependentLightingControls = SupportsIndependentLighting(model),
+            KeyboardEffectReadbackUnavailable = enabled && UsesIntentOnlyMatrixEffects(model),
             SupportsVaporChamberLighting = enabled && model.ProductId == 0x02C7,
             SupportsTouchpadStatusIndicator = enabled && model.ProductId == 0x02C7,
             LogoLightingModes = CreateExperimentalLogoModes(model, enabled),

@@ -21,7 +21,8 @@ installed; PawnIO supplies CPU temperatures only.
 
 | Models | Lighting controls |
 | --- | --- |
-| RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0370, RZ09-0406, RZ09-0409, RZ09-0508 | Keyboard brightness; logo Off, Static and Breathing |
+| RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0406, RZ09-0508 | Keyboard brightness; logo Off, Static and Breathing |
+| RZ09-0370, RZ09-0409 | Brightness; keyboard Off, Static, Breathing, Spectrum and Wave; logo Off, Static and Breathing. The keyboard does not report its current effect, so a profile with an effect re-applies it on power, profile and resume changes. |
 | RZ09-0300, RZ09-0351, RZ09-0369 | Keyboard brightness |
 | RZ09-0301 | Brightness; keyboard Off, Static, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls |
 | RZ09-0421 | Brightness; keyboard Off, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter |
