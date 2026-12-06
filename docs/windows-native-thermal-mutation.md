@@ -1779,13 +1779,29 @@ the lane names the GPU half, as an explicit request's does.
 | An application's report | The pair, then nothing for the same application | The same |
 | A class change to battery | The battery preset, then rearm and relinquish, no NVML write | The same |
 | A class change to external power | The preset and the offsets as one pair | The same |
-| The same class again, a lease expiry, a resume after a deferral | Nothing | Nothing |
+| The same class again | Nothing | Nothing |
+| A lease expiry, a resume after a deferral | Nothing | The pair when the application's preset or tuning differs from what firmware holds: the lifecycle tick's existing divergences ("Own state at a report and at lease expiry" below, and the resume's), now also writing NVML (`a_lease_expiry_and_a_deferred_resume_write_the_pair_where_managed_writes_nothing`) |
+| A report, the lease expiry or a power change over offsets another tool changed (`sameDriftThenOther`, `sameDriftThenLease`, `gameDriftThenOther`) | Nothing written, Performance marked changed outside OpenBlade, the driver left as it is | The same: a reconciliation that preserves drift looks at the offsets once, read-only and only while the dGPU is active, before its drift decision (below) |
+| A startup, an activation and a round trip through battery over such offsets | Overwritten with the pair | The same |
 | A profile save | Stored while no application is active | The same; an active rule whose tuning changed applies it with its preset |
-| `reapplyChangedSettings` after the driver's offsets changed outside OpenBlade | The offsets alone | Nothing: a status reads no driver, so offsets alone are no changed setting |
+| A status read after the driver's offsets changed outside OpenBlade (`startup.observeDrifted`) | Marks Performance changed outside OpenBlade | Nothing: a status reads no driver; the next reconciliation marks it |
+| `reapplyChangedSettings` after the driver's offsets changed outside OpenBlade | The offsets alone | Nothing until a reconciliation or a preset change marks it |
 | `reapplyChangedSettings` after the preset changed outside OpenBlade | Not recorded | The preset and the tuning as one pair |
 | The battery-boundary exit of owned HyperBoost | HyperBoost off, the battery preset, relinquish | The same (`hyperboost_lifecycle.rs`) |
 | Thermal convergence (Maintain desired state) | The classifier compares the offsets and reconciles them | The refusal stays (D9) |
 | The fan handback | The preset without GPU management | The refusal stays: the observed selector is kept |
+
+A reconciliation that preserves drift (a report, a lease expiry, a power change, a
+profile save, a resume) first takes one read-only observation of the GPU lane for
+its drift decision (`thermal_gpu::Lane::changed_outside`, through
+`Transition::decide`, so both steps share it). It reads the offsets as managed
+refreshes them on a state read (`Management::read`, only while the dGPU is active,
+so an idle one is not woken) and, when they match neither the ones OpenBlade last
+confirmed nor the tuning the step applies, marks Performance changed outside
+OpenBlade, which pauses both steps with the existing exclusion. The observation
+writes nothing, is bounded by the request, and applies only where the class has a
+tuning (battery relinquishes and overwrites, as managed does). A startup, an
+activation and `reapplyChangedSettings` overwrite drift and do not observe.
 
 Two paths keep the GPU refusal because porting them needs a mechanism native
 lacks. The convergence loop would have to read the driver's offsets in its
@@ -1793,7 +1809,8 @@ classifier and carry them in its ledger and its tombstones
 (`gpu_clock_offsets: None` there), where its own write would otherwise be
 judged without them. A fan handback carries the saved preset in its 0D/02 pair
 and would need a GPU half of its own; managed preserves the management there,
-and the reconciliation that follows applies the tuning.
+and the reconciliation that follows applies the tuning, so a reconciliation's handback reply leaves out the sentence that the saved performance intent was
+not applied when the lane is composed (`fans_first_hands_back_beside_a_saved_tuning`).
 
 #### setGpuClockTuning
 
