@@ -420,6 +420,12 @@ impl Tracker {
     pub(super) fn evidence(&self) -> Option<u64> {
         self.evidence
     }
+    /// Performance changed outside OpenBlade without a preset to show it:
+    /// the GPU clock offsets another tool set (managed marks the subsystem
+    /// from the offsets it refreshes on each state read).
+    fn mark_performance_external(&mut self) {
+        self.performance = true;
+    }
     /// Whether a reading confirmed manual fans as OpenBlade's own and no
     /// fan change outside OpenBlade has been seen since: the tracker's part
     /// of managed `IsExactFanIntentOwned` (`Runtime::owns_exact_fans`).
@@ -591,21 +597,34 @@ impl Transition {
         true
     }
     /// The exclusion for this reconciliation, decided once from the first
-    /// step's fresh `reading` and its saved intent `next`.
+    /// step's fresh `reading` and its saved intent `next`. `gpu_outside`
+    /// says, only when the reading compared nothing external and the
+    /// reconciliation preserves drift, whether the GPU clock offsets another
+    /// tool changed (`Tracker::mark_performance_external`): they pause both
+    /// steps as a preset changed outside OpenBlade does.
     pub(super) fn decide(
         &self,
         reading: ObservedPerformance,
         next: Desired,
+        gpu_outside: &dyn Fn() -> std::io::Result<bool>,
     ) -> std::io::Result<Option<Exclusion>> {
         let mut decided = self.decided.lock().map_err(|_| std::io::ErrorKind::Other)?;
         if let Some(decision) = *decided {
             return Ok(decision);
         }
-        let decision = self
+        let mut decision = self
             .tracker
             .lock()
             .map_err(|_| std::io::ErrorKind::Other)?
             .decide(reading, next, self.mode, self.resume, self.now);
+        // The observation takes no tracker lock: it waits on the GPU worker.
+        if decision.is_none() && self.mode == Mode::WithPrior && gpu_outside()? {
+            self.tracker
+                .lock()
+                .map_err(|_| std::io::ErrorKind::Other)?
+                .mark_performance_external();
+            decision = Some(Exclusion::External);
+        }
         *decided = Some(decision);
         Ok(decision)
     }
@@ -1233,12 +1252,16 @@ mod tests {
         assert_eq!(transition.exclusion(), None);
         assert!(!transition.compared());
         assert_eq!(
-            transition.decide(O::SilentAutomatic, next).unwrap(),
+            transition
+                .decide(O::SilentAutomatic, next, &|| Ok(false))
+                .unwrap(),
             Some(Exclusion::External)
         );
         // The second step's reading follows the first step's own write.
         assert_eq!(
-            transition.decide(O::BalancedAutomatic, next).unwrap(),
+            transition
+                .decide(O::BalancedAutomatic, next, &|| Ok(false))
+                .unwrap(),
             Some(Exclusion::External)
         );
         assert_eq!(transition.exclusion(), Some(Exclusion::External));
@@ -1251,7 +1274,7 @@ mod tests {
                 false,
                 start,
             );
-            decision.decide(reading, next).unwrap();
+            decision.decide(reading, next, &|| Ok(false)).unwrap();
             assert_eq!(decision.compared(), compared, "{reading:?}");
         }
         // The hold is stamped from the reconciliation's start.
@@ -1259,6 +1282,54 @@ mod tests {
         assert_eq!(tracker.hold.unwrap().expires, start + RESUME_WINDOW);
         tracker.settle(O::BalancedAutomatic, start + RESUME_WINDOW);
         assert_eq!(tracker.external(), [PERFORMANCE]);
+    }
+
+    /// GPU clock offsets another tool changed pause a reconciliation that
+    /// preserves drift, though the reading shows the intent; one that
+    /// overwrites drift, and a reading that already compared something
+    /// external, do not look at them.
+    #[test]
+    fn offsets_changed_outside_pause_a_reconciliation_that_preserves_drift() {
+        let next = desired(Preset::Balanced, Fans::Automatic);
+        for (mode, outside, expected, asked) in [
+            (Mode::WithPrior, true, Some(Exclusion::External), true),
+            (Mode::WithPrior, false, None, true),
+            (Mode::Overwrite, true, None, false),
+        ] {
+            let tracker = Arc::new(Mutex::new(owned(O::BalancedAutomatic, Preset::Balanced)));
+            let transition = Transition::new(tracker.clone(), mode, false, Instant::now());
+            let looked = std::cell::Cell::new(false);
+            let decision = transition
+                .decide(O::BalancedAutomatic, next, &|| {
+                    looked.set(true);
+                    Ok(outside)
+                })
+                .unwrap();
+            assert_eq!(decision, expected, "{mode:?} {outside}");
+            assert_eq!(looked.get(), asked, "{mode:?} {outside}");
+            assert_eq!(
+                tracker.lock().unwrap().external(),
+                if expected.is_some() {
+                    vec![PERFORMANCE]
+                } else {
+                    vec![]
+                },
+                "{mode:?} {outside}"
+            );
+        }
+        // A reading that already compared a preset outside OpenBlade decides
+        // without looking.
+        let tracker = Arc::new(Mutex::new(owned(
+            O::PerformanceAutomatic,
+            Preset::Performance,
+        )));
+        let transition = Transition::new(tracker, Mode::WithPrior, false, Instant::now());
+        assert_eq!(
+            transition
+                .decide(O::SilentAutomatic, next, &|| panic!("observed"))
+                .unwrap(),
+            Some(Exclusion::External)
+        );
     }
 
     #[test]

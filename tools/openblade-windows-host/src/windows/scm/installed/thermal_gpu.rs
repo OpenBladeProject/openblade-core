@@ -492,6 +492,33 @@ impl Lane {
         }
     }
 
+    /// Whether another tool changed the offsets OpenBlade manages, from one
+    /// read-only observation within `budget`: the driver's offsets, read as
+    /// managed refreshes them on a state read (`Management::read`, only
+    /// while the dGPU is active), match neither what OpenBlade last
+    /// confirmed nor `tuning`, the offsets the step applies. It writes
+    /// nothing and reads no idle dGPU. A call that could not run, or that
+    /// outlives its budget, reports no change: the step's own fence and
+    /// preparation then refuse what an unresponsive lane cannot do.
+    pub(super) fn changed_outside(
+        &self,
+        boundary: Boundary,
+        tuning: Tuning,
+        budget: Duration,
+    ) -> bool {
+        if self.outstanding.calls.load(Ordering::SeqCst) > 0 {
+            return false;
+        }
+        let seen = self.seen.clone();
+        matches!(
+            self.call(budget, move |management| {
+                cross(management, &seen, boundary);
+                observe(management, tuning)
+            }),
+            Called::Done(true)
+        )
+    }
+
     /// The second half (see the module) within `budget`, or None when
     /// nothing follows.
     pub(super) fn complete(
@@ -728,6 +755,53 @@ pub(super) fn prepare<N: Nvml>(
                 failed: true,
             },
         },
+    }
+}
+
+/// `Lane::changed_outside`'s observation: the offsets the driver shows
+/// match neither the ones OpenBlade confirmed before it read nor `tuning`.
+/// Nothing OpenBlade manages is nothing another tool can have changed.
+fn observe<N: Nvml>(management: &mut Management<N>, tuning: Tuning) -> bool {
+    let Some(own) = management.confirmed().map(Capabilities::current) else {
+        return false;
+    };
+    let Some(seen) = management.read().as_ref().map(Capabilities::current) else {
+        return false;
+    };
+    seen != own && seen != tuning.effective()
+}
+
+/// What a reconciliation's drift decision needs to look at the GPU lane: the
+/// lane, the lifecycle the step was admitted under and the request's
+/// deadline, which bounds the observation.
+#[derive(Clone)]
+pub(super) struct Observer {
+    lane: Arc<Lane>,
+    boundary: Boundary,
+    deadline: tokio::time::Instant,
+}
+
+impl Observer {
+    pub(super) fn new(lane: Arc<Lane>, boundary: Boundary, deadline: tokio::time::Instant) -> Self {
+        Self {
+            lane,
+            boundary,
+            deadline,
+        }
+    }
+
+    /// `Lane::changed_outside` for the step at class `source`, bounded by what
+    /// remains of the request less the reply margin.
+    pub(super) fn changed_outside(&self, source: i32, tuning: Tuning) -> bool {
+        let budget = self
+            .deadline
+            .saturating_duration_since(tokio::time::Instant::now())
+            .saturating_sub(REPLY_MARGIN);
+        let boundary = Boundary {
+            source: Some(source),
+            ..self.boundary
+        };
+        self.lane.changed_outside(boundary, tuning, budget)
     }
 }
 

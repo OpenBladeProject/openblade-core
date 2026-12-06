@@ -973,3 +973,51 @@ fn a_gpu_only_half_names_the_subject_it_is_about() {
         "GPU clock tuning write was not applied: GPU clock tuning did not start."
     );
 }
+
+/// Another tool changed the offsets when the driver, read as a state read
+/// reads it (only while the dGPU is active), shows neither what OpenBlade
+/// last confirmed nor the tuning the step applies; nothing OpenBlade manages,
+/// or an idle dGPU, observes nothing.
+#[test]
+fn offsets_another_tool_changed_match_neither_the_confirmed_offsets_nor_the_tuning() {
+    let managed = |active: bool| {
+        let fake = Fake::new(0, 0);
+        let mut management = Management::new(
+            fake.clone(),
+            Box::new(move || Some(active)) as Activity,
+            RZ09_0581,
+        );
+        assert!(
+            management
+                .set(tuning(true, 125, 500).effective(), true)
+                .is_ok()
+        );
+        (fake, management)
+    };
+    let outside = |fake: &Fake, core: i32, memory: i32| {
+        fake.with(|d| {
+            d.core.2 = core;
+            // NVML units: memory doubled.
+            d.memory.2 = memory * 2;
+        });
+    };
+    // Changed to something else: neither.
+    let (fake, mut m) = managed(true);
+    outside(&fake, 0, 0);
+    assert!(observe(&mut m, tuning(true, 125, 500)));
+    // Still what OpenBlade confirmed, whatever the step applies next.
+    let (_, mut m) = managed(true);
+    assert!(!observe(&mut m, tuning(true, 150, 600)));
+    // Already the tuning the step applies.
+    let (fake, mut m) = managed(true);
+    outside(&fake, 150, 600);
+    assert!(!observe(&mut m, tuning(true, 150, 600)));
+    // An idle dGPU is not read, so nothing changed is seen.
+    let (fake, mut m) = managed(false);
+    outside(&fake, 0, 0);
+    assert!(!observe(&mut m, tuning(true, 125, 500)));
+    // Nothing OpenBlade manages.
+    let fake = Fake::new(0, 0);
+    let mut m = Management::new(fake, Box::new(|| Some(true)) as Activity, RZ09_0581);
+    assert!(!observe(&mut m, tuning(true, 125, 500)));
+}

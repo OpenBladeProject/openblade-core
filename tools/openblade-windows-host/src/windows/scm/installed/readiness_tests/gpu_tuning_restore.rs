@@ -472,3 +472,356 @@ async fn a_tuning_saved_at_every_external_class_is_applied() {
     );
     rig.stop().await;
 }
+
+/// The lane over `fake` with an active dGPU: every managed read queries the
+/// driver, as managed's state read does while the dGPU is active.
+fn compose_active(rig: &Rig, fake: &Fake) -> Arc<Lane> {
+    use crate::installed::readiness::gpu_clock_offsets::{Management, RZ09_0581, Worker};
+    use crate::installed::readiness::thermal_gpu::Backend;
+    let driver = fake.clone();
+    let worker = Worker::spawn(move || {
+        Management::new(
+            Box::new(driver) as Backend,
+            Box::new(|| Some(true)),
+            RZ09_0581,
+        )
+    })
+    .unwrap();
+    let lane = Arc::new(Lane::new(worker));
+    rig.runtime.compose_gpu(lane.clone());
+    lane
+}
+
+/// `tuned_game` with the Same rule of managed's recorder: it overrides the
+/// plugged-in preset with the power profile's own.
+fn tuned_rules() -> MemoryFiles {
+    let files = tuned_game();
+    let mut document = files.document("profiles.json");
+    document["profiles"]["applicationProfiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"22222222-3333-4444-5555-666666666666","name":"Same","executablePath":"C:\\Games\\Same.exe","activationMode":0,"enabled":true,"overrides":{"pluggedIn":{"performance":1}}}));
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    files
+}
+const SAME: &str = r"C:\Games\Same.exe";
+const OTHER: &str = r"C:\Tools\Other.exe";
+
+/// Offsets another tool changed: the driver reads core 0, memory 0.
+fn changed_outside(fake: &Fake) {
+    fake.with(|d| {
+        d.core.2 = 0;
+        d.memory.2 = 0;
+    });
+}
+
+/// The changes outside OpenBlade managed recorded, as native publishes them.
+fn managed_external(step: &Value) -> Value {
+    Value::Array(
+        step["externalChanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| match name.as_str().unwrap() {
+                "Performance" => json!(0),
+                "Fans" => json!(1),
+                other => panic!("{other}"),
+            })
+            .collect(),
+    )
+}
+
+/// What the native step left, against managed's recorded step: the writes,
+/// the offsets the driver holds and the changes outside OpenBlade.
+async fn assert_replayed(rig: &Rig, left: &Left, managed: &Value, n: u8, case: &str) {
+    assert_step_without_preset(left, managed, case);
+    let status = observed(rig, n).await;
+    assert_eq!(
+        status["status"]["externalChanges"],
+        managed_external(managed),
+        "{case}: external"
+    );
+}
+
+/// `assert_step` for rows whose confirmed preset managed records as it holds it
+/// after the step, which native compares too.
+fn assert_step_without_preset(left: &Left, managed: &Value, case: &str) {
+    assert_step(left, managed, case);
+}
+
+/// Offsets another tool changed while an application's rule is active. The
+/// reconciliation that follows (another application's report, a lease
+/// expiry, a startup's first report) pauses and marks Performance changed
+/// outside OpenBlade, writes nothing and leaves the driver as it is, as
+/// managed's state read does (`sameDriftThenOther` and the rows beside it,
+/// replayed with an active dGPU so the lane reads the driver). The same
+/// reconciliation over offsets that did not change applies as before.
+#[tokio::test]
+async fn offsets_another_tool_changed_pause_a_reconciliation_as_managed_does() {
+    for (name, game, second, lease) in [
+        ("sameThenOther", SAME, OTHER, false),
+        ("sameDriftThenOther", SAME, OTHER, false),
+        ("sameThenLease", SAME, OTHER, true),
+        ("sameDriftThenLease", SAME, OTHER, true),
+        ("gameDriftThenOther", GAME, OTHER, false),
+    ] {
+        let managed = steps("reconciles", name);
+        let fake = Fake::new(0, 0);
+        let rig = rig_at(tuned_rules(), 0);
+        let lane = compose_active(&rig, &fake);
+        let mut watch = Watch::new(&rig, &fake, &lane);
+        let applied = report(&rig, 1, Some(game)).await;
+        assert_eq!(applied["result"]["status"], 1, "{name}: {applied}");
+        wired(&rig).await;
+        watch.left().await;
+        if name.contains("Drift") {
+            changed_outside(&fake);
+        }
+        let reply = if lease {
+            rig.runtime.expire_application_lease();
+            tick(&rig).await;
+            None
+        } else {
+            Some(report(&rig, 2, Some(second)).await)
+        };
+        let recorded = &managed[1];
+        let left = watch.left().await;
+        assert_replayed(&rig, &left, recorded, 2, name).await;
+        // Managed pauses with its own text; native names the same pause.
+        if let Some(reply) = reply {
+            assert_eq!(
+                reply["result"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("paused"),
+                recorded["message"].as_str().unwrap().contains("paused"),
+                "{name}: {reply}"
+            );
+        }
+        rig.stop().await;
+    }
+}
+
+/// A startup that applied the tuning, offsets that another tool changed, and
+/// then an application's report: paused, nothing written.
+#[tokio::test]
+async fn a_report_after_a_startup_pauses_over_offsets_another_tool_changed() {
+    let managed = steps("reconciles", "startupDriftThenGame");
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), SILENT);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    rig.get().await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    report(&rig, 1, Some(GAME)).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "gameReported"), 2, "game").await;
+    rig.stop().await;
+}
+
+/// A round trip through battery overwrites the offsets another tool changed,
+/// as managed's does (`driftedOverBatteryRoundTripGame`): battery relinquishes,
+/// and the return writes the pair.
+#[tokio::test]
+async fn a_round_trip_through_battery_overwrites_offsets_another_tool_changed() {
+    let managed = steps("reconciles", "driftedOverBatteryRoundTripGame");
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(GAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    unplug(&rig);
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "powerToBattery"), 1, "battery").await;
+    replug(&rig, FULL);
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "powerToPluggedIn"), 2, "back").await;
+    rig.stop().await;
+}
+
+/// Native writes the pair at a lease expiry and at a deferred resume, where
+/// managed writes nothing (`leaseExpired` and `resumeUnchangedAfterDeferral`
+/// in the lifecycle rows): the existing divergences of the lifecycle tick,
+/// which now also write NVML when the tuning has to be applied again.
+#[tokio::test]
+async fn a_lease_expiry_and_a_deferred_resume_write_the_pair_where_managed_writes_nothing() {
+    let managed = steps("reconciles", "lifecycle");
+    for name in ["leaseExpired", "resumeUnchangedAfterDeferral"] {
+        let recorded = step(&managed, name);
+        assert_eq!(recorded["performanceWrites"], 0, "{name}");
+        assert_eq!(recorded["gpuWrites"], 0, "{name}");
+        let fake = Fake::new(0, 0);
+        let rig = rig_at(tuned_game(), 0);
+        let lane = compose(&rig, &fake, Arc::default());
+        let mut watch = Watch::new(&rig, &fake, &lane);
+        report(&rig, 1, Some(GAME)).await;
+        wired(&rig).await;
+        watch.left().await;
+        if name == "leaseExpired" {
+            rig.runtime.expire_application_lease();
+            tick(&rig).await;
+        } else {
+            suspend(&rig);
+            report(&rig, 2, Some(OTHER)).await;
+            resume(&rig);
+            tick(&rig).await;
+        }
+        let left = watch.left().await;
+        assert!(left.firmware && left.gpu, "{name}");
+        assert_eq!((left.performance, left.offsets), (1, (125, 500)), "{name}");
+        rig.stop().await;
+    }
+}
+
+/// The remaining recorded rows, where an unchanged class, a preset moved
+/// outside OpenBlade and a startup observation write nothing, and a profile
+/// save only stores. Native matches each, with an active dGPU.
+#[tokio::test]
+async fn managed_rows_that_write_nothing_replay_with_an_active_dgpu() {
+    let lifecycle = steps("reconciles", "lifecycle");
+    let preset = steps("reconciles", "presetDrifted");
+    let startup = steps("reconciles", "startup");
+    let saved = steps("reconciles", "profileSaved");
+    assert_eq!(step(&lifecycle, "powerUnchanged")["performanceWrites"], 0);
+    assert_eq!(step(&preset, "powerUnchanged")["performanceWrites"], 0);
+    assert_eq!(step(&startup, "observeDrifted")["gpuWrites"], 0);
+    assert_eq!(step(&saved, "profileSaved")["performanceWrites"], 0);
+
+    // An unchanged power class, then the preset moved outside OpenBlade.
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_game(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(GAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    replug(&rig, FULL);
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_replayed(
+        &rig,
+        &left,
+        &step(&lifecycle, "powerUnchanged"),
+        1,
+        "unchanged",
+    )
+    .await;
+    rig.port.state.lock().unwrap().selectors = [SILENT; 2];
+    replug(&rig, FULL);
+    tick(&rig).await;
+    // The status reads the preset that moved.
+    observed(&rig, 3).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&preset, "powerUnchanged"), 2, "preset").await;
+    rig.stop().await;
+
+    // A startup, then the offsets change and are observed.
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_game(), SILENT);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    rig.get().await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    observed(&rig, 1).await;
+    let left = watch.left().await;
+    let recorded = step(&startup, "observeDrifted");
+    assert_step(&left, &recorded, "observed");
+    // Managed's state read marks Performance changed outside OpenBlade at
+    // once; native reads no driver for a status, so the next reconciliation
+    // marks it (`offsets_another_tool_changed_pause_a_reconciliation_as_managed_does`).
+    assert_eq!(managed_external(&recorded), json!([0]));
+    let status = observed(&rig, 4).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    // The saved plugged-in tuning changes with no application active: stored.
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["pluggedIn"]["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":150,"memoryMegahertz":600}});
+    let stored = rig.request(update(8, &profiles)).await;
+    assert_eq!(stored["result"]["status"], 0, "{stored}");
+    let left = watch.left().await;
+    assert!(!left.firmware && !left.gpu);
+    rig.stop().await;
+}
+
+/// Fans go first when the saved intent returns manual fans to Automatic, and
+/// the fan step decides the drift from the same intent as the performance
+/// step does: here a saved tuning leaves the fan handback a native recipe
+/// (Fixed fans under a Balanced destination), and the preset another tool
+/// moved is the one the application's end selects. The reconciliation hands
+/// the fans back and is not paused, and its reply does not say the saved
+/// performance intent was left unapplied, as the following performance step
+/// applies it.
+#[tokio::test]
+async fn fans_first_hands_back_beside_a_saved_tuning() {
+    let fake = Fake::new(0, 0);
+    let files = files_with_game(json!({"pluggedIn":{"performance":1,"fans":1}}));
+    let mut document = files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["performance"] = json!(2);
+    document["profiles"]["pluggedIn"]["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, 2);
+    let lane = compose(&rig, &fake, Arc::default());
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(GAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    // Performance outside OpenBlade, manual fans kept.
+    moved(&rig, 2, 1);
+    let status = observe(&rig, 1).await;
+    assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+    let before = writes(&rig);
+    let reply = report(&rig, 2, Some(OTHER)).await;
+    let message = reply["result"]["message"].as_str().unwrap();
+    assert!(!message.contains("paused"), "{reply}");
+    assert!(!message.contains("was not applied"), "{reply}");
+    assert!(writes(&rig) > before, "the fan handback ran: {reply}");
+    assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2], "{reply}");
+    let status = observe(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    rig.stop().await;
+}
+
+/// The fan step may be the one that decides the drift (fans go first), so it
+/// looks at the GPU offsets too: offsets another tool changed pause the fan
+/// handback and the performance step alike, and nothing is written.
+#[tokio::test]
+async fn fans_first_pauses_over_offsets_another_tool_changed() {
+    let fake = Fake::new(0, 0);
+    let files = files_with_game(json!({"pluggedIn":{"performance":1,"fans":1}}));
+    let mut document = files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["performance"] = json!(2);
+    document["profiles"]["pluggedIn"]["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, 2);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(GAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2]);
+    changed_outside(&fake);
+    let reply = report(&rig, 2, Some(OTHER)).await;
+    let message = reply["result"]["message"].as_str().unwrap();
+    assert!(message.contains("paused"), "{reply}");
+    let left = watch.left().await;
+    assert!(!left.firmware && !left.gpu, "{reply}");
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2], "{reply}");
+    assert_eq!(left.offsets, (0, 0));
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+    rig.stop().await;
+}

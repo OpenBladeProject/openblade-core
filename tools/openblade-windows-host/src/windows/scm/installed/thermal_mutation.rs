@@ -2383,6 +2383,43 @@ impl Requested {
 /// `GpuClockTuningSettings.IsWellFormed` refuses.
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 type GpuSelection = Result<Option<thermal_gpu::Tuning>, ()>;
+/// The tuning class `power` selects from the saved intent, `Err` for tuning
+/// managed `GpuClockTuningSettings.IsWellFormed` refuses.
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+fn saved_gpu_tuning(
+    storage: &Storage,
+    power: i32,
+    profile: Option<&Resolution<'_>>,
+) -> io::Result<GpuSelection> {
+    Ok(match storage.gpu_tuning(power, profile)? {
+        None => Ok(None),
+        Some(value) => thermal_gpu::Tuning::parse(&value).map(Some).ok_or(()),
+    })
+}
+/// Whether another tool changed the GPU clock offsets OpenBlade manages, as a
+/// reconciliation's drift decision asks before it compares anything else
+/// (managed refreshes the offsets on each state read and marks Performance
+/// changed outside OpenBlade): one read-only lane observation
+/// (`thermal_gpu::Lane::changed_outside`) against the tuning class `power`
+/// applies. No tuning there (battery, or none saved), no lane or malformed
+/// tuning observe nothing.
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    feature = "service-gpu-clock-tuning-v1"
+))]
+pub(super) fn gpu_changed_outside(
+    observer: Option<&thermal_gpu::Observer>,
+    storage: &Storage,
+    power: i32,
+    profile: Option<&Resolution<'_>>,
+) -> io::Result<bool> {
+    if let Some(observer) = observer
+        && let Ok(Some(tuning)) = saved_gpu_tuning(storage, power, profile)?
+    {
+        return Ok(observer.changed_outside(power, tuning));
+    }
+    Ok(false)
+}
 /// Whether `cause` is a GPU clock failure managed reports as Failed.
 fn gpu_failed(cause: &Cause) -> bool {
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -2609,10 +2646,15 @@ impl RequestPermit {
         power: i32,
         profile: Option<&Resolution<'_>>,
     ) -> io::Result<GpuSelection> {
-        Ok(match self.storage.gpu_tuning(power, profile)? {
-            None => Ok(None),
-            Some(value) => thermal_gpu::Tuning::parse(&value).map(Some).ok_or(()),
-        })
+        saved_gpu_tuning(&self.storage, power, profile)
+    }
+    /// What a reconciliation's drift decision looks at the GPU lane with,
+    /// when the Service composes one.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    fn gpu_observer(&self) -> Option<thermal_gpu::Observer> {
+        let lane = self.gpu.clone()?;
+        let boundary = *self.gpu_boundary.lock().ok()?;
+        Some(thermal_gpu::Observer::new(lane, boundary, self.deadline))
     }
     /// Whether a fresh external class `power` selects the tuning the first
     /// half was decided for (`PowerFence::admits`).
@@ -2696,7 +2738,8 @@ impl RequestPermit {
             },
         )
     }
-    /// An explicit HyperBoost exit's GPU half (`thermal_gpu::Half::Deferred`):
+    /// A HyperBoost exit's GPU half, explicit or at the battery boundary of a
+    /// reconciliation (`thermal_gpu::Half::Deferred`):
     /// the tuning class `power` selects, kept for `complete_gpu` after the
     /// firmware readback. It calls nothing on the lane, so no GPU call
     /// precedes the exit's rows, and refuses nothing: tuning managed would
@@ -3284,6 +3327,17 @@ impl Permit for RequestPermit {
                 && let Some(exclusion) = transition.decide(
                     baseline,
                     drift_intent(&self.storage, power, profile.as_ref(), self.gpu_composed())?,
+                    &|| {
+                        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                        return gpu_changed_outside(
+                            self.gpu_observer().as_ref(),
+                            &self.storage,
+                            power,
+                            profile.as_ref(),
+                        );
+                        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+                        Ok(false)
+                    },
                 )?
             {
                 self.set_cause(Cause::Excluded(exclusion));
