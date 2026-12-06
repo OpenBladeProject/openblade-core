@@ -45,9 +45,17 @@ model.
 
 Lighting is independent keyboard brightness plus logo Off, Static and
 Breathing, from the exact `LOGO_EFFECTS` list and the shared LED getters and
-setters. Quick effects are Synapse software effects and are not admitted.
+setters. Keyboard effects Off, Static, Breathing (random, one or two colors),
+Spectrum and Wave (left or right) use the `03/0A` matrix setter on interface
+2, as on RZ09-0370 and RZ09-0409. Product 633's own effect catalog, Wave
+directions and lighting-engine interface selection admit them; its
+normalized-identical LED-matrix modules supply the payloads. No wired source
+has an effect getter, so the selected effect stays OpenBlade intent and a
+profile that sets one applies it again on full transitions. The other quick
+effects are Synapse software effects and are not admitted. See the
+[keyboard-effect review](../evidence/source-reviewed-blades/2026-12-05-rz09-0406-keyboard-effects.json).
 
-Charge limits, temporary full charge, Maximum Fans, keyboard effects and frames,
+Charge limits, temporary full charge, Maximum Fans, keyboard frames,
 HyperBoost, GPU mode switching, native GPU overclocking and Fan Stop are
 unavailable. The
 [companion catalog review](https://github.com/OpenBladeProject/blade-driver-catalog/pull/32)
@@ -55,3 +63,42 @@ records a NotEstablished decision for every existing artifact;
 keyboard-driver, THX and other driver integrations are not admitted.
 Software tests cover failure and recovery. Physical setting changes,
 restoration and lifecycle behavior remain untested.
+
+## Full-feature review
+
+Every OpenBlade feature was reviewed against the exact Synapse 633 sources and
+the only firmware Razer publishes for this model, BIOS 1.06
+(`RazerUpdater_v1.1.1.3_DA770-BIOSv0106.exe`, SHA-256
+`73dae54279f367d06226da7a21668b34e02e8c876a3a4338e53671824cbb2ed1`). The
+updater was unpacked statically and nothing in it was run. Its 32 MiB SPI image
+has an unused EC region and no keyboard MCU image, and Razer publishes no
+separate EC or MCU updater, so neither could be reviewed. The BIOS exposes
+EC fields through ACPI but no host command contract for any OpenBlade feature.
+The [BIOS review](../evidence/source-reviewed-blades/2026-12-05-rz09-0406-bios-firmware.json)
+records region, table and module hashes, offsets and per-feature notes.
+
+| Feature | Status | Source |
+| --- | --- | --- |
+| Balanced and Custom on full-power AC, CPU 0–3 with Boost, GPU 0–2 | Available | Synapse 633 |
+| Performance and fan control on battery | Not established | Synapse shows Balanced on battery; only the AC path is reviewed |
+| Silent, Gaming or Turbo modes | Not established | Synapse 633 lists only Balanced and Custom; BIOS EC mode values have no host contract |
+| Automatic fans; fixed fans and curves in Balanced, 2300–4300 RPM | Available | Synapse 633 |
+| Maximum Fans | Not established | Not in Synapse 633's product configuration; no EC image |
+| Fan Stop | Not established | No exact EC Stop contract; no EC image |
+| HyperBoost | Not established | Not in Synapse 633's product configuration or BIOS |
+| Charge limit, battery protection, temporary full charge, Battery Saver fans | Not established | Not in Synapse 633's product configuration; BIOS battery is standard ACPI with no charge control |
+| Power Mode Control and local dimming | Not established | Not in Synapse 633's product configuration or BIOS |
+| Keyboard brightness; logo Off, Static, Breathing | Available | Synapse 633 |
+| Keyboard Off, Static, Breathing, Spectrum, Wave | Available | Synapse 633 |
+| Per-key lighting and frames | Not established | No reviewed geometry or key map, and host-drawn frames have no restore baseline |
+| GPU mode switching | Observed only | Synapse declares a GPU mode; BIOS offers only the muxless mode and no host path |
+| GPU clock offsets | Not established | Not in Synapse 633's product configuration |
+| CPU voltage | Not established | Intel CPU; OpenBlade's voltage contracts are AMD-only |
+| Keyboard Driver mode, function row, SnapTap | Not established | Synapse declares the `PID0279Drv` package; its driver stack needs its own review and a rule-6 amendment |
+| THX audio | Not established | No reviewed THX stack for this model |
+| Native brightness through a Razer driver | Not established | BIOS has standard ACPI brightness only |
+| Charger wattage | Available | Synapse 633 Wattage module |
+
+The BIOS also writes a Setup "USB Charge Function" option to the EC at boot.
+It has no Synapse or host command contract, so it is recorded as observed
+only.
