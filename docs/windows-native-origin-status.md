@@ -1,0 +1,375 @@
+# Native Windows origin and status integration
+
+The managed Windows Service and Session Agent remain the default. The internal
+`OpenBladeNativeStatusIntegration=true` Setup build also requires
+`OpenBladeLocalDevDeployment=true`. It selects the original authenticated active
+LocalDev package through the broker producer; it accepts no executable path or
+signing key from the command line. No Stable trust root is established.
+
+Setup publishes two native images and a minimal public verification projection
+under a fresh `%ProgramData%\OpenBlade.NativeEpochs/<epoch>/app` namespace.
+The root has protected SYSTEM/Administrators full control and Users read/execute.
+The private OpenBlade machine-data parent, broker and token DACLs stay private.
+An existing old NativeEpochs store denies automatic transition, including retired
+history; its mappings and unresolved state are preserved. No relocation or
+adoption is performed. Package v2 binds the projection digest and static-CRT
+system-import closure; original signed package, full role digests and per-artifact
+compiled identities are independently checked. Previous v1 mapping records remain
+part of conflict detection when present in an explicitly admitted store.
+
+Both native mains acquire their actual main module, compiled role record,
+authenticated selected package, token/session and original process object before
+Service dispatch or Agent monitor construction. The guarantee relies on trusted
+privileged installer and SCM configuration writers maintaining non-reused protected
+namespaces. Arbitrary malicious Administrator/SYSTEM replacement is outside that
+TCB guarantee. No undocumented loaded image file-object API is assumed.
+
+Committed boot needs no live Setup process. Provisional Service readiness retains
+the original privileged Setup process bound by the epoch's startup-owner digest;
+it grants no firmware admission. The only allowed live phase promotion is that
+exact attempt becoming committed. Failed/unknown observations and delivered
+relevant SCM callbacks latch loss. This does not detect transients that were never
+reported or sampled. StartPending may omit its PID only while the independently
+captured own-process origin is retained; readonly peers require Running/nonzero PID.
+
+The installed Service exposes real metadata GetStatus and SubscribeStatus. The
+separate `service-mailbox-observation-v1` composition connects ObserveState to the
+existing serialized exact RZ09-0581 1532:02E0 usage1/2 paired 0D/82 getter. It
+requires the original generation, exclusive read custody, known-empty native
+owner history and authenticated managed transport handoff. Its compiled
+capability is `service-mailbox-observation-v1`; it cannot claim metadata-only
+capability or mutation authority. The default managed product and the separate
+metadata-only composition remain valid.
+
+Read evidence is distinct from IPC caller admission and write admission. The
+getter requires neither Full adapter power nor a nonzero UI session. Ordinary
+tray callers still pass the existing active-local-interactive IPC check. A
+private, nonserialized fresh-read witness is checked before returning a fresh
+ObserveState result. GetStatus/subscriptions carry retained presentation only;
+they cannot mint that witness. Write capabilities remain absent and the existing
+strong ConfirmedPerformance meaning for Agent/firmware consumers is unchanged.
+Use no-live-sensors requests when validating fresh paired observation. Direct
+completion across a low-power transition remains physically unvalidated.
+
+The shared C#/Rust fixture covers Balanced, Performance, Silent, BatterySaver,
+BatteryBalanced, their admitted manual forms, FixedMaximum and HyperBoost.
+FixedMaximum and HyperBoost retain an unknown preset; only HyperBoost reports
+its confirmed active flag. No fan target/RPM is inferred. Custom remains
+incomplete until actual CPU/GPU 0D/87 getters exist. Unknown/channel-mismatched
+responses retain poisoning/no-replay semantics. This bounded getter does not
+replace the whole managed ObserveAsync power/controller/reconciliation path.
+
+The status-only Agent monitor retains a separately verified SCM own-process,
+autostart, LocalSystem, exactly quoted selected Service path and one original
+limited-query+synchronize process object. It checks package/SCM/process identity,
+the connected pipe PID/session before and after exchanges/events, and a duplicate
+of that same pipe object during bounded idle checks. It never queries a System
+token, elevates, implements firmware Authority or grants fresh observation.
+
+Firmware owner history lives in a private owner directory outside replaceable
+epochs. Canonical append-only Reserved/Active/Retiring/Retired records bind the
+predecessor, installation, artifact, original process and nonce. Exclusive custody
+and flush/readback precede publication; partial records remain unresolved. Missing
+managed handoff never becomes a first retirement certificate. A typed read lease
+can hold a genuinely known-empty history without appending a synthetic Retired
+record or obtaining write reservation. A failed or uncertain worker drain
+quarantines custody on Drop. These are software contracts, not live native
+ownership proof. Interrupted bootstrap repair is limited to the authenticated
+never-selected root and empty owner directory before its original lock exists;
+selected, partial and unknown history remain fenced.
+
+Guarded shutdown retains cleanup proof after origin revocation. Metadata-only
+composition writes its original status drain; the read composition requires
+actual native worker/callback retirement and a distinct transport drain. Setup
+binds it to the retained original Service process, independently refuses unresolved
+firmware-owner history, then retires package selection. Enrollment replacement or
+removal refuses active or inconsistent selection/history before changing private
+trust. Metadata Retired and status drain are not firmware-drain certificates.
+Enrollment replacement/removal retains managed and legacy exclusion plus native
+custody proof throughout maintenance, refusing active signed ownership or an
+unresolved transfer. First enrollment has a separate protected creation mutex
+and positively unenrolled admission, so an unenrolled default Service may keep
+running. It never stops that Service automatically.
+
+## Managed upgrade prerequisite
+
+An old, uninstrumented Service cannot be certified retrospectively. Before native
+read cutover, a later authorized rollout must install and run a handoff-capable
+managed build from an enrolled, signed standard LocalDev package.
+
+No installable package contains such a build yet. Only a Service compiled with
+`OpenBladeLocalDevDeployment=true` carries the LocalDev trust domain and broker
+(`OPENBLADE_LOCAL_DEV_DEPLOYMENT` in `ServiceMailboxHandoff.cs`). `build/Publish.ps1`
+passes that property only to Setup and the installer UI, and only on the
+LocalDev channel. Its payload guard refuses `OpenBlade.Deployment.dll` and the broker in every
+channel. The standard LocalDev package therefore installs a Service without
+trust or handoff capability. A real LocalDev Service build needs Publish.ps1 to
+pass the property to the Service and to the Guardian and Capture that carry its
+references, and a reviewed LocalDev-channel exception to that guard, while
+release channels keep refusing both assemblies.
+
+Every other Service build uses `RefusingNativePackageAuthenticator`. It never
+enrolls a managed run, so a preserved build selection alone does not stop it,
+but it still resolves every retained native epoch, managed transfer and legacy
+history. History that needs authentication refuses, and the Service stops
+cleanly instead of crash-looping: it reports `SERVICE_STOPPED` with exit code
+0, which Setup's restart actions ignore. Besides the host's own startup-fault
+entry, it logs one critical entry with the reason and the refusal's detail.
+Apart from lock contention, below, exactly these admission failures fence the
+same way: an `IOException` (including `NativeRecoveryException`), an
+`InvalidDataException` (including a malformed base64 record field and, in a
+LocalDev build, a malformed enrollment), an `UnauthorizedAccessException`, and,
+in a LocalDev build, its own signature or manifest verification failure. Any
+other exception fails startup without a fence, and SCM restarts the Service. A
+release build installed on a PC with retained LocalDev native or transfer
+history therefore stays stopped until a LocalDev build resolves that history.
+
+A sharing (Win32 error 32) or lock (33) violation, or an oplock break whose
+holder did not acknowledge it within the open's short wait (742, below), is
+not a fence, at any depth of the failure, including inside a
+`NativeRecoveryException`. Startup retries
+it for about six seconds, logging each wait, then logs one critical entry with
+the held path and Win32 error and fails, so Setup's restart actions start the
+Service again. Every admission open, whether a directory, a lock or a record,
+is retried this way when the held entry itself, not a reparse target, passes
+the same owner and DACL check as a successful open; no admission path treats
+it as absent storage. For example:
+
+- the native root's `writer.lock`, `owner\writer.lock` and each retained
+  epoch's `attempts\custody.lock`;
+- the handoff exclusion, `exclusion.lock`, for example while a stopping
+  Service still owns it;
+- the optional handoff storage: `%ProgramData%\OpenBlade`, its `writer.lock`,
+  the `ManagedHandoff` child and that child's records and locks;
+- the legacy `%ProgramData%\OpenBlade.ManagedHandoff` root, its
+  `exclusion.lock` and its records;
+- in a LocalDev build, the storage an enrolled run opens.
+
+A held entry that fails that check, or whose descriptor cannot be read,
+refuses as untrusted instead, naming the path, so its owner cannot turn a
+refusal into a retry by holding it open. Optional storage that is missing or untrusted
+(Win32 errors 2, 3 or 5, or an ownership, protection, creation or record
+refusal) stays optional, even while another process holds it: startup
+continues without it on the first attempt and creates nothing in it. Required
+custody that is untrusted fences, held or not. Access denied (5) is never
+retried, because it cannot be told apart from a DACL or ownership refusal.
+
+A trusted entry that a standard user can open could be held by that user, so
+admission avoids depending on such an open (#1022):
+
+- Directory ancestors, including `C:\` and `%ProgramData%`, which grant Users
+  read, are held with only `READ_CONTROL`, `READ_ATTRIBUTES` and `SYNCHRONIZE`.
+  Such an open takes no part in share accounting, so no hold can refuse it. Only
+  the innermost directory of each pin requests list access and denies delete
+  sharing. No rename or delete protection is lost against untrusted
+  principals. Once the innermost pin is open, nobody can rename or delete an
+  ancestor: NTFS refuses to rename a directory while any handle below it is
+  open, whatever that handle's access, and a directory with an open entry below
+  it cannot be deleted. Before then, the checked ancestors grant `DELETE` and
+  `DELETE_CHILD` to trusted principals only, and each open checks its final
+  path. Install's own pin on `%ProgramData%` has no handle below it at first;
+  Setup checks the ancestors again once the native root is pinned, including
+  that each held ancestor still has its own path.
+- The admission locks, `writer.lock`, `owner\writer.lock` and
+  `exclusion.lock`, are created with a protected DACL that grants full control
+  to SYSTEM and Administrators only, so a standard user cannot open them. Earlier
+  builds created the native root's `writer.lock` with the root's inherited
+  DACL, which grants Users read. Setup replaces exactly that inherited
+  descriptor with the private one before it takes the lock. It opens the lock
+  without data access, so no share mode refuses it, and with
+  `FILE_COMPLETE_IF_OPLOCKED`, so it does not wait for a user's oplock break. A
+  rerun leaves a private lock unchanged, and any other descriptor refuses and is
+  preserved. A user's handle opened before the change keeps its access until it
+  is closed; an oplock break it does not acknowledge makes a later
+  `AcquireWriter` report contention instead of waiting (see below).
+  `owner\writer.lock` inherits the private owner directory's DACL, so existing
+  ones are not changed.
+
+No admission open waits without a bound for an oplock break (#1028). A
+standard user who can open an entry can take a batch oplock on a file, or a
+read and handle-caching oplock on a directory it holds sharing nothing, and
+never acknowledge the break; an open that waited for it would wait with no
+bound. Every existing-entry open in C# (`WindowsNativeEpochFiles.OpenChecked`,
+its held-entry probe and Publish's cleanup open of its unpublished file) and in
+Rust (`windows_protected_path::open_relative`, which every native package,
+owner and store open uses) passes `FILE_COMPLETE_IF_OPLOCKED`. The exceptions
+are opens that meet no holder's oplock or do not wait for one:
+`CreateNew` publications and directory creation, which make a new entry;
+`File.Exists` and `Directory.Exists` existence probes, which request
+attributes only; directory enumerations, which follow a successful
+share-accounted pin of the same directory; and Publish's rename and cleanup
+delete by handle, which are bounded separately (see below). With the flag:
+
+- an open that conflicts with the holder's share mode fails at once as a
+  sharing violation (32);
+- an open that only starts a break succeeds with
+  `STATUS_OPLOCK_BREAK_IN_PROGRESS`. A handle whose requested rights are all
+  descriptor and attribute rights, such as an ancestor pin, the held-entry
+  probe or Setup's `writer.lock` migration, keeps working; each side decides
+  this from the actual requested access mask. Any other handle would wait at
+  its first read or delete, so the open waits at most 250 ms for the holder
+  to acknowledge, through `FSCTL_OPLOCK_BREAK_NOTIFY` on a separate
+  asynchronous attribute-only probe of the same file, cancelled at the bound.
+  An indexer, backup or antivirus holder acknowledges well within that, and
+  the open keeps its handle. Otherwise the open checks the entry's owner and
+  DACL through its handle, closes it and reports
+  `ERROR_OPLOCK_BREAK_IN_PROGRESS` (742).
+
+Admission treats 742 like 32 and 33: trusted contention is retried within
+the six-second bound and then fails without a fence; an untrusted held entry
+fences on the first attempt, naming the path. The Rust native Service and
+Session Agent fail their admission at once on any of them; SCM restarts the
+Service. A byte-range lock fails the read with 33, never the open. Each of
+these is covered on private fixtures with real oplocks, both acknowledged
+promptly and never acknowledged.
+
+### Admission opens and who can hold them
+
+R = read data (`GENERIC_READ` or `FILE_GENERIC_READ`), L = list and
+`READ_CONTROL`, A = attribute-only (`READ_CONTROL`, `READ_ATTRIBUTES`,
+`SYNCHRONIZE`). Share is the open's own share mode. "Users" says whether a
+standard user can open the entry with data access today, which is what any of
+the three holds needs.
+
+| Entry | Opened by | Access, share | Users |
+| --- | --- | --- | --- |
+| `C:\`, `%ProgramData%` (and fixture ancestors) | all | A, all | yes; no effect |
+| `OpenBlade.NativeEpochs` root | MS, SE, NS, NA | L, read+write (Rust R) | yes |
+| `root.bin`, the `selection-*` frontier | MS, SE, NS, NA | R, read | yes |
+| `current.bin` | MS, SE, NS, NA | R, read+delete | yes |
+| `<epoch>`, `<epoch>\app` | MS, SE, NS, NA | L, read+write (Rust R) | yes |
+| `<epoch>\{phase,origin,package,release,verification,roles}` records | MS, SE, NS, NA | R, read | yes |
+| `<epoch>.reserved` | MS, SE | R, read | yes |
+| `<epoch>\package.exe` | MS, SE, NS, NA | R, read | yes |
+| `<epoch>\app\OpenBlade.Service.exe` | MS, SE, NS, NA | R, read | yes |
+| `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
+| `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
+| `<epoch>\attempts` and its launch/drain records | MS, SE, NS | L, read+write (directory) / R, read (records) | yes |
+| `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | no (private) |
+| `writer.lock` | MS, SE | R, none | no; yes while legacy, until Setup migrates it |
+| `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |
+| `%ProgramData%\OpenBlade\ManagedHandoff` records and locks | MS, SE | R | no (private) |
+| legacy `%ProgramData%\OpenBlade.ManagedHandoff` | MS, SE | R | its original descriptors |
+
+MS = managed Service (LocalSystem, startup admission, retried for about six
+seconds); SE = Setup (elevated; a held lock fails the operation); NS = native
+Rust Service (LocalSystem, `read_package` at origin acquisition and in each
+`require_current`); NA = native Session Agent (the signed-in user,
+`read_installed_package` at origin acquisition, per Service generation and in
+each `require_current`). The per-user battery report store under
+`%LOCALAPPDATA%` is outside custody; only its own user can hold it.
+
+### What a standard user can still delay
+
+Every "yes" row above is still Users-readable, because the native Session
+Agent verifies its package by reading them as the signed-in user. A standard
+user holding one of them, by any of the three holds, makes the managed Service
+retry and then fail within its bound, and makes the native Service or Agent
+fail its admission at once; SCM then restarts the Service. No admission open
+waits without a bound any more, and reading past a blocked record would admit
+custody on evidence nobody checked, so a blocked read stays fatal.
+
+This bounded failure is an accepted known limit for now. Removing it needs
+the records and the public root to become unreadable by Users, and that is
+not enough on its own, because the Agent image cannot become private: the
+sign-in task, a Windows Error Reporting restart and a Restart Manager launch
+all run `<epoch>\app\OpenBlade.SessionAgent.exe` as the user, which needs
+read and execute access to it, and both Services and Setup hash that image
+during admission. Two layouts would close it:
+
+- two copies: Setup also writes a Users-executable launch copy of the Agent
+  outside the verified epoch, the epoch copy becomes private, and admission
+  hashes only the private copy;
+- no hashing at admission: the Services stop reading the Agent image when
+  they admit custody, and the Agent's verification moves elsewhere.
+
+Either changes the epoch recipe, the sign-in task path and the Agent's trust
+bootstrap, and needs a journaled ACL migration for existing stores, with a
+brokered or private read of the records the Agent reads today. The epoch
+layout stays unchanged until native packaging and the cutover, where this is
+to be revisited. Legacy handoff storage keeps its original descriptors.
+
+Setup's publication of a record does not wait without a bound either (#1036).
+Publish renames its verified `receipt-*.tmp` over the destination by handle
+with `FileRenameInfoEx`, which has no counterpart to
+`FILE_COMPLETE_IF_OPLOCKED`: it breaks a batch or handle-caching oplock on
+the file or on a replaced destination such as `current.bin`, and waits until
+the holder acknowledges. A standard user can take such an oplock through a
+handle opened for attributes only, which its read access to a public record,
+or its list access to the folder, grants, and which no share mode refuses, so
+Publish's own handles cannot keep the holder out. The rename therefore runs
+on its own thread, and one still waiting after one second is cancelled with
+`CancelSynchronousIo`. A cancelled rename has not happened: the file is still
+at its unpublished name, which its final path confirms, and the destination
+is unchanged. Publish then fails with `ERROR_OPLOCK_BREAK_IN_PROGRESS` (742),
+which is contention. Publish's cleanup marks its unpublished file deleted by
+handle under the same bound; when that is cancelled, or the holder shares no
+delete, the file is kept, as a power loss would keep it. Like a power loss's,
+a kept staging file is unknown evidence that fences admission until it is
+removed by hand; staging where standard users cannot list would close this
+and remains open. A rename or delete that does not return within five
+seconds of its cancellation is reported as having an unknown outcome, since
+it may still complete, and Publish leaves its file as it is. A read and handle-caching
+oplock on the folder itself does not hold up adding or replacing a record.
+These are covered on private fixtures with real attribute-only and reader
+oplocks, never acknowledged and promptly acknowledged.
+
+Setup's native epoch admission and LocalDev enrollment changes take the same
+custody without this retry. A held lock fails the operation; after Setup has
+changed a native predecessor, it then requires explicit native recovery
+(`PreStartTransitionInterrupted`) instead of replaying the transition.
+
+During a managed upgrade the LocalDev Service authenticates the broker's original signed package,
+verifies its actual resolved Service dependency closure and loaded module IDs,
+and preserves the original package/signature/enrollment binding in protected
+`%ProgramData%\OpenBlade\ManagedHandoff` storage under the installer-protected
+namespace before broker staging disappears. A new authenticated run revalidates
+its current enrollment. Legacy storage remains unchanged in its old namespace. Self-reported hashes, copied markers,
+SCM Stopped and process exit cannot replace this prerequisite. Without enrollment,
+ordinary managed operation continues but cannot issue a transferable receipt.
+
+One shared scope reserves before actual CreateFile/native submission and follows
+control/battery, fan-RPM, retained lighting/keyboard and matrix workers, handles,
+deferred disposal and late callbacks. After producers and guarded cleanup finish,
+remaining legitimate owner close runs before final admission sealing. Its actual
+retirement task is separate from bounded disposal waiting and stays rooted on
+timeout or failure. Shutdown waits within the caller's remaining budget for that
+task and successful terminal resources.
+Full external Fan Stop Guardian exclusion is checked independently. Fault,
+timeout or unknown guardian custody prevents the protected create-once receipt.
+Stored/uncertain firmware settings alone do not prevent a transport-only receipt;
+that receipt makes no claim of Automatic fans, Normal keyboard or write authority.
+
+Setup retains the actual original process before requesting stop, authenticates
+its signed managed build, and requires a bounded cancellable monotonic wait for
+that original's exit plus its protected receipt. Installed-tree pins are released only then, permitting activation.
+StagePayload -> PrepareService/stop -> StopAgent -> Activate ordering is preserved.
+Before startup submission, Begin records original custody, policy and origin,
+then binds the exact receipt/request/package through immutable per-request intent
+to one epoch. Partial mapping/terminal publication can finish only for those same
+bytes under authenticated custody. The native read factory retains exclusive
+transfer through worker and native callback retirement. Positive terminal
+resolution permits a new authenticated managed run, new original process and
+new request/receipt. Unknown history, receipt reuse and ambiguous submission
+remain fenced. Intact ffc legacy mappings use a separately pinned historical
+exit-contract proof; they are never remapped.
+
+A valid-origin attempt that never acquired a reader can keep diagnostic GetStatus
+and subscriptions. It certifies only its own transport work on stop. Read
+revocation remains sticky while independent origin permits metadata; real origin
+loss remains fatal. Both caller projections retain last confirmed thermal
+presentation for five monotonic seconds from getter completion, using current
+metadata and no fresh-read or write authority. At expiry those values become
+unavailable. See [mailbox corrections](windows-rust-mailbox-corrections.md).
+
+Offline tests use pure algorithms, inert native-operation adapters and private
+current-token filesystem fixtures. Native launch, standard-user access, SCM,
+process/token/pipe semantics and native kernel behavior remain compiled-only
+controlled gates. Full 51 Service requests, 17 Agent forms, background lifecycle,
+model/backend parity, default packaging and cutover remain subsequent work.
+Specifically unfinished are Custom 0D/87, adapter/power suppliers, thermal writes,
+automation/recovery, configuration/profiles/durable journals, other models and
+optional driver/audio/display/lighting/input/CPU backends. Linux, macOS and SwiftUI
+remain deferred. No installed role, process/token/pipe/SCM/task probe, hardware,
+VM or sleep/resume validation was executed in this stage. Held compiled bytes and
+injected tests are offline evidence; default native cutover remains blocked.

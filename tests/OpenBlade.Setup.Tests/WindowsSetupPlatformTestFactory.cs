@@ -1,3 +1,4 @@
+using OpenBlade.NativeCustody;
 using OpenBlade.Setup;
 
 namespace OpenBlade.Setup.Tests;
@@ -24,8 +25,11 @@ internal static class WindowsSetupPlatformTestFactory
         string? setupExecutablePath = null,
         string? currentUserSid = null,
         ISignInTaskScheduler? signInTaskScheduler = null,
-        ISetupGuardianQuiescenceGuard? guardianQuiescenceGuard = null) =>
-        new(
+        IPawnIoPrerequisite? pawnIoPrerequisite = null,
+        ISetupGuardianQuiescenceGuard? guardianQuiescenceGuard = null,
+        IAuthenticatedNativePackage? nativePackage = null,
+        Guid nativeRequest = default) =>
+        Construct(
             new WindowsSetupPlatformOptions(
                 ServiceControl: serviceControl,
                 ShortcutWriter: shortcutWriter,
@@ -44,12 +48,18 @@ internal static class WindowsSetupPlatformTestFactory
                 DynamicLightingIdentityRegistration: dynamicLightingIdentityRegistration,
                 ProgressReporter: progressReporter,
                 DotNetRuntimeAdmission: dotNetRuntimeAdmission ?? AcceptingDotNetRuntimeAdmission.Instance,
+                PawnIoPrerequisite: pawnIoPrerequisite,
                 SetupExecutablePath: setupExecutablePath,
                 CurrentUserSid: currentUserSid,
                 // Unit fixtures must not consult installed guardian records or
                 // enumerate real helpers. Guardian behavior tests inject their
                 // own guard with controlled paths and process observations.
-                GuardianQuiescenceGuard: guardianQuiescenceGuard ?? AcceptingGuardianQuiescenceGuard.Instance));
+                GuardianQuiescenceGuard: guardianQuiescenceGuard ?? AcceptingGuardianQuiescenceGuard.Instance), nativePackage, nativeRequest);
+
+    // A selected native package uses the internal native-selection constructor.
+    private static WindowsSetupPlatform Construct(WindowsSetupPlatformOptions options,
+        IAuthenticatedNativePackage? nativePackage, Guid nativeRequest) =>
+        nativePackage is null ? new(options) : new(options, nativePackage, nativeRequest);
 
     private sealed class EmptyProcessOperations(SetupPaths paths) : ISetupProcessOperations
     {
@@ -94,11 +104,16 @@ internal sealed class InMemorySignInTaskScheduler : ISignInTaskScheduler
 {
     private readonly Dictionary<string, SignInTaskState> states = [];
 
+    public Action<SignInTaskDefinition>? BeforeRegister { get; set; }
+
     public SignInTaskState GetState(string taskName) =>
         states.TryGetValue(taskName, out SignInTaskState state) ? state : SignInTaskState.Missing;
 
-    public void Register(SignInTaskDefinition definition) =>
+    public void Register(SignInTaskDefinition definition)
+    {
+        BeforeRegister?.Invoke(definition);
         states[definition.TaskName] = SignInTaskState.Enabled;
+    }
 
     public void Delete(string taskName) => states.Remove(taskName);
 }

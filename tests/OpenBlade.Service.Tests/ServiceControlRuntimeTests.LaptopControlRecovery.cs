@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OpenBlade.Contracts;
 using OpenBlade.Protocol;
 using OpenBlade.Service;
@@ -6,6 +7,138 @@ namespace OpenBlade.Service.Tests;
 
 public sealed partial class ServiceControlRuntimeTests
 {
+    [Theory]
+    [MemberData(nameof(WindowsReplayData.Cases), "laptopRecovery", MemberType = typeof(WindowsReplayData))]
+    public async Task WindowsReplay_LaptopRecoverySettlesOnlyWithEvidence(string id)
+    {
+        using JsonDocument fixture = WindowsReplayData.Open();
+        JsonElement example = WindowsReplayData.Find(fixture, "laptopRecovery", id);
+        JsonElement input = example.GetProperty("input");
+        JsonElement expected = example.GetProperty("expected");
+        const string identity = "synthetic-device";
+        string path = Path.Combine(directory, "replay-pending.json");
+        var store = new LaptopControlPendingStore(path);
+        ApplyOneShotLaptopControl request = input.GetProperty("requested").GetString() == "Microphone"
+            ? new(OneShotLaptopControl.MicrophoneMuteIndicator, Enabled: true)
+            : FunctionKeysRequest;
+        FunctionKeyPrimaryMode? readback = input.GetProperty("readback").GetString() is { } mode
+            ? Enum.Parse<FunctionKeyPrimaryMode>(mode)
+            : null;
+        var device = new CountingBladeDevice { FunctionKeyPrimary = readback };
+        string? action = input.GetProperty("action").GetString();
+        // The intent saved before submission: blocking for a readable control,
+        // advisory for the write-only indicator, which no readback can resolve.
+        var writeAhead = new LaptopControlPendingEntry(request,
+            ReconciliationRequired: !LaptopControlPendingEntry.IsWriteOnly(request.Control));
+        if (action == "Restart")
+        {
+            // A different machine name is provenance only. A restart finds the
+            // blocking form earlier releases also saved for the indicator.
+            Assert.True(await store.TrySaveAsync(null, new(1, "prior-name", identity,
+                [new(request, true)]), CancellationToken.None));
+            var restarted = new LaptopControlExecutor(store);
+            await restarted.ReconcileAsync(device, input.GetProperty("identity").GetString(), CancellationToken.None);
+        }
+        else
+        {
+            var executor = new LaptopControlExecutor(store);
+            using var cancellation = new CancellationTokenSource();
+            int authorityChecks = 0;
+            // Captured in the callbacks and asserted after ExecuteAsync: the
+            // executor's broad handler would turn a failed assertion inside the
+            // setter into an unconfirmed-write outcome.
+            LaptopControlPendingEntry[]? journaledAtSubmission = null;
+            bool WriteAllowed()
+            {
+                if (++authorityChecks == 2 && action == "CanceledBefore")
+                {
+                    LaptopControlPendingLoad pending = store.Load();
+                    journaledAtSubmission = pending.Document?.Entries;
+                    if (input.GetProperty("cleanupRevision").GetString() == "Replacement")
+                    {
+                        var replacement = pending.Document! with
+                        {
+                            Entries = [new(request with { FunctionKeyMode = FunctionKeyPrimaryMode.MultimediaKeys }, true)],
+                        };
+                        File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(replacement));
+                    }
+                    cancellation.Cancel();
+                    return false;
+                }
+                return true;
+            }
+
+            device.AfterOneShotSet = _ =>
+            {
+                journaledAtSubmission ??= store.Load().Document?.Entries;
+                device.FunctionKeyPrimary = readback;
+                if (action == "CanceledDuring")
+                {
+                    cancellation.Cancel();
+                }
+            };
+            device.OneShotFailure = action switch
+            {
+                "CanceledDuring" => new OperationCanceledException(cancellation.Token),
+                "Indeterminate" => new BladeWriteException(WriteSubmissionState.Indeterminate, "Possible submission."),
+                _ => null,
+            };
+            Task<LaptopControlApplyOutcome> apply = executor.ExecuteAsync(
+                device, identity, request, true, WriteAllowed, cancellation.Token);
+            if (action is "CanceledBefore" or "CanceledDuring")
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => apply);
+            }
+            else
+            {
+                // StopFurtherWrites ends the remaining writes of this request.
+                // Here only a readable control left unconfirmed, by a possible
+                // submission or a missing readback, stops them; the write-only
+                // indicator never does. Whether the saved record pauses later
+                // writes is the separate blocksWrites check below.
+                LaptopControlApplyOutcome outcome = await apply;
+                bool unconfirmedReadable = !LaptopControlPendingEntry.IsWriteOnly(request.Control)
+                    && (action == "Indeterminate" || readback is null);
+                Assert.Equal(unconfirmedReadable, outcome.StopFurtherWrites);
+            }
+            Assert.Equal(writeAhead, Assert.Single(journaledAtSubmission!));
+        }
+
+        LaptopControlPendingLoad load = store.Load();
+        Assert.Null(load.Failure);
+        // Whether the record left behind pauses every other control write.
+        Assert.Equal(expected.GetProperty("blocksWrites").GetBoolean(), load.RequiresReconciliation);
+        switch (expected.GetProperty("journal").GetString())
+        {
+            case "Removed":
+                Assert.Empty(load.Document!.Entries);
+                break;
+            case "Pending":
+                Assert.Equal(new LaptopControlPendingEntry(request, true), Assert.Single(load.Document!.Entries));
+                break;
+            case "Advisory":
+                // The write-only entry stays visible as saved, the advisory
+                // write-ahead form or a restart's legacy blocking form, and
+                // never blocks writes: the next indicator request supersedes it.
+                LaptopControlPendingEntry advisory = Assert.Single(load.Document!.Entries);
+                Assert.Equal(action == "Restart" ? new(request, true) : writeAhead, advisory);
+                Assert.False(advisory.BlocksWrites);
+                break;
+            case "Replacement":
+                Assert.Equal(new LaptopControlPendingEntry(
+                    request with { FunctionKeyMode = FunctionKeyPrimaryMode.MultimediaKeys }, true),
+                    Assert.Single(load.Document!.Entries));
+                break;
+            case "Tombstone":
+                Assert.Equal(new LaptopControlPendingEntry(request, false), Assert.Single(load.Document!.Entries));
+                break;
+            default:
+                throw new InvalidDataException("Unknown journal expectation.");
+        }
+        Assert.Equal(expected.GetProperty("setters").GetInt32(), device.OneShotSetCalls);
+    }
+
+
     [Fact]
     public async Task LaptopRecovery_PendingBlocksOwnedReactiveInput()
     {
