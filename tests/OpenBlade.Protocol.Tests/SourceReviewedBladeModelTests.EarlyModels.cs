@@ -26,10 +26,9 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.NotEmpty(capabilities.FanSpeedRangesByPerformancePreset);
         Assert.False(capabilities.SupportsDirectManualFanTransitions);
         Assert.True(capabilities.ReportsPerformanceWithManualFans);
-        // RZ09-0370 and RZ09-0409: built-in 03/0A effects without effect readback,
-        // each from its own exact Synapse product review; no host frames.
-        // RZ09-0406 (0x0279) has no reviewed effect encoder and offers none.
-        LightingEffect[] expectedLighting = product == 0x0279 ? [] : product == 0x028A
+        // RZ09-0370, RZ09-0409 and RZ09-0406: built-in 03/0A effects without effect
+        // readback, each from its own exact Synapse product review; no host frames.
+        LightingEffect[] expectedLighting = product == 0x028A
             ? [LightingEffect.Off, LightingEffect.Breathing, LightingEffect.Spectrum, LightingEffect.Wave]
             : [LightingEffect.Off, LightingEffect.Static, LightingEffect.Breathing, LightingEffect.Spectrum, LightingEffect.Wave];
         if (!IsEarlyAcOnly(product))
@@ -38,17 +37,16 @@ public sealed partial class SourceReviewedBladeModelTests
             expectedLighting = [.. expectedLighting, .. ReviewedMcuFrameEffects];
         }
         Assert.Equal(expectedLighting.Order(), capabilities.LightingEffects.Order());
-        Assert.Equal(product is 0x0270 or 0x0276, capabilities.KeyboardEffectReadbackUnavailable);
+        Assert.Equal(product is 0x0270 or 0x0276 or 0x0279, capabilities.KeyboardEffectReadbackUnavailable);
         LogoLightingMode[] expectedLogo = product == 0x028A
             ? []
             : [LogoLightingMode.Off, LogoLightingMode.Static, LogoLightingMode.Breathing];
         Assert.Equal(expectedLogo.Order(), capabilities.LogoLightingModes.Order());
         Assert.True(capabilities.SupportsIndependentLightingControls);
         Assert.False(capabilities.SupportsBreathingColorSelection);
-        // RZ09-0406 offers no keyboard effects, so only the logo's Random breathing color applies.
-        Assert.Equal((product == 0x0279 ? [BreathingColorMode.Random] : Enum.GetValues<BreathingColorMode>()).Order(),
+        Assert.Equal(Enum.GetValues<BreathingColorMode>().Order(),
             capabilities.SupportedBreathingColorModes!.Order());
-        Assert.Equal(product != 0x0279, capabilities.SupportsWaveDirectionSelection);
+        Assert.True(capabilities.SupportsWaveDirectionSelection);
         Assert.Empty(capabilities.OneShotLaptopControls);
         Assert.Empty(capabilities.HostManagedLaptopControls);
         Assert.Null(capabilities.HyperBoostAccess);
