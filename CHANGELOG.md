@@ -5,6 +5,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.83.0-nightly.121] - 2026-12-06
+
 ### Added
 
 - Support Blade 17 (Mid 2021, RZ09-0406) with temperatures, fan speeds, Balanced and Custom modes with CPU Boost, Automatic fans, fixed fans and fan curves from 2300 to 4300 RPM in Balanced, keyboard brightness, logo lighting and keyboard effects: Off, Static, Breathing, Spectrum and Wave. The keyboard does not report its current effect, so a profile with an effect applies it again on power, profile and resume changes. Physical validation is pending. ([#1050](https://github.com/OpenBladeProject/openblade-core/pull/1050), [#1053](https://github.com/OpenBladeProject/openblade-core/pull/1053))
@@ -1366,7 +1368,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.79.5-nightly.120...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.83.0-nightly.121...HEAD
+[0.83.0-nightly.121]: https://github.com/OpenBladeProject/openblade-core/compare/v0.79.5-nightly.120...v0.83.0-nightly.121
 [0.79.5-nightly.120]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...v0.79.5-nightly.120
 [0.78.1-nightly.119]: https://github.com/OpenBladeProject/openblade-core/compare/v0.77.1...v0.78.1-nightly.119
 [0.77.1]: https://github.com/OpenBladeProject/openblade-core/compare/v0.65.1-nightly.117...v0.77.1
