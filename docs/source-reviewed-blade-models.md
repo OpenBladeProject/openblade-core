@@ -142,7 +142,7 @@ identity evidence, including the primary report for the late-2019 variant.
 
 | Laptop | Exact Windows product name | USB identity | Synapse product | Controls |
 | --- | --- | --- | --- | --- |
-| Blade 17 (Mid 2021), RZ09-0406 | `Blade 17 (Mid 2021) - RZ09-0406` | `1532:0279` | 633 | Full-power AC Balanced/Custom, CPU 0–3 including Boost, GPU 0–2, Automatic fans; Balanced fixed fans and curves at 2300–4300 RPM; keyboard brightness and logo |
+| Blade 17 (Mid 2021), RZ09-0406 | `Blade 17 (Mid 2021) - RZ09-0406` | `1532:0279` | 633 | Full-power AC Balanced/Custom, CPU 0–3 including Boost, GPU 0–2, Automatic fans; Balanced fixed fans and curves at 2300–4300 RPM; keyboard brightness, logo and keyboard Off/Static/Breathing/Spectrum/Wave |
 
 Product 633 runs the same command, policy and LED modules as product 630
 (RZ09-0409) once build identifiers are normalized. Its own sources set the fan

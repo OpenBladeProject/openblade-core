@@ -1069,8 +1069,11 @@ async fn the_origin_tick_completes_while_a_run_holds_the_gate_at_due() {
                         phase = 1;
                     }
                     // The entry reading is in flight under the gate: the
-                    // charger goes and the origin tick begins.
-                    1 if m.samples() == 4 && m.mailbox_exchanges() > sent => {
+                    // charger goes and the origin tick begins. The loop
+                    // follows the real clock, so on a loaded host the cool
+                    // interval may close a sample late; any held exchange
+                    // after the third sample is the entry reading's.
+                    1 if m.samples() >= 4 && m.mailbox_exchanges() > sent => {
                         m.rig.port.state.lock().unwrap().actual = 0;
                         m.rig.metadata.store(1, Ordering::Release);
                         m.rig.custody.lifecycle.ingress(POWER, POWER_STATUS);
@@ -1088,7 +1091,12 @@ async fn the_origin_tick_completes_while_a_run_holds_the_gate_at_due() {
                     }
                     _ => {}
                 }
-                assert!(elapsed < Duration::from_secs(20), "phase {phase}");
+                assert!(
+                    elapsed < Duration::from_secs(20),
+                    "phase {phase}: {} samples, {} exchanges after {sent}",
+                    m.samples(),
+                    m.mailbox_exchanges(),
+                );
             }
         }
     };
