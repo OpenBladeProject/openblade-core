@@ -1,0 +1,220 @@
+using System.ComponentModel;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using OpenBlade.NativeCustody;
+
+namespace OpenBlade.Deployment.Tests;
+
+// Publish stages each record in a private directory that standard users
+// cannot list, outside the record's folder, and renames it into place by
+// handle (#1041). A user who could list the folder could hold a file staged
+// there, and a file kept after a failed publication fenced admission until it
+// was removed by hand. Private fixtures stage beside their root, as the
+// product stages in its machine-data folder.
+public sealed partial class ManagedMailboxCorrectionTests
+{
+    // The first-install case the issue reports: a holder of root.bin's staged
+    // file fails the publication as contention and keeps the file, but in
+    // staging. The root holds nothing, so once the holder closes, the retried
+    // install publishes root.bin and initializes the owner store, whose exact
+    // entry check refused a kept file before.
+    [Fact]
+    public void HeldStagedRootRecordLeavesTheNativeRootAdmissible()
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        AttributeOnlyOplock? holder = null;
+        try
+        {
+            string path = Path.Combine(root, "root.bin");
+            byte[] bytes = NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent");
+            files.RenamingForTests = temporary => holder = new AttributeOnlyOplock(temporary, readHandle: true);
+            Exception? error = HeldOpen(() => files.Publish(path, bytes));
+            files.RenamingForTests = null;
+            Assert.True(holder!.BreakRequested);
+            var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
+            Assert.Equal("The record was not published because a holder did not acknowledge an oplock break in time: " + path, failures[0].Message);
+            Assert.All(failures, failure => Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress,
+                Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
+            holder.Dispose();
+            Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+            Assert.Single(Directory.EnumerateFiles(files.Staging!, "receipt-*.tmp"));
+
+            files.Publish(path, bytes);
+            files.EnsureOwnerStore();
+            Assert.Equal(["owner", "root.bin", "writer.lock"],
+                Directory.EnumerateFileSystemEntries(root).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+        finally { holder?.Dispose(); RemoveFixture(files, root); }
+    }
+
+    // Before its record's DACL is written, only a privileged principal can
+    // open a staged file. Writing that DACL breaks such a holder's oplock as
+    // the rename does, and is bounded the same way: the publication fails as
+    // contention and the record folder is untouched.
+    [Fact]
+    public void UnacknowledgedOplockBeforeTheDaclWriteFailsThePublicationWithinTheBound()
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        AttributeOnlyOplock? holder = null;
+        try
+        {
+            string path = Path.Combine(root, "record.bin");
+            files.UnpublishedForTests = temporary => holder = new AttributeOnlyOplock(temporary, readHandle: true);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Exception? error = HeldOpen(() => files.Publish(path, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "record")));
+            TimeSpan elapsed = clock.Elapsed;
+            files.UnpublishedForTests = null;
+            Assert.True(holder!.BreakRequested);
+            Assert.InRange(elapsed, 2 * WindowsNativeEpochFiles.PublicationOplockWait - TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5));
+            var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
+            Assert.Equal("The record was not published because a holder did not acknowledge an oplock break in time: " + path, failures[0].Message);
+            Assert.All(failures, failure => Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress,
+                Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
+            holder.Dispose();
+            Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+        }
+        finally { holder?.Dispose(); RemoveFixture(files, root); }
+    }
+
+    // A staged record arrives with exactly the descriptor its folder gives a
+    // file created in place, in the root and in an epoch folder that inherits
+    // from it. A private custody record keeps its own explicit recipe.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StagedRecordHasTheDescriptorOfAFileMadeInItsFolder(bool epochFolder)
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        try
+        {
+            string folder = epochFolder ? Path.Combine(root, HeldEpoch) : root;
+            Directory.CreateDirectory(folder);
+            string inPlace = Path.Combine(folder, "in-place.bin");
+            File.WriteAllBytes(inPlace, [1]);
+            string path = Path.Combine(folder, "record.bin"), custody = Path.Combine(folder, "custody.bin");
+            files.Publish(path, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "record"));
+            files.PublishCustody(custody, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "custody"));
+
+            Assert.Equal(FileDescriptor(inPlace), FileDescriptor(path));
+            using var identity = WindowsIdentity.GetCurrent();
+            Assert.True(WindowsNativeEpochFiles.AcceptsPrivateCustody(new RawSecurityDescriptor(FileDescriptor(custody), 0), identity.User));
+            Assert.True(WindowsNativeEpochFiles.AcceptsPrivateStaging(new RawSecurityDescriptor(
+                new DirectoryInfo(files.Staging!).GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access).GetSecurityDescriptorBinaryForm(), 0),
+                identity.User));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(files.Staging!));
+        }
+        finally { RemoveFixture(files, root); }
+    }
+
+    // A staging directory that anyone else could list, as one a user made
+    // first or widened would be, is refused before anything is staged.
+    [Fact]
+    public void ListableStagingDirectoryIsRefused()
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        try
+        {
+            files.Publish(Path.Combine(root, "first.bin"), NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "first"));
+            var staging = new DirectoryInfo(files.Staging!);
+            DirectorySecurity security = staging.GetAccessControl();
+            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                FileSystemRights.ListDirectory, AccessControlType.Allow));
+            staging.SetAccessControl(security);
+
+            string path = Path.Combine(root, "second.bin");
+            var refusal = Assert.Throws<UnauthorizedAccessException>(() =>
+                files.Publish(path, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "second")));
+            Assert.Equal("The native record staging directory is not private: " + files.Staging, refusal.Message);
+            Assert.False(File.Exists(path));
+            Assert.Empty(staging.EnumerateFileSystemInfos());
+        }
+        finally { RemoveFixture(files, root); }
+    }
+
+    // On the product root, a staged record gets the descriptor a file made in
+    // the root (or an epoch folder) has: exactly the inherited public-root
+    // descriptor that the writer-lock migration recognizes as made in place.
+    [Fact]
+    public void ProductRecordsInheritTheExactPublicRootDescriptor()
+    {
+        var root = new RawSecurityDescriptor(WindowsNativeEpochFiles.PublicRootSecurity().GetSecurityDescriptorBinaryForm(), 0);
+        Assert.True(WindowsNativeEpochFiles.AcceptsPublicRoot(root));
+        RawAcl acl = WindowsNativeEpochFiles.InheritedFileDacl(root);
+        var file = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative,
+            new SecurityIdentifier("S-1-5-32-544"), null, null, acl);
+        Assert.Equal(WindowsNativeEpochFiles.AdmissionLockDescriptor.LegacyInherited, WindowsNativeEpochFiles.ClassifyAdmissionLock(file));
+
+        var epochAcl = new RawAcl(root.DiscretionaryAcl!.Revision, root.DiscretionaryAcl.Count);
+        foreach (CommonAce ace in root.DiscretionaryAcl)
+        {
+            epochAcl.InsertAce(epochAcl.Count, new CommonAce(AceFlags.Inherited | AceFlags.ContainerInherit | AceFlags.ObjectInherit,
+                ace.AceQualifier, ace.AccessMask, ace.SecurityIdentifier, false, null));
+        }
+        var epoch = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative,
+            new SecurityIdentifier("S-1-5-32-544"), null, null, epochAcl);
+        Assert.Equal(Binary(acl), Binary(WindowsNativeEpochFiles.InheritedFileDacl(epoch)));
+    }
+
+    // Only entries that reach files are inherited; an entry whose inheritance
+    // a copy cannot reproduce refuses instead of being approximated.
+    [Theory]
+    [InlineData("container-only", true)]
+    [InlineData("generic", false)]
+    [InlineData("creator-owner", false)]
+    public void InheritedFileDaclCopiesOnlyEntriesItCanReproduce(string entry, bool accepted)
+    {
+        var system = new SecurityIdentifier("S-1-5-18");
+        var acl = new RawAcl(GenericAcl.AclRevision, 2);
+        acl.InsertAce(0, new CommonAce(AceFlags.ContainerInherit | AceFlags.ObjectInherit, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, system, false, null));
+        acl.InsertAce(1, entry switch
+        {
+            "container-only" => new CommonAce(AceFlags.ContainerInherit, AceQualifier.AccessAllowed,
+                (int)FileSystemRights.ReadAndExecute, new SecurityIdentifier("S-1-5-32-545"), false, null),
+            "generic" => new CommonAce(AceFlags.ObjectInherit | AceFlags.InheritOnly, AceQualifier.AccessAllowed,
+                unchecked((int)0x80000000), new SecurityIdentifier("S-1-5-32-545"), false, null),
+            _ => new CommonAce(AceFlags.ObjectInherit | AceFlags.InheritOnly, AceQualifier.AccessAllowed,
+                (int)FileSystemRights.FullControl, new SecurityIdentifier("S-1-3-0"), false, null),
+        });
+        var folder = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative, system, null, null, acl);
+        if (!accepted)
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => WindowsNativeEpochFiles.InheritedFileDacl(folder));
+            return;
+        }
+        RawAcl inherited = WindowsNativeEpochFiles.InheritedFileDacl(folder);
+        var only = Assert.IsType<CommonAce>(Assert.Single(inherited.Cast<GenericAce>()));
+        Assert.Equal(AceFlags.Inherited, only.AceFlags);
+        Assert.Equal(system, only.SecurityIdentifier);
+    }
+
+    // The product stages in the installer-protected machine-data folder, on
+    // the root's volume and outside the root, whose exact entry checks every
+    // build applies; and the private recipe it creates there is one it admits.
+    [Fact]
+    public void ProductStagingIsPrivateMachineDataOutsideTheRoot()
+    {
+        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        Assert.Equal(Path.Combine(programData, "OpenBlade", "NativeStaging"), WindowsNativeEpochFiles.ProductStaging);
+        Assert.False(WindowsNativeEpochFiles.ProductStaging.StartsWith(WindowsNativeEpochFiles.ProductRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(Path.GetPathRoot(WindowsNativeEpochFiles.ProductRoot), Path.GetPathRoot(WindowsNativeEpochFiles.ProductStaging));
+        Assert.True(WindowsNativeEpochFiles.AcceptsPrivateStaging(new RawSecurityDescriptor(
+            WindowsNativeEpochFiles.PrivateDirectorySecurity(null).GetSecurityDescriptorBinaryForm(), 0)));
+        Assert.False(WindowsNativeEpochFiles.AcceptsPrivateStaging(new RawSecurityDescriptor(
+            WindowsNativeEpochFiles.PublicRootSecurity().GetSecurityDescriptorBinaryForm(), 0)));
+    }
+
+    private static byte[] FileDescriptor(string path) => new FileInfo(path)
+        .GetAccessControl(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access).GetSecurityDescriptorBinaryForm();
+
+    private static byte[] Binary(RawAcl acl)
+    {
+        byte[] bytes = new byte[acl.BinaryLength];
+        acl.GetBinaryForm(bytes, 0);
+        return bytes;
+    }
+}

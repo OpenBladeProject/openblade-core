@@ -52,13 +52,19 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private readonly SecurityIdentifier? owner;
     private readonly List<IDisposable> retained = [];
 
-    private WindowsNativeEpochFiles(string root, SecurityIdentifier? owner)
+    private WindowsNativeEpochFiles(string root, SecurityIdentifier? owner, string? staging)
     {
         Root = root;
         this.owner = owner;
+        Staging = staging;
     }
 
     internal string Root { get; }
+    // Where Publish writes a record before renaming it into place: a private
+    // directory outside Root that standard users cannot list, or null to stage
+    // beside the record, which is safe only where no standard user can list
+    // the record's folder (see Publish).
+    internal string? Staging { get; }
     internal bool IsPrivateFixture => owner is not null;
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     internal NativeFileBoundary? CrashBoundaryForTests { get; set; }
@@ -67,6 +73,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // Called with Publish's unpublished file once it is written and closed,
     // before Publish reopens it.
     internal Action<string>? UnpublishedForTests { get; set; }
+    // Called with Publish's verified file just before the rename, once it has
+    // its record's DACL: the only time anyone else could open a staged file.
+    internal Action<string>? RenamingForTests { get; set; }
 #endif
     private void AtBoundary(NativeFileBoundary boundary)
     {
@@ -86,12 +95,20 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // an installer operation; this reader never creates an unprotected product root.
     internal static string ProductRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade.NativeEpochs");
     internal static string LegacyProductRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade", "NativeEpochs");
-    internal static WindowsNativeEpochFiles OpenProduct() => OpenProduct(OpenProtected(ProductRoot), protectLegacyWriterLock: false);
+    // The product root's staging directory (#1041). Users can list the product
+    // root and its epoch folders, so Publish stages their records here instead.
+    // It is inside the installer-protected OpenBlade machine-data folder, where
+    // standard users cannot create entries, and outside the root, whose exact
+    // entry checks every build applies, so older builds never see it.
+    internal static string ProductStaging => Path.Combine(ManagedHandoffAnchor, "NativeStaging");
+    internal static WindowsNativeEpochFiles OpenProduct() => OpenProduct(OpenProtectedProduct(), protectLegacyWriterLock: false);
 
     // Setup's open of the product store: it also moves a legacy public writer
     // lock to the private recipe (ProtectLegacyWriterLock) before anything
     // takes that lock. The Service's admission open never changes a DACL.
-    internal static WindowsNativeEpochFiles OpenProductForSetup() => OpenProduct(OpenProtected(ProductRoot), protectLegacyWriterLock: true);
+    internal static WindowsNativeEpochFiles OpenProductForSetup() => OpenProduct(OpenProtectedProduct(), protectLegacyWriterLock: true);
+
+    private static WindowsNativeEpochFiles OpenProtectedProduct() => OpenProtected(ProductRoot, ProductStaging);
 
     // Opens the store whose root files pins, and owns files: it is returned,
     // or disposed on failure. Product callers pass the product root. A private
@@ -117,9 +134,11 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         if (!AcceptsPublicRoot(descriptor)) { throw new UnauthorizedAccessException(refusal); }
     }
 
-    internal static WindowsNativeEpochFiles OpenProtected(string root)
+    internal static WindowsNativeEpochFiles OpenProtected(string root) => OpenProtected(root, staging: null);
+
+    private static WindowsNativeEpochFiles OpenProtected(string root, string? staging)
     {
-        var value = new WindowsNativeEpochFiles(Path.GetFullPath(root), null);
+        var value = new WindowsNativeEpochFiles(Path.GetFullPath(root), null, staging);
         try
         {
             var lease = value.PinDirectory(value.Root);
@@ -148,7 +167,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl,
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         new DirectoryInfo(root).Create(security);
-        var value = new WindowsNativeEpochFiles(root, user);
+        var value = new WindowsNativeEpochFiles(root, user, FixtureStaging(root));
         try
         {
             var lease = value.PinDirectory(root);
@@ -177,16 +196,19 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         RequireAbsent(root);
         new DirectoryInfo(root).Create(security);
-        var value = new WindowsNativeEpochFiles(root, user);
+        var value = new WindowsNativeEpochFiles(root, user, FixtureStaging(root));
         try { var lease = value.PinDirectory(root); value.retained.Add(lease); RequireNtfs(lease); return value; }
         catch { value.Dispose(); throw; }
     }
 #endif
+    // A private fixture stages beside its root, as the product stages outside
+    // its own, so fixtures run the product's publication path.
+    private static string FixtureStaging(string root) => root + ".staging";
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     internal WindowsNativeEpochFiles RetainFixtureView()
     {
         if (owner is null) { throw new InvalidOperationException("Only private fixtures admit injected views."); }
-        var view = new WindowsNativeEpochFiles(Root, owner);
+        var view = new WindowsNativeEpochFiles(Root, owner, Staging);
         view.retained.Add(view.PinDirectory(Root));
         return view;
     }
@@ -231,20 +253,40 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         if (!IsPresentDirectory(ProductRoot))
         {
             RequireAbsent(ProductRoot);
-            var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-            var security = new DirectorySecurity();
-            security.SetOwner(administrators);
-            security.SetAccessRuleProtection(true, false);
-            foreach (var sid in new[] { administrators, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
-            {
-                security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            }
-            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.ReadAndExecute,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            new DirectoryInfo(ProductRoot).Create(security);
+            new DirectoryInfo(ProductRoot).Create(PublicRootSecurity());
         }
-        return CompleteInstallOpen(OpenProduct(OpenProtected(ProductRoot), protectLegacyWriterLock: true));
+        // A first install publishes root.bin before Setup protects its machine
+        // data folder, which holds the product staging directory. Create that
+        // folder with the same recipe Setup applies to it (owner
+        // Administrators, protected, full control to SYSTEM and Administrators
+        // only), so standard users can neither list nor add to it. An existing
+        // folder is left to Setup's own protection; the staging directory's
+        // exact private DACL is checked on every publication.
+        if (!IsPresentDirectory(ManagedHandoffAnchor))
+        {
+            RequireAbsent(ManagedHandoffAnchor);
+            new DirectoryInfo(ManagedHandoffAnchor).Create(PrivateDirectorySecurity(null));
+        }
+        return CompleteInstallOpen(OpenProduct(OpenProtectedProduct(), protectLegacyWriterLock: true));
+    }
+
+    // The product root's installer recipe, which AcceptsPublicRoot admits:
+    // protected, owned by Administrators, full control to Administrators and
+    // SYSTEM and read to Users, each inherited by every entry.
+    internal static DirectorySecurity PublicRootSecurity()
+    {
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var security = new DirectorySecurity();
+        security.SetOwner(administrators);
+        security.SetAccessRuleProtection(true, false);
+        foreach (var sid in new[] { administrators, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
+        {
+            security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        }
+        security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.ReadAndExecute,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        return security;
     }
 
     // The rest of install's open, after Setup's OpenProduct. It owns files:
@@ -321,7 +363,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             new DirectoryInfo(child).Create(security);
             AtBootstrapBoundary(ManagedBootstrapBoundary.DirectoryCreated);
         }
-        var files = new WindowsNativeEpochFiles(child, owner);
+        // The handoff child is private, so its records stage beside them.
+        var files = new WindowsNativeEpochFiles(child, owner, staging: null);
         try
         {
             files.retained.Add(files.PinDirectory(child));
@@ -368,7 +411,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     internal WindowsNativeEpochFiles RetainView()
     {
-        var view = new WindowsNativeEpochFiles(Root, owner);
+        var view = new WindowsNativeEpochFiles(Root, owner, Staging);
         view.retained.Add(view.PinDirectory(Root));
         return view;
     }
@@ -380,9 +423,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     {
         string root = Root;
         SecurityIdentifier? trust = owner;
+        string? staging = Staging;
         return () =>
         {
-            var view = new WindowsNativeEpochFiles(root, trust);
+            var view = new WindowsNativeEpochFiles(root, trust, staging);
             try
             {
                 var lease = view.PinDirectory(root);
@@ -677,7 +721,17 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string directory = Path.GetDirectoryName(path)!;
         using var lease = PinDirectory(directory);
         if (!replace) { RequireAbsent(path); }
-        string temporary = Path.Combine(directory, "receipt-" + Guid.NewGuid().ToString("N") + ".tmp");
+        // A file staged in a folder standard users can list can be held by
+        // any of them: list access grants attribute access to each entry, and
+        // an attribute-only handle takes an oplock that no share mode refuses.
+        // A held file makes the rename fail and is kept, and the record folder
+        // must hold only known names (#1041). So a store whose folders users
+        // can list stages in its private staging directory, which they cannot
+        // list, and the rename by handle moves the file into place in one
+        // step on the same volume. A file kept there is never evidence.
+        using var stagingLease = Staging is null ? null : RetainStaging(lease);
+        string temporary = Path.Combine(Staging ?? directory, "receipt-" + Guid.NewGuid().ToString("N") + ".tmp");
+        bool inheritDestination = Staging is not null && !privateCustody;
         bool created = false;
         try
         {
@@ -693,10 +747,20 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
             UnpublishedForTests?.Invoke(temporary);
 #endif
-            using var retained = new FileStream(OpenChecked(temporary, directory: false, this, delete: true, privateCustody: privateCustody),
-                FileAccess.Read);
+            using var retained = new FileStream(OpenChecked(temporary, directory: false, this, delete: true, privateCustody: privateCustody,
+                writeDac: inheritDestination), FileAccess.Read);
             RequireExact(retained, bytes);
             AtBoundary(NativeFileBoundary.Verified);
+            // A staged file inherited the staging directory's private DACL.
+            // Give it the one it would have inherited in its record folder
+            // before it is renamed there, so the record is never in place with
+            // the wrong DACL. From this write until the rename, a user who
+            // learns its random name can open it by path and hold it; that
+            // fails the rename as contention, and the file stays in staging.
+            if (inheritDestination) { ApplyInheritedDacl(retained.SafeFileHandle, lease.Handles[^1], temporary, path); }
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+            RenamingForTests?.Invoke(temporary);
+#endif
             // Publish the verified object itself while its handle and the
             // containing directory are retained. Only a caller that passes
             // replace (a current or selection pointer, or a handback
@@ -890,12 +954,13 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // it contention, and like a held entry it is retried only when trusted.
     private static SafeFileHandle OpenChecked(string path, bool directory, WindowsNativeEpochFiles? scope,
         bool delete = false, bool mutable = false, bool exclusive = false, bool privateCustody = false, bool legacyCustody = false,
-        uint metadataAccess = 0)
+        uint metadataAccess = 0, bool writeDac = false)
     {
         if ((metadataAccess & ~OplockIndependentAccess) != 0)
         { throw new ArgumentException("Metadata access may request only descriptor and attribute rights.", nameof(metadataAccess)); }
         uint access = metadataAccess != 0 ? metadataAccess : directory ? ListDirectory | ReadControl : GenericRead;
         if (delete) { access |= DeleteAccess; }
+        if (writeDac) { access |= WriteDac; }
         FileShare share = metadataAccess != 0 ? FileShare.ReadWrite | FileShare.Delete
             : exclusive ? FileShare.None : directory ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read;
         SafeFileHandle handle = CreateFile(path, access, share, directory, out int error, out bool breaking);
@@ -1121,6 +1186,140 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             ? new[] { new SecurityIdentifier("S-1-5-18"), new SecurityIdentifier("S-1-5-32-544") } : new[] { fixtureOwner })
         { security.AddAccessRule(new FileSystemAccessRule(principal, FileSystemRights.FullControl, AccessControlType.Allow)); }
         return security;
+    }
+
+    // The private directory recipe: protected, owned by Administrators (a
+    // fixture's owner), with full control, inherited by every entry, to
+    // exactly SYSTEM and Administrators (the fixture's owner alone). It is the
+    // recipe Setup applies to its machine-data folder.
+    internal static DirectorySecurity PrivateDirectorySecurity(SecurityIdentifier? fixtureOwner)
+    {
+        var security = new DirectorySecurity();
+        security.SetOwner(fixtureOwner ?? new SecurityIdentifier("S-1-5-32-544"));
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (var principal in fixtureOwner is null
+            ? new[] { new SecurityIdentifier("S-1-5-18"), new SecurityIdentifier("S-1-5-32-544") } : new[] { fixtureOwner })
+        {
+            security.AddAccessRule(new FileSystemAccessRule(principal, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        }
+        return security;
+    }
+
+    // Whether a staging directory has exactly the private recipe, so that no
+    // other principal can list it or open anything staged in it. A standard
+    // user who cannot list a folder is refused even an attribute-only open of
+    // an entry its own DACL does not grant, so nobody else can hold a staged
+    // file. Setup's machine-data protection applies this same recipe.
+    internal static bool AcceptsPrivateStaging(RawSecurityDescriptor descriptor, SecurityIdentifier? fixtureOwner = null)
+    {
+        if (!descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclProtected) || descriptor.DiscretionaryAcl is not { } acl) { return false; }
+        string[] principals = fixtureOwner is null ? ["S-1-5-18", "S-1-5-32-544"] : [fixtureOwner.Value];
+        if (!(fixtureOwner is null ? descriptor.Owner?.Value is "S-1-5-18" or "S-1-5-32-544" : descriptor.Owner == fixtureOwner)
+            || acl.Count != principals.Length) { return false; }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (GenericAce entry in acl)
+        {
+            if (entry is not CommonAce ace || ace.IsCallback || ace.AceFlags != (AceFlags.ContainerInherit | AceFlags.ObjectInherit)
+                || ace.AceQualifier != AceQualifier.AccessAllowed || ace.AccessMask != (int)FileSystemRights.FullControl
+                || !principals.Contains(ace.SecurityIdentifier.Value, StringComparer.Ordinal) || !seen.Add(ace.SecurityIdentifier.Value)) { return false; }
+        }
+        return seen.Count == principals.Length;
+    }
+
+    // Pins the staging directory for one publication, first creating it with
+    // the private recipe if it is absent; its parent must exist. The leaf is
+    // held with list access, denying delete sharing, so nobody can move it
+    // while the file is staged, and its exact path, owner, DACL and volume
+    // are checked through that handle: a directory made or changed by anyone
+    // else is refused, and the rename into place stays on one volume.
+    private DirectoryLease RetainStaging(DirectoryLease destination)
+    {
+        string staging = Staging!;
+        if (!IsPresentDirectory(staging))
+        {
+            string parent = Path.GetDirectoryName(staging)!;
+            if (!IsPresentDirectory(parent))
+            { throw new DirectoryNotFoundException("Native record staging requires its parent folder: " + parent); }
+            // An entry made by anyone else in between is refused below.
+            new DirectoryInfo(staging).Create(PrivateDirectorySecurity(owner));
+        }
+        var lease = new DirectoryLease();
+        try
+        {
+            PinAncestors(Path.GetDirectoryName(staging)!, lease, null);
+            SafeFileHandle leaf = OpenChecked(staging, directory: true, null);
+            lease.Handles.Add(leaf);
+            if (!AcceptsPrivateStaging(new RawSecurityDescriptor(new HandleSecurity(leaf, true).GetSecurityDescriptorBinaryForm(), 0), owner))
+            { throw new UnauthorizedAccessException("The native record staging directory is not private: " + staging); }
+            if (!GetFileInformationByHandle(leaf, out FileInformation staged)
+                || !GetFileInformationByHandle(destination.Handles[^1], out FileInformation target) || staged.Volume != target.Volume)
+            { throw new IOException("Native record staging must be on its records' volume: " + staging); }
+            return lease;
+        }
+        catch { lease.Dispose(); throw; }
+    }
+
+    // The DACL a file created in a folder with this descriptor inherits: each
+    // ACE that applies to files, with only the inherited flag, in the
+    // folder's order. Every native folder recipe uses plain allow ACEs for
+    // fixed principals with specific rights. Anything whose inheritance
+    // would differ from a copy (a callback or object ACE, generic rights, or a
+    // creator or owner-rights principal) refuses rather than be approximated.
+    internal static RawAcl InheritedFileDacl(RawSecurityDescriptor folder)
+    {
+        if (folder.DiscretionaryAcl is not { } source)
+        { throw new UnauthorizedAccessException("The native record folder has no DACL to inherit."); }
+        var acl = new RawAcl(source.Revision, source.Count);
+        foreach (GenericAce entry in source)
+        {
+            if (entry is not CommonAce ace || ace.IsCallback || ace.AceQualifier is not (AceQualifier.AccessAllowed or AceQualifier.AccessDenied))
+            { throw new UnauthorizedAccessException("The native record folder's DACL cannot be inherited exactly."); }
+            if ((ace.AceFlags & AceFlags.ObjectInherit) == 0) { continue; }
+            if ((ace.AccessMask & unchecked((int)0xF0000000)) != 0 || ace.SecurityIdentifier.Value.StartsWith("S-1-3-", StringComparison.Ordinal))
+            { throw new UnauthorizedAccessException("The native record folder's DACL cannot be inherited exactly."); }
+            acl.InsertAce(acl.Count, new CommonAce(AceFlags.Inherited, ace.AceQualifier, ace.AccessMask, ace.SecurityIdentifier, false, null));
+        }
+        if (acl.Count == 0) { throw new UnauthorizedAccessException("The native record folder grants its files nothing to inherit."); }
+        return acl;
+    }
+
+    // Writes the staged file's DACL as its record folder would have given it
+    // (InheritedFileDacl), through its handle, and reads it back. The write is
+    // NtSetSecurityObject's, which stores the inherited entries as given;
+    // SetSecurityInfo would recompute them from the staging directory.
+    // Changing a file's security breaks an oplock on it and waits for the
+    // holder, as the rename does, so the write is bounded the same way
+    // (WithinPublicationWait). Only a privileged principal can hold the file
+    // before this write, while it has the staging directory's private DACL.
+    private static void ApplyInheritedDacl(SafeFileHandle file, SafeFileHandle folder, string path, string destination)
+    {
+        var parent = new RawSecurityDescriptor(new HandleSecurity(folder, true).GetSecurityDescriptorBinaryForm(), 0);
+        RawAcl acl = InheritedFileDacl(parent);
+        const int daclSecurityInformation = 4;
+        var descriptor = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative
+            | (parent.ControlFlags & ControlFlags.DiscretionaryAclAutoInherited), null, null, null, acl);
+        byte[] bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        int error = WithinPublicationWait(() =>
+        {
+            int status = NtSetSecurityObject(file, daclSecurityInformation, bytes);
+            return status < 0 ? RtlNtStatusToDosError(status) : 0;
+        }, path);
+        if (error == OperationAborted)
+        {
+            throw new IOException("The record was not published because a holder did not acknowledge an oplock break in time: " + destination,
+                new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
+        }
+        if (error != 0)
+        { throw new IOException("The staged native record's DACL could not be set: " + path, new Win32Exception(error)); }
+        byte[] expected = new byte[acl.BinaryLength], actual;
+        acl.GetBinaryForm(expected, 0);
+        var applied = new RawSecurityDescriptor(new HandleSecurity(file, false).GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl;
+        actual = new byte[applied?.BinaryLength ?? 0];
+        applied?.GetBinaryForm(actual, 0);
+        if (!actual.AsSpan().SequenceEqual(expected))
+        { throw new IOException("The staged native record's DACL could not be confirmed: " + path); }
     }
 
     internal enum AdmissionLockDescriptor { Private, LegacyInherited, Unexpected }
@@ -1351,6 +1550,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     [DllImport("ntdll.dll", ExactSpelling = true)]
     private static extern int RtlNtStatusToDosError(int status);
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtSetSecurityObject(SafeFileHandle handle, int information, byte[] descriptor);
 
     [DllImport("kernel32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

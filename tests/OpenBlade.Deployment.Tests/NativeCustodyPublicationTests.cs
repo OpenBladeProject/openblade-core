@@ -56,11 +56,12 @@ public sealed partial class ManagedMailboxCorrectionTests
         finally { RemoveFixture(files, root); }
     }
 
-    // The unpublished file is in a folder the user can list, which grants it
-    // attribute access, so it can take an oplock there between the file's
-    // creation and its rename. The rename is cancelled at the bound, nothing
-    // is published, and the cleanup does not wait for the holder either: it
-    // keeps the file, as a power loss would.
+    // A holder of the unpublished file, which a user who learns its name can
+    // open once it has its record's DACL, between then and the rename. The
+    // rename is cancelled at the bound, nothing is published, and the cleanup
+    // does not wait for the holder either: it keeps the file, as a power loss
+    // would, but in the private staging directory, so the record folder holds
+    // only known names and admission is not fenced (#1041).
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -74,11 +75,11 @@ public sealed partial class ManagedMailboxCorrectionTests
             string path = replace ? HeldEntry(files, "current.bin") : Path.Combine(root, "selection-00000000000000000002-1.bin");
             byte[]? before = replace ? File.ReadAllBytes(path) : null;
             byte[] bytes = NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "publication");
-            files.UnpublishedForTests = temporary => holder = new AttributeOnlyOplock(temporary, readHandle: true);
+            files.RenamingForTests = temporary => holder = new AttributeOnlyOplock(temporary, readHandle: true);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Exception? error = HeldOpen(() => files.Publish(path, bytes, replace));
             TimeSpan elapsed = clock.Elapsed;
-            files.UnpublishedForTests = null;
+            files.RenamingForTests = null;
             Assert.True(holder!.BreakRequested);
             // The rename and the cleanup's delete each wait out the bound.
             Assert.InRange(elapsed, 2 * WindowsNativeEpochFiles.PublicationOplockWait - TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5));
@@ -88,7 +89,8 @@ public sealed partial class ManagedMailboxCorrectionTests
                 Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
             if (replace) { Assert.Equal(before, File.ReadAllBytes(path)); } else { Assert.False(File.Exists(path)); }
             holder.Dispose();
-            Assert.Single(Directory.EnumerateFiles(root, "receipt-*.tmp"));
+            Assert.Empty(Directory.EnumerateFiles(root, "receipt-*.tmp", SearchOption.AllDirectories));
+            Assert.Single(Directory.EnumerateFiles(files.Staging!, "receipt-*.tmp"));
         }
         finally { holder?.Dispose(); RemoveFixture(files, root); }
     }
