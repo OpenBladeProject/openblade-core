@@ -606,12 +606,17 @@ public sealed partial class ExperimentalThermalExpansionTests
     public async Task InvalidStoredFanTarget_RetainsFailureReplyWithoutWriting()
     {
         var session = new Session { FirstTarget = 0 };
-        await using var port = Create(0x029F, session);
+        var policy = new ExperimentalFeaturesPolicy(Model(0x029F));
+        await using var port = Create(0x029F, session, policy);
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
             port.SetFanTargetsAsync(3000, 3000, CancellationToken.None));
         Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
         Assert.Empty(session.Writes);
         Assert.Equal([(0x0D, 0x81, FirmwareQueryOutcome.ContentRejected)], session.RetainedQueryFailures);
+        // The rejected replies stay in the exported observation for diagnosis.
+        Assert.Contains(policy.Snapshot().Observations, item => item.Operation == "FanTargets"
+            && item.FailureCategory == "OutsideRepresentableTargets"
+            && item.ConfirmedValue == "Reply1=000100;Reply2=000219");
     }
 
     private static ExperimentalBladeModel Model(int pid) => ExperimentalBladeModels.All.Single(item => item.ProductId == pid);

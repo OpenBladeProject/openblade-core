@@ -169,7 +169,9 @@ internal sealed partial class ExperimentalBladePort
             || !SupportsExperimentalFanTarget(model, firstRpm, exactRange)
             || !SupportsExperimentalFanTarget(model, secondRpm, exactRange))
         {
-            RecordQuery("FanTargets", "UnsupportedState", failure: "OutsideRepresentableTargets");
+            RecordQuery("FanTargets", "UnsupportedState",
+                $"Reply1={Convert.ToHexString(first.Span)};Reply2={Convert.ToHexString(second.Span)}",
+                "OutsideRepresentableTargets");
             throw ContentRejected("Experimental fan targets cannot form a restorable baseline.",
                 DeviceStateQuery.PerformanceAndFans, first.Span, second.Span);
         }
