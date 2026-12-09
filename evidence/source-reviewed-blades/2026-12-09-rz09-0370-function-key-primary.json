@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-09",
+  "trackingIssue": "https://github.com/OpenBladeProject/openblade-core/issues/1038",
+  "baseCoreRevision": "5fa60f4de0e435eb8f7d0d23cb1b030e8f07feef",
+  "model": {
+    "modelNumber": "RZ09-0370",
+    "productName": "Blade 14 - RZ09-0370",
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "0270"
+    },
+    "vendorProductId": 624
+  },
+  "feature": "Function Key Primary (function keys or multimedia keys first)",
+  "decision": "NotEstablished",
+  "sourceHandling": "Static vendor sources were read as inert data. No vendor code, driver or installer was executed, and no USB capture or Synapse Observer recording was used. Hashes are of the original served bytes; offsets are zero-based UTF-8 byte offsets into those bytes.",
+  "physicalValidationPerformed": false,
+  "vendorSources": [
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/main.c661207b6abe5eb319cb.js",
+      "sha256": "50dff3488639f22bd3890596a047378d14cb52334a49eddceddafc7eaf0669c2",
+      "findings": [
+        {
+          "offsetUtf8": 155542,
+          "finding": "Product 624 runtimeData sets isChromaDevice, hasColorProfiles, hasAdapterWattageLevel and hasGPUmode only."
+        },
+        {
+          "offsetUtf8": 130887,
+          "finding": "The functionLighting feature is registered only when runtimeData.functionLighting is set; product 624 does not set it."
+        },
+        {
+          "offsetUtf8": 131753,
+          "finding": "The persistentInHardware feature is registered only when runtimeData.persistentInHardware is set; product 624 does not set it."
+        },
+        {
+          "offsetUtf8": 142769,
+          "finding": "Device category is SYSTEM."
+        },
+        {
+          "offsetUtf8": 148775,
+          "finding": "Report 4 is razerKeyReportID and report 5 is hardwareEventReportID."
+        },
+        {
+          "offsetUtf8": 148552,
+          "finding": "Default and profile functionKeyPrimary is \"func\" (offsets 148552 and 148956)."
+        },
+        {
+          "offsetUtf8": null,
+          "finding": "The string useFunctionKeySwap does not occur in this module."
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/6737.6b47e5cb8059a1bdacfb.js",
+      "sha256": "c36efb8bd1f15dc65f8c235895efa5f20a59d71d45bc6d22bf92d88c9c8d79f7",
+      "findings": [
+        {
+          "offsetUtf8": 1714612,
+          "finding": "The key-property handler calls rzDevice.setFunctionKeySwap (1714805) only when the useFunctionKeySwap config feature has a primaryKey. That feature is only read here (1714629) and never registered for product 624."
+        },
+        {
+          "offsetUtf8": 1714727,
+          "finding": "The same handler's firmware Fn state branch requires functionLighting.functionKey, which product 624 does not register."
+        },
+        {
+          "offsetUtf8": 1715927,
+          "finding": "The handler then rebuilds the profile's appEngine mappings for the selected primary. This host remap is the only branch product 624 reaches."
+        },
+        {
+          "offsetUtf8": 1963555,
+          "finding": "On resume, setFnKeyState(0, state) is also gated by functionLighting.functionKey, so it is not reached on product 624."
+        },
+        {
+          "offsetUtf8": 1433380,
+          "finding": "The default Fn mapping factory uses {KEYBOARD:[1], SYSTEM:[10,11]}: on this SYSTEM device the Fn layer is raw Razer key ID 0x0A or 0x0B, the same JavaScript chain as the reviewed RZ09-0484 decoder (docs/blade18-fn-decoder.md)."
+        },
+        {
+          "offsetUtf8": 630004,
+          "finding": "A device button can toggle functionKeyPrimary, dispatched as the same key-property event."
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/rzDevice25.1672779ed3e58b9415ca.js",
+      "sha256": "f696504c78559a2e04e503f8cf7b069d87f1298bfb767677912cd649eeb49456",
+      "findings": [
+        {
+          "offsetUtf8": 267805,
+          "finding": "The shared device class defines getFunctionKeySwap (267805) and setFunctionKeySwap (268092). Their presence in this shared module does not establish that product 624 uses them; the 6737 gate above shows it does not."
+        }
+      ]
+    }
+  ],
+  "driverCarrier": {
+    "resourceName": "NormalDriver_PID0270Drv",
+    "resourceVersion": "0.1.2.0",
+    "url": "https://app-assets.razer.com/files/synapse/devices/624/1.0.0.0/PID0270Drv_v0.1.2.0.exe",
+    "manifestUrl": "https://apps.razer.com/synapse/products/624/mw/manifest.json",
+    "sizeBytes": 2840320,
+    "sha256": "4b4c7f01ee6366024ef55e02669685478ed9b5651d1b7b194eff428066561e8d",
+    "authenticode": "Valid; signer CN=Razer USA Ltd.; issuer Symantec Class 3 SHA256 Code Signing CA; DigiCert Timestamp 2021 countersignature.",
+    "format": "Nullsoft (NSIS) installer with a compressed payload.",
+    "reviewed": "Downloaded bytes match the size and SHA-256 pinned in the product 624 manifest. The payload was not extracted, so its INF, catalog, filter driver and hardware IDs are not reviewed."
+  },
+  "conclusion": "Synapse 624 implements Function Key Primary as a host remap of the function row through its mapping engine and the PID0270 keyboard driver. It never sends a firmware function-key swap or Fn state command on this model, so no firmware command is admitted.",
+  "remainingForAdmission": [
+    "Statically extract and review the PID0270Drv payload: INF hardware IDs, catalog and signer, RzDev_0270 filter, and its keyboard collection topology, as docs/snap-tap-driver-review.md did for the admitted profiles.",
+    "Establish the 0270 Razer key report geometry from vendor sources before reusing the RZ09-0484 Fn decoder approach; do not reuse its 16-byte report assumption.",
+    "Decide whether current Windows driver policy accepts this 2021 package, or identify a separately pinned Windows Update package, before any installation recipe.",
+    "Add an exact RazerSnapTapDriverProfile and function-row admission with failure and recovery tests; physical validation remains separate."
+  ]
+}
