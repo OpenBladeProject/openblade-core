@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "decision": "PASS",
+  "scope": "Exact RZ09-0581 Audio Meter and imported Sequence admission in the semantic lighting manifest",
+  "sourceBasis": "SourceReviewedHostRenderedFrames",
+  "physicalValidation": "Pending",
+  "implementation": "Pid02E0SessionFrameEffect and Pid02E0ImportedSequenceEffect",
+  "captureOracleSha256": "5177FA9F6F91D96C9C34C5506CDA8EDC0A86EE5B5EEFA5F4322F4E4633C23521",
+  "wireKnownAnswerSha256": "7AFEE96E76C0547BE237465CAA2149E9254BD71DC1DE8D3EC17E5F2F0976C98F",
+  "previousManifestSha256": "9F70CE8889361D153D50BDAA14E414A71CEDEF54BD3D5FE4B6EE612BE3DEED31",
+  "files": [
+    {
+      "path": "src/OpenBlade.Protocol/ProductionLightingPort.cs",
+      "bytes": 81314,
+      "sha256": "C581F8F924099083C9AE4A08BACB9E6E5FE46198324C0C157DB1981342BC424F",
+      "lineEndings": "LF"
+    },
+    {
+      "path": "src/OpenBlade.Protocol/ProductionLightingEvidence.cs",
+      "bytes": 33797,
+      "sha256": "943F5DA8788308FFA3F0E00DE1B83AF9778757BB92AD9E0D33101156234FF824",
+      "lineEndings": "LF"
+    },
+    {
+      "path": "src/OpenBlade.Protocol/Fixtures/Rz09_0581_02e0_3_01_LightingSemanticAdmission.json",
+      "bytes": 1788,
+      "sha256": "5B73F15B0EBC1BFCFEC9710013FDB9B2D44EE2054E863C0E51261B23A181691F",
+      "lineEndings": "LF"
+    },
+    {
+      "path": "src/OpenBlade.Protocol/Pid02E0LightingEffects.cs",
+      "bytes": 18227,
+      "sha256": "800E2A6BAC18AFF10C1B81C2F685E25A177BE0661CA7A41AAEE744CF91CCEA2C",
+      "lineEndings": "LF"
+    },
+    {
+      "path": "src/OpenBlade.Protocol/ImportedSequenceLightingEffects.cs",
+      "bytes": 4489,
+      "sha256": "26CDE86B7871B516632369324E58CDA16FA77DA36620317A8184794C5F7F81D7",
+      "lineEndings": "LF"
+    },
+    {
+      "path": "src/OpenBlade.Contracts/KeyboardLightingSequence.cs",
+      "bytes": 13649,
+      "sha256": "79F82CB6B7A4A9329A490546A0B0929E20AD5FF9D6668BDA7A5C39F0B3DD875D",
+      "lineEndings": "CRLF"
+    },
+    {
+      "path": "src/OpenBlade.Protocol/Pid02E0MatrixReport.cs",
+      "bytes": 8939,
+      "sha256": "EAC428A5C88551CC9C562DBAA965211F72F4A12BD0B61593F0E7353A9171E3E5",
+      "lineEndings": "LF"
+    },
+    {
+      "path": "src/OpenBlade.Contracts/AmbientLightingFrame.cs",
+      "bytes": 3487,
+      "sha256": "2E7F3FB5B376162D2B3B09FB4120E887F47406802D94C21C880BAF3F1B03D538",
+      "lineEndings": "LF"
+    }
+  ],
+  "verified": [
+    "Audio Meter is built by ProductionLightingPort.CreateEffect as the Ambient Awareness Pid02E0SessionFrameEffect, whose frames are Pid02E0MatrixFrame values written only by WriteMatrixCoreAsync",
+    "An imported Sequence renders Pid02E0MatrixFrame values from KeyboardLightingSequenceCodec.Decode, whose canonical delta lists refuse every manifest hole slot, and is written only by WriteMatrixCoreAsync",
+    "WriteMatrixCoreAsync projects the frame with Pid02E0RegionalFrameProjection and encodes the 03/0B report the manifest matrix section pins, spatial and per-key content alike",
+    "Neither effect adds a command, a value or a transfer outside the admitted 03/0B frame, the 03/0A handshake, 00/84, 00/86 and the brightness and logo setters",
+    "Fire stays the only software effect entry; Audio Meter and Sequence add no capture or software evidence claim"
+  ],
+  "hardwareActionsPerformed": false
+}

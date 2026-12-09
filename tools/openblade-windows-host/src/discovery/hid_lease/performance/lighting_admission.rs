@@ -36,7 +36,7 @@ const MANIFEST: &[u8] = include_bytes!(
     "../../../../../../src/OpenBlade.Protocol/Fixtures/Rz09_0581_02e0_3_01_LightingSemanticAdmission.json"
 );
 /// Managed `ApprovedSemanticAdmissionFixtureSha256`.
-const APPROVED_SHA256: &str = "9F70CE8889361D153D50BDAA14E414A71CEDEF54BD3D5FE4B6EE612BE3DEED31";
+const APPROVED_SHA256: &str = "5B73F15B0EBC1BFCFEC9710013FDB9B2D44EE2054E863C0E51261B23A181691F";
 /// The managed embedded resource `Rz09_0581_02e0_3_01_LightingProduction.json`.
 const ORACLE: &[u8] = include_bytes!(
     "../../../../../../src/OpenBlade.Protocol/Fixtures/Rz09_0581_02e0_3_01_LightingProduction.json"

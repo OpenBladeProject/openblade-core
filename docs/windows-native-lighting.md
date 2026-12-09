@@ -53,7 +53,7 @@ through 1 to 255.
 
 Admission mirrors managed `ProductionLightingEvidenceSource.IsProductionLightingImplementationApproved`
 (`ProductionLightingFactory.cs:74`): the embedded semantic admission manifest
-must hash to managed's approved SHA-256 (`9F70CE88...DEED31`), and its device,
+must hash to managed's approved SHA-256 (`5B73F15B...81691F`), and its device,
 control envelope, device-mode, brightness, logo and matrix sections, with Off
 and Static among the supported effects, must equal what the native codec
 builds (`performance/lighting_admission.rs`). The matrix section is rebuilt
