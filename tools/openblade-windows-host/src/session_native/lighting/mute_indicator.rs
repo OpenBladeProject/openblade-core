@@ -14,10 +14,14 @@ use openblade_application_reporter::Guid;
 use openblade_windows_host::reporter_pipe::guid_text;
 use tokio::sync::watch;
 
+use crate::session_native::service_client::StatusUpdate;
+
 use machine::{Failure, Pending};
 
 pub(super) mod loops;
 pub(super) mod machine;
+#[cfg(test)]
+mod tests;
 pub(super) mod transport;
 
 /// Managed `ControlOperationStatus`.
@@ -38,6 +42,12 @@ pub(super) fn request_id(id: [u8; 16]) -> io::Result<String> {
         ));
     }
     Ok(guid_text(Guid(id)))
+}
+
+/// Whether a status update is the first of a new subscription, which the mute
+/// machine takes as a reason to send the current state again.
+pub(super) fn opens_subscription(update: &StatusUpdate) -> bool {
+    matches!(update, StatusUpdate::Opened(_))
 }
 
 /// The part of a role's feed the mute loops read and record into: the mute

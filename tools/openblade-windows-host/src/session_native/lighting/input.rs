@@ -23,11 +23,17 @@ use std::{io, sync::Arc};
 
 use openblade_platform_windows::{
     agent_diagnostics::{Event, LightingInputRole, record},
-    lighting_input::mute::watch_default_render,
+    lighting_input::mute::Source,
 };
 use tokio::{net::windows::named_pipe::NamedPipeClient, sync::watch};
 
-use super::{mute_indicator::transport, status_of, verified};
+use super::{
+    mute_indicator::{
+        opens_subscription,
+        transport::{self, Spec},
+    },
+    status_of, verified,
+};
 use crate::{
     service_status::random_guid,
     session_native::{
@@ -66,7 +72,7 @@ pub(crate) fn publish_status(
     match snapshot.as_ref().ok().copied().flatten() {
         Some(snapshot) => feed.connected(
             status::decode(&snapshot.lighting_input()),
-            matches!(update, StatusUpdate::Opened(_)),
+            opens_subscription(update),
         ),
         None => feed.unavailable(),
     }
@@ -79,17 +85,17 @@ pub(in crate::session_native) async fn run_mute(
     stop: watch::Receiver<bool>,
     feed: Arc<Feed>,
 ) -> io::Result<()> {
-    transport::run(
-        "OpenBlade playback mute indicator",
-        origin,
-        stop,
-        feed,
-        LightingInputRole::PlaybackMute,
-        wire::mute_indicator,
-        watch_default_render,
-    )
-    .await
+    transport::run(MUTE_SPEC, origin, stop, feed).await
 }
+
+/// What makes this role the playback's: its notices, request and the render
+/// endpoint it watches.
+const MUTE_SPEC: Spec = Spec {
+    name: "OpenBlade playback mute indicator",
+    role: LightingInputRole::PlaybackMute,
+    request: wire::mute_indicator,
+    source: Source::Playback,
+};
 
 /// The installed ambient and audio meter role.
 pub(in crate::session_native) async fn run_frames(

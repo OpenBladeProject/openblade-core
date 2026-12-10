@@ -1009,6 +1009,42 @@ async fn a_state_that_changes_while_disconnected_is_sent_after_the_reconnect() {
     .await;
 }
 
+#[test]
+fn the_role_is_the_playbacks_in_its_notices_request_and_watch() {
+    assert_eq!(super::MUTE_SPEC.role, Role::PlaybackMute);
+    assert_eq!(
+        super::MUTE_SPEC.source,
+        openblade_platform_windows::lighting_input::mute::Source::Playback
+    );
+    assert_eq!(super::MUTE_SPEC.name, "OpenBlade playback mute indicator");
+    for muted in [true, false] {
+        assert_eq!(
+            (super::MUTE_SPEC.request)([0x44; 16], muted).unwrap(),
+            super::wire::mute_indicator([0x44; 16], muted).unwrap()
+        );
+    }
+}
+
+// A new subscription sends the state again even when the delivery did not
+// change and nothing reconnected in between.
+#[tokio::test(start_paused = true)]
+async fn an_opened_status_with_the_same_delivery_sends_the_mute_state_again() {
+    let rig = MuteRig::new();
+    rig.run(async {
+        rig.feed.connected(mute_status(true), true);
+        rig.feed.muted(Some(true));
+        settle().await;
+        assert_eq!(rig.sent(), [true]);
+        rig.feed.connected(mute_status(true), false);
+        settle().await;
+        assert_eq!(rig.sent(), [true]);
+        rig.feed.connected(mute_status(true), true);
+        settle().await;
+        assert_eq!(rig.sent(), [true, true]);
+    })
+    .await;
+}
+
 // The mute watch's supervisor.
 
 type Sinks = Rc<RefCell<Vec<Box<dyn Fn(Event) + Send>>>>;

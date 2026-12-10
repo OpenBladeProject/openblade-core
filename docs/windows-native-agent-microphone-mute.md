@@ -38,9 +38,11 @@ Core Audio watch.
   A rebind releases every previous endpoint before it binds again, also when
   the new bind fails, and drops a late notification of a replaced binding.
 - A reconnect or an unreadable status forgets what was sent, so the current
-  state goes out again once the status is eligible. Up to three consecutive
-  failures stop the retries until the next status; a blocked reply waits for the
-  next status as well. Losing the origin ends the role.
+  state goes out again once the status is eligible, and so does the first status
+  of a new subscription. Blocked ends sending until the next status. Failed or
+  an exception waits 2 s and tries again; the third failure of the same state
+  gives up on it until the state changes or the connection renews. A watch that
+  fails or ends is started again after 2 s. Losing the origin ends the role.
 
 ## Shared with the playback role
 

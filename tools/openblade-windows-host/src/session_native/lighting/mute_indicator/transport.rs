@@ -7,7 +7,7 @@ use std::{io, sync::Arc};
 
 use openblade_platform_windows::{
     agent_diagnostics::{Event as Diagnostic, LightingInputRole, record},
-    lighting_input::mute::Event,
+    lighting_input::mute::{Source, watch_default},
 };
 use tokio::{sync::watch, time::Instant};
 
@@ -31,40 +31,42 @@ use crate::{
 /// text and the request's payload.
 pub(in super::super) type Request = fn([u8; 16], bool) -> io::Result<(String, Vec<u8>)>;
 
-/// Run a mute indicator role on its own thread named `name`. `request` builds
-/// what the role sends and `start` starts its Core Audio watch.
-pub(in super::super) async fn run<F: MuteFeed, W>(
-    name: &'static str,
+/// What distinguishes one mute indicator role from another.
+#[derive(Clone, Copy)]
+pub(in super::super) struct Spec {
+    /// The role's thread name.
+    pub(in super::super) name: &'static str,
+    /// The role its diagnostics notices name.
+    pub(in super::super) role: LightingInputRole,
+    /// The request it sends for a mute state.
+    pub(in super::super) request: Request,
+    /// The default endpoints its Core Audio watch follows.
+    pub(in super::super) source: Source,
+}
+
+/// Run the mute indicator role `spec` on its own thread.
+pub(in super::super) async fn run<F: MuteFeed>(
+    spec: Spec,
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
     feed: Arc<F>,
-    role: LightingInputRole,
-    request: Request,
-    start: impl FnMut(
-        Box<dyn Fn(Event) + Send>,
-        Box<dyn FnOnce(Result<(), u32>) + Send>,
-    ) -> Result<W, u32>
-    + Send
-    + 'static,
 ) -> io::Result<()> {
     verify_origin(&origin)?;
-    transport_thread::host(name, move || {
-        transport(origin, stop, feed, role, request, start)
-    })
-    .await
+    transport_thread::host(spec.name, move || transport(spec, origin, stop, feed)).await
 }
 
-async fn transport<F: MuteFeed, W>(
+async fn transport<F: MuteFeed>(
+    spec: Spec,
     origin: Arc<crate::loaded_origin::Origin>,
     mut stop: watch::Receiver<bool>,
     feed: Arc<F>,
-    role: LightingInputRole,
-    request: Request,
-    start: impl FnMut(
-        Box<dyn Fn(Event) + Send>,
-        Box<dyn FnOnce(Result<(), u32>) + Send>,
-    ) -> Result<W, u32>,
 ) -> io::Result<()> {
+    let Spec {
+        role,
+        request,
+        source,
+        ..
+    } = spec;
     let authority =
         WindowsInstalledServiceAuthority::from_agent(Arc::clone(&origin)).map_err(origin_error)?;
     let mut channel = ReportChannel::new(Some(&authority));
@@ -81,9 +83,13 @@ async fn transport<F: MuteFeed, W>(
                 &verify,
                 |notice| record(Diagnostic::LightingInput(notice)),
             ),
-            supervise(&feed, role, start, &mut watch_stop, |notice| {
-                record(Diagnostic::LightingInput(notice))
-            }),
+            supervise(
+                &feed,
+                role,
+                |publish, opened| watch_default(source, publish, opened),
+                &mut watch_stop,
+                |notice| record(Diagnostic::LightingInput(notice)),
+            ),
         )
         .map(drop)
     };

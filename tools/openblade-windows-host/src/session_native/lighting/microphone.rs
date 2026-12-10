@@ -16,12 +16,18 @@
 use std::{io, sync::Arc};
 
 use openblade_platform_windows::{
-    agent_diagnostics::LightingInputRole, lighting_input::mute::watch_default_capture,
+    agent_diagnostics::LightingInputRole, lighting_input::mute::Source,
 };
 use tokio::sync::watch;
 
-use super::{mute_indicator::transport, verified};
-use crate::session_native::{service_client::StatusUpdate, verify_origin};
+use super::{
+    mute_indicator::{
+        opens_subscription,
+        transport::{self, Spec},
+    },
+    verified,
+};
+use crate::session_native::service_client::StatusUpdate;
 
 mod feed;
 mod status;
@@ -44,7 +50,7 @@ pub(crate) fn publish_status(
     match snapshot.as_ref().ok().copied().flatten() {
         Some(snapshot) => feed.connected(
             status::delivery(&snapshot.microphone_mute()),
-            matches!(update, StatusUpdate::Opened(_)),
+            opens_subscription(update),
         ),
         None => feed.unavailable(),
     }
@@ -57,15 +63,14 @@ pub(in crate::session_native) async fn run(
     stop: watch::Receiver<bool>,
     feed: Arc<Feed>,
 ) -> io::Result<()> {
-    verify_origin(&origin)?;
-    transport::run(
-        "OpenBlade microphone mute indicator",
-        origin,
-        stop,
-        feed,
-        LightingInputRole::MicrophoneMute,
-        wire::microphone_indicator,
-        watch_default_capture,
-    )
-    .await
+    transport::run(SPEC, origin, stop, feed).await
 }
+
+/// What makes this role the microphone's: its notices, request and the capture
+/// endpoints it watches.
+const SPEC: Spec = Spec {
+    name: "OpenBlade microphone mute indicator",
+    role: LightingInputRole::MicrophoneMute,
+    request: wire::microphone_indicator,
+    source: Source::Microphone,
+};

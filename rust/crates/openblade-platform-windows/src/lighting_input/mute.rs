@@ -146,10 +146,10 @@ impl Mailbox {
     }
 }
 
-/// The endpoints the worker binds. The real ones read Core Audio; tests script them.
 /// A binding and the initial mute state of each endpoint it holds, in order.
 pub(super) type Bound<B> = (B, Vec<bool>);
 
+/// The endpoints the worker binds. The real ones read Core Audio; tests script them.
 pub(super) trait Endpoints {
     /// What the bound endpoints hold; dropping it unregisters and releases
     /// every one.
@@ -269,13 +269,24 @@ struct CoreAudio {
 /// binds, and how their states combine.
 #[derive(Clone, Copy)]
 struct Watched {
+    /// The worker thread's name.
+    name: &'static str,
     flow: i32,
     roles: &'static [i32],
     combine: fn(&[bool]) -> Option<bool>,
 }
 
+impl Watched {
+    /// Whether a change of the default endpoint of `role` on `flow` rebinds
+    /// this watch.
+    fn follows(&self, flow: i32, role: i32) -> bool {
+        flow == self.flow && self.roles.contains(&role)
+    }
+}
+
 /// Managed's playback source: the console role of the render flow.
 const PLAYBACK: Watched = Watched {
+    name: "OpenBlade playback mute",
     flow: RENDER,
     roles: &[CONSOLE],
     combine: playback_state,
@@ -283,6 +294,7 @@ const PLAYBACK: Watched = Watched {
 
 /// Managed's microphone source: every role of the capture flow.
 const MICROPHONE: Watched = Watched {
+    name: "OpenBlade microphone mute",
     flow: CAPTURE,
     roles: &[CONSOLE, MULTIMEDIA, COMMUNICATIONS],
     combine: microphone_state,
@@ -311,7 +323,7 @@ impl CoreAudio {
         let sink = Arc::clone(mailbox);
         // Managed registers for the watched roles of the watched flow.
         let notifier = DeviceNotifier::new(move |flow, role| {
-            if flow == watched.flow && watched.roles.contains(&role) {
+            if watched.follows(flow, role) {
                 sink.rebind();
             }
         });
@@ -353,6 +365,16 @@ fn bind_distinct<D, E>(
     Ok((!endpoints.is_empty()).then_some((endpoints, states)))
 }
 
+/// What endpoint `index` of the binding of `generation` does with a volume
+/// notification: it lands in that endpoint's own slot.
+fn volume_notifier(
+    mailbox: Arc<Mailbox>,
+    generation: u64,
+    index: usize,
+) -> impl Fn(Option<bool>) + Send + Sync + 'static {
+    move |muted| mailbox.volume(generation, index, muted)
+}
+
 impl Drop for CoreAudio {
     fn drop(&mut self) {
         self.enumerator.unregister(&self.notifier);
@@ -370,9 +392,11 @@ impl Endpoints for CoreAudio {
             Device::id,
             |device, index| {
                 let volume = device.volume()?;
-                let sink = Arc::clone(&self.mailbox);
-                let callback =
-                    VolumeCallback::new(move |muted| sink.volume(generation, index, muted));
+                let callback = VolumeCallback::new(volume_notifier(
+                    Arc::clone(&self.mailbox),
+                    generation,
+                    index,
+                ));
                 volume.register(&callback)?;
                 let endpoint = Endpoint { volume, callback };
                 // The notification registered first, as managed: a change
@@ -400,37 +424,52 @@ pub struct Watch {
     stop_wait: Duration,
 }
 
-/// Start watching. `publish` is called on the worker thread and on no other;
-/// it must not block. `opened` is called once on the worker thread when the
-/// Core Audio setup has finished, with the `HRESULT` of the step that failed
-/// (the watch then ends without an [`Event::Ended`]); it is not called when
-/// the setup panics. Returning before the setup finishes lets the caller wait
-/// for it without blocking, so a Core Audio that never answers cannot hold up
-/// its stop. Fails with the Win32 error of the thread's creation.
-pub fn watch_default_render(
-    publish: impl Fn(Event) + Send + 'static,
-    opened: impl FnOnce(Result<(), u32>) + Send + 'static,
-) -> Result<Watch, u32> {
-    spawn(
-        "OpenBlade playback mute",
-        |mailbox| CoreAudio::open(PLAYBACK, mailbox),
-        publish,
-        opened,
-        REBIND_RETRY,
-        STOP_WAIT,
-    )
+/// Which default endpoints a watch follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The console role of the render flow: the playback mute indicator.
+    Playback,
+    /// Every role of the capture flow: the microphone mute indicator, on when
+    /// every distinct default capture endpoint is muted.
+    Microphone,
 }
 
-/// Start watching the capture flow: the microphone indicator's state, on when
-/// every distinct default capture endpoint of every role is muted. Called and
-/// reporting as [`watch_default_render`] is.
-pub fn watch_default_capture(
+impl Source {
+    fn watched(self) -> Watched {
+        match self {
+            Self::Playback => PLAYBACK,
+            Self::Microphone => MICROPHONE,
+        }
+    }
+}
+
+/// Start watching `source`. `publish` is called on the worker thread and on no
+/// other; it must not block. `opened` is called once on the worker thread when
+/// the Core Audio setup has finished, with the `HRESULT` of the step that
+/// failed (the watch then ends without an [`Event::Ended`]); it is not called
+/// when the setup panics. Returning before the setup finishes lets the caller
+/// wait for it without blocking, so a Core Audio that never answers cannot
+/// hold up its stop. Fails with the Win32 error of the thread's creation.
+pub fn watch_default(
+    source: Source,
     publish: impl Fn(Event) + Send + 'static,
     opened: impl FnOnce(Result<(), u32>) + Send + 'static,
 ) -> Result<Watch, u32> {
+    begin(source, CoreAudio::open, publish, opened)
+}
+
+/// The watch of `source`: its thread name and the endpoints `open` builds for
+/// it. Tests pass their own `open` to see which configuration a source starts.
+fn begin<E: Endpoints>(
+    source: Source,
+    open: impl FnOnce(Watched, &Arc<Mailbox>) -> Result<E, Code> + Send + 'static,
+    publish: impl Fn(Event) + Send + 'static,
+    opened: impl FnOnce(Result<(), u32>) + Send + 'static,
+) -> Result<Watch, u32> {
+    let watched = source.watched();
     spawn(
-        "OpenBlade microphone mute",
-        |mailbox| CoreAudio::open(MICROPHONE, mailbox),
+        watched.name,
+        move |mailbox| open(watched, mailbox),
         publish,
         opened,
         REBIND_RETRY,
@@ -537,6 +576,102 @@ mod tests {
             [Some((2, Some(true))), Some((1, Some(false))), None]
         );
         assert_eq!(mailbox.take_volumes(), [None, None, None]);
+    }
+
+    // The production configurations.
+    #[test]
+    fn playback_follows_only_the_console_render_default() {
+        for flow in [RENDER, CAPTURE] {
+            for role in [CONSOLE, MULTIMEDIA, COMMUNICATIONS] {
+                assert_eq!(
+                    PLAYBACK.follows(flow, role),
+                    flow == RENDER && role == CONSOLE,
+                    "{flow} {role}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_microphone_follows_every_role_of_the_capture_flow_and_nothing_of_render() {
+        for role in [CONSOLE, MULTIMEDIA, COMMUNICATIONS] {
+            assert!(MICROPHONE.follows(CAPTURE, role), "{role}");
+            assert!(!MICROPHONE.follows(RENDER, role), "{role}");
+        }
+    }
+
+    #[test]
+    fn the_configurations_name_their_flow_roles_and_combination() {
+        assert_eq!(PLAYBACK.name, "OpenBlade playback mute");
+        assert_eq!((PLAYBACK.flow, PLAYBACK.roles), (RENDER, &[CONSOLE][..]));
+        assert_eq!(MICROPHONE.name, "OpenBlade microphone mute");
+        assert_eq!(
+            (MICROPHONE.flow, MICROPHONE.roles),
+            (CAPTURE, &[CONSOLE, MULTIMEDIA, COMMUNICATIONS][..])
+        );
+        let rows: [&[bool]; 4] = [&[], &[true], &[true, false], &[true, true]];
+        let microphone = rows.map(|states| (MICROPHONE.combine)(states));
+        assert_eq!(
+            microphone,
+            [Some(false), Some(true), Some(false), Some(true)]
+        );
+        let playback = rows.map(|states| (PLAYBACK.combine)(states));
+        assert_eq!(playback, [None, Some(true), None, None]);
+    }
+
+    type Seen = Arc<std::sync::Mutex<Vec<&'static str>>>;
+
+    /// An `open` that records the configuration it is asked for and fails.
+    fn spy() -> (
+        Seen,
+        impl FnOnce(Watched, &Arc<Mailbox>) -> Result<Fake, Code> + Send + 'static,
+    ) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        (seen, move |watched: Watched, _: &Arc<Mailbox>| {
+            record.lock().unwrap().push(watched.name);
+            Err(0x8889_0004)
+        })
+    }
+
+    #[test]
+    fn each_source_starts_its_own_configuration() {
+        for (source, name) in [
+            (Source::Playback, "OpenBlade playback mute"),
+            (Source::Microphone, "OpenBlade microphone mute"),
+        ] {
+            let (seen, open) = spy();
+            let (done, opened) = channel();
+            let watch = begin(
+                source,
+                open,
+                |_| (),
+                move |result| done.send(result).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(opened.recv_timeout(WAIT).unwrap(), Err(0x8889_0004));
+            drop(watch);
+            assert_eq!(*seen.lock().unwrap(), [name]);
+        }
+    }
+
+    // A volume notification lands in its endpoint's own slot.
+    #[test]
+    fn the_volume_notifier_of_each_endpoint_fills_that_endpoints_slot() {
+        let (mailbox, _woken) = Mailbox::new();
+        for (index, muted) in [(2, true), (0, false), (1, true)] {
+            volume_notifier(Arc::clone(&mailbox), 4, index)(Some(muted));
+        }
+        assert_eq!(
+            mailbox.take_volumes(),
+            [
+                Some((4, Some(false))),
+                Some((4, Some(true))),
+                Some((4, Some(true)))
+            ]
+        );
+        volume_notifier(Arc::clone(&mailbox), 5, 1)(None);
+        assert_eq!(mailbox.take_volumes(), [None, Some((5, None)), None]);
     }
 
     /// Counts the bindings that are alive.

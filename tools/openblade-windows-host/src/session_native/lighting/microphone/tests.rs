@@ -18,7 +18,7 @@ use std::{
 
 use openblade_platform_windows::{
     agent_diagnostics::{LightingInputNotice as Notice, LightingInputRole as Role},
-    lighting_input::mute::{Event, microphone_state},
+    lighting_input::mute::{Event, Source, microphone_state},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -474,4 +474,41 @@ async fn a_watch_that_fails_or_ends_is_reported_for_the_microphone_role() {
             Notice::MuteWatchEnded(Role::MicrophoneMute),
         ]
     );
+}
+
+// What makes the role the microphone's.
+
+#[test]
+fn the_role_is_the_microphones_in_its_notices_request_and_watch() {
+    assert_eq!(super::SPEC.role, Role::MicrophoneMute);
+    assert_eq!(super::SPEC.source, Source::Microphone);
+    assert_eq!(super::SPEC.name, "OpenBlade microphone mute indicator");
+    for muted in [true, false] {
+        assert_eq!(
+            (super::SPEC.request)([0x33; 16], muted).unwrap(),
+            wire::microphone_indicator([0x33; 16], muted).unwrap()
+        );
+    }
+}
+
+// A new subscription sends the state again even when the delivery did not
+// change and nothing reconnected in between.
+#[tokio::test(start_paused = true)]
+async fn an_opened_status_with_the_same_delivery_sends_the_state_again() {
+    let rig = Rig::new();
+    rig.run(async {
+        rig.feed.connected(true, true);
+        rig.feed.muted(Some(true));
+        settle().await;
+        assert_eq!(rig.sent(), [true]);
+        // An ordinary status of the same delivery sends nothing.
+        rig.feed.connected(true, false);
+        settle().await;
+        assert_eq!(rig.sent(), [true]);
+        // The first status of a new subscription does.
+        rig.feed.connected(true, true);
+        settle().await;
+        assert_eq!(rig.sent(), [true, true]);
+    })
+    .await;
 }
