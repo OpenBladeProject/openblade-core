@@ -805,20 +805,30 @@ async fn an_applied_recovery_clears_the_latch() {
     rig.stop().await;
 }
 
-/// A recovery whose apply is refused before submission is consumed before
-/// that write and runs once (T1).
+/// A recovery whose apply is refused before anything was submitted is
+/// consumed before that write and runs once (T1): whichever of its fresh
+/// admissions refuses (the capture, the classification or the apply),
+/// clearing the refusal does not run it again.
 #[tokio::test]
 async fn a_recovery_refused_before_submission_runs_once() {
-    let rig = rig(false).await;
-    assert_eq!(set(&rig, 1, &ambient()).await.0, 1);
-    let drawn = refuse_one_frame(&rig).await;
-    rig.custody.write_denied.store(true, Ordering::Release);
-    origin(&rig, Instant::now()).await;
-    assert!(!rig.runtime.recovery_owed_for_tests(), "consumed");
-    rig.custody.write_denied.store(false, Ordering::Release);
-    origin(&rig, Instant::now()).await;
-    assert_eq!(frames(&rig).len(), drawn, "not run again");
-    rig.stop().await;
+    let mut refused = 0;
+    for n in (1..=40).step_by(3) {
+        let rig = rig(false).await;
+        assert_eq!(set(&rig, 1, &ambient()).await.0, 1);
+        refuse_one_frame(&rig).await;
+        rig.custody.refuse_at.store(n, Ordering::Release);
+        origin(&rig, Instant::now()).await;
+        rig.custody.refuse_at.store(0, Ordering::Release);
+        if rig.custody.fresh_refuse.swap(false, Ordering::AcqRel) {
+            refused += 1;
+            assert!(!rig.runtime.recovery_owed_for_tests(), "n={n}: consumed");
+            let after = frames(&rig).len();
+            origin(&rig, Instant::now()).await;
+            assert_eq!(frames(&rig).len(), after, "n={n}: not run again");
+        }
+        rig.stop().await;
+    }
+    assert!(refused > 1, "the admissions were reached");
 }
 
 /// An applied request and enabling the policy clear the latch.
