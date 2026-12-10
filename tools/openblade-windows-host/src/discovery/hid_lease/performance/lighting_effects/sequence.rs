@@ -51,6 +51,13 @@ impl Timeline {
         self.looped
     }
 
+    /// The ticks of one whole loop of a looped timeline of several frames,
+    /// the period of its frame deadlines; `None` for any other.
+    pub(crate) fn loop_span(&self) -> Option<i64> {
+        (self.looped && self.frames.len() > 1)
+            .then(|| self.total_milliseconds * TICKS_PER_MILLISECOND)
+    }
+
     /// Managed `PositionMilliseconds`: whole milliseconds, wrapped when
     /// looping and capped at the total otherwise.
     fn position(&self, elapsed: i64) -> i64 {

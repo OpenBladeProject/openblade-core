@@ -503,11 +503,33 @@ impl Animation {
     /// own cadence after `observed`, so a late frame skips the deadlines it
     /// missed. `None` once the effect has no further frame.
     pub(crate) fn advance(&self, deadline: i64, observed: i64, rate: RefreshRate) -> Option<i64> {
+        let span = self.loop_span();
         let mut cursor = deadline;
         while cursor <= observed {
             cursor += self.next_delay(cursor, rate)?;
+            // A looped timeline's deadlines repeat every `span` once the
+            // cursor sits on one (after the first step), so the loops the
+            // pause skipped are added at once: the same deadline the
+            // boundary-by-boundary walk reaches, in constant time.
+            if let Some(span) = span.filter(|_| cursor <= observed) {
+                cursor += (observed - cursor) / span * span;
+            }
         }
         Some(cursor)
+    }
+
+    /// The ticks after which a looped timeline's deadlines repeat.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    fn loop_span(&self) -> Option<i64> {
+        self.host
+            .timeline
+            .as_ref()
+            .and_then(|timeline| timeline.loop_span())
+    }
+
+    #[cfg(not(feature = "service-lighting-effects-v2"))]
+    fn loop_span(&self) -> Option<i64> {
+        None
     }
 
     /// `GetNextFrameDelay` of the effects whose delay depends on state.

@@ -312,7 +312,13 @@ impl Runtime {
                 return Ok(Next::At(due));
             }
             if !stream.clean.as_ref().is_some_and(|clean| clean.admits(now)) {
-                stream.next = stream.animation.advance(next, observed(stream), rate);
+                // A refused chance past an unlooped sequence's end keeps its
+                // pending deadline, so the last frame is drawn once a reading
+                // admits it, as managed draws it once its gate frees.
+                stream.next = stream
+                    .animation
+                    .advance(next, observed(stream), rate)
+                    .or(Some(next));
                 return Ok(Next::Wake);
             }
             let elapsed = ticks(stream.started, now);

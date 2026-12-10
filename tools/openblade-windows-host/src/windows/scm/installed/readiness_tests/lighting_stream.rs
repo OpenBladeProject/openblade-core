@@ -1558,6 +1558,35 @@ mod hosted {
         rig.stop().await;
     }
 
+    /// A chance refused past an unlooped sequence's end keeps its pending
+    /// deadline: the last frame is drawn once a tick confirms a reading,
+    /// where it was once dropped with the stream.
+    #[tokio::test]
+    async fn a_refused_chance_at_the_sequence_end_still_draws_the_last_frame() {
+        let rig = Rig::new(MemoryFiles::default());
+        lit(&rig, [0x40, 1, 0]);
+        assert_eq!(
+            set(&rig, 1, &sequence(TWO, false)).await,
+            (1, RENDERED.into())
+        );
+        let (next, _, started) = due(&rig);
+        let At(end) = rig.runtime.stream_frame(next).await.unwrap() else {
+            panic!("the end is still due");
+        };
+        let drawn = frames(&rig).len();
+        // The reading is older than `CLEAN_READING_AGE` by then: refused.
+        let late = end + Duration::from_millis(1_100);
+        assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
+        assert_eq!(frames(&rig).len(), drawn, "nothing is drawn unadmitted");
+        let (pending, _, _) = due(&rig);
+        assert_eq!(ticks(started, pending), ticks(started, end));
+        tick(&rig, late).await;
+        assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
+        assert_eq!(frames(&rig).len(), drawn + 1, "the final frame is drawn");
+        assert!(rig.runtime.stream_due_for_tests().is_none());
+        rig.stop().await;
+    }
+
     /// A sequence for another layout is stored and refused: managed's
     /// effect constructor requires this model's layout.
     #[tokio::test]
