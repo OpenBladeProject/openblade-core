@@ -975,9 +975,9 @@ fn a_lighting_policy_service_is_not_admitted_by_feature_or_marker() {
     // admitted the lighting policy, so the reader refuses the image by name,
     // and refuses the feature or a forged marker alone.
     //
-    // A real build also carries the implied service-lighting-v1 and
-    // service-profiles-v1, which the reader refuses by name first (their own
-    // tests above). The list leaves them out on purpose, so the refusal here
+    // A real build also carries the implied service-lighting-v1, which the
+    // reader refuses by name first (its own test above). The list leaves it out
+    // on purpose, so the refusal here
     // can only come from the policy feature or marker.
     const MARKER: &str = "service-lighting-policy-v1";
     let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
@@ -1003,9 +1003,9 @@ fn a_lighting_effects_service_is_not_admitted_by_feature_or_marker() {
     // admitted the host-rendered lighting effects, so the reader refuses the image by name,
     // and refuses the feature or a forged marker alone.
     //
-    // A real build also carries the implied service-lighting-v1 and
-    // service-profiles-v1, which the reader refuses by name first (their own
-    // tests above). The list leaves them out on purpose, so the refusal here
+    // A real build also carries the implied service-lighting-v1, which the
+    // reader refuses by name first (its own test above). The list leaves it out
+    // on purpose, so the refusal here
     // can only come from the effects feature or marker.
     const MARKER: &str = "service-lighting-effects-v2";
     let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";

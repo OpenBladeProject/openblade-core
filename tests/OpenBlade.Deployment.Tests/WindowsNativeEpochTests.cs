@@ -923,8 +923,8 @@ public sealed class WindowsNativeEpochTests
         // service-lighting-policy-v1. Packaging has not admitted the lighting policy, so the image is refused
         // by name, and the feature or a forged marker alone is refused too.
         //
-        // A real build also carries the implied service-lighting-v1 and service-profiles-v1, which Inspect refuses
-        // by name first with their own messages (their own tests). The list leaves them out on purpose, so this
+        // A real build also carries the implied service-lighting-v1, which Inspect refuses by name first with its
+        // own message (its own test). The list leaves it out on purpose, so this
         // refusal can only come from the policy feature or marker.
         const string marker = "service-lighting-policy-v1";
         const string refusal = "Keyboard lighting policy is not admitted for packaging.";
@@ -950,8 +950,8 @@ public sealed class WindowsNativeEpochTests
         // service-lighting-effects-v2. Packaging has not admitted the host-rendered lighting effects, so the image is refused
         // by name, and the feature or a forged marker alone is refused too.
         //
-        // A real build also carries the implied service-lighting-v1 and service-profiles-v1, which Inspect refuses
-        // by name first with their own messages (their own tests). The list leaves them out on purpose, so this
+        // A real build also carries the implied service-lighting-v1, which Inspect refuses by name first
+        // with its own message (its own test). The list leaves it out on purpose, so this
         // refusal can only come from the effects feature or marker.
         const string marker = "service-lighting-effects-v2";
         const string refusal = "Host-rendered keyboard lighting effects are not admitted for packaging.";

@@ -896,8 +896,6 @@ jobs:
               ($lightingEffectsProfiles + 'profiles::'),
               ($lightingEffectsPolicy + 'lighting'),
               ($lightingEffectsPolicy + 'lighting_policy'),
-              # The ownership states the five hosted effects publish.
-              ($lightingEffectsPolicy + 'a_renderer_publishes'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),
               ($oneShot + 'laptop_control_guard'),

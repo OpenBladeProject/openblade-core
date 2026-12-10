@@ -820,8 +820,8 @@ effect): `a_request_for_an_effect_the_manifest_omits_sends_nothing` pins that
 a request for an unlisted effect is stored and refused with nothing sent, and
 `only_the_effects_the_manifest_lists_are_admitted` and
 `the_renderers_effect_names_are_the_manifests` fail if the manifest and the
-renderers' names differ (every effect variant must be ordered in the latter, so
-a new one cannot go unlisted). A Sequence naming another layout is stored and refused, as
+renderers' names differ (a new effect variant needs an ordinal there and a
+raised `VARIANTS`, and then the test requires it drawn and listed). A Sequence naming another layout is stored and refused, as
 managed's effect constructor refuses it.
 
 ### What each effect shows before input arrives
@@ -863,10 +863,12 @@ that would use it are not accepted yet.
   Reactive or Ripple renderer never leaves its idle frame.
 - A held renderer with no further deadline (Ambient Awareness, Audio Meter, a
   single-frame or ended Sequence) still has its competing-controller check on
-  every origin tick, which captures the request's full admission each time,
-  where Static takes its capture at the keepalive cadence. Managed's lifecycle
-  loop refreshes controllers on each tick as well, and the retirement of the
-  renderer on a competing controller needs that tick, so the capture is kept.
+  every origin tick (500 ms), which captures the request's full admission each
+  time, where Static takes its capture at the keepalive cadence. Managed
+  relinquishes lighting on a competing controller from its periodic
+  observation loop every 15 s, so native checks more often than managed. The
+  capture is kept because a separate cadence would need new state in the
+  shared owner.
 - After a pause the stream's deadline is caught up exactly as managed's
   `AdvanceFrameDeadline` walks it, boundary by boundary; a looped Sequence
   adds whole loops at once (the deadlines repeat every loop once the cursor is
