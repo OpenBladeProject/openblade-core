@@ -7,7 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- **Export diagnostics** now includes how your laptop's keyboard and other Razer controls report their keys, on every supported Blade. This helps add features such as the function-key choice to models where Razer's files don't show it. ([#1066](https://github.com/OpenBladeProject/openblade-core/pull/1066))
+- **Export diagnostics** now includes how your laptop's built-in Razer keyboard reports its keys, on every supported Blade. This helps add **Function key behavior** to models where Razer's files don't show it. ([#1066](https://github.com/OpenBladeProject/openblade-core/pull/1066))
 
 ### Fixed
 

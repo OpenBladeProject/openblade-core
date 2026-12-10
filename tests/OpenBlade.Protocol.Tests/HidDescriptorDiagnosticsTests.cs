@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.ComponentModel;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
@@ -130,8 +132,9 @@ public sealed class HidDescriptorDiagnosticsTests
         Assert.Equal(("1532", "0270"), (report.VendorId, report.ProductId));
         Assert.Equal(2, report.MatchedPathCount);
         Assert.Equal([ConsumerPath, KeyboardPath], native.Opened);
-        Assert.All(native.OpenParameters, parameters => Assert.Equal(0u, parameters.DesiredAccess));
-        Assert.All(native.OpenParameters, parameters => Assert.False(parameters.Inheritable));
+        Assert.All(native.OpenParameters, parameters => Assert.Equal(
+            new HidOpenParameters(DesiredAccess: 0, ShareMode: 3, CreationDisposition: 3, FlagsAndAttributes: 0, Inheritable: false),
+            parameters));
         Assert.Equal(2, native.Disposed);
         Assert.Collection(
             report.Collections,
@@ -302,6 +305,21 @@ public sealed class HidDescriptorDiagnosticsTests
             source.Token));
         Assert.Equal([KeyboardPath], native.Opened);
         Assert.Equal(1, native.Disposed);
+    }
+
+    [Fact]
+    public void NativeLayouts_MatchHidpiHeader()
+    {
+        // HIDP_CAPS is 64 bytes; HIDP_BUTTON_CAPS and HIDP_VALUE_CAPS are 72,
+        // with the usage union at offset 56 (hidpi.h).
+        Type caps = typeof(WindowsHidNative).GetNestedType("HidCaps", BindingFlags.NonPublic)!;
+        Assert.Equal(64, Marshal.SizeOf(caps));
+        Assert.Equal(4, (int)Marshal.OffsetOf(caps, "InputReportByteLength"));
+        Assert.Equal(6, (int)Marshal.OffsetOf(caps, "OutputReportByteLength"));
+        Assert.Equal(8, (int)Marshal.OffsetOf(caps, "FeatureReportByteLength"));
+        Assert.Equal(46, (int)Marshal.OffsetOf(caps, "NumberInputButtonCaps"));
+        Assert.Equal(48, (int)Marshal.OffsetOf(caps, "NumberInputValueCaps"));
+        Assert.Equal(72, HidDescriptorCapsParser.CapsStructureSize);
     }
 
     private static void WriteCommon(

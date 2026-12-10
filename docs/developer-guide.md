@@ -206,7 +206,8 @@ host admission. HID failures include candidate-open errors and
 identity-match counters. `usedRecentlyVerifiedDevice` shows when the service
 preserved a recently verified device through a transient probe failure.
 
-Export reads cached evidence without probing hardware again. Before the first
+`device-verification.json` comes from cached evidence; export does not probe
+the device again for it. Before the first
 probe, both attempts are `null`. Identity values use the export's sensitive-token
 redaction; exception evidence contains only the type and error code. Device
 paths, serial numbers, exception messages, and raw HID reports are not collected

@@ -20,7 +20,7 @@ public sealed partial class DiagnosticArchiveProviderTests
                 [
                     new HidDescriptorCollectionDiagnostic("MI_01", "Col02", HidDescriptorCollectionStatus.Read)
                     {
-                        UsagePage = "0x000C",
+                        UsagePage = "0xFFAB",
                         Usage = "0x0001",
                         InputReportByteLength = 16,
                         OutputReportByteLength = 0,
@@ -29,14 +29,14 @@ public sealed partial class DiagnosticArchiveProviderTests
                         InputValueCapCount = 0,
                         InputButtonCaps =
                         [
-                            new HidDescriptorReportCap(2, "0x000C", null, "0x0000", "0x023C", "0x0000", 0, false, true, 1),
+                            new HidDescriptorReportCap(2, "0x000C", null, "0x0000", "0x02AB", "0x0000", 0, false, true, 1),
                         ],
                     },
                 ])
             {
                 MatchedPathCount = 1,
             });
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource("AB"),
@@ -59,8 +59,10 @@ public sealed partial class DiagnosticArchiveProviderTests
         Assert.Equal(16, collection.GetProperty("inputReportByteLength").GetInt32());
         JsonElement cap = Assert.Single(collection.GetProperty("inputButtonCaps").EnumerateArray());
         Assert.Equal(2, cap.GetProperty("reportId").GetInt32());
-        // The short sensitive token "AB" must not corrupt hex descriptor values.
-        Assert.Equal("0x023C", cap.GetProperty("usageMaximum").GetString());
+        // The short sensitive token "AB" occurs inside these hex values; the
+        // entry must bypass substring redaction or they would be corrupted.
+        Assert.Equal("0xFFAB", collection.GetProperty("usagePage").GetString());
+        Assert.Equal("0x02AB", cap.GetProperty("usageMaximum").GetString());
         Assert.Equal("0x000C", cap.GetProperty("usagePage").GetString());
     }
 
@@ -74,7 +76,7 @@ public sealed partial class DiagnosticArchiveProviderTests
         });
         var source = new RecordingHidDescriptorSource(
             (_, _) => throw new InvalidOperationException("Must not enumerate."));
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource(),
@@ -96,7 +98,7 @@ public sealed partial class DiagnosticArchiveProviderTests
         var runtime = new SnapshotOnlyRuntime(CreateStatus());
         var source = new RecordingHidDescriptorSource(
             (_, _) => throw new Win32Exception(31, @"C:\Users\someone\private detail"));
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource(),
@@ -125,7 +127,7 @@ public sealed partial class DiagnosticArchiveProviderTests
             cancellation.Cancel();
             throw new OperationCanceledException(cancellation.Token);
         });
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource(),
@@ -135,6 +137,26 @@ public sealed partial class DiagnosticArchiveProviderTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             provider.CreateAsync(false, cancellation.Token));
     }
+
+    // Every provider in these tests gets a fake HID source, so no test
+    // enumerates the host's real HID devices.
+    private static DiagnosticArchiveProvider CreateProvider(
+        IServiceControlRuntime runtime,
+        DiagnosticHistory history,
+        IDiagnosticMetadataSource metadataSource,
+        FirmwareQueryDiagnostics? queryDiagnostics = null,
+        IHidDescriptorDiagnosticSource? hidDescriptors = null) =>
+        new(
+            runtime,
+            history,
+            metadataSource,
+            queryDiagnostics ?? FirmwareQueryDiagnostics.Process,
+            hidDescriptors ?? new RecordingHidDescriptorSource((vendorId, productId) =>
+                new HidDescriptorDiagnosticReport(
+                    HidDescriptorDiagnosticStatus.NoMatchingCollections,
+                    $"{vendorId:X4}",
+                    $"{productId:X4}",
+                    [])));
 
     private sealed class RecordingHidDescriptorSource(
         Func<ushort, ushort, HidDescriptorDiagnosticReport> capture)

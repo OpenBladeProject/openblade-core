@@ -24,7 +24,7 @@ public sealed partial class DiagnosticArchiveProviderTests
         {
             Firmware = snapshot.Firmware! with { ModelNumber = modelNumber },
         });
-        var provider = new DiagnosticArchiveProvider(runtime, new DiagnosticHistory(), new FixedMetadataSource());
+        var provider = CreateProvider(runtime, new DiagnosticHistory(), new FixedMetadataSource());
 
         DiagnosticArchive result = await provider.CreateAsync(false, default);
 
@@ -50,7 +50,7 @@ public sealed partial class DiagnosticArchiveProviderTests
         var history = new DiagnosticHistory(maximumEntries: 1);
         history.RecordSummary(ControlOperationStatus.Blocked, "previous failure");
         history.RecordSummary(ControlOperationStatus.Applied, "recovered");
-        var provider = new DiagnosticArchiveProvider(runtime, history,
+        var provider = CreateProvider(runtime, history,
             new FixedMetadataSource("AB"), diagnostics);
 
         DiagnosticArchive result = await provider.CreateAsync(false, default);
@@ -82,7 +82,7 @@ public sealed partial class DiagnosticArchiveProviderTests
             ExperimentalWritesPaused = true,
             ExperimentalSupportSource = "UpstreamDerived",
         }, experimentalSupport: support);
-        var provider = new DiagnosticArchiveProvider(runtime, new DiagnosticHistory(), new FixedMetadataSource(secret));
+        var provider = CreateProvider(runtime, new DiagnosticHistory(), new FixedMetadataSource(secret));
 
         DiagnosticArchive result = await provider.CreateAsync(liveReadingsEnabled, CancellationToken.None);
 
@@ -157,7 +157,7 @@ public sealed partial class DiagnosticArchiveProviderTests
             Sha256: new string('A', 64)));
         var history = new DiagnosticHistory();
         history.RecordSummary(ControlOperationStatus.Blocked, $"Blocked for {secret}");
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             history,
             new FixedMetadataSource(secret),
@@ -382,7 +382,7 @@ public sealed partial class DiagnosticArchiveProviderTests
     [Fact]
     public async Task CreateAsync_ReportsDisabledLiveReadingsWithoutTransientValues()
     {
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             new SnapshotOnlyRuntime(CreateStatus() with { LiveReadings = null }),
             new DiagnosticHistory(),
             new FixedMetadataSource());
@@ -405,7 +405,7 @@ public sealed partial class DiagnosticArchiveProviderTests
     [Fact]
     public async Task CreateAsync_DistinguishesEnabledButUnavailableLiveReadings()
     {
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             new SnapshotOnlyRuntime(CreateStatus() with
             {
                 LiveReadings = new LiveReadings(null, null, null),
@@ -437,7 +437,7 @@ public sealed partial class DiagnosticArchiveProviderTests
             WritesBlocked = true,
             Message = "No verified device is available.",
         });
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource());
@@ -462,7 +462,7 @@ public sealed partial class DiagnosticArchiveProviderTests
                 "1.5.0.0",
                 "98.3.5c.40.3d"),
         });
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource());
@@ -495,7 +495,7 @@ public sealed partial class DiagnosticArchiveProviderTests
                 },
             },
             diagnostics);
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource());
@@ -549,7 +549,7 @@ public sealed partial class DiagnosticArchiveProviderTests
                 CreateDeterministicEntropy(index));
         }
         DiagnosticHistorySnapshot expectedHistory = history.Snapshot();
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             history,
             new FixedMetadataSource());
@@ -647,7 +647,7 @@ public sealed partial class DiagnosticArchiveProviderTests
         var runtime = new SnapshotOnlyRuntime(
             CreateStatus() with { DeviceVerified = false },
             verificationDiagnostics: new DiagnosticDeviceVerification(attempt, attempt));
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource());
