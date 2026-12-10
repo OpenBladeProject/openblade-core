@@ -6,7 +6,7 @@ using OpenBlade.Contracts;
 
 namespace OpenBlade.Protocol;
 
-public enum HidDescriptorDiagnosticStatus
+internal enum HidDescriptorDiagnosticStatus
 {
     Collected,
     NoMatchingCollections,
@@ -15,7 +15,7 @@ public enum HidDescriptorDiagnosticStatus
     Unsupported,
 }
 
-public enum HidDescriptorCollectionStatus
+internal enum HidDescriptorCollectionStatus
 {
     Read,
     OpenFailed,
@@ -29,7 +29,7 @@ public enum HidDescriptorCollectionStatus
 /// device path, instance ID, or serial; collections are identified only by
 /// the hardware-ID interface (MI_xx) and collection (Colxx) tokens.
 /// </summary>
-public sealed record HidDescriptorDiagnosticReport(
+internal sealed record HidDescriptorDiagnosticReport(
     HidDescriptorDiagnosticStatus Status,
     string VendorId,
     string ProductId,
@@ -68,7 +68,7 @@ public sealed record HidDescriptorDiagnosticReport(
         value.ToString("X4", CultureInfo.InvariantCulture);
 }
 
-public sealed record HidDescriptorCollectionDiagnostic(
+internal sealed record HidDescriptorCollectionDiagnostic(
     string? Interface,
     string? Collection,
     HidDescriptorCollectionStatus Status)
@@ -103,7 +103,7 @@ public sealed record HidDescriptorCollectionDiagnostic(
 /// or usage range, and the main-item bit field locate the field in its input
 /// report; value-only members are null for button caps.
 /// </summary>
-public sealed record HidDescriptorReportCap(
+internal sealed record HidDescriptorReportCap(
     int ReportId,
     string UsagePage,
     string? Usage,
