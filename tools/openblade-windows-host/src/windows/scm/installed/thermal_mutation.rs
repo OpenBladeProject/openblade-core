@@ -1294,6 +1294,9 @@ impl Runtime {
         runtime.publish_gpu_clock_lane(mailbox);
         #[cfg(all(windows, feature = "service-lighting-v1"))]
         runtime.compose_matrix_stream(crate::discovery::performance::native_matrix_stream());
+        // Managed's startup restore candidate (slice L4f).
+        #[cfg(feature = "service-lighting-restore-v1")]
+        runtime.arm_startup_lighting();
         runtime
     }
     #[cfg(not(test))]

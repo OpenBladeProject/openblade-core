@@ -61,12 +61,39 @@ pub(in super::super) const MAXIMUM_AGE: Duration = Duration::from_millis(1500);
 /// The keyboard's largest share, its shutdown one.
 const KEYBOARD_SHARE: Duration = keyboard::SHUTDOWN_BUDGET;
 
+/// The keyboard lighting Off's share of what is `remaining` of the window:
+/// what the window holds beyond the keyboard's share, at most managed's
+/// `LowPowerLightingBudget`. The keyboard keeps its whole share whatever
+/// the Off does.
+#[cfg(feature = "service-lighting-restore-v1")]
+fn lighting_share(remaining: Duration) -> Duration {
+    remaining
+        .saturating_sub(KEYBOARD_SHARE)
+        .min(lighting::STANDBY_BUDGET)
+}
+
+// The window's plan, checked when the crate builds: a fresh notice leaves
+// the lighting Off the share `drain_plan` names beside the keyboard's.
+#[cfg(feature = "service-lighting-restore-v1")]
+const _: () = {
+    use super::super::drain_plan;
+    assert!(MAXIMUM_AGE.as_nanos() == drain_plan::LOW_POWER_WINDOW.as_nanos());
+    assert!(KEYBOARD_SHARE.as_nanos() <= drain_plan::KEYBOARD_RELEASE.as_nanos());
+    assert!(drain_plan::fits(
+        &[drain_plan::STANDBY_LIGHTING, drain_plan::KEYBOARD_RELEASE],
+        drain_plan::LOW_POWER_WINDOW,
+    ));
+};
+
 /// The suspend generation last prepared, how it ended, and the arm of the
 /// suspend hold this preparation releases.
 #[derive(Default)]
 pub(super) struct Prepared {
     generation: Cell<Option<u64>>,
     outcome: Cell<Option<Release>>,
+    // How that generation's keyboard lighting Off ended.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    lighting: Cell<Option<openblade_domain::lighting_policy::Reply>>,
     // How that generation's owned HyperBoost exit ended.
     #[cfg(all(
         feature = "service-hyperboost-v1",
@@ -144,6 +171,32 @@ impl Runtime {
             feature = "service-profile-triggers-v1"
         ))]
         let end = Instant::now() + remaining;
+        // Managed turns the keyboard lighting Off first
+        // (`TurnOffLightingForLowPowerAsync`, ServiceControlRuntime.cs
+        // 13464-13470), ahead of HyperBoost, the keyboard and the Fan Stop
+        // handback. It takes only what the window holds beyond the
+        // keyboard's share, so nothing it does costs the keyboard its
+        // release. Its reply is a diagnostic and the next tick's message.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let remaining = {
+            let start = Instant::now();
+            prepared.lighting.set(None);
+            // A brightness press waiting on its lane holds the gate the Off
+            // needs: end its wait first, as the release below does, so the
+            // press does not spend the Off's share. Managed's Off waits it
+            // out on its operation gate.
+            #[cfg(feature = "service-brightness-hid-usage-v1")]
+            self.end_display_brightness_waits();
+            let reply = self
+                .turn_off_lighting_for_standby(
+                    mailbox,
+                    transition.generation,
+                    lighting_share(remaining),
+                )
+                .await?;
+            prepared.lighting.set(Some(reply));
+            remaining.saturating_sub(start.elapsed())
+        };
         // Managed returns an owned Fan Stop to Auto at the boundary
         // (`ReleaseFanStopForLifecycleAsync`, ServiceControlRuntime.cs
         // 13503-13506), after a keyboard attempt its delegation refuses
@@ -216,6 +269,18 @@ impl Runtime {
     /// The last prepared generation's outcome.
     pub(in super::super) fn low_power_outcome_for_tests(&self) -> Option<Release> {
         self.low_power_prepared.outcome.get()
+    }
+    /// How the last prepared generation's keyboard lighting Off ended.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(in super::super) fn low_power_lighting_for_tests(
+        &self,
+    ) -> Option<openblade_domain::lighting_policy::Reply> {
+        self.low_power_prepared.lighting.get()
+    }
+    /// The lighting Off's share of `remaining` (`lighting_share`).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(in super::super) fn lighting_share_for_tests(remaining: Duration) -> Duration {
+        lighting_share(remaining)
     }
     /// How the last prepared generation's owned HyperBoost exit ended.
     #[cfg(all(

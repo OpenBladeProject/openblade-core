@@ -306,7 +306,7 @@ impl Runtime {
         };
         verify_retained_failure(&self.fatal)?;
         if self.crossed_low_power() {
-            self.retire_renderer();
+            self.retire_at_boundary();
             return Ok(Next::Wake);
         }
         let Some(port) = lighting.stream.get().cloned() else {

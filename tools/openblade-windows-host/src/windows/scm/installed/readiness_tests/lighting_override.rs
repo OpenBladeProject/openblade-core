@@ -835,8 +835,10 @@ async fn a_persistence_failure_is_rejected_intent_and_writes_nothing() {
 }
 
 /// The saved override survives a restart in managed's bytes, and the store
-/// loads it as the persistent override; a restart writes no lighting
-/// (an interim divergence: native runs no lighting reconciliation yet).
+/// loads it as the persistent override; a restart itself writes no lighting
+/// (without the restore slice nothing does; with it the startup candidate
+/// is applied at the first origin tick, which this test does not run:
+/// `the_startup_candidate_restores_the_saved_lighting_at_once`).
 #[tokio::test]
 async fn a_restart_keeps_the_saved_intent_and_writes_nothing() {
     let files = MemoryFiles::default();
@@ -1141,8 +1143,12 @@ async fn a_keyboard_delegated_to_dynamic_lighting_blocks_before_any_store() {
 
 /// Managed defers lighting while the low-power gate is set and applies it
 /// after standby; native stores it and says so, with no promise, since
-/// nothing applies a stored lighting intent yet (interim divergence).
-#[cfg(feature = "service-profile-triggers-v1")]
+/// nothing applies a stored lighting intent without the restore slice, which
+/// applies it after standby (`lighting_lifecycle`).
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    not(feature = "service-lighting-restore-v1")
+))]
 #[tokio::test]
 async fn the_low_power_store_promises_no_resume_apply_interim_divergence() {
     use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
@@ -1171,8 +1177,13 @@ async fn the_low_power_store_promises_no_resume_apply_interim_divergence() {
 
 /// At the low-power boundary the origin tick ends the renderer without a
 /// write, before the keyboard step; after the resume no keepalive goes until
-/// a request draws a new renderer.
-#[cfg(feature = "service-profile-triggers-v1")]
+/// a request draws a new renderer. With the restore slice the resume's first
+/// tick restores the kept renderer instead
+/// (`the_explicit_renderer_kept_at_the_suspend_is_restored_at_the_resume`).
+#[cfg(all(
+    feature = "service-profile-triggers-v1",
+    not(feature = "service-lighting-restore-v1")
+))]
 #[tokio::test]
 async fn low_power_retires_the_renderer_without_a_write() {
     use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;

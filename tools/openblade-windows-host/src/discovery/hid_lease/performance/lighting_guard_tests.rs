@@ -39,15 +39,15 @@ const MATRIX_SETTERS: [&str; 2] = ["TransitionSet", "encode_feature_report"];
 
 /// The only non-test files that may build a lighting job, and so ask the
 /// recipe for a setter: the Service's `setLightingOverride` composition and
-/// its brightness step and refresh change. The recipe's module defines the
-/// constructors.
+/// its brightness step, refresh change and standby Off. The recipe's module
+/// defines the constructors.
 const JOB_USERS: &[&str] = &[
     "tools/openblade-windows-host/src/windows/scm/installed/lighting_controls.rs",
     "tools/openblade-windows-host/src/windows/scm/installed/lighting_mutation.rs",
 ];
 
 /// Every lighting job constructor that can reach a setter or a store.
-const JOB_CONSTRUCTORS: [&str; 7] = [
+const JOB_CONSTRUCTORS: [&str; 8] = [
     "LightingJob::write(",
     "LightingJob::store(",
     "LightingJob::unopened(",
@@ -55,6 +55,7 @@ const JOB_CONSTRUCTORS: [&str; 7] = [
     "LightingJob::render(",
     "LightingJob::keepalive(",
     "LightingJob::step(",
+    "LightingJob::standby(",
 ];
 
 fn root() -> PathBuf {
@@ -509,6 +510,61 @@ fn the_lighting_restore_builds_no_command() {
     assert_eq!(JOB_USERS.len(), 2);
     assert_eq!(SETTER_USERS.len(), 3);
     assert_eq!(MATRIX_SETTER_USERS.len(), 3);
+}
+
+/// The lifecycle lighting (slice L4f) arms candidates for the restore above
+/// and reaches the keyboard only through `run_standby`, the composition's
+/// one standby job (`LightingJob::standby`: the 03/83 query, the 03/03
+/// setter to zero and its 03/83 readback, all reviewed) under the Service
+/// cleanup admission. It names no report, command ID, setter, job, frame
+/// encoder or write permit, so no command is added.
+#[test]
+fn the_lighting_lifecycle_builds_no_command() {
+    const FILE: &str =
+        "tools/openblade-windows-host/src/windows/scm/installed/lighting_lifecycle.rs";
+    const DEVICE: [&str; 15] = [
+        "RazerReport",
+        "LightingSet",
+        "LightingJob",
+        "LightingTarget",
+        "MatrixStream",
+        "MatrixReport",
+        "TransitionSet",
+        "encode_feature_report",
+        "Permit",
+        "submit",
+        "submit_frame",
+        "MATRIX_COMMAND",
+        "MATRIX_CLASS",
+        "MATRIX_STREAM",
+        "ReportId",
+    ];
+    let text = fs::read_to_string(root().join(FILE)).unwrap();
+    // Code only: the module documentation names the job it asks for.
+    let code: String = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for ident in DEVICE {
+        assert!(!names(&code, ident), "{FILE} names {ident}");
+    }
+    assert!(!code.contains(".mutate"), "{FILE} mutates");
+    assert!(!code.contains("0x0B") && !code.contains("0x0b"), "{FILE}");
+    for needed in [
+        "fn arm_startup_lighting",
+        "fn keep_for_lifecycle",
+        "fn defer_for_standby",
+        "fn turn_off_lighting_for_standby",
+        ".run_standby(",
+    ] {
+        assert!(
+            code.contains(needed),
+            "the scan is truncated before {needed}"
+        );
+    }
+    assert!(!text.contains("#[cfg(test)]"), "{FILE} gained a test item");
+    assert_eq!(JOB_USERS.len(), 2);
 }
 
 /// The captures that admit a locked console session and, with the user's

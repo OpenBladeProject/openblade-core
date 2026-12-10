@@ -81,6 +81,11 @@ use super::{
     Caller, Fresh, Logon, MailboxSource, Outcome, Runtime, Storage, UNCLASSIFIED_BLOCKED,
     is_fatal_admission, remember_failure, verify_retained_failure,
 };
+#[cfg(all(
+    feature = "service-lighting-restore-v1",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+use super::{Cleanup, CleanupScope};
 use crate::{
     discovery::performance::{
         Animation, ColorMode, Effect, LightingConfirmation, LightingJob, LightingOutcome,
@@ -256,12 +261,17 @@ pub(super) struct Session {
     /// relinquish (`Session::end_faulted`).
     #[cfg(feature = "service-lighting-input-v1")]
     faulted: Cell<bool>,
-    /// What an automatic restore owes (`input::RestoreCandidate`): the one
-    /// recovery a renderer a frame known not to have been submitted ended is
-    /// owed (`Runtime::recover_lighting`), or, with the restore slice, a
-    /// pending restore (`Runtime::restore_lighting`).
+    /// Managed `faultedLightingRecoveryCandidate`: the one recovery a
+    /// renderer a frame known not to have been submitted ended is owed
+    /// (`Runtime::recover_lighting`, Q8).
     #[cfg(feature = "service-lighting-input-v1")]
-    candidate: RefCell<Option<input::RestoreCandidate>>,
+    recovery: RefCell<Option<input::Recovery>>,
+    /// Managed `pendingLightingRestore` and its lifecycle flag: the restore
+    /// a startup, a suspend or a request stored in low power owes
+    /// (`Runtime::restore_lighting`). It is a separate member from the
+    /// recovery, as managed's are, so neither replaces the other.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pending: RefCell<Option<restore::Pending>>,
     /// The renderer owned now was drawn by that recovery and has not yet had a
     /// frame confirmed written: a frame of it refused unsent owes none again,
     /// so a persistent refusal is not retried without bound (managed
@@ -326,8 +336,16 @@ mod stream;
 #[cfg(feature = "service-lighting-input-v1")]
 pub(in super::super::super) use input::LightingInput;
 #[cfg(feature = "service-lighting-restore-v1")]
+#[path = "lighting_lifecycle.rs"]
+mod lifecycle;
+#[cfg(feature = "service-lighting-restore-v1")]
 #[path = "lighting_restore.rs"]
 mod restore;
+#[cfg(all(
+    feature = "service-lighting-restore-v1",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+pub(super) use lifecycle::STANDBY_BUDGET;
 #[cfg(test)]
 pub(in super::super) use stream::Next;
 pub(in super::super) use stream::STREAM_SETTLE_BUDGET;
@@ -464,9 +482,10 @@ impl Session {
             MatrixState::Owned(renderer) => {
                 #[cfg(feature = "service-lighting-input-v1")]
                 self.clear_fault();
-                // A renderer drawn now supersedes a pending restore.
+                // A renderer drawn now supersedes a pending restore
+                // (managed `UpdateOwnedLightingSnapshot`).
                 #[cfg(feature = "service-lighting-restore-v1")]
-                self.candidate.borrow_mut().take();
+                self.pending.borrow_mut().take();
                 let stream = renderer.effect.animated().then(|| {
                     job.take_animation().map(|animation| Stream {
                         // The handshake precedes this call; a job clock ahead of
@@ -820,6 +839,55 @@ impl Permit for LightingPermit {
     fn retired(&self) -> io::Result<Settlement> {
         verify_retained_failure(&self.fatal)?;
         self.fresh.verify_health()?;
+        Ok(Settlement::Complete)
+    }
+    fn record(&self, _: Progress) -> io::Result<()> {
+        Err(io::Error::other(
+            "A keyboard lighting write keeps no thermal journal row.",
+        ))
+    }
+}
+
+/// The standby Off's permit (`Runtime::run_standby`): the Service's cleanup
+/// admission for one suspend generation before every exchange, and no power
+/// class, store or journal row.
+#[cfg(all(
+    feature = "service-lighting-restore-v1",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+struct StandbyPermit {
+    cleanup: Arc<dyn Cleanup>,
+    job: LightingJob,
+    fatal: Arc<Mutex<Option<&'static str>>>,
+}
+#[cfg(all(
+    feature = "service-lighting-restore-v1",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+impl Permit for StandbyPermit {
+    fn lighting(&self) -> Option<&LightingJob> {
+        Some(&self.job)
+    }
+    fn authorize(&self) -> Option<ReadAdmission> {
+        self.cleanup.authorize()
+    }
+    fn cleanup(&self) -> bool {
+        true
+    }
+    fn resolve(
+        &self,
+        _: i32,
+        _: ObservedPerformance,
+        _: &AtomicBool,
+    ) -> io::Result<Option<Destination>> {
+        Ok(None)
+    }
+    fn failed(&self, error: &io::Error) {
+        remember_failure(&self.fatal, error)
+    }
+    fn retired(&self) -> io::Result<Settlement> {
+        verify_retained_failure(&self.fatal)?;
+        self.cleanup.verify_health()?;
         Ok(Settlement::Complete)
     }
     fn record(&self, _: Progress) -> io::Result<()> {
@@ -1197,7 +1265,12 @@ impl Runtime {
         }
         #[cfg(feature = "service-profile-triggers-v1")]
         if self.in_low_power() {
-            return store_deferred(&storage, fresh.as_ref(), value.as_ref());
+            let stored = store_deferred(&storage, fresh.as_ref(), value.as_ref())?;
+            // With the restore slice its desired lighting is owed after
+            // standby, as managed's `DeferLightingIntentForLowPower` owes it.
+            #[cfg(feature = "service-lighting-restore-v1")]
+            let stored = self.defer_for_standby(stored, (&sid, caller.session));
+            return Ok(stored);
         }
         if self.lighting.latched() {
             return self
@@ -1464,7 +1537,7 @@ impl Runtime {
         // A renderer drawn before a low-power boundary is not retained: the
         // keyboard may have reset under it.
         if self.crossed_low_power() {
-            self.retire_renderer();
+            self.retire_at_boundary();
         }
         let boundary = self.lighting_boundary();
         let lighting = &self.lighting;
@@ -1577,6 +1650,44 @@ impl Runtime {
         Ok(permit)
     }
 
+    /// The standby Off's job (`LightingJob::standby`) under `cleanup`, on the
+    /// cleanup lane for `scope` until `deadline`, and how it ended:
+    /// `Pending` when the lane refused it before it ran. It holds the session
+    /// until its outcome is read, so one dropped meanwhile latches the doubt,
+    /// and one that may have submitted unconfirmed latches it too. The caller
+    /// holds the gate (`turn_off_lighting_for_standby`). Only fatal admission
+    /// evidence is an error.
+    #[cfg(all(
+        feature = "service-lighting-restore-v1",
+        feature = "service-keyboard-driver-mode-v1"
+    ))]
+    async fn run_standby(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        cleanup: Arc<dyn Cleanup>,
+        scope: CleanupScope,
+        deadline: Instant,
+    ) -> io::Result<LightingOutcome> {
+        let claim = self.lighting.claim();
+        let permit = Arc::new(StandbyPermit {
+            cleanup,
+            job: LightingJob::standby(),
+            fatal: self.fatal.clone(),
+        });
+        let result = reader
+            .mutate_cleanup_in(permit.clone(), scope, deadline)
+            .await;
+        verify_retained_failure(&self.fatal)?;
+        if let Err(error) = result
+            && is_fatal_admission(&error)
+        {
+            return Err(error);
+        }
+        let outcome = permit.job.outcome();
+        claim.settle(outcome.in_doubt());
+        Ok(outcome)
+    }
+
     /// Managed's pending refusal after a possible submission: a read-only
     /// job under this request's admission, which writes nothing, and whose
     /// complete read clears the latch. A correlated logo pair outside the
@@ -1650,7 +1761,7 @@ impl Runtime {
         now: Instant,
     ) -> io::Result<()> {
         #[cfg(feature = "service-lighting-restore-v1")]
-        let restore_due = self.lighting.ownership.tick();
+        let restore_due = self.lighting.ownership.tick(self.lighting_boundary());
         let started = Instant::now();
         let _serial = match self.gate.try_lock() {
             Ok(serial) => serial,
@@ -1689,7 +1800,7 @@ impl Runtime {
         ))]
         self.observe_console_display(mailbox).await?;
         if self.crossed_low_power() {
-            self.retire_renderer();
+            self.retire_at_boundary();
             return Ok(());
         }
         let lighting = &self.lighting;
@@ -1796,6 +1907,16 @@ impl Runtime {
         // boundary (`InvalidatePendingWriteConfirmations`, 18745-18761).
         #[cfg(feature = "service-lighting-restore-v1")]
         self.lighting.ownership.released();
+    }
+
+    /// Ends a renderer a low-power boundary crossed (`crossed_low_power`),
+    /// or the one the standby Off ends, without a write. With the restore
+    /// slice an explicit renderer is first kept as the lifecycle candidate
+    /// (`keep_for_lifecycle`), as managed's suspend invalidation keeps it.
+    fn retire_at_boundary(&self) {
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.keep_for_lifecycle();
+        self.retire_renderer();
     }
 
     /// Whether the owned renderer crossed a low-power boundary: the gate

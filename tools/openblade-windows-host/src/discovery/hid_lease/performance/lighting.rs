@@ -223,6 +223,10 @@ enum Work {
     /// Classifies power and admits it through the permit, which stores
     /// nothing yet, then one brightness step (`Reader::step`).
     Step(StepTarget),
+    /// The keyboard's Off before a suspend (`Reader::standby`): no power
+    /// read and no store, one brightness query, and the zero setter with its
+    /// readback when the keyboard is lit.
+    Standby,
 }
 
 /// Managed `KeyboardBrightnessRawStep`: one step's raw change.
@@ -354,6 +358,22 @@ impl LightingJob {
         Self::with(Work::Step(target), false)
     }
 
+    /// The keyboard's Off before a suspend (managed
+    /// `ProductionLightingPort.TurnOffForLowPowerAsync`), under a low-power
+    /// cleanup admission: `Reader::standby`. One readback of zero confirms
+    /// it, as managed's `SetBrightnessAndVerifyCoreAsync` does; the 750 ms
+    /// double sample would not fit the suspend window.
+    #[cfg_attr(
+        not(all(
+            feature = "service-lighting-restore-v1",
+            feature = "service-keyboard-driver-mode-v1"
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn standby() -> Self {
+        Self::with(Work::Standby, false)
+    }
+
     /// The animation an animated render job drew its first frame with, for
     /// the stream that continues it; `None` for any other job.
     pub(crate) fn take_animation(&self) -> Option<Animation> {
@@ -407,7 +427,8 @@ impl LightingJob {
             | Work::Unopened
             | Work::Render(_)
             | Work::Keepalive(_)
-            | Work::Step(_) => None,
+            | Work::Step(_)
+            | Work::Standby => None,
         }
     }
 
@@ -565,6 +586,8 @@ impl Work {
             Self::Keepalive(_) => 0,
             // The baseline query and the setter.
             Self::Step(_) => 2,
+            // The baseline query, the setter and its readback.
+            Self::Standby => 3,
             Self::Resolve | Self::Store | Self::Unopened | Self::Write(_) => IDS,
         }
     }
@@ -648,7 +671,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             ids.extend(self.reserve_pair()?);
         }
         let power_ids = match job.work {
-            Work::Resolve | Work::Keepalive(_) => None,
+            Work::Resolve | Work::Keepalive(_) | Work::Standby => None,
             Work::Store | Work::Unopened | Work::Write(_) | Work::Render(_) | Work::Step(_) => {
                 Some(self.reserve_pair()?)
             }
@@ -666,6 +689,9 @@ impl<P: Port> Reader<P, ReadAdmission> {
         }
         if let Work::Keepalive(renderer) = job.work {
             return self.keepalive(authorize, job, renderer, limit).await;
+        }
+        if let Work::Standby = job.work {
+            return self.standby(authorize, run, limit).await;
         }
         // Managed resolves power and stores before it reads any lighting.
         if let Some([power_id, _]) = power_ids {
@@ -971,6 +997,61 @@ impl<P: Port> Reader<P, ReadAdmission> {
         job.observe(None, Some(reading(requested)));
         job.record(LightingOutcome::Stepped);
         attempt.completed = true;
+        Some(())
+    }
+
+    /// Managed `ProductionLightingPort.TurnOffForLowPowerAsync`, after the
+    /// renderer retired: one 03/83 query, and unless it reads zero, the
+    /// 03/03 zero setter and its 03/83 readback
+    /// (`SetBrightnessAndVerifyCoreAsync`). A zero baseline is the confirmed
+    /// Off with nothing written (`Observed`), a zero readback `Written`. A
+    /// readback of another value is managed's `Indeterminate`, so it is in
+    /// doubt and nothing is restored. No logo is read or written.
+    async fn standby(
+        &mut self,
+        authorize: Authorize<'_, ReadAdmission>,
+        run: &mut Run<'_>,
+        limit: Limit<'_>,
+    ) -> Option<()> {
+        let job = run.job;
+        let admission = self.admission;
+        let mut attempt = Attempt {
+            reader: self,
+            completed: false,
+        };
+        let reading = |raw| LightingReading {
+            brightness: Some(raw),
+            logo: None,
+        };
+        job.record(LightingOutcome::Unread(BRIGHTNESS_UNREAD));
+        let raw = attempt
+            .brightness(authorize, admission, limit, run, false)
+            .await?;
+        if raw == 0 {
+            job.observe(Some(reading(raw)), Some(reading(raw)));
+            job.record(LightingOutcome::Observed);
+            attempt.completed = true;
+            return Some(());
+        }
+        job.observe(Some(reading(raw)), None);
+        if !paced(&attempt.reader.exchanges, 2, Duration::ZERO, limit) {
+            job.record(LightingOutcome::Unpaced);
+            attempt.completed = true;
+            return Some(());
+        }
+        job.record(LightingOutcome::Refused);
+        let in_doubt = LightingOutcome::InDoubt(BRIGHTNESS_IN_DOUBT);
+        let confirmed = attempt
+            .set_brightness(authorize, admission, limit, run, 0, in_doubt)
+            .await?;
+        // Every exchange correlated, so the reader stays usable either way.
+        attempt.completed = true;
+        if !confirmed {
+            job.record(LightingOutcome::InDoubt(BRIGHTNESS_MISMATCH));
+            return Some(());
+        }
+        job.observe(None, Some(reading(0)));
+        job.record(LightingOutcome::Written);
         Some(())
     }
 }

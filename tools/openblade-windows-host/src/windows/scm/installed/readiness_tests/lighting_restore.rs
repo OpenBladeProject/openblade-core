@@ -1086,3 +1086,6 @@ async fn managed_yield_rows_replay_with_the_documented_deviations() {
         rig.stop().await;
     }
 }
+
+#[path = "lighting_lifecycle.rs"]
+mod lifecycle;

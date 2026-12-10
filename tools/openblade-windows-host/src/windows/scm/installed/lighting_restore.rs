@@ -10,7 +10,7 @@
 //! | the yield predicates (16312-16331) | `policy::Yield`, read by every automatic lighting writer (`capture_automatic`) |
 //! | `RefreshControllerPresenceAndRelinquishLightingAsync` on the periodic loop and before each request | the origin tick's keepalive and clean reading, the restore pass, the Faulted recovery and each lighting request's competitor refusal (`yield_lighting`) |
 //! | the 15 s `RestoreLightingRendererAsync` | `restore_lighting`, every 30th 500 ms origin tick that finds the operation gate free |
-//! | `pendingLightingRestore` and `faultedLightingRecoveryCandidate` | one `RestoreCandidate` slot: `Pending` (startup, resume and arrival restores, which slice L4f arms) and `Faulted` (the host input's one-time recovery, Q8) |
+//! | `pendingLightingRestore` and `faultedLightingRecoveryCandidate` | two members, as managed's: `Session::pending` (the startup, suspend and low-power request candidates of `lighting_lifecycle.rs`) and `Session::recovery` (the host input's one-time recovery, Q8) |
 //! | `ExternalChanges` contains `Lighting` | the lighting latch beside thermal drift (`lighting_drift`) |
 //!
 //! Every automatic write captures `Capture::Lighting` (or, for a clean
@@ -40,7 +40,8 @@
 //!   state.
 //! - Yield, pause and restore messages publish as the lighting policy
 //!   message and write no history text.
-use super::input::RestoreCandidate;
+//! - A candidate waits while power is unclassified, a lifecycle one too;
+//!   managed applies a lifecycle candidate then (14552-14558).
 use super::*;
 use crate::discovery::performance::LightingReading;
 use crate::installed::readiness::mailbox_read::ReadSource;
@@ -55,16 +56,28 @@ pub(super) const RESTORE_TICKS: u32 = 30;
 /// The restore pass's bound: a capture, a classification and one apply.
 const RESTORE_BUDGET: Duration = Duration::from_secs(2);
 
-/// A restore candidate slice L4f arms (managed `pendingLightingRestore` and
+/// A pending restore (managed `pendingLightingRestore` and
 /// `pendingLightingRestoreFromLifecycle`): the pair it restores for, what it
 /// restores and whether a lifecycle boundary captured it.
 #[derive(Clone, Debug)]
-#[allow(dead_code, reason = "slice L4f arms the pending restore")]
 pub(super) struct Pending {
-    pub(super) sid: String,
-    pub(super) session: u32,
-    pub(super) settings: LightingSettings,
+    /// The pair it restores for; `None` is whoever holds the console when
+    /// the restore runs (the startup candidate).
+    pub(super) pair: Option<(String, u32)>,
+    /// What it restores; `None` is the pair's desired lighting at the power
+    /// class the restore classifies, the user's own saved lighting (Q5).
+    pub(super) settings: Option<LightingSettings>,
+    /// A suspend or a request stored in low power armed it.
     pub(super) lifecycle: bool,
+}
+
+impl Pending {
+    /// Whether it restores for `sid`'s `session`.
+    fn restores_for(&self, sid: &str, session: u32) -> bool {
+        self.pair
+            .as_ref()
+            .is_none_or(|(owner, at)| owner == sid && *at == session)
+    }
 }
 
 /// The ownership members managed keeps beside the renderer.
@@ -87,16 +100,35 @@ pub(super) struct Ownership {
     notice: Cell<Option<&'static str>>,
     /// Origin ticks since the last restore pass.
     ticks: Cell<u32>,
+    /// The low-power generation the last tick read (`Runtime::lighting_boundary`);
+    /// unset before the first tick.
+    boundary: Cell<Option<Option<u64>>>,
 }
 
 impl Ownership {
-    /// Counts one origin tick: whether the restore pass is due. A due pass
-    /// stays due until a tick runs it (`ran`), so one that finds the gate
-    /// held runs at the next tick that finds it free.
-    pub(super) fn tick(&self) -> bool {
+    /// Counts one origin tick at the low-power generation `boundary`:
+    /// whether the restore pass is due. A due pass stays due until a tick
+    /// runs it (`ran`), so one that finds the gate held runs at the next
+    /// tick that finds it free. A generation the last tick did not read (a
+    /// suspend, a resume, or a DisplayOn that cleared the gate) makes it due
+    /// now, as managed's lifecycle restore runs at once rather than at its
+    /// next 15 s pass.
+    pub(super) fn tick(&self, boundary: Option<u64>) -> bool {
+        let moved = self
+            .boundary
+            .replace(Some(boundary))
+            .is_some_and(|seen| seen != boundary);
+        if moved {
+            self.due_now();
+        }
         let ticks = self.ticks.get().saturating_add(1);
         self.ticks.set(ticks);
         ticks >= RESTORE_TICKS
+    }
+
+    /// Makes the restore pass due at the next tick.
+    pub(super) fn due_now(&self) {
+        self.ticks.set(RESTORE_TICKS);
     }
 
     pub(super) fn ran(&self) {
@@ -144,7 +176,16 @@ impl Ownership {
         }
     }
 
-    fn notify(&self, message: &'static str) {
+    /// The keyboard's standby Off was confirmed (`turn_off_lighting_for_standby`):
+    /// it is an Off OpenBlade wrote, and managed's confirmed baseline. A
+    /// baseline that already read Off is one too, as managed's
+    /// `ConfirmedOff` counts it.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    pub(super) fn confirmed_own_off(&self) {
+        self.own_off.set(true);
+    }
+
+    pub(super) fn notify(&self, message: &'static str) {
         self.notice.set(Some(message));
     }
 
@@ -276,6 +317,9 @@ impl Runtime {
     /// external change (`AcknowledgeIntentionalWithoutReadback`).
     pub(super) fn lighting_request_applied(&self, lit: bool) {
         let lighting = &self.lighting;
+        // What it applied supersedes any pending restore (managed
+        // `UpdateOwnedLightingSnapshot`), an Off as well as a lit one.
+        lighting.pending.borrow_mut().take();
         lighting
             .ownership
             .set_explicit(lit && lighting.renderer().is_some());
@@ -373,11 +417,14 @@ impl Runtime {
         let ownership = &lighting.ownership;
         if decision.relinquishes() || (decision.yields() && decision.controller) {
             let owned = lighting.renderer().is_some();
-            let remembered =
-                owned || lighting.candidate.borrow().is_some() || lighting.faulted.get();
+            let remembered = owned
+                || lighting.pending.borrow().is_some()
+                || lighting.recovery.borrow().is_some()
+                || lighting.faulted.get();
             if remembered {
+                // `retire` forgets the recovery with the fault.
                 lighting.retire();
-                lighting.candidate.borrow_mut().take();
+                lighting.pending.borrow_mut().take();
                 ownership.released();
                 ownership.notify(decision.yield_message(owned));
                 lighting.republish.set(true);
@@ -468,20 +515,16 @@ impl Runtime {
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(_) => return Ok(()),
         };
-        let pending = match lighting.candidate.borrow().as_ref() {
-            Some(RestoreCandidate::Pending(pending))
-                if pending.sid == sid && pending.session == session =>
-            {
-                Some(pending.clone())
-            }
-            _ => None,
-        };
+        let pending = lighting
+            .pending
+            .borrow()
+            .as_ref()
+            .filter(|pending| pending.restores_for(&sid, session))
+            .cloned();
         match storage.lighting_delegated() {
             Ok(false) => {}
             Ok(true) => {
-                if pending.is_some() {
-                    lighting.candidate.borrow_mut().take();
-                }
+                lighting.pending.borrow_mut().take();
                 return Ok(());
             }
             Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -494,7 +537,7 @@ impl Runtime {
         // `None` is the desired lighting `apply_target` resolves at the
         // classified power.
         let requested = match &pending {
-            Some(pending) => Some(pending.settings.clone()),
+            Some(pending) => pending.settings.clone(),
             None if correction => match storage.last_known_lighting() {
                 Ok(remembered) => remembered,
                 Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -525,8 +568,8 @@ impl Runtime {
             Ok(power) => power,
             Err(_) => return Ok(()),
         };
-        // Consumed before the write.
-        let carried = lighting.candidate.borrow_mut().take();
+        // Consumed before the write; another pair's candidate stays.
+        let carried = pending.and_then(|_| lighting.pending.borrow_mut().take());
         if !correction && lighting.renderer().is_some() {
             return Ok(());
         }
@@ -549,8 +592,8 @@ impl Runtime {
             lighting.ownership.notify(policy::RESTORE_APPLIED);
         } else if outcome.as_ref().is_none_or(unsent) {
             // Refused before submission: still owed.
-            if let Some(carried @ RestoreCandidate::Pending(_)) = carried {
-                *lighting.candidate.borrow_mut() = Some(carried);
+            if let Some(carried) = carried {
+                *lighting.pending.borrow_mut() = Some(carried);
             }
             lighting.ownership.notify(policy::RESTORE_DEFERRED);
         } else {
@@ -562,28 +605,40 @@ impl Runtime {
     }
 }
 
+/// A pending restore as the tests read it: its pair, whether it carries its
+/// own settings, and whether a lifecycle boundary armed it.
+#[cfg(test)]
+type PendingForTests = (Option<(String, u32)>, bool, bool);
+
 #[cfg(test)]
 impl Runtime {
-    /// Arms a pending restore, as slice L4f's lifecycle triggers will.
+    /// Arms a lifecycle restore of `settings` for the pair.
     pub(in super::super::super) fn arm_restore_for_tests(
         &self,
         sid: &str,
         session: u32,
         settings: LightingSettings,
     ) {
-        *self.lighting.candidate.borrow_mut() = Some(RestoreCandidate::Pending(Pending {
-            sid: sid.into(),
-            session,
-            settings,
+        *self.lighting.pending.borrow_mut() = Some(Pending {
+            pair: Some((sid.into(), session)),
+            settings: Some(settings),
             lifecycle: true,
-        }));
+        });
     }
     /// Whether a pending restore is owed.
     pub(in super::super::super) fn restore_pending_for_tests(&self) -> bool {
-        matches!(
-            self.lighting.candidate.borrow().as_ref(),
-            Some(RestoreCandidate::Pending(_))
-        )
+        self.lighting.pending.borrow().is_some()
+    }
+    /// The pending restore: its pair, whether it carries its own settings,
+    /// and whether a lifecycle boundary armed it.
+    pub(in super::super::super) fn pending_restore_for_tests(&self) -> Option<PendingForTests> {
+        self.lighting.pending.borrow().as_ref().map(|pending| {
+            (
+                pending.pair.clone(),
+                pending.settings.is_some(),
+                pending.lifecycle,
+            )
+        })
     }
     /// Whether the user's request owns the renderer explicitly.
     pub(in super::super::super) fn explicit_lighting_for_tests(&self) -> bool {
@@ -647,13 +702,29 @@ mod tests {
     fn the_restore_runs_every_thirtieth_tick_and_stays_due_until_run() {
         let ownership = Ownership::default();
         for _ in 1..RESTORE_TICKS {
-            assert!(!ownership.tick());
+            assert!(!ownership.tick(None));
         }
-        assert!(ownership.tick());
+        assert!(ownership.tick(None));
         // A tick that found the gate held leaves it due.
-        assert!(ownership.tick());
+        assert!(ownership.tick(None));
         ownership.ran();
-        assert!(!ownership.tick());
+        assert!(!ownership.tick(None));
+    }
+
+    #[test]
+    fn a_new_low_power_generation_makes_the_restore_due_at_once() {
+        let ownership = Ownership::default();
+        // The first tick reads its generation; it is not a change.
+        assert!(!ownership.tick(Some(4)));
+        assert!(!ownership.tick(Some(4)));
+        // A suspend, then a resume: each is due at once.
+        assert!(ownership.tick(Some(5)));
+        ownership.ran();
+        assert!(!ownership.tick(Some(5)));
+        assert!(ownership.tick(Some(6)));
+        ownership.ran();
+        // An unreadable gate is a generation too.
+        assert!(ownership.tick(None));
     }
 
     #[test]
