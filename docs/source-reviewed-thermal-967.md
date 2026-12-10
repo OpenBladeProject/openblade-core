@@ -102,6 +102,29 @@ Dynamic-range Custom manual fans are limited to RZ09-0530 and RZ09-0529.
 Custom Maximum Fans remains a separate switch. Ambiguous submissions pause writes;
 recovery observes state without replaying a request.
 
+## Manual entry from Automatic
+
+In Automatic, the stored `0D/81` target registers are not a restoration
+baseline: leaving manual control is the Automatic flag handback, which writes
+no target. They can also hold values outside every manual range, as on
+RZ09-0409 in [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032).
+Entry from Automatic therefore reads both registers exactly, without range
+admission, then writes and confirms each requested target while both fan flags
+are still Automatic, and only then sets the manual flags. Manual control never
+runs on a stored value, and any failure before the flag writes leaves the fans
+on Automatic. After the flags change, both targets must read back unchanged.
+
+Each pinned Synapse middleware build for the source-reviewed profiles writes a
+`0D/01` target after returning the fans to Automatic during cleanup
+(`setThermalFanSpeed(1, 1, 45)`; product 630
+`6737.71d0d0b36aad77ffb446.js`, SHA-256
+`80A872631CBD5E16F713467DA13B9B7D76889487E22A6CE3DB854A15E1631558`, bytes
+~1,173,202–1,173,855). This establishes a target write with the flag at
+Automatic; Synapse's own manual entry sets each flag and then its target. That
+a controller keeps a target written in Automatic is checked by readback on
+every entry, not assumed. Changes between manual targets still require
+admitted stored targets, because those are the restoration baseline.
+
 ## Issue 967 and firmware findings
 
 The RZ09-0287 archive records 30 failed adapter queries alongside successful

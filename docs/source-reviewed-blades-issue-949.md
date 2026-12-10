@@ -113,9 +113,19 @@ Host-rendered effects still need exact-model ownership and restoration evidence.
 
 ### Fixed-speed fan report
 
-The diagnostic export in [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032)
-predates the failed 3700 RPM request. An export immediately after that failure
-would help distinguish a pre-submission rejection from a controller response.
+Exports from [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032),
+including one taken right after the failure on 0.83.0-nightly.121, show every
+Fixed speed request stopping before submission. In Automatic, the two stored
+`0D/81` targets were outside the reviewed 3400–5200 RPM range, and OpenBlade
+required them inside it before entering manual control. The current-preset
+`0D/83` metadata (3400, 4100 and 5200 RPM) and the `0D/82` selectors were
+valid. The exports did not keep the `0D/81` bytes, so the exact stored values
+are unknown; exports now keep them.
+
+Manual entry from Automatic now writes and confirms the requested targets
+before setting the manual flags; see
+[manual entry from Automatic](source-reviewed-thermal-967.md#manual-entry-from-automatic).
+Physical validation on RZ09-0409 is pending.
 
 ## Late-2019 identity evidence
 
