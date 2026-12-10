@@ -7,6 +7,7 @@
 use super::super::lighting_policy::written;
 use super::hosted::{ambient, reactive, ripple};
 use super::*;
+use crate::discovery::performance::Unwritten;
 use openblade_domain::lighting_policy as domain;
 
 const RED: Rgb = Rgb {
@@ -354,6 +355,161 @@ async fn an_uncertain_frame_is_not_recovered() {
     rig.stop().await;
 }
 
+/// A frame refused before submission on an animated renderer, so the pair is
+/// owed a recovery and nothing owns the keyboard.
+async fn refuse_one_frame(rig: &Rig) -> usize {
+    let drawn = frames(rig).len();
+    rig.port.state.lock().unwrap().matrix_refuse = Some(drawn + 1);
+    assert_eq!(
+        send(
+            rig,
+            "pushAmbientLightingFrame",
+            ambient_frame(2, 3, [255, 0, 0])
+        )
+        .await,
+        answer(domain::AMBIENT_FAILED)
+    );
+    assert!(rig.runtime.recovery_owed_for_tests());
+    drawn
+}
+
+/// The recovery is owed to the renderer the frame failed: a request that
+/// draws a new renderer first drops it, so it cannot fire when that renderer
+/// later ends without a write (a low-power crossing, brightness zero, a lost
+/// matrix, Stop).
+#[tokio::test]
+async fn a_new_renderer_drops_the_recovery_owed_to_the_one_before() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    refuse_one_frame(&rig).await;
+    assert_eq!(set(&rig, 3, &reactive()).await, (1, RENDERED.into()));
+    assert!(!rig.runtime.recovery_owed_for_tests(), "dropped by render");
+    tick(&rig, Instant::now()).await;
+    tick(&rig, Instant::now()).await;
+    rig.runtime.retire_renderer();
+    let before = (frames(&rig).len(), written(&rig));
+    tick(&rig, Instant::now()).await;
+    assert_eq!(
+        (frames(&rig).len(), written(&rig)),
+        before,
+        "the stale recovery wrote after the new renderer ended"
+    );
+    assert_eq!(
+        super::super::lighting_policy::published(&rig).await["lightingRendererOwnership"],
+        4,
+        "no renderer, no fault"
+    );
+    rig.stop().await;
+}
+
+/// The renderer ending without a write (Stop, a low-power crossing) drops it
+/// too.
+#[tokio::test]
+async fn every_other_end_of_the_renderer_drops_the_recovery() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    refuse_one_frame(&rig).await;
+    rig.runtime.retire_renderer();
+    assert!(!rig.runtime.recovery_owed_for_tests(), "retire drops it");
+    rig.stop().await;
+}
+
+/// A renderer a recovery drew owes none: its own frame refused unsent ends it
+/// as Faulted without arming another, so a persistent refusal is one retry
+/// and not a loop at the origin tick's rate.
+#[tokio::test]
+async fn a_recovered_renderer_is_not_recovered_again() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    let drawn = refuse_one_frame(&rig).await;
+    tick(&rig, Instant::now()).await;
+    assert_eq!(frames(&rig).len(), drawn + 1, "the recovery drew once");
+    assert!(rig.runtime.recovered_for_tests());
+    // Every later frame is refused before submission.
+    rig.port.state.lock().unwrap().matrix_refuse = Some(frames(&rig).len() + 1);
+    assert_eq!(
+        send(
+            &rig,
+            "pushAmbientLightingFrame",
+            ambient_frame(3, 4, [0, 255, 0])
+        )
+        .await,
+        answer(domain::AMBIENT_FAILED)
+    );
+    assert!(!rig.runtime.recovery_owed_for_tests(), "no second recovery");
+    assert!(!rig.runtime.recovered_for_tests());
+    let after = frames(&rig).len();
+    for _ in 0..3 {
+        tick(&rig, Instant::now()).await;
+    }
+    assert_eq!(frames(&rig).len(), after, "no retry loop");
+    assert_eq!(
+        super::super::lighting_policy::published(&rig).await["lightingRendererOwnership"],
+        9,
+        "Faulted until the next request"
+    );
+    // A request draws a new renderer, which a later refusal may recover again.
+    assert_eq!(set(&rig, 5, &ambient()).await, (1, RENDERED.into()));
+    refuse_one_frame(&rig).await;
+    rig.stop().await;
+}
+
+/// A frame that may have been submitted owes no recovery even with the
+/// renderer still owned when it ends (`end_faulted` arms only for Unsent).
+#[tokio::test]
+async fn only_a_frame_known_unsent_arms_the_recovery() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    rig.runtime.end_faulted_for_tests(Unwritten::InDoubt);
+    assert!(!rig.runtime.recovery_owed_for_tests());
+    assert_eq!(set(&rig, 2, &ambient()).await, (1, RENDERED.into()));
+    rig.runtime.end_faulted_for_tests(Unwritten::Unsent);
+    assert!(rig.runtime.recovery_owed_for_tests());
+    rig.stop().await;
+}
+
+/// A locked console keeps the recovery owed and writes nothing; it runs once
+/// the session unlocks.
+#[tokio::test]
+async fn a_locked_console_keeps_the_recovery_owed_until_it_unlocks() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    let drawn = refuse_one_frame(&rig).await;
+    rig.custody.scoped_fresh.store(true, Ordering::Release);
+    rig.custody.console_locked.store(true, Ordering::Release);
+    tick(&rig, Instant::now()).await;
+    tick(&rig, Instant::now()).await;
+    assert!(rig.runtime.recovery_owed_for_tests(), "kept while locked");
+    assert_eq!(frames(&rig).len(), drawn);
+    rig.custody.console_locked.store(false, Ordering::Release);
+    tick(&rig, Instant::now()).await;
+    assert!(!rig.runtime.recovery_owed_for_tests());
+    assert_eq!(frames(&rig).len(), drawn + 1, "recovered once unlocked");
+    rig.stop().await;
+}
+
+/// A competing controller ends the recovery without a write, as managed's
+/// refreshed controller inventory does.
+#[tokio::test]
+async fn a_competing_controller_ends_the_recovery_unwritten() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    let drawn = refuse_one_frame(&rig).await;
+    rig.custody.controller.store(true, Ordering::Release);
+    tick(&rig, Instant::now()).await;
+    assert!(!rig.runtime.recovery_owed_for_tests(), "ended");
+    rig.custody.controller.store(false, Ordering::Release);
+    tick(&rig, Instant::now()).await;
+    assert_eq!(frames(&rig).len(), drawn, "and never written");
+    rig.stop().await;
+}
+
 /// Q7: the active console session's own frames continue while the session
 /// is locked; the stream and an input frame agree. A request from another
 /// session never reaches the runtime.
@@ -379,7 +535,9 @@ async fn a_locked_console_session_keeps_streaming_its_frames() {
     rig.stop().await;
 }
 
-/// A caller outside the active console pair gets no reply and writes nothing.
+/// A caller outside the active console pair when it connects gets managed's failure
+/// response and writes nothing (`a_caller_that_loses_the_session_is_refused_and_closed`
+/// covers one that loses the session after it connected).
 #[tokio::test]
 async fn another_session_is_refused_before_the_runtime() {
     let rig = Rig::new(MemoryFiles::default());
@@ -394,7 +552,8 @@ async fn another_session_is_refused_before_the_runtime() {
     let response = super::super::lighting_policy::exchange_as(&rig, &request, other).await;
     let text = String::from_utf8_lossy(&response);
     assert!(
-        response.is_empty() || text.contains("Another Windows session"),
+        text.contains(r#""success":false"#)
+            && text.contains("Another Windows session currently controls OpenBlade hardware."),
         "{text}"
     );
     assert_eq!(frames(&rig).len(), drawn);
@@ -453,11 +612,12 @@ mod connections {
                 tokio::time::sleep(Duration::from_millis(30)).await;
             }
             let reply = exchange(&mut client, &mute(20, true)).await;
+            assert_eq!(reply["success"], false);
             assert_eq!(
-                reply["result"]["message"],
+                reply["error"],
                 "A lighting input stream accepts only one request type."
             );
-            assert_eq!(reply["result"]["status"], 3);
+            assert!(reply["result"].is_null(), "{reply}");
             let mut rest = Vec::new();
             client.read_to_end(&mut rest).await.unwrap();
             assert!(rest.is_empty(), "the connection closes");
@@ -465,6 +625,57 @@ mod connections {
         let (served, ()) = tokio::join!(served, script);
         assert!(served.is_ok());
         assert_eq!(rig.runtime.pulses_queued_for_tests(), Some(3));
+        rig.stop().await;
+    }
+
+    /// A caller that loses the active console session between frames gets
+    /// managed's failure response (`Success: false`) with its text, and the
+    /// connection closes; the frame writes nothing. It must not hang: a
+    /// connection left open reads until the producer closes it.
+    #[tokio::test]
+    async fn a_caller_that_loses_the_session_is_refused_and_closed() {
+        let rig = Rig::new(MemoryFiles::default());
+        lit(&rig, [0x40, 1, 0]);
+        assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+        let drawn = frames(&rig).len();
+        let session = Rc::new(Cell::new(USER.control_session));
+        let authority: ControlSession = {
+            let session = session.clone();
+            Rc::new(move || Ok(session.get()))
+        };
+        let (mut client, server) = duplex(65536);
+        let source = rig.source.clone();
+        let publications = source.lock().await.publications();
+        let served = serve_connection(
+            Box::new(SidStream {
+                inner: test_stream_with_authority(server, USER, Fault::None, authority),
+                sid: SID.to_owned(),
+            }),
+            source,
+            publications,
+            Rc::new(Subscriptions::new(2)),
+        );
+        let script = async {
+            let reply = exchange(&mut client, &ambient_frame(1, 3, [255, 0, 0])).await;
+            assert_eq!(reply["result"]["status"], 1, "{reply}");
+            session.set(Some(9));
+            let reply = exchange(&mut client, &ambient_frame(2, 4, [0, 255, 0])).await;
+            assert_eq!(reply["success"], false, "{reply}");
+            assert_eq!(
+                reply["error"],
+                "Another Windows session currently controls OpenBlade hardware."
+            );
+            assert!(reply["result"].is_null(), "{reply}");
+            let mut rest = Vec::new();
+            client.read_to_end(&mut rest).await.unwrap();
+            assert!(rest.is_empty(), "the connection closes");
+        };
+        let both = async { tokio::join!(served, script) };
+        let (served, ()) = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .expect("the refusal closes the connection");
+        assert!(served.is_ok());
+        assert_eq!(frames(&rig).len(), drawn + 1, "only the first frame drew");
         rig.stop().await;
     }
 
@@ -505,10 +716,11 @@ mod connections {
         rig.stop().await;
     }
 
-    /// A failed response closes the connection: a frame that cannot be
-    /// drawn ends the stream.
+    /// A Failed operation result is an ordinary reply, as managed's (its
+    /// `Success` is true): only a transport failure closes the connection, so
+    /// the stream serves the next frame, here refused with no renderer.
     #[tokio::test]
-    async fn a_failed_response_closes_the_stream() {
+    async fn a_failed_result_keeps_the_stream_open() {
         let rig = Rig::new(MemoryFiles::default());
         lit(&rig, [0x40, 1, 0]);
         assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
@@ -519,9 +731,10 @@ mod connections {
         let script = async {
             let reply = exchange(&mut client, &ambient_frame(1, 3, [255, 0, 0])).await;
             assert_eq!(reply["result"]["status"], 3);
-            let mut rest = Vec::new();
-            client.read_to_end(&mut rest).await.unwrap();
-            assert!(rest.is_empty());
+            let next = exchange(&mut client, &ambient_frame(2, 3, [255, 0, 0])).await;
+            assert_eq!(next["success"], true, "{next}");
+            assert_eq!(next["result"]["status"], 2, "blocked: no renderer");
+            drop(client);
         };
         let (served, ()) = tokio::join!(served, script);
         assert!(served.is_ok());

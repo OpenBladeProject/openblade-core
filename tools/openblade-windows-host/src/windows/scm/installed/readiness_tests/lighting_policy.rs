@@ -293,7 +293,7 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
                 SID
             };
             let response = rig.request_as(request, USER, sid).await;
-            // The host lighting input (L4d) documents three deviations: native
+            // The host lighting input (L4d) documents these deviations (four rows): native
             // publishes the playback mute capability, so a verified mute is
             // kept as the flag (`MUTE_KEPT`), and native reads no cached
             // verification for the input ladders (every published status is
