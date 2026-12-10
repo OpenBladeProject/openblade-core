@@ -44,7 +44,13 @@ public sealed partial class ServiceControlRuntimeTests
         + "the lease expiry; the Drift rows set the confirmed offsets to core 0, memory 0 outside OpenBlade between "
         + "them; gameDriftThenOther and startupDriftThenGame do so beside a preset change; "
         + "driftedOverBatteryRoundTripGame does so before a round trip to battery; sameProfileSaved changes the "
-        + "active Same rule's plugged-in preset to Silent. Each step "
+        + "active Same rule's plugged-in preset to Silent. sameDriftOtherSame and gameDriftOtherGame report an "
+        + "application, drift the offsets, then report another application, the first application again and the "
+        + "other again; sameDriftLeaseGame lets the lease expire after the drift; sameDriftOtherPowerUnchangedSame "
+        + "handles an unchanged source between the reports; sameDriftObserveOther observes the drift first; "
+        + "sameDriftOverLowPowerOther drifts the offsets inside the low-power gate, leaves it and handles the "
+        + "unchanged source; sameNullOffsetsOther clears the confirmed offsets, which the device then does not "
+        + "report. Each step "
         + "records the reply when the call has one, the changes outside OpenBlade the status publishes, the performance, HyperBoost, fan and GPU writes it "
         + "made, the GPU management calls, the confirmed state after it, the desired tuning and whether "
         + "the status then blocks writes.";
@@ -375,6 +381,77 @@ public sealed partial class ServiceControlRuntimeTests
             NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
             await Step(context, steps, "powerToBattery", () => Void(() => PowerChanged(context, PowerSource.Battery)));
             await Step(context, steps, "powerToPluggedIn", () => Void(() => PowerChanged(context, PowerSource.PluggedIn)));
+        });
+        // How long managed's pause lasts over offsets another tool changed: it
+        // compares the prior and the new desired tuning, which no read, lease
+        // expiry or resume replaces, so every reconciliation after the change
+        // pauses until the offsets match again.
+        await Row("sameDriftOtherSame", async (context, _, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+            await Step(context, steps, "sameReportedAgain", () => Report(context, @"C:\Games\Same.exe")!);
+            await Step(context, steps, "otherReportedAgain", () => Report(context, @"C:\Tools\Other.exe")!);
+        });
+        await Row("gameDriftOtherGame", async (context, _, steps) =>
+        {
+            await Step(context, steps, "gameReported", () => Report(context, @"C:\Games\Game.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+            await Step(context, steps, "gameReportedAgain", () => Report(context, @"C:\Games\Game.exe")!);
+            await Step(context, steps, "otherReportedAgain", () => Report(context, @"C:\Tools\Other.exe")!);
+        });
+        await Row("sameDriftLeaseGame", async (context, clock, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "leaseExpired", () => Void(async () =>
+            {
+                clock.ExpireLeases();
+                await WaitForPowerProfile(context);
+                await context.Runtime.ObserveAsync(CancellationToken.None);
+            }));
+            await Step(context, steps, "gameReported", () => Report(context, @"C:\Games\Game.exe")!);
+        });
+        await Row("sameDriftOtherPowerUnchangedSame", async (context, _, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+            await Step(context, steps, "powerUnchanged", () => Void(() => PowerChanged(context, PowerSource.PluggedIn)));
+            await Step(context, steps, "sameReportedAgain", () => Report(context, @"C:\Games\Same.exe")!);
+        });
+        await Row("sameDriftObserveOther", async (context, _, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+            await Step(context, steps, "observeDrifted", () => Void(
+                () => context.Runtime.ObserveAsync(CancellationToken.None)));
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+            await Step(context, steps, "sameReportedAgain", () => Report(context, @"C:\Games\Same.exe")!);
+        });
+        // The offsets change while the machine is in low power, and the first
+        // reconciliation after the resume still compares them.
+        await Row("sameDriftOverLowPowerOther", async (context, _, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            await Step(context, steps, "resumeUnchangedDrifted", () => Void(async () =>
+            {
+                context.LowPowerGate.Enter();
+                NativeGpuTuningOffsets(context, GpuClockOffsetSettings.Default);
+                context.LowPowerGate.Exit();
+                await PowerChanged(context, PowerSource.PluggedIn);
+            }));
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+        });
+        // Offsets the device does not report are not a change: the tuning applies.
+        await Row("sameNullOffsetsOther", async (context, _, steps) =>
+        {
+            await Step(context, steps, "sameReported", () => Report(context, @"C:\Games\Same.exe")!);
+            context.Device.ConfirmedState = context.Device.ConfirmedState with { GpuClockOffsets = null };
+            await Step(context, steps, "otherReported", () => Report(context, @"C:\Tools\Other.exe")!);
+            await Step(context, steps, "sameReportedAgain", () => Report(context, @"C:\Games\Same.exe")!);
         });
         // A save that changes the active rule's preset, with its tuning agreed.
         await Row("sameProfileSaved", async (context, _, steps) =>
