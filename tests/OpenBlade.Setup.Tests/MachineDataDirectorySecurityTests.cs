@@ -13,6 +13,22 @@ public sealed class MachineDataDirectorySecurityTests : IDisposable
         Guid.NewGuid().ToString("N"));
     private string MachineData => Path.Combine(root, "OpenBlade");
 
+    // Native custody stages records in this folder's NativeStaging child
+    // (#1041) and refuses one that is not private. Setup's protection of the
+    // folder and its descendants must leave a staging directory it admits, and
+    // the one native custody creates must be one Setup's check accepts.
+    [Fact]
+    public void ProtectedSecurity_IsTheNativeStagingRecipe()
+    {
+        Assert.True(OpenBlade.NativeCustody.WindowsNativeEpochFiles.AcceptsPrivateStaging(new RawSecurityDescriptor(
+            WindowsMachineDataDirectorySecurity.CreateProtectedSecurity().GetSecurityDescriptorBinaryForm(), 0)));
+        WindowsMachineDataDirectorySecurity.VerifyProtectedSecurity(
+            OpenBlade.NativeCustody.WindowsNativeEpochFiles.PrivateDirectorySecurity(null));
+        Assert.Equal(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade"),
+            Path.GetDirectoryName(OpenBlade.NativeCustody.WindowsNativeEpochFiles.ProductStaging));
+    }
+
     [Fact]
     public void ProtectedSecurity_UsesAdministratorOwnerAndOnlyPrivilegedFullControl()
     {
