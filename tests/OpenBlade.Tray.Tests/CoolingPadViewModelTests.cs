@@ -40,6 +40,38 @@ public sealed class CoolingPadViewModelTests
     }
 
     [Fact]
+    public async Task RetainedRecoveryShowsNoModeSoChoosingTheSavedOneAppliesIt()
+    {
+        var client = new PadClient();
+        await using var vm = Create(client);
+        var quietOff = CoolingPadSettings.Default with
+        {
+            FanMode = CoolingPadFanMode.Auto,
+            AutoProfile = CoolingPadAutoProfile.Quiet,
+            LightingMode = CoolingPadLightingMode.Off,
+        };
+        vm.ApplyStatus(new() { Connected = true, Active = true, Requested = quietOff });
+        Assert.Equal(CoolingPadFanMode.Auto, vm.FanMode?.Value);
+        Assert.Equal(CoolingPadLightingMode.Off, vm.LightingMode?.Value);
+
+        // Control stopped with restoration state retained, for example when the sleep handback
+        // could not run. The pad may be on its own settings, so no OpenBlade mode is shown.
+        vm.ApplyStatus(new() { Connected = true, RecoveryRequired = true, Requested = quietOff });
+        Assert.Null(vm.FanMode);
+        Assert.Null(vm.LightingMode);
+        Assert.Equal(TrayText.Get("Choose a setting, or release control to restore the pad's own settings."), vm.StatusText);
+        Assert.True(vm.CanRelease);
+        await Task.Delay(50);
+        Assert.Equal(0, client.Writes);
+
+        // Choosing the saved fan mode again is a change, so it is applied with the saved profile.
+        vm.FanMode = Choice(vm.FanModes, CoolingPadFanMode.Auto);
+        Assert.Equal(1, client.Writes);
+        Assert.Equal(CoolingPadFanMode.Auto, client.Submitted!.FanMode);
+        Assert.Equal(CoolingPadAutoProfile.Quiet, client.Submitted.AutoProfile);
+    }
+
+    [Fact]
     public async Task ControlledPadLoadsSavedModesWithoutWriting()
     {
         var client = new PadClient();

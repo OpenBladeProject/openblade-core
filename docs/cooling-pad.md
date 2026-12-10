@@ -18,7 +18,9 @@ OpenBlade hands the pad back to its own settings when the laptop sleeps or shuts
 down and when the service stops, for example during an update. Once Windows is
 awake and you are signed in again, it applies your cooling-pad settings again
 when **If settings change outside OpenBlade** is set to **Restore them**.
-**Release control** stops this until you choose a setting again.
+**Release control** stops this until you choose a setting again. If the handback
+can't finish or the connection to the pad is lost, the page shows no mode
+selected; choose a setting to apply it again, or release control.
 
 While OpenBlade controls the pad, it reads the pad every few seconds. If its fan
 mode, lighting effect or brightness changes elsewhere, such as in Synapse or

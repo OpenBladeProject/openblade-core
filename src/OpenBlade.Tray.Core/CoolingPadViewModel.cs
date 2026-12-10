@@ -267,7 +267,10 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
                 RecoveryRequired = status.RecoveryRequired || snapshot.RecoveryRequired,
             };
         }
-        bool showModes = snapshot.Active || snapshot.RecoveryRequired;
+        // Only confirmed control runs the saved modes. Retained restoration state after a
+        // failed handback, a lost connection or an unplug is not control: the pad may be on
+        // its own settings again, so choosing the saved mode must be a change that applies it.
+        bool showModes = snapshot.Active;
         if (!editorInitialized && confirmedPresent)
         {
             editorInitialized = true;
