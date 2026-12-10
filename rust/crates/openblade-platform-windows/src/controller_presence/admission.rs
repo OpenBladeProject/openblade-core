@@ -26,10 +26,6 @@ impl Sample {
         }
     }
 
-    fn confirms_absence_within(&self, requested: Instant, returned: Instant) -> bool {
-        self.presence_within(requested, returned) == Presence::Absent
-    }
-
     /// What this sample says about the interval from `requested` to
     /// `returned`. A named controller is `Controller` whatever its timing:
     /// a stale or slow sample can only hide one, never invent one. Anything

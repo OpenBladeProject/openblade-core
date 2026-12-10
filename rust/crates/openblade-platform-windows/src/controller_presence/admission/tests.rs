@@ -34,7 +34,7 @@ fn stale_slow_and_out_of_order_samples_cannot_confirm_absence() {
             observation: observation(),
         };
         assert_eq!(
-            sample.confirms_absence_within(requested, returned),
+            sample.presence_within(requested, returned) == Presence::Absent,
             expected
         );
     }
