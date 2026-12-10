@@ -50,6 +50,9 @@ pub enum Event {
     /// One lighting suppression step failed, as the managed idle policy loop
     /// reports its failures.
     LightingSuppression(LightingSuppressionNotice),
+    /// One lighting input step failed, as the managed mute, ambient and audio
+    /// meter loops report their failures.
+    LightingInput(LightingInputNotice),
 }
 
 /// The failed step of one Windows power-mode apply. Win32 codes only.
@@ -106,6 +109,33 @@ pub enum LightingSuppressionNotice {
     DisplayRegistrationFailed(u32),
     /// Windows refused to unregister; the callback context is kept alive.
     DisplayUnregistrationFailed(u32),
+}
+
+/// The lighting input role a notice belongs to.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum LightingInputRole {
+    PlaybackMute,
+    AmbientAwareness,
+    AudioMeter,
+}
+
+/// How a lighting input step failed. Win32 codes, `HRESULT`s and error kinds only.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum LightingInputNotice {
+    /// A request did not complete: the exchange or its Service verification failed.
+    RequestFailed(LightingInputRole, io::ErrorKind),
+    /// The Service answered with this `ControlOperationStatus` where the role
+    /// needs Applied (a frame) or Stored or Applied (the mute indicator).
+    NotAccepted(LightingInputRole, u8),
+    /// The role's source failed: the screen sample or the endpoint peak, with
+    /// its Win32 error or `HRESULT`. The role recreates it and tries again.
+    SourceFailed(LightingInputRole, u32),
+    /// Core Audio refused the playback mute subscription; the role retries it.
+    MuteWatchFailed(u32),
+    /// Binding the default playback endpoint failed; the watch retries it.
+    MuteBindFailed(u32),
+    /// The playback mute watch ended without being stopped; the role starts it again.
+    MuteWatchEnded,
 }
 
 /// Fixed notices of the function-row role. None carries a key sequence, a
