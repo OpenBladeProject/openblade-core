@@ -622,6 +622,9 @@ jobs:
           $lightingInput = @('openblade-windows-service-candidate', 'service-lighting-input-v1')
           $lightingInputProfiles = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profiles-v1')
           $lightingInputTriggers = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profile-triggers-v1')
+          # With the Fan Stop guardian client: the frame fence that refuses frames while
+          # the guardian blocks hardware compiles and runs beside the input.
+          $lightingInputFanStop = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-fan-stop-guardian-client-v1')
           # One-shot laptop controls on RZ09-0581 over the scripted mutation
           # lane, alone, with the export, which records each executed
           # request, and beside keyboard lighting, which shares the recipe's
@@ -909,10 +912,12 @@ jobs:
               ($lightingInput + 'lighting'),
               ($lightingInput + 'native_package'),
               ($lightingInput + 'service_status::capability'),
+              ($lightingInput + 'thermal_native'),
               ($lightingInput + 'lighting_policy'),
               ($lightingInputProfiles + 'lighting'),
               ($lightingInputProfiles + 'profiles::'),
               ($lightingInputTriggers + 'lighting'),
+              ($lightingInputFanStop + 'lighting'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),
               ($oneShot + 'laptop_control_guard'),
@@ -1159,6 +1164,7 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lighting-input-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profile-triggers-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-fan-stop-guardian-client-v1'),
               @('openblade-windows-service-candidate', 'service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-v1,service-one-shot-laptop-controls-v1'),

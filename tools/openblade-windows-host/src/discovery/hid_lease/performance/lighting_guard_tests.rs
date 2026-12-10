@@ -82,6 +82,14 @@ fn names(text: &str, ident: &str) -> bool {
     })
 }
 
+/// A file's production text: everything before its trailing test items (the
+/// last `#[cfg(test)]` at column 0), so a test-only field, helper or module
+/// declared earlier never hides the production code after it.
+fn production(text: &str) -> &str {
+    text.rsplit_once("\n#[cfg(test)]\n")
+        .map_or(text, |(head, _)| head)
+}
+
 fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -352,16 +360,20 @@ fn the_host_rendered_effects_build_no_command() {
         "MATRIX_COMMAND",
         "MATRIX_CLASS",
     ];
+    let mut scanned = String::new();
     for file in EFFECT_FILES {
         let text = fs::read_to_string(root().join(file)).unwrap();
         // The production part only: the effect module's tests encode frames
         // to compare them with managed's reports.
-        let production = text.split("#[cfg(test)]").next().unwrap();
+        let production = production(&text);
         for ident in DEVICE {
             assert!(!names(production, ident), "{file} names {ident}");
         }
         assert!(!production.contains(".mutate("), "{file} mutates");
+        scanned.push_str(production);
     }
+    // The scan reaches code defined late in the largest file.
+    assert!(scanned.contains("fn starlight("), "the scan is truncated");
     // The set of lighting job and setter users is unchanged by the effects.
     assert_eq!(JOB_USERS.len(), 2);
     assert_eq!(SETTER_USERS.len(), 3);
@@ -399,9 +411,10 @@ fn the_host_lighting_input_builds_no_command() {
         "MATRIX_STREAM",
         "ReportId",
     ];
+    let mut scanned = String::new();
     for file in INPUT_FILES {
         let text = fs::read_to_string(root().join(file)).unwrap();
-        let production = text.split("#[cfg(test)]").next().unwrap();
+        let production = production(&text);
         for ident in DEVICE {
             assert!(!names(production, ident), "{file} names {ident}");
         }
@@ -409,6 +422,19 @@ fn the_host_lighting_input_builds_no_command() {
         assert!(
             !production.contains("0x0B") && !production.contains("0x0b"),
             "{file}"
+        );
+        scanned.push_str(production);
+    }
+    // The scan reaches the frame path and the recovery, which follow the
+    // file's first test items.
+    for needed in [
+        "fn input_frame",
+        "fn recover_lighting",
+        "fn serve_lighting_stream",
+    ] {
+        assert!(
+            scanned.contains(needed),
+            "the scan is truncated before {needed}"
         );
     }
     assert_eq!(JOB_USERS.len(), 2);
