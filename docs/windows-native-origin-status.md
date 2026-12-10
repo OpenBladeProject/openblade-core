@@ -343,10 +343,11 @@ at its unpublished name, which its final path confirms, and the destination
 is unchanged. Publish then fails with `ERROR_OPLOCK_BREAK_IN_PROGRESS` (742),
 which is contention. Publish's cleanup marks its unpublished file deleted by
 handle under the same bound; when that is cancelled, or the holder shares no
-delete, the file is kept, as a power loss would keep it. A rename or delete
-that does not return within five seconds of its cancellation is reported as
-having an unknown outcome, since it may still complete, and Publish leaves
-its file as it is. A read and handle-caching oplock on the folder itself does
+delete, the file is kept, as a power loss would keep it. A rename, delete or
+DACL write that does not return within five seconds of its cancellation is
+reported as having an unknown outcome, since it may still complete: Publish
+leaves its file as it is, and a writer lock Setup was moving is either
+private or still legacy, which a rerun moves. A read and handle-caching oplock on the folder itself does
 not hold up adding or replacing a record. These are covered on private
 fixtures with real attribute-only and reader oplocks, never acknowledged and
 promptly acknowledged.
@@ -376,22 +377,28 @@ root, so builds that check the root's exact entries never see it:
   A private custody record keeps its own explicit recipe.
 - The rename by handle then moves the file into place in one step. A user who
   learns the file's random name, for example from a change notification, can
-  open it by path once it has its record's DACL and hold it, and a reviewer's
-  test won that race every time. The rename then fails as contention and the
-  file stays in staging, not in the record folder.
+  open it by path once it has its record's DACL and hold it, and wins that
+  race reliably. The rename then fails as contention and the file stays in
+  staging, not in the record folder.
 
-Staging removes the kept file, not the failure. What a held publication means
-to its caller is unchanged: a native epoch transaction
-(`WindowsNativeEpochTransaction.Begin`) that fails after its first write
-leaves an abandoned preparation, and later runs refuse it
-(`UnknownBootstrapHistory`) until explicit recovery. Begin also writes its
+Staging keeps a held file out of the record folder; it does not make the
+publication succeed. What a held publication means to its caller is
+unchanged: a native epoch transaction (`WindowsNativeEpochTransaction.Begin`)
+that fails part-way leaves its preparation behind, and what a later Begin does
+depends on where it stopped. A first install that stops before its frontier
+write is refused until explicit recovery, with `UnknownBootstrapHistory` for a
+package without the mailbox handoff and a fence error for one with it. An
+upgrade that stops there lets a later Begin succeed and leaves the abandoned
+epoch folder in the root. Once the frontier or selection is written, every
+later Begin requires explicit recovery. Begin also writes its
 evidence files in place under fixed names (`WriteEvidence`), and a user who
 holds one of those open makes Begin fail the same way without touching a
 staged file. That fence is deliberate; whether those writes should stage too,
 or an abandoned preparation of the same package should resume, is an open
 owner decision (#1062).
 
-A file kept in the staging directory has its record's DACL but is never read
+A file kept in the staging directory has the staging directory's private
+DACL, or its record's if it was held after the DACL write. It is never read
 as evidence, and the next publication uses a new name. Setup's uninstall with
 saved-data removal deletes it with the machine-data folder. Stores whose
 folders standard users cannot list, such as the handoff storage, still stage
