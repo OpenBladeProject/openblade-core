@@ -115,9 +115,11 @@ rejected; [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032
 on RZ09-0409 is the likely case. Only for such values, entry writes and
 confirms each requested target while both fan flags are still Automatic, then
 sets the manual flags and requires both targets to read back unchanged. A
-failure before the first flag write leaves the fans on Automatic. A failure
-after it pauses writes with the fans possibly in manual control, as any
-interrupted manual entry does; nothing is retried.
+failure before the first target write changes nothing. Any failure after it
+pauses writes until a read-only recovery succeeds, and nothing is retried: the
+fans stay on Automatic until the first flag write and may be in manual control
+after it. If a flag write left a target outside every admitted range, recovery
+cannot confirm the state and writes stay paused.
 
 The pinned Synapse middleware build of every source-reviewed profile (the
 `SHA256=` pins in `src/OpenBlade.Protocol`, each re-downloaded and matched for
@@ -126,8 +128,8 @@ Automatic in `cleanUpDevice`; for product 630 that is
 `6737.71d0d0b36aad77ffb446.js`, SHA-256
 `80A872631CBD5E16F713467DA13B9B7D76889487E22A6CE3DB854A15E1631558`, bytes
 ~1,173,202–1,173,855. That call writes one zone, ignores errors and is never
-read back, so it shows the controller accepts a target write in Automatic, not
-that it keeps one. Retention is checked by readback on every such entry.
+read back, so it shows Synapse sends a target write in Automatic, not that
+the controller accepts or keeps one. Retention is checked by readback on every such entry.
 Changes between manual targets still require admitted stored targets, because
 those are the restoration baseline.
 
