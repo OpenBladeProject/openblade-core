@@ -537,6 +537,8 @@ jobs:
           # sink, the clock and the Service replies, and register no Raw Input
           # device and open no pipe.
           $agentLightingReactive = @('openblade-windows-agent-candidate', 'agent-lighting-reactive-v1')
+          $agentMicrophoneMute = @('openblade-windows-agent-candidate', 'agent-microphone-mute-v1')
+          $agentMicrophoneMuteInput = @('openblade-windows-agent-candidate', 'agent-lighting-input-v1,agent-microphone-mute-v1')
           # The read-only keyboard Driver mode alone, and beside every Service
           # write it can publish through. The lanes without it pin that their
           # images send no 00/84 query and publish no Driver-mode member.
@@ -791,6 +793,12 @@ jobs:
               ($agentLightingReactive + 'service_client::tests::stream'),
               ($agentLightingReactive + 'native_package'),
               ($agentLightingReactive + 'feature_lifetime'),
+              ($agentMicrophoneMute + 'session_native::lighting'),
+              ($agentMicrophoneMute + 'service_client::tests::stream'),
+              ($agentMicrophoneMute + 'native_package'),
+              ($agentMicrophoneMute + 'feature_lifetime'),
+              # The playback and microphone roles share the mute loops.
+              ($agentMicrophoneMuteInput + 'session_native::lighting'),
               ($driverMode + 'driver_mode::tests'),
               ($driverMode + 'device_mode'),
               # The shared job body of every composition: bind, retirement and
@@ -1302,6 +1310,8 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-input-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-reactive-v1'),
+              @('openblade-windows-agent-candidate', 'agent-microphone-mute-v1'),
+              @('openblade-windows-agent-candidate', 'agent-lighting-input-v1,agent-microphone-mute-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1'))) {

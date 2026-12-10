@@ -1070,6 +1070,19 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The microphone mute indicator sends the capture endpoints' mute state to
+    // the Service as a one-shot laptop control. No stage selects it yet, so it
+    // is refused by feature and marker
+    // (docs/windows-native-agent-microphone-mute.md).
+    const AGENT_MICROPHONE_MUTE: &str = "agent-microphone-mute-v1";
+    const AGENT_MICROPHONE_MUTE_MARKER: &str = "session-microphone-mute-v1";
+    if has(AGENT_MICROPHONE_MUTE)
+        || value.split(',').any(|capability| {
+            capability == AGENT_MICROPHONE_MUTE || capability == AGENT_MICROPHONE_MUTE_MARKER
+        })
+    {
+        return Err(deny());
+    }
     if (agent_write || agent_hdr || agent_refresh || agent_color) && !agent_display {
         return Err(deny());
     }

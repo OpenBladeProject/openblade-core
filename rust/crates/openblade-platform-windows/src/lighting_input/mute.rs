@@ -1,14 +1,17 @@
-//! The default playback endpoint's mute state, with its change notification:
-//! managed `WindowsCoreAudioMuteStateSource` for the render flow and the
-//! console role (`WindowsPlaybackMuteStateSource`).
+//! The default endpoints' mute state, with its change notification: managed
+//! `WindowsCoreAudioMuteStateSource` for the render flow and the console role
+//! (`WindowsPlaybackMuteStateSource`) and for the capture flow and every role
+//! (`WindowsMicrophoneMuteStateSource`).
 //!
 //! A worker thread owns every COM object. It registers an endpoint
-//! notification client, binds the default render endpoint's volume interface,
-//! publishes the mute state it reads and each change the volume notification
-//! reports, and binds again when the default device changes. Core Audio's
-//! callbacks only record what they saw in the [`Mailbox`] and wake the worker;
-//! they never block and never touch an interface. A state the worker cannot
-//! establish is published as unknown, which the role never sends.
+//! notification client, binds the volume interface of each distinct default
+//! endpoint of the watched roles, publishes the mute state its endpoints
+//! combine into (see [`playback_state`] and [`microphone_state`]) and each
+//! change a volume notification reports, and binds again when the default
+//! device of a watched role changes. Core Audio's callbacks only record what
+//! they saw in the [`Mailbox`] and wake the worker; they never block and never
+//! touch an interface. A state the worker cannot establish is published as
+//! unknown, which the role never sends.
 //!
 //! Unlike managed, a bind that fails releases the previous endpoint before it
 //! publishes unknown, so the notifications of a device that is no longer the
@@ -21,6 +24,7 @@
 //! Audio after that finishes on its own and releases everything then; nothing
 //! the worker owns is released from another thread.
 use std::{
+    collections::HashSet,
     io,
     sync::{
         Arc,
@@ -32,7 +36,8 @@ use std::{
 };
 
 use super::com::{
-    Apartment, CONSOLE, Code, DeviceNotifier, EndpointVolume, Enumerator, RENDER, VolumeCallback,
+    Apartment, CAPTURE, COMMUNICATIONS, CONSOLE, Code, Device, DeviceNotifier, EndpointVolume,
+    Enumerator, MULTIMEDIA, RENDER, VolumeCallback,
 };
 
 /// `E_OUTOFMEMORY`, for a worker that cannot be created or ends before it reports.
@@ -46,11 +51,11 @@ pub const STOP_WAIT: Duration = Duration::from_secs(5);
 /// What the watch reports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event {
-    /// The default endpoint's mute state, or `None` when it cannot be
-    /// established: no default endpoint, a failed bind, or a notification
-    /// without data.
+    /// The state the watched endpoints combine into, or `None` when it cannot
+    /// be established: no default endpoint of a playback watch, a failed bind,
+    /// or a notification without data.
     State(Option<bool>),
-    /// Binding the default endpoint failed with this `HRESULT`. The worker
+    /// Binding the default endpoints failed with this `HRESULT`. The worker
     /// publishes `State(None)` and tries again after [`REBIND_RETRY`].
     BindFailed(u32),
     /// The worker ended without being asked to stop.
@@ -62,12 +67,16 @@ pub enum Event {
 pub(super) struct Mailbox {
     rebind: AtomicBool,
     stop: AtomicBool,
-    /// The newest volume notification: its binding generation in the high bits
-    /// and its state in the low two, or [`NO_VOLUME`].
-    volume: AtomicU64,
+    /// The newest volume notification of each endpoint of the binding: its
+    /// binding generation in the high bits and its state in the low two, or
+    /// [`NO_VOLUME`].
+    volume: [AtomicU64; MAX_ENDPOINTS],
     wake: SyncSender<()>,
 }
 
+/// The most endpoints a binding holds: the default endpoint of each of the
+/// three roles, when no two are the same device.
+const MAX_ENDPOINTS: usize = 3;
 const NO_VOLUME: u64 = u64::MAX;
 const MUTED: u64 = 0;
 const UNMUTED: u64 = 1;
@@ -80,7 +89,7 @@ impl Mailbox {
             Arc::new(Self {
                 rebind: AtomicBool::new(false),
                 stop: AtomicBool::new(false),
-                volume: AtomicU64::new(NO_VOLUME),
+                volume: [const { AtomicU64::new(NO_VOLUME) }; MAX_ENDPOINTS],
                 wake,
             }),
             woken,
@@ -98,8 +107,11 @@ impl Mailbox {
         self.wake();
     }
 
-    /// The binding of `generation` reported this state.
-    pub(super) fn volume(&self, generation: u64, muted: Option<bool>) {
+    /// Endpoint `index` of the binding of `generation` reported this state.
+    pub(super) fn volume(&self, generation: u64, index: usize, muted: Option<bool>) {
+        let Some(slot) = self.volume.get(index) else {
+            return;
+        };
         let state = match muted {
             Some(true) => MUTED,
             Some(false) => UNMUTED,
@@ -107,11 +119,9 @@ impl Mailbox {
         };
         // Latest wins, but never over a newer binding: a late notification of a
         // replaced endpoint must not overwrite the current endpoint's state.
-        let _ = self
-            .volume
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
-                (held == NO_VOLUME || held >> 2 <= generation).then_some(generation << 2 | state)
-            });
+        let _ = slot.try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+            (held == NO_VOLUME || held >> 2 <= generation).then_some(generation << 2 | state)
+        });
         self.wake();
     }
 
@@ -120,28 +130,56 @@ impl Mailbox {
         self.wake();
     }
 
-    fn take_volume(&self) -> Option<(u64, Option<bool>)> {
-        let packed = self.volume.swap(NO_VOLUME, Ordering::AcqRel);
-        (packed != NO_VOLUME).then(|| {
-            let muted = match packed & 3 {
-                MUTED => Some(true),
-                UNMUTED => Some(false),
-                _ => None,
-            };
-            (packed >> 2, muted)
+    /// Each endpoint's newest notification, by endpoint index.
+    fn take_volumes(&self) -> [Option<(u64, Option<bool>)>; MAX_ENDPOINTS] {
+        self.volume.each_ref().map(|slot| {
+            let packed = slot.swap(NO_VOLUME, Ordering::AcqRel);
+            (packed != NO_VOLUME).then(|| {
+                let muted = match packed & 3 {
+                    MUTED => Some(true),
+                    UNMUTED => Some(false),
+                    _ => None,
+                };
+                (packed >> 2, muted)
+            })
         })
     }
 }
 
-/// The endpoint the worker binds. The real one reads Core Audio; tests script it.
+/// The endpoints the worker binds. The real ones read Core Audio; tests script them.
+/// A binding and the initial mute state of each endpoint it holds, in order.
+pub(super) type Bound<B> = (B, Vec<bool>);
+
 pub(super) trait Endpoints {
-    /// What a bound endpoint holds; dropping it unregisters and releases.
+    /// What the bound endpoints hold; dropping it unregisters and releases
+    /// every one.
     type Binding;
 
-    /// Bind the default render console endpoint, registering for its volume
-    /// notifications under `generation`. `None` when there is no endpoint. The
-    /// binding's initial mute state comes with it.
-    fn bind(&mut self, generation: u64) -> Result<Option<(Self::Binding, bool)>, Code>;
+    /// Bind the distinct default endpoints of the watched roles, registering
+    /// each one's volume notifications under `generation` and its index in the
+    /// returned states. `None` when there is no endpoint. Each endpoint's
+    /// initial mute state comes with the binding.
+    fn bind(&mut self, generation: u64) -> Result<Option<Bound<Self::Binding>>, Code>;
+
+    /// The state the bound endpoints' mute states combine into, `None` when
+    /// they establish none. Called with no states when there is no endpoint.
+    fn combine(&self, states: &[bool]) -> Option<bool>;
+}
+
+/// Managed `WindowsPlaybackMuteStateSource`: the one default endpoint's state,
+/// and none when there is no endpoint.
+pub fn playback_state(states: &[bool]) -> Option<bool> {
+    match states {
+        [muted] => Some(*muted),
+        _ => None,
+    }
+}
+
+/// Managed `WindowsMicrophoneMuteStateSource.AggregateIndicatorState`: the
+/// indicator is on only when at least one endpoint exists and every one is
+/// muted. No endpoint is a known state, off.
+pub fn microphone_state(states: &[bool]) -> Option<bool> {
+    Some(!states.is_empty() && states.iter().all(|muted| *muted))
 }
 
 /// The worker loop. `retry` is how long a failed bind waits before the next.
@@ -154,6 +192,8 @@ pub(super) fn serve<E: Endpoints>(
 ) {
     let mut generation = 0_u64;
     let mut bound = None;
+    // The mute state of each bound endpoint, by index.
+    let mut states = Vec::new();
     // The first bind is due at once.
     let mut due = Some(Instant::now());
     loop {
@@ -167,12 +207,14 @@ pub(super) fn serve<E: Endpoints>(
             // Release the previous endpoint before binding the next, so its
             // notifications are over before the new state is published.
             drop(bound.take());
+            states.clear();
             match endpoints.bind(generation) {
-                Ok(Some((binding, muted))) => {
+                Ok(Some((binding, initial))) => {
                     bound = Some(binding);
-                    publish(Event::State(Some(muted)));
+                    states = initial;
+                    publish(Event::State(endpoints.combine(&states)));
                 }
-                Ok(None) => publish(Event::State(None)),
+                Ok(None) => publish(Event::State(endpoints.combine(&[]))),
                 Err(code) => {
                     publish(Event::BindFailed(code));
                     publish(Event::State(None));
@@ -180,11 +222,19 @@ pub(super) fn serve<E: Endpoints>(
                 }
             }
         }
-        if let Some((raised, muted)) = mailbox.take_volume()
-            && raised == generation
-            && bound.is_some()
-        {
-            publish(Event::State(muted));
+        for (index, notification) in mailbox.take_volumes().into_iter().enumerate() {
+            let Some((raised, muted)) = notification else {
+                continue;
+            };
+            if raised != generation || bound.is_none() || index >= states.len() {
+                continue;
+            }
+            // A notification without data is unknown whatever the endpoints
+            // held; the next with data combines them again, as managed.
+            publish(Event::State(muted.and_then(|muted| {
+                states[index] = muted;
+                endpoints.combine(&states)
+            })));
         }
         // Wait for the next wake, or until the retry is due. The wakes are
         // drained before the mailbox is read again: anything posted after the
@@ -211,30 +261,57 @@ struct CoreAudio {
     notifier: DeviceNotifier,
     enumerator: Enumerator,
     mailbox: Arc<Mailbox>,
+    watched: Watched,
     _apartment: Apartment,
 }
 
+/// What a watch follows: the data flow and roles whose default endpoints it
+/// binds, and how their states combine.
+#[derive(Clone, Copy)]
+struct Watched {
+    flow: i32,
+    roles: &'static [i32],
+    combine: fn(&[bool]) -> Option<bool>,
+}
+
+/// Managed's playback source: the console role of the render flow.
+const PLAYBACK: Watched = Watched {
+    flow: RENDER,
+    roles: &[CONSOLE],
+    combine: playback_state,
+};
+
+/// Managed's microphone source: every role of the capture flow.
+const MICROPHONE: Watched = Watched {
+    flow: CAPTURE,
+    roles: &[CONSOLE, MULTIMEDIA, COMMUNICATIONS],
+    combine: microphone_state,
+};
+
 /// One bound endpoint: unregisters its volume callback, then releases the
 /// callback and the interface.
-struct Binding {
+struct Endpoint {
     volume: EndpointVolume,
     callback: VolumeCallback,
 }
 
-impl Drop for Binding {
+impl Drop for Endpoint {
     fn drop(&mut self) {
         self.volume.unregister(&self.callback);
     }
 }
 
+/// The bound endpoints. Dropping it releases each in order.
+struct Binding(#[allow(dead_code, reason = "held for its release")] Vec<Endpoint>);
+
 impl CoreAudio {
-    fn open(mailbox: &Arc<Mailbox>) -> Result<Self, Code> {
+    fn open(watched: Watched, mailbox: &Arc<Mailbox>) -> Result<Self, Code> {
         let apartment = Apartment::enter()?;
         let enumerator = Enumerator::create()?;
         let sink = Arc::clone(mailbox);
-        // Managed's registered roles are the console role of the render flow.
+        // Managed registers for the watched roles of the watched flow.
         let notifier = DeviceNotifier::new(move |flow, role| {
-            if flow == RENDER && role == CONSOLE {
+            if flow == watched.flow && watched.roles.contains(&role) {
                 sink.rebind();
             }
         });
@@ -243,9 +320,37 @@ impl CoreAudio {
             notifier,
             enumerator,
             mailbox: Arc::clone(mailbox),
+            watched,
             _apartment: apartment,
         })
     }
+}
+
+/// Managed `BindDefaultEndpoints`: bind the default endpoint of each role in
+/// turn, skipping a role without one and a device an earlier role bound
+/// (compared as `OrdinalIgnoreCase`). `attach` binds one endpoint under its
+/// index and reads its state. A failure releases the endpoints bound so far.
+/// `None` when no role has an endpoint.
+fn bind_distinct<D, E>(
+    roles: &[i32],
+    mut default: impl FnMut(i32) -> Result<Option<D>, Code>,
+    id: impl Fn(&D) -> Result<String, Code>,
+    mut attach: impl FnMut(D, usize) -> Result<(E, bool), Code>,
+) -> Result<Option<Bound<Vec<E>>>, Code> {
+    let mut ids = HashSet::new();
+    let (mut endpoints, mut states) = (Vec::new(), Vec::new());
+    for &role in roles {
+        let Some(device) = default(role)? else {
+            continue;
+        };
+        if !ids.insert(id(&device)?.to_uppercase()) {
+            continue;
+        }
+        let (endpoint, muted) = attach(device, endpoints.len())?;
+        endpoints.push(endpoint);
+        states.push(muted);
+    }
+    Ok((!endpoints.is_empty()).then_some((endpoints, states)))
 }
 
 impl Drop for CoreAudio {
@@ -257,24 +362,36 @@ impl Drop for CoreAudio {
 impl Endpoints for CoreAudio {
     type Binding = Binding;
 
-    fn bind(&mut self, generation: u64) -> Result<Option<(Binding, bool)>, Code> {
-        let Some(device) = self.enumerator.default_endpoint(RENDER, CONSOLE)? else {
-            return Ok(None);
-        };
-        let volume = device.volume()?;
-        let sink = Arc::clone(&self.mailbox);
-        let callback = VolumeCallback::new(move |muted| sink.volume(generation, muted));
-        volume.register(&callback)?;
-        let binding = Binding { volume, callback };
-        // The notification registered first, as managed: a change between the
-        // registration and this read is the newer state and is published after.
-        let muted = binding.volume.muted()?;
-        Ok(Some((binding, muted)))
+    fn bind(&mut self, generation: u64) -> Result<Option<(Binding, Vec<bool>)>, Code> {
+        let Watched { flow, roles, .. } = self.watched;
+        let bound = bind_distinct(
+            roles,
+            |role| self.enumerator.default_endpoint(flow, role),
+            Device::id,
+            |device, index| {
+                let volume = device.volume()?;
+                let sink = Arc::clone(&self.mailbox);
+                let callback =
+                    VolumeCallback::new(move |muted| sink.volume(generation, index, muted));
+                volume.register(&callback)?;
+                let endpoint = Endpoint { volume, callback };
+                // The notification registered first, as managed: a change
+                // between the registration and this read is the newer state
+                // and is published after.
+                let muted = endpoint.volume.muted()?;
+                Ok((endpoint, muted))
+            },
+        )?;
+        Ok(bound.map(|(endpoints, states)| (Binding(endpoints), states)))
+    }
+
+    fn combine(&self, states: &[bool]) -> Option<bool> {
+        (self.watched.combine)(states)
     }
 }
 
-/// A running watch of the default playback endpoint's mute state. Dropping it
-/// stops the worker.
+/// A running watch of the default endpoints' mute state. Dropping it stops the
+/// worker.
 #[must_use]
 pub struct Watch {
     mailbox: Arc<Mailbox>,
@@ -294,12 +411,37 @@ pub fn watch_default_render(
     publish: impl Fn(Event) + Send + 'static,
     opened: impl FnOnce(Result<(), u32>) + Send + 'static,
 ) -> Result<Watch, u32> {
-    spawn(CoreAudio::open, publish, opened, REBIND_RETRY, STOP_WAIT)
+    spawn(
+        "OpenBlade playback mute",
+        |mailbox| CoreAudio::open(PLAYBACK, mailbox),
+        publish,
+        opened,
+        REBIND_RETRY,
+        STOP_WAIT,
+    )
+}
+
+/// Start watching the capture flow: the microphone indicator's state, on when
+/// every distinct default capture endpoint of every role is muted. Called and
+/// reporting as [`watch_default_render`] is.
+pub fn watch_default_capture(
+    publish: impl Fn(Event) + Send + 'static,
+    opened: impl FnOnce(Result<(), u32>) + Send + 'static,
+) -> Result<Watch, u32> {
+    spawn(
+        "OpenBlade microphone mute",
+        |mailbox| CoreAudio::open(MICROPHONE, mailbox),
+        publish,
+        opened,
+        REBIND_RETRY,
+        STOP_WAIT,
+    )
 }
 
 /// The watch over any endpoints. `open` builds them on the worker thread, as
 /// they must live on the thread that uses them.
 fn spawn<E: Endpoints>(
+    name: &'static str,
     open: impl FnOnce(&Arc<Mailbox>) -> Result<E, Code> + Send + 'static,
     publish: impl Fn(Event) + Send + 'static,
     opened: impl FnOnce(Result<(), u32>) + Send + 'static,
@@ -310,7 +452,7 @@ fn spawn<E: Endpoints>(
     let (done, finished) = sync_channel(1);
     let worker_mailbox = Arc::clone(&mailbox);
     let thread = thread::Builder::new()
-        .name("OpenBlade playback mute".into())
+        .name(name.into())
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 match open(&worker_mailbox) {
@@ -378,9 +520,23 @@ mod tests {
     #[test]
     fn a_late_older_notification_keeps_the_newer_state() {
         let (mailbox, _woken) = Mailbox::new();
-        mailbox.volume(2, Some(true));
-        mailbox.volume(1, Some(false));
-        assert_eq!(mailbox.take_volume(), Some((2, Some(true))));
+        mailbox.volume(2, 0, Some(true));
+        mailbox.volume(1, 0, Some(false));
+        assert_eq!(mailbox.take_volumes(), [Some((2, Some(true))), None, None]);
+    }
+
+    // Each endpoint of the binding has its own slot.
+    #[test]
+    fn each_endpoints_slot_keeps_its_own_newest_notification() {
+        let (mailbox, _woken) = Mailbox::new();
+        mailbox.volume(2, 0, Some(true));
+        mailbox.volume(1, 1, Some(false));
+        mailbox.volume(1, 0, Some(false));
+        assert_eq!(
+            mailbox.take_volumes(),
+            [Some((2, Some(true))), Some((1, Some(false))), None]
+        );
+        assert_eq!(mailbox.take_volumes(), [None, None, None]);
     }
 
     /// Counts the bindings that are alive.
@@ -410,13 +566,17 @@ mod tests {
     impl Endpoints for Fake {
         type Binding = Counted;
 
-        fn bind(&mut self, _generation: u64) -> Result<Option<(Counted, bool)>, Code> {
+        fn bind(&mut self, _generation: u64) -> Result<Option<(Counted, Vec<bool>)>, Code> {
             assert!(!self.panics, "the bind panics");
             if let Some((began, release)) = self.hold.take() {
                 let _ = began.send(());
                 let _ = release.recv();
             }
-            Ok(Some((Counted::new(&self.live), true)))
+            Ok(Some((Counted::new(&self.live), vec![true])))
+        }
+
+        fn combine(&self, states: &[bool]) -> Option<bool> {
+            playback_state(states)
         }
     }
 
@@ -441,6 +601,7 @@ mod tests {
             hold,
         };
         let watch = spawn(
+            "test",
             move |_| Ok(fake),
             move |event| {
                 let _ = events_tx.send(event);
@@ -519,6 +680,7 @@ mod tests {
         let (opened_tx, opened) = channel();
         let made = Arc::clone(&live);
         let watch = spawn(
+            "test",
             move |_| -> Result<Fake, Code> {
                 // Whatever the setup made before it failed is released with it.
                 let _partial = Counted::new(&made);
@@ -538,5 +700,90 @@ mod tests {
         assert_eq!(until_ended(&events), []);
         assert_eq!(live.load(Ordering::SeqCst), 0);
         drop(watch);
+    }
+
+    /// A default endpoint per role by device id, `None` for a role without one.
+    type Defaults = [Option<&'static str>; 3];
+    type Attached = (Counted, String);
+
+    /// Binds `defaults` through `bind_distinct`, naming each attached endpoint
+    /// `id@index`, with `live` counting the endpoints not yet released.
+    fn attach_all(
+        defaults: Defaults,
+        live: &Arc<AtomicUsize>,
+        fail_at: Option<usize>,
+    ) -> Result<Option<Bound<Vec<Attached>>>, Code> {
+        bind_distinct(
+            &[0, 1, 2],
+            |role| Ok(defaults[role as usize]),
+            |device: &&str| Ok((*device).to_owned()),
+            |device, index| {
+                if fail_at == Some(index) {
+                    return Err(0x8889_0004);
+                }
+                Ok((
+                    (Counted::new(live), format!("{device}@{index}")),
+                    index == 0,
+                ))
+            },
+        )
+    }
+
+    fn names(bound: &[(Counted, String)]) -> Vec<&str> {
+        bound.iter().map(|(_, name)| name.as_str()).collect()
+    }
+
+    #[test]
+    fn roles_that_share_a_default_device_bind_it_once_in_role_order() {
+        let live = Arc::default();
+        // Ids compare as OrdinalIgnoreCase: the second role is the first's device.
+        let (bound, states) = attach_all([Some("{A}"), Some("{a}"), Some("{B}")], &live, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(names(&bound), ["{A}@0", "{B}@1"]);
+        assert_eq!(states, [true, false]);
+        assert_eq!(live.load(Ordering::SeqCst), 2);
+        let (bound, _) = attach_all([Some("{A}"), Some("{A}"), Some("{A}")], &live, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(names(&bound), ["{A}@0"]);
+    }
+
+    #[test]
+    fn a_role_without_a_default_endpoint_is_skipped_and_none_binds_nothing() {
+        let live = Arc::default();
+        let (bound, _) = attach_all([None, Some("{A}"), None], &live, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(names(&bound), ["{A}@0"]);
+        assert!(
+            attach_all([None, None, None], &live, None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_failed_endpoint_releases_the_endpoints_bound_before_it() {
+        let live: Arc<AtomicUsize> = Arc::default();
+        let failed = attach_all([Some("{A}"), Some("{B}"), Some("{C}")], &live, Some(2));
+        assert_eq!(failed.err(), Some(0x8889_0004));
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+        // A failure of the device's own lookups is a failed bind too.
+        let id_failed = bind_distinct(
+            &[0, 1],
+            |_| Ok(Some(())),
+            |(): &()| Err::<String, _>(7),
+            |(), _| Ok((Counted::new(&live), true)),
+        );
+        assert_eq!(id_failed.err(), Some(7));
+        let lookup_failed = bind_distinct(
+            &[0, 1],
+            |role| if role == 0 { Ok(Some(())) } else { Err(9) },
+            |(): &()| Ok("{A}".to_owned()),
+            |(), _| Ok((Counted::new(&live), true)),
+        );
+        assert_eq!(lookup_failed.err(), Some(9));
+        assert_eq!(live.load(Ordering::SeqCst), 0);
     }
 }

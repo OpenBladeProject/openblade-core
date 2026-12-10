@@ -112,6 +112,7 @@ fn main() {
         ("agent-lighting-policy-v1", "session-lighting-policy-v1"),
         ("agent-lighting-input-v1", "session-lighting-input-v1"),
         ("agent-lighting-reactive-v1", "session-lighting-reactive-v1"),
+        ("agent-microphone-mute-v1", "session-microphone-mute-v1"),
     ]
     .into_iter()
     .filter_map(|(feature, marker)| has(feature).then_some(marker))
@@ -128,14 +129,18 @@ fn main() {
         || has("agent-lighting-policy-v1")
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
+        || has("agent-microphone-mute-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_endpoint");
     }
     // The lighting roles share the stream channel, the report channel's
     // lighting uses and the long reply budget a keyboard-writing request waits.
+    // The microphone mute indicator is a laptop control the Service writes to
+    // the keyboard controller, so its request waits as long.
     if has("agent-lighting-policy-v1")
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
+        || has("agent-microphone-mute-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_lighting");
     }

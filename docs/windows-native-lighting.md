@@ -1384,6 +1384,9 @@ is composed, run the checks in both modes.
   Ripple) is built behind `agent-lighting-reactive-v1` and refused by both
   package readers; see
   [Native Agent key-triggered lighting](windows-native-agent-lighting-reactive.md).
+- The Agent side of the microphone mute indicator is built behind
+  `agent-microphone-mute-v1` and refused by both package readers; see
+  [Native Agent microphone mute indicator](windows-native-agent-microphone-mute.md).
 - Lighting in power-source transitions and profile reconciliation, and the
   periodic lighting read.
 - The native fixture-manifest corpus for lighting must land before lighting

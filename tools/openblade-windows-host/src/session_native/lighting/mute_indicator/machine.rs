@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 /// Managed `FailureRetryInterval`.
-pub(super) const FAILURE_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+pub(in super::super) const FAILURE_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 /// Managed `MaxConsecutiveFailures`: an unchanged state that keeps failing is
 /// not resent forever.
 const MAX_CONSECUTIVE_FAILURES: u8 = 3;
@@ -17,15 +17,15 @@ const MAX_CONSECUTIVE_FAILURES: u8 = 3;
 /// One state to send. `epoch` names the connection record the state would be
 /// remembered in, and `generation` the status it was decided under.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct Pending {
-    pub(super) muted: bool,
-    pub(super) epoch: u64,
-    pub(super) generation: u64,
+pub(in super::super) struct Pending {
+    pub(in super::super) muted: bool,
+    pub(in super::super) epoch: u64,
+    pub(in super::super) generation: u64,
 }
 
 /// What a failed send leaves to do.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Failure {
+pub(in super::super) enum Failure {
     /// Try the state again after the interval.
     Retry,
     /// Give up on this state until it changes or the connection renews.
@@ -36,7 +36,7 @@ pub(super) enum Failure {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Machine {
+pub(in super::super) struct Machine {
     connected: bool,
     delivery: bool,
     /// Advances whenever the sent record is discarded, so an acceptance that
@@ -63,7 +63,7 @@ impl Machine {
 
     /// A verified, fresh status. `opened` is a new status subscription,
     /// whose first status managed marks `SubscriptionOpened`.
-    pub(super) fn status(&mut self, delivery: bool, opened: bool) {
+    pub(in super::super) fn status(&mut self, delivery: bool, opened: bool) {
         self.generation += 1;
         let renewed = !self.connected || self.delivery != delivery || opened;
         self.connected = true;
@@ -74,7 +74,7 @@ impl Machine {
     }
 
     /// A reconnect, or a status that cannot be read.
-    pub(super) fn reconnecting(&mut self) {
+    pub(in super::super) fn reconnecting(&mut self) {
         self.generation += 1;
         self.connected = false;
         self.delivery = false;
@@ -83,13 +83,13 @@ impl Machine {
 
     /// The default endpoint's mute state, or `None` when unknown, which is
     /// never sent.
-    pub(super) fn muted(&mut self, state: Option<bool>) {
+    pub(in super::super) fn muted(&mut self, state: Option<bool>) {
         self.latest = state;
     }
 
     /// Managed's send conditions. A state decided on clears its exhaustion,
     /// as managed does before it sends.
-    pub(super) fn pending(&mut self) -> Option<Pending> {
+    pub(in super::super) fn pending(&mut self) -> Option<Pending> {
         let muted = self.latest?;
         if !self.connected
             || !self.delivery
@@ -108,7 +108,7 @@ impl Machine {
     }
 
     /// The Service stored or applied the state.
-    pub(super) fn sent(&mut self, pending: Pending) {
+    pub(in super::super) fn sent(&mut self, pending: Pending) {
         if pending.epoch == self.epoch {
             self.last_sent = Some(pending.muted);
         }
@@ -117,12 +117,12 @@ impl Machine {
     }
 
     /// The Service blocked the state under the status it was decided under.
-    pub(super) fn blocked(&mut self, pending: Pending) {
+    pub(in super::super) fn blocked(&mut self, pending: Pending) {
         self.blocked = Some(pending.generation);
     }
 
     /// The request failed or the Service answered Failed.
-    pub(super) fn failed(&mut self, pending: Pending) -> Failure {
+    pub(in super::super) fn failed(&mut self, pending: Pending) -> Failure {
         // As an acceptance, a failure of a connection that is gone says
         // nothing about the new one.
         if pending.epoch != self.epoch {
