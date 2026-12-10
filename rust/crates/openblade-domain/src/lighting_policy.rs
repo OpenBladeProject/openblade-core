@@ -753,6 +753,99 @@ pub const OVERRIDE_POLICY_DISABLED: Reply =
 pub const REAPPLY_FAILED: &str =
     "The preference was saved, but the last lighting effect could not be reapplied. ";
 
+/// What managed's automatic lighting reads before it writes or keeps a
+/// renderer (`ShouldYieldAutomaticLighting` and its two companions,
+/// ServiceControlRuntime.cs 16312-16331). Managed's
+/// `experimentalLightingResumeAwaitingRequest` belongs to models this slice
+/// does not serve and is never set on the exact RZ09-0581, so it is not an
+/// input.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Yield {
+    /// The saved `AlwaysOverrideExternalLightingChanges` preference.
+    pub always_override: bool,
+    /// `ExternalChanges` contains `Lighting`: a confirmed external change.
+    pub latched: bool,
+    /// `HasCompetingLightingController`: a named competing controller.
+    pub controller: bool,
+    /// `ControllerDetectionWarning` is set: detection is incomplete.
+    pub warning: bool,
+    /// `explicitLightingOwnershipActive`: the user's last applied lit
+    /// override or step owns the renderer.
+    pub explicit: bool,
+}
+
+impl Yield {
+    /// `ShouldYieldAutomaticLighting`: whether automatic lighting stands
+    /// aside. The user's override policy is the only thing that overrides a
+    /// competing controller or a confirmed external change.
+    pub const fn yields(self) -> bool {
+        !self.always_override && (self.latched || self.controller || self.warning)
+    }
+
+    /// `ShouldDiscardRememberedLighting`: whether what OpenBlade remembers
+    /// owning (the renderer, the restore candidate, the explicit ownership)
+    /// is forgotten. It does not read the policy.
+    pub const fn discards(self) -> bool {
+        self.latched || (self.controller && !self.explicit)
+    }
+
+    /// `ShouldRelinquishLightingOwnership`: yield and discard.
+    pub const fn relinquishes(self) -> bool {
+        self.yields() && self.discards()
+    }
+
+    /// Managed's pause (`PublishLightingRecoveryPaused`): yield, but keep
+    /// what is remembered until the controller or warning goes.
+    pub const fn pauses(self) -> bool {
+        self.yields() && !self.discards()
+    }
+
+    /// `PublishLightingYield`'s message (16346-16357): `released` when a
+    /// renderer was released, otherwise a restore that did not happen.
+    pub const fn yield_message(self, released: bool) -> &'static str {
+        match (self.latched, self.controller, released) {
+            (true, _, true) => {
+                "OpenBlade released keyboard lighting control after a confirmed external lighting change."
+            }
+            (true, _, false) => {
+                "OpenBlade did not restore keyboard lighting after a confirmed external lighting change."
+            }
+            (false, true, true) => {
+                "Razer Synapse is active; OpenBlade released keyboard lighting control."
+            }
+            (false, true, false) => {
+                "Razer Synapse is active; OpenBlade did not restore keyboard lighting."
+            }
+            (false, false, true) => {
+                "OpenBlade released keyboard lighting control because other-controller detection is incomplete."
+            }
+            (false, false, false) => {
+                "OpenBlade did not restore keyboard lighting because other-controller detection is incomplete."
+            }
+        }
+    }
+
+    /// `PublishLightingRecoveryPaused`'s message (16360-16364).
+    pub const fn pause_message(self) -> &'static str {
+        if self.warning && !self.controller {
+            "OpenBlade paused automatic keyboard lighting recovery until other-controller detection succeeds."
+        } else {
+            "Razer Synapse is active; OpenBlade paused automatic keyboard lighting recovery."
+        }
+    }
+}
+
+/// Managed `DeferLightingRestore` (14730-14737): a restore refused before
+/// anything was submitted keeps its candidate.
+pub const RESTORE_DEFERRED: &str =
+    "OpenBlade is waiting for access to the laptop before restoring lighting.";
+/// Managed `RestoreLightingRendererCoreAsync`'s success (14721).
+pub const RESTORE_APPLIED: &str =
+    "OpenBlade lighting was restored after the system lifecycle change.";
+/// Managed `PublishLightingRestoreFailure`'s text (14605, 14667, 14709): a
+/// restore that failed or may have been submitted is consumed.
+pub const RESTORE_FAILED: &str = "OpenBlade lighting could not be restored after the system lifecycle change; it will not retry automatically.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1402,5 +1495,145 @@ mod tests {
         assert_eq!(pulse_elapsed(Some(10), 100), 10);
         assert_eq!(PULSE_QUEUE_LIMIT, 1024);
         assert_eq!(PULSE_QUEUE_TRIM, 256);
+    }
+}
+
+#[cfg(test)]
+mod yield_tests {
+    use super::*;
+
+    /// Managed's three predicates, transcribed from their C# text
+    /// (ServiceControlRuntime.cs 16312-16331) with
+    /// `experimentalLightingResumeAwaitingRequest` false, as on RZ09-0581:
+    /// `ControllerMayOwnLighting` is `warning || controller`.
+    fn managed(input: Yield) -> (bool, bool, bool) {
+        let Yield {
+            always_override,
+            latched,
+            controller,
+            warning,
+            explicit,
+        } = input;
+        let should_yield = !always_override && (latched || (warning || controller));
+        let should_relinquish = should_yield && (latched || controller && !explicit);
+        let should_discard = latched || (controller && !explicit);
+        (should_yield, should_relinquish, should_discard)
+    }
+
+    fn every() -> impl Iterator<Item = Yield> {
+        (0u8..32).map(|bits| Yield {
+            always_override: bits & 1 != 0,
+            latched: bits & 2 != 0,
+            controller: bits & 4 != 0,
+            warning: bits & 8 != 0,
+            explicit: bits & 16 != 0,
+        })
+    }
+
+    #[test]
+    fn the_yield_predicates_match_managed_over_the_whole_truth_table() {
+        for input in every() {
+            let (yields, relinquishes, discards) = managed(input);
+            assert_eq!(input.yields(), yields, "{input:?}");
+            assert_eq!(input.relinquishes(), relinquishes, "{input:?}");
+            assert_eq!(input.discards(), discards, "{input:?}");
+            // Managed pauses where it yields and does not discard
+            // (`RecoverFaultedLightingRendererCoreAsync`, 22690-22720).
+            assert_eq!(input.pauses(), yields && !discards, "{input:?}");
+            // Every yield either relinquishes or pauses, never both.
+            assert_eq!(input.yields(), input.relinquishes() ^ input.pauses());
+        }
+        assert_eq!(every().filter(|input| input.yields()).count(), 14);
+        assert_eq!(every().filter(|input| input.relinquishes()).count(), 10);
+    }
+
+    #[test]
+    fn the_named_rows_are_the_ones_the_runtime_relies_on() {
+        let off = Yield::default();
+        // Nothing present and nothing latched: automatic lighting proceeds.
+        assert!(!off.yields());
+        // A controller relinquishes a renderer the user did not set explicitly.
+        let controller = Yield {
+            controller: true,
+            ..off
+        };
+        assert!(controller.relinquishes());
+        // An explicit renderer beside a controller only pauses.
+        assert!(
+            Yield {
+                explicit: true,
+                ..controller
+            }
+            .pauses()
+        );
+        // A warning alone pauses, explicit or not.
+        let warning = Yield {
+            warning: true,
+            ..off
+        };
+        assert!(warning.pauses());
+        // A latch relinquishes even an explicit renderer.
+        assert!(
+            Yield {
+                latched: true,
+                explicit: true,
+                ..off
+            }
+            .relinquishes()
+        );
+        // The policy overrides all of them, but still discards on a latch.
+        let policy = Yield {
+            always_override: true,
+            latched: true,
+            controller: true,
+            warning: true,
+            ..off
+        };
+        assert!(!policy.yields() && !policy.pauses() && policy.discards());
+    }
+
+    #[test]
+    fn the_yield_and_pause_messages_are_managed_text() {
+        let controller = Yield {
+            controller: true,
+            ..Yield::default()
+        };
+        assert_eq!(
+            controller.yield_message(true),
+            "Razer Synapse is active; OpenBlade released keyboard lighting control."
+        );
+        assert_eq!(
+            controller.yield_message(false),
+            "Razer Synapse is active; OpenBlade did not restore keyboard lighting."
+        );
+        let latched = Yield {
+            latched: true,
+            controller: true,
+            ..Yield::default()
+        };
+        assert_eq!(
+            latched.yield_message(true),
+            "OpenBlade released keyboard lighting control after a confirmed external lighting change."
+        );
+        let warning = Yield {
+            warning: true,
+            ..Yield::default()
+        };
+        assert_eq!(
+            warning.yield_message(false),
+            "OpenBlade did not restore keyboard lighting because other-controller detection is incomplete."
+        );
+        assert_eq!(
+            warning.pause_message(),
+            "OpenBlade paused automatic keyboard lighting recovery until other-controller detection succeeds."
+        );
+        assert_eq!(
+            Yield {
+                warning: true,
+                ..controller
+            }
+            .pause_message(),
+            "Razer Synapse is active; OpenBlade paused automatic keyboard lighting recovery."
+        );
     }
 }
