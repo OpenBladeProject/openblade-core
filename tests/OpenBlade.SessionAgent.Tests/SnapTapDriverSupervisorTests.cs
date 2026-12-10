@@ -351,15 +351,18 @@ public sealed class SnapTapDriverSupervisorTests
     }
 
     [Fact]
-    public void ForegroundPauseRequiresDedicatedExitAndFreshUnambiguousStatus()
+    public void DesktopPauseRequiresDedicatedExitAndFreshUnambiguousStatus()
     {
         DateTimeOffset start = DateTimeOffset.UtcNow;
         var status = new SnapTapRuntimeStatus(SnapTapRuntimeState.Paused, start.AddMilliseconds(1), 123,
-            Failure: SnapTapDiagnosticFailure.Create("SnapTapWorker", "Run", "InputLoop", "ForegroundUnavailable"));
+            Failure: SnapTapDriverLoop.InputDesktopUnavailableFailure(true));
         bool Eligible(int code, SnapTapRuntimeStatus? value) =>
             SnapTapDriverSupervisor.IsCleanPause(code, value, 123, start);
 
         Assert.True(Eligible(SnapTapDriverLoop.CleanPauseExitCode, status));
+        // A focus loss on this desktop no longer ends the worker, so its old reason rearms nothing.
+        Assert.False(Eligible(8, status with { Failure = status.Failure! with { Reason = "ForegroundUnavailable" } }));
+        Assert.False(Eligible(8, status with { Failure = status.Failure! with { Stage = "HookSetup" } }));
         foreach (int code in new[] { 0, 1, 2, 3, 4, 5, 6, 7, 9 })
         {
             Assert.False(Eligible(code, status));
@@ -511,7 +514,7 @@ public sealed class SnapTapDriverSupervisorTests
         Assert.False(Eligible(8, status with { Failure = status.Failure! with { MayHaveSubmitted = true } }));
         // Each reason is admitted only at the stage that produces it.
         Assert.False(Eligible(8, status with { Failure = status.Failure! with { Stage = "InputLoop" } }));
-        Assert.False(Eligible(8, status with { Failure = status.Failure! with { Reason = "ForegroundUnavailable" } }));
+        Assert.False(Eligible(8, status with { Failure = status.Failure! with { Reason = "InputDesktopUnavailable" } }));
         Assert.False(Eligible(8, status with { Failure = status.Failure! with { Reason = "EnableFailed" } }));
         Assert.False(Eligible(8, status with { Failure = status.Failure! with { Component = "SnapTapSupervisor" } }));
     }

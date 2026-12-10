@@ -526,6 +526,8 @@ public sealed partial class SourceReviewedBladeModelTests
         // Returned for the LED38 effect GET before it is recorded, like a refusal
         // that never reaches the device.
         internal HidSessionResult<ReadOnlyMemory<byte>>? VaporChamberEffectQueryRefusal;
+        // Replaces the zone byte of 0D/81 replies, like a malformed target GET.
+        internal byte? TargetZoneOverride;
         internal byte Fan1 = 45;
         internal byte Fan2 = 45;
         internal byte[] DynamicFanRange = [0, 0, 0, 0, 0, 0, 37, 0, 45, 0, 53, 0];
@@ -619,7 +621,7 @@ public sealed partial class SourceReviewedBladeModelTests
                 (0x07, 0x12) => BatteryAck ?? arguments,
                 (0x0D, 0x82) => [arguments[0], arguments[1], Mode, IndependentFanModeFlags && arguments[1] == 2 ? SecondManual : Manual],
                 (0x0D, 0x87) => [arguments[0], arguments[1], arguments[1] == 1 ? Cpu : Gpu],
-                (0x0D, 0x81) => [arguments[0], arguments[1], arguments[1] == 1 ? Fan1 : Fan2],
+                (0x0D, 0x81) => [arguments[0], TargetZoneOverride ?? arguments[1], arguments[1] == 1 ? Fan1 : Fan2],
                 (0x0D, 0x83) => DynamicFanRange,
                 (0x07, 0x0F) or (0x0D, 0x02) or (0x0D, 0x07) or (0x0D, 0x01) => arguments,
                 _ => throw new InvalidOperationException($"Unexpected command {command.ClassId:X2}/{command.CommandId:X2}"),

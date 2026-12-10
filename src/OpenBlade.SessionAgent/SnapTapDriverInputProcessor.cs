@@ -4,16 +4,23 @@ namespace OpenBlade.SessionAgent;
 internal sealed class SnapTapDriverInputProcessor
 {
     private readonly Func<SnapTapOutputBatch, int> send;
+    private readonly Func<SnapTapOutputBatch, int> passThrough;
     private readonly SnapTapPriorityCore core;
     internal OpenBlade.Contracts.DiagnosticFailure? Failure { get; private set; }
 
+    /// <param name="send">Priority output, bound to the SnapTap target window.</param>
+    /// <param name="passThrough">
+    /// Forwards a physical event while priority is off; defaults to <paramref name="send"/>.
+    /// </param>
     internal SnapTapDriverInputProcessor(
         Func<SnapTapOutputBatch, int> send,
         TimeProvider? timeProvider = null,
-        TimeSpan? repeatInterval = null)
+        TimeSpan? repeatInterval = null,
+        Func<SnapTapOutputBatch, int>? passThrough = null)
     {
         this.send = send ?? throw new ArgumentNullException(nameof(send));
-        core = new SnapTapPriorityCore(Send, timeProvider, repeatInterval);
+        this.passThrough = passThrough ?? send;
+        core = new SnapTapPriorityCore(batch => Send(batch, this.send), timeProvider, repeatInterval);
     }
 
     internal bool Enabled => core.Enabled;
@@ -37,6 +44,8 @@ internal sealed class SnapTapDriverInputProcessor
             return false;
         }
 
+        // Only Enable and Disable change this, and the input loop calls both between strokes.
+        bool priority = core.Enabled;
         SnapTapInputResult result = core.Handle(key);
         if (core.Faulted)
         {
@@ -46,10 +55,11 @@ internal sealed class SnapTapDriverInputProcessor
         {
             // The Windows hook backend forwards the original physical event.
             // A driver hook has already consumed it, so forward it exactly once
-            // through the same typed driver output path as priority changes.
+            // through the typed driver output path: the priority path while SnapTap
+            // decides the order, otherwise the focus-free pass-through.
             try
             {
-                if (Send(new(key, default, 1)) != 1)
+                if (Send(new(key, default, 1), priority ? send : passThrough) != 1)
                 {
                     core.Poison();
                 }
@@ -69,11 +79,11 @@ internal sealed class SnapTapDriverInputProcessor
 
     internal void Poison() => core.Poison();
 
-    private int Send(SnapTapOutputBatch batch)
+    private int Send(SnapTapOutputBatch batch, Func<SnapTapOutputBatch, int> sender)
     {
         try
         {
-            int accepted = send(batch);
+            int accepted = sender(batch);
             if (accepted != batch.Count)
             {
                 Failure ??= SnapTapDiagnosticFailure.Create(
