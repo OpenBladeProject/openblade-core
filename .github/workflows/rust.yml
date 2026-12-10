@@ -876,6 +876,7 @@ jobs:
               ($lightingPolicyFanStop + 'fan_publication'),
               ($lightingPolicyFanStop + 'lighting_suppression'),
               ($lightingPolicyFanStopTriggers + 'lighting_policy'),
+              ($lightingPolicyFanStopTriggers + 'lighting_suppression'),
               ($lightingPolicyFanStopTriggers + 'fan_stop'),
               ($lightingPolicyFanStopTriggers + 'thermal_policy'),
               ($lightingPolicyFirmware + 'lighting_policy'),

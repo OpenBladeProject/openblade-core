@@ -725,8 +725,8 @@ with `service-profile-triggers-v1`): each off or on transition is recorded
 whatever the policy, and outside the low-power gate it requests the
 display-off reason for the console user, as managed's lifecycle loop does. A
 user activation on the lifecycle tick clears the reasons and what they owe,
-and a saved profile removes the reasons its policy at the current power no
-longer enables.
+and a saved profile removes the reasons its policy at the last classified power
+no longer enables.
 
 ### The override policy
 
@@ -759,16 +759,37 @@ controller.
   is managed's pending refusal. The table keeps the change and owes no write.
   A request that needs no apply (a second reason) meets the same gate.
 - A locked console session is not refused by managed's lighting write, and
-  native's write capture refuses it. The change is recorded and owed
-  (Stored, "...the write waits for the active session to be admitted.") and
-  the next request after the unlock applies it. The Service's display tick
-  records a display-off the same way. A lighting capture that admits the
-  locked session waits with the policy-on admission (L4e).
+  native's write capture refuses it. The change is recorded and owed (Stored,
+  "...the next policy request writes it once the console session is
+  unlocked."). The next suppression request applies it, whichever reason it
+  names; the display tick asks only on a transition, so it does not retry
+  the owed write, and a user activation clears it. The Service's display
+  tick records a display-off the same way. Any other refusal of the write
+  capture is the request's own refusal (Blocked): nothing is recorded or owed,
+  so the Agent that retries finds the table as it was. A lighting capture
+  that admits the locked session waits with the policy-on admission (L4e).
 - A profile save that removes the last held reason restores the lighting
-  through the full admission and the gate, and a restore that is not Applied
-  replies "Profiles were stored. Lighting restore result: ...". A restore
-  that cannot be admitted (another controller, a locked session) leaves the
-  keyboard as it is.
+  through the full admission and the gate. A save that only stored the
+  profiles replies "Profiles were stored. Lighting restore result: ..." when
+  the restore is not Applied. A save whose reconciliation ran keeps that
+  reply's status and message and appends " Lighting restore result: ...".
+  Native's reconciliation has no lighting step, so the restore always runs
+  where managed skips it for a save that changed the active application's
+  intent (`activeApplicationIntentChanged`); the keyboard would otherwise
+  stay dark. A reconciliation that left a write in doubt ends the save there:
+  nothing is written after it, as a thermal write pauses on the same record,
+  and its reply stands. A restore that cannot be admitted (another
+  controller, a locked session), and an adapter that fresh evidence does not
+  classify (managed restores only at PluggedIn, Battery or UsbC), leave the
+  keyboard as it is. The lighting members the restore confirmed are
+  published with the save, as the suppression release publishes its own. A
+  save has the recipe budget without profile triggers, as the other writers
+  have.
+- A suppression switches the keyboard off whatever the desired lighting is.
+  Managed keeps `controlsKeyboardEffect` on the projection, which this
+  model's capability table refuses, so native projects a flagged desired
+  lighting to the unflagged Off. The restore writes the desired lighting
+  itself and keeps the capability refusal for a flagged value.
 - The configured check reads the profile at the last classified power. A
   fresh Service has classified none, so an enabled reason reads as not
   enabled until a job classifies power; classifying first would read the
@@ -804,7 +825,7 @@ changes the class, query or setter IDs the codecs build, or enables
 `lighting-setters` from another feature. It also fails when a lighting policy
 file names a report, setter, job, frame, renderer handle or write permit, and
 when managed's `forceWrite` is set outside the job owner or read outside the
-two recipes.
+lighting recipe (`lighting.rs`).
 
 ## Validation still needed
 
