@@ -543,9 +543,10 @@ internal sealed partial class ExperimentalBladePort
             return saved;
 
             // Writes both admitted targets with both fan flags held at the given
-            // value, confirming each staged pair by exact equality. The untouched
-            // zone keeps its independently read value; it is compared, never
-            // admitted or written back.
+            // value, confirming each staged pair by equality. The untouched zone
+            // keeps its independently read value and is never written back; with
+            // flags at Automatic (targets-first) it is read exactly, otherwise the
+            // staged read admits both zones as before.
             async Task<(int First, int Second)> WriteConfirmedTargetsAsync((int First, int Second) target, byte flag)
             {
                 foreach (byte zone in new byte[] { 1, 2 })
