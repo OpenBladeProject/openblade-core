@@ -3,6 +3,8 @@ mod exchange;
 mod observation;
 #[cfg(feature = "agent-application-reporter-v1")]
 mod report;
+#[cfg(feature = "agent-lighting-policy-v1")]
+mod stream;
 
 use std::{cell::Cell, future::pending};
 
