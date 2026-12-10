@@ -242,12 +242,16 @@ public sealed partial class ManagedMailboxCorrectionTests
                 var failure = Assert.IsType<IOException>(error);
                 Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress, Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode);
                 Assert.Empty(Directory.EnumerateFiles(root, "receipt-*.tmp"));
+                Assert.Empty(Directory.EnumerateFiles(files.Staging!, "receipt-*.tmp"));
                 return;
             }
             var failures = Assert.IsType<AggregateException>(error).InnerExceptions;
             Assert.All(failures, failure => Assert.Equal(NativeCustodyAdmission.SharingViolation,
                 Assert.IsType<Win32Exception>(failure.InnerException).NativeErrorCode));
-            Assert.Single(Directory.EnumerateFiles(root, "receipt-*.tmp"));
+            // The kept file is in the private staging directory, never in the
+            // record folder (#1041).
+            Assert.Empty(Directory.EnumerateFiles(root, "receipt-*.tmp"));
+            Assert.Single(Directory.EnumerateFiles(files.Staging!, "receipt-*.tmp"));
         }
         finally { holder?.Dispose(); RemoveFixture(files, root); }
     }
@@ -325,7 +329,13 @@ public sealed partial class ManagedMailboxCorrectionTests
 
     private static void RemoveFixture(WindowsNativeEpochFiles files, string root)
     {
+        string? staging = files.Staging;
         files.Dispose();
-        try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        foreach (string directory in staging is null ? [root] : new[] { root, staging })
+        {
+            try { if (Directory.Exists(directory)) { Directory.Delete(directory, recursive: true); } }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 }

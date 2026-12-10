@@ -172,12 +172,23 @@ admission avoids depending on such an open (#1022):
   that each held ancestor still has its own path.
 - The admission locks, `writer.lock`, `owner\writer.lock` and
   `exclusion.lock`, are created with a protected DACL that grants full control
-  to SYSTEM and Administrators only, so a standard user cannot open them. Earlier
+  to SYSTEM and Administrators only, so a standard user cannot open them for
+  data, hold them sharing nothing or lock a byte range. That does not stop an
+  oplock: a principal that can list a lock's folder can open the lock for
+  `FILE_READ_ATTRIBUTES` alone, whatever the lock's own DACL, and take an
+  oplock through that handle. The native root and each epoch's `attempts`
+  folder are Users-listable, so `writer.lock` and `custody.lock` can be held
+  that way; `owner\` and the handoff folders are private (see the table below
+  and #1041). Earlier
   builds created the native root's `writer.lock` with the root's inherited
   DACL, which grants Users read. Setup replaces exactly that inherited
   descriptor with the private one before it takes the lock. It opens the lock
   without data access, so no share mode refuses it, and with
-  `FILE_COMPLETE_IF_OPLOCKED`, so it does not wait for a user's oplock break. A
+  `FILE_COMPLETE_IF_OPLOCKED`, so the open does not wait for a user's oplock
+  break. Its DACL write breaks a read and handle-caching oplock that a user
+  took through an attribute-only or read open, and waits for it within the
+  one-second publication bound; a holder that never acknowledges fails the
+  move as contention (742) and leaves the legacy descriptor for the next run. A
   rerun leaves a private lock unchanged, and any other descriptor refuses and is
   preserved. A user's handle opened before the change keeps its access until it
   is closed; an oplock break it does not acknowledge makes a later
@@ -227,9 +238,13 @@ promptly and never acknowledged.
 
 R = read data (`GENERIC_READ` or `FILE_GENERIC_READ`), L = list and
 `READ_CONTROL`, A = attribute-only (`READ_CONTROL`, `READ_ATTRIBUTES`,
-`SYNCHRONIZE`). Share is the open's own share mode. "Users" says whether a
-standard user can open the entry with data access today, which is what any of
-the three holds needs.
+`SYNCHRONIZE`). Share is the open's own share mode. "Users" says which holds a
+standard user can take on the entry today: "yes" means it can open the entry
+for data, so all three holds; "oplock" means it can open the entry only for
+its attributes, which its list access to the entry's folder grants whatever
+the entry's own DACL, so it can take an oplock and never acknowledge the break
+(742) but cannot hold the entry sharing nothing or lock a byte range; "no"
+means neither, because the entry's folder is private too.
 
 | Entry | Opened by | Access, share | Users |
 | --- | --- | --- | --- |
@@ -245,8 +260,8 @@ the three holds needs.
 | `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
 | `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
 | `<epoch>\attempts` and its launch/drain records | MS, SE, NS | L, read+write (directory) / R, read (records) | yes |
-| `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | no (private) |
-| `writer.lock` | MS, SE | R, none | no; yes while legacy, until Setup migrates it |
+| `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | oplock (private DACL, listable folder) |
+| `writer.lock` | MS, SE | R, none | oplock (private DACL, listable folder); yes while legacy, until Setup migrates it |
 | `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |
 | `%ProgramData%\OpenBlade\ManagedHandoff` records and locks | MS, SE | R | no (private) |
 | legacy `%ProgramData%\OpenBlade.ManagedHandoff` | MS, SE | R | its original descriptors |
@@ -268,6 +283,30 @@ retry and then fail within its bound, and makes the native Service or Agent
 fail its admission at once; SCM then restarts the Service. No admission open
 waits without a bound any more, and reading past a blocked record would admit
 custody on evidence nobody checked, so a blocked read stays fatal.
+
+The two "oplock" rows, the root's `writer.lock` and each epoch's
+`attempts\custody.lock`, have the same bounded effect through an oplock alone:
+`AcquireWriter` and `AcquireServiceCustody` report 742 after their 250 ms
+wait, the managed Service retries for about six seconds and then fails, and
+Setup fails the operation (#1041). They stay where they are for now, because
+moving them closes nothing while the same user can hold the root or
+`root.bin` with the same effect:
+
+- `writer.lock` cannot leave the root, which must stay listable because the
+  Agent enumerates the selection frontier there. It is also the lock that
+  every managed build, including one Setup rolls back to, takes for
+  Setup/Service mutual exclusion and expects in the root's exact entry
+  checks, so a new location would have to be taken together with the old
+  one, which keeps the exposure.
+- `custody.lock` could be made unholdable in place: only the two Services
+  and Setup open `<epoch>\attempts`, never the Agent, and the review on
+  #1041 found that every build admits
+  a private DACL on that folder and its records, so a protected private
+  `attempts` with a Setup migration of existing epochs (like
+  `ProtectLegacyWriterLock`) would do it.
+
+Both are to be revisited with the private-records layout at the cutover
+(#1014).
 
 This bounded failure is an accepted known limit for now. Removing it needs
 the records and the public root to become unreadable by Users, and that is
@@ -304,15 +343,69 @@ at its unpublished name, which its final path confirms, and the destination
 is unchanged. Publish then fails with `ERROR_OPLOCK_BREAK_IN_PROGRESS` (742),
 which is contention. Publish's cleanup marks its unpublished file deleted by
 handle under the same bound; when that is cancelled, or the holder shares no
-delete, the file is kept, as a power loss would keep it. Like a power loss's,
-a kept staging file is unknown evidence that fences admission until it is
-removed by hand; staging where standard users cannot list would close this
-and remains open. A rename or delete that does not return within five
-seconds of its cancellation is reported as having an unknown outcome, since
-it may still complete, and Publish leaves its file as it is. A read and handle-caching
-oplock on the folder itself does not hold up adding or replacing a record.
-These are covered on private fixtures with real attribute-only and reader
-oplocks, never acknowledged and promptly acknowledged.
+delete, the file is kept, as a power loss would keep it. A rename, delete or
+DACL write that does not return within five seconds of its cancellation is
+reported as having an unknown outcome, since it may still complete: Publish
+leaves its file as it is, and a writer lock Setup was moving is either
+private or still legacy, which a rerun moves. A read and handle-caching oplock on the folder itself does
+not hold up adding or replacing a record. These are covered on private
+fixtures with real attribute-only and reader oplocks, never acknowledged and
+promptly acknowledged.
+
+A kept file never lands in a record folder (#1041). Admission refuses any
+name it does not know there, so a file staged beside its record, which a user
+who can list the folder can hold, used to fence admission until someone
+removed it by hand, with "Unknown or unmatched native namespace evidence was
+preserved" or, on a first install, "Owner initialization requires a
+never-selected native bootstrap". The product root's records are now staged
+in `%ProgramData%\OpenBlade\NativeStaging`, inside Setup's
+installer-protected machine-data folder, on the root's volume and outside the
+root, so builds that check the root's exact entries never see it:
+
+- The staging directory has the private recipe Setup gives its machine-data
+  folder: protected, full control to SYSTEM and Administrators only. Publish
+  creates it when it is absent (a first install also creates the machine-data
+  folder with that recipe before it publishes `root.bin`), and every
+  publication checks its exact owner, DACL, path and volume through a pin that
+  denies delete sharing, so a directory anyone else made or widened is
+  refused. A standard user cannot list it, so it cannot open, and so cannot
+  hold, a file staged there.
+- A file staged there first inherits that private DACL. Just before the
+  rename, Publish writes through its handle the DACL a file created in the
+  record's folder inherits (`InheritedFileDacl`), under the same one-second
+  bound, and reads it back, so a record is never in place with the wrong DACL.
+  A private custody record keeps its own explicit recipe.
+- The rename by handle then moves the file into place in one step. A user who
+  learns the file's random name, for example from a change notification, can
+  open it by path once it has its record's DACL and hold it, and wins that
+  race reliably. The rename then fails as contention and the file stays in
+  staging, not in the record folder.
+
+Staging keeps a held file out of the record folder; it does not make the
+publication succeed. What a held publication means to its caller is
+unchanged: a native epoch transaction (`WindowsNativeEpochTransaction.Begin`)
+that fails part-way leaves its preparation behind, and what a later Begin does
+depends on where it stopped. A first install that stops before its frontier
+write is refused until explicit recovery, with `UnknownBootstrapHistory` for a
+package without the mailbox handoff and a fence error for one with it. An
+upgrade that stops there lets a later Begin succeed and leaves the abandoned
+epoch folder in the root. Once the frontier or selection is written, every
+later Begin requires explicit recovery. Begin also writes its
+evidence files in place under fixed names (`WriteEvidence`), and a user who
+holds one of those open makes Begin fail the same way without touching a
+staged file. That fence is deliberate; whether those writes should stage too,
+or an abandoned preparation of the same package should resume, is an open
+owner decision (#1062).
+
+A file kept in the staging directory has the staging directory's private
+DACL, or its record's if it was held after the DACL write. It is never read
+as evidence, and the next publication uses a new name. Setup's uninstall with
+saved-data removal deletes it with the machine-data folder. Stores whose
+folders standard users cannot list, such as the handoff storage, still stage
+beside their records, and so does LocalDev trust enrollment
+(`WindowsNativeTrustLifecycle`), whose private lock record lives under Program
+Files. A `receipt-*.tmp` that an earlier build left in the native root still
+fences admission until it is removed by hand.
 
 Setup's native epoch admission and LocalDev enrollment changes take the same
 custody without this retry. A held lock fails the operation; after Setup has

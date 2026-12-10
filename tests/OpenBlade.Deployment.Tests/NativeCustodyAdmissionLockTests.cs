@@ -133,6 +133,35 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Equal(LockDescriptor.Private, WindowsNativeEpochFiles.ClassifyAdmissionLock(Descriptor(path), identity.User));
     }
 
+    // A user can also take a read and handle-caching oplock on the legacy lock
+    // through an attribute-only open, which the move's open leaves in place
+    // and its DACL write breaks. A holder that never acknowledges fails the
+    // move within the bound as contention and leaves the legacy descriptor,
+    // and a rerun after the holder closes moves it.
+    [Fact]
+    public void SetupMoveOfAHeldLegacyWriterLockIsBounded()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string path = LegacyWriterLock(files);
+        byte[] legacy = DescriptorBytes(path);
+        Exception? error;
+        using (var holder = new AttributeOnlyOplock(path, readHandle: true))
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            error = HeldOpen(files.ProtectLegacyWriterLock);
+            Assert.InRange(clock.Elapsed, WindowsNativeEpochFiles.PublicationOplockWait - TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5));
+            Assert.True(holder.BreakRequested);
+        }
+        var failure = Assert.IsType<IOException>(error);
+        Assert.Equal("The native writer lock was not moved to its private DACL because a holder did not acknowledge an oplock break in time: "
+            + path, failure.Message);
+        Assert.Equal(NativeCustodyAdmission.OplockBreakInProgress, Assert.IsType<System.ComponentModel.Win32Exception>(failure.InnerException).NativeErrorCode);
+        Assert.Equal(legacy, DescriptorBytes(path));
+        files.ProtectLegacyWriterLock();
+        Assert.Equal(LockDescriptor.Private, WindowsNativeEpochFiles.ClassifyAdmissionLock(Descriptor(path), identity.User));
+    }
+
     // Setup's open of the store moves a legacy lock; the Service's open never
     // changes a DACL.
     [Fact]
