@@ -403,6 +403,9 @@ pub(crate) struct Animation {
     /// effects and the sequence's frames.
     #[cfg(feature = "service-lighting-effects-v2")]
     host: Host,
+    /// The deadline steps `advance` has taken, which a test bounds.
+    #[cfg(test)]
+    steps: std::cell::Cell<usize>,
 }
 
 /// The state managed's key-triggered and sequence effect objects keep.
@@ -449,6 +452,8 @@ impl Animation {
                 pulses: host::Pulses::new(),
                 timeline: None,
             },
+            #[cfg(test)]
+            steps: std::cell::Cell::default(),
         })
     }
 
@@ -507,11 +512,15 @@ impl Animation {
         let mut cursor = deadline;
         while cursor <= observed {
             cursor += self.next_delay(cursor, rate)?;
+            #[cfg(test)]
+            self.steps.set(self.steps.get() + 1);
             // A looped timeline's deadlines repeat every `span` once the
             // cursor sits on one (after the first step), so the loops the
             // pause skipped are added at once: the same deadline the
             // boundary-by-boundary walk reaches, in constant time.
-            if let Some(span) = span.filter(|_| cursor <= observed) {
+            if let Some(span) = span
+                && cursor <= observed
+            {
                 cursor += (observed - cursor) / span * span;
             }
         }

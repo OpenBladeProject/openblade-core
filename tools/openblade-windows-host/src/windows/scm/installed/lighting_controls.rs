@@ -475,10 +475,13 @@ impl Runtime {
             && let Some(stream) = owner.stream.as_mut()
         {
             let elapsed = ticks(stream.started, now);
+            // A stream with no further delay keeps a deadline still pending
+            // (an unlooped sequence's refused last frame).
             stream.next = stream
                 .animation
                 .next_delay(elapsed, rate)
-                .map(|delay| elapsed + delay);
+                .map(|delay| elapsed + delay)
+                .or(stream.next);
             lighting.wake.notify_one();
         }
     }
