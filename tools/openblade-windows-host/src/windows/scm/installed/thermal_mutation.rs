@@ -804,6 +804,26 @@ pub(super) const PENDING_PERFORMANCE: &str = "A thermal write requires read-only
 /// writer.
 pub(super) const PENDING_OTHER: &str =
     "A thermal write requires read-only reconciliation before another command can be submitted.";
+/// What a reconciliation's GPU lane showed of the driver's clock offsets
+/// (`thermal_gpu::Lane::observe`), which the drift decision judges
+/// (`thermal_drift::Tracker::judge_gpu`) and the step that takes the GPU half
+/// then reads in place of its own read.
+#[cfg(any(
+    feature = "service-profile-triggers-v1",
+    feature = "service-gpu-clock-tuning-v1"
+))]
+#[cfg_attr(not(feature = "service-gpu-clock-tuning-v1"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GpuObserved {
+    /// The lane could not look: a call was outstanding, or none could run
+    /// within the request. That is no evidence either way, so the
+    /// reconciliation writes nothing of either thermal subsystem.
+    Blind,
+    /// A read that showed no offsets.
+    NoOffsets,
+    /// A read that showed these offsets.
+    Offsets(openblade_domain::profile_set::model::GpuClockOffsets),
+}
 /// A performance step whose fresh admission refused before anything was
 /// accepted, read or submitted.
 const CURRENT_ADMISSION_UNAVAILABLE: &str =
@@ -2334,7 +2354,7 @@ struct RequestPermit {
     // What the drift decision's observation read, which the first half takes
     // for its own read (`observe_gpu`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
-    gpu_seen: Mutex<thermal_gpu::Observed>,
+    gpu_seen: Mutex<Option<GpuObserved>>,
     // The request's deadline, which bounds both GPU halves.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     deadline: Instant,
@@ -2640,7 +2660,10 @@ impl RequestPermit {
     /// Tells the drift tracker which GPU clock offsets OpenBlade manages once
     /// this step's GPU half settled: found already applied, relinquished, or
     /// confirmed by the half's `completed` result (`Half::managed_offsets`).
-    /// A half that did not settle leaves them as they were.
+    /// A write half that failed or was dropped may have landed: its target
+    /// settles at the next observation instead (`Half::submitted_offsets`),
+    /// like a preset setter's. A half that was never reached leaves them as
+    /// they were.
     #[cfg(all(
         feature = "service-profile-triggers-v1",
         feature = "service-gpu-clock-tuning-v1"
@@ -2653,17 +2676,13 @@ impl RequestPermit {
         let Some(half) = *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? else {
             return Ok(());
         };
-        let selected = match &self.gpu_clock {
-            Some(step) => Some(step.tuning),
-            None => (*self.gpu_tuning.lock().map_err(|_| io::ErrorKind::Other)?)
-                .and_then(|selection| selection.ok().flatten()),
-        };
-        if let Some(offsets) = half.managed_offsets(selected, completed.is_some_and(|c| c.applied))
+        let mut tracker = drift.lock().map_err(|_| io::ErrorKind::Other)?;
+        if let Some(offsets) = half.managed_offsets(completed.is_some_and(|c| c.applied)) {
+            tracker.own_gpu(offsets);
+        } else if completed.is_some_and(|c| !c.applied && c.failed)
+            && let Some(target) = half.submitted_offsets()
         {
-            drift
-                .lock()
-                .map_err(|_| io::ErrorKind::Other)?
-                .own_gpu(offsets);
+            tracker.submitted_gpu(target);
         }
         Ok(())
     }
@@ -2677,11 +2696,11 @@ impl RequestPermit {
     ))]
     fn observe_gpu(&self, power: i32) -> io::Result<thermal_drift::Observed> {
         let Some(lane) = self.gpu.clone() else {
-            return Ok(None);
+            return Ok(GpuObserved::NoOffsets);
         };
         let boundary = *self.gpu_boundary.lock().map_err(|_| io::ErrorKind::Other)?;
         let seen = thermal_gpu::Observer::new(lane, boundary, self.deadline).observe(power);
-        *self.gpu_seen.lock().map_err(|_| io::ErrorKind::Other)? = seen;
+        *self.gpu_seen.lock().map_err(|_| io::ErrorKind::Other)? = Some(seen);
         Ok(seen)
     }
     #[cfg(all(
@@ -2689,7 +2708,7 @@ impl RequestPermit {
         not(feature = "service-gpu-clock-tuning-v1")
     ))]
     fn observe_gpu(&self, _: i32) -> io::Result<thermal_drift::Observed> {
-        Ok(None)
+        Ok(GpuObserved::NoOffsets)
     }
     /// Whether a fresh external class `power` selects the tuning the first
     /// half was decided for (`PowerFence::admits`).

@@ -217,11 +217,16 @@ impl FanPermit {
     #[cfg(feature = "service-profile-triggers-v1")]
     fn observe_gpu(&self, power: i32) -> io::Result<thermal_drift::Observed> {
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
-        return Ok(self.gpu.as_ref().and_then(|lane| lane.observe(power)));
+        return Ok(self
+            .gpu
+            .as_ref()
+            .map_or(thermal_drift::Observed::NoOffsets, |observer| {
+                observer.observe(power)
+            }));
         #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
         {
             let _ = power;
-            Ok(None)
+            Ok(thermal_drift::Observed::NoOffsets)
         }
     }
     fn observe_power(&self, power: i32) -> io::Result<()> {

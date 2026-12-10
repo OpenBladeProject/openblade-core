@@ -799,7 +799,10 @@ async fn the_pause_survives_a_lease_an_unchanged_source_and_a_status_observation
 /// confirmation of the offsets, which the recorder's fake device does not
 /// model (managed's `InvalidateGpuClockOffsetConfirmation`,
 /// `WindowsVerifiedBladeDeviceProvider` 2154-2176 and 2250-2326); native's
-/// real lane does, and the comparison does not depend on it.
+/// real lane does, and the comparison does not depend on it. The tick after
+/// the resume is no power change either, so it carries no resume flag: the
+/// resume-hold leg (`thermal_drift`'s `a_resume_creates_no_hold_for_offsets_alone`)
+/// is covered by its tracker test.
 #[tokio::test]
 async fn offsets_another_tool_changed_in_low_power_pause_the_reconciliation_after_the_resume() {
     let managed = steps("reconciles", "sameDriftOverLowPowerOther");
@@ -832,7 +835,8 @@ async fn offsets_another_tool_changed_in_low_power_pause_the_reconciliation_afte
 
 /// The deferred resume over offsets another tool changed
 /// (`resumeUnchangedAfterDeferral` with the drift): the report that low power
-/// deferred is replayed at the resume with its resume flag, and the
+/// deferred is replayed at the resume (a lifecycle replay with no power
+/// change, so with no resume flag), and the
 /// comparison pauses it as it pauses every other reconciliation: nothing is
 /// written and Performance is marked, where over offsets nobody changed it
 /// applies the pair (`a_lease_expiry_and_a_deferred_resume_write_the_pair...`,
@@ -899,11 +903,13 @@ async fn offsets_the_device_does_not_report_do_not_pause_a_reconciliation() {
     rig.stop().await;
 }
 
-/// A profile save that changes the active rule's preset stores and pauses in
-/// managed (`sameProfileSaved`: the save compares the new intent with the
-/// drifted state it reads), where native's save applies the new preset and the
-/// tuning: a named deviation of the save path, not of reconciliations, which
-/// the rows above replay.
+/// A profile save that changes the active rule's preset, with the offsets
+/// unchanged, stores and pauses in managed (`sameProfileSaved`: it publishes
+/// the new intent before it compares, so its own preset change reads as
+/// drift), where native's save compares OpenBlade's own confirmed state and
+/// applies the new preset and the tuning: a named deviation of the save path,
+/// not of reconciliations, which the rows above replay. Over offsets another
+/// tool changed both pause (`a_profile_save_over_offsets_another_tool_changed_pauses`).
 #[tokio::test]
 async fn a_profile_save_applies_the_new_preset_where_managed_pauses() {
     let managed = steps("reconciles", "sameProfileSaved");
@@ -1134,4 +1140,273 @@ async fn fans_first_pauses_over_offsets_another_tool_changed() {
     let status = observed(&rig, 2).await;
     assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
     rig.stop().await;
+}
+
+/// Saved rules for a reconciliation that runs fans after performance: the
+/// power profile's preset 2 with a tuning, and the Game rule's fan intent.
+fn fans_rules() -> MemoryFiles {
+    let files = files_with_game(json!({"pluggedIn":{"performance":1,"fans":1}}));
+    let mut document = files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["performance"] = json!(2);
+    document["profiles"]["pluggedIn"]["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    files
+}
+
+/// Holds the next clock-offset query until `CALL_BUDGET` and a margin have
+/// passed, so the observation outlives its budget and then finishes.
+fn stall_the_next_query(fake: &Fake) -> std::thread::JoinHandle<()> {
+    let (release, hold) = std::sync::mpsc::channel();
+    fake.with(|d| d.query_hold = Some(hold));
+    let fake = fake.clone();
+    std::thread::spawn(move || {
+        while fake.with(|d| d.query_hold.is_some()) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(CALL_BUDGET + Duration::from_millis(25));
+        let _ = release.send(());
+    })
+}
+
+/// A lane that could not look at the offsets the reconciliation compares gives
+/// no verdict, so neither step writes: the observation outlives its budget and
+/// the query then returns before the fan step reaches its own fence, which
+/// would otherwise let it write beside the performance step's refusal. Both
+/// steps reply with the thermal fence's message and nothing is marked, and the
+/// next reconciliation looks afresh.
+#[tokio::test]
+async fn a_stalled_observation_refuses_both_steps_and_the_fans_do_not_write() {
+    keep_real_clock();
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(fans_rules(), 2);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    rig.get().await;
+    wired(&rig).await;
+    watch.left().await;
+    assert_eq!(rig.port.state.lock().unwrap().fans, [0, 0]);
+    changed_outside(&fake);
+    rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(40));
+    let releaser = stall_the_next_query(&fake);
+    let reply = report(&rig, 1, Some(GAME)).await;
+    releaser.join().unwrap();
+    rig.port.state.lock().unwrap().latency = None;
+    let message = reply["result"]["message"].as_str().unwrap();
+    // Both steps reply with the fence's message, which the reply joins once.
+    assert!(
+        message.contains(crate::installed::readiness::thermal_mutation::PENDING_OTHER),
+        "{message}"
+    );
+    assert!(!message.contains("changed outside OpenBlade"), "{message}");
+    let left = watch.left().await;
+    assert!(!left.firmware && !left.gpu, "{message}");
+    assert_eq!(left.offsets, (0, 0));
+    assert_eq!(rig.port.state.lock().unwrap().fans, [0, 0], "{message}");
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    // The query ended: the next reconciliation sees the offsets and pauses.
+    assert!(!fenced(&rig, CALL_BUDGET));
+    report(&rig, 2, Some(OTHER)).await;
+    let left = watch.left().await;
+    assert!(!left.firmware && !left.gpu);
+    assert_eq!(rig.port.state.lock().unwrap().fans, [0, 0]);
+    let status = observed(&rig, 3).await;
+    assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+    rig.stop().await;
+}
+
+/// An explicit `setGpuClockTuning` that is confirmed ends the pause at once,
+/// as managed's confirmed scoped intent does: the status shows no change
+/// outside OpenBlade, and the reports after it compare with the new offsets.
+#[tokio::test]
+async fn an_explicit_tuning_ends_the_pause_over_offsets_another_tool_changed() {
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    report(&rig, 2, Some(OTHER)).await;
+    let left = watch.left().await;
+    assert!(!left.firmware && !left.gpu);
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+    let reply = rig
+        .request(json!({"operation":"setGpuClockTuning","version":92,"requestId":"aaaaaaaa-bbbb-cccc-eeee-000000000077","value":{"enabled":true,"offsets":{"coreMegahertz":100,"memoryMegahertz":400}},"lifetime":0}))
+        .await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let left = watch.left().await;
+    assert_eq!((left.gpu, left.offsets), (true, (100, 400)));
+    let status = observed(&rig, 3).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    // The offsets are OpenBlade's again: the next report does not pause.
+    report(&rig, 3, Some(SAME)).await;
+    let left = watch.left().await;
+    assert_eq!(left.offsets, (100, 400));
+    let status = observed(&rig, 4).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    rig.stop().await;
+}
+
+/// A GPU half whose submission outlives its step and lands is OpenBlade's own
+/// write: the report that follows, with nothing changed outside, is not
+/// paused over it (`submitted.gpu`). The Game rule's tuning is submitted at
+/// the report and held until its budget passes.
+#[tokio::test]
+async fn a_dropped_submission_that_lands_is_not_a_change_outside_openblade() {
+    keep_real_clock();
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(two_tunings(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(OTHER)).await;
+    wired(&rig).await;
+    watch.left().await;
+    let (release, hold) = std::sync::mpsc::channel();
+    fake.with(|d| d.hold = Some(hold));
+    report(&rig, 2, Some(GAME)).await;
+    assert!(fenced(&rig, Duration::ZERO));
+    release.send(()).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while fenced(&rig, Duration::ZERO) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let left = watch.left().await;
+    assert_eq!(left.offsets, (100, 400), "the submission landed");
+    tick(&rig).await;
+    // Nothing changed outside OpenBlade: the next report applies.
+    report(&rig, 3, Some(OTHER)).await;
+    let left = watch.left().await;
+    assert_eq!(left.offsets, (125, 500));
+    assert!(left.gpu, "the report applied its tuning");
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    rig.stop().await;
+}
+
+/// The same landed submission, then another tool changes the offsets: that
+/// does pause, as it does over any offsets OpenBlade manages.
+#[tokio::test]
+async fn a_change_after_a_dropped_submission_landed_still_pauses() {
+    keep_real_clock();
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    // On battery OpenBlade relinquishes the offsets; the return submits the
+    // pair again, and that submission outlives the step.
+    unplug(&rig);
+    tick(&rig).await;
+    watch.left().await;
+    let (release, hold) = std::sync::mpsc::channel();
+    fake.with(|d| d.hold = Some(hold));
+    replug(&rig, FULL);
+    tick(&rig).await;
+    assert!(fenced(&rig, Duration::ZERO));
+    release.send(()).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while fenced(&rig, Duration::ZERO) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let left = watch.left().await;
+    assert_eq!(left.offsets, (125, 500), "the submission landed");
+    tick(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    report(&rig, 2, Some(OTHER)).await;
+    let left = watch.left().await;
+    assert!(!left.firmware && !left.gpu, "nothing is written over them");
+    assert_eq!(left.offsets, (0, 0));
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+    rig.stop().await;
+}
+
+/// A profile save that changes the active rule's preset over offsets another
+/// tool changed pauses and writes nothing, as managed's save does
+/// (`sameProfileSaved` pauses over its own preset change too, so the two agree
+/// here though not with the offsets unchanged).
+#[tokio::test]
+async fn a_profile_save_over_offsets_another_tool_changed_pauses() {
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    let mut document = rig.files.document("profiles.json");
+    document["profiles"]["applicationProfiles"][1]["overrides"]["pluggedIn"]["performance"] =
+        json!(wire("Silent"));
+    let stored = rig.request(update(8, &document["profiles"])).await;
+    assert_eq!(stored["result"]["status"], 0, "{stored}");
+    assert!(
+        stored["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("paused because the setting changed outside OpenBlade"),
+        "{stored}"
+    );
+    let left = watch.left().await;
+    assert!(!left.firmware && !left.gpu, "{stored}");
+    assert_eq!(left.offsets, (0, 0));
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+    rig.stop().await;
+}
+
+/// `offsetsDrifted.powerUnchanged`: the reconciliation at an unchanged source
+/// over offsets another tool changed writes nothing, as managed's does. The
+/// recorded row also marks Performance, because managed's state read marks
+/// the offsets before the reconciliation; native marks them at the next
+/// reconciliation that compares them, so here nothing is marked yet.
+#[tokio::test]
+async fn an_unchanged_source_over_changed_offsets_writes_nothing_and_marks_nothing_yet() {
+    let managed = steps("reconciles", "offsetsDrifted");
+    let recorded = step(&managed, "powerUnchanged");
+    assert_eq!(managed_external(&recorded), json!([0]));
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_game(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(GAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    replug(&rig, FULL);
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_eq!(
+        (left.firmware, left.gpu),
+        (
+            recorded["performanceWrites"].as_u64().unwrap() > 0,
+            recorded["gpuWrites"].as_u64().unwrap() > 0
+        )
+    );
+    assert_eq!(left.offsets, (0, 0));
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    rig.stop().await;
+}
+
+/// Two contexts with different tunings: the power profile's 125/500 and the
+/// Game rule's 100/400.
+fn two_tunings() -> MemoryFiles {
+    let files = files_with_game(
+        json!({"pluggedIn":{"performance":2,"gpuClockTuning":{"enabled":true,"offsets":{"coreMegahertz":100,"memoryMegahertz":400}}}}),
+    );
+    let mut document = files.document("profiles.json");
+    document["profiles"]["pluggedIn"]["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    files
 }
