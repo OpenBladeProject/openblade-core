@@ -53,6 +53,9 @@ pub enum Event {
     /// One lighting input step failed, as the managed mute, ambient and audio
     /// meter loops report their failures.
     LightingInput(LightingInputNotice),
+    /// One key-triggered lighting step failed, as the managed reactive loop
+    /// reports its failures.
+    LightingReactive(LightingReactiveNotice),
 }
 
 /// The failed step of one Windows power-mode apply. Win32 codes only.
@@ -139,6 +142,25 @@ pub enum LightingInputNotice {
     /// The Service publishes this frame role's ownership, but the role cannot
     /// render it. Recorded once while the reason lasts.
     FramesIneligible(LightingInputRole, FramesIneligibility),
+}
+
+/// How a key-triggered lighting step failed. Win32 codes and error kinds only:
+/// no notice names a key, a device or a timing.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum LightingReactiveNotice {
+    /// The keyboard input sink could not start, with its Win32 error; the role
+    /// retries it while the Service publishes key-triggered ownership.
+    WatchFailed(u32),
+    /// The input sink ended without being stopped; the role starts it again.
+    WatchEnded,
+    /// A pulse request did not complete: the exchange or its Service
+    /// verification failed. The pulses waiting behind it are dropped.
+    RequestFailed(io::ErrorKind),
+    /// The Service answered a pulse with this `ControlOperationStatus` where
+    /// the role needs Applied. The pulses waiting behind it are dropped.
+    NotAccepted(u8),
+    /// The pulse queue was full, so the oldest pulses were dropped.
+    Overflowed,
 }
 
 /// Why a frame role cannot render the configuration the Service published.

@@ -51,6 +51,9 @@ gpu-close = ["windows-sys/Wdk_System_Threading", "windows-sys/Win32_System_Kerne
 # display sampler through GDI. They need no windows-sys feature beyond the base
 # set; the Core Audio interfaces are declared in the module.
 lighting-input = []
+# The current-user keyboard input sink of the key-triggered lighting role: a
+# message-only window registered for observe-only keyboard Raw Input.
+lighting-reactive-input = ["windows-sys/Win32_UI_Input"]
 
 foreground-watcher = ["windows-sys/Win32_UI_Accessibility"]
 foreground-watcher-replay = ["foreground-watcher"]

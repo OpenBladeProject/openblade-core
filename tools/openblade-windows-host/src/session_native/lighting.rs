@@ -11,6 +11,8 @@ use crate::session_native::service_client::StatusUpdate;
 
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(super) mod input;
+#[cfg(feature = "agent-lighting-reactive-v1")]
+pub(super) mod reactive;
 #[cfg(feature = "agent-lighting-policy-v1")]
 pub(super) mod suppression;
 
@@ -39,6 +41,10 @@ pub(super) fn verified(
 /// A refusal (`success` false) is an error, as managed's `ValidateResponse`
 /// throws `InvalidDataException` for it, so it ends the evaluation like any
 /// other failed request.
+#[cfg(any(
+    feature = "agent-lighting-policy-v1",
+    feature = "agent-lighting-input-v1"
+))]
 pub(super) fn decode_reply(reply: &[u8], request_id: &str) -> io::Result<u8> {
     status_of(Response::decode(reply, request_id)?)
 }

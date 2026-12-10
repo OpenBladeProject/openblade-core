@@ -100,13 +100,15 @@ try {
         # commands and identity frame. fan_stop_automatic_vectors reads the managed automatic
         # Stop cool-timer vectors. All eight compile only with the fan-stop feature.
         # lighting_power_policy_decode reads managed's lighting power policy shapes with the
-        # profile-set feature.
+        # profile-set feature. reactive_key_map_vectors reads the managed key-triggered lighting
+        # key map and device classification vectors.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
             'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
-            'fan_stop_guardian_vectors', 'fan_stop_automatic_vectors', 'lighting_power_policy_decode')
+            'fan_stop_guardian_vectors', 'fan_stop_automatic_vectors', 'lighting_power_policy_decode',
+            'reactive_key_map_vectors')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
@@ -297,7 +299,7 @@ try {
             # and the pure profile-set rules for managed's OrdinalIgnoreCase. fan-stop-port,
             # the InpOut mailbox port, adds nothing beyond it. control-hid-feature-report, the
             # shared control HID feature-report transport, adds only the HID and ConfigMgr modules.
-            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,lighting-input=,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu') {
+            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,lighting-input=,lighting-reactive-input=windows-sys/Win32_UI_Input,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu') {
                 throw "Unreviewed openblade-platform-windows features: $platformFeatures"
             }
         }
