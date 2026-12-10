@@ -814,7 +814,15 @@ use it. Preserve all unrelated worktrees and checkout changes.
     warnings is not proof of expired credentials: retry the exact read with
     approved host access, and ask for reauthentication only if that also
     fails.
-12. Branch cleanup is part of finishing every task that creates or uses a task
+12. Every pull request gets an independent review of its final product diff
+    before it merges, from a model other than the one that wrote the change.
+    Auto-merge does not replace that review: enable it only after the review
+    and any resulting fixes are done, and turn it off while a review is
+    pending. Verify each finding against the code before acting on it. A fix
+    for a confirmed medium or higher production-logic finding gets a review of
+    that delta; refreshing from `main`, version bumps, and changelog-only
+    edits need no further review.
+13. Branch cleanup is part of finishing every task that creates or uses a task
     branch, including local-only work and merged or closed pull requests.
     - Before handing back, verify the task's final state, the exact local and
       remote tips, and all linked worktrees. For landed work, prove the tips

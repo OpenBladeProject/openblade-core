@@ -872,7 +872,18 @@ async fn an_input_animation_that_draws_nothing_is_recovered_once() {
     assert!(rig.runtime.recovery_owed_for_tests());
     assert!(!rig.runtime.lighting_latched_for_tests());
     assert_eq!(ownership(&rig).await, 9);
-    tick(&rig, Instant::now()).await;
+    // The paused clock only brought the second cycle forward. The recovery
+    // runs on the real clock: a paused one can auto-advance past its budget
+    // while the fixture's blocking reads run on a loaded host. A tick that
+    // finds the operation gate busy skips and leaves the recovery owed, so
+    // give it a few ticks; it still draws exactly once.
+    tokio::time::resume();
+    for _ in 0..5 {
+        if !rig.runtime.recovery_owed_for_tests() {
+            break;
+        }
+        tick(&rig, Instant::now()).await;
+    }
     assert_eq!(frames(&rig).len(), drawn + 1, "the recovery drew");
     assert!(rig.runtime.recovered_for_tests());
     rig.stop().await;

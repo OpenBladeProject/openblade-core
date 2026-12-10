@@ -12,6 +12,29 @@ public interface IDiagnosticArchiveProvider
         CancellationToken cancellationToken);
 }
 
+internal interface IHidDescriptorDiagnosticSource
+{
+    HidDescriptorDiagnosticReport Capture(
+        ushort vendorId,
+        ushort productId,
+        CancellationToken cancellationToken);
+}
+
+internal sealed class WindowsHidDescriptorDiagnosticSource : IHidDescriptorDiagnosticSource
+{
+    internal static WindowsHidDescriptorDiagnosticSource Instance { get; } = new();
+
+    private WindowsHidDescriptorDiagnosticSource()
+    {
+    }
+
+    public HidDescriptorDiagnosticReport Capture(
+        ushort vendorId,
+        ushort productId,
+        CancellationToken cancellationToken) =>
+        WindowsHidEnumerator.CaptureDescriptorDiagnostics(vendorId, productId, cancellationToken);
+}
+
 public sealed record DiagnosticHostMetadata(
     DiagnosticVersions Versions,
     IReadOnlyCollection<string> SensitiveTokens,
@@ -302,6 +325,7 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
     private readonly DiagnosticHistory history;
     private readonly IDiagnosticMetadataSource metadataSource;
     private readonly FirmwareQueryDiagnostics queryDiagnostics;
+    private readonly IHidDescriptorDiagnosticSource hidDescriptors;
 
     public DiagnosticArchiveProvider(
         IServiceControlRuntime runtime,
@@ -322,13 +346,15 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
         IServiceControlRuntime runtime,
         DiagnosticHistory history,
         IDiagnosticMetadataSource metadataSource,
-        FirmwareQueryDiagnostics queryDiagnostics)
+        FirmwareQueryDiagnostics queryDiagnostics,
+        IHidDescriptorDiagnosticSource? hidDescriptors = null)
     {
         this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         this.history = history ?? throw new ArgumentNullException(nameof(history));
         this.metadataSource = metadataSource
             ?? throw new ArgumentNullException(nameof(metadataSource));
         this.queryDiagnostics = queryDiagnostics ?? throw new ArgumentNullException(nameof(queryDiagnostics));
+        this.hidDescriptors = hidDescriptors ?? WindowsHidDescriptorDiagnosticSource.Instance;
     }
 
     public async Task<DiagnosticArchive> CreateAsync(
@@ -382,6 +408,9 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
         {
             FirmwareQueries = queryDiagnostics.Snapshot(),
             ServiceHistory = historySnapshot,
+            HidDescriptors = CaptureHidDescriptors(
+                RazerBladeModelCatalog.Find(status.Firmware?.ModelNumber),
+                cancellationToken),
         };
 
         await using var destination = new MemoryStream();
@@ -394,6 +423,43 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
 
         string fileName = $"OpenBlade-diagnostics-{metadata.CapturedAt.UtcDateTime:yyyyMMdd-HHmmssZ}.zip";
         return new DiagnosticArchive(fileName, destination.ToArray());
+    }
+
+    // Static descriptor caps let owners of models without a reviewed keyboard
+    // MCU image supply report geometry. Only the recognized model's exact
+    // VID/PID is enumerated; the section admits no capability.
+    private HidDescriptorDiagnosticReport CaptureHidDescriptors(
+        RazerBladeModelInfo? model,
+        CancellationToken cancellationToken)
+    {
+        if (model is null
+            || !ushort.TryParse(
+                model.UsbVendorId,
+                System.Globalization.NumberStyles.AllowHexSpecifier,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out ushort vendorId)
+            || !ushort.TryParse(
+                model.UsbProductId,
+                System.Globalization.NumberStyles.AllowHexSpecifier,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out ushort productId))
+        {
+            return HidDescriptorDiagnosticReport.ModelNotRecognized();
+        }
+
+        try
+        {
+            return hidDescriptors.Capture(vendorId, productId, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // A diagnostic section must not fail the whole export.
+            DiagnosticTrace.TraceException(nameof(DiagnosticArchiveProvider), nameof(CaptureHidDescriptors), exception);
+            return HidDescriptorDiagnosticReport.CollectionFailed(
+                model.UsbVendorId,
+                model.UsbProductId,
+                exception);
+        }
     }
 
     private static DiagnosticDeviceIdentity CreateDeviceIdentity(

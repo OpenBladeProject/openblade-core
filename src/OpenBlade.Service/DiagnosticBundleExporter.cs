@@ -88,6 +88,7 @@ public sealed record DiagnosticBundle(
 {
     internal IReadOnlyList<FirmwareQueryDiagnostic>? FirmwareQueries { get; init; }
     internal DiagnosticHistorySnapshot? ServiceHistory { get; init; }
+    internal HidDescriptorDiagnosticReport? HidDescriptors { get; init; }
 }
 
 public static class DiagnosticBundleExporter
@@ -151,6 +152,19 @@ public static class DiagnosticBundleExporter
                 archive,
                 "firmware-queries.json",
                 queries,
+                sensitiveTokens: [],
+                cancellationToken,
+                jsonOptions: VerificationJsonOptions);
+        }
+        if (bundle.HidDescriptors is { } hidDescriptors)
+        {
+            // Closed typed descriptor metadata: hex usages, byte lengths and
+            // MI_xx/Colxx tokens only, never a device path, instance ID or
+            // serial. Substring redaction would corrupt short hex values.
+            await WriteJsonEntryAsync(
+                archive,
+                "hid-descriptors.json",
+                hidDescriptors,
                 sensitiveTokens: [],
                 cancellationToken,
                 jsonOptions: VerificationJsonOptions);

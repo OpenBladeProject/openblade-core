@@ -207,7 +207,8 @@ host admission. HID failures include candidate-open errors and
 identity-match counters. `usedRecentlyVerifiedDevice` shows when the service
 preserved a recently verified device through a transient probe failure.
 
-Export reads cached evidence without probing hardware again. Before the first
+`device-verification.json` comes from cached evidence; export does not probe
+the device again for it. Before the first
 probe, both attempts are `null`. Identity values use the export's sensitive-token
 redaction; exception evidence contains only the type and error code. Device
 paths, serial numbers, exception messages, and raw HID reports are not collected
@@ -259,6 +260,19 @@ Transport and framing failures retain typed failure details instead of an
 untrusted response. Serial queries, device paths and full HID reports are
 excluded. Exporting makes no additional hardware requests and does not change
 write admission.
+
+`hid-descriptors.json` lists the static HID descriptor capabilities of the
+recognized model's exact USB VID/PID: each collection's interface (`MI_xx`) and
+collection (`Colxx`), usage page and usage, input, output and feature report
+lengths, and the input button and value caps per report ID (usage page, usage
+or usage range, bit field, and for values bit size, count and logical range).
+It gives report geometry for models without a reviewed keyboard MCU image. The
+service reads it through zero-access handles and preparsed descriptor data
+only: it reads no input report, sends no report, and does not contend with the
+control handle or keyboard input. Device paths, instance IDs and serials are
+not recorded. A collection that disappears or fails to read keeps its
+`OpenFailed` or `ReadFailed` status with the error code. This is descriptor
+metadata, not a traffic recording, and admits no capability.
 
 For adapter classification, use the [pinned Synapse wattage definitions](synapse-adapter-wattage.md)
 first. The reply contains both connected and recommended wattage; insufficient
