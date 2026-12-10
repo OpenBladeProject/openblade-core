@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- **Export diagnostics** now includes how your laptop's keyboard and other Razer controls report their keys, on every supported Blade. This helps add features such as the function-key choice to models where Razer's files don't show it. ([#1066](https://github.com/OpenBladeProject/openblade-core/pull/1066))
+
 ### Fixed
 
 - Keyboard lighting that turns off with the display now comes back on after waking from sleep, even when OpenBlade cannot identify the power adapter right away. Before, the keyboard could stay off until the OpenBlade service restarted. Reported on the Blade 16 (2026, RZ09-0581). ([#1058](https://github.com/OpenBladeProject/openblade-core/pull/1058))
