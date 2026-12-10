@@ -8,10 +8,11 @@
 //! compares the sections whose commands it implements (device, control
 //! envelope, the 00/84 query, brightness, logo, the 03/0B matrix with its
 //! source layout pin, regional projection fingerprint and known answer, and
-//! Off and Static among the supported effects) and refuses every lighting
-//! write when any differs or a pin fails. The Driver-mode setters belong to
-//! the keyboard Driver-mode owner's own admission; the animated effects and
-//! refresh rates to the slice that renders them, under the same pin.
+//! the supported effects, each listed by name: `lists` admits an effect only when
+//! the pinned manifest lists it) and refuses every lighting write when any
+//! differs or a pin fails. The Driver-mode setters belong to the keyboard
+//! Driver-mode owner's own admission; every effect the Service renders is a
+//! frame of the 03/0B matrix report compared here, under the same pin.
 //! Managed validates the oracle only in its tests; native requires it in
 //! production too, since no manifest section names 00/86 or 03/0A.
 use super::{DEVICE, MODEL, lighting_layout};
@@ -36,7 +37,7 @@ const MANIFEST: &[u8] = include_bytes!(
     "../../../../../../src/OpenBlade.Protocol/Fixtures/Rz09_0581_02e0_3_01_LightingSemanticAdmission.json"
 );
 /// Managed `ApprovedSemanticAdmissionFixtureSha256`.
-const APPROVED_SHA256: &str = "9F70CE8889361D153D50BDAA14E414A71CEDEF54BD3D5FE4B6EE612BE3DEED31";
+const APPROVED_SHA256: &str = "5B73F15B0EBC1BFCFEC9710013FDB9B2D44EE2054E863C0E51261B23A181691F";
 /// The managed embedded resource `Rz09_0581_02e0_3_01_LightingProduction.json`.
 const ORACLE: &[u8] = include_bytes!(
     "../../../../../../src/OpenBlade.Protocol/Fixtures/Rz09_0581_02e0_3_01_LightingProduction.json"
@@ -92,6 +93,38 @@ const KNOWN_ANSWER_COLOR: Rgb = Rgb {
 pub(crate) fn approved() -> bool {
     static APPROVED: OnceLock<bool> = OnceLock::new();
     *APPROVED.get_or_init(|| approves(MANIFEST, ORACLE))
+}
+
+/// Whether the pinned manifest lists `effect` among its supported effects
+/// (managed `SemanticAdmissionMatches` compares the whole list), by the
+/// name the manifest writes. Native admits an effect only when the manifest
+/// it embeds lists it, so an effect the manifest does not list is refused
+/// whatever the renderer can draw.
+pub(crate) fn lists(effect: &str) -> bool {
+    static LISTED: OnceLock<Vec<String>> = OnceLock::new();
+    LISTED
+        .get_or_init(|| listed(MANIFEST))
+        .iter()
+        .any(|listed| listed == effect)
+}
+
+/// The names in `manifest`'s `supportedEffects`; none for a manifest that
+/// is not the pinned one.
+fn listed(manifest: &[u8]) -> Vec<String> {
+    if sha256(manifest) != APPROVED_SHA256 {
+        return Vec::new();
+    }
+    serde_json::from_slice::<Value>(manifest)
+        .ok()
+        .and_then(|manifest| {
+            manifest["supportedEffects"].as_array().map(|effects| {
+                effects
+                    .iter()
+                    .filter_map(|effect| effect.as_str().map(str::to_owned))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// Whether `manifest` and `oracle` both admit the reviewed source maps.

@@ -39,6 +39,9 @@ mod lighting;
 mod lighting_admission;
 #[cfg(feature = "service-lighting-v1")]
 mod lighting_effects;
+#[cfg(feature = "service-lighting-effects-v2")]
+#[allow(unused_imports)] // Shared with the standalone discovery binary.
+pub(crate) use lighting_effects::Timeline;
 #[cfg(all(test, feature = "service-lighting-v1"))]
 #[allow(unused_imports)] // Used by the installed readiness tests only.
 pub(crate) use lighting_effects::tests::{Failing as FailingRandom, Scripted as ScriptedRandom};
@@ -59,7 +62,7 @@ pub(crate) use lighting::{
 };
 #[cfg(feature = "service-lighting-v1")]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
-pub(crate) use lighting_admission::approved as lighting_approved;
+pub(crate) use lighting_admission::{approved as lighting_approved, lists as lighting_lists};
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]

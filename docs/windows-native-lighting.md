@@ -1,4 +1,4 @@
-# Native Service keyboard lighting (slices L1 to L4a)
+# Native Service keyboard lighting (slices L1 to L4c)
 
 A Service built with `service-lighting-v1` serves `setLightingOverride` on
 exact RZ09-0581 (`1532:02E0`). Slice L1 admits the keyboard Off with every
@@ -53,7 +53,7 @@ through 1 to 255.
 
 Admission mirrors managed `ProductionLightingEvidenceSource.IsProductionLightingImplementationApproved`
 (`ProductionLightingFactory.cs:74`): the embedded semantic admission manifest
-must hash to managed's approved SHA-256 (`9F70CE88...DEED31`), and its device,
+must hash to managed's approved SHA-256 (`5B73F15B...81691F`), and its device,
 control envelope, device-mode, brightness, logo and matrix sections, with Off
 and Static among the supported effects, must equal what the native codec
 builds (`performance/lighting_admission.rs`). The matrix section is rebuilt
@@ -822,6 +822,90 @@ controller.
 - A suppression request checks the classified power class again when its
   write job runs: a class that changed in between writes nothing.
 
+## Host-rendered effects (slice L4c)
+
+`service-lighting-effects-v2` implies `service-lighting-v1` and adds the
+effects managed renders on the host: Reactive, Ripple, Ambient Awareness,
+Audio Meter and an imported Sequence. Each draws through the same 03/0B matrix
+frame, 03/0A handshake and collection as the streamed effects, so no command,
+report or setter is new (`the_host_rendered_effects_build_no_command`). Package readers refuse the feature and its capability
+marker by name.
+
+### Admission
+
+Audio Meter and Sequence are listed in the semantic admission manifest
+(`Rz09_0581_02e0_3_01_LightingSemanticAdmission.json`), amended in its own
+commit with managed's list and both pins, with evidence in
+`evidence/source-reviewed-blades/2026-12-09-rz09-0581-host-rendered-effects-admission.json`.
+The evidence is the code: managed builds Audio Meter as the Ambient Awareness
+session-frame effect, whose frames and a Sequence's decoded frames both reach
+the device only through `WriteMatrixCoreAsync`, which projects the frame and
+sends the admitted 03/0B report. Reactive and Ripple were already listed.
+A request is admitted only when the manifest it embeds lists its
+effect (`lighting_lists`, applied in `target` for Off and for every lit
+effect): `a_request_for_an_effect_the_manifest_omits_sends_nothing` pins that
+a request for an unlisted effect is stored and refused with nothing sent, and
+`only_the_effects_the_manifest_lists_are_admitted` and
+`the_renderers_effect_names_are_the_manifests` fail if the manifest and the
+renderers' names differ (a new effect variant needs an ordinal there and a
+raised `VARIANTS`, and then the test requires it drawn and listed). A Sequence naming another layout is stored and refused, as
+managed's effect constructor refuses it.
+
+### What each effect shows before input arrives
+
+Key pulses, session frames and the mute overlay belong to the input slice.
+Until then Reactive and Ripple draw their idle frame (black, per-key content)
+and keep it alive on the 5 s idle interval at either refresh rate, and Ambient
+Awareness and Audio Meter draw uniform black once and hold: managed's
+`GetNextFrameDelay` is null, so its stream ends and nothing keeps the frame
+alive. The seam is `Animation::pulse`, which records a pulse exactly as
+managed's `Pulse` does (the layout holes refuse it) and is exercised by the
+vectors.
+
+### Timing
+
+Managed's `NextFrameDelay` moved from `Effect` to `Animation`, because the
+key-triggered effects and the sequence derive it from state: the active
+pulses, or the timeline's frame position. `Animation::next_delay` and
+`advance` return `None` for an effect with no further frame; the stream's
+deadline is then `None` and the loop waits to be woken. Reactive and Ripple
+follow the selected refresh rate (`UsesSelectableCadence`); the session frame
+and the sequence do not. A Sequence plays its decoded frames in whole
+milliseconds, wraps when it loops, ends after drawing its last frame when it
+does not, and holds a single frame.
+
+### Records
+
+The capability record gains a `lightingEffects` group publishing
+Reactive, Ripple, Ambient Awareness, Audio Meter and Sequence beside the
+streamed effects, and the ownership states 4, 10, 11, 12 and 14 follow the
+renderer. `supportsUniformLightingFrames` stays false: the session frames
+that would use it are not accepted yet.
+
+### Differences from managed
+
+- Native starts a stream's first deadline from elapsed time zero, as the
+  streamed effects do, not from the elapsed time at the stream's start.
+- Without the input slice no pulse or session frame can arrive, so a
+  Reactive or Ripple renderer never leaves its idle frame.
+- A held renderer with no further deadline (Ambient Awareness, Audio Meter, a
+  single-frame or ended Sequence) still has its competing-controller check on
+  every origin tick (500 ms), which captures the request's full admission each
+  time, where Static takes its capture at the keepalive cadence. Managed
+  relinquishes lighting on a competing controller from its periodic
+  observation loop every 15 s, so native checks more often than managed. The
+  capture is kept because a separate cadence would need new state in the
+  shared owner.
+- After a pause the stream's deadline is caught up exactly as managed's
+  `AdvanceFrameDeadline` walks it, boundary by boundary; a looped Sequence
+  adds whole loops at once (the deadlines repeat every loop once the cursor is
+  on one) so a long pause costs constant time under the operation gate. The
+  skip is pinned equal to the walk (`skipping_loops_equals_the_boundary_walk`)
+  and a 12 hour pause over 1363 one-millisecond frames
+  (`a_long_pause_is_caught_up_in_bounded_steps`).
+- A refused chance at or past an unlooped Sequence's end keeps its deadline,
+  so the last frame is drawn once a reading admits it.
+
 ## Guards
 
 `lighting_guard_tests.rs` fails when non-test source names a lighting setter,
@@ -831,7 +915,8 @@ changes the class, query or setter IDs the codecs build, or enables
 `lighting-setters` from another feature. It also fails when a lighting policy
 file names a report, setter, job, frame, renderer handle or write permit, and
 when managed's `forceWrite` is set outside the job owner or read outside the
-lighting recipe (`lighting.rs`).
+lighting recipe (`lighting.rs`). The host-rendered effects' files name no report,
+command ID, setter, job, frame encoder or write permit.
 
 ## Validation still needed
 
@@ -857,6 +942,9 @@ transport, which no laptop has run:
   (the up-to-1 s inventory delay).
 - Keyboard brightness steps up and down from lit and from Off, with the
   brightness keys' rate of repetition.
+- Reactive, Ripple, Ambient Awareness, Audio Meter and a Sequence of one frame,
+  several frames, looped and not: what the keyboard shows before any input
+  arrives, and that the held effects stay lit without a keepalive.
 
 Record the keyboard device mode (Normal or Driver) of each run. Managed
 writes these commands in Driver mode; a Service without
@@ -866,10 +954,10 @@ is composed, run the checks in both modes.
 
 ## Follow-ups
 
-- Reactive, Ripple, AmbientAwareness, AudioMeter, Sequence, the Session
-  Agent frame operations (`pulseReactiveKey`, `pushAmbientLightingFrame`,
-  `setPlaybackMuteIndicator`), the restore loop and the
-  Dynamic Lighting advisory observation.
+- The Session Agent frame operations (`pulseReactiveKey`,
+  `pushAmbientLightingFrame`, `setPlaybackMuteIndicator`) that feed the
+  host-rendered effects, the restore loop and the Dynamic Lighting advisory
+  observation.
 - Lighting in power-source transitions and profile reconciliation, the
   periodic lighting read, and managed's low-power Off and resume restore.
 - The native fixture-manifest corpus for lighting must land before lighting

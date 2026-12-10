@@ -23,10 +23,15 @@ public sealed class NativeLightingEffectVectorTests
         + "durations by name) with a scripted palette selector that returns random in "
         + "order and a Tidal pair seed in hex, renders it at each elapsed tick, and "
         + "records for each sample GetNextFrameDelay, ApplyRefreshRateToDelay at 30 Hz "
-        + "and 60 Hz, the canvas frame as RGB hex, and the SHA-256 of the encoded "
+        + "and 60 Hz, the canvas frame as RGB hex, whether it carries logical key colors, and the SHA-256 of the encoded "
         + "feature report (transaction 1) projected onto layout bytes 0 and 255; draws "
         + "is how many selections the row used. An advance row records "
-        + "AdvanceFrameDeadline for the effect at the rate.";
+        + "AdvanceFrameDeadline for the effect at the rate. A hosted row (Reactive, Ripple, "
+        + "AmbientAwareness, AudioMeter and Sequence) is also built as CreateEffect builds it; "
+        + "its pulses, as slot and tick, reach a key-triggered effect through Pulse before the "
+        + "samples, refusedSlots lists the slots offered to Pulse with whether each was refused, "
+        + "a null delay is an effect with no further frame, and a Sequence's timeline is the "
+        + "canonical base64 with its loop flag.";
 
     private static readonly byte[] Layouts = [0, 255];
 
@@ -51,14 +56,14 @@ public sealed class NativeLightingEffectVectorTests
         foreach (JsonNode? entry in rows)
         {
             JsonObject row = entry!.AsObject();
-            JsonNode observed = Replay(row);
+            JsonNode? observed = Replay(row);
             if (!string.IsNullOrEmpty(output))
             {
                 row["expect"] = observed;
             }
             else if (!JsonNode.DeepEquals(row["expect"], observed))
             {
-                failures.Add($"{row["name"]}: {observed.ToJsonString()}");
+                failures.Add($"{row["name"]}: {observed?.ToJsonString() ?? "null"}");
             }
         }
 
@@ -75,13 +80,18 @@ public sealed class NativeLightingEffectVectorTests
         Assert.Empty(failures);
     }
 
-    private static JsonNode Replay(JsonObject row) => (string)row["kind"]! switch
+    private static JsonNode? Replay(JsonObject row) => (string)row["kind"]! switch
     {
         "constants" => new JsonObject
         {
             ["animatedFrameInterval"] = Pid02E0LightingTiming.AnimatedFrameInterval.Ticks,
             ["sixtyHzInterval"] = ProductionLightingPort.RefreshInterval(LightingRefreshRate.SixtyHz).Ticks,
             ["idleKeepaliveInterval"] = Pid02E0LightingTiming.IdleKeepaliveInterval.Ticks,
+            ["rippleDuration"] = Pid02E0RippleEffect.Duration.Ticks,
+            ["reactiveFadeDurations"] = new JsonArray(
+                Enum.GetValues<ReactiveLightingDuration>()
+                    .Select(duration => (JsonNode)ProductionLightingPort.ReactiveFadeDuration(duration).Ticks)
+                    .ToArray()),
             ["spectrumCycle"] = Pid02E0LightingTiming.SpectrumCycle.Ticks,
             ["breathingCycle"] = Pid02E0LightingTiming.BreathingCycle.Ticks,
             ["tidalCycle"] = Pid02E0TidalOracle.CycleDuration.Ticks,
@@ -91,23 +101,71 @@ public sealed class NativeLightingEffectVectorTests
                     .ToArray()),
         },
         "frames" => Frames(row),
-        "advance" => ProductionLightingPort.AdvanceFrameDeadline(
-            Build(row["effect"]!.AsObject(), row, () => { }),
-            TimeSpan.FromTicks((long)row["deadline"]!),
-            TimeSpan.FromTicks((long)row["observed"]!),
-            Enum.Parse<LightingRefreshRate>((string)row["rate"]!))!.Value.Ticks,
+        "advance" => Advance(row),
         _ => throw new InvalidOperationException($"Unknown row kind {row["kind"]}."),
     };
+
+    private static JsonNode? Advance(JsonObject row)
+    {
+        IPid02E0LightingEffect effect = Build(row["effect"]!.AsObject(), row, () => { });
+        Pulse(effect, row);
+        // The port passes its selected rate only to the effects that follow it.
+        LightingRefreshRate? rate = SelectableCadence(row["effect"]!.AsObject())
+            ? Enum.Parse<LightingRefreshRate>((string)row["rate"]!)
+            : null;
+        TimeSpan? next = ProductionLightingPort.AdvanceFrameDeadline(
+            effect,
+            TimeSpan.FromTicks((long)row["deadline"]!),
+            TimeSpan.FromTicks((long)row["observed"]!),
+            rate);
+        return next is { } value ? value.Ticks : null;
+    }
+
+    // Managed's UsesSelectableCadence: not the session frame or the sequence.
+    private static bool SelectableCadence(JsonObject spec) =>
+        (string)spec["kind"]! is not ("AmbientAwareness" or "AudioMeter" or "Sequence");
+
+    // Offers the row's pulses to a key-triggered effect, then returns for each
+    // slot in refusedSlots whether Pulse refused it.
+    private static JsonArray? Pulse(IPid02E0LightingEffect effect, JsonObject row)
+    {
+        if (effect is not IPid02E0KeyTriggeredLightingEffect keyed)
+        {
+            return null;
+        }
+
+        foreach (JsonNode? pulse in row["pulses"]?.AsArray() ?? [])
+        {
+            keyed.Pulse((int)pulse!["slot"]!, TimeSpan.FromTicks((long)pulse["at"]!));
+        }
+
+        var refused = new JsonArray();
+        foreach (JsonNode? slot in row["refusedSlots"]?.AsArray() ?? [])
+        {
+            try
+            {
+                keyed.Pulse((int)slot!, TimeSpan.Zero);
+                refused.Add(false);
+            }
+            catch (ArgumentException)
+            {
+                refused.Add(true);
+            }
+        }
+
+        return refused;
+    }
 
     private static JsonObject Frames(JsonObject row)
     {
         int draws = 0;
         IPid02E0LightingEffect effect = Build(row["effect"]!.AsObject(), row, () => draws++);
+        JsonArray? refused = Pulse(effect, row);
         var samples = new JsonArray();
         foreach (JsonNode? tick in row["elapsed"]!.AsArray())
         {
             TimeSpan elapsed = TimeSpan.FromTicks((long)tick!);
-            TimeSpan delay = effect.GetNextFrameDelay(elapsed)!.Value;
+            TimeSpan? next = effect.GetNextFrameDelay(elapsed);
             Pid02E0MatrixFrame frame = effect.RenderFrame(elapsed);
             var reports = new JsonArray();
             foreach (byte layout in Layouts)
@@ -119,11 +177,16 @@ public sealed class NativeLightingEffectVectorTests
 
             samples.Add(new JsonObject
             {
-                ["delay"] = delay.Ticks,
-                ["thirtyHz"] = ProductionLightingPort.ApplyRefreshRateToDelay(
-                    effect, delay, LightingRefreshRate.ThirtyHz).Ticks,
-                ["sixtyHz"] = ProductionLightingPort.ApplyRefreshRateToDelay(
-                    effect, delay, LightingRefreshRate.SixtyHz).Ticks,
+                ["delay"] = next?.Ticks,
+                ["thirtyHz"] = next is { } delay
+                    ? ProductionLightingPort.ApplyRefreshRateToDelay(
+                        effect, delay, LightingRefreshRate.ThirtyHz).Ticks
+                    : null,
+                ["sixtyHz"] = next is { } paced
+                    ? ProductionLightingPort.ApplyRefreshRateToDelay(
+                        effect, paced, LightingRefreshRate.SixtyHz).Ticks
+                    : null,
+                ["logicalKeyColors"] = frame.LogicalKeyColors,
                 ["canvas"] = Convert.ToHexString(frame.ToArray()
                     .SelectMany(color => new[] { color.Red, color.Green, color.Blue })
                     .ToArray()),
@@ -131,7 +194,13 @@ public sealed class NativeLightingEffectVectorTests
             });
         }
 
-        return new JsonObject { ["samples"] = samples, ["draws"] = draws };
+        var result = new JsonObject { ["samples"] = samples, ["draws"] = draws };
+        if (refused is not null)
+        {
+            result["refused"] = refused;
+        }
+
+        return result;
     }
 
     private static IPid02E0LightingEffect Build(JsonObject spec, JsonObject row, Action drew)
@@ -179,6 +248,16 @@ public sealed class NativeLightingEffectVectorTests
                 ProductionLightingPort.StarlightDuration(
                     Enum.Parse<StarlightLightingDuration>((string)spec["duration"]!))),
             "Fire" => new Pid02E0FireEffect(),
+            "Reactive" => new Pid02E0ReactiveEffect(
+                Color("color"),
+                ProductionLightingPort.ReactiveFadeDuration(
+                    Enum.Parse<ReactiveLightingDuration>((string)spec["duration"]!))),
+            "Ripple" => new Pid02E0RippleEffect(Color("color")),
+            "AmbientAwareness" or "AudioMeter" => new Pid02E0SessionFrameEffect(),
+            "Sequence" => new Pid02E0ImportedSequenceEffect(new SequenceLightingParameters(
+                KeyboardLightingLayoutIds.Rz09_0581,
+                (string)spec["timeline"]!,
+                (bool)spec["loop"]!)),
             _ => throw new InvalidOperationException($"Unknown effect {spec["kind"]}."),
         };
     }

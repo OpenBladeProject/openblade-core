@@ -24,8 +24,10 @@ pub(super) struct Stream {
     /// When the effect started (managed `effectStartedTimestamp`): the new
     /// renderer's handshake.
     pub(super) started: Instant,
-    /// The next frame's deadline, in ticks since `started`.
-    pub(super) next: i64,
+    /// The next frame's deadline, in ticks since `started`; `None` once the
+    /// effect draws no further frame (managed's stream task has ended), as
+    /// for a session frame or a single-frame sequence.
+    pub(super) next: Option<i64>,
     /// The latest admission that confirmed a clean controller reading: the
     /// request that started the stream, then each origin tick's capture.
     pub(super) clean: Option<Clean>,
@@ -145,8 +147,8 @@ pub(in super::super::super) enum Next {
     /// The next frame is due at this instant.
     At(Instant),
     /// Nothing is due until the loop is woken: no animated renderer is
-    /// owned, or no admitted clean reading, which the next origin tick that
-    /// confirms one wakes.
+    /// owned, the effect draws no further frame, or no admitted clean
+    /// reading, which the next origin tick that confirms one wakes.
     Wake,
 }
 
@@ -241,7 +243,7 @@ impl Runtime {
     /// (`run_lighting_stream`), and what the loop does next. Managed
     /// `RunStreamAsync`: the frame is the animation at the time elapsed since
     /// the effect started, and the next deadline advances from the instant
-    /// observed after the write (`Effect::advance`). Each frame, before
+    /// observed after the write (`Animation::advance`). Each frame, before
     /// anything is sent:
     ///
     /// - takes the operation gate without waiting: while a request or the
@@ -298,16 +300,25 @@ impl Runtime {
             let Some(owner) = guard.as_mut() else {
                 return Ok(Next::Wake);
             };
-            let (layout, effect) = (owner.renderer.layout, owner.renderer.effect);
+            let layout = owner.renderer.layout;
             let Some(stream) = owner.stream.as_mut() else {
                 return Ok(Next::Wake);
             };
-            let due = at_ticks(stream.started, stream.next);
+            let Some(next) = stream.next else {
+                return Ok(Next::Wake);
+            };
+            let due = at_ticks(stream.started, next);
             if now < due {
                 return Ok(Next::At(due));
             }
             if !stream.clean.as_ref().is_some_and(|clean| clean.admits(now)) {
-                stream.next = effect.advance(stream.next, observed(stream), rate);
+                // A refused chance past an unlooped sequence's end keeps its
+                // pending deadline, so the last frame is drawn once a reading
+                // admits it, as managed draws it once its gate frees.
+                stream.next = stream
+                    .animation
+                    .advance(next, observed(stream), rate)
+                    .or(Some(next));
                 return Ok(Next::Wake);
             }
             let elapsed = ticks(stream.started, now);
@@ -341,14 +352,16 @@ impl Runtime {
             return Ok(Next::Wake);
         }
         let mut owner = lighting.owner.borrow_mut();
-        let Some((effect, stream)) = owner.as_mut().and_then(|owner| {
-            let effect = owner.renderer.effect;
-            owner.stream.as_mut().map(|stream| (effect, stream))
-        }) else {
+        let Some(stream) = owner.as_mut().and_then(|owner| owner.stream.as_mut()) else {
             return Ok(Next::Wake);
         };
-        stream.next = effect.advance(stream.next, observed(stream), rate);
-        Ok(Next::At(at_ticks(stream.started, stream.next)))
+        let Some(next) = stream.next else {
+            return Ok(Next::Wake);
+        };
+        stream.next = stream.animation.advance(next, observed(stream), rate);
+        Ok(stream
+            .next
+            .map_or(Next::Wake, |next| Next::At(at_ticks(stream.started, next))))
     }
 
     /// The stream loop: one frame at each deadline `stream_frame` returns,
@@ -407,10 +420,19 @@ impl Runtime {
         let owner = owner.as_ref()?;
         let stream = owner.stream.as_ref()?;
         Some((
-            at_ticks(stream.started, stream.next),
+            at_ticks(stream.started, stream.next?),
             owner.renderer.effect,
             stream.started,
         ))
+    }
+
+    /// The effect of the owned renderer, whether or not its stream has a
+    /// deadline.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    pub(in super::super::super) fn stream_owner_effect_for_tests(
+        &self,
+    ) -> Option<crate::discovery::performance::Effect> {
+        Some(self.lighting.owner.borrow().as_ref()?.renderer.effect)
     }
 
     /// When the stream's latest clean reading was taken.

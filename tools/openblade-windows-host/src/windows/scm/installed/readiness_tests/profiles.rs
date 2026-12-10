@@ -733,6 +733,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // Its policy slice after it.
     #[cfg(feature = "service-lighting-policy-v1")]
     let expected = format!("{expected},service-lighting-policy-v1");
+    // The host-rendered lighting effects after it.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    let expected = format!("{expected},service-lighting-effects-v2");
     // The one-shot laptop controls after it.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     let expected = format!("{expected},service-one-shot-laptop-controls-v1");

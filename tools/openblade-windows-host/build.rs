@@ -266,6 +266,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the host-rendered keyboard effects (slice L4c), under the same rule.
+        let capabilities = if role == "service" && has("service-lighting-effects-v2") {
+            format!("{capabilities},service-lighting-effects-v2")
+        } else {
+            capabilities
+        };
         // Nor the one-shot laptop controls, under the same rule.
         let capabilities = if role == "service" && has("service-one-shot-laptop-controls-v1") {
             format!("{capabilities},service-one-shot-laptop-controls-v1")

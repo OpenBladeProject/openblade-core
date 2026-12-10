@@ -363,12 +363,46 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The slots of the six by seventeen matrix a timeline frame covers.
+pub const TIMELINE_SLOTS: usize = 6 * 17;
+
+/// One frame of a decoded keyboard sequence timeline: its duration and every
+/// slot's color, the previous frame's with this frame's deltas applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimelineFrame {
+    pub duration_milliseconds: u32,
+    pub slots: [RgbColor; TIMELINE_SLOTS],
+}
+
 /// Managed `KeyboardLightingSequenceCodec.IsWellFormedForLayout` for the
 /// six by seventeen matrix.
 pub fn timeline_is_well_formed(timeline_base64: &str) -> bool {
+    walk_timeline(timeline_base64, |_, _| {})
+}
+
+/// Managed `KeyboardLightingSequenceCodec.Decode` for the six by seventeen
+/// matrix: every frame, or `None` when the timeline is not well formed.
+pub fn decode_timeline(timeline_base64: &str) -> Option<Vec<TimelineFrame>> {
+    let mut frames = Vec::new();
+    walk_timeline(timeline_base64, |duration_milliseconds, slots| {
+        frames.push(TimelineFrame {
+            duration_milliseconds,
+            slots: *slots,
+        });
+    })
+    .then_some(frames)
+}
+
+/// Managed `KeyboardLightingSequenceCodec.DecodeCore`: checks the timeline
+/// and hands each frame's duration and slot colors to `frame`, in order.
+/// `false` when it is not well formed, after any frames already visited.
+fn walk_timeline(
+    timeline_base64: &str,
+    mut frame: impl FnMut(u32, &[RgbColor; TIMELINE_SLOTS]),
+) -> bool {
     const MAX_DECODED_BYTES: usize = 4096;
     const MAX_CHARACTERS: usize = MAX_DECODED_BYTES.div_ceil(3) * 4;
-    const SLOTS: usize = 6 * 17;
+    const SLOTS: usize = TIMELINE_SLOTS;
     const HOLES: [usize; 16] = [
         0, 17, 31, 34, 48, 51, 64, 65, 68, 70, 81, 82, 85, 89, 92, 93,
     ];
@@ -424,6 +458,7 @@ pub fn timeline_is_well_formed(timeline_base64: &str) -> bool {
             last_slot = Some(slot);
         }
         at += deltas * 4;
+        frame(duration, &previous);
     }
     at == encoded.len()
 }
@@ -520,5 +555,25 @@ mod tests {
         assert!(!ok(&wrong_version));
         assert!(!timeline_is_well_formed("AAAA"));
         assert!(!timeline_is_well_formed(""));
+    }
+
+    #[test]
+    fn a_decoded_timeline_carries_each_frame_with_its_deltas_applied() {
+        let text = encode(&timeline(&[
+            (100, &[[1, 9, 9, 9], [2, 1, 2, 3]]),
+            (250, &[[1, 0, 0, 7]]),
+        ]));
+        let frames = decode_timeline(&text).unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].duration_milliseconds, 100);
+        assert_eq!(frames[1].duration_milliseconds, 250);
+        let color = |red, green, blue| RgbColor { red, green, blue };
+        assert_eq!(frames[0].slots[1], color(9, 9, 9));
+        assert_eq!(frames[0].slots[2], color(1, 2, 3));
+        assert_eq!(frames[1].slots[1], color(0, 0, 7));
+        assert_eq!(frames[1].slots[2], color(1, 2, 3));
+        assert_eq!(frames[1].slots[3], BLACK);
+        assert_eq!(decode_timeline(&encode(&timeline(&[]))), None);
+        assert_eq!(decode_timeline("AAAA"), None);
     }
 }

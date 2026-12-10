@@ -19,7 +19,14 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
+#[cfg(feature = "service-lighting-effects-v2")]
+mod host;
 mod inflate;
+#[cfg(feature = "service-lighting-effects-v2")]
+mod sequence;
+
+#[cfg(feature = "service-lighting-effects-v2")]
+pub(crate) use sequence::Timeline;
 
 /// Managed `TimeSpan.TicksPerSecond`.
 pub(crate) const TICKS_PER_SECOND: i64 = 10_000_000;
@@ -123,6 +130,33 @@ pub(crate) enum Effect {
         duration: i64,
     },
     Fire,
+    /// Managed `Pid02E0ReactiveEffect`: a pressed key fades from `color` to
+    /// black over `fade` ticks (500, 1500 or 2000 ms).
+    #[cfg(feature = "service-lighting-effects-v2")]
+    Reactive {
+        color: Rgb,
+        fade: i64,
+    },
+    /// Managed `Pid02E0RippleEffect`.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    Ripple {
+        color: Rgb,
+    },
+    /// Managed `Pid02E0SessionFrameEffect` for Ambient Awareness: the
+    /// session agent's frame, uniform black until one arrives.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    AmbientAwareness,
+    /// The same effect for Audio Meter, which owns the keyboard under its
+    /// own state.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    AudioMeter,
+    /// Managed `Pid02E0ImportedSequenceEffect`. The frames travel with the
+    /// request; the digest names them and the loop flag, so two requests
+    /// retain one renderer only for the same timeline.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    Sequence {
+        digest: [u8; 32],
+    },
 }
 
 impl Effect {
@@ -131,21 +165,67 @@ impl Effect {
         self != Self::Static
     }
 
-    /// Managed `GetNextFrameDelay` before the refresh rate applies.
-    pub(crate) fn delay(self, elapsed: i64) -> i64 {
+    /// The name the semantic admission manifest writes for the effect in its
+    /// `supportedEffects`.
+    pub(crate) fn manifest_name(self) -> &'static str {
         match self {
-            Self::Static => 5 * TICKS_PER_SECOND,
-            Self::Breathing { .. } => breathing_delay(elapsed, BREATHING_CYCLE),
-            _ => ANIMATED_FRAME_INTERVAL,
+            Self::Static => "static",
+            Self::Spectrum => "spectrum",
+            Self::Breathing { .. } => "breathing",
+            Self::Wave { .. } => "wave",
+            Self::Wheel { .. } => "wheel",
+            Self::Tidal { .. } => "tidal",
+            Self::Starlight { .. } => "starlight",
+            Self::Fire => "fire",
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Self::Reactive { .. } => "reactive",
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Self::Ripple { .. } => "ripple",
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Self::AmbientAwareness => "ambientAwareness",
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Self::AudioMeter => "audioMeter",
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Self::Sequence { .. } => "sequence",
+        }
+    }
+
+    /// Whether the selected refresh rate paces it (managed
+    /// `UsesSelectableCadence`): every animated effect except the session
+    /// frame and the imported sequence, which follow their own delays.
+    pub(crate) fn selectable_cadence(self) -> bool {
+        match self {
+            Self::Static => false,
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Self::AmbientAwareness | Self::AudioMeter | Self::Sequence { .. } => false,
+            _ => true,
+        }
+    }
+
+    /// Managed `GetNextFrameDelay` before the refresh rate applies, for the
+    /// effects whose delay is a function of the time alone. `None` for the
+    /// key-triggered effects, the session frame and the sequence, whose
+    /// delay is the state the animation keeps (`Animation::next_delay`).
+    pub(crate) fn delay(self, elapsed: i64) -> Option<i64> {
+        match self {
+            Self::Static => Some(5 * TICKS_PER_SECOND),
+            Self::Breathing { .. } => Some(breathing_delay(elapsed, BREATHING_CYCLE)),
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Self::Reactive { .. }
+            | Self::Ripple { .. }
+            | Self::AmbientAwareness
+            | Self::AudioMeter
+            | Self::Sequence { .. } => None,
+            _ => Some(ANIMATED_FRAME_INTERVAL),
         }
     }
 
     /// Managed `ApplyRefreshRateToDelay`: the selected interval replaces the
     /// animated one, and Breathing keeps its plateau with only the trailing
-    /// interval replaced. Every effect this module animates uses the
-    /// selectable cadence (`UsesSelectableCadence`); Static does not.
+    /// interval replaced. Static, the session frame and the sequence keep
+    /// their own delays (`selectable_cadence`).
     pub(crate) fn cadence(self, delay: i64, rate: RefreshRate) -> i64 {
-        if !self.animated() || rate == RefreshRate::ThirtyHz {
+        if !self.selectable_cadence() || rate == RefreshRate::ThirtyHz {
             return delay;
         }
         if delay == ANIMATED_FRAME_INTERVAL {
@@ -155,22 +235,6 @@ impl Effect {
             return delay - ANIMATED_FRAME_INTERVAL + rate.interval();
         }
         delay
-    }
-
-    /// Managed `NextFrameDelay`.
-    pub(crate) fn next_delay(self, elapsed: i64, rate: RefreshRate) -> i64 {
-        self.cadence(self.delay(elapsed), rate)
-    }
-
-    /// Managed `AdvanceFrameDeadline`: the first deadline on the effect's
-    /// own cadence after `observed`, so a late frame skips the deadlines it
-    /// missed.
-    pub(crate) fn advance(self, deadline: i64, observed: i64, rate: RefreshRate) -> i64 {
-        let mut cursor = deadline;
-        while cursor <= observed {
-            cursor += self.next_delay(cursor, rate);
-        }
-        cursor
     }
 }
 
@@ -335,6 +399,20 @@ pub(crate) struct Animation {
     cycle: Option<(i64, Rgb)>,
     seed: [u8; 32],
     random: Box<dyn Random>,
+    /// What the host-rendered effects keep: the pulses of the key-triggered
+    /// effects and the sequence's frames.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    host: Host,
+    /// The deadline steps `advance` has taken, which a test bounds.
+    #[cfg(test)]
+    steps: std::cell::Cell<usize>,
+}
+
+/// The state managed's key-triggered and sequence effect objects keep.
+#[cfg(feature = "service-lighting-effects-v2")]
+struct Host {
+    pulses: host::Pulses,
+    timeline: Option<std::sync::Arc<Timeline>>,
 }
 
 impl std::fmt::Debug for Animation {
@@ -369,7 +447,113 @@ impl Animation {
             cycle: None,
             seed,
             random,
+            #[cfg(feature = "service-lighting-effects-v2")]
+            host: Host {
+                pulses: host::Pulses::new(),
+                timeline: None,
+            },
+            #[cfg(test)]
+            steps: std::cell::Cell::default(),
         })
+    }
+
+    /// The animation of a Sequence request: `None` unless `effect` is the
+    /// Sequence `timeline` names.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    pub(crate) fn sequence(
+        effect: Effect,
+        timeline: std::sync::Arc<Timeline>,
+        random: Box<dyn Random>,
+    ) -> Option<Self> {
+        let Effect::Sequence { digest } = effect else {
+            return None;
+        };
+        if digest != timeline.digest() {
+            return None;
+        }
+        let mut animation = Self::new(effect, Rgb::default(), random)?;
+        animation.host.timeline = Some(timeline);
+        Some(animation)
+    }
+
+    /// Managed `Pulse`: records a key press at `at` ticks for the
+    /// key-triggered effects. `false` when the effect takes no pulse or the
+    /// slot is a layout hole, which managed refuses.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    #[cfg_attr(not(test), allow(dead_code))] // Delivered by the input slice.
+    pub(crate) fn pulse(&mut self, slot: usize, at: i64) -> bool {
+        matches!(self.effect, Effect::Reactive { .. } | Effect::Ripple { .. })
+            && self.host.pulses.record(slot, at)
+    }
+
+    /// Managed `GetNextFrameDelay` at `elapsed`, before the refresh rate
+    /// applies. `None` when the effect draws no further frame.
+    pub(crate) fn delay(&self, elapsed: i64) -> Option<i64> {
+        match self.effect.delay(elapsed) {
+            Some(delay) => Some(delay),
+            #[cfg(feature = "service-lighting-effects-v2")]
+            None => self.host_delay(elapsed),
+            #[cfg(not(feature = "service-lighting-effects-v2"))]
+            None => None,
+        }
+    }
+
+    /// Managed `NextFrameDelay` at `elapsed`: the delay under the selected
+    /// refresh rate.
+    pub(crate) fn next_delay(&self, elapsed: i64, rate: RefreshRate) -> Option<i64> {
+        Some(self.effect.cadence(self.delay(elapsed)?, rate))
+    }
+
+    /// Managed `AdvanceFrameDeadline`: the first deadline on the effect's
+    /// own cadence after `observed`, so a late frame skips the deadlines it
+    /// missed. `None` once the effect has no further frame.
+    pub(crate) fn advance(&self, deadline: i64, observed: i64, rate: RefreshRate) -> Option<i64> {
+        let span = self.loop_span();
+        let mut cursor = deadline;
+        while cursor <= observed {
+            cursor += self.next_delay(cursor, rate)?;
+            #[cfg(test)]
+            self.steps.set(self.steps.get() + 1);
+            // A looped timeline's deadlines repeat every `span` once the
+            // cursor sits on one (after the first step), so the loops the
+            // pause skipped are added at once: the same deadline the
+            // boundary-by-boundary walk reaches, in constant time.
+            if let Some(span) = span
+                && cursor <= observed
+            {
+                cursor += (observed - cursor) / span * span;
+            }
+        }
+        Some(cursor)
+    }
+
+    /// The ticks after which a looped timeline's deadlines repeat.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    fn loop_span(&self) -> Option<i64> {
+        self.host
+            .timeline
+            .as_ref()
+            .and_then(|timeline| timeline.loop_span())
+    }
+
+    #[cfg(not(feature = "service-lighting-effects-v2"))]
+    fn loop_span(&self) -> Option<i64> {
+        None
+    }
+
+    /// `GetNextFrameDelay` of the effects whose delay depends on state.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    fn host_delay(&self, elapsed: i64) -> Option<i64> {
+        match self.effect {
+            Effect::Reactive { fade, .. } => Some(host::delay(&self.host.pulses, elapsed, fade)),
+            Effect::Ripple { .. } => Some(host::delay(
+                &self.host.pulses,
+                elapsed,
+                host::RIPPLE_LIFETIME,
+            )),
+            Effect::Sequence { .. } => self.host.timeline.as_ref()?.delay(elapsed),
+            _ => None,
+        }
     }
 
     pub(crate) fn effect(&self) -> Effect {
@@ -459,6 +643,17 @@ impl Animation {
                 }
                 MatrixFrame::new(slots, false)
             }
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Effect::Reactive { color, fade } => {
+                host::reactive(&self.host.pulses, elapsed, color, fade)
+            }
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Effect::Ripple { color } => host::ripple(&self.host.pulses, elapsed, color),
+            // No session frame has arrived: managed's initial uniform black.
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Effect::AmbientAwareness | Effect::AudioMeter => MatrixFrame::uniform(Rgb::default()),
+            #[cfg(feature = "service-lighting-effects-v2")]
+            Effect::Sequence { .. } => self.host.timeline.as_ref()?.render(elapsed),
         })
     }
 

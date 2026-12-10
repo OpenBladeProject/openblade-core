@@ -975,9 +975,9 @@ fn a_lighting_policy_service_is_not_admitted_by_feature_or_marker() {
     // admitted the lighting policy, so the reader refuses the image by name,
     // and refuses the feature or a forged marker alone.
     //
-    // A real build also carries the implied service-lighting-v1 and
-    // service-profiles-v1, which the reader refuses by name first (their own
-    // tests above). The list leaves them out on purpose, so the refusal here
+    // A real build also carries the implied service-lighting-v1, which the
+    // reader refuses by name first (its own test above). The list leaves it out
+    // on purpose, so the refusal here
     // can only come from the policy feature or marker.
     const MARKER: &str = "service-lighting-policy-v1";
     let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
@@ -994,6 +994,48 @@ fn a_lighting_policy_service_is_not_admitted_by_feature_or_marker() {
         }
     }
     assert!(capabilities(2, "service", features, &marked).is_err());
+}
+
+#[test]
+fn a_lighting_effects_service_is_not_admitted_by_feature_or_marker() {
+    // The features and marker build.rs gives the admitted temporary-charge
+    // composition built with service-lighting-effects-v2. Packaging has not
+    // admitted the host-rendered lighting effects, so the reader refuses the image by name,
+    // and refuses the feature or a forged marker alone.
+    //
+    // A real build also carries the implied service-lighting-v1, which the
+    // reader refuses by name first (its own test above). The list leaves it out
+    // on purpose, so the refusal here
+    // can only come from the effects feature or marker.
+    const MARKER: &str = "service-lighting-effects-v2";
+    let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+    let admitted = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+    assert!(capabilities(2, "service", features, admitted).is_ok());
+    let mut built: Vec<&str> = features.split(',').chain([MARKER]).collect();
+    built.sort_unstable();
+    let built = built.join(",");
+    let marked = format!("{admitted},{MARKER}");
+    // The refusal is the effects one, by name, not another gate's.
+    let refusal = |version, role, features: &str, claimed: &str| {
+        capabilities(version, role, features, claimed)
+            .expect_err("refused")
+            .to_string()
+    };
+    for claimed in [marked.as_str(), admitted, "none"] {
+        for role in ["service", "agent"] {
+            for version in [1, 2] {
+                assert!(
+                    refusal(version, role, &built, claimed)
+                        .contains("host-rendered keyboard lighting effects"),
+                    "{version} {role} {claimed}"
+                );
+            }
+        }
+    }
+    assert!(
+        refusal(2, "service", features, &marked)
+            .contains("host-rendered keyboard lighting effects")
+    );
 }
 
 #[test]

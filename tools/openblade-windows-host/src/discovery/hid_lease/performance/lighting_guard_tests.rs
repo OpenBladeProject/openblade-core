@@ -321,3 +321,49 @@ fn force_is_read_only_by_the_recipes_and_set_only_by_the_job_owner() {
         ["tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting.rs"]
     );
 }
+
+/// The host-rendered effects (slice L4c) only draw frames for the 03/0B
+/// matrix writer the Static renderer already uses: their renderer, their
+/// sequence and key-triggered state, and their request mapping name no
+/// report, command ID, setter, job, frame encoder, handle or write permit,
+/// so no new command is built. The two allowlists above still list the only
+/// files that build a setter, a matrix frame or a job, and the reviewed
+/// command IDs stay the codec's own.
+#[test]
+fn the_host_rendered_effects_build_no_command() {
+    const EFFECT_FILES: [&str; 4] = [
+        "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects.rs",
+        "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/host.rs",
+        "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/sequence.rs",
+        "tools/openblade-windows-host/src/windows/scm/installed/lighting_hosted.rs",
+    ];
+    const DEVICE: [&str; 13] = [
+        "RazerReport",
+        "LightingSet",
+        "LightingJob",
+        "LightingTarget",
+        "MatrixStream",
+        "MatrixReport",
+        "TransitionSet",
+        "encode_feature_report",
+        "stream_report",
+        "Permit",
+        "submit",
+        "MATRIX_COMMAND",
+        "MATRIX_CLASS",
+    ];
+    for file in EFFECT_FILES {
+        let text = fs::read_to_string(root().join(file)).unwrap();
+        // The production part only: the effect module's tests encode frames
+        // to compare them with managed's reports.
+        let production = text.split("#[cfg(test)]").next().unwrap();
+        for ident in DEVICE {
+            assert!(!names(production, ident), "{file} names {ident}");
+        }
+        assert!(!production.contains(".mutate("), "{file} mutates");
+    }
+    // The set of lighting job and setter users is unchanged by the effects.
+    assert_eq!(JOB_USERS.len(), 2);
+    assert_eq!(SETTER_USERS.len(), 3);
+    assert_eq!(MATRIX_SETTER_USERS.len(), 3);
+}

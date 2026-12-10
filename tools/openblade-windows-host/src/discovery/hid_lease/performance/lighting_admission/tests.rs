@@ -168,3 +168,50 @@ fn a_changed_oracle_admits_nothing() {
     }
     assert!(oracle_matches(&oracle, &manifest));
 }
+
+/// Native admits an effect only when the pinned manifest lists it: the list
+/// is the manifest's own, every name the renderer writes is listed, and a
+/// name the manifest does not list, or a manifest that is not the pinned
+/// one, admits nothing.
+#[test]
+fn only_the_effects_the_manifest_lists_are_admitted() {
+    let pinned = listed(MANIFEST);
+    assert_eq!(
+        pinned,
+        [
+            "off",
+            "static",
+            "spectrum",
+            "breathing",
+            "reactive",
+            "tidal",
+            "starlight",
+            "wave",
+            "wheel",
+            "ripple",
+            "ambientAwareness",
+            "audioMeter",
+            "fire",
+            "sequence",
+        ]
+    );
+    for name in &pinned {
+        assert!(lists(name), "{name}");
+    }
+    // A name no manifest lists, including a command-like or cased spelling.
+    for name in ["", "stream", "Static", "sequence ", "rawFrame", "02/0B"] {
+        assert!(!lists(name), "{name:?}");
+    }
+    // The pin decides which manifest's list counts.
+    assert!(listed(&respaced(MANIFEST)).is_empty());
+    let mut without_sequence = manifest();
+    without_sequence["supportedEffects"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|effect| effect != "sequence");
+    assert!(listed(&serde_json::to_vec(&without_sequence).unwrap()).is_empty());
+    assert!(!admits(
+        &serde_json::to_vec(&without_sequence).unwrap(),
+        &layout()
+    ));
+}

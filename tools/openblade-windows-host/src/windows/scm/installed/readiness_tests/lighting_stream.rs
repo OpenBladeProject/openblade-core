@@ -116,7 +116,10 @@ async fn an_animated_effect_streams_managed_frames_at_managed_deadlines() {
     assert_eq!(effect, Effect::Spectrum);
     assert_eq!(
         ticks(started, next),
-        Effect::Spectrum.next_delay(0, RefreshRate::ThirtyHz)
+        Animation::new(Effect::Spectrum, BLACK, Box::new(SystemRandom))
+            .unwrap()
+            .next_delay(0, RefreshRate::ThirtyHz)
+            .unwrap()
     );
     // Not yet due: nothing is sent, and the deadline is returned.
     let early = next - Duration::from_millis(1);
@@ -959,7 +962,7 @@ mod controls {
             .await;
         reply(&response)
     }
-    async fn rate(rig: &Rig, n: u8, rate: u8) -> (i64, String) {
+    pub(super) async fn rate(rig: &Rig, n: u8, rate: u8) -> (i64, String) {
         let response = rig
             .request(json!({
                 "operation": "setLightingRefreshRate",
@@ -1366,4 +1369,297 @@ async fn a_fenced_startup_pauses_the_stream() {
     rig.runtime.stream_frame(next.max(at)).await.unwrap();
     assert_eq!(frames(&rig).len(), count, "a fenced tick confirms nothing");
     rig.stop().await;
+}
+
+/// Slice L4c: the host-rendered effects behind `service-lighting-effects-v2`.
+/// No key pulse or session frame exists until the input slice, so Reactive
+/// and Ripple draw their idle black frame and the session frames draw
+/// uniform black.
+#[cfg(feature = "service-lighting-effects-v2")]
+mod hosted {
+    use super::*;
+
+    const TICKS: i64 = 10_000_000;
+    const SINGLE: &str = "T0JTUQEBAGQAAQEJCAc=";
+    const TWO: &str = "T0JTUQECAGQAAQEJCAfIAAEBAQID";
+    /// Three 100 ms frames, each changing key 1: (9,8,7), (1,2,3), (4,5,6).
+    const THREE: &str = "T0JTUQEDAGQAAQEJCAdkAAEBAQIDZAABAQQFBg==";
+    const LAYOUT: &str = "openblade.razer.rz09-0581.keyboard.6x17.v1";
+
+    /// The settings color is black unless the effect's parameters carry the
+    /// color, which the settings color must then equal.
+    fn settings(effect: u8, color: [u8; 3], parameters: &str) -> String {
+        let [red, green, blue] = color;
+        format!(
+            r#"{{"effect":{effect},"color":{{"red":{red},"green":{green},"blue":{blue}}},"brightness":50,"parameters":{parameters},"logoMode":null}}"#
+        )
+    }
+    fn reactive() -> String {
+        settings(
+            4,
+            [1, 2, 3],
+            r#"{"kind":"reactive","color":{"red":1,"green":2,"blue":3},"duration":0}"#,
+        )
+    }
+    fn ripple() -> String {
+        settings(
+            9,
+            [1, 2, 3],
+            r#"{"kind":"ripple","color":{"red":1,"green":2,"blue":3}}"#,
+        )
+    }
+    fn ambient() -> String {
+        settings(10, [0; 3], r#"{"kind":"ambientAwareness","region":0}"#)
+    }
+    fn meter() -> String {
+        settings(
+            11,
+            [0; 3],
+            r#"{"kind":"audioMeter","colorBoost":1.0,"decayMilliseconds":0}"#,
+        )
+    }
+    fn sequence(timeline: &str, looped: bool) -> String {
+        settings(
+            13,
+            [0; 3],
+            &format!(
+                r#"{{"kind":"sequence","layoutId":"{LAYOUT}","timelineBase64":"{timeline}","loop":{looped}}}"#
+            ),
+        )
+    }
+
+    /// The first frame of a Reactive or Ripple renderer is its idle black
+    /// frame; the stream keeps it alive on the 5 s idle
+    /// interval of managed's `GetNextFrameDelay` at either refresh rate.
+    #[tokio::test]
+    async fn key_triggered_effects_draw_their_idle_frame_on_the_keepalive() {
+        for (settings, effect) in [
+            (
+                reactive(),
+                Effect::Reactive {
+                    color: Rgb {
+                        red: 1,
+                        green: 2,
+                        blue: 3,
+                    },
+                    fade: 5_000_000,
+                },
+            ),
+            (
+                ripple(),
+                Effect::Ripple {
+                    color: Rgb {
+                        red: 1,
+                        green: 2,
+                        blue: 3,
+                    },
+                },
+            ),
+        ] {
+            let rig = Rig::new(MemoryFiles::default());
+            lit(&rig, [0x40, 1, 0]);
+            assert_eq!(set(&rig, 1, &settings).await, (1, RENDERED.into()));
+            let first = frames(&rig);
+            assert_eq!(first.len(), 1);
+            assert!(first[0].slots().iter().all(|slot| *slot == BLACK));
+            let (next, owned, started) = due(&rig);
+            assert_eq!(owned, effect);
+            assert_eq!(ticks(started, next), 5 * TICKS);
+            // The idle interval outlasts a clean reading: the origin tick that
+            // precedes the frame confirms a fresh one.
+            tick(&rig, next).await;
+            let At(after) = rig.runtime.stream_frame(next).await.unwrap() else {
+                panic!("the keepalive continues");
+            };
+            assert_eq!(frames(&rig).len(), 2);
+            assert_eq!(ticks(started, after), 10 * TICKS);
+            rig.stop().await;
+        }
+    }
+
+    /// A session-frame renderer draws uniform black once and then holds:
+    /// managed's `GetNextFrameDelay` is null, so its stream ends and nothing
+    /// keeps the frame alive until a session frame arrives.
+    #[tokio::test]
+    async fn session_frame_effects_draw_uniform_black_and_hold() {
+        for (settings, effect) in [
+            (ambient(), Effect::AmbientAwareness),
+            (meter(), Effect::AudioMeter),
+        ] {
+            let rig = Rig::new(MemoryFiles::default());
+            lit(&rig, [0x40, 1, 0]);
+            assert_eq!(set(&rig, 1, &settings).await, (1, RENDERED.into()));
+            assert_eq!(frames(&rig), [MatrixFrame::uniform(BLACK)]);
+            assert!(rig.runtime.stream_due_for_tests().is_none());
+            assert_eq!(
+                rig.runtime.stream_frame(Instant::now()).await.unwrap(),
+                Wake
+            );
+            assert_eq!(frames(&rig).len(), 1);
+            let owner = rig.runtime.stream_owner_effect_for_tests();
+            assert_eq!(owner, Some(effect));
+            rig.stop().await;
+        }
+    }
+
+    /// A single-frame sequence holds like a session frame. A looped one
+    /// follows its frame durations, and an unlooped one draws its last frame
+    /// when the timeline ends and then has no deadline.
+    #[tokio::test]
+    async fn a_sequence_follows_its_timeline() {
+        let rig = Rig::new(MemoryFiles::default());
+        lit(&rig, [0x40, 1, 0]);
+        assert_eq!(
+            set(&rig, 1, &sequence(SINGLE, true)).await,
+            (1, RENDERED.into())
+        );
+        assert_eq!(frames(&rig).len(), 1);
+        assert_eq!(
+            frames(&rig)[0].slots()[1],
+            Rgb {
+                red: 9,
+                green: 8,
+                blue: 7
+            }
+        );
+        assert!(rig.runtime.stream_due_for_tests().is_none());
+
+        // Two frames, looped: the second frame is due 100 ms in.
+        assert_eq!(
+            set(&rig, 2, &sequence(TWO, true)).await,
+            (1, RENDERED.into())
+        );
+        let (next, _, started) = due(&rig);
+        assert_eq!(ticks(started, next), 100 * 10_000);
+        let At(after) = rig.runtime.stream_frame(next).await.unwrap() else {
+            panic!("the loop continues");
+        };
+        let drawn = frames(&rig);
+        assert_eq!(
+            drawn.last().unwrap().slots()[1],
+            Rgb {
+                red: 1,
+                green: 2,
+                blue: 3
+            }
+        );
+        assert_eq!(ticks(started, after), 300 * 10_000);
+
+        // Not looped: the stream ends after the frame the end draws.
+        assert_eq!(
+            set(&rig, 3, &sequence(TWO, false)).await,
+            (1, RENDERED.into())
+        );
+        let (next, _, started) = due(&rig);
+        let At(end) = rig.runtime.stream_frame(next).await.unwrap() else {
+            panic!("the second frame is still due");
+        };
+        assert_eq!(ticks(started, end), 300 * 10_000);
+        assert_eq!(rig.runtime.stream_frame(end).await.unwrap(), Wake);
+        assert!(rig.runtime.stream_due_for_tests().is_none());
+        rig.stop().await;
+    }
+
+    const LAST: Rgb = Rgb {
+        red: 4,
+        green: 5,
+        blue: 6,
+    };
+
+    /// An unlooped three-frame sequence after its second frame: the next
+    /// deadline (the third frame's) and the instant a reading is stale.
+    async fn refused_before_the_last_frame(rig: &Rig) -> (usize, Instant, Instant) {
+        lit(rig, [0x40, 1, 0]);
+        assert_eq!(
+            set(rig, 1, &sequence(THREE, false)).await,
+            (1, RENDERED.into())
+        );
+        let (next, _, _) = due(rig);
+        let At(third) = rig.runtime.stream_frame(next).await.unwrap() else {
+            panic!("the third frame is still due");
+        };
+        let drawn = frames(rig).len();
+        // The reading is older than `CLEAN_READING_AGE` by then: refused.
+        let late = third + Duration::from_millis(1_100);
+        assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
+        assert_eq!(frames(rig).len(), drawn, "nothing is drawn unadmitted");
+        (drawn, third, late)
+    }
+
+    /// A chance refused past an unlooped sequence's end keeps its pending
+    /// deadline: the last frame, new to the keyboard, is drawn once a tick
+    /// confirms a reading, where it was once dropped with the stream.
+    #[tokio::test]
+    async fn a_refused_chance_at_the_sequence_end_still_draws_the_last_frame() {
+        let rig = Rig::new(MemoryFiles::default());
+        let (drawn, third, late) = refused_before_the_last_frame(&rig).await;
+        let (pending, _, started) = due(&rig);
+        assert_eq!(ticks(started, pending), ticks(started, third));
+        tick(&rig, late).await;
+        assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
+        assert_eq!(frames(&rig).len(), drawn + 1, "the final frame is drawn");
+        assert_eq!(frames(&rig).last().unwrap().slots()[1], LAST);
+        assert!(rig.runtime.stream_due_for_tests().is_none());
+        rig.stop().await;
+    }
+
+    /// A refresh-rate request retimes a stream with a further delay and keeps
+    /// the pending deadline of one without (the refused last frame).
+    #[cfg(feature = "service-profiles-v1")]
+    #[tokio::test]
+    async fn a_refresh_rate_request_keeps_the_refused_last_frame_pending() {
+        let rig = Rig::new(MemoryFiles::default());
+        let (drawn, third, late) = refused_before_the_last_frame(&rig).await;
+        // The request retimes from the real clock: past the 300 ms timeline.
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(super::controls::rate(&rig, 1, 1).await.0, 1);
+        let (pending, _, started) = due(&rig);
+        assert_eq!(ticks(started, pending), ticks(started, third));
+        tick(&rig, late).await;
+        assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
+        assert_eq!(frames(&rig).len(), drawn + 1, "the final frame is drawn");
+        assert_eq!(frames(&rig).last().unwrap().slots()[1], LAST);
+        rig.stop().await;
+    }
+
+    /// The manifest's list gates each hosted effect as it gates Off and
+    /// Static: a request for an effect it omits is stored and refused with
+    /// nothing sent.
+    #[tokio::test]
+    async fn a_hosted_effect_the_manifest_omits_sends_nothing() {
+        for (name, settings) in [
+            ("reactive", reactive()),
+            ("ripple", ripple()),
+            ("ambientAwareness", ambient()),
+            ("audioMeter", meter()),
+            ("sequence", sequence(TWO, true)),
+        ] {
+            let rig = Rig::new(MemoryFiles::default());
+            lit(&rig, [0x40, 1, 0]);
+            rig.runtime.unlist_lighting_effect_for_tests(name);
+            let (status, _) = set(&rig, 1, &settings).await;
+            assert_eq!(status, 2, "{name}");
+            assert!(frames(&rig).is_empty(), "{name}");
+            assert!(rig.runtime.stream_due_for_tests().is_none(), "{name}");
+            rig.stop().await;
+        }
+    }
+
+    /// A sequence for another layout is stored and refused: managed's
+    /// effect constructor requires this model's layout.
+    #[tokio::test]
+    async fn a_sequence_for_another_layout_is_refused() {
+        let rig = Rig::new(MemoryFiles::default());
+        let other = settings(
+            13,
+            [0; 3],
+            &format!(
+                r#"{{"kind":"sequence","layoutId":"openblade.razer.rz09-0528.keyboard.6x17.v1","timelineBase64":"{SINGLE}","loop":true}}"#
+            ),
+        );
+        let (status, _) = set(&rig, 1, &other).await;
+        assert_ne!(status, 1);
+        assert!(frames(&rig).is_empty());
+        rig.stop().await;
+    }
 }

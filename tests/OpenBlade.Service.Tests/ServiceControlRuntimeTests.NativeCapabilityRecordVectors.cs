@@ -43,14 +43,15 @@ public sealed partial class ServiceControlRuntimeTests
         + "(managed's admittedFanModes), manual fans are ranged only from Balanced and Performance "
         + "(native's fan recipes plan from those baselines alone), lighting effects with Off, Static, "
         + "Spectrum, Breathing, Tidal, "
-        + "Starlight, Wave, Wheel and Fire, special keys and the playback mute indicator are absent, "
+        + "Starlight, Wave, Wheel and Fire (and with lightingEffects also Reactive, Ripple, Ambient "
+        + "Awareness, Audio Meter and Sequence), special keys and the playback mute indicator are absent, "
         + "and keyboard brightness and refresh rates need profiles (stepKeyboardBrightness and "
         + "setLightingRefreshRate).";
 
     private static readonly string[] NativeCapabilityRecordGroups =
     [
-        "thermal", "fans", "battery", "temporaryCharge", "profiles", "lighting", "hyperBoost",
-        "gpuClockTuning", "fanStop", "oneShot",
+        "thermal", "fans", "battery", "temporaryCharge", "profiles", "lighting", "lightingEffects",
+        "hyperBoost", "gpuClockTuning", "fanStop", "oneShot",
     ];
 
     private static readonly JsonSerializerOptions NativeCapabilityFixtureOptions =
@@ -213,6 +214,16 @@ public sealed partial class ServiceControlRuntimeTests
             LightingEffect.Off, LightingEffect.Static, LightingEffect.Spectrum, LightingEffect.Breathing,
             LightingEffect.Tidal, LightingEffect.Starlight, LightingEffect.Wave, LightingEffect.Wheel,
             LightingEffect.Fire,
+            // Native's host-rendered effects, behind its own feature: they draw only
+            // through the admitted 03/0B frame, and key pulses and session frames
+            // arrive in a later slice.
+            .. Has("lightingEffects")
+                ? new[]
+                {
+                    LightingEffect.Reactive, LightingEffect.Ripple, LightingEffect.AmbientAwareness,
+                    LightingEffect.AudioMeter, LightingEffect.Sequence,
+                }
+                : Array.Empty<LightingEffect>(),
         ];
         return battery with
         {
