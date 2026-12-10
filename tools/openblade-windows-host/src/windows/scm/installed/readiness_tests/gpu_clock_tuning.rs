@@ -541,7 +541,7 @@ async fn an_uncertain_gpu_submission_fences_a_trigger_reconciliation() {
         power: Some(1),
         source: None,
     };
-    lane.prepare(seen, None, true, CALL_BUDGET);
+    lane.prepare(seen, None, true, None, CALL_BUDGET);
     leave_uncertain(&rig, &lane, &fake);
     let refused = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
     assert!(

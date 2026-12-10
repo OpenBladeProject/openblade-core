@@ -98,7 +98,7 @@ pub(super) struct FanPermit {
     thermal_pending: AtomicBool,
     gpu_fence: GpuFence,
     // The GPU clock lane's observer when the Service composes one, for a
-    // reconciliation's drift decision (`gpu_changed_outside`).
+    // reconciliation's drift decision (`observe_gpu`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu: Option<thermal_gpu::Observer>,
     // This request returns saved manual fans to Automatic (`previousManual`).
@@ -210,6 +210,19 @@ impl FanPermit {
         return self.gpu.is_some();
         #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
         false
+    }
+    /// The drift decision's look at the GPU lane at class `power`, as the
+    /// performance step's (`RequestPermit::observe_gpu`): this step may
+    /// decide first, and keeps nothing for a half it does not take.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn observe_gpu(&self, power: i32) -> io::Result<thermal_drift::Observed> {
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        return Ok(self.gpu.as_ref().and_then(|lane| lane.observe(power)));
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        {
+            let _ = power;
+            Ok(None)
+        }
     }
     fn observe_power(&self, power: i32) -> io::Result<()> {
         let generation = self
@@ -631,12 +644,7 @@ impl Permit for FanPermit {
             && let Some(exclusion) = transition.decide(
                 baseline,
                 drift_intent(&self.storage, power, profile, self.gpu_lane_composed())?,
-                &|| {
-                    #[cfg(feature = "service-gpu-clock-tuning-v1")]
-                    return gpu_changed_outside(self.gpu.as_ref(), &self.storage, power, profile);
-                    #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
-                    Ok(false)
-                },
+                &|| self.observe_gpu(power),
             )?
         {
             *self.excluded.lock().map_err(|_| io::ErrorKind::Other)? = Some(exclusion);

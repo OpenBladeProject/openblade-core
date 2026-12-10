@@ -27,11 +27,19 @@
 //! that remains keeps its own admission, readback and stop-on-ambiguity path.
 //!
 //! Native reads the selector pair and the manual-fan bit only, so fans
-//! compare as manual or Automatic (managed compares the exact mode), and GPU
-//! clock offsets, which native does not read, are never evidence.
+//! compare as manual or Automatic (managed compares the exact mode). A
+//! reading carries no GPU clock offsets, so a reconciliation that preserves
+//! drift compares the driver's offsets, which its lane observes read-only
+//! (`Transition::decide`), with the offsets OpenBlade last confirmed (`Own`)
+//! and the new intent's, as managed's `PerformanceMatchesDesired` compares
+//! them with the prior and the new desired tuning: offsets that match neither
+//! are an external change of Performance. No read, resume or abandoned call
+//! changes what they are compared with, so the change pauses every such
+//! reconciliation until the offsets match again, an overwrite applies over
+//! them, or the management is relinquished.
 use openblade_domain::{
     automation::UNCLASSIFIED_EXTERNAL,
-    profile_set::FanMode,
+    profile_set::{FanMode, model::GpuClockOffsets},
     thermal_mutation::{CUSTOM, Destination, Preset},
     thermal_observation::{CustomPerformanceLevels, ObservedPerformance},
 };
@@ -91,7 +99,14 @@ impl Fans {
 pub(super) struct Desired {
     pub(super) performance: Option<Destination>,
     pub(super) fans: Fans,
+    /// The GPU clock offsets the intent applies, `None` with no tuning.
+    pub(super) gpu: Option<GpuClockOffsets>,
 }
+
+/// What a reconciliation's GPU lane observed: nothing when it could not
+/// look, else the driver's offsets, none when it showed none
+/// (`thermal_gpu::Lane::observe`).
+pub(super) type Observed = Option<Option<GpuClockOffsets>>;
 
 /// How a reconciliation treats confirmed drift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -143,6 +158,11 @@ struct Hold {
 struct Own {
     performance: Option<Destination>,
     manual: Option<bool>,
+    /// The GPU clock offsets OpenBlade last confirmed or found already
+    /// applied, none once it relinquished them (managed's prior desired
+    /// tuning). Only OpenBlade's own settled halves change it
+    /// (`own_gpu`): not a read of the driver, a resume or an abandoned call.
+    gpu: Option<GpuClockOffsets>,
 }
 
 #[derive(Debug, Default)]
@@ -185,8 +205,9 @@ fn preset(reading: ObservedPerformance) -> Option<i32> {
 fn manual(reading: ObservedPerformance) -> Option<bool> {
     (reading != ObservedPerformance::HyperBoostObserved).then(|| reading.projection().1 != 0)
 }
-/// Managed `PerformanceMatchesDesired` without GPU offsets, which native does
-/// not read: the preset, and for Custom its levels.
+/// Managed `PerformanceMatchesDesired` without GPU offsets, which a reading
+/// does not carry (`Tracker::gpu_changed` compares them): the preset, and for
+/// Custom its levels.
 fn matches(reading: ObservedPerformance, desired: Destination) -> bool {
     preset(reading) == Some(desired.wire())
         && desired
@@ -426,6 +447,28 @@ impl Tracker {
     fn mark_performance_external(&mut self) {
         self.performance = true;
     }
+    /// The GPU clock offsets OpenBlade manages after its GPU half settled:
+    /// confirmed by readback or already applied (`Some`), or relinquished
+    /// (`None`).
+    #[cfg_attr(not(feature = "service-gpu-clock-tuning-v1"), allow(dead_code))]
+    pub(super) fn own_gpu(&mut self, offsets: Option<GpuClockOffsets>) {
+        self.own.gpu = offsets;
+    }
+    /// Whether a reconciliation to `next` has offsets to compare: OpenBlade
+    /// manages some and the intent applies some.
+    fn watches_gpu(&self, next: Option<GpuClockOffsets>) -> bool {
+        self.own.gpu.is_some() && next.is_some()
+    }
+    /// Managed `PerformanceMatchesDesired`'s GPU term, over the prior and the
+    /// new desired tuning: the driver's `seen` offsets match neither what
+    /// OpenBlade manages nor `next`. Offsets the lane did not read match, as
+    /// managed treats unreadable confirmed offsets.
+    fn gpu_changed(&self, seen: Observed, next: Option<GpuClockOffsets>) -> bool {
+        matches!(
+            (self.own.gpu, next, seen),
+            (Some(own), Some(next), Some(Some(seen))) if seen != own && seen != next
+        )
+    }
     /// Whether a reading confirmed manual fans as OpenBlade's own and no
     /// fan change outside OpenBlade has been seen since: the tracker's part
     /// of managed `IsExactFanIntentOwned` (`Runtime::owns_exact_fans`).
@@ -597,16 +640,18 @@ impl Transition {
         true
     }
     /// The exclusion for this reconciliation, decided once from the first
-    /// step's fresh `reading` and its saved intent `next`. `gpu_outside`
-    /// says, only when the reading compared nothing external and the
-    /// reconciliation preserves drift, whether the GPU clock offsets another
-    /// tool changed (`Tracker::mark_performance_external`): they pause both
-    /// steps as a preset changed outside OpenBlade does.
+    /// step's fresh `reading` and its saved intent `next`. `observe` looks
+    /// at the GPU lane, only when the reading compared nothing external, the
+    /// reconciliation preserves drift and OpenBlade manages offsets the intent
+    /// also applies: offsets another tool changed (`Tracker::gpu_changed`)
+    /// mark Performance external and pause both steps, as a preset changed
+    /// outside OpenBlade does. Every such reconciliation looks afresh, so the
+    /// pause lasts as long as the offsets match neither tuning.
     pub(super) fn decide(
         &self,
         reading: ObservedPerformance,
         next: Desired,
-        gpu_outside: &dyn Fn() -> std::io::Result<bool>,
+        observe: &dyn Fn() -> std::io::Result<Observed>,
     ) -> std::io::Result<Option<Exclusion>> {
         let mut decided = self.decided.lock().map_err(|_| std::io::ErrorKind::Other)?;
         if let Some(decision) = *decided {
@@ -617,13 +662,24 @@ impl Transition {
             .lock()
             .map_err(|_| std::io::ErrorKind::Other)?
             .decide(reading, next, self.mode, self.resume, self.now);
-        // The observation takes no tracker lock: it waits on the GPU worker.
-        if decision.is_none() && self.mode == Mode::WithPrior && gpu_outside()? {
-            self.tracker
+        // The observation takes no tracker lock, but this decision's own
+        // guard is held across it on purpose: a second step of the
+        // reconciliation then waits for this verdict, as it would wait for
+        // the first step's, instead of observing again.
+        if decision.is_none()
+            && self.mode == Mode::WithPrior
+            && self
+                .tracker
                 .lock()
                 .map_err(|_| std::io::ErrorKind::Other)?
-                .mark_performance_external();
-            decision = Some(Exclusion::External);
+                .watches_gpu(next.gpu)
+        {
+            let seen = observe()?;
+            let mut tracker = self.tracker.lock().map_err(|_| std::io::ErrorKind::Other)?;
+            if tracker.gpu_changed(seen, next.gpu) {
+                tracker.mark_performance_external();
+                decision = Some(Exclusion::External);
+            }
         }
         *decided = Some(decision);
         Ok(decision)
@@ -654,6 +710,7 @@ mod tests {
         Desired {
             performance: Some(Destination::Preset(preset)),
             fans,
+            gpu: None,
         }
     }
     fn baselined(reading: ObservedPerformance) -> Tracker {
@@ -941,6 +998,7 @@ mod tests {
         let unresolved = Desired {
             performance: None,
             fans: Fans::Automatic,
+            gpu: None,
         };
         let mut tracker = baselined(O::BalancedAutomatic);
         assert_eq!(
@@ -1066,6 +1124,7 @@ mod tests {
         let unresolved = Desired {
             performance: None,
             fans: Fans::Automatic,
+            gpu: None,
         };
         let battery = desired(Preset::BatterySaver, Fans::Automatic);
         // A latch the overwrite accepted is cleared with the preset it left,
@@ -1253,14 +1312,14 @@ mod tests {
         assert!(!transition.compared());
         assert_eq!(
             transition
-                .decide(O::SilentAutomatic, next, &|| Ok(false))
+                .decide(O::SilentAutomatic, next, &|| Ok(None))
                 .unwrap(),
             Some(Exclusion::External)
         );
         // The second step's reading follows the first step's own write.
         assert_eq!(
             transition
-                .decide(O::BalancedAutomatic, next, &|| Ok(false))
+                .decide(O::BalancedAutomatic, next, &|| Ok(None))
                 .unwrap(),
             Some(Exclusion::External)
         );
@@ -1274,7 +1333,7 @@ mod tests {
                 false,
                 start,
             );
-            decision.decide(reading, next, &|| Ok(false)).unwrap();
+            decision.decide(reading, next, &|| Ok(None)).unwrap();
             assert_eq!(decision.compared(), compared, "{reading:?}");
         }
         // The hold is stamped from the reconciliation's start.
@@ -1284,29 +1343,111 @@ mod tests {
         assert_eq!(tracker.external(), [PERFORMANCE]);
     }
 
-    /// GPU clock offsets another tool changed pause a reconciliation that
-    /// preserves drift, though the reading shows the intent; one that
-    /// overwrites drift, and a reading that already compared something
-    /// external, do not look at them.
+    const OURS: GpuClockOffsets = GpuClockOffsets {
+        core_megahertz: 125,
+        memory_megahertz: 500,
+    };
+    const NEXT: GpuClockOffsets = GpuClockOffsets {
+        core_megahertz: 50,
+        memory_megahertz: 100,
+    };
+    const THEIRS: GpuClockOffsets = GpuClockOffsets {
+        core_megahertz: 10,
+        memory_megahertz: 20,
+    };
+    fn with_gpu(own: Option<GpuClockOffsets>, next: Option<GpuClockOffsets>) -> (Tracker, Desired) {
+        let mut tracker = owned(O::BalancedAutomatic, Preset::Balanced);
+        tracker.own_gpu(own);
+        (
+            tracker,
+            Desired {
+                gpu: next,
+                ..desired(Preset::Balanced, Fans::Automatic)
+            },
+        )
+    }
+
+    /// Offsets another tool changed pause a reconciliation that preserves
+    /// drift, though the reading shows the intent: they match neither what
+    /// OpenBlade manages nor the new intent. One that overwrites drift, one
+    /// with nothing of OpenBlade's own or no tuning to apply, and a reading
+    /// that already compared something external do not look at them.
     #[test]
     fn offsets_changed_outside_pause_a_reconciliation_that_preserves_drift() {
-        let next = desired(Preset::Balanced, Fans::Automatic);
-        for (mode, outside, expected, asked) in [
-            (Mode::WithPrior, true, Some(Exclusion::External), true),
-            (Mode::WithPrior, false, None, true),
-            (Mode::Overwrite, true, None, false),
+        for (mode, own, next, seen, expected, asked) in [
+            (
+                Mode::WithPrior,
+                Some(OURS),
+                Some(NEXT),
+                Some(Some(THEIRS)),
+                Some(Exclusion::External),
+                true,
+            ),
+            // Either tuning's own offsets are OpenBlade's.
+            (
+                Mode::WithPrior,
+                Some(OURS),
+                Some(NEXT),
+                Some(Some(OURS)),
+                None,
+                true,
+            ),
+            (
+                Mode::WithPrior,
+                Some(OURS),
+                Some(NEXT),
+                Some(Some(NEXT)),
+                None,
+                true,
+            ),
+            // Offsets nothing showed, or the lane could not read, are no evidence.
+            (
+                Mode::WithPrior,
+                Some(OURS),
+                Some(NEXT),
+                Some(None),
+                None,
+                true,
+            ),
+            (Mode::WithPrior, Some(OURS), Some(NEXT), None, None, true),
+            (
+                Mode::Overwrite,
+                Some(OURS),
+                Some(NEXT),
+                Some(Some(THEIRS)),
+                None,
+                false,
+            ),
+            (
+                Mode::WithPrior,
+                None,
+                Some(NEXT),
+                Some(Some(THEIRS)),
+                None,
+                false,
+            ),
+            (
+                Mode::WithPrior,
+                Some(OURS),
+                None,
+                Some(Some(THEIRS)),
+                None,
+                false,
+            ),
         ] {
-            let tracker = Arc::new(Mutex::new(owned(O::BalancedAutomatic, Preset::Balanced)));
+            let (tracker, next) = with_gpu(own, next);
+            let tracker = Arc::new(Mutex::new(tracker));
             let transition = Transition::new(tracker.clone(), mode, false, Instant::now());
             let looked = std::cell::Cell::new(false);
             let decision = transition
                 .decide(O::BalancedAutomatic, next, &|| {
                     looked.set(true);
-                    Ok(outside)
+                    Ok(seen)
                 })
                 .unwrap();
-            assert_eq!(decision, expected, "{mode:?} {outside}");
-            assert_eq!(looked.get(), asked, "{mode:?} {outside}");
+            let case = format!("{mode:?} {own:?} {next:?} {seen:?}");
+            assert_eq!(decision, expected, "{case}");
+            assert_eq!(looked.get(), asked, "{case}");
             assert_eq!(
                 tracker.lock().unwrap().external(),
                 if expected.is_some() {
@@ -1314,7 +1455,7 @@ mod tests {
                 } else {
                     vec![]
                 },
-                "{mode:?} {outside}"
+                "{case}"
             );
         }
         // A reading that already compared a preset outside OpenBlade decides
@@ -1326,10 +1467,67 @@ mod tests {
         let transition = Transition::new(tracker, Mode::WithPrior, false, Instant::now());
         assert_eq!(
             transition
-                .decide(O::SilentAutomatic, next, &|| panic!("observed"))
+                .decide(
+                    O::SilentAutomatic,
+                    desired(Preset::Balanced, Fans::Automatic),
+                    &|| panic!("observed")
+                )
                 .unwrap(),
             Some(Exclusion::External)
         );
+    }
+
+    /// The pause lasts as long as the offsets match neither tuning: what they
+    /// are compared with is OpenBlade's own confirmed offsets, so no read of
+    /// the driver replaces it (managed compares the prior desired tuning). It
+    /// ends when the offsets match again, at an overwrite, or once OpenBlade
+    /// relinquishes them.
+    #[test]
+    fn the_offset_pause_lasts_until_the_offsets_match_again_or_are_overwritten() {
+        let (tracker, next) = with_gpu(Some(OURS), Some(NEXT));
+        let tracker = Arc::new(Mutex::new(tracker));
+        let decide = |mode, seen| {
+            Transition::new(tracker.clone(), mode, false, Instant::now())
+                .decide(O::BalancedAutomatic, next, &|| Ok(seen))
+                .unwrap()
+        };
+        let outside = Some(Some(THEIRS));
+        for _ in 0..3 {
+            assert_eq!(decide(Mode::WithPrior, outside), Some(Exclusion::External));
+            assert_eq!(tracker.lock().unwrap().external(), [PERFORMANCE]);
+        }
+        // Offsets nothing read are managed's matching ones: the pause ends.
+        assert_eq!(decide(Mode::WithPrior, Some(None)), None);
+        assert_eq!(decide(Mode::WithPrior, outside), Some(Exclusion::External));
+        // An overwrite applies over the drift and clears it.
+        assert_eq!(decide(Mode::Overwrite, outside), None);
+        assert!(tracker.lock().unwrap().external().is_empty());
+        // The offsets matching again end it; relinquishing ends the comparison.
+        assert_eq!(decide(Mode::WithPrior, outside), Some(Exclusion::External));
+        assert_eq!(decide(Mode::WithPrior, Some(Some(OURS))), None);
+        assert_eq!(decide(Mode::WithPrior, outside), Some(Exclusion::External));
+        tracker.lock().unwrap().own_gpu(None);
+        assert_eq!(decide(Mode::WithPrior, outside), None);
+    }
+
+    /// The first reconciliation after a resume compares the offsets as any
+    /// other does: a resume withdraws the lane's own confirmation, not what
+    /// OpenBlade last confirmed.
+    #[test]
+    fn a_resume_does_not_clear_what_the_offsets_are_compared_with() {
+        let (tracker, next) = with_gpu(Some(OURS), Some(NEXT));
+        let tracker = Arc::new(Mutex::new(tracker));
+        for resume in [false, true] {
+            let transition =
+                Transition::new(tracker.clone(), Mode::WithPrior, resume, Instant::now());
+            assert_eq!(
+                transition
+                    .decide(O::BalancedAutomatic, next, &|| Ok(Some(Some(THEIRS))))
+                    .unwrap(),
+                Some(Exclusion::External),
+                "{resume}"
+            );
+        }
     }
 
     #[test]

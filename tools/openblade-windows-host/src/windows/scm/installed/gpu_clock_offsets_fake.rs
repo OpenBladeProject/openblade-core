@@ -16,6 +16,8 @@ pub(in super::super) struct Driver {
     /// The readback reports this core instead (a driver that clamps).
     pub(in super::super) clamp_core: Option<i32>,
     pub(in super::super) inits: usize,
+    /// How many clock-offset queries the driver answered.
+    pub(in super::super) queries: usize,
     pub(in super::super) shutdowns: usize,
     pub(in super::super) sets: Vec<(i32, i32)>,
     /// Blocks the next set until released.
@@ -56,6 +58,11 @@ impl Fake {
     pub(in super::super) fn sets(&self) -> usize {
         self.with(|d| d.sets.len())
     }
+
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(in super::super) fn queries(&self) -> usize {
+        self.with(|d| d.queries)
+    }
 }
 
 impl Nvml for Fake {
@@ -87,6 +94,7 @@ impl Nvml for Fake {
             let _ = hold.recv();
         }
         self.with(|d| {
+            d.queries += 1;
             if d.queries_fail {
                 // NVML_ERROR_GPU_IS_LOST.
                 return 15;

@@ -93,6 +93,11 @@ pub(super) const FENCE_READ_BUDGET: Duration = Duration::from_secs(1);
 /// The backend a lane drives: production NVML, or a scripted driver.
 pub(super) type Backend = Box<dyn Nvml>;
 
+/// What [`Lane::observe`] returned: nothing when it could not look, else the
+/// driver's offsets, none when it showed none. The shape of
+/// `thermal_drift::Observed`, which the drift decision judges.
+pub(super) type Observed = Option<Option<GpuClockOffsets>>;
+
 /// Managed `GpuClockTuningSettings` as a step selected it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Tuning {
@@ -195,6 +200,29 @@ impl Half {
         match self {
             Self::GpuOnly { subject, .. } => subject,
             _ => Subject::Performance,
+        }
+    }
+
+    /// The offsets OpenBlade manages once this half settled, for the drift
+    /// tracker's own state (`thermal_drift::Tracker::own_gpu`): `Some(None)`
+    /// none, `None` where the half leaves them as they were. `selected` is the
+    /// tuning the step chose, which `Matches` found already applied. A half
+    /// that writes counts only once `applied`: a failed or abandoned
+    /// submission settles nothing.
+    pub(super) fn managed_offsets(
+        self,
+        selected: Option<Tuning>,
+        applied: bool,
+    ) -> Option<Option<GpuClockOffsets>> {
+        match self {
+            Self::Relinquished => Some(None),
+            Self::Matches => Some(selected.map(Tuning::effective)),
+            Self::Paired(tuning) | Self::GpuOnly { tuning, .. } if applied => {
+                Some(Some(tuning.effective()))
+            }
+            Self::PairedReuse if applied => Some(Some(GpuClockOffsets::default())),
+            Self::Deferred(tuning) if applied => Some(tuning.map(Tuning::effective)),
+            _ => None,
         }
     }
 }
@@ -464,12 +492,15 @@ impl Lane {
 
     /// The first half (see the module) within `budget`;
     /// `firmware_unchanged` is whether the fresh reading already confirms
-    /// the destination (`Plan::Unchanged`).
+    /// the destination (`Plan::Unchanged`). `observed` is what the step's own
+    /// drift decision just read (`observe`), which stands for the read it
+    /// would take: one reconciliation asks the driver once.
     pub(super) fn prepare(
         &self,
         boundary: Boundary,
         tuning: Option<Tuning>,
         firmware_unchanged: bool,
+        observed: Observed,
         budget: Duration,
     ) -> Prepared {
         // A call that outlived its request may still submit: pending until
@@ -480,7 +511,7 @@ impl Lane {
         let seen = self.seen.clone();
         match self.call(budget, move |management| {
             cross(management, &seen, boundary);
-            prepare(management, tuning, firmware_unchanged)
+            prepare(management, tuning, firmware_unchanged, observed)
         }) {
             Called::Done(prepared) => prepared,
             // A relinquish or a preflight is read-only: an abandoned one
@@ -492,31 +523,27 @@ impl Lane {
         }
     }
 
-    /// Whether another tool changed the offsets OpenBlade manages, from one
-    /// read-only observation within `budget`: the driver's offsets, read as
-    /// managed refreshes them on a state read (`Management::read`, only
-    /// while the dGPU is active), match neither what OpenBlade last
-    /// confirmed nor `tuning`, the offsets the step applies. It writes
-    /// nothing and reads no idle dGPU. A call that could not run, or that
-    /// outlives its budget, reports no change: the step's own fence and
-    /// preparation then refuse what an unresponsive lane cannot do.
-    pub(super) fn changed_outside(
-        &self,
-        boundary: Boundary,
-        tuning: Tuning,
-        budget: Duration,
-    ) -> bool {
+    /// The offsets the driver shows, from one read-only observation within
+    /// `budget`: read as managed refreshes them on a state read
+    /// (`Management::read`, only while the dGPU is active). It writes nothing,
+    /// reads no idle dGPU and leaves the drift verdict to the tracker
+    /// (`thermal_drift::Tracker`). `None` when it could not run: a call is
+    /// outstanding, the budget left no time or the call outlived it. The
+    /// step's own fence and preparation then refuse what an unresponsive lane
+    /// cannot do, and a later reconciliation observes afresh. `Some(None)`
+    /// is a read that showed no offsets.
+    pub(super) fn observe(&self, boundary: Boundary, budget: Duration) -> Observed {
         if self.outstanding.calls.load(Ordering::SeqCst) > 0 {
-            return false;
+            return None;
         }
         let seen = self.seen.clone();
-        matches!(
-            self.call(budget, move |management| {
-                cross(management, &seen, boundary);
-                observe(management, tuning)
-            }),
-            Called::Done(true)
-        )
+        match self.call(budget, move |management| {
+            cross(management, &seen, boundary);
+            management.read().as_ref().map(Capabilities::current)
+        }) {
+            Called::Done(offsets) => Some(offsets),
+            Called::NotStarted | Called::Abandoned => None,
+        }
     }
 
     /// The second half (see the module) within `budget`, or None when
@@ -698,9 +725,9 @@ fn cross<N: Nvml>(
 
 /// Managed `GpuClockTuningMatches` (`ControlCoordinator.cs:3675-3688`)
 /// against the managed offsets `current` read in `state`.
-fn matches(tuning: Tuning, current: Option<&Capabilities>, state: State) -> bool {
+fn matches(tuning: Tuning, current: Option<GpuClockOffsets>, state: State) -> bool {
     if tuning.enabled {
-        current.map(Capabilities::current) == Some(tuning.effective())
+        current == Some(tuning.effective())
     } else {
         current.is_none()
             && matches!(
@@ -714,6 +741,7 @@ pub(super) fn prepare<N: Nvml>(
     management: &mut Management<N>,
     tuning: Option<Tuning>,
     firmware_unchanged: bool,
+    observed: Observed,
 ) -> Prepared {
     let Some(tuning) = tuning else {
         // Managed `RelinquishGpuClockOffsetManagementAsync`: an unreadable
@@ -723,17 +751,17 @@ pub(super) fn prepare<N: Nvml>(
         }
         return Prepared::Proceed(Half::Relinquished);
     };
-    let current = management.read();
+    let current = observed.unwrap_or_else(|| management.read().as_ref().map(Capabilities::current));
     if management.state() == State::SubmissionUncertain {
         return Prepared::Pending;
     }
     if firmware_unchanged {
-        return Prepared::Proceed(if matches(tuning, current.as_ref(), management.state()) {
+        return Prepared::Proceed(if matches(tuning, current, management.state()) {
             Half::Matches
         } else {
             Half::GpuOnly {
                 tuning,
-                initial: current.as_ref().map(Capabilities::current),
+                initial: current,
                 subject: Subject::Performance,
             }
         });
@@ -758,19 +786,6 @@ pub(super) fn prepare<N: Nvml>(
     }
 }
 
-/// `Lane::changed_outside`'s observation: the offsets the driver shows
-/// match neither the ones OpenBlade confirmed before it read nor `tuning`.
-/// Nothing OpenBlade manages is nothing another tool can have changed.
-fn observe<N: Nvml>(management: &mut Management<N>, tuning: Tuning) -> bool {
-    let Some(own) = management.confirmed().map(Capabilities::current) else {
-        return false;
-    };
-    let Some(seen) = management.read().as_ref().map(Capabilities::current) else {
-        return false;
-    };
-    seen != own && seen != tuning.effective()
-}
-
 /// What a reconciliation's drift decision needs to look at the GPU lane: the
 /// lane, the lifecycle the step was admitted under and the request's
 /// deadline, which bounds the observation.
@@ -790,9 +805,9 @@ impl Observer {
         }
     }
 
-    /// `Lane::changed_outside` for the step at class `source`, bounded by what
+    /// `Lane::observe` for the step at class `source`, bounded by what
     /// remains of the request less the reply margin.
-    pub(super) fn changed_outside(&self, source: i32, tuning: Tuning) -> bool {
+    pub(super) fn observe(&self, source: i32) -> Observed {
         let budget = self
             .deadline
             .saturating_duration_since(tokio::time::Instant::now())
@@ -801,7 +816,7 @@ impl Observer {
             source: Some(source),
             ..self.boundary
         };
-        self.lane.changed_outside(boundary, tuning, budget)
+        self.lane.observe(boundary, budget)
     }
 }
 
@@ -845,7 +860,7 @@ pub(super) fn complete<N: Nvml>(management: &mut Management<N>, half: Half) -> C
         // half is decided as for an unchanged one and then submitted. A
         // relinquish an uncertain submission keeps is managed's pending
         // block, after the firmware exit.
-        Half::Deferred(tuning) => match prepare(management, tuning, true) {
+        Half::Deferred(tuning) => match prepare(management, tuning, true, None) {
             Prepared::Proceed(half) => complete(management, half),
             Prepared::Pending => Completed::blocked(PENDING),
             Prepared::Refused { message, failed } => Completed {
@@ -902,7 +917,11 @@ fn paired<N: Nvml>(management: &mut Management<N>, tuning: Tuning) -> Completed 
 /// `matches(final)`).
 fn judged<N: Nvml>(management: &mut Management<N>, tuning: Tuning, subject: Subject) -> Completed {
     let current = management.read();
-    if matches(tuning, current.as_ref(), management.state()) {
+    if matches(
+        tuning,
+        current.as_ref().map(Capabilities::current),
+        management.state(),
+    ) {
         Completed::applied(&subject.applied())
     } else {
         Completed::failed(subject.readback_mismatch())
@@ -921,7 +940,7 @@ fn resolve<N: Nvml>(
     let current = management.read();
     let state = management.state();
     let indeterminate = subject.indeterminate(detail);
-    if matches(tuning, current.as_ref(), state) {
+    if matches(tuning, current.as_ref().map(Capabilities::current), state) {
         Completed::applied(&subject.applied_after_indeterminate())
     } else if current.is_none() && state == State::SubmissionUncertain {
         Completed::failed(format!(

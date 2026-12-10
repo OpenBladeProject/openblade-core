@@ -83,7 +83,7 @@ struct Admitted {
 
 /// One `setGpuClockTuning` request, carried by its permit.
 pub(super) struct Step {
-    tuning: Tuning,
+    pub(super) tuning: Tuning,
     /// The request's `GpuClockTuningSettings`, as the saved override stores it.
     value: Value,
     /// Managed `OverrideLifetime`: 0 until the power source changes, 1 persistent.
@@ -290,7 +290,7 @@ impl RequestPermit {
             boundary.source = Some(power);
             *boundary
         };
-        match lane.prepare(boundary, Some(step.tuning), true, self.gpu_budget()) {
+        match lane.prepare(boundary, Some(step.tuning), true, None, self.gpu_budget()) {
             Prepared::Proceed(half) => {
                 *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? =
                     Some(half.about(Subject::GpuClockTuning));

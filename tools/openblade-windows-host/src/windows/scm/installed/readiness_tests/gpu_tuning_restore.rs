@@ -272,10 +272,11 @@ async fn a_startup_with_the_preset_confirmed_takes_the_gpu_only_setter() {
 }
 
 /// Managed's reapply after offsets that changed outside OpenBlade writes the
-/// GPU alone (`reapply`). Native reads no driver offsets for its drift (a
-/// status publishes the last call's confirmation), so offsets alone are no
-/// changed setting and nothing is reapplied; a preset changed outside
-/// OpenBlade is, and applies with the tuning.
+/// GPU alone (`reapply`), as its state read marked Performance at once.
+/// Native marks offsets another tool changed at the next reconciliation that
+/// preserves drift, not at a status read, so a reapply with none between has
+/// no changed setting and reapplies nothing; a preset changed outside
+/// OpenBlade is one, and applies with the tuning.
 #[cfg(feature = "service-thermal-convergence-v1")]
 #[tokio::test]
 async fn reapply_applies_the_tuning_with_a_drifted_preset_only() {
@@ -535,19 +536,13 @@ fn managed_external(step: &Value) -> Value {
 /// What the native step left, against managed's recorded step: the writes,
 /// the offsets the driver holds and the changes outside OpenBlade.
 async fn assert_replayed(rig: &Rig, left: &Left, managed: &Value, n: u8, case: &str) {
-    assert_step_without_preset(left, managed, case);
+    assert_step(left, managed, case);
     let status = observed(rig, n).await;
     assert_eq!(
         status["status"]["externalChanges"],
         managed_external(managed),
         "{case}: external"
     );
-}
-
-/// `assert_step` for rows whose confirmed preset managed records as it holds it
-/// after the step, which native compares too.
-fn assert_step_without_preset(left: &Left, managed: &Value, case: &str) {
-    assert_step(left, managed, case);
 }
 
 /// Offsets another tool changed while an application's rule is active. The
@@ -644,6 +639,321 @@ async fn a_round_trip_through_battery_overwrites_offsets_another_tool_changed() 
     tick(&rig).await;
     let left = watch.left().await;
     assert_replayed(&rig, &left, &step(&managed, "powerToPluggedIn"), 2, "back").await;
+    rig.stop().await;
+}
+
+/// The pause lasts as long as the offsets match neither tuning, as managed's
+/// does: it compares the prior and the new desired tuning, which no read, lease
+/// expiry or resume replaces, so each reconciliation after another tool's
+/// change pauses again (`sameDriftOtherSame`, `gameDriftOtherGame`).
+#[tokio::test]
+async fn the_pause_over_offsets_another_tool_changed_outlasts_each_reconciliation() {
+    for (name, first, after) in [
+        (
+            "sameDriftOtherSame",
+            SAME,
+            [
+                (OTHER, "otherReported"),
+                (SAME, "sameReportedAgain"),
+                (OTHER, "otherReportedAgain"),
+            ],
+        ),
+        (
+            "gameDriftOtherGame",
+            GAME,
+            [
+                (OTHER, "otherReported"),
+                (GAME, "gameReportedAgain"),
+                (OTHER, "otherReportedAgain"),
+            ],
+        ),
+    ] {
+        let managed = steps("reconciles", name);
+        let fake = Fake::new(0, 0);
+        let rig = rig_at(tuned_rules(), 0);
+        let lane = compose_active(&rig, &fake);
+        let mut watch = Watch::new(&rig, &fake, &lane);
+        report(&rig, 1, Some(first)).await;
+        wired(&rig).await;
+        watch.left().await;
+        changed_outside(&fake);
+        for (n, (path, label)) in after.into_iter().enumerate() {
+            let reply = report(&rig, n as i64 + 2, Some(path)).await;
+            let left = watch.left().await;
+            let recorded = step(&managed, label);
+            assert_replayed(&rig, &left, &recorded, n as u8 + 2, label).await;
+            assert!(
+                reply["result"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("paused"),
+                "{name} {label}: {reply}"
+            );
+            // Nothing wrote the driver: the offsets are still another tool's.
+            assert_eq!(left.offsets, (0, 0), "{name} {label}");
+        }
+        rig.stop().await;
+    }
+}
+
+/// A lease expiry, an unchanged power source and a status observation after
+/// the change: managed pauses at the lease and the report that follows, and at
+/// the report after the unchanged source (`sameDriftLeaseGame`,
+/// `sameDriftOtherPowerUnchangedSame`). A status observation is the one
+/// difference: managed's state read marks Performance at once
+/// (`sameDriftObserveOther`'s `observeDrifted`), and native reads no driver
+/// for a status, so it marks at the report that follows, which pauses as
+/// managed's does.
+#[tokio::test]
+async fn the_pause_survives_a_lease_an_unchanged_source_and_a_status_observation() {
+    // The lease expiry, then another application's report.
+    let managed = steps("reconciles", "sameDriftLeaseGame");
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    rig.runtime.expire_application_lease();
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "leaseExpired"), 2, "lease").await;
+    report(&rig, 2, Some(GAME)).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "gameReported"), 3, "game").await;
+    rig.stop().await;
+
+    // An unchanged power source between the reports.
+    let managed = steps("reconciles", "sameDriftOtherPowerUnchangedSame");
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    report(&rig, 2, Some(OTHER)).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "otherReported"), 2, "other").await;
+    replug(&rig, FULL);
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_replayed(
+        &rig,
+        &left,
+        &step(&managed, "powerUnchanged"),
+        3,
+        "unchanged",
+    )
+    .await;
+    report(&rig, 3, Some(SAME)).await;
+    let left = watch.left().await;
+    assert_replayed(
+        &rig,
+        &left,
+        &step(&managed, "sameReportedAgain"),
+        4,
+        "again",
+    )
+    .await;
+    rig.stop().await;
+
+    // A status observation first: the named deviation, then the same pause.
+    let managed = steps("reconciles", "sameDriftObserveOther");
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    changed_outside(&fake);
+    let status = observed(&rig, 2).await;
+    let left = watch.left().await;
+    let recorded = step(&managed, "observeDrifted");
+    assert_step(&left, &recorded, "observeDrifted");
+    assert_eq!(managed_external(&recorded), json!([0]));
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    report(&rig, 2, Some(OTHER)).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "otherReported"), 3, "other").await;
+    report(&rig, 3, Some(SAME)).await;
+    let left = watch.left().await;
+    assert_replayed(
+        &rig,
+        &left,
+        &step(&managed, "sameReportedAgain"),
+        4,
+        "again",
+    )
+    .await;
+    rig.stop().await;
+}
+
+/// Offsets another tool changed while the machine was in low power
+/// (`sameDriftOverLowPowerOther`): the first reconciliation after the resume
+/// compares them, as managed's does. The resume withdraws the lane's
+/// confirmation of the offsets, which the recorder's fake device does not
+/// model (managed's `InvalidateGpuClockOffsetConfirmation`,
+/// `WindowsVerifiedBladeDeviceProvider` 2154-2176 and 2250-2326); native's
+/// real lane does, and the comparison does not depend on it.
+#[tokio::test]
+async fn offsets_another_tool_changed_in_low_power_pause_the_reconciliation_after_the_resume() {
+    let managed = steps("reconciles", "sameDriftOverLowPowerOther");
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    suspend(&rig);
+    changed_outside(&fake);
+    resume(&rig);
+    tick(&rig).await;
+    let left = watch.left().await;
+    let recorded = step(&managed, "resumeUnchangedDrifted");
+    assert_step(&left, &recorded, "resume");
+    report(&rig, 2, Some(OTHER)).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "otherReported"), 2, "other").await;
+    // And the next one.
+    report(&rig, 3, Some(SAME)).await;
+    let left = watch.left().await;
+    assert_eq!(
+        (left.firmware, left.gpu, left.offsets),
+        (false, false, (0, 0))
+    );
+    rig.stop().await;
+}
+
+/// The deferred resume over offsets another tool changed
+/// (`resumeUnchangedAfterDeferral` with the drift): the report that low power
+/// deferred is replayed at the resume with its resume flag, and the
+/// comparison pauses it as it pauses every other reconciliation: nothing is
+/// written and Performance is marked, where over offsets nobody changed it
+/// applies the pair (`a_lease_expiry_and_a_deferred_resume_write_the_pair...`,
+/// the lifecycle tick's existing divergence). The resume leaves the pause as
+/// the next report finds it.
+#[tokio::test]
+async fn a_deferred_resume_over_offsets_another_tool_changed_pauses() {
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    suspend(&rig);
+    changed_outside(&fake);
+    report(&rig, 2, Some(OTHER)).await;
+    resume(&rig);
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_eq!(
+        (left.firmware, left.gpu, left.offsets),
+        (false, false, (0, 0))
+    );
+    let status = observed(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+    report(&rig, 3, Some(SAME)).await;
+    let left = watch.left().await;
+    assert_eq!(
+        (left.firmware, left.gpu, left.offsets),
+        (false, false, (0, 0))
+    );
+    rig.stop().await;
+}
+
+/// Offsets the device does not report are not a change
+/// (`sameNullOffsetsOther`): the lane reads none for offsets outside the
+/// envelope, and the reconciliation applies the tuning as managed does.
+#[tokio::test]
+async fn offsets_the_device_does_not_report_do_not_pause_a_reconciliation() {
+    let managed = steps("reconciles", "sameNullOffsetsOther");
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    // Core 450 is outside the envelope (maximum 400): no offsets are read.
+    fake.with(|d| d.core.2 = 450);
+    report(&rig, 2, Some(OTHER)).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "otherReported"), 2, "other").await;
+    report(&rig, 3, Some(SAME)).await;
+    let left = watch.left().await;
+    assert_replayed(
+        &rig,
+        &left,
+        &step(&managed, "sameReportedAgain"),
+        3,
+        "again",
+    )
+    .await;
+    rig.stop().await;
+}
+
+/// A profile save that changes the active rule's preset stores and pauses in
+/// managed (`sameProfileSaved`: the save compares the new intent with the
+/// drifted state it reads), where native's save applies the new preset and the
+/// tuning: a named deviation of the save path, not of reconciliations, which
+/// the rows above replay.
+#[tokio::test]
+async fn a_profile_save_applies_the_new_preset_where_managed_pauses() {
+    let managed = steps("reconciles", "sameProfileSaved");
+    let recorded = step(&managed, "profileSaved");
+    assert_eq!(recorded["performanceWrites"], 0);
+    assert_eq!(managed_external(&recorded), json!([0]));
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_rules(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(SAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    let mut document = rig.files.document("profiles.json");
+    document["profiles"]["applicationProfiles"][1]["overrides"]["pluggedIn"]["performance"] =
+        json!(wire("Silent"));
+    let stored = rig.request(update(8, &document["profiles"])).await;
+    assert_eq!(stored["result"]["status"], 1, "{stored}");
+    let left = watch.left().await;
+    assert!(left.firmware, "the new preset is applied");
+    assert_eq!(left.performance, wire("Silent"));
+    rig.stop().await;
+}
+
+/// A round trip through battery with the preset and the offsets both changed
+/// meanwhile (`driftedOverBatteryRoundTrip`): the return pauses over the
+/// preset, writes nothing and leaves the management relinquished, as managed's
+/// does.
+#[tokio::test]
+async fn a_return_from_battery_over_a_changed_preset_and_offsets_pauses() {
+    let managed = steps("reconciles", "driftedOverBatteryRoundTrip");
+    let fake = Fake::new(0, 0);
+    let rig = rig_at(tuned_game(), 0);
+    let lane = compose_active(&rig, &fake);
+    let mut watch = Watch::new(&rig, &fake, &lane);
+    report(&rig, 1, Some(GAME)).await;
+    wired(&rig).await;
+    watch.left().await;
+    unplug(&rig);
+    tick(&rig).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "powerToBattery"), 1, "battery").await;
+    rig.port.state.lock().unwrap().selectors = [SILENT; 2];
+    changed_outside(&fake);
+    replug(&rig, FULL);
+    tick(&rig).await;
+    // The status reads the preset that moved.
+    observed(&rig, 3).await;
+    let left = watch.left().await;
+    assert_replayed(&rig, &left, &step(&managed, "powerToPluggedIn"), 4, "back").await;
     rig.stop().await;
 }
 
