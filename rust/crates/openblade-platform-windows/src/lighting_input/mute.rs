@@ -280,28 +280,47 @@ pub struct Watch {
     mailbox: Arc<Mailbox>,
     finished: Receiver<()>,
     thread: Option<JoinHandle<()>>,
+    stop_wait: Duration,
 }
 
 /// Start watching. `publish` is called on the worker thread and on no other;
-/// it must not block. Fails with the `HRESULT` of the Core Audio setup that
-/// failed, or with the Win32 error of the thread's creation.
-pub fn watch_default_render(publish: impl Fn(Event) + Send + 'static) -> Result<Watch, u32> {
+/// it must not block. `opened` is called once on the worker thread when the
+/// Core Audio setup has finished, with the `HRESULT` of the step that failed
+/// (the watch then ends without an [`Event::Ended`]); it is not called when
+/// the setup panics. Returning before the setup finishes lets the caller wait
+/// for it without blocking, so a Core Audio that never answers cannot hold up
+/// its stop. Fails with the Win32 error of the thread's creation.
+pub fn watch_default_render(
+    publish: impl Fn(Event) + Send + 'static,
+    opened: impl FnOnce(Result<(), u32>) + Send + 'static,
+) -> Result<Watch, u32> {
+    spawn(CoreAudio::open, publish, opened, REBIND_RETRY, STOP_WAIT)
+}
+
+/// The watch over any endpoints. `open` builds them on the worker thread, as
+/// they must live on the thread that uses them.
+fn spawn<E: Endpoints>(
+    open: impl FnOnce(&Arc<Mailbox>) -> Result<E, Code> + Send + 'static,
+    publish: impl Fn(Event) + Send + 'static,
+    opened: impl FnOnce(Result<(), u32>) + Send + 'static,
+    retry: Duration,
+    stop_wait: Duration,
+) -> Result<Watch, u32> {
     let (mailbox, woken) = Mailbox::new();
-    let (opened, opening) = sync_channel::<Result<(), Code>>(1);
     let (done, finished) = sync_channel(1);
     let worker_mailbox = Arc::clone(&mailbox);
     let thread = thread::Builder::new()
         .name("OpenBlade playback mute".into())
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                match CoreAudio::open(&worker_mailbox) {
-                    Ok(core_audio) => {
-                        let _ = opened.send(Ok(()));
-                        serve(core_audio, &worker_mailbox, &woken, REBIND_RETRY, &publish);
+                match open(&worker_mailbox) {
+                    Ok(endpoints) => {
+                        opened(Ok(()));
+                        serve(endpoints, &worker_mailbox, &woken, retry, &publish);
                         true
                     }
                     Err(code) => {
-                        let _ = opened.send(Err(code));
+                        opened(Err(code));
                         false
                     }
                 }
@@ -317,21 +336,12 @@ pub fn watch_default_render(publish: impl Fn(Event) + Send + 'static) -> Result<
                 .raw_os_error()
                 .map_or(OUT_OF_MEMORY, |code| code as u32)
         })?;
-    match opening.recv() {
-        Ok(Ok(())) => Ok(Watch {
-            mailbox,
-            finished,
-            thread: Some(thread),
-        }),
-        Ok(Err(code)) => {
-            let _ = thread.join();
-            Err(code)
-        }
-        Err(_) => {
-            let _ = thread.join();
-            Err(OUT_OF_MEMORY)
-        }
-    }
+    Ok(Watch {
+        mailbox,
+        finished,
+        thread: Some(thread),
+        stop_wait,
+    })
 }
 
 impl Drop for Watch {
@@ -342,7 +352,7 @@ impl Drop for Watch {
         };
         // Wait for the worker as long as managed does; one still inside Core
         // Audio finishes on its own and releases its own objects.
-        if self.finished.recv_timeout(STOP_WAIT).is_ok() {
+        if self.finished.recv_timeout(self.stop_wait).is_ok() {
             let _ = thread.join();
         }
     }
@@ -351,4 +361,172 @@ impl Drop for Watch {
 #[cfg(test)]
 pub(super) fn stop_for_test(mailbox: &Mailbox) {
     mailbox.stop();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        atomic::AtomicUsize,
+        mpsc::{RecvTimeoutError, channel},
+    };
+
+    use super::*;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    // The slot keeps the newest binding's state, whatever order the callbacks run in.
+    #[test]
+    fn a_late_older_notification_keeps_the_newer_state() {
+        let (mailbox, _woken) = Mailbox::new();
+        mailbox.volume(2, Some(true));
+        mailbox.volume(1, Some(false));
+        assert_eq!(mailbox.take_volume(), Some((2, Some(true))));
+    }
+
+    /// Counts the bindings that are alive.
+    struct Counted(Arc<AtomicUsize>);
+
+    impl Counted {
+        fn new(live: &Arc<AtomicUsize>) -> Self {
+            live.fetch_add(1, Ordering::SeqCst);
+            Self(Arc::clone(live))
+        }
+    }
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    struct Fake {
+        live: Arc<AtomicUsize>,
+        panics: bool,
+        /// The bind waits for this before it returns, as a Core Audio that is slow.
+        hold: Option<Receiver<()>>,
+    }
+
+    impl Endpoints for Fake {
+        type Binding = Counted;
+
+        fn bind(&mut self, _generation: u64) -> Result<Option<(Counted, bool)>, Code> {
+            assert!(!self.panics, "the bind panics");
+            if let Some(hold) = self.hold.take() {
+                let _ = hold.recv();
+            }
+            Ok(Some((Counted::new(&self.live), true)))
+        }
+    }
+
+    struct Started {
+        watch: Watch,
+        events: Receiver<Event>,
+        opened: Receiver<Result<(), u32>>,
+        live: Arc<AtomicUsize>,
+    }
+
+    fn start(panics: bool, hold: Option<Receiver<()>>, stop_wait: Duration) -> Started {
+        let live = Arc::default();
+        let (events_tx, events) = channel();
+        let (opened_tx, opened) = channel();
+        let fake = Fake {
+            live: Arc::clone(&live),
+            panics,
+            hold,
+        };
+        let watch = spawn(
+            move |_| Ok(fake),
+            move |event| {
+                let _ = events_tx.send(event);
+            },
+            move |result| {
+                let _ = opened_tx.send(result);
+            },
+            Duration::from_millis(30),
+            stop_wait,
+        )
+        .expect("the worker starts");
+        Started {
+            watch,
+            events,
+            opened,
+            live,
+        }
+    }
+
+    /// Everything the worker published until it ended, which closes the channel.
+    fn until_ended(events: &Receiver<Event>) -> Vec<Event> {
+        let mut seen = Vec::new();
+        loop {
+            match events.recv_timeout(WAIT) {
+                Ok(event) => seen.push(event),
+                Err(RecvTimeoutError::Disconnected) => return seen,
+                Err(RecvTimeoutError::Timeout) => panic!("the worker did not end: {seen:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_worker_that_panics_is_reported_as_ended() {
+        let started = start(true, None, STOP_WAIT);
+        assert_eq!(started.opened.recv_timeout(WAIT), Ok(Ok(())));
+        assert_eq!(until_ended(&started.events), [Event::Ended]);
+    }
+
+    #[test]
+    fn a_stopped_watch_ends_without_ended_and_releases_its_endpoint() {
+        let started = start(false, None, STOP_WAIT);
+        assert_eq!(
+            started.events.recv_timeout(WAIT),
+            Ok(Event::State(Some(true)))
+        );
+        assert_eq!(started.live.load(Ordering::SeqCst), 1);
+        drop(started.watch);
+        // The drop waited for the worker: it is over and published nothing more.
+        assert_eq!(until_ended(&started.events), []);
+        assert_eq!(started.live.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_worker_stuck_in_core_audio_is_left_after_the_stop_wait_and_finishes_alone() {
+        let (release, hold) = channel();
+        let started = start(false, Some(hold), Duration::from_millis(50));
+        assert_eq!(started.opened.recv_timeout(WAIT), Ok(Ok(())));
+        let begun = Instant::now();
+        drop(started.watch);
+        assert!(begun.elapsed() < Duration::from_secs(2), "the drop gave up");
+        // Core Audio answers late: the worker binds, sees the stop and releases
+        // what it bound by itself, without reporting an end.
+        release.send(()).unwrap();
+        assert_eq!(until_ended(&started.events), [Event::State(Some(true))]);
+        assert_eq!(started.live.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_failed_open_reports_its_code_and_ends_without_ended() {
+        let live: Arc<AtomicUsize> = Arc::default();
+        let (events_tx, events) = channel();
+        let (opened_tx, opened) = channel();
+        let made = Arc::clone(&live);
+        let watch = spawn(
+            move |_| -> Result<Fake, Code> {
+                // Whatever the setup made before it failed is released with it.
+                let _partial = Counted::new(&made);
+                Err(0x8889_0004)
+            },
+            move |event| {
+                let _ = events_tx.send(event);
+            },
+            move |result| {
+                let _ = opened_tx.send(result);
+            },
+            REBIND_RETRY,
+            STOP_WAIT,
+        )
+        .expect("the worker starts");
+        assert_eq!(opened.recv_timeout(WAIT), Ok(Err(0x8889_0004)));
+        assert_eq!(until_ended(&events), []);
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+        drop(watch);
+    }
 }

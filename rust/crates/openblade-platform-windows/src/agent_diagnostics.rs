@@ -136,6 +136,19 @@ pub enum LightingInputNotice {
     MuteBindFailed(u32),
     /// The playback mute watch ended without being stopped; the role starts it again.
     MuteWatchEnded,
+    /// The Service publishes this frame role's ownership, but the role cannot
+    /// render it. Recorded once while the reason lasts.
+    FramesIneligible(LightingInputRole, FramesIneligibility),
+}
+
+/// Why a frame role cannot render the configuration the Service published.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum FramesIneligibility {
+    /// The model takes managed's uniform frame branch, which is not implemented.
+    UniformFrames,
+    /// The refresh rate, the desired lighting or its parameters are undefined
+    /// or malformed.
+    Malformed,
 }
 
 /// Fixed notices of the function-row role. None carries a key sequence, a
