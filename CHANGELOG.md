@@ -7,7 +7,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Fixed
 
-- Fixed speed and fan curves now start from Automatic on the Blade 15 Advanced (Mid 2021, RZ09-0409) and other source-reviewed Blade laptops where they failed with "OpenBlade couldn't complete this action." If anything goes wrong while starting, the fans stay on Automatic. Physical validation is pending. ([#1059](https://github.com/OpenBladeProject/openblade-core/pull/1059))
+- Keyboard lighting that turns off with the display now comes back on after waking from sleep, even when OpenBlade cannot identify the power adapter right away. Before, the keyboard could stay off until the OpenBlade service restarted. Reported on the Blade 16 (2026, RZ09-0581). ([#1058](https://github.com/OpenBladeProject/openblade-core/pull/1058))
+- Fixed speed and fan curves now start from Automatic on the Blade 15 Advanced (Mid 2021, RZ09-0409) and other source-reviewed Blade laptops where they failed with "OpenBlade couldn’t complete that action." Physical validation is pending. ([#1059](https://github.com/OpenBladeProject/openblade-core/pull/1059))
 
 ## [0.83.0-nightly.121] - 2026-12-06
 
@@ -66,7 +67,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Add Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter keyboard lighting on Blade 15 Advanced (Mid 2019, RZ09-0301), Blade 15 (2022, RZ09-0421), Blade 17 (2022, RZ09-0423) and Blade 14 (2022, RZ09-0427). Start them from Off, Breathing, Wave or, where available, Static. If another app changes the keyboard effect, OpenBlade stops drawing until you choose an effect. These effects haven't been tested on these laptops yet. ([#988](https://github.com/OpenBladeProject/openblade-core/pull/988))
 - Light the Vapor Chamber on Blade 18 (2025, RZ09-0529) with the keyboard's Spectrum, Fire, Wheel, Starlight, Tidal, Ripple, Ambient Awareness and Audio Meter effects when its current effect is Off, Static, Breathing or Wave. With any other Vapor Chamber effect, these effects stay on the keyboard. ([#985](https://github.com/OpenBladeProject/openblade-core/pull/985))
 - Add an Automatic fan mode for the cooling pad with Quiet, Balanced and Performance profiles, following the CPU, the GPU or both from Razer Synapse's speed tables. The speed changes smoothly with temperature between table points. ([#983](https://github.com/OpenBladeProject/openblade-core/pull/983), [#999](https://github.com/OpenBladeProject/openblade-core/pull/999))
-- Run the cooling pad at full speed in Automatic and curve modes when the CPU stays at 95 °C or the GPU at 87 °C for 2 seconds, the same limits as the laptop's manual fan curve. It returns to normal speed once the temperature drops 3 °C. ([#999](https://github.com/OpenBladeProject/openblade-core/pull/999))
+- Run the cooling pad at full speed in Automatic and curve modes when the CPU stays at 95 Â°C or the GPU at 87 Â°C for 2 seconds, the same limits as the laptop's manual fan curve. It returns to normal speed once the temperature drops 3 Â°C. ([#999](https://github.com/OpenBladeProject/openblade-core/pull/999))
 
 ### Changed
 
@@ -200,7 +201,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Add experimental Stop/Auto fan controls for the Blade 16 RZ09-0581 in USB-C Balanced, with rolling average temperature limits, immediate cutoffs and automatic stopping below 50°C. ([#879](https://github.com/OpenBladeProject/openblade-core/pull/879))
+- Add experimental Stop/Auto fan controls for the Blade 16 RZ09-0581 in USB-C Balanced, with rolling average temperature limits, immediate cutoffs and automatic stopping below 50Â°C. ([#879](https://github.com/OpenBladeProject/openblade-core/pull/879))
 - Bundle CPU temperature monitoring through LibreHardwareMonitor and PawnIO. ([#879](https://github.com/OpenBladeProject/openblade-core/pull/879))
 - Add an offline firmware CLI, register explorer and developer diagnostics. ([#879](https://github.com/OpenBladeProject/openblade-core/pull/879))
 - Control Razer Laptop Cooling Pad fan targets, temperature curves, lighting and keyboard lighting sync from its own page, shown when connected. Support is experimental. ([#889](https://github.com/OpenBladeProject/openblade-core/pull/889))
@@ -222,7 +223,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Fixed
 
-- Fix CPU temperatures stuck at 45°C. ([#879](https://github.com/OpenBladeProject/openblade-core/pull/879), [#890](https://github.com/OpenBladeProject/openblade-core/pull/890))
+- Fix CPU temperatures stuck at 45Â°C. ([#879](https://github.com/OpenBladeProject/openblade-core/pull/879), [#890](https://github.com/OpenBladeProject/openblade-core/pull/890))
 - Use Custom temperature cutoffs for Stop entry and improve fan-state diagnostics and recovery. ([#879](https://github.com/OpenBladeProject/openblade-core/pull/879))
 - Change directly between Fixed fans and host curves in an admitted preset. ([#890](https://github.com/OpenBladeProject/openblade-core/pull/890))
 - Stop treating constant ACPI values as CPU temperature, so custom fan curves use the maximum-speed fallback when no CPU sensor is available. ([#890](https://github.com/OpenBladeProject/openblade-core/pull/890))
@@ -241,7 +242,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Choose F1–F12 or multimedia keys as the default on Blade 18 (2023) with the Razer driver. This input path is experimental. ([#880](https://github.com/OpenBladeProject/openblade-core/pull/880))
+- Choose F1âF12 or multimedia keys as the default on Blade 18 (2023) with the Razer driver. This input path is experimental. ([#880](https://github.com/OpenBladeProject/openblade-core/pull/880))
 
 ### Fixed
 
@@ -434,8 +435,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Added
 
 - Add experimental Blade 18 per-key color imports and sequence playback, single- and dual-color Breathing, leftward Wave, host Gaming Mode key blocking, startup animation and temporary full charge, independent curve targets in Balanced and linked fixed fans in Silent. Entering Custom returns fans to Automatic and keeps the saved fan setting. ([#786](https://github.com/OpenBladeProject/openblade-core/pull/786))
-- Add experimental Reactive, Ripple, Tidal, Fire, Wheel, Starlight, whole-keyboard Ambient Awareness and Audio Meter lighting for Blade 18 (2023). Add its default Synapse Fn shortcuts for performance, refresh rate, touchpad, F1–F12, arrows and Delete. ([#786](https://github.com/OpenBladeProject/openblade-core/pull/786))
-- Add all Custom CPU/GPU level combinations, including CPU Boost with GPU Medium and High/High, and a shared 2200–3800 RPM fixed-fan control in Balanced on Blade 18 (2023). Show richer Synapse lighting effects in diagnostics. ([#786](https://github.com/OSSBlade/openblade-core/pull/786))
+- Add experimental Reactive, Ripple, Tidal, Fire, Wheel, Starlight, whole-keyboard Ambient Awareness and Audio Meter lighting for Blade 18 (2023). Add its default Synapse Fn shortcuts for performance, refresh rate, touchpad, F1âF12, arrows and Delete. ([#786](https://github.com/OpenBladeProject/openblade-core/pull/786))
+- Add all Custom CPU/GPU level combinations, including CPU Boost with GPU Medium and High/High, and a shared 2200â3800 RPM fixed-fan control in Balanced on Blade 18 (2023). Show richer Synapse lighting effects in diagnostics. ([#786](https://github.com/OSSBlade/openblade-core/pull/786))
 - Install the supported SnapTap keyboard driver from the catalog with one button, with package verification and clear setup results. ([#811](https://github.com/OpenBladeProject/openblade-core/pull/811))
 
 ### Changed
@@ -497,7 +498,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Expand experimental Blade controls with model-specific Custom levels, fixed and Maximum Fans, keyboard and logo lighting, and 50–100% charge limits. Blade 16 (2023) gains whole-keyboard Static, Ambient Awareness and Audio Meter; Blade 15 Base (2020) gains single-zone RGB. Diagnostics separate tested upstream features from extrapolations. ([#770](https://github.com/OpenBladeProject/openblade-core/pull/770))
+- Expand experimental Blade controls with model-specific Custom levels, fixed and Maximum Fans, keyboard and logo lighting, and 50â100% charge limits. Blade 16 (2023) gains whole-keyboard Static, Ambient Awareness and Audio Meter; Blade 15 Base (2020) gains single-zone RGB. Diagnostics separate tested upstream features from extrapolations. ([#770](https://github.com/OpenBladeProject/openblade-core/pull/770))
 
 ### Fixed
 
@@ -515,7 +516,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Added
 
 - Add automatic experimental Balanced/Silent controls for the Blade 16 (2023), Blade 14 (2023 and 2025), Blade 15 Base (2020) and Blade 18 (2023), with 80% battery protection on the supported experimental models. ([#744](https://github.com/OpenBladeProject/openblade-core/pull/744))
-- Add experimental Blade 18 (2023) charge limits from 50–100% in 1% steps. 100% turns protection off. ([#744](https://github.com/OpenBladeProject/openblade-core/pull/744))
+- Add experimental Blade 18 (2023) charge limits from 50â100% in 1% steps. 100% turns protection off. ([#744](https://github.com/OpenBladeProject/openblade-core/pull/744))
 - Add experimental Blade 18 (2023) Performance and Custom CPU/GPU controls, keyboard brightness, Off/Spectrum/random Breathing/Wave effects, and Off/Static/Breathing logo lighting. ([#744](https://github.com/OpenBladeProject/openblade-core/pull/744))
 - Let users resume paused experimental controls after a fresh read-only check, then send a new request. ([#744](https://github.com/OpenBladeProject/openblade-core/pull/744))
 - Include experimental command results, source details, pause state and cached telemetry in local diagnostic exports for pre-release tester reports. ([#744](https://github.com/OpenBladeProject/openblade-core/pull/744))
@@ -535,13 +536,13 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Show “This laptop isn’t supported yet” on unsupported laptops. **Help add support** saves a short identity report and opens a support request form to attach it to. ([#745](https://github.com/OSSBlade/openblade-core/pull/745))
+- Show âThis laptop isnât supported yetâ on unsupported laptops. **Help add support** saves a short identity report and opens a support request form to attach it to. ([#745](https://github.com/OSSBlade/openblade-core/pull/745))
 
 ### Fixed
 
 - Recognize a supported laptop when Windows reports no BIOS version or two different ones. The BIOS version is checked only where a model requires it. ([#745](https://github.com/OSSBlade/openblade-core/pull/745))
 - Show the actual failed identity check in exported diagnostics, instead of a product-name mismatch against another model. ([#745](https://github.com/OSSBlade/openblade-core/pull/745))
-- Keep the other controls working when the laptop reports a battery, performance or fan value OpenBlade doesn’t recognize. Only the affected controls stay unavailable, and HyperBoost shows as unknown until a later reading confirms it. The MCU firmware version is still read, and the status and exported diagnostics show the unrecognized value, including for keyboard and logo lighting. ([#752](https://github.com/OpenBladeProject/openblade-core/pull/752))
+- Keep the other controls working when the laptop reports a battery, performance or fan value OpenBlade doesnât recognize. Only the affected controls stay unavailable, and HyperBoost shows as unknown until a later reading confirms it. The MCU firmware version is still read, and the status and exported diagnostics show the unrecognized value, including for keyboard and logo lighting. ([#752](https://github.com/OpenBladeProject/openblade-core/pull/752))
 
 ### Changed
 
@@ -575,7 +576,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Fixed
 
 - Show GPU app cleanup for closable apps that hold a GPU context while idle. ([#726](https://github.com/OpenBladeProject/openblade-core/pull/726))
-- Show “No profile selected” in the display color profile picker when Windows reports no selected profile. ([#725](https://github.com/OpenBladeProject/openblade-core/pull/725))
+- Show âNo profile selectedâ in the display color profile picker when Windows reports no selected profile. ([#725](https://github.com/OpenBladeProject/openblade-core/pull/725))
 
 ### Changed
 
@@ -594,7 +595,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Enable HyperBoost without the cooling pad on the Blade 16 (2025) RZ09-0528 on the full-power adapter, keep GPU clock tuning available, and start HyperBoost directly from Silent, Balanced or Performance with or without the pad. ([#596](https://github.com/OpenBladeProject/openblade-core/pull/596))
 - Start HyperBoost directly from Custom on the Blade 16 (2025) RZ09-0528, with or without the cooling pad, and return to the same Custom CPU/GPU levels afterward. ([#610](https://github.com/OpenBladeProject/openblade-core/pull/610))
 - Choose Battery Saver or Battery Balanced on battery power on the Blade 16 (2025) RZ09-0528. ([#614](https://github.com/OpenBladeProject/openblade-core/pull/614))
-- Assign M1 (Fn+Page Up) and M2 (Fn+Page Down) on the Blade 16 (2025) RZ09-0528, like M3–M5. ([#616](https://github.com/OpenBladeProject/openblade-core/pull/616))
+- Assign M1 (Fn+Page Up) and M2 (Fn+Page Down) on the Blade 16 (2025) RZ09-0528, like M3âM5. ([#616](https://github.com/OpenBladeProject/openblade-core/pull/616))
 - Show Windows' own brightness flyout on the Blade 16 (2025) RZ09-0528 when its Razer driver is installed, like the RZ09-0581. ([#618](https://github.com/OpenBladeProject/openblade-core/pull/618))
 
 ### Fixed
