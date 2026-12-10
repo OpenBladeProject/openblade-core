@@ -64,11 +64,62 @@ public sealed class CoolingPadViewModelTests
         await Task.Delay(50);
         Assert.Equal(0, client.Writes);
 
-        // Choosing the saved fan mode again is a change, so it is applied with the saved profile.
+        // An option change with no mode chosen still writes nothing.
+        vm.Brightness = 40;
+        await Task.Delay(50);
+        Assert.Equal(0, client.Writes);
+
+        // Choosing the saved fan mode again is a change, so it is applied with the saved profile,
+        // and the saved lighting is applied again rather than discarded as Keep.
         vm.FanMode = Choice(vm.FanModes, CoolingPadFanMode.Auto);
         Assert.Equal(1, client.Writes);
         Assert.Equal(CoolingPadFanMode.Auto, client.Submitted!.FanMode);
         Assert.Equal(CoolingPadAutoProfile.Quiet, client.Submitted.AutoProfile);
+        Assert.Equal(CoolingPadLightingMode.Off, client.Submitted.LightingMode);
+    }
+
+    [Fact]
+    public async Task RetainedRecoveryLightingPickAppliesTheSavedFanToo()
+    {
+        var client = new PadClient();
+        await using var vm = Create(client);
+        var quietOff = CoolingPadSettings.Default with
+        {
+            FanMode = CoolingPadFanMode.Auto,
+            AutoProfile = CoolingPadAutoProfile.Quiet,
+            LightingMode = CoolingPadLightingMode.Off,
+        };
+        vm.ApplyStatus(new() { Connected = true, RecoveryRequired = true, Requested = quietOff });
+
+        vm.LightingMode = Choice(vm.LightingModes, CoolingPadLightingMode.Static);
+        Assert.Equal(1, client.Writes);
+        Assert.Equal(CoolingPadLightingMode.Static, client.Submitted!.LightingMode);
+        Assert.Equal(CoolingPadFanMode.Auto, client.Submitted.FanMode);
+        Assert.Equal(CoolingPadAutoProfile.Quiet, client.Submitted.AutoProfile);
+    }
+
+    [Fact]
+    public async Task RetainedRecoveryKeepsLightingThePadKeptAndReleasedPadKeepsTheOtherMode()
+    {
+        var client = new PadClient();
+        await using var vm = Create(client);
+        var autoOff = CoolingPadSettings.Default with
+        {
+            FanMode = CoolingPadFanMode.Auto,
+            LightingMode = CoolingPadLightingMode.Off,
+        };
+        // Lighting changed on the pad stays the pad's own even while recovering.
+        vm.ApplyStatus(new() { Connected = true, RecoveryRequired = true, LightingKept = true, Requested = autoOff });
+        vm.FanMode = Choice(vm.FanModes, CoolingPadFanMode.Auto);
+        Assert.Equal(1, client.Writes);
+        Assert.Equal(CoolingPadLightingMode.Keep, client.Submitted!.LightingMode);
+
+        // Without retained recovery, an unselected mode is left to the pad.
+        await using var released = Create(client);
+        released.ApplyStatus(new() { Connected = true, Requested = autoOff });
+        released.FanMode = Choice(released.FanModes, CoolingPadFanMode.Auto);
+        Assert.Equal(2, client.Writes);
+        Assert.Equal(CoolingPadLightingMode.Keep, client.Submitted!.LightingMode);
     }
 
     [Fact]

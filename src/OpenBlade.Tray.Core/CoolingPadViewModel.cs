@@ -39,6 +39,9 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
     private bool editorShowsModes;
     // True when the editor shows no lighting because the pad keeps lighting changed on it.
     private bool editorKeepsLighting;
+    // The saved request while the service keeps restoration state without control. A mode
+    // left unselected then means the saved one, not Keep, so the first pick cannot discard it.
+    private CoolingPadSettings? editorRecoverySaved;
     private bool serviceAvailable;
     private bool lastConfirmedConnected;
     private bool connectionKnown;
@@ -271,18 +274,20 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
         // failed handback, a lost connection or an unplug is not control: the pad may be on
         // its own settings again, so choosing the saved mode must be a change that applies it.
         bool showModes = snapshot.Active;
+        bool recovering = snapshot.RecoveryRequired && !snapshot.Active;
         if (!editorInitialized && confirmedPresent)
         {
             editorInitialized = true;
-            LoadEditor(snapshot.Requested, showModes, snapshot.LightingKept);
+            LoadEditor(snapshot.Requested, showModes, snapshot.LightingKept, recovering);
         }
         else if (editorInitialized && confirmedPresent && !applying && !changePending
             && (showModes != editorShowsModes || snapshot.LightingKept != editorKeepsLighting
+                || recovering != (editorRecoverySaved is not null)
                 || !SameSettings(editorSource, snapshot.Requested)))
         {
             // Another client, a restarted service or an install changed what the service
             // runs. Show that request; a local change still waiting to apply wins.
-            LoadEditor(snapshot.Requested, showModes, snapshot.LightingKept);
+            LoadEditor(snapshot.Requested, showModes, snapshot.LightingKept, recovering);
         }
         NotifyState();
     }
@@ -293,7 +298,7 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
         NotifyState();
     }
 
-    private void LoadEditor(CoolingPadSettings requested, bool showModes, bool keepsLighting)
+    private void LoadEditor(CoolingPadSettings requested, bool showModes, bool keepsLighting, bool recovering)
     {
         suppressApply = true;
         try
@@ -318,6 +323,7 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
             editorSource = requested;
             editorShowsModes = showModes;
             editorKeepsLighting = keepsLighting;
+            editorRecoverySaved = recovering ? requested : null;
         }
         finally { suppressApply = false; }
     }
@@ -466,8 +472,13 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
                 {
                     // The service stores the accepted request as sent.
                     editorSource = settings;
+                    // Deliberately wider than ApplyStatus's Active-only rule: when ownership is
+                    // revoked during the submission, the readback reports recovery, and this
+                    // mismatch makes the next status reload the editor to no mode.
                     editorShowsModes = readback.CoolingPad.Active || readback.CoolingPad.RecoveryRequired;
                     editorKeepsLighting = readback.CoolingPad.LightingKept;
+                    editorRecoverySaved = readback.CoolingPad.RecoveryRequired && !readback.CoolingPad.Active
+                        ? settings : null;
                 }
                 ApplyStatus(readback.CoolingPad);
                 // Failed submissions return above without a recovery read. A separate
@@ -485,6 +496,7 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
                     finally { suppressApply = false; }
                     editorShowsModes = false;
                     editorKeepsLighting = false;
+                    editorRecoverySaved = null;
                 }
                 if (operation != Operation.AutomaticRead) { feedback = null; }
             }, token);
@@ -536,16 +548,22 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
 
     private bool TryBuildSettings(out CoolingPadSettings? settings)
     {
+        // In recovery, once a mode is chosen, the unselected one applies its saved mode again
+        // instead of Keep. Lighting the pad keeps stays Keep, as it does under control, and an
+        // option change with no mode chosen still writes nothing.
+        CoolingPadSettings? saved = FanMode is not null || LightingMode is not null ? editorRecoverySaved : null;
         settings = new CoolingPadSettings
         {
-            FanMode = FanMode?.Value ?? CoolingPadFanMode.Keep,
+            FanMode = FanMode?.Value ?? saved?.FanMode ?? CoolingPadFanMode.Keep,
             AutoProfile = AutoProfile?.Value ?? CoolingPadAutoProfile.Balanced,
             AllowDemandApi = AllowDemandApi,
             FixedRpm = FixedRpm,
             TemperatureSource = TemperatureSource?.Value ?? CoolingPadTemperatureSource.Both,
             CpuCurve = CpuCurve.Select(p => p.ToCoolingPadValue()).ToArray(),
             GpuCurve = GpuCurve.Select(p => p.ToCoolingPadValue()).ToArray(),
-            LightingMode = LightingMode?.Value ?? CoolingPadLightingMode.Keep,
+            LightingMode = LightingMode?.Value
+                ?? (editorKeepsLighting ? null : saved?.LightingMode)
+                ?? CoolingPadLightingMode.Keep,
             BrightnessPercent = (int)Brightness,
             Color = new(PrimaryColor.Red, PrimaryColor.Green, PrimaryColor.Blue),
             SecondaryColor = new(SecondaryColor.Red, SecondaryColor.Green, SecondaryColor.Blue),
