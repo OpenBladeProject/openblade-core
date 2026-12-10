@@ -60,7 +60,7 @@
           "finding": "The key-property handler calls rzDevice.setFunctionKeySwap (1714805) only when the useFunctionKeySwap config feature has a primaryKey. That feature is only read here (1714629) and never registered for product 624."
         },
         {
-          "offsetUtf8": 1714727,
+          "offsetUtf8": 1714847,
           "finding": "The same handler's firmware Fn state branch requires functionLighting.functionKey, which product 624 does not register."
         },
         {
@@ -160,7 +160,8 @@
       "Synapse product 624 (above): report 4 is razerKeyReportID and the Fn layer is raw key 0x0A or 0x0B. The shared mapping engine scans report bytes without a fixed length, so Synapse does not state the length or which collection carries report 4.",
       "RzDev_0270.sys 1.0.0.71 (above): generic and INF-configured, with no model-specific report layout.",
       "Keyboard MCU firmware: evidence/source-reviewed-blades/2026-11-13-mcu-availability.json found no RZ09-0370 keyboard MCU image in Razer's official index (article 4166 lists only the BIOS updater). The physical HID report descriptor lives in that firmware.",
-      "BIOS 1.08_v3 (evidence/source-reviewed-blades/2026-11-07-models-2021-2022.json) is the system BIOS, not the keyboard controller."
+      "BIOS 1.08_v3 (evidence/source-reviewed-blades/2026-11-07-models-2021-2022.json) is the system BIOS, not the keyboard controller.",
+      "EC firmware: no separate RZ09-0370 EC image was identified in Razer's official sources; docs/fan-stop-blade14-missing-ec-evidence.md records that gap, so no EC source was available to review for the report geometry."
     ],
     "blocker": "No reviewed vendor source states the length of the RZ09-0370 report-4 collection or the interface that carries it. Reusing the RZ09-0484 16-byte or Blade 16 3-byte geometry would copy another model's assumption."
   },
