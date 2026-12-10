@@ -60,15 +60,18 @@ impl Runtime {
         self.lighting.ownership.due_now();
     }
 
-    /// Keeps an explicit renderer a boundary ends as the lifecycle candidate
-    /// (managed 13619-13625 and 14341-14353): the owner's desired lighting,
-    /// unless a lifecycle candidate is already owed. Only the user's own
-    /// renderer is kept; an automatic one is redrawn by its own trigger.
+    /// Keeps the renderer a boundary ends as the lifecycle candidate (managed
+    /// 13619-13625 and 14341-14353): the owner's desired lighting, unless a
+    /// lifecycle candidate is already owed. Every owned renderer is lit, as
+    /// managed's `IsExplicitLightingOwnership` tests the renderer kind and
+    /// not the explicit flag, so one the restore pass drew is kept as the
+    /// user's own is: nothing else redraws it after the resume.
+    ///
+    /// A request stored in low power before the boundary's tick ends the
+    /// renderer owes its own candidate (`defer_for_standby`), which stays, as
+    /// managed keeps it (`!pendingLightingRestoreFromLifecycle`).
     pub(super) fn keep_for_lifecycle(&self) {
         let lighting = &self.lighting;
-        if !lighting.ownership.explicit() {
-            return;
-        }
         let Some(pair) = lighting
             .owner
             .borrow()
@@ -114,12 +117,14 @@ impl Runtime {
     ///
     /// 1. the operation gate, waited for within the share (`EXHAUSTED`);
     /// 2. a generation no longer current and suspending (`STALE`);
-    /// 3. the renderer ends without a write, an explicit one kept as the
-    ///    lifecycle candidate;
+    /// 3. the renderer ends without a write, kept as the lifecycle
+    ///    candidate;
     /// 4. a delegated keyboard or a latched doubt (`UNAUTHORIZED`);
     /// 5. the cleanup admission for the generation, which refuses a
     ///    competing controller or a detection warning (`BLOCKED`);
-    /// 6. the Off job: confirmed (`CONFIRMED`), or not, Failed when it may
+    /// 6. the Off job, within what is left of the share (`EXHAUSTED` when
+    ///    the share ends before the lane registers it, so nothing was
+    ///    submitted): confirmed (`CONFIRMED`), or not, Failed when it may
     ///    have submitted the setter, which latches the doubt, and Blocked
     ///    when it sent nothing. Nothing is replayed.
     ///
@@ -144,9 +149,10 @@ impl Runtime {
                 .await
                 {
                     Ok(reply) => reply?,
-                    // The job's claim, dropped unsettled, latched the doubt
-                    // if it may have sent the setter.
+                    // The job's claim, dropped after the lane registered the
+                    // job, latched the doubt: it may have sent the setter.
                     Err(_) if self.lighting.latched() => standby::unconfirmed(true),
+                    // Dropped before that: nothing was submitted.
                     Err(_) => standby::EXHAUSTED,
                 }
             }
@@ -181,6 +187,10 @@ impl Runtime {
         let Some(cleanup) = self.capture_cleanup(reader, scope)? else {
             return Ok(standby::BLOCKED);
         };
+        // The admissions are synchronous, so the share is checked after them.
+        if Instant::now() >= deadline {
+            return Ok(standby::EXHAUSTED);
+        }
         let outcome = self.run_standby(reader, cleanup, scope, deadline).await?;
         Ok(match outcome {
             LightingOutcome::Written | LightingOutcome::Observed => {
@@ -191,7 +201,8 @@ impl Runtime {
                 self.clear_lighting_drift();
                 standby::CONFIRMED
             }
-            // The lane refused it before it ran.
+            // It never ran: its share ended first, or the lane refused it.
+            LightingOutcome::Pending if Instant::now() >= deadline => standby::EXHAUSTED,
             LightingOutcome::Pending => standby::BLOCKED,
             outcome => standby::unconfirmed(outcome.in_doubt()),
         })

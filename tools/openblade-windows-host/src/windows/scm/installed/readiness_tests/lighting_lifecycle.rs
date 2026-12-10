@@ -11,7 +11,11 @@ const RESUME: u32 = 18;
 
 /// The rig with the lifecycle wired in as the low-power gate.
 async fn lifecycle_rig(always_override: bool) -> Rig {
-    let rig = rig(always_override).await;
+    with_lifecycle(rig(always_override).await)
+}
+
+/// `rig` with its lifecycle wired in as the low-power gate.
+fn with_lifecycle(rig: Rig) -> Rig {
     let custody = rig.custody.clone();
     rig.runtime
         .read_low_power(move || custody.lifecycle.low_power());
@@ -119,18 +123,98 @@ async fn the_explicit_renderer_kept_at_the_suspend_is_restored_at_the_resume() {
     rig.stop().await;
 }
 
-/// An automatic renderer is not kept: only the user's own is.
-#[tokio::test]
-async fn an_automatic_renderer_is_not_kept_at_the_suspend() {
-    let rig = lifecycle_rig(false).await;
-    rig.runtime
-        .arm_restore_for_tests(SID, USER.session, green());
-    period(&rig).await;
-    assert!(rig.runtime.keepalive_due_for_tests().is_some());
-    assert!(!rig.runtime.explicit_lighting_for_tests());
-    suspend(&rig);
-    origin(&rig, Instant::now()).await;
+/// One suspend and resume from a drawn renderer: the suspend's tick ends it
+/// without a write and keeps it as the owner's lifecycle candidate, and the
+/// resume's first tick draws it again. Returns the frames drawn since.
+async fn cycle(rig: &Rig) -> usize {
+    let drawn = frames(rig).len();
+    // The tick before the suspend reads the generation it will move.
+    origin(rig, Instant::now()).await;
+    suspend(rig);
+    origin(rig, Instant::now()).await;
+    assert!(rig.runtime.keepalive_due_for_tests().is_none(), "retired");
+    assert_eq!(
+        rig.runtime.pending_restore_for_tests(),
+        Some((Some((SID.to_owned(), USER.session)), false, true)),
+        "kept"
+    );
+    resume(rig);
+    origin(rig, Instant::now()).await;
+    assert!(rig.runtime.keepalive_due_for_tests().is_some(), "redrawn");
     assert!(!rig.runtime.restore_pending_for_tests());
+    frames(rig).len() - drawn
+}
+
+/// The renderer the resume's restore draws is not the user's explicit one,
+/// and it is kept at the next suspend all the same (managed's
+/// `IsExplicitLightingOwnership` tests the renderer kind): the keyboard is
+/// lit again after the second resume too.
+#[tokio::test]
+async fn a_restored_renderer_is_kept_across_two_suspends() {
+    let rig = lifecycle_rig(false).await;
+    rig.start_static_renderer().await;
+    assert_eq!(cycle(&rig).await, 1);
+    assert!(!rig.runtime.explicit_lighting_for_tests(), "restored");
+    assert_eq!(cycle(&rig).await, 1);
+    assert!(says(&rig, domain::RESTORE_APPLIED).await);
+    rig.stop().await;
+}
+
+/// The startup candidate's renderer is kept at the first suspend after
+/// the Service starts, and the resume draws it again.
+#[tokio::test]
+async fn the_startup_restore_is_kept_at_the_first_suspend() {
+    let rig = lifecycle_rig(false).await;
+    rig.start_static_renderer().await;
+    // A new Service instance: nothing owns the keyboard.
+    rig.runtime.retire_renderer();
+    let drawn = frames(&rig).len();
+    rig.runtime.arm_startup_lighting();
+    origin(&rig, Instant::now()).await;
+    assert_eq!(frames(&rig).len(), drawn + 1, "the startup restore");
+    assert!(!rig.runtime.explicit_lighting_for_tests());
+    assert_eq!(cycle(&rig).await, 1);
+    rig.stop().await;
+}
+
+/// A request stored in low power before the boundary's tick ends the
+/// renderer owes its own candidate, which the boundary keeps (managed keeps
+/// a lifecycle candidate already owed): here one from the session the
+/// console switched to.
+#[tokio::test]
+async fn a_candidate_stored_in_low_power_is_kept_at_the_boundary() {
+    const OTHER: Caller = Caller {
+        session: 3,
+        control_session: Some(3),
+        ..USER
+    };
+    const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
+    let rig = lifecycle_rig(false).await;
+    rig.start_static_renderer().await;
+    origin(&rig, Instant::now()).await;
+    suspend(&rig);
+    rig.custody.current_session.store(3, Ordering::Release);
+    let payload = format!(
+        r#"{{"operation":"setLightingOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","value":{{"value":{STATIC},"lifetime":1}}}}"#
+    );
+    let response = rig
+        .request_payload("setLightingOverride", payload.into_bytes(), OTHER, SID)
+        .await;
+    assert_eq!(
+        reply(&response),
+        (0, domain::STANDBY_DEFERRED.message),
+        "{response}"
+    );
+    assert!(
+        rig.runtime.keepalive_due_for_tests().is_some(),
+        "not yet ended"
+    );
+    origin(&rig, Instant::now()).await;
+    assert!(rig.runtime.keepalive_due_for_tests().is_none(), "retired");
+    assert_eq!(
+        rig.runtime.pending_restore_for_tests(),
+        Some((Some((SID.to_owned(), OTHER.session)), false, true))
+    );
     rig.stop().await;
 }
 
@@ -256,7 +340,11 @@ mod standby_off {
     /// The lifecycle rig with the Service cleanup admission over its custody,
     /// as `Runtime::native` wires `CleanupGuard`.
     async fn standby_rig(always_override: bool) -> Rig {
-        let rig = lifecycle_rig(always_override).await;
+        with_cleanup(lifecycle_rig(always_override).await)
+    }
+
+    /// `rig` with the Service cleanup admission over its custody.
+    fn with_cleanup(rig: Rig) -> Rig {
         let custody = rig.custody.clone();
         rig.runtime.read_cleanup(move |passed, scope| {
             CleanupFresh::capture(custody.clone(), passed, scope)
@@ -366,14 +454,7 @@ mod standby_off {
             let rig = if case == "delegated" {
                 let files = files(false);
                 commit_lighting(&files, 1, false, 0);
-                let rig = rig_with(files).await;
-                let custody = rig.custody.clone();
-                rig.runtime
-                    .read_low_power(move || custody.lifecycle.low_power());
-                let custody = rig.custody.clone();
-                rig.runtime.read_cleanup(move |passed, scope| {
-                    CleanupFresh::capture(custody.clone(), passed, scope)
-                });
+                let rig = with_cleanup(with_lifecycle(rig_with(files).await));
                 rig.port.state.lock().unwrap().lighting[0] = 0x40;
                 rig
             } else {
@@ -479,6 +560,171 @@ mod standby_off {
             assert_eq!(setters(&rig), 1, "{case}: not replayed");
             rig.stop().await;
         }
+    }
+
+    /// The setters sent after the first `from` lighting report.
+    fn setters_since(rig: &Rig, from: usize) -> usize {
+        lighting_sent(rig, from)
+            .iter()
+            .filter(|sent| sent.2)
+            .count()
+    }
+
+    /// The Off of the current suspend generation within `millis`, on the
+    /// real clock.
+    async fn off_within(rig: &Rig, millis: u64) -> Reply {
+        let generation = rig.custody.lifecycle.low_power().unwrap().generation;
+        rig.runtime
+            .turn_off_lighting_for_standby(
+                &mailbox(rig),
+                generation,
+                std::time::Duration::from_millis(millis),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// A share too short for the job and the lane's retire is managed's
+    /// exhausted budget, not an admission refusal: nothing is sent or
+    /// latched, and the renderer is still kept.
+    #[tokio::test]
+    async fn a_share_too_short_for_the_job_is_exhausted() {
+        let rig = standby_rig(false).await;
+        rig.start_static_renderer().await;
+        let from = lighting_count(&rig);
+        suspend(&rig);
+        let reply = rig.held(HeldClock::CatchUp, off_within(&rig, 30)).await;
+        assert_eq!(reply, standby::EXHAUSTED);
+        assert!(lighting_sent(&rig, from).is_empty());
+        assert!(!rig.runtime.lighting_latched_for_tests());
+        assert!(rig.runtime.restore_pending_for_tests(), "kept");
+        rig.stop().await;
+    }
+
+    /// A share that ends while the lane is still busy with an earlier job,
+    /// before the Off's job is registered, submitted nothing: the reply is
+    /// managed's exhausted budget, nothing is latched, and the resume
+    /// restores the renderer.
+    #[tokio::test]
+    async fn an_off_whose_share_ends_before_its_job_is_registered_latches_nothing() {
+        use crate::installed::readiness::tests::mutation::read_worker_restart::{
+            abandon_held_read, release_held_read,
+        };
+        let rig = standby_rig(false).await;
+        rig.start_static_renderer().await;
+        origin(&rig, Instant::now()).await;
+        let from = lighting_count(&rig);
+        let drawn = frames(&rig).len();
+        let held = Arc::new(AtomicBool::new(false));
+        abandon_held_read(&rig, &held).await;
+        suspend(&rig);
+        assert_eq!(off_within(&rig, 100).await, standby::EXHAUSTED);
+        assert!(!rig.runtime.lighting_latched_for_tests());
+        assert!(lighting_sent(&rig, from).is_empty());
+        release_held_read(&rig, &held);
+        resume(&rig);
+        origin(&rig, Instant::now()).await;
+        assert_eq!(frames(&rig).len(), drawn + 1, "restored at the resume");
+        rig.stop().await;
+    }
+
+    /// A share that ends while the registered job's setter is still in
+    /// flight may have submitted it: Failed, and the dropped claim latched
+    /// the doubt.
+    #[tokio::test]
+    async fn an_off_whose_share_ends_after_its_setter_latches_the_doubt() {
+        let rig = standby_rig(false).await;
+        rig.start_static_renderer().await;
+        rig.port.state.lock().unwrap().lighting[0] = 0x40;
+        let from = lighting_count(&rig);
+        let setter = setters_since(&rig, 0) + 1;
+        let release = Arc::new(AtomicBool::new(false));
+        rig.port.state.lock().unwrap().lighting_held = Some((setter, release.clone()));
+        suspend(&rig);
+        let reply = off_within(&rig, 300).await;
+        release.store(true, Ordering::Release);
+        rig.reader.drain_active().await.unwrap();
+        rig.port.state.lock().unwrap().lighting_held = None;
+        assert_eq!(reply, standby::unconfirmed(true));
+        assert!(rig.runtime.lighting_latched_for_tests());
+        assert_eq!(setters_since(&rig, from), 1, "not replayed");
+        rig.stop().await;
+    }
+
+    /// The delegation is read from the console user's saved preferences:
+    /// nobody at the console delegates nothing, so the Off runs, and
+    /// preferences that cannot be read skip it with nothing sent.
+    #[tokio::test]
+    async fn the_delegation_read_admits_nobody_and_refuses_unreadable_preferences() {
+        for nobody in [true, false] {
+            let rig = if nobody {
+                let rig = Rig::new(files(false));
+                rig.runtime.read_console(|| None);
+                rig.get().await;
+                with_cleanup(with_lifecycle(rig))
+            } else {
+                standby_rig(false).await
+            };
+            rig.start_static_renderer().await;
+            let from = lighting_count(&rig);
+            suspend(&rig);
+            if nobody {
+                assert_eq!(prepare(&rig).await, Some(standby::CONFIRMED));
+                assert_eq!(setters_since(&rig, from), 1);
+            } else {
+                rig.files.fail_preferences_read.store(1, Ordering::Release);
+                assert_eq!(prepare(&rig).await, Some(standby::UNAUTHORIZED));
+                assert_eq!(rig.files.fail_preferences_read.load(Ordering::Acquire), 0);
+                assert!(lighting_sent(&rig, from).is_empty());
+            }
+            rig.stop().await;
+        }
+    }
+
+    /// The confirmed Off is OpenBlade's own: with the override policy on,
+    /// the resume's restore beside a competitor that appeared in standby
+    /// reads it back as no external change.
+    #[tokio::test]
+    async fn the_confirmed_off_is_no_external_change_at_the_resume() {
+        let rig = standby_rig(true).await;
+        rig.start_static_renderer().await;
+        origin(&rig, Instant::now()).await;
+        let drawn = frames(&rig).len();
+        suspend(&rig);
+        assert_eq!(prepare(&rig).await, Some(standby::CONFIRMED));
+        resume(&rig);
+        competitor(&rig, true, false);
+        origin(&rig, Instant::now()).await;
+        assert_eq!(frames(&rig).len(), drawn + 1, "restored beside it");
+        assert!(!rig.runtime.lighting_drifted_for_tests());
+        rig.stop().await;
+    }
+
+    /// An Off stalled on the gate ends at its own share, not managed's whole
+    /// 2 s budget, and the keyboard release still runs in what the window
+    /// has left once the gate is free.
+    #[tokio::test]
+    async fn a_stalled_off_ends_at_its_share_and_the_keyboard_still_releases() {
+        use crate::installed::readiness::thermal_mutation::Release;
+        let rig = standby_rig(false).await;
+        rig.start_static_renderer().await;
+        let from = lighting_count(&rig);
+        let gate = rig.runtime.driver_mode_gate_for_tests();
+        let held = gate.lock().await;
+        suspend(&rig);
+        let free = async {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            drop(held);
+        };
+        let ((), reply) = tokio::join!(free, prepare(&rig));
+        assert_eq!(reply, Some(standby::EXHAUSTED));
+        assert!(lighting_sent(&rig, from).is_empty());
+        assert!(!rig.runtime.lighting_latched_for_tests());
+        assert_eq!(
+            rig.runtime.low_power_outcome_for_tests(),
+            Some(Release::NotDriver)
+        );
+        rig.stop().await;
     }
 
     /// The lighting Off takes only what the window holds beyond the

@@ -140,7 +140,9 @@ mod drain_plan {
         allow(dead_code)
     )]
     pub(super) const LOW_POWER_WINDOW: Duration = Duration::from_millis(1500);
-    /// The keyboard lighting Off's share of a fresh suspend window.
+    /// The keyboard lighting Off's share of a fresh suspend window. Its
+    /// composition fails the build unless this is the share it computes
+    /// for the whole window (`low_power_cleanup::lighting_share`).
     #[cfg_attr(
         not(all(
             feature = "service-lighting-restore-v1",

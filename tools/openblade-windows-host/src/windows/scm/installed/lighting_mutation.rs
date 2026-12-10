@@ -859,12 +859,18 @@ struct StandbyPermit {
     cleanup: Arc<dyn Cleanup>,
     job: LightingJob,
     fatal: Arc<Mutex<Option<&'static str>>>,
+    /// The lane registered the job, after which it may submit the setter.
+    registered: AtomicBool,
 }
 #[cfg(all(
     feature = "service-lighting-restore-v1",
     feature = "service-keyboard-driver-mode-v1"
 ))]
 impl Permit for StandbyPermit {
+    fn mutation_registered(&self) {
+        self.registered
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
     fn lighting(&self) -> Option<&LightingJob> {
         Some(&self.job)
     }
@@ -894,6 +900,46 @@ impl Permit for StandbyPermit {
         Err(io::Error::other(
             "A keyboard lighting write keeps no thermal journal row.",
         ))
+    }
+}
+
+/// The standby Off's claim (`Runtime::run_standby`). Until the lane
+/// registers the job nothing can be submitted, so a caller dropped before
+/// that, as when the Off's share ends while the lane is still busy,
+/// releases the session clean; one dropped after it latches the doubt, as
+/// every unsettled claim does.
+#[cfg(all(
+    feature = "service-lighting-restore-v1",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+struct StandbyClaim<'a> {
+    claim: Option<Claim<'a>>,
+    permit: Arc<StandbyPermit>,
+}
+#[cfg(all(
+    feature = "service-lighting-restore-v1",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+impl StandbyClaim<'_> {
+    fn settle(mut self, in_doubt: bool) {
+        if let Some(claim) = self.claim.take() {
+            claim.settle(in_doubt);
+        }
+    }
+}
+#[cfg(all(
+    feature = "service-lighting-restore-v1",
+    feature = "service-keyboard-driver-mode-v1"
+))]
+impl Drop for StandbyClaim<'_> {
+    fn drop(&mut self) {
+        let registered = self
+            .permit
+            .registered
+            .load(std::sync::atomic::Ordering::Acquire);
+        if !registered && let Some(claim) = self.claim.take() {
+            claim.settle(false);
+        }
     }
 }
 
@@ -1652,11 +1698,12 @@ impl Runtime {
 
     /// The standby Off's job (`LightingJob::standby`) under `cleanup`, on the
     /// cleanup lane for `scope` until `deadline`, and how it ended:
-    /// `Pending` when the lane refused it before it ran. It holds the session
-    /// until its outcome is read, so one dropped meanwhile latches the doubt,
-    /// and one that may have submitted unconfirmed latches it too. The caller
-    /// holds the gate (`turn_off_lighting_for_standby`). Only fatal admission
-    /// evidence is an error.
+    /// `Pending` when it never ran. It holds the session until its outcome
+    /// is read, so one dropped after the lane registered the job latches the
+    /// doubt (`StandbyClaim`), and one that may have submitted unconfirmed
+    /// latches it too. The caller holds the gate
+    /// (`turn_off_lighting_for_standby`). Only fatal admission evidence is an
+    /// error.
     #[cfg(all(
         feature = "service-lighting-restore-v1",
         feature = "service-keyboard-driver-mode-v1"
@@ -1668,12 +1715,16 @@ impl Runtime {
         scope: CleanupScope,
         deadline: Instant,
     ) -> io::Result<LightingOutcome> {
-        let claim = self.lighting.claim();
         let permit = Arc::new(StandbyPermit {
             cleanup,
             job: LightingJob::standby(),
             fatal: self.fatal.clone(),
+            registered: AtomicBool::new(false),
         });
+        let claim = StandbyClaim {
+            claim: Some(self.lighting.claim()),
+            permit: permit.clone(),
+        };
         let result = reader
             .mutate_cleanup_in(permit.clone(), scope, deadline)
             .await;
@@ -1911,7 +1962,7 @@ impl Runtime {
 
     /// Ends a renderer a low-power boundary crossed (`crossed_low_power`),
     /// or the one the standby Off ends, without a write. With the restore
-    /// slice an explicit renderer is first kept as the lifecycle candidate
+    /// slice it is first kept as the lifecycle candidate
     /// (`keep_for_lifecycle`), as managed's suspend invalidation keeps it.
     fn retire_at_boundary(&self) {
         #[cfg(feature = "service-lighting-restore-v1")]
@@ -2040,9 +2091,11 @@ fn unavailable(error: &io::Error) -> Outcome {
 /// request's deferred store does (`triggers::deferred_store_refusal`), and is
 /// otherwise refused as `LOW_POWER_TEMPORARY`: stricter than managed, which
 /// stores it with no power class (ServiceControlRuntime.cs 14903-14918). A
-/// persistent override and a clear carry no power class. Nothing applies the
-/// stored intent after standby yet, so the reply is managed's
-/// committed message, Stored, without managed's promise.
+/// persistent override and a clear carry no power class. The reply is
+/// managed's committed message, Stored. With the restore slice the stored
+/// intent is owed after standby and the reply says so
+/// (`Runtime::defer_for_standby`); without it nothing applies the intent
+/// after standby, so the reply makes no such promise.
 #[cfg(feature = "service-profile-triggers-v1")]
 fn store_deferred(
     storage: &Storage,

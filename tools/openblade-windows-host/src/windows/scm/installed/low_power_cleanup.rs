@@ -66,10 +66,13 @@ const KEYBOARD_SHARE: Duration = keyboard::SHUTDOWN_BUDGET;
 /// `LowPowerLightingBudget`. The keyboard keeps its whole share whatever
 /// the Off does.
 #[cfg(feature = "service-lighting-restore-v1")]
-fn lighting_share(remaining: Duration) -> Duration {
-    remaining
-        .saturating_sub(KEYBOARD_SHARE)
-        .min(lighting::STANDBY_BUDGET)
+const fn lighting_share(remaining: Duration) -> Duration {
+    let share = remaining.saturating_sub(KEYBOARD_SHARE);
+    if share.as_nanos() < lighting::STANDBY_BUDGET.as_nanos() {
+        share
+    } else {
+        lighting::STANDBY_BUDGET
+    }
 }
 
 // The window's plan, checked when the crate builds: a fresh notice leaves
@@ -78,6 +81,7 @@ fn lighting_share(remaining: Duration) -> Duration {
 const _: () = {
     use super::super::drain_plan;
     assert!(MAXIMUM_AGE.as_nanos() == drain_plan::LOW_POWER_WINDOW.as_nanos());
+    assert!(lighting_share(MAXIMUM_AGE).as_nanos() == drain_plan::STANDBY_LIGHTING.as_nanos());
     assert!(KEYBOARD_SHARE.as_nanos() <= drain_plan::KEYBOARD_RELEASE.as_nanos());
     assert!(drain_plan::fits(
         &[drain_plan::STANDBY_LIGHTING, drain_plan::KEYBOARD_RELEASE],
@@ -164,13 +168,12 @@ impl Runtime {
             prepared.outcome.set(Some(Release::Exhausted));
             return Ok(());
         };
-        // The window's end, which bounds the HyperBoost exit after the
+        // The window's end. Each step takes its share of what is left of it
+        // when the step starts, so time an earlier step spent is spent for
+        // every later one, and it bounds the HyperBoost exit after the
         // keyboard's share.
-        #[cfg(all(
-            feature = "service-hyperboost-v1",
-            feature = "service-profile-triggers-v1"
-        ))]
         let end = Instant::now() + remaining;
+        let left = || end.saturating_duration_since(Instant::now());
         // Managed turns the keyboard lighting Off first
         // (`TurnOffLightingForLowPowerAsync`, ServiceControlRuntime.cs
         // 13464-13470), ahead of HyperBoost, the keyboard and the Fan Stop
@@ -178,8 +181,7 @@ impl Runtime {
         // keyboard's share, so nothing it does costs the keyboard its
         // release. Its reply is a diagnostic and the next tick's message.
         #[cfg(feature = "service-lighting-restore-v1")]
-        let remaining = {
-            let start = Instant::now();
+        {
             prepared.lighting.set(None);
             // A brightness press waiting on its lane holds the gate the Off
             // needs: end its wait first, as the release below does, so the
@@ -191,12 +193,11 @@ impl Runtime {
                 .turn_off_lighting_for_standby(
                     mailbox,
                     transition.generation,
-                    lighting_share(remaining),
+                    lighting_share(left()),
                 )
                 .await?;
             prepared.lighting.set(Some(reply));
-            remaining.saturating_sub(start.elapsed())
-        };
+        }
         // Managed returns an owned Fan Stop to Auto at the boundary
         // (`ReleaseFanStopForLifecycleAsync`, ServiceControlRuntime.cs
         // 13503-13506), after a keyboard attempt its delegation refuses
@@ -207,13 +208,9 @@ impl Runtime {
         // managed's first attempt is. The owner's Auto is latched either
         // way, and its pump reads the low-power gate by itself.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-        let remaining = {
-            let start = Instant::now();
-            let _ = self
-                .release_fan_stop_for_lifecycle(mailbox, remaining.saturating_sub(KEYBOARD_SHARE))
-                .await;
-            remaining.saturating_sub(start.elapsed())
-        };
+        let _ = self
+            .release_fan_stop_for_lifecycle(mailbox, left().saturating_sub(KEYBOARD_SHARE))
+            .await;
         // Managed releases a held display-brightness usage first, while the
         // boundary is still this generation's (`PrepareForLowPowerCoreAsync`).
         // It ends every brightness request's wait and needs no gate, so no
@@ -223,26 +220,22 @@ impl Runtime {
         // on the lane and runs while the keyboard is released. Its outcome is
         // a diagnostic, and nothing it does skips the keyboard.
         #[cfg(feature = "service-brightness-hid-usage-v1")]
-        let remaining = {
-            let start = Instant::now();
+        {
             let current = self.low_power.get().and_then(|read| read());
             if current.is_some_and(|current| {
                 current.generation == transition.generation && current.suspending()
             }) {
-                let share = remaining
+                let share = left()
                     .saturating_sub(KEYBOARD_SHARE)
                     .min(BRIGHTNESS_SHUTDOWN_BUDGET);
-                let _ = self
-                    .release_display_brightness(share, start + remaining)
-                    .await;
+                let _ = self.release_display_brightness(share, end).await;
             }
-            remaining.saturating_sub(start.elapsed())
-        };
+        }
         let keyboard = self
             .release_driver_mode_for(
                 mailbox,
                 Boundary::LowPower(transition.generation),
-                remaining.min(KEYBOARD_SHARE),
+                left().min(KEYBOARD_SHARE),
             )
             .await?;
         prepared.outcome.set(Some(keyboard));
