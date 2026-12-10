@@ -204,3 +204,14 @@ injected/private-root tests. No installed-native execution, provider execution,
 hardware observation, installation or sleep/resume test establishes this slice.
 Curves, Stop guardian, duty control, cooling pad, broad automation, other models,
 full Windows replacement and coordinated runtime/package cutover remain later work.
+
+Manual curves have their pure rules only: `openblade_domain::fan_curve` (feature
+`fan-curve`) ports managed target selection, interpolation, range clamping and
+the temperature filter, and replays the vectors `FanCurveNativeVectorsTests`
+records from managed (`fan-curve-vectors.json`). No Service code drives them.
+A Service loop first needs two things native lacks. Its writes must be
+journaled, but this fan history's readers (`FanRecord::validate` and
+`WindowsNativeFanHistory.Canonical`) refuse a ManualCurve request and intent
+mode 2, so a new contract is needed, with the readers shipped first. Managed
+also writes different CPU and GPU fan targets, while `FanPair::target` and
+`FanIntent` carry one target for both channels.
