@@ -164,6 +164,7 @@ pub mod lighting_policy;
 pub mod low_power_gate;
 pub mod performance_shortcut;
 pub mod power_setting;
+pub mod reactive_key_map;
 pub mod recovery;
 
 #[cfg(feature = "thermal-history")]
