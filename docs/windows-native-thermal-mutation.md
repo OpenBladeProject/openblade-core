@@ -5377,7 +5377,10 @@ until a capture or `temporary_event_needed` releases it.
 
 The lighting policy's OpenBlade control mode takes the same accessor
 ([lighting policy](windows-native-lighting.md#requests)), so it compiles
-with either feature.
+with either feature. So does `setExternalLightingOverridePolicy`, whose saved
+preference is the only thing it writes before its reapply
+([suppression and the override policy](windows-native-lighting.md#suppression-and-the-override-policy-slice-l4b)): the reapply takes
+`capture_intent` like every lighting write.
 
 The thermal policy requests keep `capture_intent`, whose competing-controller
 and unknown-power refusals are a documented deviation of theirs

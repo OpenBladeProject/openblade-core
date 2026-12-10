@@ -1367,7 +1367,7 @@ impl StatusSource for GuardedStatus {
                         ));
                     };
                     let status = publisher.borrow().active.clone();
-                    let (outcome, stored, reconciled) = runtime
+                    let saved = runtime
                         .update_profiles(
                             mailbox.clone(),
                             caller,
@@ -1378,18 +1378,24 @@ impl StatusSource for GuardedStatus {
                             status,
                         )
                         .await?;
-                    if !stored {
-                        return Ok((outcome, None));
+                    if !saved.stored {
+                        return Ok((saved.outcome, None));
                     }
                     // Managed publishes the saved set with its Stored reply.
                     // Start from the latest status, rebased with any
                     // reconciliation result, and project this user again.
-                    let mut status = match reconciled {
+                    let mut status = match saved.snapshot {
                         Some(status) => status.rebase_thermal_mutation(&publisher.borrow().active),
                         None => publisher.borrow().active.clone(),
                     };
                     if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                         status = reader.current_policy(status)?;
+                        // The lighting restore's confirmed members, as the
+                        // suppression requests publish theirs.
+                        #[cfg(feature = "service-lighting-policy-v1")]
+                        {
+                            status = reader.project_lighting(status, saved.reading);
+                        }
                         reader.retain_mutation(&status);
                     }
                     status.set_observation_revision(
@@ -1404,7 +1410,7 @@ impl StatusSource for GuardedStatus {
                         inactive: status.inactive_mutation(),
                         active: status.clone(),
                     }));
-                    Ok((outcome, Some(status)))
+                    Ok((saved.outcome, Some(status)))
                 }
                 #[cfg(feature = "service-profile-triggers-v1")]
                 crate::service_status::StatusRequest::SetThermalControlPolicy { .. }
@@ -1495,6 +1501,58 @@ impl StatusSource for GuardedStatus {
                     let latest = publisher.borrow().active.clone();
                     let status = publish_reconciled(&publisher, &mailbox, latest)?;
                     Ok((outcome, Some(status)))
+                }
+                // Managed `SetLightingSuppressionAsync` and
+                // `SetExternalLightingOverridePolicyAsync`
+                // (`lighting_suppression`). A policy change publishes the
+                // saved preferences with managed's message, and an apply the
+                // lighting members it confirmed.
+                #[cfg(feature = "service-lighting-policy-v1")]
+                request @ (crate::service_status::StatusRequest::SetLightingSuppression { .. }
+                | crate::service_status::StatusRequest::SetExternalLightingOverridePolicy {
+                    ..
+                }) => {
+                    let (lit, message) = match request.lighting_suppression() {
+                        Some(suppression) => (
+                            runtime
+                                .set_lighting_suppression(
+                                    &mailbox,
+                                    caller,
+                                    &sid,
+                                    suppression,
+                                    deadline,
+                                )
+                                .await?,
+                            None,
+                        ),
+                        None => {
+                            let crate::service_status::StatusRequest::SetExternalLightingOverridePolicy {
+                                enabled,
+                                ..
+                            } = request
+                            else {
+                                return Err(io::ErrorKind::InvalidData.into());
+                            };
+                            runtime
+                                .set_external_override_policy(
+                                    &mailbox, caller, &sid, enabled, deadline,
+                                )
+                                .await?
+                        }
+                    };
+                    if !lit.publish && message.is_none() {
+                        return Ok((lit.outcome, None));
+                    }
+                    let mut status = publisher.borrow().active.clone();
+                    if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                        status = reader.current_policy(status)?;
+                        status = reader.project_lighting(status, lit.reading());
+                    }
+                    if let Some(message) = message {
+                        status = status.with_lighting_policy_message(message);
+                    }
+                    let status = publish_next(&publisher, status)?;
+                    Ok((lit.outcome, Some(status)))
                 }
                 // Managed `SetLightingOverrideAsync` (`Runtime::set_lighting`),
                 // `StepKeyboardBrightnessAsync` and `SetLightingRefreshRateAsync`

@@ -207,6 +207,18 @@ impl Lifecycle {
             self.view.store(UNKNOWN_VIEW, Ordering::Release);
         }
     }
+    /// The last valid console display state (`GUID_CONSOLE_DISPLAY_STATE`),
+    /// `None` until the first read or while the lifecycle lock is poisoned.
+    #[cfg(all(
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn console_display(&self) -> Option<u32> {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|state| state.display.state())
+    }
     /// The gate's view as the last notice left it, read without the lock the
     /// SCM callback takes, or `None` when the lifecycle is exhausted or its
     /// lock poisoned, as every other read of it fails closed. The Session

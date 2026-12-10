@@ -38,7 +38,7 @@ const CONTROLS_UNAVAILABLE: &str =
 const DELEGATED: &str = "Keyboard lighting is delegated to Windows Dynamic Lighting. OpenBlade did not write the keyboard.";
 const FOREIGN: &str = "S-1-5-21-111-222-333-1002";
 
-fn request(n: u8, operation: &str, body: Value) -> Value {
+pub(super) fn request(n: u8, operation: &str, body: Value) -> Value {
     let mut request = json!({
         "operation": operation,
         "version": 92,
@@ -107,7 +107,7 @@ pub(super) fn commit_lighting(
     files.commit_configuration();
 }
 
-fn saved(files: &MemoryFiles) -> Value {
+pub(super) fn saved(files: &MemoryFiles) -> Value {
     let preferences = &files.document(PREFERENCES)["preferences"];
     json!([
         preferences["keyboardLightingControlMode"],
@@ -118,7 +118,7 @@ fn saved(files: &MemoryFiles) -> Value {
 
 /// What the rig has written: mailbox writes, lighting setters and matrix
 /// frames. A policy request changes none of them.
-fn written(rig: &Rig) -> (usize, usize, usize) {
+pub(super) fn written(rig: &Rig) -> (usize, usize, usize) {
     let port = rig.port.state.lock().unwrap();
     (
         port.writes,
@@ -150,7 +150,7 @@ fn members(status: &Value) -> Value {
     )
 }
 
-fn reply(response: &Value) -> (i64, &str) {
+pub(super) fn reply(response: &Value) -> (i64, &str) {
     let result = &response["result"];
     (
         result["status"].as_i64().unwrap(),
@@ -159,7 +159,7 @@ fn reply(response: &Value) -> (i64, &str) {
 }
 
 /// The status another user of the console session reads.
-async fn foreign_status(rig: &Rig) -> Value {
+pub(super) async fn foreign_status(rig: &Rig) -> Value {
     rig.request_as(
         json!({"operation":"getStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}),
         USER,
@@ -170,13 +170,13 @@ async fn foreign_status(rig: &Rig) -> Value {
 }
 
 /// The inactive publication, which no interactive caller owns.
-async fn inactive_status(rig: &Rig) -> Value {
+pub(super) async fn inactive_status(rig: &Rig) -> Value {
     let publications = rig.source.lock().await.publications().unwrap();
     serde_json::to_value(&publications.borrow().inactive).unwrap()
 }
 
 /// The active publication: the owner's view.
-async fn published(rig: &Rig) -> Value {
+pub(super) async fn published(rig: &Rig) -> Value {
     let publications = rig.source.lock().await.publications().unwrap();
     serde_json::to_value(&publications.borrow().active).unwrap()
 }

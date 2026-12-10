@@ -85,12 +85,12 @@ fn native_admits_every_body_managed_admits_but_the_strict_deviations() {
     }
 }
 
-/// The four served operations reach the runtime with the feature, and the
-/// five later ones never do: their well-formed bodies keep managed's
+/// The six served operations reach the runtime with the feature, and the
+/// three later ones never do: their well-formed bodies keep managed's
 /// unsupported reply in every composition.
 #[test]
 #[cfg(feature = "installed-service-candidate")]
-fn only_the_policy_ladders_and_the_control_mode_are_served() {
+fn only_the_policy_ladders_the_control_mode_and_the_suppressions_are_served() {
     let vectors = vectors();
     for row in vectors["codec"].as_array().unwrap() {
         let request = row["request"].as_str().unwrap();
@@ -101,7 +101,9 @@ fn only_the_policy_ladders_and_the_control_mode_are_served() {
         let operation = decoded.operation();
         let served = matches!(
             operation,
-            "setIndependentLightingOverride"
+            "setExternalLightingOverridePolicy"
+                | "setLightingSuppression"
+                | "setIndependentLightingOverride"
                 | "pushUniformLightingFrame"
                 | "setKeyboardLightingControlMode"
                 | "reportWindowsDynamicLightingAdvisory"

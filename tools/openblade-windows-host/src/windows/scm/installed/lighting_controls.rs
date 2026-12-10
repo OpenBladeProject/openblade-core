@@ -204,12 +204,9 @@ impl Runtime {
         };
         fresh.verify_health()?;
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
-        // Managed `RequiresReconciliation` (ServiceControlRuntime.cs 15176),
-        // before the low-power refusal. A latched doubt's resolution only
-        // reads, so it is not paused.
-        if !self.lighting.latched()
-            && let Some(pause) = reader.laptop_control_pause()
-        {
+        // The pauses every lighting writer takes (`write_pause`), before the
+        // low-power refusal.
+        if let Some(pause) = self.write_pause(reader) {
             return done(Outcome::blocked(pause));
         }
         if self.lighting_low_power() {

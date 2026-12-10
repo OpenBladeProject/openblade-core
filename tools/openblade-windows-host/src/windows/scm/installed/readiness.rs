@@ -1055,6 +1055,8 @@ async fn serve_connection(
                 | StatusRequest::PushUniformLightingFrame { .. }
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
+                | StatusRequest::SetLightingSuppression { .. }
+                | StatusRequest::SetExternalLightingOverridePolicy { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
                 | StatusRequest::SetGpuClockTuning { .. }
         )
@@ -1408,6 +1410,14 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
     if reconciles(request) {
         return crate::service_frame::RECONCILE_BUDGET;
     }
+    // A profile save without triggers reconciles nothing, but its lighting
+    // restore classifies power and may write the keyboard
+    // (`lighting_suppression`), under the operation gate and the pace a
+    // recipe has.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    if matches!(request, StatusRequest::UpdateProfiles { .. }) {
+        return RECIPE_BUDGET;
+    }
     // A policy request writes no hardware, but it waits for the operation
     // gate, which a thermal request holds for up to its own recipe budget.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1462,6 +1472,11 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 // Each waits for the operation gate (`lighting_policy`).
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
+                // Each classifies power and may write the keyboard
+                // (`lighting_suppression`).
+                | StatusRequest::SetLightingSuppression { .. }
+                | StatusRequest::SetExternalLightingOverridePolicy { .. }
+                // It writes no keyboard, but it waits for the gate.
                 | StatusRequest::SetGpuClockTuning { .. }
         )
     {

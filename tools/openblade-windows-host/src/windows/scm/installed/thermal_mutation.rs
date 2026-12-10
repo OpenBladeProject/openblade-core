@@ -82,6 +82,29 @@ impl std::error::Error for CompetingController {}
 pub(super) fn competing_controller() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, CompetingController)
 }
+/// A write capture refused because the console session is locked, with the
+/// same ordinary refusal message. Managed admits a lighting write whatever
+/// the session's lock, so only the lighting suppression asks for it
+/// (`is_locked_session`).
+#[derive(Debug)]
+struct LockedSession;
+impl std::fmt::Display for LockedSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("fresh installed mutation admission is unavailable")
+    }
+}
+impl std::error::Error for LockedSession {}
+// Built by the native guard, and by the rig in tests.
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn locked_session() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, LockedSession)
+}
+#[cfg(feature = "service-lighting-policy-v1")]
+pub(super) fn is_locked_session(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<LockedSession>())
+}
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-lighting-v1"
@@ -508,6 +531,12 @@ type LowPowerProbe = Box<dyn Fn() -> Option<openblade_domain::low_power_gate::Tr
     feature = "service-one-shot-laptop-controls-v1"
 ))]
 type PowerProbe = Box<dyn Fn() -> Option<u64>>;
+/// Reads the lifecycle's last console display state, `None` while unknown.
+#[cfg(all(
+    feature = "service-lighting-policy-v1",
+    feature = "service-profile-triggers-v1"
+))]
+type ConsoleDisplayProbe = Box<dyn Fn() -> Option<u32>>;
 /// Reads the console session and its primary user's SID
 /// (`thermal_native::console_user`); `None` while none is known.
 #[cfg(any(
@@ -548,6 +577,14 @@ pub(super) struct Runtime {
     // cause (`triggers::lifecycle`). Unset reads unknown: no power cause.
     #[cfg(feature = "service-profile-triggers-v1")]
     power_generation: Rc<std::cell::OnceCell<PowerProbe>>,
+    // The console display state (`Lifecycle::console_display`), for the
+    // lighting suppression the Service itself reports (`lighting_suppression`).
+    // Unset observes no display.
+    #[cfg(all(
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    console_display: Rc<std::cell::OnceCell<ConsoleDisplayProbe>>,
     // What the lifecycle tick last saw, the console user it last activated
     // and the cause it still owes an attempt, `None` before its first tick
     // (`triggers::lifecycle`).
@@ -955,6 +992,11 @@ impl Runtime {
             low_power: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             power_generation: Rc::default(),
+            #[cfg(all(
+                feature = "service-lighting-policy-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            console_display: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             lifecycle: Rc::default(),
             #[cfg(any(
@@ -1043,6 +1085,16 @@ impl Runtime {
     #[cfg(all(test, feature = "service-profile-triggers-v1"))]
     pub(super) fn read_power_generation(&self, probe: impl Fn() -> Option<u64> + 'static) {
         assert!(self.power_generation.set(Box::new(probe)).is_ok());
+    }
+    /// Reads the console display state from `probe`
+    /// (`Runtime::console_display`); it may be set once.
+    #[cfg(all(
+        test,
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn read_console_display(&self, probe: impl Fn() -> Option<u32> + 'static) {
+        assert!(self.console_display.set(Box::new(probe)).is_ok());
     }
     /// Reads the lifecycle's ordinary write epoch from `probe`
     /// (`Runtime::admission_epoch`); it may be set once.
@@ -1138,6 +1190,14 @@ impl Runtime {
                 .observe_power_kind(crate::origin_lifetime::sample_power_kind());
             let origin = origin.clone();
             Box::new(move || origin.lifecycle.observe_power_kind(None))
+        };
+        #[cfg(all(
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        let console_display: ConsoleDisplayProbe = {
+            let origin = origin.clone();
+            Box::new(move || origin.lifecycle.console_display())
         };
         #[cfg(any(
             feature = "service-profile-triggers-v1",
@@ -1293,6 +1353,11 @@ impl Runtime {
             low_power: Rc::new(low_power.into()),
             #[cfg(feature = "service-profile-triggers-v1")]
             power_generation: Rc::new(power_generation.into()),
+            #[cfg(all(
+                feature = "service-lighting-policy-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            console_display: Rc::new(console_display.into()),
             #[cfg(feature = "service-profile-triggers-v1")]
             lifecycle: Rc::default(),
             #[cfg(any(

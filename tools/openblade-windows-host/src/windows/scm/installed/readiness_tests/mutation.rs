@@ -27,6 +27,9 @@ mod lighting_policy;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_stream.rs"]
 mod lighting_stream;
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "lighting_suppression.rs"]
+mod lighting_suppression;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 #[path = "one_shot.rs"]
 mod one_shot;
@@ -585,6 +588,13 @@ struct Custody {
     current_sid: StdMutex<String>,
     current_session: AtomicUsize,
     current_console: AtomicBool,
+    // The write capture refuses as an admission failure that is neither a
+    // competing controller nor a locked session.
+    write_denied: AtomicBool,
+    // The console session is locked: its write capture refuses with the typed
+    // locked-session error, where a session that is not the console's gets
+    // the plain admission refusal (`current_console`).
+    console_locked: AtomicBool,
     scoped_fresh: AtomicBool,
     // The next write captures pin the lifecycle epoch, as `WindowsGuard`
     // does (`PinnedFresh`).
@@ -663,6 +673,8 @@ impl Custody {
             current_sid: StdMutex::new(SID.into()),
             current_session: AtomicUsize::new(7),
             current_console: AtomicBool::new(true),
+            write_denied: AtomicBool::new(false),
+            console_locked: AtomicBool::new(false),
             scoped_fresh: AtomicBool::new(false),
             pinned_fresh: AtomicBool::new(false),
             other_storage: AtomicBool::new(false),
@@ -1662,12 +1674,18 @@ impl Rig {
                 return Ok((storage.clone(), fresh.clone()));
             }
             let _ = admission;
+            if fresh.write_denied.load(Ordering::Acquire) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             if fresh.controller.load(Ordering::Acquire) {
                 return Err(crate::installed::readiness::thermal_mutation::competing_controller());
             }
             let proof: Arc<dyn Fresh> = if fresh.pinned_fresh.load(Ordering::Acquire) {
                 Arc::new(PinnedFresh::new(fresh.clone())?)
             } else if fresh.scoped_fresh.load(Ordering::Acquire) {
+                if fresh.console_locked.load(Ordering::Acquire) {
+                    return Err(crate::installed::readiness::thermal_mutation::locked_session());
+                }
                 if !fresh.current_console.load(Ordering::Acquire) {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }

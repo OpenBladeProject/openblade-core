@@ -257,11 +257,12 @@ fn only_the_lighting_composition_enables_the_setters() {
 /// from them is reviewed here first.
 #[test]
 fn the_lighting_policy_reaches_no_command() {
-    const POLICY: [&str; 4] = [
+    const POLICY: [&str; 5] = [
         "rust/crates/openblade-domain/src/lighting_policy.rs",
         "tools/openblade-windows-host/src/service_status/lighting_ops.rs",
         "tools/openblade-windows-host/src/service_status/lighting_policy.rs",
         "tools/openblade-windows-host/src/windows/scm/installed/lighting_policy.rs",
+        "tools/openblade-windows-host/src/windows/scm/installed/lighting_suppression.rs",
     ];
     const DEVICE: [&str; 9] = [
         "RazerReport",
@@ -281,4 +282,42 @@ fn the_lighting_policy_reaches_no_command() {
         }
         assert!(!text.contains(".mutate("), "{file} mutates");
     }
+}
+
+/// Managed's `forceWrite` (slice L4b) changes only whether an admitted
+/// setter is sent: the job's flag is read only by the write recipe and
+/// set by the one owner that builds jobs, so it reaches no
+/// other file and builds no report.
+#[test]
+fn force_is_read_only_by_the_recipes_and_set_only_by_the_job_owner() {
+    let root = root();
+    let mut files = Vec::new();
+    sources(&root.join("tools/openblade-windows-host/src"), &mut files);
+    let mut readers = Vec::new();
+    let mut setters = Vec::new();
+    for file in &files {
+        let text = fs::read_to_string(file).unwrap();
+        let name = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace('\\', "/");
+        if text.contains(".forced()") {
+            setters.push(name.clone());
+        }
+        if names(&text, "job.force") {
+            readers.push(name);
+        }
+    }
+    setters.sort();
+    readers.sort();
+    assert_eq!(
+        setters,
+        ["tools/openblade-windows-host/src/windows/scm/installed/lighting_mutation.rs"]
+    );
+    assert_eq!(
+        readers,
+        ["tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting.rs"]
+    );
 }

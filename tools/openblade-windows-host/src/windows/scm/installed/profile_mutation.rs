@@ -6,17 +6,72 @@
 //! With it, a save that changes the active application's thermal intent
 //! applies that intent as managed's full transition does
 //! (`Runtime::save_profiles_locked`), with every per-write admission.
-//! Managed's restore of lighting it had suppressed is not composed here.
+//! A save that leaves no lighting suppression held restores the keyboard
+//! (`Runtime::after_profile_save`).
 use super::*;
 #[cfg(not(feature = "service-profile-triggers-v1"))]
 use crate::installed::readiness::thermal_storage::ProfileSave;
 use openblade_domain::profile_set::ProfileSet;
-#[cfg(not(feature = "service-profile-triggers-v1"))]
 use openblade_domain::profile_set::update::STORED_MESSAGE;
 
-/// The reply, whether the saved set changed, and the status a
-/// reconciliation the save triggered returned.
-pub(in super::super) type Updated = (Outcome, bool, Option<Snapshot>);
+/// The confirmed lighting members a save's lighting restore read, for the
+/// status the save publishes (`LightingConfirmation`): brightness and the
+/// logo wire value, each `None` to keep the published one.
+pub(in super::super) type Reading = (Option<Option<u8>>, Option<Option<i32>>);
+
+/// What a save answers: the reply, whether the saved set changed, the status
+/// a reconciliation the save triggered returned, whether the reply is the
+/// plain storage-only one (a reply that carries its own message is not), and
+/// the lighting members its restore confirmed.
+pub(in super::super) struct Updated {
+    pub(in super::super) outcome: Outcome,
+    pub(in super::super) stored: bool,
+    pub(in super::super) snapshot: Option<Snapshot>,
+    // Read by the lighting policy's restore only.
+    #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
+    pub(in super::super) plain: bool,
+    #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
+    pub(in super::super) reading: Reading,
+}
+
+impl Updated {
+    /// A save that stored nothing.
+    pub(in super::super) fn refused(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            stored: false,
+            snapshot: None,
+            plain: false,
+            reading: Reading::default(),
+        }
+    }
+
+    /// A stored save with managed's storage-only reply.
+    pub(in super::super) fn plain() -> Self {
+        Self {
+            outcome: Outcome {
+                status: 0,
+                message: STORED_MESSAGE.into(),
+            },
+            stored: true,
+            snapshot: None,
+            plain: true,
+            reading: Reading::default(),
+        }
+    }
+
+    /// A stored save whose reply carries its own message.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(in super::super) fn carrying(outcome: Outcome, snapshot: Option<Snapshot>) -> Self {
+        Self {
+            outcome,
+            stored: true,
+            snapshot,
+            plain: false,
+            reading: Reading::default(),
+        }
+    }
+}
 
 impl Runtime {
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
@@ -36,7 +91,7 @@ impl Runtime {
         // One mutation at a time, as managed's operation gate allows.
         let _serial = self.gate.lock().await;
         verify_retained_failure(&self.fatal)?;
-        let blocked = |message: String| Ok((Outcome::blocked(message), false, None));
+        let blocked = |message: String| Ok(Updated::refused(Outcome::blocked(message)));
         if caller.logon != Logon::Interactive || caller.control_session != Some(caller.session) {
             return blocked("The active interactive Windows user is required.".into());
         }
@@ -71,38 +126,59 @@ impl Runtime {
         // shows in this user's status even before any thermal request.
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
         #[cfg(feature = "service-profile-triggers-v1")]
-        return self
-            .save_profiles_locked(super::triggers::Saving {
-                mailbox: &mailbox,
-                caller,
-                sid,
-                request,
-                storage: &storage,
-                fresh,
-                profiles,
-                deadline,
-                status,
-            })
-            .await;
+        {
+            #[cfg(feature = "service-lighting-policy-v1")]
+            let who = (sid.clone(), caller.session);
+            let updated = self
+                .save_profiles_locked(super::triggers::Saving {
+                    mailbox: &mailbox,
+                    caller,
+                    sid,
+                    request,
+                    storage: &storage,
+                    fresh,
+                    profiles,
+                    deadline,
+                    status,
+                })
+                .await?;
+            #[cfg(feature = "service-lighting-policy-v1")]
+            let updated = if updated.stored {
+                self.after_profile_save(&mailbox, (&who.0, who.1), &storage, deadline, updated)
+                    .await?
+            } else {
+                updated
+            };
+            // Without triggers the block below is the tail instead.
+            #[allow(clippy::needless_return)]
+            return Ok(updated);
+        }
         #[cfg(not(feature = "service-profile-triggers-v1"))]
         {
-            // Only a reconciliation reads these, and none is composed.
-            let _ = (request, fresh, deadline, status);
+            // Only a reconciliation reads these, and none is composed; the
+            // restore of the lighting policy reads `deadline`.
+            let _ = (request, fresh, status);
+            #[cfg(not(feature = "service-lighting-policy-v1"))]
+            let _ = deadline;
             Ok(match storage.save_profiles(profiles)? {
                 ProfileSave::Stored => {
                     self.record_stored_profiles();
-                    (
-                        Outcome {
-                            status: 0,
-                            message: STORED_MESSAGE.into(),
-                        },
-                        true,
-                        None,
-                    )
+                    let updated = Updated::plain();
+                    #[cfg(feature = "service-lighting-policy-v1")]
+                    let updated = self
+                        .after_profile_save(
+                            &mailbox,
+                            (&sid, caller.session),
+                            &storage,
+                            deadline,
+                            updated,
+                        )
+                        .await?;
+                    updated
                 }
                 // Managed `Failed`.
-                ProfileSave::Rejected(message) => (Outcome { status: 3, message }, false, None),
-                ProfileSave::Blocked(message) => (Outcome::blocked(message), false, None),
+                ProfileSave::Rejected(message) => Updated::refused(Outcome { status: 3, message }),
+                ProfileSave::Blocked(message) => Updated::refused(Outcome::blocked(message)),
             })
         }
     }

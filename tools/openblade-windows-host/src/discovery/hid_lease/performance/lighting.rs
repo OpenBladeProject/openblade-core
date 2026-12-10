@@ -243,6 +243,8 @@ pub(crate) struct LightingJob {
     /// Managed `OwnedRendererOffObservation.RequiresOffConfirmation`: a zero
     /// brightness confirms Off only after a second zero sample, 750 ms later.
     off_confirmation: bool,
+    /// Managed `forceWrite` (`LightingJob::forced`).
+    force: bool,
     /// An animated render job's effect, which draws its first frame and,
     /// once the job owns the matrix, the stream's (`take_animation`).
     animation: Mutex<Option<Animation>>,
@@ -279,6 +281,7 @@ impl LightingJob {
         Self {
             work,
             off_confirmation,
+            force: false,
             animation: Mutex::new(None),
             state: Mutex::new(State {
                 outcome: LightingOutcome::Pending,
@@ -291,6 +294,16 @@ impl LightingJob {
                 started: None,
             }),
         }
+    }
+
+    /// This job with managed `forceWrite` set. Force skips only the shortcut
+    /// that ends a write whose baseline already matches (`Unchanged`): the
+    /// per-setter comparisons and a retained renderer stay, as managed's
+    /// port keeps them, so no setter is sent that the target does not need.
+    #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
+    pub(crate) fn forced(mut self) -> Self {
+        self.force = true;
+        self
     }
 
     /// The read-only resolution of an earlier job in doubt: the baseline
@@ -696,7 +709,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             };
             baseline.logo = Some(logo);
         }
-        let Some(target) = target.filter(|target| !target.matches(baseline)) else {
+        let Some(target) = target.filter(|target| job.force || !target.matches(baseline)) else {
             job.observe(Some(baseline), Some(baseline));
             job.record(LightingOutcome::Observed);
             attempt.completed = true;
