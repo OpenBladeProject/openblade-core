@@ -279,6 +279,31 @@ jobs:
           }
           cargo clippy --locked -p openblade-domain --features fan-stop --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The manual fan curve (target selection, interpolation, range clamping and
+      # the temperature filter) against the vectors the managed Service tests
+      # record through the real calculator and filter. It is pure.
+      - name: Test and lint the domain fan-curve feature
+        if: ${{ !matrix.part }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($selection in @(@('--lib', '--', 'fan_curve::'), @('--test', 'fan_curve_vectors'))) {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $fanCurveOutput = cargo test --locked -p openblade-domain --features fan-curve --target ${{ matrix.target }} @selection
+            $fanCurveExit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $fanCurveOutput
+            if ($fanCurveExit -ne 0) {
+              throw "$selection failed in the domain fan-curve build (exit $fanCurveExit)."
+            }
+            if (-not ($fanCurveOutput -match '^test result: ok\. [1-9]')) {
+              throw "No $selection tests ran in the domain fan-curve build."
+            }
+          }
+          foreach ($features in @('fan-curve', 'fan-curve,profile-set', 'fan-curve,thermal-convergence,profile-set')) {
+            cargo clippy --locked -p openblade-domain --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
+          }
+
       # The workspace build leaves the production Session GPU close backend
       # off. Its tests drive scripted process seams only; none opens, signals
       # or closes a real process.

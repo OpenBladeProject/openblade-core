@@ -8,7 +8,8 @@
     feature = "thermal-history",
     feature = "profile-set",
     feature = "driver-mode-history",
-    feature = "fan-stop"
+    feature = "fan-stop",
+    feature = "fan-curve"
 ))]
 extern crate std;
 
@@ -16,6 +17,8 @@ extern crate std;
 pub mod battery_history;
 #[cfg(feature = "driver-mode-history")]
 pub mod driver_mode_history;
+#[cfg(feature = "fan-curve")]
+pub mod fan_curve;
 #[cfg(feature = "thermal-history")]
 pub mod fan_history;
 pub mod fan_recipe;

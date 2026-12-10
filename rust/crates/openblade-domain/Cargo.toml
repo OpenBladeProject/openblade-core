@@ -34,6 +34,10 @@ hyperboost = ["hyperboost-exit"]
 # schemas and transitions over an injected file store. The host owns
 # every file, clock and admission check.
 fan-stop = ["dep:serde", "dep:serde_json", "dep:sha2"]
+# Managed's host-rendered manual fan curve: target selection, interpolation,
+# range clamping and the temperature filter. Pure std floating point; the
+# host owns every sensor, clock, admission check and write.
+fan-curve = []
 
 [dependencies]
 openblade-types.workspace = true

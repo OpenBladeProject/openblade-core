@@ -101,14 +101,15 @@ try {
         # Stop cool-timer vectors. All eight compile only with the fan-stop feature.
         # lighting_power_policy_decode reads managed's lighting power policy shapes with the
         # profile-set feature. reactive_key_map_vectors reads the managed key-triggered lighting
-        # key map and device classification vectors.
+        # key map and device classification vectors. fan_curve_vectors reads the managed
+        # manual fan curve vectors; it compiles only with the fan-curve feature.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
             'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
             'fan_stop_guardian_vectors', 'fan_stop_automatic_vectors', 'lighting_power_policy_decode',
-            'reactive_key_map_vectors')
+            'reactive_key_map_vectors', 'fan_curve_vectors')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
@@ -283,8 +284,9 @@ try {
             # std code with no dependency of their own, and
             # thermal-convergence adds only pure ledger rules over
             # thermal-history. fan-stop uses the same three reviewed roots as
-            # thermal-history for its reservation and journal codecs.
-            if ($domainFeatures -cne 'driver-mode-history=,fan-stop=dep:serde+dep:serde_json+dep:sha2,hyperboost=hyperboost-exit,hyperboost-exit=,profile-set=,thermal-convergence=thermal-history,thermal-history=dep:serde+dep:serde_json+dep:sha2') {
+            # thermal-history for its reservation and journal codecs. fan-curve is pure
+            # std floating point with no dependency of its own.
+            if ($domainFeatures -cne 'driver-mode-history=,fan-curve=,fan-stop=dep:serde+dep:serde_json+dep:sha2,hyperboost=hyperboost-exit,hyperboost-exit=,profile-set=,thermal-convergence=thermal-history,thermal-history=dep:serde+dep:serde_json+dep:sha2') {
                 throw "Unreviewed openblade-domain features: $domainFeatures"
             }
         }
