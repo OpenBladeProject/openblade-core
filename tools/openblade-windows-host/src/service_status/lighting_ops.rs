@@ -97,7 +97,7 @@ pub(crate) struct Rgb {
 /// Managed `AmbientLightingFrame.RgbByteCount`: 6 rows of 17 RGB slots.
 pub(crate) const AMBIENT_BYTES: usize = 6 * 17 * 3;
 /// Managed `AmbientLightingFrame.LayoutHoleSlots`, which must stay black.
-const AMBIENT_HOLES: [usize; 16] = [
+pub(crate) const AMBIENT_HOLES: [usize; 16] = [
     0, 17, 31, 34, 48, 51, 64, 65, 68, 70, 81, 82, 85, 89, 92, 93,
 ];
 

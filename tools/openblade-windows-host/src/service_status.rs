@@ -43,6 +43,13 @@ pub(crate) use power_mode::PowerModeFields;
 mod lighting_idle;
 #[cfg(feature = "agent-lighting-policy-v1")]
 pub(crate) use lighting_idle::LightingIdleFields;
+#[cfg(feature = "agent-lighting-input-v1")]
+#[path = "service_status/lighting_input.rs"]
+mod lighting_input;
+#[cfg(feature = "agent-lighting-input-v1")]
+pub(crate) use lighting_input::LightingInputFields;
+#[cfg(feature = "agent-lighting-input-v1")]
+pub(crate) use lighting_ops::AMBIENT_HOLES;
 
 use openblade_windows_host::json_object::{self, nullable_object, object};
 use serde::{Deserialize, Serialize};

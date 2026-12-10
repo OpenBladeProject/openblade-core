@@ -1045,6 +1045,18 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // Lighting input sends the playback mute state and the ambient and audio
+    // meter frames to the Service. No stage selects it yet, so it is refused by
+    // feature and marker (docs/windows-native-agent-lighting-input.md).
+    const AGENT_LIGHTING_INPUT: &str = "agent-lighting-input-v1";
+    const AGENT_LIGHTING_INPUT_MARKER: &str = "session-lighting-input-v1";
+    if has(AGENT_LIGHTING_INPUT)
+        || value.split(',').any(|capability| {
+            capability == AGENT_LIGHTING_INPUT || capability == AGENT_LIGHTING_INPUT_MARKER
+        })
+    {
+        return Err(deny());
+    }
     if (agent_write || agent_hdr || agent_refresh || agent_color) && !agent_display {
         return Err(deny());
     }

@@ -127,7 +127,7 @@ impl SubscriptionInitial {
     feature = "agent-application-reporter-v1",
     feature = "agent-function-row-v1",
     feature = "agent-power-mode-automation-v1",
-    feature = "agent-lighting-policy-v1"
+    openblade_agent_lighting
 ))]
 impl SubscriptionInitial {
     pub(crate) fn snapshot(&self) -> &Snapshot {
@@ -432,7 +432,7 @@ async fn request_on<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(any(
     feature = "agent-application-reporter-v1",
     feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
+    openblade_agent_lighting
 ))]
 pub(super) struct ReportChannel<'a> {
     authority: Option<&'a dyn InstalledServiceAuthority>,
@@ -446,7 +446,7 @@ pub(super) struct ReportChannel<'a> {
 #[cfg(any(
     feature = "agent-application-reporter-v1",
     feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
+    openblade_agent_lighting
 ))]
 const REPORT_CONNECT_BUDGET: Duration = Duration::from_secs(2);
 /// A report may reconcile saved intent under the Service's
@@ -455,10 +455,7 @@ const REPORT_CONNECT_BUDGET: Duration = Duration::from_secs(2);
 /// frame more. Abandoning the wait earlier would leave a submitted result
 /// unacknowledged and the report pending. A lighting suppression request can
 /// write the keyboard under the same bounds, so it waits as long.
-#[cfg(any(
-    feature = "agent-application-reporter-v1",
-    feature = "agent-lighting-policy-v1"
-))]
+#[cfg(any(feature = "agent-application-reporter-v1", openblade_agent_lighting))]
 pub(super) const REPORT_REPLY_BUDGET: Duration = Duration::from_secs(
     crate::service_frame::RECONCILE_BUDGET.as_secs()
         + crate::service_frame::FRAME_TIMEOUT.as_secs(),
@@ -467,7 +464,7 @@ pub(super) const REPORT_REPLY_BUDGET: Duration = Duration::from_secs(
 #[cfg(any(
     feature = "agent-application-reporter-v1",
     feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
+    openblade_agent_lighting
 ))]
 impl<'a> ReportChannel<'a> {
     pub(super) fn new(authority: Option<&'a dyn InstalledServiceAuthority>) -> Self {
@@ -490,10 +487,7 @@ impl<'a> ReportChannel<'a> {
 
     /// Establish the held generation now, so the first exchange need not
     /// re-read and hash the installed package inside its own budget.
-    #[cfg(any(
-        feature = "agent-session-power-relay-v1",
-        feature = "agent-lighting-policy-v1"
-    ))]
+    #[cfg(any(feature = "agent-session-power-relay-v1", openblade_agent_lighting))]
     pub(super) fn prime(&mut self) -> io::Result<()> {
         let (generation, pid) = self.admit()?;
         self.generation = Some((generation, pid));
@@ -583,7 +577,7 @@ impl<'a> ReportChannel<'a> {
 #[cfg(any(
     feature = "agent-application-reporter-v1",
     feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
+    openblade_agent_lighting
 ))]
 struct Held<'h, 'a> {
     slot: &'h mut Option<(Box<dyn InstalledServiceGeneration + 'a>, NonZeroU32)>,
@@ -593,7 +587,7 @@ struct Held<'h, 'a> {
 #[cfg(any(
     feature = "agent-application-reporter-v1",
     feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
+    openblade_agent_lighting
 ))]
 impl Held<'_, '_> {
     /// Verify the generation and pipe peer; a failure discards the generation.
@@ -616,7 +610,7 @@ impl Held<'_, '_> {
 #[cfg(any(
     feature = "agent-application-reporter-v1",
     feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
+    openblade_agent_lighting
 ))]
 impl Drop for Held<'_, '_> {
     fn drop(&mut self) {
@@ -639,10 +633,7 @@ impl std::fmt::Display for DeadlinePassed {
 impl std::error::Error for DeadlinePassed {}
 
 /// Whether an exchange failed by passing its `before_write` deadline.
-#[cfg(any(
-    feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
-))]
+#[cfg(any(feature = "agent-session-power-relay-v1", openblade_agent_lighting))]
 pub(super) fn exchange_deadline_passed(error: &io::Error) -> bool {
     error
         .get_ref()
@@ -651,10 +642,7 @@ pub(super) fn exchange_deadline_passed(error: &io::Error) -> bool {
 
 /// The installed Service pipe's server identity, the peer port of every
 /// production exchange.
-#[cfg(any(
-    feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
-))]
+#[cfg(any(feature = "agent-session-power-relay-v1", openblade_agent_lighting))]
 pub(super) fn installed_peer(pipe: &NamedPipeClient) -> io::Result<(u32, u32)> {
     server_identity(pipe.as_raw_handle())
 }
@@ -742,7 +730,7 @@ pub(super) async fn connect_installed() -> io::Result<NamedPipeClient> {
 
 // The lighting input roles send over its per-class pipes; only the suppression
 // role is selected so far, and it sends one request per connection.
-#[cfg(feature = "agent-lighting-policy-v1")]
+#[cfg(openblade_agent_lighting)]
 pub(super) mod stream;
 
 #[cfg(test)]
