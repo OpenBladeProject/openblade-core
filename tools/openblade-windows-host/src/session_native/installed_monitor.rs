@@ -96,6 +96,10 @@ pub(super) fn run(
         // while the status names their ownership.
         #[cfg(feature = "agent-lighting-input-v1")]
         let lighting_input = Arc::new(super::lighting::input::Feed::default());
+        // The key-triggered role reads the same statuses: it observes keys only
+        // while the status names Reactive or Ripple ownership.
+        #[cfg(feature = "agent-lighting-reactive-v1")]
+        let lighting_reactive = Arc::new(super::lighting::reactive::Feed::default());
         let canceled = async {
             let result = async {
                 loop {
@@ -140,6 +144,10 @@ pub(super) fn run(
                 })?;
                 #[cfg(feature = "agent-lighting-input-v1")]
                 super::lighting::input::publish_status(&lighting_input, &update, || {
+                    super::verify_origin(&origin)
+                })?;
+                #[cfg(feature = "agent-lighting-reactive-v1")]
+                super::lighting::reactive::publish_status(&lighting_reactive, &update, || {
                     super::verify_origin(&origin)
                 })?;
                 #[cfg(openblade_display_write)]
@@ -276,6 +284,14 @@ pub(super) fn run(
                     origin.clone(),
                     feature_stop,
                     lighting_input.clone(),
+                )
+            }));
+            #[cfg(feature = "agent-lighting-reactive-v1")]
+            features.push(feature(|feature_stop| {
+                super::lighting::reactive::run(
+                    origin.clone(),
+                    feature_stop,
+                    lighting_reactive.clone(),
                 )
             }));
             run_all(canceled, watch, features).await

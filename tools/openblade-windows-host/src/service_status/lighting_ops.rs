@@ -100,7 +100,8 @@ pub(crate) const AMBIENT_BYTES: usize = 6 * 17 * 3;
 /// refresh rate, read by the lighting policy and the Agent's input roles.
 #[cfg(any(
     feature = "service-lighting-policy-v1",
-    feature = "agent-lighting-input-v1"
+    feature = "agent-lighting-input-v1",
+    feature = "agent-lighting-reactive-v1"
 ))]
 pub(super) const OWNERSHIP_MEMBER: &str = "lightingRendererOwnership";
 #[cfg(any(

@@ -20,4 +20,6 @@ pub mod gpu_apps;
 pub mod lighting_input;
 mod process_query;
 mod process_snapshot;
+#[cfg(feature = "lighting-reactive-input")]
+pub mod reactive_input;
 pub mod snap_tap;

@@ -1380,6 +1380,10 @@ is composed, run the checks in both modes.
 - The Agent side of the playback mute, ambient and audio meter inputs is built
   behind `agent-lighting-input-v1` and refused by both package readers; see
   [Native Agent lighting input](windows-native-agent-lighting-input.md).
+- The Agent side of key-triggered lighting (the key pulses of Reactive and
+  Ripple) is built behind `agent-lighting-reactive-v1` and refused by both
+  package readers; see
+  [Native Agent key-triggered lighting](windows-native-agent-lighting-reactive.md).
 - Lighting in power-source transitions and profile reconciliation, and the
   periodic lighting read.
 - The native fixture-manifest corpus for lighting must land before lighting

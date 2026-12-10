@@ -236,6 +236,13 @@ frames to the Service, as managed `ServicePlaybackMuteIndicatorLoop`,
 package readers refuse the feature and the marker. See
 [Native Agent lighting input](../docs/windows-native-agent-lighting-input.md).
 
+The `agent-lighting-reactive-v1` build (marker `session-lighting-reactive-v1`)
+observes the internal keyboard's key presses while the Service publishes Reactive
+or Ripple ownership and sends them as reactive key pulses, as managed
+`ServiceReactiveLightingLoop` does. Both package readers refuse the feature and
+the marker. See
+[Native Agent key-triggered lighting](../docs/windows-native-agent-lighting-reactive.md).
+
 Current HDR output mode, complete snapshot parity, and native display behavior
 need separate evidence before replacement. Live refresh still needs authorized
 validation of the exact packet on the active console, fresh power/session and
