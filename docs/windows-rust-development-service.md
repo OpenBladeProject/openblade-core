@@ -687,6 +687,15 @@ intent is unchanged: the next active reconciliation or request applies it.
   (`ServiceControlRuntime.cs:13318-13327`), so a request in flight at the
   boundary does not cost the release: the request is refused at its next
   authorization, because the suspend fenced its epoch.
+- With `service-lighting-restore-v1`, the keyboard lighting Off runs first,
+  as managed's does (`TurnOffLightingForLowPowerAsync`,
+  `ServiceControlRuntime.cs:13464-13470`), under the same generation's
+  cleanup admission and in what the window holds beyond the keyboard's
+  share, at most managed's 2 s: 600 ms of a fresh window, so the Off never
+  takes the keyboard's 0.9 s. The Fan Stop handback and the display-brightness
+  release take what the Off left. Only its fatal admission evidence skips
+  the release
+  ([Lifecycle lighting](windows-native-lighting.md#lifecycle-lighting-slice-l4f)).
 - A lock or unlock during the release does not end it (see Cleanup
   admission), so it neither loses the release nor leaves it in doubt.
 - In low power the 15 s step reads and writes nothing, so nothing is
