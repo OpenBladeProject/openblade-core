@@ -13,17 +13,18 @@ internal enum DriverOutputDecision
 /// The worker's only path to driver output. It records which keys Windows has been
 /// sent down and not yet up, so a stop that refuses output can release them instead
 /// of leaving a key stuck down.
-/// A/D output stays bound to the SnapTap target window. A forwarded function-row key
+/// SnapTap priority output stays bound to the SnapTap target window. A forwarded key
 /// replaces the physical key, which Windows delivers to the current foreground, so it
-/// has its own decision and sender; when omitted they default to the A/D ones.
+/// has its own focus-free decision and sender; when omitted they default to the target
+/// ones. Forwarded keys are function-row keys and A/D while SnapTap priority is off.
 /// </summary>
 internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Action<SnapTapKeyStroke> submit,
     Func<DriverOutputDecision>? decideFunctionRow = null, Action<SnapTapKeyStroke>? submitFunctionRow = null)
 {
-    private readonly Func<DriverOutputDecision> decideFunction = decideFunctionRow ?? decide;
-    private readonly Action<SnapTapKeyStroke> submitFunction = submitFunctionRow ?? submit;
+    private readonly Func<DriverOutputDecision> decideFocusFree = decideFunctionRow ?? decide;
+    private readonly Action<SnapTapKeyStroke> submitFocusFree = submitFunctionRow ?? submit;
     private readonly HashSet<ushort> delivered = [];
-    private readonly HashSet<ushort> functionDelivered = [];
+    private readonly HashSet<ushort> focusFreeDelivered = [];
 
     internal int DeliveredCount => delivered.Count;
     internal bool ReleaseUncertain { get; private set; }
@@ -39,12 +40,22 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
 
     internal bool IsDelivered(ushort scanCode) => delivered.Contains(scanCode);
 
-    /// <summary>The A/D processor's sender: returns how many strokes were submitted.</summary>
-    internal int SendBatch(SnapTapOutputBatch batch)
+    /// <summary>The A/D processor's priority sender: returns how many strokes were submitted.</summary>
+    internal int SendBatch(SnapTapOutputBatch batch) => SendBatch(batch, focusFree: false);
+
+    /// <summary>
+    /// The A/D processor's sender while SnapTap priority is off. It forwards each physical
+    /// A or D event exactly once, so like a forwarded function-row key it follows focus and
+    /// only the stop refuses it. That keeps the subscription usable while no window has
+    /// focus, when the priority sender has no target.
+    /// </summary>
+    internal int SendPassThrough(SnapTapOutputBatch batch) => SendBatch(batch, focusFree: true);
+
+    private int SendBatch(SnapTapOutputBatch batch, bool focusFree)
     {
         for (int index = 0; index < batch.Count; index++)
         {
-            DriverOutputDecision decision = Send(index == 0 ? batch.First : batch.Second);
+            DriverOutputDecision decision = Send(index == 0 ? batch.First : batch.Second, focusFree);
             if (decision != DriverOutputDecision.Allowed)
             {
                 // Only a refusal before anything in this batch was submitted can be clean.
@@ -62,7 +73,7 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
     /// </summary>
     internal void SendFunctionRow(SnapTapKeyStroke stroke)
     {
-        DriverOutputDecision decision = Send(stroke, functionRow: true);
+        DriverOutputDecision decision = Send(stroke, focusFree: true);
         if (decision != DriverOutputDecision.Allowed)
         {
             FunctionStopRefused |= decision == DriverOutputDecision.StopRequested;
@@ -78,11 +89,11 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
     /// Submits <paramref name="stroke"/> only when the decision allows it. A refusal
     /// is decided before submission, so nothing reached the driver.
     /// </summary>
-    internal DriverOutputDecision Send(SnapTapKeyStroke stroke) => Send(stroke, functionRow: false);
+    internal DriverOutputDecision Send(SnapTapKeyStroke stroke) => Send(stroke, focusFree: false);
 
-    private DriverOutputDecision Send(SnapTapKeyStroke stroke, bool functionRow)
+    private DriverOutputDecision Send(SnapTapKeyStroke stroke, bool focusFree)
     {
-        Func<DriverOutputDecision> decideNow = functionRow ? decideFunction : decide;
+        Func<DriverOutputDecision> decideNow = focusFree ? decideFocusFree : decide;
         DriverOutputDecision decision = decideNow();
         if (decision != DriverOutputDecision.Allowed)
         {
@@ -90,7 +101,7 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
         }
         try
         {
-            (functionRow ? submitFunction : submit)(stroke);
+            (focusFree ? submitFocusFree : submit)(stroke);
         }
         catch (KeyboardSubmissionDeferredException)
         {
@@ -102,12 +113,13 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
         if (stroke.IsDown)
         {
             delivered.Add(stroke.ScanCode);
-            if (functionRow) { functionDelivered.Add(stroke.ScanCode); }
+            if (focusFree) { focusFreeDelivered.Add(stroke.ScanCode); }
+            else { focusFreeDelivered.Remove(stroke.ScanCode); }
         }
         else
         {
             delivered.Remove(stroke.ScanCode);
-            functionDelivered.Remove(stroke.ScanCode);
+            focusFreeDelivered.Remove(stroke.ScanCode);
         }
         return decision;
     }
@@ -121,10 +133,10 @@ internal sealed class DriverKeyboardOutput(Func<DriverOutputDecision> decide, Ac
         try
         {
             // A refusal is decided before submission, so the remaining keys are still
-            // released: a function key need not wait behind an A/D key bound to an old target.
+            // released: a forwarded key need not wait behind an A/D key bound to an old target.
             foreach (ushort scanCode in delivered.Order().ToArray())
             {
-                _ = Send(new(scanCode, false), functionDelivered.Contains(scanCode));
+                _ = Send(new(scanCode, false), focusFreeDelivered.Contains(scanCode));
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
