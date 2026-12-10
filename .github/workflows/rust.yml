@@ -622,8 +622,9 @@ jobs:
           $lightingInput = @('openblade-windows-service-candidate', 'service-lighting-input-v1')
           $lightingInputProfiles = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profiles-v1')
           $lightingInputTriggers = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profile-triggers-v1')
-          # With the Fan Stop guardian client: the frame fence that refuses frames while
-          # the guardian blocks hardware compiles and runs beside the input.
+          # With the Fan Stop guardian client: the fences that refuse a pulse, a session
+          # frame and a mute change while the guardian blocks hardware, including one
+          # that arrives while a frame waits on the gate, compile and run beside the input.
           $lightingInputFanStop = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-fan-stop-guardian-client-v1')
           # One-shot laptop controls on RZ09-0581 over the scripted mutation
           # lane, alone, with the export, which records each executed

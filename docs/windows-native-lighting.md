@@ -975,13 +975,20 @@ A frame known not to have been submitted ends the renderer, publishes
 captures the intent, passes the lighting write gate and power classification
 and applies the desired lighting once (`recover_lighting`, forced, consumed
 before the write). A locked session keeps it owed; a competing controller, a
-pause, a latched doubt or low power drops it, and so does anything that ends
-or replaces the renderer it was owed to: a request that draws a new renderer,
-a retire at a boundary or at Stop (`Session::clear_fault`). A frame that may
+pause, a latched doubt or low power drops it, as does a suspend and resume
+since the frame failed that no tick saw (the recovery carries the low-power
+generation its renderer was drawn under, as managed clears its candidate at the
+boundary), and so does anything that ends or replaces the renderer it was owed
+to: a request that draws a new renderer, a retire at a boundary or at Stop
+(`Session::clear_fault`). A frame that may
 have been submitted owes none: the doubt resolves read-only on the next request
-and nothing replays. A renderer a recovery drew owes none in turn, so a
-refusal that persists is one retry, not a loop at the origin tick's rate
-(managed: a persistent failure must not become an unbounded retry loop).
+and nothing replays. A renderer a recovery drew owes none in turn until one
+of its frames has been written, so a refusal that persists is one retry, not a
+loop at the origin tick's rate (managed: a persistent failure must not become an
+unbounded retry loop), while a later transient refusal is owed its own recovery
+again, as managed re-arms after a successful recovery. A request that draws the
+renderer anew also clears the mark; one that keeps it (the same settings) does
+not.
 `Session::arm_recovery` is the seam for the unmute's reconciliation (G12, L4e).
 
 ### Differences from managed
@@ -990,7 +997,8 @@ refusal that persists is one retry, not a loop at the origin tick's rate
   (managed's port waits without a bound).
 - A frame with no clean reading replies as for unavailable controls; managed
   writes. The stored frame draws with the next push.
-- The input ladders read the Fan Stop block and a laptop-control pause, but
+- The input ladders read the laptop-control pause, which holds the Fan Stop
+  block (a frame also checks the block itself after the gate wait), but
   not a cached verification: every native status is write-blocked between
   reads, so reading it would refuse every frame. An unverified device reaches
   the renderer check, and the frame admission is the hardware gate
@@ -999,7 +1007,12 @@ refusal that persists is one retry, not a loop at the origin tick's rate
   mute with no renderer is kept as the flag and Applied (managed: unavailable
   for this laptop).
 - A mute change over a Static renderer redraws at the next origin tick (at
-  most 500 ms) through the keepalive; there is no rollback for it.
+  most 500 ms) through the keepalive; there is no rollback for it. A keepalive
+  job in flight keeps the due the mute moved (`Session::defer_from`).
+- A mute change that waits a whole frame budget for the gate replies Blocked,
+  "Keyboard lighting is busy with another request. The playback mute indicator
+  was not changed." (`MUTE_BUSY`); the frame's reply says the frame was not
+  written. Managed has no Busy reply.
 - `Faulted` from a stream frame is published at the next origin tick; one
   from an input request is published before its reply.
 - A recovery publishes no message and writes no history text, where managed
