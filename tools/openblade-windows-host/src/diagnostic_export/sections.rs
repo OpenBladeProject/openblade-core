@@ -349,6 +349,11 @@ fn model_number(status: &Value) -> Option<&str> {
     member(status, "firmware").and_then(|firmware| firmware.get("modelNumber")?.as_str())
 }
 
+/// Managed `RazerBladeModelCatalog.Find` of the status firmware's model.
+pub(crate) fn recognized_model(status: &Value) -> Option<&'static Model> {
+    find_model(model_number(status))
+}
+
 /// Managed `DiagnosticVersions` as `CreateAsync` composes it: the host
 /// metadata, with every firmware field from the status record (native's
 /// metadata reads no fresh firmware) and the OpenBlade version from the

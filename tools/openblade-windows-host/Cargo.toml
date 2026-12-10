@@ -314,9 +314,10 @@ service-keyboard-driver-mode-v1 = ["service-keyboard-driver-mode-read-v1", "serv
 service-live-readings-v1 = ["service-mailbox-observation-v1", "driver-api-trust", "windows-sys/Wdk_Graphics_Direct3D"]
 # Read-only exportDiagnostics: the managed diagnostic archive over the status
 # the Service already publishes and the bounded in-memory managed history,
-# with no firmware, device or storage read of its own. It composes with the
-# read-only mailbox observation, as the live-reading read does. Packaging
-# refuses an image that carries it.
+# with no firmware or storage read of its own; its only device read is the
+# zero-access HID descriptor capture, which reads and sends no report. It
+# composes with the read-only mailbox observation, as the live-reading read
+# does. Packaging refuses an image that carries it.
 service-diagnostics-export-v1 = ["service-mailbox-observation-v1"]
 service-hardware-compile-check = ["installed-service-candidate", "firmware-performance-compile-check"]
 installed-service-candidate = [

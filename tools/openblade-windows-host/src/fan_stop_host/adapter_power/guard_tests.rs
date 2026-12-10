@@ -78,11 +78,47 @@ fn only_the_adapter_channel_reaches_the_control_transport() {
                 "FeatureReport",
             ]
             .iter()
-            .any(|name| text.contains(name))
+            .any(|name| names_identifier(text, name))
         })
         .map(|(name, _)| name)
         .collect::<Vec<_>>();
     assert_eq!(users, [CHANNEL]);
+}
+
+/// Whether `text` names `identifier` as a whole identifier or path segment.
+/// A longer identifier that merely contains it, such as the HIDP_CAPS field
+/// `FeatureReportByteLength` the descriptor diagnostics read, is not a use
+/// of the transport.
+fn names_identifier(text: &str, identifier: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(identifier).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(part)
+            && !text[at + identifier.len()..]
+                .chars()
+                .next()
+                .is_some_and(part)
+    })
+}
+
+#[test]
+fn a_longer_identifier_is_not_a_use_of_the_transport() {
+    assert!(names_identifier(
+        "impl FeatureReport<FRAME> for Q",
+        "FeatureReport"
+    ));
+    assert!(names_identifier(
+        "use crate::control_hid::HidHandle;",
+        "control_hid"
+    ));
+    assert!(names_identifier(
+        "use crate::control_hid::HidHandle;",
+        "HidHandle"
+    ));
+    assert!(!names_identifier(
+        "caps.FeatureReportByteLength",
+        "FeatureReport"
+    ));
+    assert!(!names_identifier("my_control_hid_x", "control_hid"));
 }
 
 #[test]

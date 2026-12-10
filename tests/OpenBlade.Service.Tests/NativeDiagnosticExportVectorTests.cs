@@ -4,6 +4,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using OpenBlade.Contracts;
 using OpenBlade.Protocol;
 
@@ -30,6 +31,14 @@ public sealed class NativeDiagnosticExportVectorTests
     {
         WriteIndented = true,
         NewLine = "\n",
+    };
+
+    // The shape the exporter writes a HID descriptor report in, read back.
+    private static readonly JsonSerializerOptions HidReportOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() },
     };
 
     // Every managed enum whose name the native configuration and capability ports print.
@@ -240,8 +249,15 @@ public sealed class NativeDiagnosticExportVectorTests
                 (string)sample["windowsVersion"]!,
                 sample["tokens"]!.AsArray().Select(token => (string)token!).ToArray(),
                 DateTimeOffset.Parse((string)sample["capturedAt"]!, System.Globalization.CultureInfo.InvariantCulture));
+            // Neither side enumerates this host's HID devices: both read the
+            // recorded report, or find no collections for the model asked for.
+            HidDescriptorDiagnosticReport? recordedHid = ReadHidDescriptors(sample["hidDescriptors"]);
             var provider = new DiagnosticArchiveProvider(
-                new StatusOnlyRuntime(status), history, metadata, new FirmwareQueryDiagnostics());
+                new StatusOnlyRuntime(status),
+                history,
+                metadata,
+                new FirmwareQueryDiagnostics(),
+                new RecordedHidDescriptorSource(recordedHid));
             DiagnosticArchive managed = await provider.CreateAsync((bool)sample["liveReadingsEnabled"]!, default);
 
             Assert.Equal(managed.SuggestedFileName, native.SuggestedFileName);
@@ -253,6 +269,14 @@ public sealed class NativeDiagnosticExportVectorTests
                 Assert.True(
                     string.Equals(expected[index].Text, observed[index].Text, StringComparison.Ordinal),
                     $"{name} {expected[index].Name}:\n{observed[index].Text}\nexpected:\n{expected[index].Text}");
+            }
+
+            if (recordedHid is not null)
+            {
+                // Both archives carry the recorded report, not a default one.
+                string hidText = observed.Single(entry => entry.Name == "hid-descriptors.json").Text;
+                using JsonDocument hid = JsonDocument.Parse(hidText);
+                Assert.Equal(recordedHid.Status.ToString(), hid.RootElement.GetProperty("status").GetString());
             }
         }
     }
@@ -355,8 +379,12 @@ public sealed class NativeDiagnosticExportVectorTests
         {
             FirmwareQueries = [],
             ServiceHistory = snapshot,
+            HidDescriptors = ReadHidDescriptors(input["hidDescriptors"]),
         };
     }
+
+    private static HidDescriptorDiagnosticReport? ReadHidDescriptors(JsonNode? report) =>
+        report?.Deserialize<HidDescriptorDiagnosticReport>(HidReportOptions);
 
     private static async Task<List<(string Name, string Text)>> ExportAsync(DiagnosticBundle bundle)
     {
@@ -467,6 +495,22 @@ public sealed class NativeDiagnosticExportVectorTests
                 tokens,
                 capturedAt);
         }
+    }
+
+    // The descriptor source of a deterministic export: the recorded report, or
+    // no collections for the IDs asked for. It never reads a device.
+    private sealed class RecordedHidDescriptorSource(HidDescriptorDiagnosticReport? report)
+        : IHidDescriptorDiagnosticSource
+    {
+        public HidDescriptorDiagnosticReport Capture(
+            ushort vendorId,
+            ushort productId,
+            CancellationToken cancellationToken) =>
+            report ?? new HidDescriptorDiagnosticReport(
+                HidDescriptorDiagnosticStatus.NoMatchingCollections,
+                $"{vendorId:X4}",
+                $"{productId:X4}",
+                []);
     }
 
     private sealed class ConsoleSessionAuthority(int session) : IInteractiveSessionAuthority

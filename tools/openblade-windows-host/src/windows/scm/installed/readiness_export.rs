@@ -15,7 +15,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::diagnostic_export::{self as export, Cancel, CancelOnDrop, Failure};
+use crate::diagnostic_export::{self as export, Cancel, CancelOnDrop, Failure, hid_descriptors};
 use crate::service_frame::{ArchiveFrame, encode_archive_frame};
 
 /// Managed's refusal of an interactive caller that does not control the
@@ -196,11 +196,14 @@ async fn build(
             let _building = building;
             let history = sources.history.snapshot()?;
             let metadata = sources.metadata.capture(&cancel)?;
+            let hid_descriptors =
+                hid_descriptors::capture(sources.hid_descriptors.as_ref(), &status, &cancel)?;
             let archive = export::build(
                 export::Request {
                     status,
                     history,
                     metadata,
+                    hid_descriptors,
                     live_readings_enabled,
                 },
                 &cancel,
