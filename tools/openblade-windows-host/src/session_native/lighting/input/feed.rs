@@ -5,6 +5,7 @@
 //! feed again only when something changed.
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use openblade_platform_windows::agent_diagnostics::{FramesIneligibility, LightingInputRole};
 use tokio::sync::watch;
 
 use super::{
@@ -16,6 +17,7 @@ use super::{
 struct State {
     machine: Machine,
     frames: Option<Frames>,
+    ineligible: Option<(LightingInputRole, FramesIneligibility)>,
 }
 
 pub(crate) struct Feed {
@@ -53,6 +55,7 @@ impl Feed {
             let mut state = self.state();
             state.machine.status(status.mute_delivery, opened);
             state.frames = status.frames;
+            state.ineligible = status.ineligible;
         }
         self.changed();
     }
@@ -64,6 +67,7 @@ impl Feed {
             let mut state = self.state();
             state.machine.reconnecting();
             state.frames = None;
+            state.ineligible = None;
         }
         self.changed();
     }
@@ -76,6 +80,10 @@ impl Feed {
 
     pub(super) fn frames(&self) -> Option<Frames> {
         self.state().frames
+    }
+
+    pub(super) fn ineligible(&self) -> Option<(LightingInputRole, FramesIneligibility)> {
+        self.state().ineligible
     }
 
     pub(super) fn pending(&self) -> Option<Pending> {

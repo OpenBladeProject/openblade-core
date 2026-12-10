@@ -20,7 +20,9 @@ use std::{
 };
 
 use openblade_platform_windows::{
-    agent_diagnostics::{LightingInputNotice as Notice, LightingInputRole as Role},
+    agent_diagnostics::{
+        FramesIneligibility, LightingInputNotice as Notice, LightingInputRole as Role,
+    },
     lighting_input::{mute::Event, screen::Region},
 };
 use serde_json::{Value, json};
@@ -274,6 +276,84 @@ fn uniform_models_and_undefined_refresh_rates_render_nothing() {
         };
         assert_eq!(uniform.decode().frames, None);
     }
+}
+
+#[test]
+fn an_ownership_a_frame_role_cannot_render_is_ineligible_with_its_reason() {
+    use FramesIneligibility::{Malformed, UniformFrames};
+    for (fixture, role) in [
+        (Fixture::ambient(), Role::AmbientAwareness),
+        (Fixture::meter(), Role::AudioMeter),
+    ] {
+        let uniform = Fixture {
+            uniform: true,
+            ..fixture
+        };
+        assert_eq!(uniform.decode().ineligible, Some((role, UniformFrames)));
+    }
+    let undefined_rate = Fixture {
+        rate: json!(2),
+        ..Fixture::ambient()
+    };
+    assert_eq!(
+        undefined_rate.decode().ineligible,
+        Some((Role::AmbientAwareness, Malformed))
+    );
+    // Managed sends only a well formed desired lighting: a color or a
+    // brightness that is out of range blocks the frames as well.
+    let mut bad_brightness = Fixture::meter();
+    bad_brightness.lighting = serde_json::from_value(json!({
+        "effect": 11,
+        "color": {"red": 0, "green": 0, "blue": 0},
+        "brightness": 101,
+        "parameters": {"kind": "audioMeter", "colorBoost": 2.0, "decayMilliseconds": 500},
+        "logoMode": null,
+    }))
+    .unwrap();
+    let decoded = bad_brightness.decode();
+    assert_eq!(decoded.frames, None);
+    assert_eq!(decoded.ineligible, Some((Role::AudioMeter, Malformed)));
+    // A renderer that is not a frame role's is not an ineligible role.
+    let other = Fixture {
+        ownership: json!(3),
+        uniform: true,
+        ..Fixture::ambient()
+    };
+    assert_eq!(other.decode().ineligible, None);
+    assert_eq!(Fixture::ambient().decode().ineligible, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ineligible_ownership_is_reported_once_while_the_reason_lasts() {
+    let rig = FrameRig::new();
+    let feed = Feed::default();
+    let uniform = || Fixture {
+        uniform: true,
+        ..Fixture::ambient()
+    };
+    let driver = async {
+        feed.connected(uniform().decode(), true);
+        settle().await;
+        // Every status republishes the reason; the notice is one.
+        feed.connected(uniform().decode(), false);
+        feed.muted(Some(true));
+        settle().await;
+        assert_eq!(rig.probe.notices.borrow().len(), 1);
+        // Rendering resumes, and the reason is news again when it comes back.
+        feed.connected(Fixture::ambient().decode(), false);
+        settle().await;
+        feed.connected(uniform().decode(), false);
+        settle().await;
+        assert_eq!(rig.probe.created.get(), 1);
+    };
+    tokio::select! {
+        biased;
+        () = driver => (),
+        ended = rig.follow(&feed) => panic!("the role ended: {ended:?}"),
+    }
+    let notice =
+        Notice::FramesIneligible(Role::AmbientAwareness, FramesIneligibility::UniformFrames);
+    assert_eq!(*rig.probe.notices.borrow(), [notice, notice]);
 }
 
 #[test]
@@ -717,6 +797,29 @@ fn a_state_that_keeps_failing_is_given_up_after_three_attempts() {
     }
 }
 
+#[test]
+fn a_failure_of_a_connection_that_is_gone_counts_for_nothing() {
+    let mut machine = Machine::default();
+    machine.status(true, true);
+    machine.muted(Some(true));
+    let old = machine.pending().unwrap();
+    // The connection is replaced while the request is in flight.
+    machine.reconnecting();
+    machine.status(true, true);
+    assert_eq!(machine.failed(old), Failure::Stale);
+    // It did not forget what the new connection sent, or count against it.
+    let pending = machine.pending().unwrap();
+    machine.sent(pending);
+    assert_eq!(machine.pending(), None);
+    machine.reconnecting();
+    machine.status(true, true);
+    let fresh = machine.pending().unwrap();
+    assert_eq!(machine.failed(fresh), Failure::Retry);
+    assert_eq!(machine.failed(old), Failure::Stale);
+    assert_eq!(machine.failed(fresh), Failure::Retry);
+    assert_eq!(machine.failed(fresh), Failure::Exhausted);
+}
+
 // The mute loop.
 
 #[derive(Clone)]
@@ -769,7 +872,7 @@ impl MuteRig {
 fn mute_status(delivery: bool) -> Status {
     Status {
         mute_delivery: delivery,
-        frames: None,
+        ..Status::default()
     }
 }
 
@@ -860,6 +963,48 @@ async fn a_blocked_state_is_not_sent_again_until_the_next_status() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn losing_the_origin_ends_the_mute_role_before_anything_is_sent() {
+    let feed = Feed::default();
+    feed.connected(mute_status(true), true);
+    feed.muted(Some(true));
+    let sends = Cell::new(0_u32);
+    let ended = tokio::time::timeout(
+        Duration::from_secs(10),
+        mute::poll(
+            &feed,
+            async |_| {
+                sends.set(sends.get() + 1);
+                Ok(APPLIED)
+            },
+            || Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            |_| (),
+        ),
+    )
+    .await
+    .expect("the mute role ended");
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(sends.get(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_state_that_changes_while_disconnected_is_sent_after_the_reconnect() {
+    let rig = MuteRig::new();
+    rig.run(async {
+        rig.feed.connected(mute_status(true), true);
+        rig.feed.muted(Some(true));
+        settle().await;
+        rig.feed.unavailable();
+        rig.feed.muted(Some(false));
+        settle().await;
+        assert_eq!(rig.sent(), [true], "nothing while disconnected");
+        rig.feed.connected(mute_status(true), true);
+        settle().await;
+        assert_eq!(rig.sent(), [true, false]);
+    })
+    .await;
+}
+
 // The mute watch's supervisor.
 
 type Sinks = Rc<RefCell<Vec<Box<dyn Fn(Event) + Send>>>>;
@@ -874,12 +1019,13 @@ async fn the_mute_watch_feeds_the_state_and_is_started_again_after_it_fails_or_e
     let notices = Rc::new(RefCell::new(Vec::new()));
     let supervising = mute::supervise(
         &feed,
-        |sink| {
+        |sink, opened| {
             starts.set(starts.get() + 1);
             match failures.borrow_mut().pop_front() {
                 Some(code) => Err(code),
                 None => {
                     sinks.borrow_mut().push(sink);
+                    opened(Ok(()));
                     Ok(())
                 }
             }
@@ -919,6 +1065,102 @@ async fn the_mute_watch_feeds_the_state_and_is_started_again_after_it_fails_or_e
             Notice::MuteBindFailed(7),
             Notice::MuteWatchEnded
         ]
+    );
+}
+
+type Opened = Rc<RefCell<Vec<Box<dyn FnOnce(Result<(), u32>) + Send>>>>;
+
+#[tokio::test(start_paused = true)]
+async fn the_stop_does_not_wait_for_a_watch_whose_setup_never_finishes() {
+    let feed = Arc::new(Feed::default());
+    let (stop_tx, mut stop) = watch::channel(false);
+    let held = Opened::default();
+    let supervising = mute::supervise(
+        &feed,
+        |_sink, opened| {
+            held.borrow_mut().push(opened);
+            Ok(())
+        },
+        &mut stop,
+        |_| (),
+    );
+    let driver = async {
+        sleep(Duration::from_secs(60)).await;
+        assert_eq!(held.borrow().len(), 1, "no second start while waiting");
+        stop_tx.send(true).unwrap();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(120), async {
+        tokio::join!(supervising, driver)
+    })
+    .await
+    .expect("the stop was not held up");
+    result.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_watch_whose_setup_fails_is_reported_and_started_again() {
+    let feed = Arc::new(Feed::default());
+    let (stop_tx, mut stop) = watch::channel(false);
+    let starts = Cell::new(0_u32);
+    let notices = RefCell::new(Vec::new());
+    let supervising = mute::supervise(
+        &feed,
+        |_sink, opened| {
+            starts.set(starts.get() + 1);
+            // The thread starts, then Core Audio refuses; a third start works.
+            opened(if starts.get() < 3 {
+                Err(0x8889_0004)
+            } else {
+                Ok(())
+            });
+            Ok(())
+        },
+        &mut stop,
+        |notice| notices.borrow_mut().push(notice),
+    );
+    let driver = async {
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(starts.get(), 3);
+        stop_tx.send(true).unwrap();
+    };
+    let (result, ()) = tokio::join!(supervising, driver);
+    result.unwrap();
+    // The same refusal twice is one notice.
+    assert_eq!(*notices.borrow(), [Notice::MuteWatchFailed(0x8889_0004)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_end_of_a_running_watch_is_reported_even_when_it_ends_the_same_way() {
+    let feed = Arc::new(Feed::default());
+    let (stop_tx, mut stop) = watch::channel(false);
+    let sinks = Sinks::default();
+    let notices = RefCell::new(Vec::new());
+    let supervising = mute::supervise(
+        &feed,
+        |sink, opened| {
+            sinks.borrow_mut().push(sink);
+            opened(Ok(()));
+            Ok(())
+        },
+        &mut stop,
+        |notice| notices.borrow_mut().push(notice),
+    );
+    let driver = async {
+        for round in 1..=2 {
+            settle().await;
+            assert_eq!(sinks.borrow().len(), round);
+            sinks.borrow()[round - 1](Event::Ended);
+            settle().await;
+            sleep(Duration::from_secs(2)).await;
+        }
+        settle().await;
+        stop_tx.send(true).unwrap();
+    };
+    let (result, ()) = tokio::join!(supervising, driver);
+    result.unwrap();
+    assert_eq!(
+        *notices.borrow(),
+        [Notice::MuteWatchEnded, Notice::MuteWatchEnded]
     );
 }
 
@@ -1013,13 +1255,17 @@ impl FrameRig {
 
     /// The role over a feed: the screen's steady frame, then the meter's.
     async fn follow(&self, feed: &Feed) -> io::Result<()> {
-        frames::run(feed, async |frames| {
-            let steady = match frames {
-                Frames::Ambient { .. } => frame(10),
-                Frames::Meter { .. } => frame(20),
-            };
-            self.render(frames, steady).await
-        })
+        frames::run(
+            feed,
+            async |frames| {
+                let steady = match frames {
+                    Frames::Ambient { .. } => frame(10),
+                    Frames::Meter { .. } => frame(20),
+                };
+                self.render(frames, steady).await
+            },
+            |notice| self.probe.notices.borrow_mut().push(notice),
+        )
         .await
     }
 

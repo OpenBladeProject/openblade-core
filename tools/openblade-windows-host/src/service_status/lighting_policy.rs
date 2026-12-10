@@ -15,13 +15,14 @@ use openblade_domain::lighting_policy::{
 };
 use serde_json::Value;
 
-use super::Snapshot;
+use super::{
+    Snapshot,
+    lighting_ops::{OWNERSHIP_MEMBER as OWNERSHIP, REFRESH_RATE_MEMBER as REFRESH_RATE},
+};
 
-const OWNERSHIP: &str = "lightingRendererOwnership";
 const SUPPRESSIONS: &str = "lightingSuppressions";
 const CONTROL_MODE: &str = "keyboardLightingControlMode";
 const ALWAYS_OVERRIDE: &str = "alwaysOverrideExternalLightingChanges";
-const REFRESH_RATE: &str = "lightingRefreshRate";
 
 /// Managed `AutomationPreferences`' committed lighting members as saved,
 /// before the capabilities select the effective refresh rate.

@@ -13,7 +13,7 @@ use openblade_platform_windows::{
     lighting_input::mute::Event,
 };
 use tokio::{
-    sync::{Notify, mpsc, watch},
+    sync::{Notify, mpsc, oneshot, watch},
     time::sleep,
 };
 
@@ -95,7 +95,7 @@ async fn retry(feed: &Feed, pending: Pending) -> bool {
             sleep(FAILURE_RETRY_INTERVAL).await;
             true
         }
-        Failure::Exhausted => false,
+        Failure::Exhausted | Failure::Stale => false,
     }
 }
 
@@ -106,18 +106,26 @@ struct Signals {
     ended: Notify,
 }
 
+/// The `HRESULT` of a watch whose setup ended without reporting (`E_FAIL`).
+const SETUP_LOST: u32 = 0x8000_4005;
+
 /// Managed `WatchMuteStateAsync`: keep one Core Audio watch running. A watch
 /// that cannot start, or that ends before stop, is reported and started again
 /// after the retry interval. `start` takes the sink the watch publishes into
-/// and returns the watch to hold.
+/// and the callback that reports its setup, and returns the watch to hold at
+/// once: the setup is waited for here, beside the stop, so a Core Audio that
+/// never answers cannot hold up the stop.
 pub(super) async fn supervise<W>(
     feed: &Arc<Feed>,
-    mut start: impl FnMut(Box<dyn Fn(Event) + Send>) -> Result<W, u32>,
+    mut start: impl FnMut(
+        Box<dyn Fn(Event) + Send>,
+        Box<dyn FnOnce(Result<(), u32>) + Send>,
+    ) -> Result<W, u32>,
     stop: &mut watch::Receiver<bool>,
     mut report: impl FnMut(Notice),
 ) -> io::Result<()> {
     let mut last = None;
-    let mut note = |notice: Notice| {
+    let mut note = |notice: Notice, last: &mut Option<Notice>| {
         if last.replace(notice) != Some(notice) {
             report(notice);
         }
@@ -139,20 +147,40 @@ pub(super) async fn supervise<W>(
                 Event::Ended => signals.ended.notify_one(),
             })
         };
-        match start(sink) {
+        let (opened_tx, opened) = oneshot::channel();
+        let opened_tx = Box::new(move |result| {
+            let _ = opened_tx.send(result);
+        });
+        match start(sink, opened_tx) {
             Ok(watch) => {
-                loop {
-                    tokio::select! {
-                        biased;
-                        () = stopped(stop) => return Ok(()),
-                        Some(code) = failures.recv() => note(Notice::MuteBindFailed(code)),
-                        () = signals.ended.notified() => break,
+                // A watch that is dropped before its setup finished is left to
+                // finish alone, as one that is stopped later.
+                let setup = tokio::select! {
+                    biased;
+                    () = stopped(stop) => return Ok(()),
+                    setup = opened => setup.unwrap_or(Err(SETUP_LOST)),
+                };
+                match setup {
+                    Ok(()) => {
+                        // A running watch: the notices it left before are over.
+                        last = None;
+                        loop {
+                            tokio::select! {
+                                biased;
+                                () = stopped(stop) => return Ok(()),
+                                Some(code) = failures.recv() => {
+                                    note(Notice::MuteBindFailed(code), &mut last);
+                                }
+                                () = signals.ended.notified() => break,
+                            }
+                        }
+                        drop(watch);
+                        note(Notice::MuteWatchEnded, &mut last);
                     }
+                    Err(code) => note(Notice::MuteWatchFailed(code), &mut last),
                 }
-                drop(watch);
-                note(Notice::MuteWatchEnded);
             }
-            Err(code) => note(Notice::MuteWatchFailed(code)),
+            Err(code) => note(Notice::MuteWatchFailed(code), &mut last),
         }
         tokio::select! {
             () = stopped(stop) => return Ok(()),

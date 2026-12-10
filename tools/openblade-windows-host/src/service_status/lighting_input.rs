@@ -2,11 +2,12 @@
 //! `ServicePlaybackMuteIndicatorLoop`, `ServiceAmbientLightingLoop` and
 //! `ServiceAudioMeterLightingLoop`), borrowed as the Service published them.
 //! The roles decode them; nothing else reads them through this view.
-use super::{Snapshot, record::FeatureRecord};
+use super::{
+    Snapshot,
+    lighting_ops::{OWNERSHIP_MEMBER, REFRESH_RATE_MEMBER},
+    record::FeatureRecord,
+};
 use serde_json::Value;
-
-const OWNERSHIP: &str = "lightingRendererOwnership";
-const REFRESH_RATE: &str = "lightingRefreshRate";
 
 /// `Snapshot::lighting_input`: borrowed raw status members.
 pub(crate) struct LightingInputFields<'a> {
@@ -37,8 +38,8 @@ impl Snapshot {
             writes_blocked: self.writes_blocked,
             supports_playback_mute_indicator: flag("supportsPlaybackMuteIndicator"),
             supports_uniform_frames: flag("supportsUniformLightingFrames"),
-            ownership: self.feature_fields.get(OWNERSHIP),
-            refresh_rate: self.feature_fields.get(REFRESH_RATE),
+            ownership: self.feature_fields.get(OWNERSHIP_MEMBER),
+            refresh_rate: self.feature_fields.get(REFRESH_RATE_MEMBER),
             lighting: &self.desired_state.lighting.value,
         }
     }

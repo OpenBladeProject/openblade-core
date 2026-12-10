@@ -12,7 +12,7 @@
 //! whole schedule runs against a scripted clock and sink. As managed, a
 //! source failure recreates the source after a second, and a failed or
 //! unaccepted send keeps it.
-use std::io;
+use std::{io, time::Duration};
 
 use openblade_platform_windows::agent_diagnostics::{
     LightingInputNotice as Notice, LightingInputRole,
@@ -29,7 +29,6 @@ use super::{
     status::Frames,
     wire::APPLIED,
 };
-use std::time::Duration;
 
 /// Managed `FailureRetryDelay` of both loops.
 pub(super) const FAILURE_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -58,20 +57,33 @@ impl Frames {
 
 /// Follow the feed: render each configuration it publishes until the
 /// configuration changes or is withdrawn. `render` runs one configuration
-/// until it fails fatally (the Origin is lost).
+/// until it fails fatally (the Origin is lost). A published ownership the
+/// role cannot render is reported once while the reason lasts.
 pub(super) async fn run(
     feed: &Feed,
     mut render: impl AsyncFnMut(Frames) -> io::Result<()>,
+    mut report: impl FnMut(Notice),
 ) -> io::Result<()> {
     let mut changes = feed.subscribe();
+    let mut reported = None;
     loop {
         changes.borrow_and_update();
         let Some(frames) = feed.frames() else {
+            let ineligible = feed
+                .ineligible()
+                .map(|(role, reason)| Notice::FramesIneligible(role, reason));
+            if ineligible != reported {
+                reported = ineligible;
+                if let Some(notice) = ineligible {
+                    report(notice);
+                }
+            }
             if changes.changed().await.is_err() {
                 return Ok(());
             }
             continue;
         };
+        reported = None;
         tokio::select! {
             biased;
             () = replaced(feed, &mut changes, frames) => (),

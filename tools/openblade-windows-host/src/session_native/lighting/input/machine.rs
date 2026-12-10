@@ -30,6 +30,9 @@ pub(super) enum Failure {
     Retry,
     /// Give up on this state until it changes or the connection renews.
     Exhausted,
+    /// The failure belongs to a connection that is gone, so it counts for
+    /// nothing; evaluate again at once.
+    Stale,
 }
 
 #[derive(Debug, Default)]
@@ -120,6 +123,11 @@ impl Machine {
 
     /// The request failed or the Service answered Failed.
     pub(super) fn failed(&mut self, pending: Pending) -> Failure {
+        // As an acceptance, a failure of a connection that is gone says
+        // nothing about the new one.
+        if pending.epoch != self.epoch {
+            return Failure::Stale;
+        }
         self.last_sent = None;
         self.consecutive_failures = if self.failing == Some(pending.muted) {
             self.consecutive_failures + 1

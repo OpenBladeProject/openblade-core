@@ -3,6 +3,7 @@
 //! decisions over an explicit clock.
 use std::time::Duration;
 
+use openblade_domain::lighting_policy::{SIXTY_HZ, THIRTY_HZ};
 use tokio::time::Instant;
 
 use super::render::Frame;
@@ -16,9 +17,9 @@ pub(super) enum Rate {
 
 impl Rate {
     pub(super) fn from_wire(value: i64) -> Option<Self> {
-        match value {
-            0 => Some(Self::ThirtyHz),
-            1 => Some(Self::SixtyHz),
+        match i32::try_from(value).ok()? {
+            THIRTY_HZ => Some(Self::ThirtyHz),
+            SIXTY_HZ => Some(Self::SixtyHz),
             _ => None,
         }
     }

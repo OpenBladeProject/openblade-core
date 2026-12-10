@@ -16,8 +16,8 @@
 //!
 //! Each role runs on its own Service transport thread, because the Service
 //! generation it holds blocks to acquire and verify and the COM interfaces of
-//! the playback endpoint belong to the thread that bound them. The playback
-//! mute microphone indicator has no native Agent role yet
+//! the playback endpoint belong to the thread that bound them. The microphone
+//! mute indicator has no native Agent role yet
 //! (docs/windows-native-agent-lighting-input.md).
 use std::{io, sync::Arc};
 
@@ -145,36 +145,40 @@ async fn frames_transport(
         WindowsInstalledServiceAuthority::from_agent(Arc::clone(&origin)).map_err(origin_error)?;
     let mut channel = StreamChannel::new(Some(&authority));
     let verify = || verify_origin(&origin);
-    let work = frames::run(&feed, async |configuration| {
-        let send = async |frame| send_frame(&mut channel, frame).await;
-        let report = |notice| record(Event::LightingInput(notice));
-        match configuration {
-            Frames::Ambient { region, .. } => {
-                frames::render(
-                    configuration,
-                    || windows::Screen::open(region),
-                    send,
-                    &verify,
-                    report,
-                )
-                .await
+    let work = frames::run(
+        &feed,
+        async |configuration| {
+            let send = async |frame| send_frame(&mut channel, frame).await;
+            let report = |notice| record(Event::LightingInput(notice));
+            match configuration {
+                Frames::Ambient { region, .. } => {
+                    frames::render(
+                        configuration,
+                        || windows::Screen::open(region),
+                        send,
+                        &verify,
+                        report,
+                    )
+                    .await
+                }
+                Frames::Meter {
+                    color_boost,
+                    decay_milliseconds,
+                    ..
+                } => {
+                    frames::render(
+                        configuration,
+                        || windows::AudioMeter::open(color_boost, decay_milliseconds),
+                        send,
+                        &verify,
+                        report,
+                    )
+                    .await
+                }
             }
-            Frames::Meter {
-                color_boost,
-                decay_milliseconds,
-                ..
-            } => {
-                frames::render(
-                    configuration,
-                    || windows::AudioMeter::open(color_boost, decay_milliseconds),
-                    send,
-                    &verify,
-                    report,
-                )
-                .await
-            }
-        }
-    });
+        },
+        |notice| record(Event::LightingInput(notice)),
+    );
     tokio::select! {
         biased;
         () = stopped(&mut stop) => Ok(()),

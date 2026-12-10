@@ -111,8 +111,19 @@ sit behind small traits (`Endpoints`, `Source`) so every test injects a fake.
   the newest value, tagged with the binding it came from, so a late
   notification of a replaced endpoint is dropped.
 - The meter and the mute watch subscribe to default-device changes before they
-  bind, and acknowledge only the generation read before the bind, so a change
-  during the bind is bound at the next read.
+  bind. The meter acknowledges only the generation read before the bind. The
+  mute worker clears its rebind flag with a swap before it binds, so a change
+  during the bind sets the flag again and is bound at the next turn.
+- The mute watch returns as soon as its thread runs and reports the Core Audio
+  setup through a callback. The role waits for it beside its stop, so a Core
+  Audio that never answers cannot hold up the Agent's stop; dropping a watch
+  still waits up to five seconds for its worker, as managed does, and a worker
+  still inside Core Audio releases its own objects when it returns.
+- The meter and the sampler open on the frame role's own transport thread and
+  are not moved to a worker: each read of the peak is as synchronous as the
+  open, so a worker would only move the exposure to the reads, and the
+  feature lifetime already bounds the wait for a role that does not stop.
+  Opening the sampler calls GDI only.
 
 ## Deviations
 
@@ -122,6 +133,14 @@ sit behind small traits (`Endpoints`, `Source`) so every test injects a fake.
   Models without uniform frames, the models this role targets, are unchanged.
 - An undefined refresh rate, region, color boost or decay in the status makes
   the frame role ineligible. Managed would throw inside its render task.
+- The frame role requires the whole desired lighting to be well formed
+  (`is_well_formed`), not only its parameters, so a malformed color or
+  brightness also blocks the frames; managed reads only the parameters it
+  renders. The Service refuses frames under a malformed lighting as well.
+- Ineligibility is reported once while it lasts (`FramesIneligible` in the
+  Agent diagnostics, with the role and `UniformFrames` or `Malformed`), but
+  only when the Service publishes a frame role's ownership; managed has no
+  such case for a malformed status, and throws for neither.
 - An acceptance that arrives after a reconnect is dropped by its epoch, as in
   the suppression role, and a repeated failure is one diagnostic notice until
   a request succeeds or the failure changes; managed traces each one.
@@ -131,9 +150,8 @@ sit behind small traits (`Endpoints`, `Source`) so every test injects a fake.
   to the system tick.
 - The screen is sampled on the transport thread, one capture at a time; managed
   samples on the thread pool.
-- Managed validates the peak and the boost inside the sampler; native validates
-  the boost once, from the status, and the peak on each read, with the same
-  ranges.
+- Managed validates the peak and the boost inside the sampler; native
+  validates both on every read, with the same ranges.
 - Managed's test sources are not recorded: the managed loops run only against
   Windows sources, so no recorder produces vectors. The tests cite managed's
   lines and `ServiceAudioMeterLightingLoopTests` cases, and the byte vectors
