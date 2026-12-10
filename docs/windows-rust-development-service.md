@@ -1263,16 +1263,18 @@ so no packaged image carries it.
 
 The archive is managed `DiagnosticArchiveProvider` and
 `DiagnosticBundleExporter` over evidence the Service already holds: the status a
-GET would answer the caller with, the diagnostic history and the host metadata.
-No firmware command is sent, no HID handle is opened and no storage is read
-on the export path. The status is a fresh observation, though: the export runs
+GET would answer the caller with, the diagnostic history, the host metadata and
+the static HID descriptors of the recognized model. No firmware command is
+sent, no report is read or sent and no storage is read on the export path. The
+only HID handles it opens are the zero-access descriptor opens described under
+`hid-descriptors.json`. The status is a fresh observation, though: the export runs
 the Service's read worker once, which reads the power source, enumerates HID
 devices through SetupAPI and PnP for the device metadata, and scans processes
 for competing controllers. Entries keep
 managed's names, order and text: `versions.json`, `device.json`,
 `device-verification.json`, `capabilities.json`, `configuration.json`,
 `command-results.json`, `service-history.json`, `firmware-queries.json`,
-`hyperboost-ownership.json` and `logs.jsonl`, UTF-8 without a BOM, indented
+`hid-descriptors.json`, `hyperboost-ownership.json` and `logs.jsonl`, UTF-8 without a BOM, indented
 with CRLF and escaped as `JavaScriptEncoder.Default` does. Redaction is
 managed's: the sensitive-token plan (longest first, ordinal and case-insensitive)
 over the same entries and members, and `DiagnosticText.Redact` with the
@@ -1291,6 +1293,7 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 | `command-results.json`, `service-history.json` | The bounded history below. |
 | `device-verification.json` | Managed's `NotObserved` record: native has no device verification cache. |
 | `firmware-queries.json` | `[]`: native keeps no firmware query cache. |
+| `hid-descriptors.json` | Managed's `HidDescriptorDiagnosticReport` of the status model's exact VID/PID, read natively (below). |
 | `hyperboost-ownership.json` | Managed's `Missing` record: native has no HyperBoost ownership store. |
 | `experimental-support.json` | Absent, as managed omits it without an experimental model. |
 | `logs.jsonl` | Empty: native has no `ILogger` or trace producer. |
@@ -1300,6 +1303,36 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 summary prints (`cpuPowerLimit`, `intelCpuPowerLimit`, `cpuVoltageOptimizer`
 or a non-empty `observedPowerSourceBehaviors`) fails the export instead of
 omitting it. No native composition publishes one today.
+
+`hid-descriptors.json` is the managed report (`HidDescriptorDiagnostics`) and
+is built on the same blocking thread, after the host metadata. Only a catalog
+model's exact vendor and product are read: an unrecognized model is
+`ModelNotRecognized` and nothing is enumerated. Each present HID interface
+whose path names that vendor and product (the `vid_`, `pid_`, `mi_` and
+`col` segment, matched before any open) is opened with no access rights, share
+read and write, existing only, which Windows opens without a share-access check
+and without reading or writing a report. The reads are `HidD_GetAttributes`,
+`HidD_GetPreparsedData`, `HidP_GetCaps` and the input
+`HidP_GetButtonCaps` and `HidP_GetValueCaps`. The Service remains the only
+owner of the control collection's read/write handle. The record carries each
+collection's `MI_xx` and `Colxx` tokens, usage, report lengths and input caps
+(at most 64 collections and 128 caps of a kind, with the counts Windows
+reported), and never a path, instance ID or serial. A collection that cannot
+be opened keeps `OpenFailed` and its Win32 error; a failed read keeps
+`ReadFailed` with the Win32 error or the `HIDP` `NTSTATUS`; one that reports
+another vendor or product than its path is dropped and counted. The entry
+bypasses substring redaction, as managed does, which would corrupt short hex
+values. The section never fails the export except by cancellation.
+
+Deviations from managed: the report has no `Unsupported` status, which is
+managed's non-Windows answer; interface enumeration is the discovery scan's
+(`hid_interfaces`), which skips an interface whose devnode hardware IDs
+cannot be read, and an incomplete scan is an `EnumerationFailed` report whose
+`failureType` is `IOException` (managed's SetupAPI failure is a
+`Win32Exception`, which native also reports when the scan has an OS error);
+and the caps are read through the typed `windows-sys` `HIDP_*_CAPS`
+structures, whose layout the tests pin to managed's byte offsets. A stalled
+open can hold the build to its 20 s bound like any other uninterruptible read.
 
 The history is managed `DiagnosticHistory`: 2048 entries, 4 Mi characters and
 4096 characters a line, each value redacted, put on one line and truncated
@@ -1357,7 +1390,13 @@ managed reader decodes the native responses recorded in
 `diagnostic-export-native.json` through the v92 codec and compares each entry
 with the archive the managed provider builds from the same status and history
 (`NativeDiagnosticArchive_ReadsThroughTheManagedCodecAndMatchesTheManagedProvider`).
-Set `OPENBLADE_REGENERATE_NATIVE_DIAGNOSTIC_ARCHIVES` to rerecord them.
+Set `OPENBLADE_REGENERATE_NATIVE_DIAGNOSTIC_ARCHIVES` to rerecord them. Neither
+side enumerates the host's HID devices in these tests: the Service's
+`HidDescriptors` source and managed's `IHidDescriptorDiagnosticSource` both
+answer from the report recorded in each sample (`hidDescriptors`), or find no
+collections for the model asked for, so the expected archive does not depend on
+the machine that runs them. The bundle vectors pin the report's JSON text for
+every status and cap shape.
 
 #### Performance shortcut
 
