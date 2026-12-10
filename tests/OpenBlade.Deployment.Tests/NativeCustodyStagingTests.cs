@@ -80,12 +80,16 @@ public sealed partial class ManagedMailboxCorrectionTests
         finally { holder?.Dispose(); RemoveFixture(files, root); }
     }
 
-    // A staged record arrives with exactly the descriptor its folder gives a
-    // file created in place, in the root and in an epoch folder that inherits
-    // from it. A fixture's folders all carry the same owner grant, so the
-    // staged file is first given an explicit DACL that only Publish's DACL
-    // write replaces: a record published without that write differs. A private
-    // custody record keeps its own explicit recipe.
+    // A staged record arrives with exactly the access-control descriptor its
+    // folder gives a file created in place, in the root and in an epoch folder
+    // that inherits from it, and has it before the rename starts. A fixture's
+    // folders all carry the same owner grant, so the staged file is first
+    // given an explicit DACL that only Publish's DACL write replaces, and the
+    // staging directory gains a Users entry until the rename: a record
+    // published without that write, with the staging directory's entries, or
+    // with the write after the rename differs. The directory's DACL is written
+    // through its handle, which changes nothing inside it. A private custody
+    // record keeps its own explicit recipe.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -101,6 +105,14 @@ public sealed partial class ManagedMailboxCorrectionTests
             File.WriteAllBytes(inPlace, [1]);
             string path = Path.Combine(folder, "record.bin"), custody = Path.Combine(folder, "custody.bin");
             using var identity = WindowsIdentity.GetCurrent();
+            // The first publication creates the staging directory.
+            files.Publish(Path.Combine(folder, "first.bin"), NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "first"));
+            const AceFlags inherit = AceFlags.ContainerInherit | AceFlags.ObjectInherit;
+            var own = new CommonAce(inherit, AceQualifier.AccessAllowed, (int)FileSystemRights.FullControl, identity.User!, false, null);
+            var users = new CommonAce(inherit, AceQualifier.AccessAllowed, (int)(FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize),
+                new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), false, null);
+            byte[]? atRename = null;
+            bool inPlaceAtRename = true;
             files.UnpublishedForTests = temporary =>
             {
                 var staged = new FileInfo(temporary);
@@ -108,11 +120,21 @@ public sealed partial class ManagedMailboxCorrectionTests
                 explicitOnly.SetAccessRuleProtection(true, false);
                 explicitOnly.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl, AccessControlType.Allow));
                 staged.SetAccessControl(explicitOnly);
+                SetDirectoryDacl(files.Staging!, own, users);
+            };
+            files.RenamingForTests = temporary =>
+            {
+                SetDirectoryDacl(files.Staging!, own);
+                atRename = FileDescriptor(temporary);
+                inPlaceAtRename = File.Exists(path);
             };
             files.Publish(path, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "record"));
             files.UnpublishedForTests = null;
+            files.RenamingForTests = null;
             files.PublishCustody(custody, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "custody"));
 
+            Assert.False(inPlaceAtRename);
+            Assert.Equal(FileDescriptor(inPlace), atRename);
             Assert.Equal(FileDescriptor(inPlace), FileDescriptor(path));
             Assert.All(new FileInfo(path).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>(),
                 rule => Assert.True(rule.IsInherited));
@@ -128,8 +150,8 @@ public sealed partial class ManagedMailboxCorrectionTests
     // The DACL write takes its entries from the folder it is given, not the
     // one the file sits in. Between two folders whose grants differ, as the
     // product's private staging directory and its Users-readable record
-    // folders do, a moved file ends with exactly the descriptor of a file
-    // created in its new folder.
+    // folders do, a moved file ends with the same access-control descriptor
+    // as a file created in its new folder.
     [Fact]
     public void InheritedDaclComesFromTheRecordFolder()
     {
@@ -290,11 +312,29 @@ public sealed partial class ManagedMailboxCorrectionTests
     private static SafeFileHandle OpenForDescriptor(string path, bool directory)
     {
         const uint readControl = 0x00020000, writeDac = 0x00040000, openExisting = 3, backupSemantics = 0x02000000;
-        SafeFileHandle handle = CreateFileForDescriptor(path, readControl | (directory ? 0 : writeDac),
+        SafeFileHandle handle = CreateFileForDescriptor(path, readControl | writeDac,
             FileShare.ReadWrite | FileShare.Delete, 0, openExisting, directory ? backupSemantics : 0, 0);
         if (handle.IsInvalid) { throw new Win32Exception(Marshal.GetLastPInvokeError(), path); }
         return handle;
     }
+
+    // Replaces a directory's DACL through its handle with a protected one of
+    // these entries. Unlike SetAccessControl, NtSetSecurityObject propagates
+    // nothing to the directory's children.
+    private static void SetDirectoryDacl(string directory, params CommonAce[] entries)
+    {
+        var acl = new RawAcl(GenericAcl.AclRevision, entries.Length);
+        foreach (CommonAce entry in entries) { acl.InsertAce(acl.Count, entry); }
+        var descriptor = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative
+            | ControlFlags.DiscretionaryAclProtected, null, null, null, acl);
+        byte[] bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        using SafeFileHandle handle = OpenForDescriptor(directory, directory: true);
+        Assert.Equal(0, NtSetSecurityObjectForTests(handle, 4, bytes));
+    }
+
+    [DllImport("ntdll.dll", EntryPoint = "NtSetSecurityObject", ExactSpelling = true)]
+    private static extern int NtSetSecurityObjectForTests(SafeFileHandle handle, int information, byte[] descriptor);
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFileForDescriptor(string path, uint access, FileShare share, nint security, uint creation, uint flags, nint template);

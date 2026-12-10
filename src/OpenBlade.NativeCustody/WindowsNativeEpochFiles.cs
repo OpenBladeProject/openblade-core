@@ -895,9 +895,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
-    // A publication rename, or its cleanup's delete, that neither completed
+    // A publication rename, its cleanup's delete, or a bounded DACL write
+    // (a staged record's or the legacy writer lock's) that neither completed
     // nor was confirmed cancelled. It may still complete later, so Publish
-    // leaves its file as it is.
+    // leaves its file as it is, and a lock left legacy is moved by a rerun.
     private sealed class PublicationOutcomeUnknownException(string path)
         : IOException("A native record change was interrupted and its outcome is unknown; it may still complete: " + path);
 
@@ -1267,8 +1268,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // ACE that applies to files, with only the inherited flag, in the order
     // the folder's DACL is read in (canonical for every native recipe).
     // Access decisions match a file created in place; the stored inherited
-    // flags can differ under a folder that is not auto-inherited, which no
-    // reader checks. Every native folder recipe uses plain allow ACEs for
+    // flags and the auto-inherited control bit can differ, which no reader
+    // checks. Every native folder recipe uses plain allow ACEs for
     // fixed principals with specific rights. Anything whose inheritance
     // would differ from a copy (a callback or object ACE, generic rights, or a
     // creator or owner-rights principal) refuses rather than be approximated.
@@ -1302,8 +1303,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     {
         var parent = new RawSecurityDescriptor(new HandleSecurity(folder, true).GetSecurityDescriptorBinaryForm(), 0);
         RawAcl acl = InheritedFileDacl(parent);
-        var descriptor = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative
-            | (parent.ControlFlags & ControlFlags.DiscretionaryAclAutoInherited), null, null, null, acl);
+        var descriptor = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative, null, null, null, acl);
         int error = SetDaclWithinBound(file, descriptor, path);
         if (error == OperationAborted)
         {
@@ -1322,11 +1322,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     }
 
     // Writes a DACL through a handle with NtSetSecurityObject, which stores
-    // the descriptor's entries and its protected and auto-inherited control
-    // bits as given. A security write breaks an oplock on the file and waits
-    // for its holder, which a standard user can take through an attribute-only
-    // open of any entry in a folder it can list, so the write runs within
-    // PublicationOplockWait and returns OperationAborted if a holder kept it
+    // the descriptor's entries and its protected control bit as given; it
+    // drops the auto-inherited bit, which no reader checks. A security write
+    // breaks an oplock on the file and waits for its holder, which a standard
+    // user can take through an attribute-only open of any entry in a folder it
+    // can list, so the write runs within PublicationOplockWait and returns
+    // OperationAborted if a holder kept it
     // waiting there.
     private static int SetDaclWithinBound(SafeFileHandle file, RawSecurityDescriptor descriptor, string path)
     {
@@ -1375,14 +1376,13 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // or read open, and waits for it; that write is bounded, and a holder
     // that never acknowledges fails the move as contention (742), which
     // leaves the legacy descriptor for a rerun. A handle the user opened
-    // earlier keeps its access until it is closed, and
-    // while its oplock break is unacknowledged a later AcquireWriter reports
-    // contention instead of waiting; no new user open succeeds after the
-    // move. One DACL write is the
-    // whole change, so an interruption leaves either descriptor and a rerun
-    // finishes or skips it; no journal is needed, and every build admits both
-    // descriptors, so a rolled-back Setup leaves nothing to undo. A lock with
-    // any other descriptor refuses and is preserved.
+    // earlier keeps its access until it is closed, and while its oplock
+    // break is unacknowledged a later AcquireWriter reports contention
+    // instead of waiting; no new user open succeeds after the move. One DACL
+    // write is the whole change, so an interruption leaves either descriptor
+    // and a rerun finishes or skips it; no journal is needed, and every build
+    // admits both descriptors, so a rolled-back Setup leaves nothing to undo.
+    // A lock with any other descriptor refuses and is preserved.
     internal void ProtectLegacyWriterLock()
     {
         string path = Path.Combine(Root, "writer.lock");
@@ -1522,7 +1522,6 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private sealed class HandleSecurity(SafeFileHandle handle, bool directory) : ObjectSecurity<FileSystemRights>(
         directory, ResourceType.FileObject, handle, AccessControlSections.Owner | AccessControlSections.Access)
     {
-        internal void WriteAccess(SafeFileHandle target) => Persist(target, AccessControlSections.Access);
     }
 
     [StructLayout(LayoutKind.Sequential)]
