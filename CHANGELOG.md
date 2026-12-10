@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Experimental Razer-driver media keys and SnapTap no longer stop working until you click a window, for example after closing the last window or after a display change, on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528), Blade 18 (2023, RZ09-0484) and other laptops with Razer-driver SnapTap. ([#1061](https://github.com/OpenBladeProject/openblade-core/pull/1061))
+
 ## [0.83.0-nightly.121] - 2026-12-06
 
 ### Added
