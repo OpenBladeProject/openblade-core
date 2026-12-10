@@ -1380,7 +1380,7 @@ mod tests {
             mute_applied(false).message,
             "The playback mute indicator was disabled."
         );
-        assert_eq!(Ownership::Reactive.key_triggered(), true);
+        assert!(Ownership::Reactive.key_triggered());
         assert!(!Ownership::AmbientAwareness.key_triggered());
     }
 
