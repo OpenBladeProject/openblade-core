@@ -28,7 +28,10 @@ fn identity_selects_the_record() {
     // Nothing native does not serve is claimed, whatever the composition.
     assert_eq!(identified["hostManagedLaptopControls"], json!([]));
     assert_eq!(identified["specialKeyBindingsAccess"], Value::Null);
-    assert_eq!(identified["supportsPlaybackMuteIndicator"], false);
+    assert_eq!(
+        identified["supportsPlaybackMuteIndicator"],
+        StatusRequest::serves("setPlaybackMuteIndicator")
+    );
     assert_eq!(identified["supportsFanStop"], false);
     assert_eq!(identified["cpuPowerLimit"], Value::Null);
     assert_eq!(identified["cpuVoltageOptimizer"], Value::Null);

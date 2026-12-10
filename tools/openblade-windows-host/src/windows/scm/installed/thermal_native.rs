@@ -1098,4 +1098,15 @@ mod tests {
             );
         }
     }
+
+    /// Q7: a frame needs the console session the reading was taken for, locked
+    /// or not; another session, or none, never draws.
+    #[cfg(feature = "service-lighting-v1")]
+    #[test]
+    fn a_frame_needs_the_console_session_and_no_more() {
+        assert!(frame_session(2, Some(2)));
+        assert!(!frame_session(2, Some(3)));
+        assert!(!frame_session(2, None));
+        assert!(!frame_session(0, Some(2)));
+    }
 }

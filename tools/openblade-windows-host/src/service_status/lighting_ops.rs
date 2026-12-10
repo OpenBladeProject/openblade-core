@@ -116,7 +116,7 @@ impl AmbientFrame {
             .then(|| Self(Box::new(bytes)))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "service-lighting-input-v1"))]
     pub(crate) fn bytes(&self) -> &[u8; AMBIENT_BYTES] {
         &self.0
     }

@@ -70,10 +70,7 @@ pub(super) async fn serve_lighting_stream(
             }
         } else if let Some(input) = &input {
             let sid = stream.user_sid_after_read().map_err(Client)?;
-            input
-                .serve(&request, caller, &sid)
-                .await
-                .map_err(Runtime)?
+            input.serve(&request, caller, &sid).await.map_err(Runtime)?
         } else {
             thermal_mutation::Outcome::blocked("Signed mutation runtime is unavailable.")
         };
@@ -91,7 +88,21 @@ pub(super) async fn serve_lighting_stream(
             return Ok(());
         }
         // No read deadline: the producer is idle between frames.
-        let payload = read_payload(&mut *stream).await.map_err(Client)?;
+        let payload = match read_payload(&mut *stream).await {
+            Ok(payload) => payload,
+            // The producer closing between frames is the stream's ordinary end.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(Client(error)),
+        };
         request = StatusRequest::decode(&payload).map_err(Client)?;
     }
 }

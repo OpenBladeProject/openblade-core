@@ -36,6 +36,7 @@ const MISMATCH: &str = "The Windows Dynamic Lighting report does not match the v
 const CONTROLS_UNAVAILABLE: &str =
     "Uniform lighting is blocked while laptop controls are unavailable.";
 const DELEGATED: &str = "Keyboard lighting is delegated to Windows Dynamic Lighting. OpenBlade did not write the keyboard.";
+const MUTE_KEPT: &str = "The playback mute indicator was enabled.";
 const FOREIGN: &str = "S-1-5-21-111-222-333-1002";
 
 pub(super) fn request(n: u8, operation: &str, body: Value) -> Value {
@@ -69,6 +70,13 @@ fn named(n: u8, name: &str) -> Value {
             "pushUniformLightingFrame",
             json!({"frame":{"color":{"red":1,"green":2,"blue":3}}}),
         ),
+        "pulse/slot" => request(n, "pulseReactiveKey", json!({"pulse":{"matrixSlot":5}})),
+        "ambient/black" => request(
+            n,
+            "pushAmbientLightingFrame",
+            json!({"rgbBytes": base64_black()}),
+        ),
+        "mute/muted" => request(n, "setPlaybackMuteIndicator", json!({"muted":true})),
         "mode/windowsDynamicLighting" => mode(n, 1),
         "mode/openBlade" => mode(n, 0),
         advisory => {
@@ -80,6 +88,11 @@ fn named(n: u8, name: &str) -> Value {
             )
         }
     }
+}
+
+/// A black ambient frame as managed's codec carries it: 306 zero bytes in base64.
+fn base64_black() -> String {
+    "A".repeat(408)
 }
 
 /// Committed profiles and preferences with the given lighting members.
@@ -183,7 +196,7 @@ pub(super) async fn published(rig: &Rig) -> Value {
 
 /// One framed exchange from `caller`; empty when the Service closes without
 /// answering.
-async fn exchange_as(rig: &Rig, request: &Value, caller: Caller) -> Vec<u8> {
+pub(super) async fn exchange_as(rig: &Rig, request: &Value, caller: Caller) -> Vec<u8> {
     let (mut client, server) = duplex(65536);
     let source = rig.source.clone();
     let publications = source.lock().await.publications();
@@ -264,16 +277,31 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
                 SID
             };
             let response = rig.request_as(request, USER, sid).await;
+            // The host lighting input (L4d) documents three deviations: native
+            // publishes the playback mute capability, so a verified mute is
+            // kept as the flag (`MUTE_KEPT`), and native reads no cached
+            // verification for the input ladders (every published status is
+            // write-blocked between reads, which would refuse every frame), so an
+            // unverified device reaches the renderer check instead of managed's
+            // controls-unavailable refusal; the frame admission is the hardware gate.
+            let (status, expected) = match (name, scenario) {
+                ("mute/muted", "verified") => (1, MUTE_KEPT),
+                ("mute/muted", "unverified") => (1, MUTE_KEPT),
+                ("pulse/slot", "unverified") => {
+                    (2, "Key-triggered lighting is not currently active.")
+                }
+                ("ambient/black", "unverified") => {
+                    (2, "Ambient Awareness is not currently active.")
+                }
+                _ => (row["status"].as_i64().unwrap(), ""),
+            };
             let expected = match name {
+                _ if !expected.is_empty() => expected,
                 "advisory/other-user" => MISMATCH,
                 "uniform/color" if scenario == "verified" => CONTROLS_UNAVAILABLE,
                 _ => row["message"].as_str().unwrap(),
             };
-            assert_eq!(
-                reply(&response),
-                (row["status"].as_i64().unwrap(), expected),
-                "{name}"
-            );
+            assert_eq!(reply(&response), (status, expected), "{name}");
         }
         assert_eq!(*files.bytes.lock().unwrap(), prior, "{name}");
         assert_eq!(saved(&files)[0], row["mode"], "{name}");
@@ -286,7 +314,7 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
 
 #[tokio::test]
 async fn managed_verified_replies_replay_through_the_dispatcher() {
-    assert_eq!(replay("verified", |_| {}).await, 8);
+    assert_eq!(replay("verified", |_| {}).await, 11);
 }
 
 /// Before a mutation reads the device the published status is unverified,
@@ -294,7 +322,7 @@ async fn managed_verified_replies_replay_through_the_dispatcher() {
 /// model.
 #[tokio::test]
 async fn managed_unverified_replies_replay_through_the_dispatcher() {
-    assert_eq!(replay("unverified", |_| {}).await, 8);
+    assert_eq!(replay("unverified", |_| {}).await, 11);
 }
 
 /// Managed refuses a uniform frame during standby before anything else; the
@@ -311,7 +339,7 @@ async fn managed_standby_replies_replay_through_the_dispatcher() {
         rig.custody.lifecycle.ingress(POWER, SUSPEND);
     })
     .await;
-    assert_eq!(replayed, 8);
+    assert_eq!(replayed, 11);
 }
 
 /// The recorded members of one managed status scenario, in each view.

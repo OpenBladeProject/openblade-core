@@ -260,6 +260,13 @@ public sealed partial class ServiceControlRuntimeTests
                     null, CancellationToken.None)),
                 ("uniform/color", () => runtime.PushUniformLightingFrameAsync(
                     new UniformLightingFrame(new RgbColor(1, 2, 3)), CancellationToken.None)),
+                // The host lighting input with no renderer owned (L4d).
+                ("pulse/slot", () => runtime.PulseReactiveKeyAsync(
+                    new ReactiveKeyPulse(5), CancellationToken.None)),
+                ("ambient/black", () => runtime.PushAmbientLightingFrameAsync(
+                    AmbientLightingFrame.FromRgbBytes(new byte[AmbientLightingFrame.RgbByteCount]),
+                    CancellationToken.None)),
+                ("mute/muted", () => runtime.SetPlaybackMuteIndicatorAsync(true, CancellationToken.None)),
                 ("mode/windowsDynamicLighting", () => runtime.SetKeyboardLightingControlModeAsync(
                     KeyboardLightingControlMode.WindowsDynamicLighting, CancellationToken.None)),
                 ("mode/openBlade", () => runtime.SetKeyboardLightingControlModeAsync(

@@ -85,8 +85,8 @@ use crate::{
     discovery::performance::{
         Animation, ColorMode, Effect, LightingConfirmation, LightingJob, LightingOutcome,
         LightingTarget, MatrixState, MatrixStream, ObservedPerformance, Overlay, Random,
-        ReadAdmission, RefreshRate, RenderTarget, Renderer, Rgb, SystemRandom, Unwritten, lighting_approved,
-        lighting_lists,
+        ReadAdmission, RefreshRate, RenderTarget, Renderer, Rgb, SystemRandom, Unwritten,
+        lighting_approved, lighting_lists,
         mutation::{Permit, Settlement},
     },
     service_status::LightingOverride,
@@ -260,6 +260,10 @@ pub(super) struct Session {
     /// the one automatic recovery it is owed (`Runtime::recover_lighting`).
     #[cfg(feature = "service-lighting-input-v1")]
     recovery: RefCell<Option<(String, u32)>>,
+    /// The renderer's ownership changed outside a request (a stream frame
+    /// failed, or a recovery drew): the next origin step publishes it.
+    #[cfg(feature = "service-lighting-input-v1")]
+    republish: Cell<bool>,
     /// Managed's lighting suppressions (`lighting_suppression.rs`): never
     /// saved, changed only under the operation gate and published as the
     /// public `lightingSuppressions` member.
@@ -302,11 +306,11 @@ struct Owner {
 
 #[path = "lighting_hosted.rs"]
 mod hosted;
-#[path = "lighting_stream.rs"]
-mod stream;
 #[cfg(feature = "service-lighting-input-v1")]
 #[path = "lighting_input.rs"]
 mod input;
+#[path = "lighting_stream.rs"]
+mod stream;
 #[cfg(feature = "service-lighting-input-v1")]
 pub(in super::super::super) use input::LightingInput;
 #[cfg(test)]
@@ -1429,18 +1433,20 @@ impl Runtime {
                 effect,
                 color,
                 ..
-            }) => forced(LightingJob::render(
-                RenderTarget {
-                    brightness: *brightness,
-                    logo: *logo,
-                    effect: *effect,
-                    color: *color,
-                    layout: lighting.layout.get(),
-                    previous: lighting.renderer(),
-                },
-                animation,
-            )
-            .overlaid(lighting.overlay.clone())),
+            }) => forced(
+                LightingJob::render(
+                    RenderTarget {
+                        brightness: *brightness,
+                        logo: *logo,
+                        effect: *effect,
+                        color: *color,
+                        layout: lighting.layout.get(),
+                        previous: lighting.renderer(),
+                    },
+                    animation,
+                )
+                .overlaid(lighting.overlay.clone()),
+            ),
             None => LightingJob::store(),
         };
         let admitted = fresh.clone();

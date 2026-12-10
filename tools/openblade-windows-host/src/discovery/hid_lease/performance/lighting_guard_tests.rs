@@ -367,3 +367,51 @@ fn the_host_rendered_effects_build_no_command() {
     assert_eq!(SETTER_USERS.len(), 3);
     assert_eq!(MATRIX_SETTER_USERS.len(), 3);
 }
+
+/// The host lighting input (slice L4d) writes only through the admitted 03/0B
+/// frame path: its runtime and its stream connection name no report, command
+/// ID, setter, job, frame encoder, handle or write permit; a frame goes
+/// through `Runtime::submit_frame` (the stream's own submission) and a
+/// recovery through the one recipe owner's `apply_at`. So no new command ID
+/// is built, and the allowlists above stay the only builders of a setter, a
+/// matrix frame or a job. The renderer's overlay and session-frame slot
+/// reach the codec only through the effect and render modules already
+/// listed.
+#[test]
+fn the_host_lighting_input_builds_no_command() {
+    const INPUT_FILES: [&str; 2] = [
+        "tools/openblade-windows-host/src/windows/scm/installed/lighting_input.rs",
+        "tools/openblade-windows-host/src/windows/scm/installed/readiness_lighting_input.rs",
+    ];
+    const DEVICE: [&str; 14] = [
+        "RazerReport",
+        "LightingSet",
+        "LightingJob",
+        "LightingTarget",
+        "MatrixStream",
+        "MatrixReport",
+        "TransitionSet",
+        "encode_feature_report",
+        "Permit",
+        "submit",
+        "MATRIX_COMMAND",
+        "MATRIX_CLASS",
+        "MATRIX_STREAM",
+        "ReportId",
+    ];
+    for file in INPUT_FILES {
+        let text = fs::read_to_string(root().join(file)).unwrap();
+        let production = text.split("#[cfg(test)]").next().unwrap();
+        for ident in DEVICE {
+            assert!(!names(production, ident), "{file} names {ident}");
+        }
+        assert!(!production.contains(".mutate("), "{file} mutates");
+        assert!(
+            !production.contains("0x0B") && !production.contains("0x0b"),
+            "{file}"
+        );
+    }
+    assert_eq!(JOB_USERS.len(), 2);
+    assert_eq!(SETTER_USERS.len(), 3);
+    assert_eq!(MATRIX_SETTER_USERS.len(), 3);
+}

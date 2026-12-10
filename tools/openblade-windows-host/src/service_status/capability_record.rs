@@ -36,6 +36,7 @@ pub(crate) struct Composition {
     pub(crate) profiles: bool,
     pub(crate) lighting: bool,
     pub(crate) lighting_effects: bool,
+    pub(crate) lighting_input: bool,
     pub(crate) hyper_boost: bool,
     pub(crate) gpu_clock_tuning: bool,
     pub(crate) fan_stop: bool,
@@ -55,6 +56,9 @@ impl Composition {
         lighting: cfg!(feature = "service-lighting-v1"),
         // The host-rendered keyboard effects the native renderer draws.
         lighting_effects: cfg!(feature = "service-lighting-effects-v2"),
+        // The host lighting input: the playback mute indicator is published
+        // only where `setPlaybackMuteIndicator` is served (L4d).
+        lighting_input: cfg!(feature = "service-lighting-input-v1"),
         // HyperBoost writes need the probes the native composition sets only
         // beside the lifecycle triggers (`thermal_mutation`, which asserts
         // this at compile time); without them every HyperBoost request is
@@ -80,7 +84,7 @@ impl Composition {
     /// takes it. Keyboard brightness and refresh rates are served only by
     /// `stepKeyboardBrightness` and `setLightingRefreshRate`, which need
     /// profiles beside lighting (`StatusRequest::serves`).
-    fn fragments(self) -> [(&'static str, bool); 11] {
+    fn fragments(self) -> [(&'static str, bool); 12] {
         [
             ("thermal", self.thermal),
             ("fans", self.fans),
@@ -89,6 +93,7 @@ impl Composition {
             ("lighting", self.lighting),
             ("lightingEffects", self.lighting && self.lighting_effects),
             ("lightingWithProfiles", self.lighting && self.profiles),
+            ("lightingInput", self.lighting && self.lighting_input),
             ("hyperBoost", self.hyper_boost),
             ("gpuClockTuning", self.gpu_clock_tuning),
             ("fanStop", self.fan_stop),
@@ -189,6 +194,7 @@ mod tests {
                 "profiles" => &mut composition.profiles,
                 "lighting" => &mut composition.lighting,
                 "lightingEffects" => &mut composition.lighting_effects,
+                "lightingInput" => &mut composition.lighting_input,
                 "hyperBoost" => &mut composition.hyper_boost,
                 "gpuClockTuning" => &mut composition.gpu_clock_tuning,
                 "fanStop" => &mut composition.fan_stop,
@@ -303,6 +309,7 @@ mod tests {
         assert!(!c.profiles || c.temporary_charge);
         assert!(!c.lighting || c.thermal);
         assert!(!c.lighting_effects || c.lighting);
+        assert!(!c.lighting_input || c.lighting_effects);
         // HyperBoost's probes need the lifecycle triggers, which need profiles.
         assert!(!c.hyper_boost || c.profiles);
         assert!(!c.gpu_clock_tuning || c.profiles);

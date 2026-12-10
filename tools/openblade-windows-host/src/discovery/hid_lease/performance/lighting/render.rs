@@ -62,7 +62,11 @@ fn frame(renderer: Renderer, overlay: &Overlay) -> Option<MatrixReport> {
     if renderer.effect.animated() {
         return None;
     }
-    encode(&MatrixFrame::uniform(renderer.color), renderer.layout, overlay)
+    encode(
+        &MatrixFrame::uniform(renderer.color),
+        renderer.layout,
+        overlay,
+    )
 }
 
 /// Managed `PlaybackMuteKeyMatrixSlot`.

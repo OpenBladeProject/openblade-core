@@ -124,6 +124,7 @@ impl Session {
             .map(|owner| (owner.sid.clone(), owner.session));
         self.retire();
         self.faulted.set(true);
+        self.republish.set(true);
         if matches!(unwritten, Unwritten::Unsent) {
             self.arm_recovery(who);
         }
@@ -281,6 +282,7 @@ impl LightingInput {
             }
         };
         if publish {
+            self.runtime.lighting.republish.set(false);
             (self.publish)()?;
         }
         Ok(policy::reply(reply))
@@ -318,9 +320,9 @@ impl Runtime {
         slot: u8,
         observed_timestamp: Option<i64>,
     ) -> Reply {
-        let observed = observed_timestamp.zip(qpc()).and_then(|(stamp, (qpc, hz))| {
-            observed_instant(stamp, qpc, hz, Instant::now())
-        });
+        let observed = observed_timestamp
+            .zip(qpc())
+            .and_then(|(stamp, (qpc, hz))| observed_instant(stamp, qpc, hz, Instant::now()));
         self.pulse_at(admission, slot, observed, Instant::now())
     }
 
@@ -377,22 +379,24 @@ impl Runtime {
         if stored != Some(true) {
             return Ok((domain::AMBIENT_FAILED, false));
         }
-        Ok(match self.input_frame(now + self.lighting.frame_budget()).await? {
-            Frame::Written => (domain::AMBIENT_APPLIED, false),
-            Frame::Busy => (domain::INPUT_BUSY, false),
-            Frame::Unavailable => (
-                domain::ambient_input(
-                    InputAdmission {
-                        controls_unavailable: true,
-                        ..admission
-                    },
-                    true,
-                )
-                .unwrap_or(domain::AMBIENT_FAILED),
-                false,
-            ),
-            Frame::Failed => (domain::AMBIENT_FAILED, true),
-        })
+        Ok(
+            match self.input_frame(now + self.lighting.frame_budget()).await? {
+                Frame::Written => (domain::AMBIENT_APPLIED, false),
+                Frame::Busy => (domain::INPUT_BUSY, false),
+                Frame::Unavailable => (
+                    domain::ambient_input(
+                        InputAdmission {
+                            controls_unavailable: true,
+                            ..admission
+                        },
+                        true,
+                    )
+                    .unwrap_or(domain::AMBIENT_FAILED),
+                    false,
+                ),
+                Frame::Failed => (domain::AMBIENT_FAILED, true),
+            },
+        )
     }
 
     /// `setPlaybackMuteIndicator`: the ladder, the flag, and one redraw of an
@@ -422,19 +426,21 @@ impl Runtime {
             self.lighting.overlay.set(previous);
             (reply, publish)
         };
-        Ok(match self.input_frame(now + self.lighting.frame_budget()).await? {
-            Frame::Written => (domain::mute_applied(muted), false),
-            Frame::Busy => restore(domain::INPUT_BUSY, false),
-            Frame::Unavailable => restore(
-                domain::mute_input(InputAdmission {
-                    controls_unavailable: true,
-                    ..admission
-                })
-                .unwrap_or(domain::MUTE_FAILED),
-                false,
-            ),
-            Frame::Failed => restore(domain::MUTE_FAILED, true),
-        })
+        Ok(
+            match self.input_frame(now + self.lighting.frame_budget()).await? {
+                Frame::Written => (domain::mute_applied(muted), false),
+                Frame::Busy => restore(domain::INPUT_BUSY, false),
+                Frame::Unavailable => restore(
+                    domain::mute_input(InputAdmission {
+                        controls_unavailable: true,
+                        ..admission
+                    })
+                    .unwrap_or(domain::MUTE_FAILED),
+                    false,
+                ),
+                Frame::Failed => restore(domain::MUTE_FAILED, true),
+            },
+        )
     }
 
     /// One frame of the animated renderer drawn now, outside its cadence, for
@@ -514,10 +520,7 @@ impl Runtime {
     /// the session unlocks; a competing controller, a pause, a doubt, a new
     /// renderer or any other refusal ends it unwritten. An uncertain first
     /// submission owes none (`Session::end_faulted`).
-    pub(super) async fn recover_lighting(
-        &self,
-        mailbox: &MailboxSource,
-    ) -> io::Result<()> {
+    pub(super) async fn recover_lighting(&self, mailbox: &MailboxSource) -> io::Result<()> {
         let lighting = &self.lighting;
         let Some((sid, session)) = lighting.recovery.borrow().clone() else {
             return Ok(());
@@ -544,19 +547,36 @@ impl Runtime {
             Err(_) => return end(),
         };
         fresh.verify_health()?;
-        if self.write_pause(reader).is_some() {
+        let deadline = Instant::now() + RECOVERY_BUDGET;
+        // The writers' gate: a pause or an unresolved doubt ends it.
+        if self
+            .lighting_write_gate(reader, &storage, &fresh, deadline)
+            .await?
+            .is_some()
+        {
             return end();
         }
-        let deadline = Instant::now() + RECOVERY_BUDGET;
-        let power = match self.classify_power(reader, &storage, &fresh, deadline).await? {
+        let power = match self
+            .classify_power(reader, &storage, &fresh, deadline)
+            .await?
+        {
             Ok(power) => power,
             Err(_) => return end(),
         };
         // Consumed before the write.
         lighting.recovery.borrow_mut().take();
-        self.apply_at(reader, storage, fresh, (&sid, session), power, true, deadline)
-            .await
-            .map(drop)
+        lighting.republish.set(true);
+        self.apply_at(
+            reader,
+            storage,
+            fresh,
+            (&sid, session),
+            power,
+            true,
+            deadline,
+        )
+        .await
+        .map(drop)
     }
 }
 
@@ -571,3 +591,36 @@ impl stream::Stream {
 #[cfg(test)]
 #[path = "lighting_input_tests.rs"]
 mod tests;
+
+impl Runtime {
+    /// Whether the ownership changed since it was last published, once.
+    pub(in super::super::super) fn take_lighting_republish(&self) -> bool {
+        self.lighting.republish.replace(false)
+    }
+}
+
+#[cfg(test)]
+impl Runtime {
+    /// The pulses waiting on the owned stream.
+    pub(in super::super::super) fn pulses_queued_for_tests(&self) -> Option<usize> {
+        self.lighting.with_stream(|stream| stream.pulses.len())
+    }
+    /// `count` pulses of one slot queued as the request does, at `now`.
+    pub(in super::super::super) fn queue_pulses_for_tests(&self, count: usize, now: Instant) {
+        self.lighting.with_stream(|stream| {
+            for _ in 0..count {
+                stream.queue_pulse(
+                    Pulse {
+                        slot: 5,
+                        observed: None,
+                    },
+                    now,
+                );
+            }
+        });
+    }
+    /// Whether an automatic recovery is owed.
+    pub(in super::super::super) fn recovery_owed_for_tests(&self) -> bool {
+        self.lighting.recovery.borrow().is_some()
+    }
+}

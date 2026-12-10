@@ -86,8 +86,8 @@ fn native_admits_every_body_managed_admits_but_the_strict_deviations() {
 }
 
 /// The six served operations reach the runtime with the feature, and the
-/// three later ones never do: their well-formed bodies keep managed's
-/// unsupported reply in every composition.
+/// three input ones only with the host lighting input (L4d): without it their
+/// well-formed bodies keep managed's unsupported reply.
 #[test]
 #[cfg(feature = "installed-service-candidate")]
 fn only_the_policy_ladders_the_control_mode_and_the_suppressions_are_served() {
@@ -107,7 +107,11 @@ fn only_the_policy_ladders_the_control_mode_and_the_suppressions_are_served() {
                 | "pushUniformLightingFrame"
                 | "setKeyboardLightingControlMode"
                 | "reportWindowsDynamicLightingAdvisory"
-        ) && cfg!(feature = "service-lighting-policy-v1");
+        ) && cfg!(feature = "service-lighting-policy-v1")
+            || matches!(
+                operation,
+                "pulseReactiveKey" | "pushAmbientLightingFrame" | "setPlaybackMuteIndicator"
+            ) && cfg!(feature = "service-lighting-input-v1");
         match decoded.validate_lighting_policy() {
             Ok(()) => assert!(served, "{operation}"),
             Err(error) => {

@@ -5,13 +5,13 @@ use super::thermal_drift;
 use super::thermal_gpu;
 #[cfg(feature = "service-fan-mutation-v2")]
 use super::thermal_native::CleanupGuard;
+#[cfg(feature = "service-lighting-v1")]
+use super::thermal_native::FrameGuard;
 #[cfg(any(
     feature = "service-firmware-override-v1",
     feature = "service-lighting-policy-v1"
 ))]
 use super::thermal_native::PreferencesGuard;
-#[cfg(feature = "service-lighting-v1")]
-use super::thermal_native::FrameGuard;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_native::StorageGuard;
 #[cfg(not(test))]
@@ -220,10 +220,10 @@ mod keyboard;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_mutation.rs"]
 mod lighting;
-#[cfg(feature = "service-lighting-policy-v1")]
-pub(super) use lighting::LightingPolicyRequest;
 #[cfg(feature = "service-lighting-input-v1")]
 pub(super) use lighting::LightingInput;
+#[cfg(feature = "service-lighting-policy-v1")]
+pub(super) use lighting::LightingPolicyRequest;
 #[cfg(all(test, feature = "service-lighting-v1"))]
 pub(super) use lighting::Next as StreamNext;
 #[cfg(feature = "service-lighting-v1")]

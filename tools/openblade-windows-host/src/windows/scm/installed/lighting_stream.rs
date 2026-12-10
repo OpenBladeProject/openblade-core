@@ -332,12 +332,7 @@ impl Runtime {
             #[cfg(feature = "service-lighting-input-v1")]
             stream.drain_pulses(now);
             let elapsed = ticks(stream.started, now);
-            match stream_report(
-                &mut stream.animation,
-                layout,
-                elapsed,
-                &lighting.overlay,
-            ) {
+            match stream_report(&mut stream.animation, layout, elapsed, &lighting.overlay) {
                 Some(report) => report,
                 // The effect drew nothing (a failed random source): nothing
                 // was sent, and nothing more will be drawn.

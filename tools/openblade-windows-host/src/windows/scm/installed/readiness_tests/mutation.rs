@@ -1676,7 +1676,8 @@ impl Rig {
             // A frame capture admits a locked console session (Q7,
             // `FrameGuard`); every other lock refusal below is unchanged.
             #[cfg(feature = "service-lighting-v1")]
-            let locked_ok = admission == crate::installed::readiness::thermal_mutation::Capture::Frame;
+            let locked_ok =
+                admission == crate::installed::readiness::thermal_mutation::Capture::Frame;
             #[cfg(not(feature = "service-lighting-v1"))]
             let locked_ok = false;
             let _ = admission;
