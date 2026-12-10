@@ -154,10 +154,10 @@ fn animation(row: &Value, random: Box<dyn Random>) -> (Animation, Option<Vec<boo
         let animation = Animation::sequence(effect, timeline, random).unwrap();
         return (animation, None);
     }
-    #[allow(unused_mut)]
-    let mut animation = Animation::new(effect(spec), Rgb::default(), random).unwrap();
+    let animation = Animation::new(effect(spec), Rgb::default(), random).unwrap();
     #[cfg(feature = "service-lighting-effects-v2")]
     {
+        let mut animation = animation;
         let mut refused = None;
         if matches!(spec["kind"].as_str(), Some("Reactive" | "Ripple")) {
             for pulse in row["pulses"].as_array().into_iter().flatten() {
@@ -173,10 +173,12 @@ fn animation(row: &Value, random: Box<dyn Random>) -> (Animation, Option<Vec<boo
                     .collect()
             });
         }
-        return (animation, refused);
+        (animation, refused)
     }
     #[cfg(not(feature = "service-lighting-effects-v2"))]
-    (animation, None)
+    {
+        (animation, None)
+    }
 }
 
 /// Whether the build draws the row: hosted rows need their feature.
