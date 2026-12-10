@@ -1410,6 +1410,12 @@ fn a_session_power_relay_agent_is_not_admitted_by_feature_or_marker() {
 }
 
 #[test]
+fn a_lighting_policy_agent_is_not_admitted_by_feature_or_marker() {
+    // No stage selects lighting suppression yet.
+    assert_unadmitted_agent_role("agent-lighting-policy-v1", "session-lighting-policy-v1");
+}
+
+#[test]
 fn legacy_artifact_record_and_compiled_identity_reencode_byte_exact() {
     let v = vector();
     for role in ["service", "agent"] {

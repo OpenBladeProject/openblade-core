@@ -108,6 +108,7 @@ fn main() {
             "session-power-mode-automation-v1",
         ),
         ("agent-session-power-relay-v1", "session-power-relay-v1"),
+        ("agent-lighting-policy-v1", "session-lighting-policy-v1"),
     ]
     .into_iter()
     .filter_map(|(feature, marker)| has(feature).then_some(marker))
@@ -121,6 +122,7 @@ fn main() {
         || has("agent-function-row-v1")
         || has("agent-power-mode-automation-v1")
         || has("agent-session-power-relay-v1")
+        || has("agent-lighting-policy-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_endpoint");
     }

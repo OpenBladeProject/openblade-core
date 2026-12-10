@@ -1340,7 +1340,8 @@ hardware authority. With `service-profile-triggers-v1`, a report that changes
 the active pair applies the saved intent (see
 [Request-driven reconciliation](#request-driven-reconciliation)).
 It can use the existing managed reporter wire operation;
-complete native Session Agent producer parity is separate work. Private profile
+complete native Session Agent producer parity is separate work. The lighting suppression role is described in
+[Native Agent lighting policy](windows-native-agent-lighting-policy.md). Private profile
 and accepted override projection carries a local authenticated SID binding. Final
 GetStatus, ObserveState and subscription projection rechecks the live peer;
 System, inactive and different-SID callers receive only public hardware fields.

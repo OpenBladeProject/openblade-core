@@ -86,6 +86,11 @@ pub(super) fn run(
         // or a lost Origin marks it unavailable and cancels its running apply.
         #[cfg(feature = "agent-power-mode-automation-v1")]
         let power_mode = super::power_mode::Automation::new();
+        // The lighting suppression role reads the profile's lighting power
+        // policy from the same verified statuses and sends only edges; a
+        // reconnect or an unreadable status discards what it has sent.
+        #[cfg(feature = "agent-lighting-policy-v1")]
+        let lighting = Arc::new(super::lighting::suppression::Feed::default());
         let canceled = async {
             let result = async {
                 loop {
@@ -122,6 +127,10 @@ pub(super) fn run(
                 })?;
                 #[cfg(feature = "agent-power-mode-automation-v1")]
                 super::power_mode::publish_status(&power_mode, &update, || {
+                    super::verify_origin(&origin)
+                })?;
+                #[cfg(feature = "agent-lighting-policy-v1")]
+                super::lighting::suppression::publish_status(&lighting, &update, || {
                     super::verify_origin(&origin)
                 })?;
                 #[cfg(openblade_display_write)]
@@ -239,6 +248,10 @@ pub(super) fn run(
             #[cfg(feature = "agent-session-power-relay-v1")]
             features.push(feature(|feature_stop| {
                 super::power_relay::run(origin.clone(), feature_stop)
+            }));
+            #[cfg(feature = "agent-lighting-policy-v1")]
+            features.push(feature(|feature_stop| {
+                super::lighting::suppression::run(origin.clone(), feature_stop, lighting.clone())
             }));
             run_all(canceled, watch, features).await
         }

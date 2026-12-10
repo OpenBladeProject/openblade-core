@@ -30,6 +30,10 @@ mod function_row;
 mod gpu;
 #[cfg(not(test))]
 mod installed_monitor;
+#[cfg(feature = "agent-lighting-policy-v1")]
+#[cfg_attr(test, allow(dead_code))]
+// The production sources are built only by the non-test installed monitor.
+mod lighting;
 #[cfg(openblade_display_write)]
 mod power_admission;
 #[cfg(feature = "agent-power-mode-automation-v1")]
@@ -42,10 +46,11 @@ mod power_mode;
 mod power_relay;
 #[cfg(any(
     feature = "agent-power-mode-automation-v1",
-    feature = "agent-session-power-relay-v1"
+    feature = "agent-session-power-relay-v1",
+    feature = "agent-lighting-policy-v1"
 ))]
 #[cfg_attr(test, allow(dead_code))]
-// Only the production supplier and registration load it.
+// Only the production supplier and registrations load it.
 mod powrprof;
 #[cfg_attr(test, allow(dead_code))]
 // Only the non-test installed entry registers a restart.
@@ -56,10 +61,11 @@ pub(crate) mod service_client;
 mod token;
 #[cfg(any(
     feature = "agent-application-reporter-v1",
-    feature = "agent-session-power-relay-v1"
+    feature = "agent-session-power-relay-v1",
+    feature = "agent-lighting-policy-v1"
 ))]
 #[cfg_attr(test, allow(dead_code))]
-// The relay hosts its transport only in the non-test installed monitor.
+// The roles host their transports only in the non-test installed monitor.
 mod transport_thread;
 #[cfg(any(openblade_display_write, feature = "agent-function-row-v1"))]
 #[cfg_attr(test, allow(dead_code))]

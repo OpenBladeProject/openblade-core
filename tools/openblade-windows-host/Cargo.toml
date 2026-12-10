@@ -65,6 +65,19 @@ agent-power-mode-automation-v1 = ["native-agent-entry-compile-check", "openblade
 # the managed 1.5 s callback budget. Packaging refuses an image that carries
 # it until the Service that serves the report is admitted beside it.
 agent-session-power-relay-v1 = ["native-agent-entry-compile-check", "windows-sys/Win32_System_Power"]
+# Current-user lighting suppression (managed ServiceLightingIdlePolicyLoop):
+# the user's idle time and the session display state, sent to the Service as
+# setLightingSuppression edges under the profile's lighting power policy, and
+# the stream channel the later lighting input roles send frames over. It
+# touches no hardware and issues only requests the Service already serves, but
+# it is the client of an unadmitted Service composition, so packaging refuses
+# an image that carries it.
+agent-lighting-policy-v1 = [
+    "native-agent-entry-compile-check",
+    "openblade-domain/profile-set",
+    "windows-sys/Win32_System_Power",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
+]
 native-agent-entry-compile-check = ["windows-sys/Win32_System_RemoteDesktop"]
 cpu-worker-fixture = []
 scratch-writer-fence = []

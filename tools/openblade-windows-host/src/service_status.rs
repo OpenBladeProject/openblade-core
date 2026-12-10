@@ -38,6 +38,11 @@ use thermal_convergence::ThermalConvergence;
 mod power_mode;
 #[cfg(feature = "agent-power-mode-automation-v1")]
 pub(crate) use power_mode::PowerModeFields;
+#[cfg(feature = "agent-lighting-policy-v1")]
+#[path = "service_status/lighting_idle.rs"]
+mod lighting_idle;
+#[cfg(feature = "agent-lighting-policy-v1")]
+pub(crate) use lighting_idle::LightingIdleFields;
 
 use openblade_windows_host::json_object::{self, nullable_object, object};
 use serde::{Deserialize, Serialize};

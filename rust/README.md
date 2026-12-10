@@ -222,6 +222,13 @@ features and both markers. See
 [Native Agent power-mode automation](../docs/windows-native-agent-power-mode-automation.md)
 and [Native Agent session power relay](../docs/windows-native-agent-session-power-relay.md).
 
+The `agent-lighting-policy-v1` build (marker `session-lighting-policy-v1`)
+turns keyboard lighting off while the user is idle or the display is off, as
+managed `ServiceLightingIdlePolicyLoop` does, and carries the lighting stream
+channel for the loops that follow. Both package readers refuse the feature and
+the marker. See
+[Native Agent lighting policy](../docs/windows-native-agent-lighting-policy.md).
+
 Current HDR output mode, complete snapshot parity, and native display behavior
 need separate evidence before replacement. Live refresh still needs authorized
 validation of the exact packet on the active console, fresh power/session and
