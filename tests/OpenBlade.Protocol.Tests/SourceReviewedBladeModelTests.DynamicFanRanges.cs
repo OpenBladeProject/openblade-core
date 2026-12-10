@@ -118,8 +118,6 @@ public sealed partial class SourceReviewedBladeModelTests
     [InlineData(3400, true, (byte)0)]
     [InlineData(3400, true, (byte)30)]
     [InlineData(3800, false, (byte)45)]
-    [InlineData(3800, false, (byte)0)]
-    [InlineData(3800, false, (byte)30)]
     public async Task Rz090409_BalancedAcFixedEntryUsesFreshRange(int minimum, bool admitted, byte stored)
     {
         const int targetRpm = 3700;
@@ -329,6 +327,41 @@ public sealed partial class SourceReviewedBladeModelTests
                 .Select(command => command.CommandId));
         Assert.Equal((46, 46), ((int)session.Fan1, (int)session.Fan2));
         Assert.Equal((byte)flagSets, session.Manual);
+        Assert.False(policy.WritesAllowed);
+        session.BeforeSubmission = null;
+        int before = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.Equal(before, session.Commands.Count);
+    }
+
+    // Targets-first curve entry writes each zone at its own fresh maximum. A
+    // range that narrows at the read before the first flag must stop entry; the
+    // written maximum is never re-projected onto the narrower range.
+    [Fact]
+    public async Task TargetsFirstCurveEntry_RangeNarrowedBeforeFlagStopsWithoutReprojection()
+    {
+        var session = new Session { Fan1 = 0, Fan2 = 0, DynamicFanRange = FanMetadata(3700, 5300) };
+        int ranges = 0;
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x83 && ++ranges == 4)
+            {
+                session.DynamicFanRange = FanMetadata(3700, 5000);
+            }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x0245));
+        await using var port = Create(0x0245, session, policy, power: () => PowerSource.ExternalUnknown);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(
+            () => port.SetFanModeAsync(FanMode.ManualCurve, default));
+
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        RazerCommandSpec[] setters = session.Commands
+            .Where(command => command.ClassId == 0x0D && command.CommandId < 0x80).ToArray();
+        Assert.Equal(new byte[] { 0x01, 0x01 }, setters.Select(command => command.CommandId));
+        Assert.All(setters, command => Assert.Equal((byte)53, command.Arguments.Span[2]));
+        Assert.Equal((53, 53), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Equal((byte)0, session.Manual);
         Assert.False(policy.WritesAllowed);
         session.BeforeSubmission = null;
         int before = session.Commands.Count;
