@@ -512,42 +512,46 @@ fn the_lighting_restore_builds_no_command() {
 }
 
 /// The captures that admit a locked console session and, with the user's
-/// override policy, a present competing controller (`Capture::Lighting`,
-/// `Capture::BesideFrame`) are chosen only by the lighting ownership
-/// (`Runtime::capture_automatic`) and built only by the capture factory, so
-/// no thermal, battery or other writer can reach them. Documentation may
-/// name them.
+/// override policy, a present competing controller are chosen only by the
+/// lighting ownership (`Runtime::capture_automatic`), built only by the
+/// capture factory (`LightingGuard::capture`, `FrameGuard::capture_beside`)
+/// and the Windows guard it calls (`WindowsGuard::capture_lighting`), so no
+/// thermal, battery or other writer can reach them, by the enum or by a
+/// direct call. Documentation and the definitions may name them.
 #[test]
 fn only_the_lighting_ownership_chooses_the_lighting_captures() {
-    let root = root();
-    let mut files = Vec::new();
-    sources(&root.join("tools/openblade-windows-host/src"), &mut files);
-    let mut users = Vec::new();
-    for file in &files {
-        let text = fs::read_to_string(file).unwrap();
-        // Code only: documentation may name the captures.
-        let code = text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .any(|line| {
-                line.contains("Capture::Lighting") || line.contains("Capture::BesideFrame")
-            });
-        if code {
-            users.push(
-                file.strip_prefix(&root)
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .replace('\\', "/"),
-            );
+    const INSTALLED: &str = "tools/openblade-windows-host/src/windows/scm/installed/";
+    let users = |patterns: &[&str]| {
+        let root = root();
+        let mut files = Vec::new();
+        sources(&root.join("tools/openblade-windows-host/src"), &mut files);
+        let mut users = Vec::new();
+        for file in &files {
+            let text = fs::read_to_string(file).unwrap();
+            // Code only, without the definitions: documentation may name them.
+            let code = text
+                .lines()
+                .map(str::trim_start)
+                .filter(|line| !line.starts_with("//") && !line.contains("fn "))
+                .any(|line| patterns.iter().any(|pattern| line.contains(pattern)));
+            if code {
+                let name = file.strip_prefix(&root).unwrap().to_str().unwrap();
+                users.push(name.replace('\\', "/").replace(INSTALLED, ""));
+            }
         }
-    }
-    users.sort();
+        users.sort();
+        users
+    };
     assert_eq!(
-        users,
-        [
-            "tools/openblade-windows-host/src/windows/scm/installed/lighting_restore.rs",
-            "tools/openblade-windows-host/src/windows/scm/installed/thermal_mutation.rs",
-        ]
+        users(&["Capture::Lighting", "Capture::BesideFrame"]),
+        ["lighting_restore.rs", "thermal_mutation.rs"]
+    );
+    assert_eq!(
+        users(&["LightingGuard::capture(", "FrameGuard::capture_beside("]),
+        ["thermal_mutation.rs"]
+    );
+    assert_eq!(
+        users(&["capture_lighting("]),
+        ["lighting_restore.rs", "thermal_native.rs"]
     );
 }
