@@ -260,6 +260,11 @@ pub(super) struct Session {
     /// the one automatic recovery it is owed (`Runtime::recover_lighting`).
     #[cfg(feature = "service-lighting-input-v1")]
     recovery: RefCell<Option<(String, u32)>>,
+    /// The renderer owned now was drawn by that recovery: a frame of it refused
+    /// unsent owes none again, so a persistent refusal is not retried without
+    /// bound (managed ServiceControlRuntime.cs 22748-22752).
+    #[cfg(feature = "service-lighting-input-v1")]
+    recovered: Cell<bool>,
     /// The renderer's ownership changed outside a request (a stream frame
     /// failed, or a recovery drew): the next origin step publishes it.
     #[cfg(feature = "service-lighting-input-v1")]
@@ -356,7 +361,22 @@ impl Session {
         self.owner.replace(None);
         self.close_stream();
         #[cfg(feature = "service-lighting-input-v1")]
-        self.faulted.set(false);
+        self.clear_fault();
+    }
+
+    /// Ends the renderer after a frame that was not written, the one outcome
+    /// of a frame refused before submission, of one that may have been
+    /// submitted (which `Claim::settle` latched) and of an animation that drew
+    /// nothing: with the host input it is `Faulted` (`Session::end_faulted`),
+    /// without it a plain retire. The next request draws anew.
+    pub(super) fn end_unwritten(&self, unwritten: Unwritten) {
+        #[cfg(feature = "service-lighting-input-v1")]
+        self.end_faulted(unwritten);
+        #[cfg(not(feature = "service-lighting-input-v1"))]
+        {
+            let _ = unwritten;
+            self.retire();
+        }
     }
 
     /// The palette selector a new animation draws from.
@@ -422,7 +442,7 @@ impl Session {
         match job.matrix() {
             MatrixState::Owned(renderer) => {
                 #[cfg(feature = "service-lighting-input-v1")]
-                self.faulted.set(false);
+                self.clear_fault();
                 let stream = renderer.effect.animated().then(|| {
                     job.take_animation().map(|animation| Stream {
                         // The handshake precedes this call; a job clock ahead of

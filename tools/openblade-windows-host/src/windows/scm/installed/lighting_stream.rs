@@ -338,7 +338,7 @@ impl Runtime {
                 // was sent, and nothing more will be drawn.
                 None => {
                     drop(guard);
-                    lighting.retire();
+                    lighting.end_unwritten(Unwritten::Unsent);
                     return Ok(Next::Wake);
                 }
             }
@@ -348,13 +348,7 @@ impl Runtime {
             // A frame refused before submission ends the stream as one that
             // may have been submitted does (which `settle` latched): the
             // next request draws anew.
-            #[cfg(feature = "service-lighting-input-v1")]
-            lighting.end_faulted(unwritten);
-            #[cfg(not(feature = "service-lighting-input-v1"))]
-            {
-                let _ = unwritten;
-                lighting.retire();
-            }
+            lighting.end_unwritten(unwritten);
             return Ok(Next::Wake);
         }
         let mut owner = lighting.owner.borrow_mut();

@@ -33,6 +33,8 @@
 //! - A mute change over a Static renderer redraws at the next origin tick (at
 //!   most 500 ms) through the keepalive job, which carries the overlay; only
 //!   an animated renderer is redrawn at once.
+//! - A recovery (Q8) publishes no message and writes no history text, where
+//!   managed records it in both; a renderer a recovery drew owes none again.
 //! - The unmute's reconciliation (managed `ReconcileUnmutedLightingRendererAsync`)
 //!   is the restore slice's (G12): `Session::arm_recovery` is its seam.
 use super::super::{Caller, MailboxSource, Outcome, Runtime, verify_retained_failure};
@@ -46,7 +48,10 @@ use openblade_domain::lighting_policy::{
 };
 use openblade_protocol::lighting::matrix::SLOT_COUNT;
 use std::{io, rc::Rc, time::Duration};
-use tokio::time::{Instant, timeout_at};
+use tokio::{
+    sync::MutexGuard,
+    time::{Instant, timeout_at},
+};
 
 /// The bound on the one automatic recovery's capture, classification and
 /// apply: inside a keepalive's, since it runs on the origin tick.
@@ -98,9 +103,6 @@ impl stream::Stream {
 pub(super) enum Frame {
     /// The frame was written.
     Written,
-    /// The operation gate stayed busy for the whole frame budget; nothing was
-    /// drawn.
-    Busy,
     /// No frame was written and none may have been submitted: the renderer
     /// is gone, a boundary ended it, or no clean reading admits a frame.
     Unavailable,
@@ -117,6 +119,8 @@ impl Session {
     /// (Q8); one that may have been submitted owes none, and the next request
     /// resolves it read-only (`Claim::settle` latched it).
     pub(super) fn end_faulted(&self, unwritten: Unwritten) {
+        // A renderer a recovery drew owes none (read before `retire` clears it).
+        let owed = matches!(unwritten, Unwritten::Unsent) && !self.recovered.get();
         let who = self
             .owner
             .borrow()
@@ -125,9 +129,18 @@ impl Session {
         self.retire();
         self.faulted.set(true);
         self.republish.set(true);
-        if matches!(unwritten, Unwritten::Unsent) {
+        if owed {
             self.arm_recovery(who);
         }
+    }
+
+    /// A renderer ended or began other than by a failed frame: the fault it
+    /// left and the recovery it was owed are gone. A recovery is owed to the
+    /// renderer a frame failed, and only until anything replaces or ends it.
+    pub(super) fn clear_fault(&self) {
+        self.faulted.set(false);
+        self.recovery.borrow_mut().take();
+        self.recovered.set(false);
     }
 
     /// Owes `who` one automatic recovery of the renderer a known-unsent frame
@@ -257,7 +270,7 @@ impl LightingInput {
             ),
             Input::Ambient(frame) => {
                 self.runtime
-                    .lighting_frame(self.admission(), &frame, Instant::now())
+                    .lighting_frame(self.admission(), &frame)
                     .await?
             }
             Input::Mute(muted) => {
@@ -359,7 +372,6 @@ impl Runtime {
         &self,
         admission: InputAdmission,
         frame: &AmbientFrame,
-        now: Instant,
     ) -> io::Result<(Reply, bool)> {
         if let Some(refusal) = domain::ambient_input(admission, true) {
             return Ok((refusal, false));
@@ -373,30 +385,32 @@ impl Runtime {
                 blue: color[2],
             };
         }
+        // The frame is stored under the gate, after the wait, so a Busy reply
+        // leaves nothing a stream frame could draw.
+        let Some(serial) = self.input_gate().await else {
+            return Ok((domain::INPUT_BUSY, false));
+        };
         let stored = self
             .lighting
             .with_stream(|stream| stream.animation.session_frame(slots));
         if stored != Some(true) {
             return Ok((domain::AMBIENT_FAILED, false));
         }
-        Ok(
-            match self.input_frame(now + self.lighting.frame_budget()).await? {
-                Frame::Written => (domain::AMBIENT_APPLIED, false),
-                Frame::Busy => (domain::INPUT_BUSY, false),
-                Frame::Unavailable => (
-                    domain::ambient_input(
-                        InputAdmission {
-                            controls_unavailable: true,
-                            ..admission
-                        },
-                        true,
-                    )
-                    .unwrap_or(domain::AMBIENT_FAILED),
-                    false,
-                ),
-                Frame::Failed => (domain::AMBIENT_FAILED, true),
-            },
-        )
+        Ok(match self.input_frame(&serial).await? {
+            Frame::Written => (domain::AMBIENT_APPLIED, false),
+            Frame::Unavailable => (
+                domain::ambient_input(
+                    InputAdmission {
+                        controls_unavailable: true,
+                        ..admission
+                    },
+                    true,
+                )
+                .unwrap_or(domain::AMBIENT_FAILED),
+                false,
+            ),
+            Frame::Failed => (domain::AMBIENT_FAILED, true),
+        })
     }
 
     /// `setPlaybackMuteIndicator`: the ladder, the flag, and one redraw of an
@@ -412,35 +426,50 @@ impl Runtime {
         if let Some(refusal) = domain::mute_input(admission) {
             return Ok((refusal, false));
         }
-        let previous = self.lighting.overlay.set(muted);
-        if previous == muted {
-            return Ok((domain::mute_applied(muted), false));
-        }
         if !self.lighting.animated() {
             // A Static renderer draws it with its next keepalive frame, which
             // carries the overlay; no renderer only keeps the flag.
-            self.lighting.defer(now);
+            if self.lighting.overlay.set(muted) != muted {
+                self.lighting.defer(now);
+            }
+            return Ok((domain::mute_applied(muted), false));
+        }
+        // The flag changes under the gate, after the wait, so a Busy reply
+        // leaves no flag a stream frame could draw.
+        let Some(serial) = self.input_gate().await else {
+            return Ok((domain::INPUT_BUSY, false));
+        };
+        let previous = self.lighting.overlay.set(muted);
+        if previous == muted {
             return Ok((domain::mute_applied(muted), false));
         }
         let restore = |reply: Reply, publish: bool| {
             self.lighting.overlay.set(previous);
             (reply, publish)
         };
-        Ok(
-            match self.input_frame(now + self.lighting.frame_budget()).await? {
-                Frame::Written => (domain::mute_applied(muted), false),
-                Frame::Busy => restore(domain::INPUT_BUSY, false),
-                Frame::Unavailable => restore(
-                    domain::mute_input(InputAdmission {
-                        controls_unavailable: true,
-                        ..admission
-                    })
-                    .unwrap_or(domain::MUTE_FAILED),
-                    false,
-                ),
-                Frame::Failed => restore(domain::MUTE_FAILED, true),
-            },
+        Ok(match self.input_frame(&serial).await? {
+            Frame::Written => (domain::mute_applied(muted), false),
+            Frame::Unavailable => restore(
+                domain::mute_input(InputAdmission {
+                    controls_unavailable: true,
+                    ..admission
+                })
+                .unwrap_or(domain::MUTE_FAILED),
+                false,
+            ),
+            Frame::Failed => restore(domain::MUTE_FAILED, true),
+        })
+    }
+
+    /// The operation gate, waited for at most the frame budget (`INPUT_BUSY`
+    /// when it stays busy): the origin tick waits for a frame the same way.
+    async fn input_gate(&self) -> Option<MutexGuard<'_, ()>> {
+        timeout_at(
+            Instant::now() + self.lighting.frame_budget(),
+            self.gate.lock(),
         )
+        .await
+        .ok()
     }
 
     /// One frame of the animated renderer drawn now, outside its cadence, for
@@ -449,15 +478,10 @@ impl Runtime {
     /// clean controller reading no older than a second and its frame
     /// admission, the frame budget, the claim and a retire on failure.
     ///
-    /// The gate is waited for until `deadline`, which is at most the frame
-    /// budget away (`INPUT_BUSY`): the origin tick waits for a frame the same
-    /// way. Only fatal admission evidence is an error.
-    pub(super) async fn input_frame(&self, deadline: Instant) -> io::Result<Frame> {
+    /// The caller holds the gate (`input_gate`), so it can change what the
+    /// frame draws under it. Only fatal admission evidence is an error.
+    pub(super) async fn input_frame(&self, _serial: &MutexGuard<'_, ()>) -> io::Result<Frame> {
         let lighting = &self.lighting;
-        let wait = deadline.min(Instant::now() + lighting.frame_budget());
-        let Ok(_serial) = timeout_at(wait, self.gate.lock()).await else {
-            return Ok(Frame::Busy);
-        };
         verify_retained_failure(&self.fatal)?;
         if self.crossed_low_power() {
             self.retire_renderer();
@@ -495,7 +519,7 @@ impl Runtime {
                 // The effect drew nothing: nothing was sent.
                 None => {
                     drop(guard);
-                    lighting.end_faulted(Unwritten::Unsent);
+                    lighting.end_unwritten(Unwritten::Unsent);
                     return Ok(Frame::Failed);
                 }
             }
@@ -503,7 +527,7 @@ impl Runtime {
         match self.submit_frame(&port, report).await? {
             Ok(()) => Ok(Frame::Written),
             Err(unwritten) => {
-                lighting.end_faulted(unwritten);
+                lighting.end_unwritten(unwritten);
                 Ok(Frame::Failed)
             }
         }
@@ -566,17 +590,21 @@ impl Runtime {
         // Consumed before the write.
         lighting.recovery.borrow_mut().take();
         lighting.republish.set(true);
-        self.apply_at(
-            reader,
-            storage,
-            fresh,
-            (&sid, session),
-            power,
-            true,
-            deadline,
-        )
-        .await
-        .map(drop)
+        let applied = self
+            .apply_at(
+                reader,
+                storage,
+                fresh,
+                (&sid, session),
+                power,
+                true,
+                deadline,
+            )
+            .await;
+        // The renderer it drew, if any, is not recovered again. Drawing it
+        // cleared the mark (`Session::render`), so the mark is set after.
+        lighting.recovered.set(lighting.owner.borrow().is_some());
+        applied.map(drop)
     }
 }
 
@@ -622,5 +650,13 @@ impl Runtime {
     /// Whether an automatic recovery is owed.
     pub(in super::super::super) fn recovery_owed_for_tests(&self) -> bool {
         self.lighting.recovery.borrow().is_some()
+    }
+    /// A frame of the owned renderer ended it, as `end_faulted` does.
+    pub(in super::super::super) fn end_faulted_for_tests(&self, unwritten: Unwritten) {
+        self.lighting.end_faulted(unwritten);
+    }
+    /// Whether the renderer owned now was drawn by a recovery.
+    pub(in super::super::super) fn recovered_for_tests(&self) -> bool {
+        self.lighting.recovered.get()
     }
 }
