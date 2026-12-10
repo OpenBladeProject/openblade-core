@@ -366,7 +366,7 @@ impl Runtime {
         }
         let bytes = frame.bytes();
         let mut slots = [Rgb::default(); SLOT_COUNT];
-        for (slot, color) in slots.iter_mut().zip(bytes.chunks_exact(3)) {
+        for (slot, color) in slots.iter_mut().zip(bytes.as_chunks::<3>().0) {
             *slot = Rgb {
                 red: color[0],
                 green: color[1],

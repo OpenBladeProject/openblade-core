@@ -149,7 +149,7 @@ async fn an_ambient_frame_draws_at_once_and_writes_only_a_matrix_frame() {
     assert_eq!(frames(&rig).len(), before.1 + 1);
     let (mailbox, setters, _) = written(&rig);
     assert_eq!((mailbox, setters), (before.0.0, before.0.1));
-    assert!(last(&rig).slots().iter().any(|slot| *slot == RED));
+    assert!(last(&rig).slots().contains(&RED));
     // Latest wins: a second frame replaces the first.
     assert_eq!(
         send(
