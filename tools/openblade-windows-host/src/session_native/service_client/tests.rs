@@ -5,6 +5,8 @@ mod observation;
 mod report;
 #[cfg(openblade_agent_lighting)]
 mod stream;
+#[cfg(openblade_agent_lighting)]
+mod stream_proof;
 
 use std::{cell::Cell, future::pending};
 

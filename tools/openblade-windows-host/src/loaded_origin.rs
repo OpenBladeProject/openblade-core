@@ -119,8 +119,11 @@ impl Origin {
     /// verification of `verify`: whether its trust is still live, which a
     /// revocation, a failed verification and Stop end at once. A stream frame
     /// checks it between two origin ticks (`authorize_original_frame`), whose
-    /// `verify` covers the rest.
-    #[cfg(feature = "service-lighting-v1")]
+    /// `verify` covers the rest. The native
+    /// Agent's stream channel checks it between its full generation proofs;
+    /// `verify` latches a failure here, so the Agent's 250 ms origin tick ends
+    /// it too.
+    #[cfg(any(feature = "service-lighting-v1", openblade_agent_lighting))]
     pub(crate) fn lifetime(&self) -> &lifetime::Lifetime {
         &self.lifetime
     }
