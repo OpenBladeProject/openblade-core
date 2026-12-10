@@ -131,8 +131,9 @@ updates; OpenBlade does not update firmware automatically.
 The three 2022 models also offer Balanced on battery; Silent and Custom require
 confirmed full-power AC. The 2021 model's admitted thermal controls require AC.
 Fixed speeds and curves follow the [per-preset fan review](source-reviewed-thermal-967.md).
-On the Blade 14 (2021), the fastest fan setting is a fixed 5400 RPM in Balanced. Synapse has no separate Maximum Fans switch for this model either, and Custom keeps Automatic fans.
-The function-key choice (function or media keys first) is not available yet. Synapse changes it by remapping keys in software; the reviewed sources show no firmware setting for it.
+
+Neither OpenBlade nor Synapse has a Maximum Fans switch for the Blade 14 (2021); Custom keeps Automatic fans.
+The function-key choice (F1–F12 or multimedia keys first) is unavailable on this model. Synapse applies it by remapping keys in software; the reviewed sources show no firmware setting for it ([function-key review](../evidence/source-reviewed-blades/2026-12-09-rz09-0370-function-key-primary.json)).
 See the [2021/2022 source review](source-reviewed-blades-2021-2022.md) for the other controls and firmware evidence.
 
 ### Additional 2019/2020 models
