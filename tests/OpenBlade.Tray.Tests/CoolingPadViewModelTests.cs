@@ -76,6 +76,14 @@ public sealed class CoolingPadViewModelTests
         Assert.Equal(CoolingPadFanMode.Auto, client.Submitted!.FanMode);
         Assert.Equal(CoolingPadAutoProfile.Quiet, client.Submitted.AutoProfile);
         Assert.Equal(CoolingPadLightingMode.Off, client.Submitted.LightingMode);
+
+        // Once control runs, the page shows the saved lighting it applied, so the next change keeps it.
+        Assert.Equal(CoolingPadFanMode.Auto, vm.FanMode?.Value);
+        Assert.Equal(CoolingPadLightingMode.Off, vm.LightingMode?.Value);
+        vm.AutoProfile = Choice(vm.AutoProfiles, CoolingPadAutoProfile.Performance);
+        Assert.Equal(2, client.Writes);
+        Assert.Equal(CoolingPadAutoProfile.Performance, client.Submitted.AutoProfile);
+        Assert.Equal(CoolingPadLightingMode.Off, client.Submitted.LightingMode);
     }
 
     [Fact]
@@ -96,6 +104,13 @@ public sealed class CoolingPadViewModelTests
         Assert.Equal(CoolingPadLightingMode.Static, client.Submitted!.LightingMode);
         Assert.Equal(CoolingPadFanMode.Auto, client.Submitted.FanMode);
         Assert.Equal(CoolingPadAutoProfile.Quiet, client.Submitted.AutoProfile);
+
+        // The running fan mode is shown, so a later lighting option change keeps it.
+        Assert.Equal(CoolingPadFanMode.Auto, vm.FanMode?.Value);
+        vm.Brightness = 55;
+        Assert.Equal(2, client.Writes);
+        Assert.Equal(CoolingPadFanMode.Auto, client.Submitted.FanMode);
+        Assert.Equal(CoolingPadLightingMode.Static, client.Submitted.LightingMode);
     }
 
     [Fact]
@@ -113,6 +128,7 @@ public sealed class CoolingPadViewModelTests
         vm.FanMode = Choice(vm.FanModes, CoolingPadFanMode.Auto);
         Assert.Equal(1, client.Writes);
         Assert.Equal(CoolingPadLightingMode.Keep, client.Submitted!.LightingMode);
+        Assert.Null(vm.LightingMode);
 
         // Without retained recovery, an unselected mode is left to the pad.
         await using var released = Create(client);

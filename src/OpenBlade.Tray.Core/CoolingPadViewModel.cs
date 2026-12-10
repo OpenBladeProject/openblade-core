@@ -479,6 +479,22 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
                     editorKeepsLighting = readback.CoolingPad.LightingKept;
                     editorRecoverySaved = readback.CoolingPad.RecoveryRequired && !readback.CoolingPad.Active
                         ? settings : null;
+                    if (readback.CoolingPad.Active)
+                    {
+                        // A recovery pick also sent the unselected saved mode. Show it now that it
+                        // runs, so the next change keeps it instead of sending Keep. A pick made
+                        // while this apply was in flight stays selected.
+                        suppressApply = true;
+                        try
+                        {
+                            FanMode ??= FanModes.FirstOrDefault(x => x.Value == settings!.FanMode);
+                            if (!readback.CoolingPad.LightingKept)
+                            {
+                                LightingMode ??= LightingModes.FirstOrDefault(x => x.Value == settings!.LightingMode);
+                            }
+                        }
+                        finally { suppressApply = false; }
+                    }
                 }
                 ApplyStatus(readback.CoolingPad);
                 // Failed submissions return above without a recovery read. A separate
