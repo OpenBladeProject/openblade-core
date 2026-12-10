@@ -1065,20 +1065,28 @@ which every policy change also holds.
 
 A relinquish ends the renderer without a write, forgets the restore
 candidate, the explicit ownership and the pause, publishes None and managed's
-yield message when it released anything. A pause keeps them and publishes the
-pause message once. Explicit ownership follows managed: an applied lit
+yield message when it released anything. A pause keeps them, withdraws an
+animated renderer's clean reading so no frame is written until a tick admits
+one again, and publishes the pause message once per episode; a capture that
+admits a write, or the end of the renderer, closes the episode (managed 18761,
+22751). Explicit ownership follows managed: an applied lit
 `setLightingOverride` or brightness step owns the renderer; Off, a relinquish
 and a retire at a boundary or Stop clear it. A lighting request that a
-competitor refuses still refuses before its store (D2), and what it
-remembered yields as the tick's would.
+competitor refuses still refuses before its store (D2). What it remembered
+then yields as managed's relinquish before each request decides it
+(16235-16262), from the same saved policy: with the policy on nothing yields
+(the renderer keeps writing beside the competitor), an unreadable policy
+counts as off, and nothing yields while a laptop-control record is pending or
+Fan Stop blocks hardware.
 
 ### The locked console session
 
 The automatic lighting capture admits the console session while it is
 locked, as managed writes it: the suppression and its display tick, the
 override reapply, the Static keepalive, the Faulted recovery and the restore.
-Another session, or none, is refused (`console_admits`, the one session check
-every capture runs). The thermal capture keeps its lock refusal. This retires
+Another session, or none, is refused (`Gates::session` over
+`console_admits`, the one session check every capture runs; `Gates` also
+decides which capture admits a competitor). The thermal capture keeps its lock refusal. This retires
 L4b's record-and-owe fallback for a locked console and L4d's Static keepalive
 pause while locked; without the feature both stay as described above.
 
@@ -1099,8 +1107,8 @@ In managed's order (14428-14727):
 5. The capture yields (above) or, refused, keeps the candidate
    (`RESTORE_DEFERRED`).
 6. An unclassified power class keeps the candidate.
-7. The candidate is consumed before the write. An owned explicit renderer is
-   kept unless this is a correction.
+7. The candidate is consumed before the write. An owned renderer, explicit
+   or not, is kept unless this is a correction (14561-14571, 22942).
 8. The candidate is applied, forced with the policy on.
 
 A write refused before anything was submitted owes the candidate again
@@ -1122,11 +1130,15 @@ waiting for the gate only the frame budget.
 - set when a lighting job read the keyboard Off before a write that wanted it
   lit, beside a competing controller or a detection warning, or read back
   another logo than the one it wrote;
-- cleared by an applied `setLightingOverride` or brightness step, by enabling
-  the override policy, and by a restart.
+- cleared by an applied `setLightingOverride` or brightness step, an applied
+  Faulted recovery (22819), enabling the override policy, and a restart;
+  disabling the policy keeps it.
 
 An Off with no competitor is unattributed (a lid, standby or a stopped
-renderer explain it) and never latches. With the policy off the latch
+renderer explain it) and never latches. Neither does an Off OpenBlade wrote
+itself, such as its display-off suppression: until a lit write or a lit
+reading, it is OpenBlade's confirmed baseline, as managed compares against its
+own. With the policy off the latch
 yields: the next keepalive relinquishes the renderer. With it on, each pass
 corrects the change and repeats while the latch stays set, as managed's does.
 
@@ -1216,7 +1228,9 @@ is composed, run the checks in both modes.
 ## Follow-ups
 
 - The startup, resume and arrival restores that arm the pending candidate
-  (L4f), and the Dynamic Lighting advisory observation.
+  (L4f), and the Dynamic Lighting advisory observation. The one candidate slot
+  holds what managed keeps as two members, so L4f must not let
+  `Session::arm_recovery` overwrite a `Pending` restore.
 - Lighting in power-source transitions and profile reconciliation, the
   periodic lighting read, and managed's low-power Off and resume restore.
 - The native fixture-manifest corpus for lighting must land before lighting
