@@ -16,6 +16,9 @@ const RESUME: u32 = 18;
 /// PBT_APMPOWERSTATUSCHANGE: a power notice that advances the lifecycle epoch.
 const SETTING: u32 = 10;
 const SESSION_CHANGE: u32 = 14;
+/// The keyboard lighting class, which the standby lighting Off of the
+/// restore composition writes before the keyboard release.
+const LIGHTING: u8 = 3;
 const WTS_SESSION_LOCK: u32 = 7;
 const NORMAL: u8 = 0;
 const DRIVER: u8 = 3;
@@ -938,7 +941,10 @@ async fn no_acquire_while_the_low_power_gate_is_set() {
         step(&rig).await;
     }
     assert!(keyboard(&rig).is_empty());
-    assert_eq!(captures(&rig), start);
+    // With the restore slice the suspend's lighting Off reads the console
+    // user's saved preferences once, a storage capture and no acquire.
+    let lighting = usize::from(cfg!(feature = "service-lighting-restore-v1"));
+    assert_eq!(captures(&rig), start + lighting);
     assert_eq!(published(&rig).await, before);
     rig.custody.lifecycle.ingress(POWER, RESUME);
     assert!(!rig.custody.lifecycle.low_power_or_unknown());
@@ -1358,7 +1364,7 @@ async fn a_suspend_releases_the_keyboard_and_leaves_the_fans() {
         let state = rig.port.state.lock().unwrap();
         let fans_sent = state.sent[before..]
             .iter()
-            .filter(|(class, ..)| *class != 0)
+            .filter(|(class, ..)| !matches!(*class, 0 | LIGHTING))
             .count();
         assert_eq!(fans_sent, 0);
         assert_eq!((state.device_mode, state.fans), (NORMAL, [1, 1]));
@@ -1798,7 +1804,7 @@ async fn a_suspend_under_a_refused_admission_sends_nothing() {
         assert_eq!(prepared(&rig), Some(keyboard), "{refusal}");
         let fans_sent = rig.port.state.lock().unwrap().sent[sent..]
             .iter()
-            .filter(|(class, ..)| *class != 0)
+            .filter(|(class, ..)| !matches!(*class, 0 | LIGHTING))
             .count();
         assert_eq!(fans_sent, 0, "{refusal}");
         rig.custody.controller.store(false, Ordering::Release);

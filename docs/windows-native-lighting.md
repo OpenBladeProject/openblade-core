@@ -1,4 +1,4 @@
-# Native Service keyboard lighting (slices L1 to L4e)
+# Native Service keyboard lighting (slices L1 to L4f)
 
 A Service built with `service-lighting-v1` serves `setLightingOverride` on
 exact RZ09-0581 (`1532:02E0`). Slice L1 admits the keyboard Off with every
@@ -11,7 +11,10 @@ typed bodies of the nine lighting policy and host-input requests, managed's
 refusals for the four it refuses on this model, and the OpenBlade keyboard
 lighting control mode ([The lighting policy](#the-lighting-policy-slice-l4a)).
 Slice L4e adds the ownership and restore
-([Ownership and restore](#ownership-and-restore-slice-l4e)).
+([Ownership and restore](#ownership-and-restore-slice-l4e)), and slice L4f
+the lifecycle lighting: the startup, suspend and resume candidates and,
+beside the keyboard Driver-mode owner, the keyboard Off before a suspend
+([Lifecycle lighting](#lifecycle-lighting-slice-l4f)).
 The features are source-reviewed against managed and the reviewed capture
 evidence, have software failure and recovery tests, and have not been run on
 a laptop. Both package readers refuse each by name, so no packaged image
@@ -416,16 +419,20 @@ Each is named by a test where one applies:
   (`a_clear_is_stored_and_says_what_waits`).
 - Power-source transitions (`ApplyFullTransitionAsync`, ServiceControlRuntime.cs
   14948-14956) and profile reconciliation run no lighting step, and a
-  restart writes no lighting
-  (`a_restart_keeps_the_saved_intent_and_writes_nothing`), and a profile,
-  application or power change applies no lighting. So a request
+  profile, application or power change applies no lighting. Without
+  `service-lighting-restore-v1` a restart writes no lighting
+  (`a_restart_keeps_the_saved_intent_and_writes_nothing`), and a request
   stored while the low-power gate is set is not applied after standby, and
   its reply is the committed message, Stored, instead of managed's "Lighting
   intent was stored and will be applied after standby."
   (`the_low_power_store_promises_no_resume_apply_interim_divergence`).
-- At the low-power boundary the renderer ends without a write; managed turns
-  the keyboard Off (`TurnOffForLowPowerAsync`) and restores lighting after
-  the resume (`low_power_retires_the_renderer_without_a_write`).
+  Slice L4f retires both with that feature
+  ([Lifecycle lighting](#lifecycle-lighting-slice-l4f)).
+- Without `service-lighting-restore-v1` the renderer ends at the low-power
+  boundary without a write and nothing restores it after the resume
+  (`low_power_retires_the_renderer_without_a_write`). With it the resume
+  restores it; the keyboard Off before the suspend also needs
+  `service-keyboard-driver-mode-v1`, whose low-power preparation runs it.
 - The periodic thermal observation does not read lighting, so the next
   thermal read publishes the lighting members as null until a lighting
   request reads them again. Managed reads lighting in every observation
@@ -1117,9 +1124,12 @@ with managed's failure text (`RESTORE_FAILED`) and is not retried; an
 uncertain one latched the doubt, which the next request resolves read-only.
 Success publishes `RESTORE_APPLIED`.
 
-The candidate slot holds the Q8 recovery as `RestoreCandidate::Faulted`, with
-its guarantees unchanged, and `RestoreCandidate::Pending` for the startup,
-resume and arrival restores, which slice L4f arms. An applied unmute runs an
+The Q8 recovery (`Session::recovery`) and the pending restore
+(`Session::pending`) are separate members, as managed's
+`faultedLightingRecovery` and `pendingLightingRestore` are (F4), so arming a
+recovery keeps a pending restore. Slice L4f arms the startup, suspend and
+low-power-request candidates. An applied request consumes a pending restore
+(managed `UpdateOwnedLightingSnapshot`). An applied unmute runs an
 owed recovery at once (managed `ReconcileUnmutedLightingRendererAsync`),
 waiting for the gate only the frame budget.
 
@@ -1169,6 +1179,133 @@ moves only when a lighting job reads, and no periodic read is added.
 - Managed clears the explicit ownership on delegation to Windows Dynamic
   Lighting; the exact model refuses delegation, so native never does.
 
+## Lifecycle lighting (slice L4f)
+
+Slice L4f (G13) arms the restore pass's pending candidate at the lifecycle
+boundaries and, composed with `service-keyboard-driver-mode-v1`, turns the
+keyboard Off before a suspend. It needs no new feature: the candidates and
+the resume restore come with `service-lighting-restore-v1`, and the Off runs
+in the Driver-mode owner's low-power preparation, which only that
+composition compiles. The runtime is `installed/lighting_lifecycle.rs`; the
+texts are `openblade_domain::lighting_policy::{STANDBY_DEFERRED, standby}`.
+It adds no command: the Off is one lighting job, `LightingJob::standby`,
+over the reviewed 03/83 query and 03/03 setter.
+
+### Candidates
+
+A candidate names its console pair, or none for whoever holds the console,
+and whether a lifecycle boundary armed it. Each resolves the user's saved
+desired lighting at the power class the restore classifies (Q5); a candidate
+carries no settings of its own.
+
+- **Startup.** `Runtime::native` arms one for whoever holds the console and
+  makes the pass due at the first origin tick (managed's startup
+  `pendingLightingRestore`).
+- **Suspend.** A boundary that ends a renderer keeps it as the owner's
+  lifecycle candidate, unless one is already owed (managed 13619-13625,
+  14341-14353). Every owned renderer is lit, and managed's
+  `IsExplicitLightingOwnership` tests the renderer kind, not the explicit
+  flag, so a renderer the restore pass drew is kept as the user's own is.
+  Nothing else redraws it after the resume. A candidate already owed is a
+  request stored in low power before the boundary's tick ended the
+  renderer; it stays, as managed keeps it.
+- **A request in low power** is stored as before. Its desired lighting
+  becomes the caller's lifecycle candidate, and a Stored reply says
+  managed's "Lighting intent was stored and will be applied after standby."
+  (`DeferLightingIntentForLowPower`). A refused store keeps its refusal and
+  owes nothing.
+
+The pass runs at once when the low-power generation moves: the first origin
+tick after a resume, or a display-on that recovers a missed one, runs it
+after the power step (`Ownership::tick`). The restore pass's rules apply
+unchanged: with the policy off nothing is written beside a competing
+controller and the yield forgets the candidate; a held suppression, the
+latch or a write pause keeps it; a candidate refused for missing evidence,
+such as an unclassified power class, waits for the next 15 s pass. The
+candidate is consumed before its write, so a write that may have been
+submitted is not replayed. Pulses, session frames and mute changes in low
+power keep slice L4d's standby replies.
+
+### The keyboard Off before a suspend
+
+`prepare_for_low_power` runs once per suspend generation. Its lighting step
+runs first, ahead of the Fan Stop handback, the display-brightness release,
+the keyboard Normal-mode release and the HyperBoost exit, as managed's
+`PrepareForLowPowerCoreAsync` turns lighting Off first (13464-13470).
+`turn_off_lighting_for_standby`, in managed's order:
+
+1. It waits for the operation gate within its share (`EXHAUSTED`).
+2. A generation no longer current, or no longer suspending, is stale
+   (`STALE`).
+3. The renderer ends without a write and is kept as above.
+4. A delegated keyboard or a latched doubt skips it (`UNAUTHORIZED`). The
+   delegation is read from the console user's saved preferences; nobody at
+   the console delegates nothing, and unreadable preferences skip the Off.
+5. The Service cleanup admission for the generation
+   (`CleanupScope::LowPower`): origin and package trust, the lifecycle
+   fence, a known Windows power kind, competing-controller absence (a named
+   controller or a detection warning refuses it) and the exact original
+   custody. The lane also refuses it while the Fan Stop guardian holds the
+   hardware (`BLOCKED`).
+6. The job reads the brightness. A zero reading is the confirmed Off with no
+   setter, as managed's zero baseline is. Otherwise it sets zero and reads it
+   back once. A confirmed Off is OpenBlade's own confirmed Off: a later Off
+   reading is no external change, and a latched change is acknowledged
+   (`CONFIRMED`). A setter whose acknowledgement or readback is not
+   confirmed may have been submitted: the reply is Failed and the claim
+   latches the doubt, which the next request resolves read-only. One that
+   submitted nothing is Blocked. A share that ends before the lane registers
+   the job, or before it runs, submitted nothing either: the reply is
+   managed's `EXHAUSTED` and nothing is latched. Nothing is replayed.
+
+The reply is published as the lighting policy message at the next origin
+tick. Only fatal admission evidence is an error, which stops the Service as
+the keyboard release's does.
+
+The step's share is what the window holds beyond the keyboard's share, at
+most managed's 2 s (`lighting_share`): 600 ms of a fresh 1.5 s window, none
+once only the keyboard's 900 ms is left. The build checks that the window is
+the notice's maximum age, that `lighting_share` of the whole window is
+`drain_plan::STANDBY_LIGHTING`, and that the lighting and keyboard shares fit
+the window. Every step takes its share of what is left of the window when it
+starts, so the Fan Stop handback then has what the Off left beyond the
+keyboard's share; a handback with no time left still latches its owner's
+Auto, as a slow owner's does. Stop runs no lighting Off.
+
+### Differences from managed
+
+- A candidate resolves the saved desired lighting, not managed's
+  `lastOwnedLightingSettings`, so a restore never reapplies a transient
+  renderer (Q5). There is no exit marker, so the startup candidate restores
+  the desired lighting after an unexpected exit too; managed restores
+  `LastKnownLighting` then.
+- On an unclassified power class managed restores a lifecycle candidate;
+  native keeps every candidate for the next pass, since `apply_target`
+  resolves the desired lighting at a classified class only.
+- There is no separate arrival trigger: the custody is exact-device, so an
+  arrival is a new Service instance with its startup candidate.
+- Managed tracks `lastLightingOffSuspendGeneration`; native's preparation
+  already runs once per generation.
+- The renderer, its fault and an owed recovery end at the boundary whatever
+  the Off's admission decides, and the renderer is kept as the candidate.
+  Managed's Off changes them only once its port ran, so a refused Off leaves
+  the renderer to its own boundary invalidation.
+- The Off runs whether or not a renderer is owned. Managed runs it through
+  its retained lighting port and, without one, replies Stored "No retained
+  keyboard lighting port was available for standby Off."
+- Fan Stop guardian delegation refuses the cleanup admission, so the Off is
+  Blocked; managed fails with its "could not be prepared" text.
+- The two "not confirmed" replies use native text: managed's port reports
+  the setter's or readback's own failure.
+
+The `standby` rows of `lighting-policy-vectors.json` record managed's Off
+(`TurnOffLightingForLowPowerAsync`) after an explicit Static renderer, again
+for the same generation, beside a named controller and beside a detection
+warning, and a Static request in low power. The replays
+(`managed_standby_off_rows_replay_with_the_documented_deviations`,
+`the_managed_standby_request_row_replays`) match every status and text and
+assert the renderer deviation above.
+
 ## Guards
 
 `lighting_guard_tests.rs` fails when non-test source names a lighting setter,
@@ -1180,8 +1317,9 @@ file names a report, setter, job, frame, renderer handle or write permit, and
 when managed's `forceWrite` is set outside the job owner or read outside the
 lighting recipe (`lighting.rs`). The host-rendered effects' files name no report,
 command ID, setter, job, frame encoder or write permit, and so do the host
-lighting input's runtime and stream connection and the ownership and
-restore runtime. Only the lighting ownership chooses the captures that admit
+lighting input's runtime and stream connection, the ownership and restore
+runtime and the lifecycle runtime (`lighting_lifecycle.rs`), whose one
+keyboard job, `LightingJob::standby`, is built in `lighting_mutation.rs`. Only the lighting ownership chooses the captures that admit
 a locked console or a present controller.
 
 ## Validation still needed
@@ -1219,6 +1357,13 @@ transport, which no laptop has run:
   and an animated renderer with the override policy off and on, a detection
   warning, a locked console's keepalive and suppression, a restore pass after
   an external change with the policy on, and an unmute after a refused frame.
+- Lifecycle lighting, beside the Driver-mode owner: a suspend from a lit
+  keyboard (the Off's readback and its time within the window, ahead of the
+  Normal-mode release), from an Off keyboard, with Synapse running, and with
+  the Fan Stop guardian holding the hardware; the resume and a display-on
+  restore of a Static and an animated renderer; a request made while
+  suspending; and the startup restore after a Service restart. Sleep and
+  resume validation needs a present user's fresh approval.
 
 Record the keyboard device mode (Normal or Driver) of each run. Managed
 writes these commands in Driver mode; a Service without
@@ -1228,12 +1373,9 @@ is composed, run the checks in both modes.
 
 ## Follow-ups
 
-- The startup, resume and arrival restores that arm the pending candidate
-  (L4f), and the Dynamic Lighting advisory observation. The one candidate slot
-  holds what managed keeps as two members, so L4f must not let
-  `Session::arm_recovery` overwrite a `Pending` restore.
-- Lighting in power-source transitions and profile reconciliation, the
-  periodic lighting read, and managed's low-power Off and resume restore.
+- The Dynamic Lighting advisory observation.
+- Lighting in power-source transitions and profile reconciliation, and the
+  periodic lighting read.
 - The native fixture-manifest corpus for lighting must land before lighting
   joins a packaged tuple or makes the Tray path reachable.
 - The uniform, ambient, pulse and mute slices that can admit a request must:

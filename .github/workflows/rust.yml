@@ -636,6 +636,17 @@ jobs:
           $lightingRestore = @('openblade-windows-service-candidate', 'service-lighting-restore-v1')
           $lightingRestoreFanStop = @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-fan-stop-guardian-client-v1')
           $lightingRestoreOneShot = @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-one-shot-laptop-controls-v1')
+          # The lifecycle lighting (slice L4f) beside the keyboard Driver-mode
+          # owner, whose low-power preparation runs the keyboard's standby Off
+          # before its Normal-mode release: the Off, its share of the window,
+          # its skips and in-doubt latch, and the suspend and resume restores.
+          $lightingRestoreDriverMode = @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-keyboard-driver-mode-v1')
+          # And beside the display-brightness usage, whose press at a suspend
+          # must not hold the gate the lighting Off waits for.
+          $lightingRestoreBrightness = @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1')
+          # And beside owned HyperBoost, whose exit takes what the lighting
+          # Off and the keyboard release leave of the same window.
+          $lightingRestoreHyperboost = @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-keyboard-driver-mode-v1,service-hyperboost-v1')
           # One-shot laptop controls on RZ09-0581 over the scripted mutation
           # lane, alone, with the export, which records each executed
           # request, and beside keyboard lighting, which shares the recipe's
@@ -936,6 +947,14 @@ jobs:
               ($lightingRestore + 'lighting_policy'),
               ($lightingRestoreFanStop + 'lighting'),
               ($lightingRestoreOneShot + 'lighting'),
+              ($lightingRestoreDriverMode + 'lighting'),
+              ($lightingRestoreDriverMode + 'driver_mode'),
+              ($lightingRestoreDriverMode + 'low_power'),
+              ($lightingRestoreDriverMode + 'cleanup_guard'),
+              ($lightingRestoreBrightness + 'display_brightness'),
+              ($lightingRestoreBrightness + 'low_power'),
+              ($lightingRestoreHyperboost + 'low_power'),
+              ($lightingRestoreHyperboost + 'hyperboost'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),
               ($oneShot + 'laptop_control_guard'),
@@ -1186,6 +1205,9 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lighting-restore-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-fan-stop-guardian-client-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-one-shot-laptop-controls-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-keyboard-driver-mode-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-keyboard-driver-mode-v1,service-hyperboost-v1'),
               @('openblade-windows-service-candidate', 'service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-v1,service-one-shot-laptop-controls-v1'),

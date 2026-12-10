@@ -120,12 +120,37 @@ const SOURCE_DRAIN_TIMEOUT: Duration = DRAIN_TIMEOUT;
 /// `FAN_HANDBACK_MINIMUM`. A step's own budget is checked against its share
 /// where that step is composed, and the shares against both drain bounds
 /// here, so a larger share fails the build whatever the features.
+///
+/// Stop runs no keyboard lighting Off, as managed's shutdown runs none. The
+/// suspend window (`low_power_cleanup::MAXIMUM_AGE`) runs one first, in what
+/// the window holds beyond the keyboard's release, which its composition
+/// checks against `LOW_POWER_WINDOW` and `STANDBY_LIGHTING`.
 mod drain_plan {
     use std::time::Duration;
     pub(super) const STREAM_SETTLE: Duration = Duration::from_millis(300);
     pub(super) const DISPLAY_BRIGHTNESS_RELEASE: Duration = Duration::from_millis(300);
     pub(super) const KEYBOARD_RELEASE: Duration = Duration::from_millis(900);
     pub(super) const FAN_HANDBACK_MINIMUM: Duration = Duration::from_millis(1400);
+    /// The suspend window, from the notice.
+    #[cfg_attr(
+        not(all(
+            feature = "service-lighting-restore-v1",
+            feature = "service-keyboard-driver-mode-v1"
+        )),
+        allow(dead_code)
+    )]
+    pub(super) const LOW_POWER_WINDOW: Duration = Duration::from_millis(1500);
+    /// The keyboard lighting Off's share of a fresh suspend window. Its
+    /// composition fails the build unless this is the share it computes
+    /// for the whole window (`low_power_cleanup::lighting_share`).
+    #[cfg_attr(
+        not(all(
+            feature = "service-lighting-restore-v1",
+            feature = "service-keyboard-driver-mode-v1"
+        )),
+        allow(dead_code)
+    )]
+    pub(super) const STANDBY_LIGHTING: Duration = Duration::from_millis(600);
     /// Whether `shares` fit within `bound`.
     pub(super) const fn fits(shares: &[Duration], bound: Duration) -> bool {
         let mut total = 0;

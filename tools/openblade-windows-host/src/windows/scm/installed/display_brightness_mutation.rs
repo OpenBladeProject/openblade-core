@@ -266,6 +266,14 @@ impl Runtime {
         Ok(outcome)
     }
 
+    /// Ends the wait of every brightness request, at the gate or on the
+    /// lane, so none keeps the gate from a cleanup boundary: the release
+    /// below does this first, and so does the low-power lighting Off, which
+    /// runs before it and needs the gate.
+    pub(in super::super) fn end_display_brightness_waits(&self) {
+        self.brightness.boundary.notify_waiters();
+    }
+
     /// Managed's cleanup release (`PrepareForShutdownAsync` and
     /// `PrepareForLowPowerCoreAsync`), within `share` and by `end`. It
     /// first ends the wait of every request, so none keeps the gate from
@@ -281,7 +289,7 @@ impl Runtime {
         share: std::time::Duration,
         end: Instant,
     ) -> Option<Outcome> {
-        self.brightness.boundary.notify_waiters();
+        self.end_display_brightness_waits();
         // Managed refuses the release while its Fan Stop guardian blocks
         // ordinary hardware (`ReleaseDisplayBrightnessUsageCoreAsync`,
         // ServiceControlRuntime.cs 3494-3498) and retries it once the owner

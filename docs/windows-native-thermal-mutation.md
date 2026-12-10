@@ -841,7 +841,11 @@ Native differs from managed here in these ways:
     activation applies it. With the session locked that waits for the
     unlock, as every reconciliation does.
   - The order is the keyboard release, at Stop the fan handback, then
-    HyperBoost. Managed exits HyperBoost first, on its caller's budget, and
+    HyperBoost. At a suspend the keyboard lighting Off runs before all of
+    them (slice L4f, with `service-lighting-restore-v1`), as managed's does,
+    in what the window holds beyond the keyboard's share
+    ([Lifecycle lighting](windows-native-lighting.md#lifecycle-lighting-slice-l4f)).
+    Managed exits HyperBoost first, on its caller's budget, and
     gives the keyboard and the fans a separate reserve. Native has one
     deadline, the drain's or the 1.5 s suspend window, so the exit takes
     what the others left. An exit ahead of them could spend their time, and
@@ -4681,7 +4685,9 @@ ends in one latched Auto request, never repeated:
   handback is archived. The Stop wait hint is extended while the hardware
   is delegated (`scm_host::stop_wait_hint`);
 - a low-power boundary (`prepare_for_low_power`), in what the notice window
-  holds beyond the keyboard's share;
+  holds beyond the keyboard's share after the keyboard lighting Off, which
+  runs first with `service-lighting-restore-v1`; a handback left no time
+  still latches the owner's Auto;
 - the maintenance pass, when the capture of the pair that started the Stop
   no longer admits it, or the Service is stopping, or the low-power gate is
   set;

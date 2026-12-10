@@ -41,10 +41,15 @@ public sealed partial class ServiceControlRuntimeTests
         + "or on, then observes a named controller (RazerAppEngine) or a detection warning, runs "
         + "the periodic RefreshControllerPresenceAndRelinquishLightingAsync and "
         + "RestoreLightingRendererAsync, and records the published ownership, the status message "
-        + "and the lighting writes.";
+        + "and the lighting writes. A standby row (slice L4f) enters the low-power gate on the "
+        + "verified device with the retained port's low-power Off available: an off row owns an "
+        + "explicit Static renderer, observes nothing, a named controller or a detection warning, and "
+        + "runs TurnOffLightingForLowPowerAsync for the gate's generation, twice for repeat; a request "
+        + "row sets a persistent Static override. Each records the status, the message, the port's "
+        + "Off and setter writes, the published ownership and whether a lifecycle restore is owed.";
 
     private static readonly string[] NativeLightingPolicySections =
-        ["codec", "replies", "status", "ownership", "yield"];
+        ["codec", "replies", "status", "ownership", "yield", "standby"];
 
     [Fact]
     public async Task NativeLightingPolicyVectors_MatchManagedCodecAndRuntime()
@@ -60,6 +65,7 @@ public sealed partial class ServiceControlRuntimeTests
             ["status"] = new JsonArray(),
             ["ownership"] = LightingOwnershipRows(),
             ["yield"] = new JsonArray(),
+            ["standby"] = new JsonArray(),
         };
         foreach (string scenario in new[] { "verified", "standby", "unverified" })
         {
@@ -90,6 +96,11 @@ public sealed partial class ServiceControlRuntimeTests
             {
                 sections["yield"]!.AsArray().Add(await LightingPolicyYieldAsync(alwaysOverride, named));
             }
+        }
+
+        foreach (string scenario in new[] { "off/static", "off/repeat", "off/controller", "off/warning", "request/static" })
+        {
+            sections["standby"]!.AsArray().Add(await LightingPolicyStandbyAsync(scenario));
         }
 
         if (!string.IsNullOrEmpty(output))
@@ -371,6 +382,62 @@ public sealed partial class ServiceControlRuntimeTests
                     ["lightingWrites"] = context.Device.LightingSetCalls - writes,
                 };
             });
+
+    // Managed's low-power lighting (slice L4f): the keyboard Off before a
+    // suspend (TurnOffLightingForLowPowerAsync, which PrepareForLowPowerAsync
+    // runs first) and a lighting request while the low-power gate is set.
+    private async Task<JsonObject> LightingPolicyStandbyAsync(string scenario) =>
+        await WithLightingPolicyRuntimeAsync(true, preferences: null, async (context, runtime) =>
+        {
+            ManualOverride<LightingSettings> lit = new(
+                LightingSettingsFactory.Static(new RgbColor(200, 10, 5), 10), OverrideLifetime.Persistent);
+            context.Provider.SupportsLowPowerLightingOff = true;
+            if (scenario.StartsWith("off/", StringComparison.Ordinal))
+            {
+                Assert.Equal(ControlOperationStatus.Applied,
+                    (await runtime.SetLightingOverrideAsync(lit, CancellationToken.None)).Status);
+            }
+
+            context.Monitor.Current = scenario switch
+            {
+                "off/controller" => new ControllerPresenceObservation(["RazerAppEngine"], null),
+                "off/warning" => new ControllerPresenceObservation([], "Controller detection was incomplete."),
+                _ => context.Monitor.Current,
+            };
+            int offWrites = context.Provider.LowPowerOffWrites;
+            int writes = context.Device.LightingSetCalls;
+            Assert.True(context.LowPowerGate.Enter());
+            long generation = context.LowPowerGate.Generation;
+            ControlOperationResult result;
+            if (scenario == "request/static")
+            {
+                result = await runtime.SetLightingOverrideAsync(lit, CancellationToken.None);
+            }
+            else
+            {
+                Task<ControlOperationResult> TurnOff() => (Task<ControlOperationResult>)typeof(ServiceControlRuntime)
+                    .GetMethod("TurnOffLightingForLowPowerAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(runtime, [generation, (Func<bool>)(static () => true), CancellationToken.None])!;
+                result = await TurnOff();
+                if (scenario == "off/repeat")
+                {
+                    result = await TurnOff();
+                }
+            }
+
+            return new JsonObject
+            {
+                ["scenario"] = scenario,
+                ["status"] = (int)result.Status,
+                ["message"] = result.Message,
+                ["offWrites"] = context.Provider.LowPowerOffWrites - offWrites,
+                ["lightingWrites"] = context.Device.LightingSetCalls - writes,
+                ["ownership"] = (int)runtime.GetStatus().LightingRendererOwnership,
+                ["lifecycleRestore"] = (bool)typeof(ServiceControlRuntime)
+                    .GetField("pendingLightingRestoreFromLifecycle", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(runtime)!,
+            };
+        });
 
     // Exact RZ09-0581 battery and production lighting capabilities and
     // firmware, observed and with the advisory user activated, as each

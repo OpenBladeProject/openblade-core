@@ -231,7 +231,7 @@ impl Runtime {
             Err(error) => return done(unavailable(&error)),
         }
         if self.crossed_low_power() {
-            self.retire_renderer();
+            self.retire_at_boundary();
         }
         let application = self.foreground(&sid, caller.session);
         let claim = self.lighting.claim();

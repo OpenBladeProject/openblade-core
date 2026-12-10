@@ -274,6 +274,9 @@ pub(super) use lighting::{StepRequest, step_lifetime};
 mod one_shot;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(super) use one_shot::{OneShotRequest, PENDING as ONE_SHOT_PENDING, pause as one_shot_pause};
+#[cfg(test)]
+#[path = "cleanup_guard_tests.rs"]
+mod cleanup_guard_tests;
 #[cfg(feature = "service-firmware-override-v1")]
 #[path = "firmware_override_mutation.rs"]
 mod firmware_override;
@@ -424,14 +427,17 @@ impl Settle for SettleGuard {
 /// controller absence, and the exact original mailbox custody and generation.
 ///
 /// It is not a `Fresh` or a `Settle`, so no request, reconciliation, acquire
-/// or settle permit can hold one. Exactly three permits do, and each fixes
+/// or settle permit can hold one. Exactly four permits do, and each fixes
 /// what it may write: with the keyboard owner, its release (`keyboard::DriverModePermit::release`,
 /// Normal after a fresh read of Driver), the owned fan handback
 /// (`fan::FanHandbackPermit`, the owner's own Automatic cleanup stages after a
-/// fresh read of its manual state) and, with owned HyperBoost and the
+/// fresh read of its manual state), with owned HyperBoost and the
 /// lifecycle triggers, its exit (`hyperboost::cleanup`, managed's Balanced
-/// restore after a fresh read of HyperBoost the journal says native owns).
-/// None resolves or applies saved intent.
+/// restore after a fresh read of HyperBoost the journal says native owns)
+/// and, with the keyboard owner and lighting restore, the standby lighting
+/// Off (`lighting::StandbyPermit`, the 03/03 brightness zero after a fresh
+/// 03/83 read, at a suspend only). None resolves or applies saved intent.
+/// `cleanup_guard_tests` pins the files that may name one.
 #[cfg(feature = "service-fan-mutation-v2")]
 pub(super) trait Cleanup: Send + Sync {
     fn scope(&self) -> CleanupScope;
@@ -1294,6 +1300,9 @@ impl Runtime {
         runtime.publish_gpu_clock_lane(mailbox);
         #[cfg(all(windows, feature = "service-lighting-v1"))]
         runtime.compose_matrix_stream(crate::discovery::performance::native_matrix_stream());
+        // Managed's startup restore candidate (slice L4f).
+        #[cfg(feature = "service-lighting-restore-v1")]
+        runtime.arm_startup_lighting();
         runtime
     }
     #[cfg(not(test))]

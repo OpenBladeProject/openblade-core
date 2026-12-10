@@ -13,6 +13,9 @@ const BALANCED_PAIR: [[u8; 4]; 2] = [[1, 1, 0, 0], [1, 2, 0, 0]];
 /// The Balanced destination's wire value, which the exit's rows carry.
 const BALANCED: i64 = 1;
 const NOT_EXITED: &str = "Owned HyperBoost was not exited at Stop";
+/// The keyboard lighting class, which the standby lighting Off of the
+/// restore composition writes before the thermal cleanup.
+const LIGHTING: u8 = 3;
 /// What a case changes on its rig before the boundary.
 type Arrange = fn(&Rig);
 
@@ -44,7 +47,7 @@ fn sent(rig: &Rig) -> usize {
 fn thermal_sent(rig: &Rig, from: usize) -> usize {
     rig.port.state.lock().unwrap().sent[from..]
         .iter()
-        .filter(|(class, ..)| *class != 0)
+        .filter(|(class, ..)| !matches!(*class, 0 | LIGHTING))
         .count()
 }
 /// What a Stop that exited nothing left: no setter, no row, HyperBoost on
@@ -882,7 +885,11 @@ mod beside_the_keyboard {
         assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)]);
         assert!(!owns(&rig));
         let state = rig.port.state.lock().unwrap();
-        assert!(state.sent[from..].iter().all(|(class, ..)| *class == 0));
+        assert!(
+            state.sent[from..]
+                .iter()
+                .all(|(class, ..)| matches!(*class, 0 | LIGHTING))
+        );
         assert_eq!(state.selectors, [SELECTOR_HYPERBOOST; 2]);
     }
 

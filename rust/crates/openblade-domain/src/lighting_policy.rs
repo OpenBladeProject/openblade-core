@@ -846,6 +846,52 @@ pub const RESTORE_APPLIED: &str =
 /// restore that failed or may have been submitted is consumed.
 pub const RESTORE_FAILED: &str = "OpenBlade lighting could not be restored after the system lifecycle change; it will not retry automatically.";
 
+/// Managed `DeferLightingIntentForLowPower` (20221-20231): a lighting
+/// request while the low-power gate is set is stored, and its desired
+/// lighting is restored after standby.
+pub const STANDBY_DEFERRED: Reply =
+    Reply::stored("Lighting intent was stored and will be applied after standby.");
+
+/// Managed `TurnOffLightingForLowPowerAsync`'s replies (13571-13678): the
+/// keyboard's Off before a suspend.
+pub mod standby {
+    use super::Reply;
+
+    /// The suspend generation is no longer current or was already prepared.
+    pub const STALE: Reply =
+        Reply::stored("Keyboard standby preparation is stale or was already attempted.");
+    /// The keyboard is delegated, or a lighting write is in doubt.
+    pub const UNAUTHORIZED: Reply = Reply::stored(
+        "Keyboard standby Off was skipped because lighting authority is unavailable.",
+    );
+    /// No mailbox reader holds the keyboard.
+    pub const NO_PORT: Reply =
+        Reply::stored("No retained keyboard lighting port was available for standby Off.");
+    /// The fresh device or controller admission refused it.
+    pub const BLOCKED: Reply =
+        Reply::blocked("Keyboard standby Off was blocked by device or controller admission.");
+    /// The keyboard read Off, already or after its setter.
+    pub const CONFIRMED: Reply = Reply::applied("Keyboard lighting Off was confirmed for standby.");
+    /// The budget ended before the Off started.
+    pub const EXHAUSTED: Reply = Reply::blocked(
+        "Keyboard standby Off exhausted its preparation budget before confirmation.",
+    );
+
+    /// Managed's `Keyboard standby Off was not confirmed: {message}`: Failed
+    /// when the setter may have been submitted (`Indeterminate`), Blocked
+    /// when nothing was. Managed's suffix is its exception's message; these
+    /// are native's own.
+    pub const fn unconfirmed(indeterminate: bool) -> Reply {
+        if indeterminate {
+            Reply::failed(
+                "Keyboard standby Off was not confirmed: the brightness setter or its readback was not confirmed.",
+            )
+        } else {
+            Reply::blocked("Keyboard standby Off was not confirmed: no setter was submitted.")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

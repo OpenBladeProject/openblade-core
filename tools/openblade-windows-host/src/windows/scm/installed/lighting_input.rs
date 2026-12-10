@@ -123,19 +123,6 @@ pub(super) struct Recovery {
     boundary: Option<u64>,
 }
 
-/// What an automatic restore owes, in one slot: managed's
-/// `faultedLightingRecoveryCandidate` (`Faulted`, the one recovery a frame
-/// known unsent owes, Q8) and, with the restore slice, its
-/// `pendingLightingRestore` (`Pending`, which the startup, resume and
-/// arrival restores of slice L4f arm).
-#[derive(Clone)]
-pub(super) enum RestoreCandidate {
-    Faulted(Recovery),
-    #[cfg(feature = "service-lighting-restore-v1")]
-    #[allow(dead_code, reason = "slice L4f arms the pending restore")]
-    Pending(super::restore::Pending),
-}
-
 impl Session {
     /// Ends the renderer after a frame that was refused or not confirmed
     /// (managed publishes `Faulted` and clears the renderer). A frame known
@@ -170,28 +157,24 @@ impl Session {
     /// renderer a frame failed, and only until anything replaces or ends it.
     pub(super) fn clear_fault(&self) {
         self.faulted.set(false);
-        let mut candidate = self.candidate.borrow_mut();
-        if matches!(*candidate, Some(RestoreCandidate::Faulted(_))) {
-            *candidate = None;
-        }
+        self.recovery.borrow_mut().take();
         self.recovered.set(false);
     }
 
     /// Owes `who` one automatic recovery of the renderer a known-unsent frame
-    /// ended (`RestoreCandidate::Faulted`). The unmute's reconciliation runs
-    /// what this seam armed (`Runtime::reconcile_unmuted`).
+    /// ended. It is its own member (managed
+    /// `faultedLightingRecoveryCandidate`), so a pending restore is kept
+    /// beside it. The unmute's reconciliation runs what this seam armed
+    /// (`Runtime::reconcile_unmuted`).
     pub(super) fn arm_recovery(&self, who: Option<Recovery>) {
         if let Some(who) = who {
-            *self.candidate.borrow_mut() = Some(RestoreCandidate::Faulted(who));
+            *self.recovery.borrow_mut() = Some(who);
         }
     }
 
     /// The recovery owed now, if any.
     fn owed_recovery(&self) -> Option<Recovery> {
-        match self.candidate.borrow().as_ref() {
-            Some(RestoreCandidate::Faulted(recovery)) => Some(recovery.clone()),
-            _ => None,
-        }
+        self.recovery.borrow().clone()
     }
 
     /// The stream of the owned renderer, when it has one.
@@ -538,7 +521,7 @@ impl Runtime {
         let lighting = &self.lighting;
         verify_retained_failure(&self.fatal)?;
         if self.crossed_low_power() {
-            self.retire_renderer();
+            self.retire_at_boundary();
             return Ok(Frame::Unavailable);
         }
         let Some(port) = lighting.stream.get().cloned() else {
@@ -643,7 +626,7 @@ impl Runtime {
             return Ok(());
         };
         let end = || {
-            lighting.candidate.borrow_mut().take();
+            lighting.recovery.borrow_mut().take();
             Ok(())
         };
         let MailboxSource::Reader(reader) = mailbox else {
@@ -698,7 +681,7 @@ impl Runtime {
             Err(_) => return end(),
         };
         // Consumed before the write.
-        lighting.candidate.borrow_mut().take();
+        lighting.recovery.borrow_mut().take();
         lighting.republish.set(true);
         let applied = self
             .apply_at(
