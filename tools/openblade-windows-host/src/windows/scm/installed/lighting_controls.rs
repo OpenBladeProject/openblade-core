@@ -475,7 +475,10 @@ impl Runtime {
             && let Some(stream) = owner.stream.as_mut()
         {
             let elapsed = ticks(stream.started, now);
-            stream.next = elapsed + owner.renderer.effect.next_delay(elapsed, rate);
+            stream.next = stream
+                .animation
+                .next_delay(elapsed, rate)
+                .map(|delay| elapsed + delay);
             lighting.wake.notify_one();
         }
     }

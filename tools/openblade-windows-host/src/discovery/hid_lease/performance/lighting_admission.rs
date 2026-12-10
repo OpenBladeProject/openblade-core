@@ -94,6 +94,38 @@ pub(crate) fn approved() -> bool {
     *APPROVED.get_or_init(|| approves(MANIFEST, ORACLE))
 }
 
+/// Whether the pinned manifest lists `effect` among its supported effects
+/// (managed `SemanticAdmissionMatches` compares the whole list), by the
+/// name the manifest writes. Native admits an effect only when the manifest
+/// it embeds lists it, so an effect the manifest does not list is refused
+/// whatever the renderer can draw.
+pub(crate) fn lists(effect: &str) -> bool {
+    static LISTED: OnceLock<Vec<String>> = OnceLock::new();
+    LISTED
+        .get_or_init(|| listed(MANIFEST))
+        .iter()
+        .any(|listed| listed == effect)
+}
+
+/// The names in `manifest`'s `supportedEffects`; none for a manifest that
+/// is not the pinned one.
+fn listed(manifest: &[u8]) -> Vec<String> {
+    if sha256(manifest) != APPROVED_SHA256 {
+        return Vec::new();
+    }
+    serde_json::from_slice::<Value>(manifest)
+        .ok()
+        .and_then(|manifest| {
+            manifest["supportedEffects"].as_array().map(|effects| {
+                effects
+                    .iter()
+                    .filter_map(|effect| effect.as_str().map(str::to_owned))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
 /// Whether `manifest` and `oracle` both admit the reviewed source maps.
 fn approves(manifest: &[u8], oracle: &[u8]) -> bool {
     lighting_layout::source_maps()

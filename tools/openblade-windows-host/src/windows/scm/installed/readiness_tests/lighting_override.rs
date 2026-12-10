@@ -77,6 +77,7 @@ fn saved(rig: &Rig) -> String {
 const RENDERED: &str =
     "Lighting command completed, but this laptop does not report the resulting state.";
 /// An effect the native table defers (slice L3), so a request stores it only.
+#[cfg(not(feature = "service-lighting-effects-v2"))]
 const REACTIVE: &str = r#"{"effect":4,"color":{"red":1,"green":2,"blue":3},"brightness":50,"parameters":{"kind":"reactive","color":{"red":1,"green":2,"blue":3},"duration":0},"logoMode":null}"#;
 pub(super) const STATIC_GREEN: &str = r#"{"effect":1,"color":{"red":71,"green":225,"blue":12},"brightness":10,"parameters":{"kind":"static","color":{"red":71,"green":225,"blue":12}},"logoMode":null}"#;
 
@@ -191,7 +192,9 @@ async fn static_is_rendered_and_replied_as_setter_completion() {
 /// Managed stores the intent and refuses an effect its capability table
 /// lacks. Native admits Off, Static and the streamed effects (slice L3);
 /// Reactive, Ripple and the host-input effects are deferred, so each gets
-/// that refusal, with nothing sent.
+/// that refusal, with nothing sent. The effects feature admits them
+/// (`host_effects_are_admitted_with_the_effects_feature`).
+#[cfg(not(feature = "service-lighting-effects-v2"))]
 #[tokio::test]
 async fn deferred_effects_are_refused_by_the_table_divergence() {
     let rig = Rig::new(MemoryFiles::default());
@@ -598,7 +601,9 @@ async fn stop_cancels_a_running_keepalive() {
 /// adapter that lighting admits it is managed's: profile application waits
 /// for adapter classification. On a classified adapter managed applies the
 /// profile's lighting, which native does not yet, and the reply says so
-/// (interim divergence). Nothing is sent either way.
+/// (interim divergence). Nothing is sent either way. The setting it clears is
+/// one the table refuses, so nothing is sent for it.
+#[cfg(not(feature = "service-lighting-effects-v2"))]
 #[tokio::test]
 async fn a_clear_is_stored_and_says_what_waits() {
     for (unclassified, reply) in [

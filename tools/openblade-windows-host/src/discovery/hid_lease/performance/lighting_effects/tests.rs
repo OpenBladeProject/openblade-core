@@ -3,6 +3,7 @@
 //! deadline matches managed, with no deviation.
 use super::*;
 use openblade_protocol::lighting::matrix::{RegionalProjection, encode_feature_report};
+use serde_json::json;
 use std::collections::VecDeque;
 
 const VECTORS: &str = include_str!("../../../../../tests/data/lighting-effect-vectors.json");
@@ -124,7 +125,10 @@ fn lighting_effect_vectors_constants_match_managed() {
     let expect = &row["expect"];
     assert_eq!(expect["animatedFrameInterval"], ANIMATED_FRAME_INTERVAL);
     assert_eq!(expect["sixtyHzInterval"], SIXTY_HZ_INTERVAL);
-    assert_eq!(expect["idleKeepaliveInterval"], Effect::Static.delay(0));
+    assert_eq!(
+        expect["idleKeepaliveInterval"],
+        Effect::Static.delay(0).unwrap()
+    );
     assert_eq!(expect["spectrumCycle"], SPECTRUM_CYCLE);
     assert_eq!(expect["breathingCycle"], BREATHING_CYCLE);
     assert_eq!(expect["tidalCycle"], TIDAL_CYCLE);
@@ -162,18 +166,21 @@ fn lighting_effect_vectors_frames_match_managed() {
         assert_eq!(samples.len(), elapsed.len(), "{name}");
         for (tick, expect) in elapsed.iter().zip(samples) {
             let tick = tick.as_i64().unwrap();
-            let delay = effect.delay(tick);
-            assert_eq!(expect["delay"], delay, "{name} at {tick}");
             assert_eq!(
-                expect["thirtyHz"],
-                effect.cadence(delay, RefreshRate::ThirtyHz),
+                expect["delay"],
+                json!(animation.delay(tick)),
                 "{name} at {tick}"
             );
-            assert_eq!(
-                expect["sixtyHz"],
-                effect.cadence(delay, RefreshRate::SixtyHz),
-                "{name} at {tick}"
-            );
+            for (key, rate) in [
+                ("thirtyHz", RefreshRate::ThirtyHz),
+                ("sixtyHz", RefreshRate::SixtyHz),
+            ] {
+                assert_eq!(
+                    expect[key],
+                    json!(animation.next_delay(tick, rate)),
+                    "{name} at {tick}"
+                );
+            }
             let frame = animation.render(tick).unwrap();
             let canvas: Vec<u8> = frame
                 .slots()
@@ -206,13 +213,14 @@ fn lighting_effect_vectors_frames_match_managed() {
 fn lighting_effect_vectors_deadlines_match_managed() {
     let mut checked = 0;
     for row in rows().into_iter().filter(|row| row["kind"] == "advance") {
-        let effect = effect(&row["effect"]);
-        let next = effect.advance(
+        let animation =
+            Animation::new(effect(&row["effect"]), Rgb::default(), Box::new(Failing)).unwrap();
+        let next = animation.advance(
             row["deadline"].as_i64().unwrap(),
             row["observed"].as_i64().unwrap(),
             rate(&row["rate"]),
         );
-        assert_eq!(row["expect"], next, "{}", row["name"]);
+        assert_eq!(row["expect"], json!(next), "{}", row["name"]);
         checked += 1;
     }
     assert_eq!(checked, 8);
@@ -259,9 +267,10 @@ fn refresh_rates_name_managed_wire_values_and_labels() {
     assert_eq!(RefreshRate::ThirtyHz.label(), "30 Hz");
     assert_eq!(RefreshRate::SixtyHz.label(), "60 Hz");
     // Static keeps its 5 s keepalive at either rate.
+    let animation = Animation::new(Effect::Static, Rgb::default(), Box::new(Failing)).unwrap();
     assert_eq!(
-        Effect::Static.next_delay(0, RefreshRate::SixtyHz),
-        5 * TICKS_PER_SECOND
+        animation.next_delay(0, RefreshRate::SixtyHz),
+        Some(5 * TICKS_PER_SECOND)
     );
 }
 
@@ -273,4 +282,76 @@ fn the_system_random_source_draws_in_range() {
     }
     assert!(random.seed().is_some());
     assert_eq!(random.index(0), None);
+}
+
+/// Every effect the renderer draws names itself as the manifest lists it:
+/// with the effects feature the renderer's names and the manifest's are the
+/// same set, Off aside, so an effect cannot be drawn without being listed,
+/// or listed without being drawn.
+#[test]
+fn the_renderers_effect_names_are_the_manifests() {
+    let rgb = Rgb::default();
+    #[cfg_attr(not(feature = "service-lighting-effects-v2"), allow(unused_mut))]
+    let mut drawn = vec![
+        Effect::Static.manifest_name(),
+        Effect::Spectrum.manifest_name(),
+        Effect::Breathing {
+            mode: ColorMode::Single,
+            primary: None,
+            secondary: None,
+        }
+        .manifest_name(),
+        Effect::Wave { rightward: true }.manifest_name(),
+        Effect::Wheel {
+            counterclockwise: true,
+        }
+        .manifest_name(),
+        Effect::Tidal {
+            primary: rgb,
+            secondary: rgb,
+            random: false,
+            rightward: true,
+        }
+        .manifest_name(),
+        Effect::Starlight {
+            mode: ColorMode::Single,
+            primary: None,
+            secondary: None,
+            duration: 0,
+        }
+        .manifest_name(),
+        Effect::Fire.manifest_name(),
+    ];
+    #[cfg(feature = "service-lighting-effects-v2")]
+    drawn.extend([
+        Effect::Reactive {
+            color: rgb,
+            fade: 1,
+        }
+        .manifest_name(),
+        Effect::Ripple { color: rgb }.manifest_name(),
+        Effect::AmbientAwareness.manifest_name(),
+        Effect::AudioMeter.manifest_name(),
+        Effect::Sequence { digest: [0; 32] }.manifest_name(),
+    ]);
+    for name in &drawn {
+        assert!(super::super::lighting_admission::lists(name), "{name}");
+    }
+    #[cfg(feature = "service-lighting-effects-v2")]
+    {
+        let manifest: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../../../../../src/OpenBlade.Protocol/Fixtures/Rz09_0581_02e0_3_01_LightingSemanticAdmission.json"
+        ))
+        .unwrap();
+        let mut listed: Vec<&str> = manifest["supportedEffects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .filter(|&name| name != "off")
+            .collect();
+        listed.sort_unstable();
+        drawn.sort_unstable();
+        assert_eq!(drawn, listed);
+    }
 }

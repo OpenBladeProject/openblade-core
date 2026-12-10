@@ -94,6 +94,16 @@ fn ownership(effect: Effect) -> Ownership {
         Effect::Tidal { .. } => Ownership::Tidal,
         Effect::Starlight { .. } => Ownership::Starlight,
         Effect::Fire => Ownership::Fire,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::Reactive { .. } => Ownership::Reactive,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::Ripple { .. } => Ownership::Ripple,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::AmbientAwareness => Ownership::AmbientAwareness,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::AudioMeter => Ownership::AudioMeter,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::Sequence { .. } => Ownership::Sequence,
     }
 }
 

@@ -83,6 +83,7 @@ use crate::{
         Animation, ColorMode, Effect, LightingConfirmation, LightingJob, LightingOutcome,
         LightingTarget, MatrixState, MatrixStream, ObservedPerformance, Random, ReadAdmission,
         RefreshRate, RenderTarget, Renderer, Rgb, SystemRandom, Unwritten, lighting_approved,
+        lighting_lists,
         mutation::{Permit, Settlement},
     },
     service_status::LightingOverride,
@@ -267,6 +268,8 @@ struct Owner {
     stream: Option<Stream>,
 }
 
+#[path = "lighting_hosted.rs"]
+mod hosted;
 #[path = "lighting_stream.rs"]
 mod stream;
 #[cfg(test)]
@@ -361,12 +364,12 @@ impl Session {
             MatrixState::Owned(renderer) => {
                 let stream = renderer.effect.animated().then(|| {
                     job.take_animation().map(|animation| Stream {
-                        animation,
                         // The handshake precedes this call; a job clock ahead of
                         // the runtime's (a paused test runtime) cannot start the
                         // effect in the future.
                         started: job.effect_started().map_or(now, |at| at.min(now)),
-                        next: renderer.effect.next_delay(0, self.rate.get()),
+                        next: animation.next_delay(0, self.rate.get()),
+                        animation,
                         clean: Some(Clean::new(fresh.clone(), now)),
                     })
                 });
@@ -748,7 +751,7 @@ fn rejected(error: &io::Error) -> Outcome {
 
 /// What the verified capability table admits of a request: the keyboard
 /// Off, or the Static effect, which the matrix renderer draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Request {
     /// The keyboard Off (well-formedness makes it black at zero brightness).
     Off(LightingTarget),
@@ -758,6 +761,8 @@ enum Request {
         logo: Option<LogoMode>,
         effect: Effect,
         color: Rgb,
+        /// The frames of a Sequence effect; `None` for every other.
+        timeline: Option<Arc<Timeline>>,
     },
 }
 
@@ -879,6 +884,14 @@ fn rightward(direction: Direction) -> Option<bool> {
     }
 }
 
+/// The frames of a Sequence request. Without the effects feature no request
+/// names one, and this type has no value.
+#[cfg(feature = "service-lighting-effects-v2")]
+use crate::discovery::performance::Timeline;
+#[cfg(not(feature = "service-lighting-effects-v2"))]
+#[derive(Debug, PartialEq, Eq)]
+enum Timeline {}
+
 #[cfg(test)]
 type RandomSource = Box<dyn Fn() -> Box<dyn Random>>;
 
@@ -902,12 +915,22 @@ fn target(settings: &LightingSettings, approved: bool) -> Option<Request> {
         Some(_) => return None,
     };
     if settings.effect == LightingEffect::OFF {
+        if !lighting_lists("off") {
+            return None;
+        }
         return Some(Request::Off(LightingTarget {
             brightness: 0,
             logo,
         }));
     }
-    let effect = effect(settings)?;
+    let (effect, timeline) = match hosted::effect(settings) {
+        Some(hosted) => hosted,
+        None => (effect(settings)?, None),
+    };
+    // Only an effect the pinned manifest lists is admitted.
+    if !lighting_lists(effect.manifest_name()) {
+        return None;
+    }
     let color = match (effect, &settings.parameters) {
         (Effect::Static, Some(LightingParameters::Static { color })) => rgb(color),
         (Effect::Static, _) => return None,
@@ -918,6 +941,7 @@ fn target(settings: &LightingSettings, approved: bool) -> Option<Request> {
         logo,
         effect,
         color,
+        timeline,
     })
 }
 
@@ -1301,13 +1325,21 @@ impl Runtime {
         // and needs the stream to continue it; without either the request
         // is one the capability table does not admit.
         let mut animation = None;
-        if let Some(Request::Lit { effect, color, .. }) = request
+        if let Some(Request::Lit {
+            effect,
+            color,
+            timeline,
+            ..
+        }) = &request
             && effect.animated()
         {
-            animation = lighting
-                .stream
-                .get()
-                .and_then(|_| Animation::new(effect, color, lighting.random()));
+            animation = lighting.stream.get().and_then(|_| match timeline {
+                #[cfg(feature = "service-lighting-effects-v2")]
+                Some(timeline) => {
+                    Animation::sequence(*effect, Arc::clone(timeline), lighting.random())
+                }
+                _ => Animation::new(*effect, *color, lighting.random()),
+            });
             if animation.is_none() {
                 request = None;
             }
@@ -1326,20 +1358,21 @@ impl Runtime {
         // Managed `forceWrite` changes only whether an admitted setter is
         // sent, never which one.
         let forced = |job: LightingJob| if force { job.forced() } else { job };
-        let job = match request {
-            Some(Request::Off(target)) => forced(LightingJob::write(target)),
+        let job = match &request {
+            Some(Request::Off(target)) => forced(LightingJob::write(*target)),
             Some(Request::Lit { .. }) if unopened => LightingJob::unopened(),
             Some(Request::Lit {
                 brightness,
                 logo,
                 effect,
                 color,
+                ..
             }) => forced(LightingJob::render(
                 RenderTarget {
-                    brightness,
-                    logo,
-                    effect,
-                    color,
+                    brightness: *brightness,
+                    logo: *logo,
+                    effect: *effect,
+                    color: *color,
                     layout: lighting.layout.get(),
                     previous: lighting.renderer(),
                 },
@@ -1359,7 +1392,7 @@ impl Runtime {
         {
             return Err(error);
         }
-        match request {
+        match &request {
             Some(Request::Off(_)) if retires_renderer(permit.job.outcome()) => lighting.retire(),
             Some(Request::Lit { .. }) => lighting.render(
                 &permit.job,
@@ -1776,6 +1809,7 @@ mod tests {
                         green: 0xe1,
                         blue: 0x0c
                     },
+                    timeline: None,
                 })
             );
             assert_eq!(logo_wire(mode), wire);
@@ -1798,7 +1832,7 @@ mod tests {
         let (r, b) = (rgb(&red), rgb(&blue));
         let of = |effect, parameters| LightingSettings::of(effect, red, 50, parameters);
         use LightingParameters as P;
-        let cases = [
+        let cases = vec![
             (
                 of(LightingEffect::SPECTRUM, P::SpectrumCycling),
                 Some(Effect::Spectrum),
@@ -1899,9 +1933,14 @@ mod tests {
                 }),
             ),
             (of(LightingEffect::FIRE, P::Fire), Some(Effect::Fire)),
-            // Fire parameters under another effect, and the deferred effects.
+            // Fire parameters under another effect.
             (of(LightingEffect::STATIC, P::Fire), None),
-            (
+        ];
+        // The host-rendered effects are refused without their feature.
+        #[cfg(not(feature = "service-lighting-effects-v2"))]
+        let cases = {
+            let mut cases = cases;
+            cases.push((
                 of(
                     LightingEffect::REACTIVE,
                     P::Reactive {
@@ -1910,9 +1949,10 @@ mod tests {
                     },
                 ),
                 None,
-            ),
-            (of(LightingEffect::RIPPLE, P::Ripple { color: red }), None),
-        ];
+            ));
+            cases.push((of(LightingEffect::RIPPLE, P::Ripple { color: red }), None));
+            cases
+        };
         for (settings, expected) in cases {
             let request = target(&settings, true);
             assert_eq!(
@@ -1922,6 +1962,7 @@ mod tests {
                     logo: None,
                     effect,
                     color: r,
+                    timeline: None,
                 }),
                 "{settings:?}"
             );
@@ -1940,6 +1981,7 @@ mod tests {
                     secondary: None,
                 },
                 color: r,
+                timeline: None,
             })
         );
         let mut keyboard = off(None);
