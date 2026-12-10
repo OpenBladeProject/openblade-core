@@ -7,7 +7,7 @@ namespace OpenBlade.SessionAgent;
 
 internal static class SnapTapDriverLoop
 {
-    // A clean pause after a focus loss or a deferred subscription. The supervisor
+    // A clean pause after an input-desktop loss or a deferred subscription. The supervisor
     // rearms only with this code and the matching fresh unambiguous Paused status.
     internal const int CleanPauseExitCode = 8;
 
@@ -84,27 +84,29 @@ internal static class SnapTapDriverLoop
                 return 1;
             }
             processor = new SnapTapDriverInputProcessor(output.SendBatch,
-                repeatInterval: TimeSpan.FromSeconds(1 / (2.5 + 27.5 * speed / 31)));
+                repeatInterval: TimeSpan.FromSeconds(1 / (2.5 + 27.5 * speed / 31)),
+                passThrough: output.SendPassThrough);
             // Before any hook exists, so a helper that cannot confirm delivery never consumes keys.
             stage = "DeliveryMonitor";
             delivery = new SnapTapDeliveryMonitor(functionContext?.DeliveryFeed);
             publisher.Publish(SnapTapRuntimeState.WaitingForRelease);
             stage = "WaitingForRelease";
             progress?.Enter("WaitingForRelease");
-            // Do not hook an in-flight hold whose initial down we did not see.
+            // Do not hook an in-flight hold whose initial down we did not see. That needs
+            // this session's desktop to have the input, not a focused window: SnapTap
+            // priority starts only once one exists.
             while (!shouldStop())
             {
-                nint foreground = Native.GetForegroundWindow();
-                bool hasForeground = foreground != 0 && KeyboardLayout(foreground) != 0;
                 if (functionContext?.Failed == true)
                 {
                     throw new InvalidOperationException("Function-row metadata observation failed.");
                 }
-                if (hasForeground && AllReleased() && (functionContext is null || functionContext.Ready))
+                if (AllReleased() && (functionContext is null || functionContext.Ready))
                 {
                     break;
                 }
-                publisher.Publish(hasForeground ? SnapTapRuntimeState.WaitingForRelease : SnapTapRuntimeState.Paused);
+                publisher.Publish(WindowsInputDesktop.ReceivesInput()
+                    ? SnapTapRuntimeState.WaitingForRelease : SnapTapRuntimeState.Paused);
                 delivery.Pump(deliveryTracker);
                 heartbeat.Set();
                 Thread.Sleep(10);
@@ -129,7 +131,7 @@ internal static class SnapTapDriverLoop
                 if (session.SubscriptionDeferred)
                 {
                     // A stop before the next hook, or a key, mouse button or metadata change
-                    // before the idle-only enable, refused before submission. Exit like a focus pause: the
+                    // before the idle-only enable, refused before submission. Exit like a desktop pause: the
                     // guardian clears and reads back the owned hooks, then rearms.
                     publisher.Publish(SnapTapRuntimeState.Paused, SubscriptionDeferredFailure());
                     return CleanPauseExitCode;
@@ -143,7 +145,7 @@ internal static class SnapTapDriverLoop
             stage = "InputLoop";
             progress?.Enter("InputLoop");
             DiagnosticFailure? loopFailure = null;
-            bool foregroundPause = false;
+            bool desktopPause = false;
             while (!shouldStop() && !processor.Faulted && !publisher.Failed
                 && functionProcessor?.Faulted != true && functionContext?.Failed != true)
             {
@@ -160,15 +162,33 @@ internal static class SnapTapDriverLoop
                 {
                     targetWindow = foreground;
                     targetLayout = layout;
-                    if (foreground == 0 || layout == 0)
+                    switch (DecideFocusLoss(foreground != 0 && layout != 0,
+                        () => WindowsInputDesktop.ReceivesInput(), ShouldSuspendPriority(processor)))
                     {
-                        // GetForegroundWindow may briefly return null during activation.
-                        // Close without reading queued input; only the guardian may rearm
-                        // a fresh worker after verified cleanup of this subscription.
-                        // A held function key, as when Alt+F4 closes the window before F4
-                        // is released, is drained below; the pause is decided after it.
-                        foregroundPause = CanPauseForForegroundLoss(processor);
-                        loopFailure = ForegroundUnavailableFailure(foreground != 0, layout != 0, processor.ArePhysicallyReleased);
+                        case FocusLossAction.DesktopPause:
+                            // The lock screen, a UAC prompt or another secure desktop has the
+                            // input. Media actions fail there and the guardian could not clear
+                            // the hooks after a later session switch, so close without reading
+                            // queued input and give the keys back to Windows. Only the guardian
+                            // may rearm a fresh worker after verified cleanup of this
+                            // subscription. A function key still held is drained below; the
+                            // pause is decided after it.
+                            desktopPause = CanPauseForDesktopLoss(processor);
+                            loopFailure = InputDesktopUnavailableFailure(processor.ArePhysicallyReleased);
+                            break;
+                        case FocusLossAction.SuspendPriority:
+                            // This desktop has the input but no window has focus, as after a
+                            // window closes, at a display transition, or briefly during
+                            // activation. Only SnapTap priority needs a target, so turn it off
+                            // and keep the subscription: A/D and function-row keys pass through,
+                            // and media actions still reach Windows, until a window has focus and
+                            // priority resumes below. Closing the subscription here left the
+                            // media keys dead until the user clicked a window.
+                            processor.Disable();
+                            break;
+                    }
+                    if (loopFailure is not null)
+                    {
                         break;
                     }
                 }
@@ -209,8 +229,7 @@ internal static class SnapTapDriverLoop
                     break;
                 }
                 KeyboardDriverStatusStore.SetFunctionKeyKnown(functionContext?.FunctionKeyKnown ?? true);
-                publisher.Publish((processor.Enabled || !snapEnabled) ? (confirmedInput ? SnapTapRuntimeState.Active : SnapTapRuntimeState.Armed)
-                    : foreground == 0 ? SnapTapRuntimeState.Paused : SnapTapRuntimeState.WaitingForRelease);
+                publisher.Publish(LoopState(snapEnabled, processor.Enabled, foreground != 0, confirmedInput));
                 // Only the actual input loop can report progress. A blocked
                 // driver request cannot be masked by a heartbeat timer thread.
                 heartbeat.Set();
@@ -304,16 +323,16 @@ internal static class SnapTapDriverLoop
                     : null;
             DiagnosticFailure? terminalFailure = session.Failure ?? releaseFailure ?? functionProcessor?.Failure ?? processor.Failure ?? loopFailure;
             bool failed = !stopped || publisher.Failed;
-            if (CanTakeForegroundPause(foregroundPause, failed, session.Failure, processor.Failure,
+            if (CanTakeDesktopPause(desktopPause, failed, session.Failure, processor.Failure,
                 functionProcessor?.Failure, output.DeliveredCount))
             {
                 publisher.Publish(SnapTapRuntimeState.Paused, loopFailure);
                 return CleanPauseExitCode;
             }
-            // A foreground pause, as at a display transition, whose only other failure is
-            // the context stop above takes this pause too, under the same certain-output gate.
-            bool foregroundOnly = foregroundPause && ReferenceEquals(terminalFailure, loopFailure);
-            if (functionContextFailure is not null && (terminalFailure is null || foregroundOnly)
+            // A desktop pause, as at the lock screen, whose only other failure is the
+            // context stop above takes this pause too, under the same certain-output gate.
+            bool desktopOnly = desktopPause && ReferenceEquals(terminalFailure, loopFailure);
+            if (functionContextFailure is not null && (terminalFailure is null || desktopOnly)
                 && CanPauseForFunctionRowContext(processor.Faulted, closed, publisher.Failed,
                     functionProcessor?.Faulted == true, functionProcessor?.OutputUncertain == true,
                     output.ReleaseUncertain, output.DeliveredCount, functionContext!.StopCompleted))
@@ -453,14 +472,6 @@ internal static class SnapTapDriverLoop
         }
     }
 
-    internal static DiagnosticFailure ForegroundUnavailableFailure(
-        bool foregroundAvailable, bool layoutAvailable, bool physicallyReleased) =>
-        SnapTapDiagnosticFailure.Create(
-            SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "ForegroundUnavailable") with
-        {
-            Context = $"ForegroundAvailable={foregroundAvailable}; KeyboardLayoutAvailable={layoutAvailable}; PhysicallyReleased={physicallyReleased}",
-        };
-
     internal static DiagnosticFailure SubscriptionDeferredFailure() =>
         SnapTapDiagnosticFailure.Create(
             SnapTapDiagnosticFailure.Worker, "Run", "HookSetup", "SubscriptionDeferred");
@@ -485,16 +496,56 @@ internal static class SnapTapDriverLoop
         !processorFaulted && sessionClosed && !statusFailed && !functionFaulted && !functionOutputUncertain
         && !releaseUncertain && deliveredKeysHeld == 0 && contextStopCompleted;
 
-    // An idle foreground loss pauses only after the stop proved certain output: every
+    internal static DiagnosticFailure InputDesktopUnavailableFailure(bool physicallyReleased) =>
+        SnapTapDiagnosticFailure.Create(
+            SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "InputDesktopUnavailable") with
+        {
+            Context = $"PhysicallyReleased={physicallyReleased}",
+        };
+
+    // An idle input-desktop loss pauses only after the stop proved certain output: every
     // function key held at the loss was drained and released, nothing faulted, and no
     // key this worker delivered is still down in Windows.
-    internal static bool CanTakeForegroundPause(bool foregroundLoss, bool failed, DiagnosticFailure? sessionFailure,
+    internal static bool CanTakeDesktopPause(bool desktopLoss, bool failed, DiagnosticFailure? sessionFailure,
         DiagnosticFailure? snapFailure, DiagnosticFailure? functionFailure, int deliveredCount) =>
-        foregroundLoss && !failed && sessionFailure is null && snapFailure is null && functionFailure is null
+        desktopLoss && !failed && sessionFailure is null && snapFailure is null && functionFailure is null
         && deliveredCount == 0;
 
-    internal static bool CanPauseForForegroundLoss(SnapTapDriverInputProcessor processor) =>
+    // Winner zero alone does not prove idle: disabled processing tracks physical holds,
+    // and Poison clears the winner.
+    internal static bool CanPauseForDesktopLoss(SnapTapDriverInputProcessor processor) =>
         !processor.Faulted && processor.Winner == 0 && processor.ArePhysicallyReleased;
+
+    internal enum FocusLossAction
+    {
+        Keep,
+        SuspendPriority,
+        DesktopPause,
+    }
+
+    // Called only with no winner held. Losing the input desktop pauses the worker; losing
+    // only the focused window keeps it and turns SnapTap priority off. The desktop is read
+    // only when no window has focus.
+    internal static FocusLossAction DecideFocusLoss(bool hasTarget, Func<bool> receivesInput, bool canSuspend) =>
+        hasTarget ? FocusLossAction.Keep
+            : !receivesInput() ? FocusLossAction.DesktopPause
+            : canSuspend ? FocusLossAction.SuspendPriority
+            : FocusLossAction.Keep;
+
+    // Only SnapTap priority output is bound to the focused window and its keyboard
+    // layout. Without one, priority turns off at an idle A/D, which emits nothing: no
+    // winner is held to release. A held winner keeps the ForegroundChanged path.
+    internal static bool ShouldSuspendPriority(SnapTapDriverInputProcessor processor) =>
+        processor.Enabled && !processor.Faulted && processor.Winner == 0 && processor.ArePhysicallyReleased;
+
+    // The one status both features share. While this desktop has the input but no
+    // window has focus, every key passes through and the function row keeps working.
+    internal static SnapTapRuntimeState LoopState(bool snapEnabled, bool priorityOn, bool hasFocus,
+        bool confirmedInput)
+    {
+        SnapTapRuntimeState working = confirmedInput ? SnapTapRuntimeState.Active : SnapTapRuntimeState.Armed;
+        return !snapEnabled || priorityOn || !hasFocus ? working : SnapTapRuntimeState.WaitingForRelease;
+    }
 
     internal static bool IsOutputTargetCurrent(nint targetWindow, nint targetLayout,
         nint currentWindow, nint currentLayout, bool outputAllowed) =>
@@ -509,23 +560,40 @@ internal static class SnapTapDriverLoop
 
     private static bool Released()
     {
+        // Without a focused window, map A/D through this thread's own layout.
         nint layout = KeyboardLayout(Native.GetForegroundWindow());
+        if (layout == 0)
+        {
+            layout = Native.GetKeyboardLayout(0);
+        }
         return layout != 0 && SnapTapKeyReleaseAdmission.AreReleased(
             scan => Native.MapVirtualKeyEx(scan, 3, layout), Native.GetAsyncKeyState);
     }
 
-    internal static bool AllReleased()
+    internal static bool AllReleased() =>
+        AllReleased(Native.GetAsyncKeyState, WindowsInputDesktop.ReceivesInput, Released);
+
+    // First aggregate enable can run RzCommon's pressed-key handoff. Admit that transition
+    // only at an idle keyboard, including modifier keys and mouse buttons. This thread's
+    // desktop must receive the input: on another desktop, such as the lock screen or a UAC
+    // prompt, GetAsyncKeyState reports every key up. It is checked before the scan, which
+    // is skipped while locked, and again after it, so a switch during the scan cannot pass.
+    // A focused window is not needed, so a worker that starts while nothing has focus
+    // still subscribes.
+    internal static bool AllReleased(Func<int, short> keyState, Func<bool> inputDesktop, Func<bool> adReleased)
     {
-        // First aggregate enable can run RzCommon's pressed-key handoff. Admit
-        // that transition only at an idle keyboard, including modifier keys and mouse buttons.
+        if (!inputDesktop())
+        {
+            return false;
+        }
         for (int key = 1; key <= 255; key++)
         {
-            if ((Native.GetAsyncKeyState(key) & 0x8000) != 0)
+            if ((keyState(key) & 0x8000) != 0)
             {
                 return false;
             }
         }
-        return Released();
+        return inputDesktop() && adReleased();
     }
 
     private static class Native

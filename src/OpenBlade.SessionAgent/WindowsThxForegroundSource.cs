@@ -107,22 +107,7 @@ internal sealed class WindowsThxForegroundSource : IThxForegroundSource
         {
             WTSFreeMemory(buffer);
         }
-        nint desktop = OpenInputDesktop(0, false, 1);
-        if (desktop == 0)
-        {
-            return false;
-        }
-        try
-        {
-            var name = new StringBuilder(256);
-            return GetUserObjectInformationW(desktop, 2, name,
-                    (uint)(name.Capacity * sizeof(char)), out _)
-                && name.ToString().Equals("Default", StringComparison.OrdinalIgnoreCase);
-        }
-        finally
-        {
-            _ = CloseDesktop(desktop);
-        }
+        return WindowsInputDesktop.IsDefault();
     }
 
     private sealed class Subscription : IDisposable
@@ -259,16 +244,6 @@ internal sealed class WindowsThxForegroundSource : IThxForegroundSource
         int information, out nint buffer, out uint size);
     [DllImport("wtsapi32.dll")]
     private static extern void WTSFreeMemory(nint buffer);
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern nint OpenInputDesktop(uint flags,
-        [MarshalAs(UnmanagedType.Bool)] bool inherit, uint access);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetUserObjectInformationW(nint handle, int index,
-        StringBuilder information, uint length, out uint needed);
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseDesktop(nint desktop);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int GetMessageW(out Message message, nint window, uint minimum, uint maximum);
     [DllImport("user32.dll")]

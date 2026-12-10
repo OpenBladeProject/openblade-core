@@ -48,7 +48,7 @@ public sealed class KeyboardDriverStatusStoreTests
             DateTimeOffset startedAt = DateTimeOffset.UtcNow;
             var paused = new SnapTapRuntimeStatus(SnapTapRuntimeState.Paused, DateTimeOffset.UtcNow, 123,
                 Failure: deferred ? SnapTapDriverLoop.SubscriptionDeferredFailure()
-                    : SnapTapDriverLoop.ForegroundUnavailableFailure(false, false, true));
+                    : SnapTapDriverLoop.InputDesktopUnavailableFailure(true));
             KeyboardDriverStatusStore.Write(paused, features, joint, snap, fn);
             SnapTapRuntimeStatus? read = KeyboardDriverStatusStore.Read(joint);
             Assert.Equal(paused.Failure, read?.Failure);
@@ -67,7 +67,7 @@ public sealed class KeyboardDriverStatusStoreTests
         WithPaths((joint, _, _) =>
         {
             var active = new SnapTapRuntimeStatus(SnapTapRuntimeState.Active, DateTimeOffset.UtcNow, 123,
-                Failure: SnapTapDriverLoop.ForegroundUnavailableFailure(true, true, true));
+                Failure: SnapTapDriverLoop.InputDesktopUnavailableFailure(true));
             Assert.Throws<ArgumentException>(() => SnapTapStatusStore.Write(active, joint));
         });
     }
