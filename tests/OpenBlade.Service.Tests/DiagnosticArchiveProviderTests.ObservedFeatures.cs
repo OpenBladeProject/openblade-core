@@ -52,7 +52,7 @@ public sealed partial class DiagnosticArchiveProviderTests
                 FirmwareGamingGpuOverclockAccess = gamingGpu ? DeviceFeatureAccess.ObservedOnly : null,
             },
         });
-        var provider = new DiagnosticArchiveProvider(
+        var provider = CreateProvider(
             runtime,
             new DiagnosticHistory(),
             new FixedMetadataSource(),
