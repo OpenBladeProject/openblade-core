@@ -9,6 +9,7 @@ use tokio::io::AsyncReadExt;
 use super::super::export::{EXPORT_BUDGET, INACTIVE};
 use crate::diagnostic_export::{
     self as export, Cancel, Failure, History, HostMetadata, Limits, Metadata, Sources, Timestamp,
+    hid_descriptors::{self, Report, tests::Recorded},
     tests::{archive_texts, sequence},
 };
 
@@ -159,6 +160,16 @@ fn empty_history() -> Arc<History> {
     ))
 }
 
+/// The sources of a test export: the given history and metadata, and a
+/// descriptor source that finds no collections.
+fn sources(history: Arc<History>, metadata: Arc<dyn Metadata>) -> Sources {
+    Sources {
+        history,
+        metadata,
+        hid_descriptors: Arc::new(Recorded::of(None)),
+    }
+}
+
 fn shared(history: Arc<History>, metadata: Arc<dyn Metadata>, events: &Events) -> Shared {
     Rc::new(Mutex::new(Box::new(ExportSource {
         inner: TestSource {
@@ -166,7 +177,7 @@ fn shared(history: Arc<History>, metadata: Arc<dyn Metadata>, events: &Events) -
             events: events.clone(),
             publications: None,
         },
-        sources: Sources { history, metadata },
+        sources: sources(history, metadata),
     })))
 }
 
@@ -289,7 +300,7 @@ fn archive_entries(reply: &Value) -> Vec<(String, String)> {
     archive_texts(&bytes)
 }
 
-const ENTRIES: [&str; 10] = [
+const ENTRIES: [&str; 11] = [
     "versions.json",
     "device.json",
     "device-verification.json",
@@ -298,6 +309,7 @@ const ENTRIES: [&str; 10] = [
     "command-results.json",
     "service-history.json",
     "firmware-queries.json",
+    "hid-descriptors.json",
     "hyperboost-ownership.json",
     "logs.jsonl",
 ];
@@ -317,7 +329,7 @@ async fn system_and_the_console_caller_export_the_archive() {
             configuration.contains("\"liveReadings.enabled\": \"True\""),
             "{configuration}"
         );
-        assert_eq!(entries[9].1, "");
+        assert_eq!(entries[10].1, "");
         // The archive reads only the published status.
         assert_eq!(*events.borrow(), ["snapshot"]);
     }
@@ -405,10 +417,7 @@ async fn a_status_read_failure_is_a_runtime_failure_without_a_reply() {
             events: events.clone(),
             publications: None,
         },
-        sources: Sources {
-            history: empty_history(),
-            metadata: fixed(),
-        },
+        sources: sources(empty_history(), fixed()),
     })));
     let (result, reply) = exchange(SYSTEM, source, false).await;
     assert!(matches!(result, Err(ExchangeError::Runtime(_))));
@@ -439,10 +448,7 @@ async fn an_unexported_capability_member_fails_closed_with_a_reply() {
         events: events.clone(),
         publications: None,
     };
-    let sources = Sources {
-        history: empty_history(),
-        metadata: fixed(),
-    };
+    let sources = sources(empty_history(), fixed());
     let source: Shared = Rc::new(Mutex::new(Box::new(Custom(inner, sources))));
     let (result, reply) = exchange(SYSTEM, source, false).await;
     result.unwrap();
@@ -781,6 +787,29 @@ struct Sample {
     tokens: &'static [&'static str],
     captured_at: &'static str,
     live: bool,
+    /// The descriptor report the source answers a recognized model with;
+    /// none finds no collections.
+    hid: Option<Report>,
+}
+
+/// The status of `recognized_model`, with no other edit.
+fn recognized() -> Served {
+    Served {
+        edit: Some(recognized_model),
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        owner: None,
+    }
+}
+
+/// A status whose firmware reports RZ09-0528, a catalog model (1532:02C6).
+fn recognized_model(status: &mut Value) {
+    status["firmware"] = json!({
+        "biosVersion": "3.01", "ecVersion": "1.04", "mcuVersion": "Unavailable",
+        "vbiosVersion": "98.03.5c.40.3d", "modelNumber": "RZ09-0528",
+        "vbiosGpuName": "NVIDIA GeForce RTX 5090 Laptop GPU",
+        "thunderboltFirmwareVersion": "47.0", "touchpadFirmwareVersion": "1.23",
+        "thunderboltFirmwareAccess": 1, "touchpadFirmwareAccess": 1,
+    });
 }
 
 /// Replays each sample through the endpoint and renders what the managed
@@ -802,7 +831,11 @@ async fn record_samples(samples: &[Sample]) -> String {
                     events: Events::default(),
                     publications: None,
                 },
-                sources: Sources { history, metadata },
+                sources: Sources {
+                    history,
+                    metadata,
+                    hid_descriptors: Arc::new(Recorded::of(sample.hid.clone())),
+                },
             },
             sample.served,
         ))));
@@ -829,6 +862,9 @@ async fn record_samples(samples: &[Sample]) -> String {
             "windowsVersion": "Microsoft Windows NT 10.0.26300.0",
             "capturedAt": sample.captured_at,
             "liveReadingsEnabled": sample.live,
+            "hidDescriptors": sample.hid.as_ref().map(|report| {
+                serde_json::from_str::<Value>(&report.to_json().write(false)).unwrap()
+            }),
         }));
     }
     let mut text = String::from("{\"samples\":[\n");
@@ -869,6 +905,7 @@ async fn native_archives_match_the_recorded_managed_reader_input() {
             tokens: &[],
             captured_at: "2026-11-23T10:00:01.12+00:00",
             live: false,
+            hid: None,
         },
         Sample {
             name: "console caller with redacted and truncated history",
@@ -886,6 +923,7 @@ async fn native_archives_match_the_recorded_managed_reader_input() {
             tokens: &["tester", "CONTOSO-PC", "0.1.0-test"],
             captured_at: "2026-11-23T23:59:59.9999999+00:00",
             live: true,
+            hid: None,
         },
         // The members ported from the managed build beside the fixture's
         // defaults: a hyperBoostEntryRestriction, a read-write firmware gaming
@@ -909,6 +947,7 @@ async fn native_archives_match_the_recorded_managed_reader_input() {
             tokens: &[],
             captured_at: "2026-11-23T10:00:01.12+00:00",
             live: false,
+            hid: None,
         },
         // The capability record of the full composition, with every typed
         // record native publishes (`capability_record`).
@@ -935,6 +974,40 @@ async fn native_archives_match_the_recorded_managed_reader_input() {
             tokens: &[],
             captured_at: "2026-11-23T10:00:01.12+00:00",
             live: false,
+            hid: None,
+        },
+        // The descriptor section of a recognized model (RZ09-0528). Its
+        // short sensitive tokens occur in the hex values and IDs, which the
+        // entry must not redact.
+        Sample {
+            name: "recognized model with collected HID descriptors",
+            caller: SYSTEM,
+            served: recognized(),
+            history: Vec::new(),
+            tokens: &["AB", "02"],
+            captured_at: "2026-11-23T10:00:01.12+00:00",
+            live: false,
+            hid: Some(hid_descriptors::tests::collected()),
+        },
+        Sample {
+            name: "recognized model whose HID enumeration failed",
+            caller: SYSTEM,
+            served: recognized(),
+            history: Vec::new(),
+            tokens: &[],
+            captured_at: "2026-11-23T10:00:01.12+00:00",
+            live: false,
+            hid: Some(hid_descriptors::tests::failed()),
+        },
+        Sample {
+            name: "recognized model with no HID collections",
+            caller: SYSTEM,
+            served: recognized(),
+            history: Vec::new(),
+            tokens: &[],
+            captured_at: "2026-11-23T10:00:01.12+00:00",
+            live: false,
+            hid: None,
         },
     ];
     assert_recorded(SAMPLES, &record_samples(&samples).await);
@@ -960,6 +1033,7 @@ async fn private_projections_match_the_recorded_managed_reader_input() {
         tokens: &[],
         captured_at: "2026-11-23T10:00:01.12+00:00",
         live: false,
+        hid: None,
     };
     let samples = [
         sample("console caller that owns the private data", ACTIVE, CALLER),
@@ -1054,10 +1128,7 @@ async fn an_origin_replaced_during_the_build_is_a_runtime_failure() {
                 events: Events::default(),
                 publications: None,
             },
-            sources: Sources {
-                history: empty_history(),
-                metadata: Arc::new(HeldMetadata(held.clone())),
-            },
+            sources: sources(empty_history(), Arc::new(HeldMetadata(held.clone()))),
         },
         replaced.clone(),
     ))));
@@ -1097,10 +1168,7 @@ async fn an_invalid_status_is_a_runtime_failure_without_a_reply() {
             events: Events::default(),
             publications: None,
         },
-        sources: Sources {
-            history: empty_history(),
-            metadata: fixed(),
-        },
+        sources: sources(empty_history(), fixed()),
     })));
     let (result, reply) = exchange(SYSTEM, source, false).await;
     assert!(
@@ -1135,10 +1203,7 @@ async fn an_origin_replaced_before_the_export_reads_no_status() {
             events: events.clone(),
             publications: None,
         },
-        sources: Sources {
-            history: empty_history(),
-            metadata: fixed(),
-        },
+        sources: sources(empty_history(), fixed()),
     }))));
     let (result, reply) = exchange(SYSTEM, source, false).await;
     assert!(

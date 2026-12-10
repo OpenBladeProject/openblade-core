@@ -17,6 +17,7 @@ use std::{
 };
 
 mod archive;
+pub(crate) mod hid_descriptors;
 mod history;
 #[cfg(windows)]
 mod host;
@@ -194,16 +195,19 @@ pub(crate) trait Metadata: Send + Sync {
 pub(crate) struct Sources {
     pub(crate) history: Arc<History>,
     pub(crate) metadata: Arc<dyn Metadata>,
+    pub(crate) hid_descriptors: Arc<dyn hid_descriptors::HidDescriptors>,
 }
 
 impl Sources {
-    /// The Service's own sources: the host metadata and an empty history,
-    /// for a composition with no history producer.
+    /// The Service's own sources: the host metadata, the zero-access HID
+    /// descriptor reader and an empty history, for a composition with no
+    /// history producer.
     #[cfg(windows)]
     pub(crate) fn service() -> Self {
         Self {
             history: Arc::new(History::unrecorded()),
             metadata: Arc::new(WindowsHost),
+            hid_descriptors: Arc::new(hid_descriptors::WindowsHidDescriptors),
         }
     }
 }
@@ -224,6 +228,12 @@ impl Cancel {
         } else {
             Ok(())
         }
+    }
+
+    /// The flag itself, for a read that takes one (the discovery scan).
+    #[cfg(windows)]
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
     }
 }
 
