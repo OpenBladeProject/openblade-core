@@ -2,9 +2,19 @@
 //! the latest status asks to observe and the pulses waiting to be sent.
 //!
 //! One lock holds both, so a pulse can only be queued while the selection that
-//! admits it stands. Withdrawing the selection, a reconnect or an unreadable
-//! status empties the queue in the same step, so no pulse outlives the
-//! ownership that asked for it and none is sent after a reconnect.
+//! admits it stands. Withdrawing the selection empties the queue in the same
+//! step, so no pulse outlives the ownership that asked for it.
+//!
+//! A reconnect follows managed's `ServiceReactiveLightingLoop`: it keeps the
+//! selection, and with it the input registration, because tearing them down
+//! leaves a visible dead zone on every short pipe reconnect. It empties the
+//! queue, so nothing pressed before the reconnect is sent after it. The Service
+//! checks the ownership of every pulse it receives.
+//!
+//! Each sink the supervisor starts has an epoch. A press carries the epoch of
+//! the sink that observed it, and a press of any other sink is dropped: a sink
+//! that was detached while it was stuck can still deliver keys after the
+//! selection returned and a new sink was started.
 //!
 //! Every change that matters to the sender advances a counter it waits on.
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -18,6 +28,8 @@ use super::queue::{Pulse, Queue};
 struct State {
     selected: Option<KeyboardModel>,
     queue: Queue,
+    /// The epoch of the sink whose presses are accepted.
+    epoch: u64,
 }
 
 pub(crate) struct Feed {
@@ -62,11 +74,16 @@ impl Feed {
         self.changed();
     }
 
-    /// A reconnect or an unreadable status: observe nothing and forget every
-    /// pulse.
-    pub(super) fn unavailable(&self) {
-        self.connected(None);
+    /// A reconnect: the selection stands, what was queued is forgotten.
+    pub(super) fn reconnecting(&self) {
         self.state().queue.clear();
+        self.changed();
+    }
+
+    /// An unreadable or unverified status: observe nothing and forget every
+    /// pulse.
+    pub(super) fn withdrawn(&self) {
+        self.connected(None);
     }
 
     /// The keyboard to observe now.
@@ -74,14 +91,31 @@ impl Feed {
         self.state().selected
     }
 
-    /// A key packet of the keyboard the sink recognized. It lights a slot
-    /// only when that keyboard is the one the status selected and the key has
-    /// a slot, as managed publishes only when `deviceKind` equals the
-    /// verified kind. Called from the sink's thread.
-    pub(super) fn press(&self, device: KeyboardModel, make_code: u16, flags: u16, observed: i64) {
+    /// A new epoch: the presses of every earlier sink are dropped from now on.
+    /// The supervisor takes one before it starts a sink and another when it
+    /// retires it.
+    pub(super) fn next_epoch(&self) -> u64 {
+        let mut state = self.state();
+        state.epoch += 1;
+        state.epoch
+    }
+
+    /// A key packet of the keyboard the sink of `epoch` recognized. It lights
+    /// a slot only when that sink is the current one, that keyboard is the one
+    /// the status selected and the key has a slot, as managed publishes only
+    /// when `deviceKind` equals the verified kind. Called from the sink's
+    /// thread.
+    pub(super) fn press(
+        &self,
+        epoch: u64,
+        device: KeyboardModel,
+        make_code: u16,
+        flags: u16,
+        observed: i64,
+    ) {
         {
             let mut state = self.state();
-            if state.selected != Some(device) {
+            if state.epoch != epoch || state.selected != Some(device) {
                 return;
             }
             let Some(slot) = device.slot(make_code, flags) else {

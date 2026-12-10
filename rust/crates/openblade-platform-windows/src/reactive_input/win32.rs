@@ -153,7 +153,11 @@ impl Win32 for Native {
 
     fn pump(&mut self, on: &mut dyn FnMut(Input)) -> Result<(), Code> {
         let mut route: &mut dyn FnMut(Input) = on;
-        let pointer = (&raw mut route).cast::<c_void>();
+        // The callback is reachable for the whole pump, `GetMessageW` included:
+        // it dispatches the messages that were sent to this thread's window
+        // (WM_INPUT_DEVICE_CHANGE arrives that way) from inside the call.
+        ROUTE.set((&raw mut route).cast::<c_void>());
+        let _unrouted = Unrouted;
         loop {
             let mut message = MSG::default();
             // SAFETY: the loop of the thread that created the window.
@@ -163,15 +167,11 @@ impl Win32 for Native {
                 0 => return Ok(()),
                 _ => (),
             }
-            ROUTE.set(pointer);
-            // SAFETY: `message` was just retrieved on this thread; `route` is
-            // live until this function returns and is reached only through
-            // `deliver`, while this dispatch runs.
+            // SAFETY: `message` was just retrieved on this thread.
             unsafe {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            ROUTE.set(null_mut());
             if FAULTED.replace(false) {
                 return Err(PANICKED);
             }
@@ -210,6 +210,15 @@ impl Win32 for Native {
     }
 }
 
+/// Takes the callback out of reach when the pump ends, on every way out.
+struct Unrouted;
+
+impl Drop for Unrouted {
+    fn drop(&mut self) {
+        ROUTE.set(null_mut());
+    }
+}
+
 /// Hand one input to the running loop's callback.
 fn deliver(input: Input) {
     let route = ROUTE.replace(null_mut());
@@ -217,8 +226,8 @@ fn deliver(input: Input) {
         return;
     }
     // SAFETY: `pump` set this to the address of its live `&mut dyn
-    // FnMut(Input)` for the duration of the dispatch that called us; it was
-    // taken out above, so no second reference exists.
+    // FnMut(Input)` for as long as it runs, and clears it before it returns;
+    // it was taken out above, so no second reference exists.
     let on = unsafe { &mut *route.cast::<&mut dyn FnMut(Input)>() };
     on(input);
     ROUTE.set(route);
@@ -277,7 +286,8 @@ fn read_key(packet: HRAWINPUT) -> Option<Input> {
             header_size,
         )
     };
-    if read == u32::MAX || size < header_size || header.dwType != RIM_TYPEKEYBOARD {
+    // `read` is the number of bytes copied; `size` is the in/out buffer size.
+    if read == u32::MAX || read < header_size || header.dwType != RIM_TYPEKEYBOARD {
         return None;
     }
     let mut raw = RAWINPUT::default();
@@ -293,7 +303,7 @@ fn read_key(packet: HRAWINPUT) -> Option<Input> {
         )
     };
     let keyboard_size = header_size as usize + size_of::<RAWKEYBOARD>();
-    if read == u32::MAX || (size as usize) < keyboard_size || raw.header.hDevice != header.hDevice {
+    if read == u32::MAX || (read as usize) < keyboard_size || raw.header.hDevice != header.hDevice {
         return None;
     }
     // SAFETY: the header says this is a keyboard packet, which fills the

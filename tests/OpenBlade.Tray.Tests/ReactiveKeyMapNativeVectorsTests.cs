@@ -75,6 +75,10 @@ public sealed class ReactiveKeyMapNativeVectorsTests
         @"\\?\HID#VID_1532&PID_02C7&PID_02E0&MI_01#8&2a1b3c4d&0&0000",
         @"\\?\HID#VID_1532&PID_02E0&MI_01&PID_02C7#8&2a1b3c4d&0&0000",
         @"\\?\HID#VID_1532&PID_02E0&MI_01&PID_02A0#8&2a1b3c4d&0&0000",
+        // An excluded identity wins wherever it appears: managed tests those first.
+        @"\\?\HID#VID_1532&PID_02A0&MI_01#VID_1532&PID_02E0&MI_01",
+        @"\\?\HID#VID_1532&PID_02C7&MI_01#VID_1532&PID_02E0&MI_01",
+        @"\\?\HID#VID_1532&PID_02C5&MI_01#VID_1532&PID_02C6&MI_01",
         @"\\?\HID#VID_1532&PID_02C6&MI_01&PID_02E0#8&2a1b3c4d&0&0000",
         @"\\?\HID#VID_046D&PID_C534&MI_01#7&1f2e3d4c&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}",
         @"\\?\HID#VID_1532&PID_0084&MI_01#7&1f2e3d4c&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}",

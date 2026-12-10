@@ -52,7 +52,8 @@ fn decode(model: Option<&str>, ownership: Option<Value>) -> Option<KeyboardModel
 }
 
 fn press(feed: &Feed, device: KeyboardModel, make_code: u16, observed: i64) {
-    feed.press(device, make_code, 0, observed);
+    // Epoch 0 is the feed's first, before any sink was started.
+    feed.press(0, device, make_code, 0, observed);
 }
 
 fn pulse(slot: u8, observed: i64) -> Pulse {
@@ -102,7 +103,7 @@ fn an_unverified_or_unserved_model_selects_nothing() {
 }
 
 #[test]
-fn a_published_status_reaches_the_feed_and_a_reconnect_withdraws_it() {
+fn a_reconnect_keeps_the_selection_and_a_later_status_withdraws_it() {
     let feed = Feed::default();
     let (_pipes, initial) = fixture_initial().unwrap();
     let update = StatusUpdate::Opened(initial);
@@ -110,7 +111,11 @@ fn a_published_status_reaches_the_feed_and_a_reconnect_withdraws_it() {
     // The fixture status carries no key-triggered ownership.
     assert_eq!(feed.selected(), None);
     feed.connected(Some(KeyboardModel::Rz09_0581));
+    // A reconnect keeps what the last status selected, as managed does.
     super::publish_status(&feed, &StatusUpdate::Reconnecting, || Ok(())).unwrap();
+    assert_eq!(feed.selected(), Some(KeyboardModel::Rz09_0581));
+    // The next real status that no longer qualifies withdraws it.
+    super::publish_status(&feed, &update, || Ok(())).unwrap();
     assert_eq!(feed.selected(), None);
     // A status that fails verification is withdrawn too, and ends the watcher.
     feed.connected(Some(KeyboardModel::Rz09_0581));
@@ -157,9 +162,9 @@ fn a_key_without_a_slot_is_discarded() {
     let feed = Feed::default();
     feed.connected(Some(KeyboardModel::Rz09_0581));
     // A break code, a zero make code and a code the map does not name.
-    feed.press(KeyboardModel::Rz09_0581, A_MAKE, 1, 1);
-    feed.press(KeyboardModel::Rz09_0581, 0, 0, 2);
-    feed.press(KeyboardModel::Rz09_0581, 0x7FFF, 0, 3);
+    feed.press(0, KeyboardModel::Rz09_0581, A_MAKE, 1, 1);
+    feed.press(0, KeyboardModel::Rz09_0581, 0, 0, 2);
+    feed.press(0, KeyboardModel::Rz09_0581, 0x7FFF, 0, 3);
     assert!(feed.is_empty());
 }
 
@@ -180,16 +185,33 @@ fn the_pulses_stop_when_the_ownership_is_withdrawn() {
 }
 
 #[test]
-fn no_pulse_is_stale_after_a_reconnect() {
+fn a_reconnect_clears_the_queue_and_keeps_the_selection() {
     let feed = Feed::default();
     feed.connected(Some(KeyboardModel::Rz09_0581));
     press(&feed, KeyboardModel::Rz09_0581, A_MAKE, 1);
-    feed.unavailable();
-    // The same ownership published again after the reconnect starts empty.
-    feed.connected(Some(KeyboardModel::Rz09_0581));
+    feed.reconnecting();
+    // Nothing pressed before the reconnect is left to send.
     assert_eq!(feed.next(), None);
+    // The selection stands, so the next press counts without a new status.
+    assert_eq!(feed.selected(), Some(KeyboardModel::Rz09_0581));
     press(&feed, KeyboardModel::Rz09_0581, A_MAKE, 2);
     assert_eq!(feed.next().map(|pulse| pulse.observed), Some(2));
+}
+
+#[test]
+fn the_presses_of_a_retired_sink_are_dropped() {
+    let feed = Feed::default();
+    feed.connected(Some(KeyboardModel::Rz09_0581));
+    let first = feed.next_epoch();
+    feed.press(first, KeyboardModel::Rz09_0581, A_MAKE, 0, 1);
+    assert_eq!(feed.next().map(|pulse| pulse.observed), Some(1));
+    // The sink is retired and a new one started: a stale worker is ignored.
+    let _retired = feed.next_epoch();
+    let second = feed.next_epoch();
+    feed.press(first, KeyboardModel::Rz09_0581, A_MAKE, 0, 2);
+    assert!(feed.is_empty());
+    feed.press(second, KeyboardModel::Rz09_0581, A_MAKE, 0, 3);
+    assert_eq!(feed.next().map(|pulse| pulse.observed), Some(3));
 }
 
 #[test]
@@ -310,6 +332,20 @@ async fn a_press_that_arrives_while_the_sender_waits_is_sent() {
         () = settle() => (),
     }
     assert_eq!(sent.borrow().pulses.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_queued_pulse_is_sent_after_a_reconnect() {
+    let feed = Feed::default();
+    feed.connected(Some(KeyboardModel::Rz09_0581));
+    press(&feed, KeyboardModel::Rz09_0581, A_MAKE, 1);
+    feed.reconnecting();
+    let (sent, send) = script(Vec::new());
+    tokio::select! {
+        _ = send_pulses(&feed, send, || Ok(()), |_| ()) => panic!("the sender never ends"),
+        () = settle() => (),
+    }
+    assert!(sent.borrow().pulses.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -512,6 +548,11 @@ impl Supervised {
         self.platform.lock().unwrap().started
     }
 
+    /// The callback of the `index`th sink started, as its thread calls it.
+    fn emit_from(&self, index: usize, event: Event<KeyboardModel>) {
+        (self.platform.lock().unwrap().sinks[index])(event);
+    }
+
     /// The sink's callback, as the platform's sink thread calls it.
     fn emit(&self, event: Event<KeyboardModel>) {
         (self.platform.lock().unwrap().sinks.last().unwrap())(event);
@@ -548,18 +589,42 @@ async fn withdrawing_the_ownership_unregisters_the_input_and_returning_registers
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_reconnect_unregisters_the_input_and_the_next_ownership_starts_a_fresh_one() {
+async fn a_reconnect_keeps_the_input_registered_and_drops_what_was_queued() {
     let mut supervised = supervised(Platform::default());
     supervised.feed.connected(Some(KeyboardModel::Rz09_0581));
     settle().await;
     supervised.emit(key(KeyboardModel::Rz09_0581, A_MAKE, 1));
-    supervised.feed.unavailable();
+    super::publish_status(&supervised.feed, &StatusUpdate::Reconnecting, || Ok(())).unwrap();
+    settle().await;
+    // The registration is kept, with no dead zone, and was not started again.
+    assert_eq!((supervised.started(), supervised.live()), (1, 1));
+    // The press queued before the reconnect is not sent after it.
+    assert_eq!(supervised.feed.next(), None);
+    // The same sink still delivers the presses that follow.
+    supervised.emit(key(KeyboardModel::Rz09_0581, A_MAKE, 2));
+    assert_eq!(supervised.feed.next().map(|pulse| pulse.observed), Some(2));
+    // A later status without key-triggered ownership withdraws the input.
+    supervised.feed.connected(None);
     settle().await;
     assert_eq!(supervised.live(), 0);
-    // The press queued before the reconnect is gone.
+    supervised.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_keys_of_a_detached_sink_are_dropped_after_the_selection_returns() {
+    let mut supervised = supervised(Platform::default());
     supervised.feed.connected(Some(KeyboardModel::Rz09_0581));
     settle().await;
+    supervised.feed.connected(None);
+    settle().await;
+    supervised.feed.connected(Some(KeyboardModel::Rz09_0581));
+    settle().await;
+    assert_eq!(supervised.started(), 2);
+    // The first sink was retired, but a worker that was stuck may still call it.
+    supervised.emit_from(0, key(KeyboardModel::Rz09_0581, A_MAKE, 1));
     assert_eq!(supervised.feed.next(), None);
+    supervised.emit_from(1, key(KeyboardModel::Rz09_0581, A_MAKE, 2));
+    assert_eq!(supervised.feed.next().map(|pulse| pulse.observed), Some(2));
     supervised.finish().await;
 }
 

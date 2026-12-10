@@ -56,11 +56,31 @@ sink) and `tools/openblade-windows-host/src/session_native/lighting/reactive/`
   drops the oldest pulse when it is full. The sender drains it in order, one
   `pulseReactiveKey` per pulse on the role's own stream pipe, and reports the
   overflow once.
-- **Withdrawal.** The selection and the queue share one lock, so a pulse can
-  only be queued while the selection that admits it stands. Withdrawing the
-  ownership, a reconnect or an unreadable status empties the queue in the same
-  step, and unregisters the input. No pulse is sent after the ownership is
-  withdrawn, and none survives a reconnect.
+- **Withdrawal and reconnect.** The selection and the queue share one lock, so
+  a pulse can only be queued while the selection that admits it stands. A
+  status that no longer names key-triggered ownership or a served model, a
+  status that fails verification, or the end of the role withdraws the
+  selection, empties the queue in the same step and unregisters the input. A
+  status reconnect follows managed (`ServiceReactiveLightingLoop` keeps its
+  Raw Input window and its last ownership across `Reconnecting` and stream
+  failures, because tearing them down leaves a visible dead zone on every
+  short pipe reconnect): the selection and the registration stay, and the
+  queue is emptied, so nothing pressed before the reconnect is sent after it.
+  The Service checks the ownership of every pulse it receives.
+- **Sink epochs.** Each sink the supervisor starts has an epoch, and the feed
+  drops a press whose epoch is not the current one. The epoch changes when a
+  sink is started and again when it is retired, so keys that a worker delivers
+  after a stop detached it never reach the queue of a later sink.
+- **One owner for keyboard 1/6.** Windows keeps a single Raw Input registration
+  per process for usage page 1, usage 6, and `RIDEV_REMOVE` removes it for the
+  whole process. The platform crate therefore has one process-wide owner token
+  (`reactive_input::KEYBOARD_INPUT`). A sink takes it before it registers and
+  gives it back only after its own removal. While a worker that a stop detached
+  is still stuck, it still holds the token, so a new sink fails with
+  `ERROR_BUSY` (reported as `WatchFailed`) and is retried, instead of
+  registering under a worker that would then remove the new entry. Any other
+  component of the Agent that registers keyboard 1/6, such as a future native
+  SnapTap delivery monitor, must go through the same owner.
 - **Stop.** The supervisor starts the sink and returns before the Win32 setup
   finishes, then waits for the setup result beside the stop, so a message loop
   that hangs cannot block the Agent's stop. Stopping asks the worker to close
@@ -70,7 +90,7 @@ sink) and `tools/openblade-windows-host/src/session_native/lighting/reactive/`
   registration is removed with `RIDEV_REMOVE` and a null target, and the window
   and the class are destroyed by the thread that created them. A panic in the
   worker or in a window procedure is caught; it ends the watch, and the role
-  starts it again after two seconds.
+  starts it again after one second (managed `FailureRetryDelay`).
 
 ## Deviations from managed
 
@@ -86,9 +106,16 @@ sink) and `tools/openblade-windows-host/src/session_native/lighting/reactive/`
    repeats.
 3. **Transient availability.** Managed `ServiceReactiveLightingLoop` has a
    branch that treats a short unavailable status as still enabled. The native
-   role does not port it: an unreadable status withdraws input at once, and the
-   next verified status enables it again.
-4. **Registration.** Managed registers the whole generic desktop usage page
+   role does not port that branch. A reconnect keeps the registration, as
+   managed does. A status that fails verification, which ends the status
+   watcher with the loss of the origin, withdraws input at once.
+4. **In-flight pulse.** `StreamChannel` retries a request once on a new pipe.
+   A pulse that was being sent when the pipe broke may therefore still be
+   completed after a reconnect, as in managed. The queue behind it is dropped.
+5. **Raw Input callback.** The message pump keeps the callback reachable
+   for the whole loop, so a device change sent from inside `GetMessageW` is
+   not lost. Managed has no equivalent restriction to port.
+6. **Registration.** Managed registers the whole generic desktop usage page
    and filters in code. The native sink registers keyboard usage 1/6 only; a
    keyboard is a keyboard on either path, and fewer packets reach the sink.
 

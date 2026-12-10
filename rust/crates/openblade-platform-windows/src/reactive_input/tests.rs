@@ -3,13 +3,22 @@
 use std::{
     sync::{
         Arc, Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, channel},
     },
     thread,
     time::{Duration, Instant},
 };
 
-use super::{Code, Device, Event, Input, Key, Poster, Router, Watch, Win32, Window, spawn};
+use super::{
+    BUSY, Code, Device, Environment, Event, Input, Key, Owner, Poster, Router, Watch, Win32,
+    Window, spawn,
+};
+
+/// A registration owner of this test alone, as the process has one.
+fn owner() -> Owner {
+    Box::leak(Box::new(AtomicBool::new(false)))
+}
 
 const WAIT: Duration = Duration::from_secs(5);
 /// The window the script creates.
@@ -88,6 +97,8 @@ struct Fake {
     fail: Option<&'static str>,
     inputs: Vec<Input>,
     pump: Pump,
+    /// The owner that must still be held when the registration is removed.
+    held_at_removal: Option<Owner>,
     /// The class registration waits for this, like a Win32 that never answers.
     hold_setup: Option<Receiver<()>>,
 }
@@ -100,6 +111,7 @@ impl Fake {
             inputs: Vec::new(),
             pump: Pump::UntilClosed,
             hold_setup: None,
+            held_at_removal: None,
         }
     }
 
@@ -150,6 +162,12 @@ impl Win32 for Fake {
     }
 
     fn remove_input(&mut self) {
+        if let Some(owner) = self.held_at_removal {
+            assert!(
+                owner.load(Ordering::SeqCst),
+                "the owner was given back early"
+            );
+        }
         self.log.push("remove_input");
     }
 
@@ -203,7 +221,7 @@ fn clock() -> i64 {
 #[test]
 fn opening_registers_the_class_the_window_and_the_input_in_order() {
     let log = Arc::new(Log::default());
-    let mut window = Window::new(Fake::new(&log));
+    let mut window = Window::new(Fake::new(&log), owner());
     assert!(window.open().is_ok());
     assert_eq!(
         log.calls(),
@@ -222,10 +240,13 @@ fn a_failed_step_releases_exactly_the_steps_before_it() {
         ),
     ] {
         let log = Arc::new(Log::default());
-        let mut window = Window::new(Fake {
-            fail: Some(failing),
-            ..Fake::new(&log)
-        });
+        let mut window = Window::new(
+            Fake {
+                fail: Some(failing),
+                ..Fake::new(&log)
+            },
+            owner(),
+        );
         assert_eq!(window.open().err(), Some(7), "{failing}");
         let calls = log.calls();
         let at = calls.iter().position(|call| *call == failing).unwrap();
@@ -239,7 +260,7 @@ fn a_failed_step_releases_exactly_the_steps_before_it() {
 #[test]
 fn closing_unregisters_the_input_then_destroys_the_window_and_the_class_once() {
     let log = Arc::new(Log::default());
-    let mut window = Window::new(Fake::new(&log));
+    let mut window = Window::new(Fake::new(&log), owner());
     assert!(window.open().is_ok());
     window.close();
     window.close();
@@ -252,7 +273,7 @@ fn closing_unregisters_the_input_then_destroys_the_window_and_the_class_once() {
 #[test]
 fn the_waker_posts_to_the_window_until_it_is_closed() {
     let log = Arc::new(Log::default());
-    let mut window = Window::new(Fake::new(&log));
+    let mut window = Window::new(Fake::new(&log), owner());
     let Ok(waker) = window.open() else {
         panic!("the window opens");
     };
@@ -443,20 +464,29 @@ struct Started {
 }
 
 fn start(fake: Fake, stop_wait: Duration) -> Started {
-    start_with(fake, stop_wait, |_| ())
+    start_owned(fake, stop_wait, owner())
+}
+
+fn start_owned(fake: Fake, stop_wait: Duration, owner: Owner) -> Started {
+    start_with(fake, stop_wait, owner, |_| ())
 }
 
 fn start_with(
     fake: Fake,
     stop_wait: Duration,
+    owner: Owner,
     on_event: impl Fn(&Event<u8>) + Send + 'static,
 ) -> Started {
     let (events_tx, events) = channel();
     let (opened_tx, opened) = channel();
     let watch = spawn(
+        Environment {
+            owner,
+            clock,
+            stop_wait,
+        },
         move || fake,
         resolve,
-        clock,
         classify,
         move |event| {
             on_event(&event);
@@ -465,7 +495,6 @@ fn start_with(
         move |result| {
             let _ = opened_tx.send(result);
         },
-        stop_wait,
     )
     .unwrap();
     Started {
@@ -580,6 +609,7 @@ fn a_panic_in_the_callback_ends_the_watch_and_never_unwinds_out_of_the_worker() 
             ..Fake::new(&log)
         },
         WAIT,
+        owner(),
         |event| {
             assert!(matches!(event, Event::Ended), "the callback panics");
         },
@@ -600,11 +630,13 @@ fn a_stop_while_the_loop_is_busy_leaves_the_worker_to_finish_alone() {
         Duration::from_millis(100),
     );
     assert_eq!(started.opened.recv_timeout(WAIT), Ok(Ok(())));
+    // The loop is running, so the stop finds it busy.
+    log.until("pump");
     let before = Instant::now();
     drop(started.watch);
     // The stop gave up after its wait, with the window still held by the worker.
     assert!(before.elapsed() < WAIT);
-    assert!(!log.calls().contains(&"remove_input"));
+    assert!(!log.calls().contains(&"remove_input"), "{:?}", log.calls());
     release.send(()).unwrap();
     // Once the loop returns, the worker releases its own window.
     let calls = log.until("unregister_class");
@@ -658,4 +690,102 @@ fn dropping_the_sender_of_events_cannot_hold_the_worker() {
     drop(started.events);
     drop(started.watch);
     log.until("unregister_class");
+}
+
+// The process-wide registration owner.
+
+#[test]
+fn a_window_that_cannot_take_the_owner_registers_nothing_and_leaves_it_alone() {
+    let owner = owner();
+    owner.store(true, Ordering::SeqCst);
+    let log = Arc::new(Log::default());
+    let mut window = Window::new(Fake::new(&log), owner);
+    assert_eq!(window.open().err(), Some(BUSY));
+    // It releases what it made, never touches the registration it does not
+    // hold, and the other holder keeps the owner.
+    assert_eq!(
+        log.calls(),
+        [
+            "register_class",
+            "create_window",
+            "destroy_window",
+            "unregister_class"
+        ]
+    );
+    assert!(owner.load(Ordering::SeqCst));
+}
+
+#[test]
+fn the_owner_is_given_back_only_after_the_removal() {
+    let owner = owner();
+    let log = Arc::new(Log::default());
+    let mut window = Window::new(
+        Fake {
+            held_at_removal: Some(owner),
+            ..Fake::new(&log)
+        },
+        owner,
+    );
+    assert!(window.open().is_ok());
+    assert!(owner.load(Ordering::SeqCst));
+    window.close();
+    assert!(!owner.load(Ordering::SeqCst));
+    // A second window may now register.
+    let mut next = Window::new(Fake::new(&log), owner);
+    assert!(next.open().is_ok());
+    next.close();
+}
+
+#[test]
+fn a_failed_registration_gives_the_owner_back() {
+    let owner = owner();
+    let log = Arc::new(Log::default());
+    let mut window = Window::new(
+        Fake {
+            fail: Some("register_input"),
+            ..Fake::new(&log)
+        },
+        owner,
+    );
+    assert_eq!(window.open().err(), Some(7));
+    assert!(!owner.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_new_sink_cannot_register_while_a_detached_one_still_holds_the_entry() {
+    let owner = owner();
+    let first_log = Arc::new(Log::default());
+    let (release, busy) = channel();
+    let first = start_owned(
+        Fake {
+            pump: Pump::Busy(busy),
+            ..Fake::new(&first_log)
+        },
+        Duration::from_millis(50),
+        owner,
+    );
+    assert_eq!(first.opened.recv_timeout(WAIT), Ok(Ok(())));
+    first_log.until("pump");
+    // The stop gives up on the busy worker and detaches it.
+    drop(first.watch);
+    assert!(!first_log.calls().contains(&"remove_input"));
+    // The successor is refused while the detached worker holds the entry.
+    let second_log = Arc::new(Log::default());
+    let second = start_owned(Fake::new(&second_log), WAIT, owner);
+    assert_eq!(second.opened.recv_timeout(WAIT), Ok(Err(BUSY)));
+    assert!(!second_log.calls().contains(&"register_input"));
+    drop(second.watch);
+    // The detached worker removes its own registration, then frees the entry,
+    // and only then may a successor register.
+    release.send(()).unwrap();
+    first_log.until("unregister_class");
+    let third_log = Arc::new(Log::default());
+    let third = start_owned(Fake::new(&third_log), WAIT, owner);
+    assert_eq!(third.opened.recv_timeout(WAIT), Ok(Ok(())));
+    drop(third.watch);
+    assert!(
+        third_log.calls().contains(&"register_input"),
+        "{:?}",
+        third_log.calls()
+    );
 }

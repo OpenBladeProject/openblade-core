@@ -49,6 +49,24 @@ mod win32;
 /// A failed Win32 call: its `GetLastError`.
 pub type Code = u32;
 
+/// `ERROR_BUSY`: another sink of this process still holds the keyboard Raw
+/// Input registration. The caller retries.
+const BUSY: Code = 170;
+
+/// Who owns the process-wide keyboard (usage 1/6) Raw Input registration.
+/// Windows keeps one registration per process and usage, and `RIDEV_REMOVE`
+/// removes it for the whole process, so two sinks, or this one and any other
+/// user of that usage, cannot both hold it. A sink takes the owner before it
+/// registers and gives it back only after its own removal. A worker that a
+/// stop detached while it was stuck still holds it until it returns, and a
+/// successor that wants it fails with [`BUSY`] and is retried, instead of
+/// registering under a worker that will then remove the successor's entry.
+/// Any other component of the Agent that registers keyboard 1/6 must go
+/// through this owner.
+type Owner = &'static AtomicBool;
+
+static KEYBOARD_INPUT: AtomicBool = AtomicBool::new(false);
+
 /// Managed `ShutdownTimeout`.
 pub const STOP_WAIT: Duration = Duration::from_secs(5);
 
@@ -130,16 +148,21 @@ struct Window<A: Win32> {
     /// window that is gone.
     handle: Arc<Mutex<Option<isize>>>,
     class: bool,
+    /// This window holds the process-wide registration owner.
+    owned: bool,
     registered: bool,
+    owner: Owner,
 }
 
 impl<A: Win32> Window<A> {
-    fn new(api: A) -> Self {
+    fn new(api: A, owner: Owner) -> Self {
         Self {
             api,
             handle: Arc::new(Mutex::new(None)),
             class: false,
+            owned: false,
             registered: false,
+            owner,
         }
     }
 
@@ -170,6 +193,15 @@ impl<A: Win32> Window<A> {
         self.class = true;
         let window = self.api.create_window()?;
         *self.handle() = Some(window);
+        // Only one sink of the process may hold the registration.
+        if self
+            .owner
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(BUSY);
+        }
+        self.owned = true;
         self.api.register_input(window)?;
         self.registered = true;
         Ok(())
@@ -187,6 +219,10 @@ impl<A: Win32> Window<A> {
         let window = self.handle().take();
         if std::mem::take(&mut self.registered) {
             self.api.remove_input();
+        }
+        // Given back only after this window's own removal.
+        if std::mem::take(&mut self.owned) {
+            self.owner.store(false, Ordering::Release);
         }
         if let Some(window) = window {
             self.api.destroy_window(window);
@@ -317,27 +353,44 @@ pub fn watch_keyboards<D: Copy + Send + 'static>(
     opened: impl FnOnce(Result<(), Code>) + Send + 'static,
 ) -> Result<Watch, Code> {
     spawn(
+        Environment {
+            owner: &KEYBOARD_INPUT,
+            clock: win32::observed_now,
+            stop_wait: STOP_WAIT,
+        },
         win32::Native::new,
         win32::device_path,
-        win32::observed_now,
         classify,
         publish,
         opened,
-        STOP_WAIT,
     )
+}
+
+/// What a watch takes from its surroundings, so a test can supply its own.
+struct Environment {
+    /// The process-wide registration owner.
+    owner: Owner,
+    /// The timestamp of a key.
+    clock: fn() -> i64,
+    /// How long a stop waits for the worker.
+    stop_wait: Duration,
 }
 
 /// The watch over any Win32 surface. `make` builds it on the worker thread, as
 /// it must live on the thread that uses it.
 fn spawn<A: Win32, D: Copy + Send + 'static>(
+    environment: Environment,
     make: impl FnOnce() -> A + Send + 'static,
     mut resolve: impl FnMut(Device) -> Result<Option<String>, Code> + Send + 'static,
-    clock: fn() -> i64,
     classify: impl Fn(&str) -> Option<D> + Send + 'static,
     publish: impl Fn(Event<D>) + Send + 'static,
     opened: impl FnOnce(Result<(), Code>) + Send + 'static,
-    stop_wait: Duration,
 ) -> Result<Watch, Code> {
+    let Environment {
+        owner,
+        clock,
+        stop_wait,
+    } = environment;
     let control = Arc::new(Control {
         stop: AtomicBool::new(false),
         waker: Mutex::new(None),
@@ -348,7 +401,7 @@ fn spawn<A: Win32, D: Copy + Send + 'static>(
         .name("OpenBlade reactive input".into())
         .spawn(move || {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
-                let mut window = Closing(Window::new(make()));
+                let mut window = Closing(Window::new(make(), owner));
                 match window.0.open() {
                     Ok(waker) => {
                         worker_control.attach(waker);

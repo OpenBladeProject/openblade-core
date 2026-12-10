@@ -54,24 +54,28 @@ mod wire;
 
 pub(crate) use feed::Feed;
 
-/// Managed's retry interval for a source that failed to start.
-const WATCH_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+/// Managed `FailureRetryDelay` of `ServiceReactiveLightingLoop`: how long a
+/// sink that failed or ended waits before it is started again.
+const WATCH_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// The `HRESULT` of a sink whose setup ended without reporting (`E_FAIL`).
 const SETUP_LOST: u32 = 0x8000_4005;
 
 /// Hand a verified, fresh status to the feed, as managed hands every
 /// connected status to its loop and every reconnect to `Reconnecting`. A
-/// status that fails verification marks the feed unavailable and then ends
-/// the watcher with its error.
+/// reconnect keeps the selection and forgets the queued pulses, as managed's
+/// loop keeps its Raw Input window across short pipe reconnects. A status that
+/// fails verification withdraws the selection and then ends the watcher with
+/// its error.
 pub(crate) fn publish_status(
     feed: &Feed,
     update: &StatusUpdate,
     verify: impl Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let snapshot = verified(update, verify);
-    match snapshot.as_ref().ok().copied().flatten() {
-        Some(snapshot) => feed.connected(status::decode(&snapshot.lighting_reactive())),
-        None => feed.unavailable(),
+    match &snapshot {
+        Ok(Some(snapshot)) => feed.connected(status::decode(&snapshot.lighting_reactive())),
+        Ok(None) => feed.reconnecting(),
+        Err(_) => feed.withdrawn(),
     }
     snapshot.map(drop)
 }
@@ -228,10 +232,14 @@ async fn supervise<W>(
         let signals = Arc::new(Signals {
             ended: Notify::new(),
         });
+        // The presses of this sink only count while it is the current one.
+        let epoch = feed.next_epoch();
         let sink = {
             let (feed, signals) = (Arc::clone(feed), Arc::clone(&signals));
             Box::new(move |event: Event<KeyboardModel>| match event {
-                Event::Key(key) => feed.press(key.device, key.make_code, key.flags, key.observed),
+                Event::Key(key) => {
+                    feed.press(epoch, key.device, key.make_code, key.flags, key.observed);
+                }
                 Event::Ended => signals.ended.notify_one(),
             })
         };
@@ -263,8 +271,11 @@ async fn supervise<W>(
                                 }
                             }
                         };
-                        // Unregister the input before anything else happens.
+                        // Unregister the input before anything else happens, and
+                        // stop counting whatever a worker that is still busy
+                        // delivers.
                         drop(watch);
+                        feed.next_epoch();
                         if withdrawn {
                             continue;
                         }
