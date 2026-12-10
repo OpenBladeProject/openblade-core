@@ -609,6 +609,12 @@ jobs:
           # its observation and battery update with the renderer ownership, and
           # the triggers, whose suspend and resume end the renderer unpublished.
           $lightingPolicyTemporary = @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-temporary-charge-v1,service-profile-triggers-v1')
+          # The host-rendered keyboard effects (slice L4c) alone, beside the
+          # profiles, whose refresh rate paces them, and beside the policy,
+          # whose ownership states they publish.
+          $lightingEffects = @('openblade-windows-service-candidate', 'service-lighting-effects-v2')
+          $lightingEffectsProfiles = @('openblade-windows-service-candidate', 'service-lighting-effects-v2,service-profiles-v1')
+          $lightingEffectsPolicy = @('openblade-windows-service-candidate', 'service-lighting-effects-v2,service-lighting-policy-v1')
           # One-shot laptop controls on RZ09-0581 over the scripted mutation
           # lane, alone, with the export, which records each executed
           # request, and beside keyboard lighting, which shares the recipe's
@@ -883,6 +889,13 @@ jobs:
               ($lightingPolicyOneShot + 'lighting_suppression'),
               ($lightingPolicyTemporary + 'lighting_policy'),
               ($lightingPolicyTemporary + 'temporary_charge'),
+              ($lightingEffects + 'lighting'),
+              ($lightingEffects + 'native_package'),
+              ($lightingEffects + 'service_status::capability'),
+              ($lightingEffectsProfiles + 'lighting'),
+              ($lightingEffectsProfiles + 'profiles::'),
+              ($lightingEffectsPolicy + 'lighting'),
+              ($lightingEffectsPolicy + 'lighting_policy'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),
               ($oneShot + 'laptop_control_guard'),
@@ -1123,6 +1136,9 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-firmware-override-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-temporary-charge-v1,service-profile-triggers-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-effects-v2'),
+              @('openblade-windows-service-candidate', 'service-lighting-effects-v2,service-profiles-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-effects-v2,service-lighting-policy-v1'),
               @('openblade-windows-service-candidate', 'service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-v1,service-one-shot-laptop-controls-v1'),
