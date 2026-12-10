@@ -125,13 +125,17 @@ public sealed partial class ServiceControlRuntimeTests
         await context.Runtime.SetFanStopModeAsync(FanStopMode.Stop, () => true, default);
         client.Complete();
         client.Notify();
+        // GetStatus projects the controller live, so it reports Automatic as soon
+        // as the background pump's reconcile accepts the released snapshot. The
+        // pump records the transition later, in PublishFanStopOutcome. Wait for
+        // that record, the publication's last observable step, not the state.
+        bool Published() => context.History.Snapshot().CommandResults.Any(
+            item => item.Detail?.Contains("Fan Stop/Auto Automatic", StringComparison.Ordinal) == true);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (context.Runtime.GetStatus().FanStopStatus.State != FanStopState.Automatic)
-        { await Task.Delay(10, deadline.Token); }
+        while (!Published()) { await Task.Delay(10, deadline.Token); }
+        Assert.Equal(FanStopState.Automatic, context.Runtime.GetStatus().FanStopStatus.State);
         Assert.Equal(0, client.AutoCalls);
         Assert.Equal(1, context.Provider.GuardianLease.Disposals);
-        Assert.Contains(context.History.Snapshot().CommandResults,
-            item => item.Detail?.Contains("Fan Stop/Auto Automatic", StringComparison.Ordinal) == true);
     }
 
     [Fact]
