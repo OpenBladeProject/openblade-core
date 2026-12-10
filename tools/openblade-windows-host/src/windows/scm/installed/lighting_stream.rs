@@ -10,9 +10,9 @@
 //! recalled (`MatrixStream::retire`) and the operation gate is released. An
 //! open that outlasts its budget is recalled and cancelled the same way, and
 //! the request refuses before any setter.
-use super::super::{
-    Fresh, Runtime, is_competing_controller, is_fatal_admission, verify_retained_failure,
-};
+#[cfg(not(feature = "service-lighting-restore-v1"))]
+use super::super::is_competing_controller;
+use super::super::{Fresh, Runtime, is_fatal_admission, verify_retained_failure};
 use super::{Session, Unwritten};
 use crate::discovery::performance::{Animation, MatrixReport, MatrixStream, stream_report};
 use std::{cell::Cell, io, rc::Rc, sync::Arc, time::Duration};
@@ -225,6 +225,9 @@ impl Runtime {
                     .then(|| Clean::new(fresh, now))
             }
             Err(error) if is_fatal_admission(&error) => return Err(error),
+            // With the restore slice the automatic capture decided the
+            // controller's yield above, and its refusals carry no controller.
+            #[cfg(not(feature = "service-lighting-restore-v1"))]
             Err(error) if is_competing_controller(&error) => {
                 self.lighting.retire();
                 return Ok(());

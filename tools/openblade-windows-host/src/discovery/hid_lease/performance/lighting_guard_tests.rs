@@ -515,9 +515,10 @@ fn the_lighting_restore_builds_no_command() {
 /// override policy, a present competing controller are chosen only by the
 /// lighting ownership (`Runtime::capture_automatic`), built only by the
 /// capture factory (`LightingGuard::capture`, `FrameGuard::capture_beside`)
-/// and the Windows guard it calls (`WindowsGuard::capture_lighting`), so no
-/// thermal, battery or other writer can reach them, by the enum or by a
-/// direct call. Documentation and the definitions may name them.
+/// and the Windows guard it calls (`WindowsGuard::capture_lighting`, the one
+/// caller of `Gates::lighting`), so no thermal, battery or other writer can
+/// reach them, by the enum or by a direct call. Documentation and the
+/// definitions may name them.
 #[test]
 fn only_the_lighting_ownership_chooses_the_lighting_captures() {
     const INSTALLED: &str = "tools/openblade-windows-host/src/windows/scm/installed/";
@@ -554,4 +555,5 @@ fn only_the_lighting_ownership_chooses_the_lighting_captures() {
         users(&["capture_lighting("]),
         ["lighting_restore.rs", "thermal_native.rs"]
     );
+    assert_eq!(users(&["Gates::lighting("]), ["thermal_native.rs"]);
 }
