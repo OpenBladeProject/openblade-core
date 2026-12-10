@@ -739,6 +739,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // The host lighting input after it.
     #[cfg(feature = "service-lighting-input-v1")]
     let expected = format!("{expected},service-lighting-input-v1");
+    // The lighting ownership and restore after it.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    let expected = format!("{expected},service-lighting-restore-v1");
     // The one-shot laptop controls after it.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     let expected = format!("{expected},service-one-shot-laptop-controls-v1");

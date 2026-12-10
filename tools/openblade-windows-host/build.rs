@@ -278,6 +278,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the lighting ownership and restore (slice L4e), under the same rule.
+        let capabilities = if role == "service" && has("service-lighting-restore-v1") {
+            format!("{capabilities},service-lighting-restore-v1")
+        } else {
+            capabilities
+        };
         // Nor the one-shot laptop controls, under the same rule.
         let capabilities = if role == "service" && has("service-one-shot-laptop-controls-v1") {
             format!("{capabilities},service-one-shot-laptop-controls-v1")
