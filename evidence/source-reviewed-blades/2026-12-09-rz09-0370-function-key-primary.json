@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-09",
+  "trackingIssue": "https://github.com/OpenBladeProject/openblade-core/issues/1038",
+  "baseCoreRevision": "5fa60f4de0e435eb8f7d0d23cb1b030e8f07feef",
+  "model": {
+    "modelNumber": "RZ09-0370",
+    "productName": "Blade 14 - RZ09-0370",
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "0270"
+    },
+    "vendorProductId": 624
+  },
+  "feature": "Function Key Primary (function keys or multimedia keys first)",
+  "decision": "NotEstablished",
+  "sourceHandling": "Static vendor sources were read as inert data. No vendor code, driver or installer was executed, and no USB capture or Synapse Observer recording was used. Hashes are of the original served bytes; offsets are zero-based UTF-8 byte offsets into those bytes.",
+  "physicalValidationPerformed": false,
+  "vendorSources": [
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/main.c661207b6abe5eb319cb.js",
+      "sha256": "50dff3488639f22bd3890596a047378d14cb52334a49eddceddafc7eaf0669c2",
+      "findings": [
+        {
+          "offsetUtf8": 155542,
+          "finding": "Product 624 runtimeData sets isChromaDevice, hasColorProfiles, hasAdapterWattageLevel and hasGPUmode only."
+        },
+        {
+          "offsetUtf8": 130887,
+          "finding": "The functionLighting feature is registered only when runtimeData.functionLighting is set; product 624 does not set it."
+        },
+        {
+          "offsetUtf8": 131753,
+          "finding": "The persistentInHardware feature is registered only when runtimeData.persistentInHardware is set; product 624 does not set it."
+        },
+        {
+          "offsetUtf8": 142769,
+          "finding": "Device category is SYSTEM."
+        },
+        {
+          "offsetUtf8": 148775,
+          "finding": "Report 4 is razerKeyReportID and report 5 is hardwareEventReportID."
+        },
+        {
+          "offsetUtf8": 148552,
+          "finding": "Default and profile functionKeyPrimary is \"func\" (offsets 148552 and 148956)."
+        },
+        {
+          "offsetUtf8": null,
+          "finding": "The string useFunctionKeySwap does not occur in this module."
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/6737.6b47e5cb8059a1bdacfb.js",
+      "sha256": "c36efb8bd1f15dc65f8c235895efa5f20a59d71d45bc6d22bf92d88c9c8d79f7",
+      "findings": [
+        {
+          "offsetUtf8": 1714612,
+          "finding": "The key-property handler calls rzDevice.setFunctionKeySwap (1714805) only when the useFunctionKeySwap config feature has a primaryKey. That feature is only read here (1714629) and never registered for product 624."
+        },
+        {
+          "offsetUtf8": 1714847,
+          "finding": "The same handler's firmware Fn state branch requires functionLighting.functionKey, which product 624 does not register."
+        },
+        {
+          "offsetUtf8": 1715927,
+          "finding": "The handler then rebuilds the profile's appEngine mappings for the selected primary. This host remap is the only branch product 624 reaches."
+        },
+        {
+          "offsetUtf8": 1963555,
+          "finding": "On resume, setFnKeyState(0, state) is also gated by functionLighting.functionKey, so it is not reached on product 624."
+        },
+        {
+          "offsetUtf8": 1433380,
+          "finding": "The default Fn mapping factory uses {KEYBOARD:[1], SYSTEM:[10,11]}: on this SYSTEM device the Fn layer is raw Razer key ID 0x0A or 0x0B, the same JavaScript chain as the reviewed RZ09-0484 decoder (docs/blade18-fn-decoder.md)."
+        },
+        {
+          "offsetUtf8": 630004,
+          "finding": "A device button can toggle functionKeyPrimary, dispatched as the same key-property event."
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/624/mw/rzDevice25.1672779ed3e58b9415ca.js",
+      "sha256": "f696504c78559a2e04e503f8cf7b069d87f1298bfb767677912cd649eeb49456",
+      "findings": [
+        {
+          "offsetUtf8": 267805,
+          "finding": "The shared device class defines getFunctionKeySwap (267805) and setFunctionKeySwap (268092). Their presence in this shared module does not establish that product 624 uses them; the 6737 gate above shows it does not."
+        }
+      ]
+    }
+  ],
+  "driverCarrier": {
+    "resourceName": "NormalDriver_PID0270Drv",
+    "resourceVersion": "0.1.2.0",
+    "url": "https://app-assets.razer.com/files/synapse/devices/624/1.0.0.0/PID0270Drv_v0.1.2.0.exe",
+    "manifestUrl": "https://apps.razer.com/synapse/products/624/mw/manifest.json",
+    "sizeBytes": 2840320,
+    "sha256": "4b4c7f01ee6366024ef55e02669685478ed9b5651d1b7b194eff428066561e8d",
+    "authenticode": "Valid; signer CN=Razer USA Ltd.; issuer Symantec Class 3 SHA256 Code Signing CA; DigiCert Timestamp 2021 countersignature.",
+    "format": "Nullsoft (NSIS) installer with a compressed payload.",
+    "reviewed": "Re-downloaded on 2026-12-09; the bytes match the size and SHA-256 pinned in the product 624 manifest. The NSIS payload was not decoded: the Microsoft Update Catalog package below supplies the same model filter set with current-Windows catalogs, and the carrier is the same 0.1.2.0 vintage as the RZ09-0328 carrier whose Razer .71 legacy catalogs fail current-OS policy (docs/snap-tap-vendor-artifacts.md). Decoding it would not change the report-geometry blocker."
+  },
+  "windowsUpdatePackage": {
+    "reviewedAt": "2026-12-09",
+    "catalogSearch": "https://www.catalog.update.microsoft.com/Search.aspx?q=VID_1532%26PID_0270",
+    "catalogEntries": [
+      { "updateId": "4d75922a-17ef-458b-a22b-ae00563efc7a", "title": "Razer Inc - Keyboard - 10.0.15063.0" },
+      { "updateId": "02842b11-0f08-4623-ba30-4d3e105b4ed5", "title": "Razer Inc - HIDClass - 10.0.15063.0" },
+      { "updateId": "f7d52fd4-c463-46bb-8254-6ec6c3da6e78", "title": "Razer Inc - HIDClass - 10.0.15063.0" },
+      { "updateId": "69462dcc-b45e-4bd1-9dc5-7c5279751513", "title": "Razer Inc - Mouse - 10.0.15063.0" }
+    ],
+    "catalogProducts": "Windows 10, Vibranium and later, Servicing Drivers; last updated 2021-01-17",
+    "url": "https://catalog.s.download.windowsupdate.com/c/msdownload/update/driver/drvs/2021/05/01592bb4-2bbf-496b-8a0f-21588dcdd4e4_ecc86f67a04643611b3b2e2ea68bec82e2438549.cab",
+    "sizeBytes": 43971,
+    "sha256": "a35b40a05eb114fae2f32eabd94369dc25393b7b594f3cc3d10f86bc579f3cf9",
+    "sha1": "ecc86f67a04643611b3b2e2ea68bec82e2438549",
+    "authenticode": "Valid; signer CN=Microsoft Windows Hardware Compatibility Publisher; issuer Microsoft Windows Third Party Component CA 2012.",
+    "extraction": "All four catalog entries resolve to this one CAB. It was expanded with Windows' built-in expand.exe into a scratch folder outside Git. No file was installed, loaded or executed.",
+    "files": [
+      { "name": "RzDevU_0270_Dkm.inf", "bytes": 1816, "sha256": "AA765DEB2AA68687F15E6B791F84EC8CBDCAB83AC9AACA76C14D400385C550FB" },
+      { "name": "RzDevU_0270_Kbd.inf", "bytes": 1963, "sha256": "DBC070499BF8F65B38962F49FCD8F9B7F7542789718A5019FBC51F70F849802D" },
+      { "name": "RzDevU_0270_Mou.inf", "bytes": 2010, "sha256": "9DE817D94EBB99F41A328FC42B73F7517D846DED3AE201DA0C24FCD960E0144A" },
+      { "name": "RzDevU_0270_VCon.inf", "bytes": 1876, "sha256": "E9EC01195F99362A024370C0BE6C6BF89E36E75599ECBE1D78F46BE65CD183A0" },
+      { "name": "RzDev_0270.sys", "bytes": 55384, "sha256": "6D844FDB0500D5B0E9CB2B815577039126B48713B6B71E47204FD85979AAA0F3" },
+      { "name": "rzdev_0270_dkm.cat", "bytes": 10487, "sha256": "C7B9B3A4CDDC20EB069F374A1C59C362B935B5A5F880820D2E60C3BE628EB4E8" },
+      { "name": "rzdev_0270_kbd.cat", "bytes": 10488, "sha256": "5A29327F19C90719830B349D0F1CC3BA02204C9FAB67EFF54C6D29D2C6A35C38" },
+      { "name": "rzdev_0270_mou.cat", "bytes": 10488, "sha256": "93764F9939B06B5CB81918EBCA6C07B7B7887DDD9A19B9EE8D383485B5B5AC12" },
+      { "name": "rzdev_0270_vcon.cat", "bytes": 10492, "sha256": "8CE8555B24E7BC63CF26976DD901D1320DFC7717FDAB97E48DB100C2430E73A9" }
+    ],
+    "topology": [
+      "Dkm: USB\\Vid_1532&Pid_0270&MI_01, HIDClass, LowerFilters=RzDev_0270, DkmKeyDevice=1, DkmMouseDevice=1, Virtual_Con=1.",
+      "Kbd: HID\\Vid_1532&Pid_0270&MI_01&Col01, Keyboard class, UpperFilters=RzDev_0270.",
+      "Mou: HID\\Vid_1532&Pid_0270&MI_02, Mouse class, UpperFilters=RzDev_0270, ControlDevice=1, DeviceType=1.",
+      "VCon: RZVIRTUAL\\Vid_1532&Pid_0270&MI_00&Col03, HIDClass, UpperFilters=mshidkmdf with the inbox %10%\\System32\\Drivers\\mshidkmdf.sys service, ConsumerControlDevice=1."
+    ],
+    "topologyFinding": "Same PID-substituted four-role structure as the reviewed SnapTap packages (docs/snap-tap-vendor-artifacts.md#exact-topology). Every INF has DriverVer 01/18/2021,10.0.15063.0 and service RzDev_0270 at %12%\\RzDev_0270.sys.",
+    "commonDriver": "The CAB has no RzCommon package. Like the four carrier-based profiles, a recipe would need the separately verified generic RzCommon and its own applicability review; nothing in this CAB establishes it.",
+    "currentOsPolicy": "Each catalog's OSAttr is 2:10.0 and its Authenticode status is Valid with signer thumbprint 38B7C74E37392713E436E19A2BE053100115DA88. SignTool 10.0.26100.0 'verify /o 2:10.0.26100.0 /c <catalog> <member>' under the default Windows driver verification policy succeeded for each role's INF and for RzDev_0270.sys in all four catalogs. This is acquisition and current-policy provenance, not a runtime build or certificate allowlist."
+  },
+  "filterReview": {
+    "file": "RzDev_0270.sys",
+    "sha256": "6D844FDB0500D5B0E9CB2B815577039126B48713B6B71E47204FD85979AAA0F3",
+    "fileVersion": "1.0.0.71",
+    "embeddedSignature": "Valid; signer CN=Razer USA Ltd.",
+    "method": "Static Ghidra 12.1.4 decompilation of the CAB file as data. Addresses are RVAs with image base 0x140000000.",
+    "findings": [
+      "0x2510 (device setup) reads VID, PID and interface from the device's own hardware ID at runtime (0x65E4, 0x64D0) and sets its roles from the nine INF-provided registry values VBusDevice, ControlDevice, DkmMouseDevice, DkmKeyDevice, MPosMouseDevice, DkmJsDevice, MouseExDevice, MouseEx2Device and ConsumerControlDevice.",
+      "0x5618 creates the RZVIRTUAL keyboard, mouse, joystick and consumer children from fixed descriptors that belong to those virtual collections, not to the physical keyboard.",
+      "The image contains RAZER\\DeviceContol, RZCONTROL\\VID_%04X&PID_%04X&MI_%02X and RZVIRTUAL\\VID_%04X&PID_%04X&MI_%02X&Col%02X, as the reviewed filters do. The binary is the generic .71 filter configured by its INF; it contains no model-specific Razer key report parser or report length."
+    ],
+    "notReviewed": "The SnapTap callback ABI of this build (query interface, type-2 registration, original-output bypass and restoration) was not traced. Its function layout differs from the reviewed 0255 .71 image, so the RVAs in docs/snap-tap-filter-abi.md do not transfer."
+  },
+  "reportGeometry": {
+    "decision": "NotEstablished",
+    "required": "The Razer-driver function row needs an exact Fn source: a RazerBladeInputDeviceKind with a decoder bound to that model's Razer key report (FunctionRowDriverContext, WindowsReactiveKeyboardSource.ProcessHid). RZ09-0484 accepts only 16-byte report-4 snapshots; RZ09-0581 and RZ09-0528 decode the leading three bytes of reports from their own MI_01 collections.",
+    "sourcesChecked": [
+      "Synapse product 624 (above): report 4 is razerKeyReportID and the Fn layer is raw key 0x0A or 0x0B. The shared mapping engine scans report bytes without a fixed length, so Synapse does not state the length or which collection carries report 4.",
+      "RzDev_0270.sys 1.0.0.71 (above): generic and INF-configured, with no model-specific report layout.",
+      "Keyboard MCU firmware: evidence/source-reviewed-blades/2026-11-13-mcu-availability.json found no RZ09-0370 keyboard MCU image in Razer's official index (article 4166 lists only the BIOS updater). The physical HID report descriptor lives in that firmware.",
+      "BIOS 1.08_v3 (evidence/source-reviewed-blades/2026-11-07-models-2021-2022.json) is the system BIOS, not the keyboard controller.",
+      "EC firmware: no separate RZ09-0370 EC image was identified in Razer's official sources; docs/fan-stop-blade14-missing-ec-evidence.md records that gap, so no EC source was available to review for the report geometry."
+    ],
+    "blocker": "No reviewed vendor source states the length of the RZ09-0370 report-4 collection or the interface that carries it. Reusing the RZ09-0484 16-byte or Blade 16 3-byte geometry would copy another model's assumption."
+  },
+  "conclusion": "Synapse 624 implements Function Key Primary as a host remap of the function row through its mapping engine and the PID0270 keyboard driver. It never sends a firmware function-key swap or Fn state command on this model, so no firmware command is admitted. The Microsoft-signed PID 0270 driver package passes current Windows policy and has the reviewed four-role topology, but no vendor source establishes the Razer key report geometry, so no function-row driver admission is added.",
+  "remainingForAdmission": [
+    "Establish the RZ09-0370 report-4 geometry: an official keyboard MCU image, if Razer publishes one, or an OpenBlade diagnostics export from the owner that lists the PID 0270 HID collections, their usage pages and input report lengths. A Synapse Observer recording is not an evidence source.",
+    "Trace the RzDev_0270 1.0.0.71 SnapTap callback ABI against docs/snap-tap-filter-abi.md, and review generic RzCommon applicability for this package, before adding a RazerSnapTapDriverProfile.",
+    "Then add a RazerBladeInputDeviceKind and Fn decoder for 0270, the exact profile, function-row admission and an installation recipe from the CAB above, with failure and recovery tests; physical validation remains separate."
+  ]
+}
