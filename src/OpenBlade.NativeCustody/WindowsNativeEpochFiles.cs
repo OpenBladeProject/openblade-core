@@ -755,8 +755,11 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             // Give it the one it would have inherited in its record folder
             // before it is renamed there, so the record is never in place with
             // the wrong DACL. From this write until the rename, a user who
-            // learns its random name can open it by path and hold it; that
-            // fails the rename as contention, and the file stays in staging.
+            // learns its random name, which a change notification can reveal,
+            // can open it by path and hold it, and wins that race reliably.
+            // The rename then fails as contention and the file stays in
+            // staging, never in the record folder; the caller sees the same
+            // failure as for any held record.
             if (inheritDestination) { ApplyInheritedDacl(retained.SafeFileHandle, lease.Handles[^1], temporary, path); }
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
             RenamingForTests?.Invoke(temporary);
@@ -1261,8 +1264,11 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     }
 
     // The DACL a file created in a folder with this descriptor inherits: each
-    // ACE that applies to files, with only the inherited flag, in the
-    // folder's order. Every native folder recipe uses plain allow ACEs for
+    // ACE that applies to files, with only the inherited flag, in the order
+    // the folder's DACL is read in (canonical for every native recipe).
+    // Access decisions match a file created in place; the stored inherited
+    // flags can differ under a folder that is not auto-inherited, which no
+    // reader checks. Every native folder recipe uses plain allow ACEs for
     // fixed principals with specific rights. Anything whose inheritance
     // would differ from a copy (a callback or object ACE, generic rights, or a
     // creator or owner-rights principal) refuses rather than be approximated.
@@ -1292,20 +1298,13 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // holder, as the rename does, so the write is bounded the same way
     // (WithinPublicationWait). Only a privileged principal can hold the file
     // before this write, while it has the staging directory's private DACL.
-    private static void ApplyInheritedDacl(SafeFileHandle file, SafeFileHandle folder, string path, string destination)
+    internal static void ApplyInheritedDacl(SafeFileHandle file, SafeFileHandle folder, string path, string destination)
     {
         var parent = new RawSecurityDescriptor(new HandleSecurity(folder, true).GetSecurityDescriptorBinaryForm(), 0);
         RawAcl acl = InheritedFileDacl(parent);
-        const int daclSecurityInformation = 4;
         var descriptor = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative
             | (parent.ControlFlags & ControlFlags.DiscretionaryAclAutoInherited), null, null, null, acl);
-        byte[] bytes = new byte[descriptor.BinaryLength];
-        descriptor.GetBinaryForm(bytes, 0);
-        int error = WithinPublicationWait(() =>
-        {
-            int status = NtSetSecurityObject(file, daclSecurityInformation, bytes);
-            return status < 0 ? RtlNtStatusToDosError(status) : 0;
-        }, path);
+        int error = SetDaclWithinBound(file, descriptor, path);
         if (error == OperationAborted)
         {
             throw new IOException("The record was not published because a holder did not acknowledge an oplock break in time: " + destination,
@@ -1320,6 +1319,25 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         applied?.GetBinaryForm(actual, 0);
         if (!actual.AsSpan().SequenceEqual(expected))
         { throw new IOException("The staged native record's DACL could not be confirmed: " + path); }
+    }
+
+    // Writes a DACL through a handle with NtSetSecurityObject, which stores
+    // the descriptor's entries and its protected and auto-inherited control
+    // bits as given. A security write breaks an oplock on the file and waits
+    // for its holder, which a standard user can take through an attribute-only
+    // open of any entry in a folder it can list, so the write runs within
+    // PublicationOplockWait and returns OperationAborted if a holder kept it
+    // waiting there.
+    private static int SetDaclWithinBound(SafeFileHandle file, RawSecurityDescriptor descriptor, string path)
+    {
+        const int daclSecurityInformation = 4;
+        byte[] bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        return WithinPublicationWait(() =>
+        {
+            int status = NtSetSecurityObject(file, daclSecurityInformation, bytes);
+            return status < 0 ? RtlNtStatusToDosError(status) : 0;
+        }, path);
     }
 
     internal enum AdmissionLockDescriptor { Private, LegacyInherited, Unexpected }
@@ -1352,8 +1370,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // Setup moves a legacy writer.lock to the private recipe in place, keeping
     // its owner. The handle requests no data access, so no share mode a user
     // holds the lock with can refuse it, and it is opened without waiting for
-    // an oplock break, so a user's unacknowledged oplock cannot stall it. A
-    // handle the user opened earlier keeps its access until it is closed, and
+    // an oplock break. The DACL write then breaks a read-handle oplock that
+    // the open left in place, which a user can take through an attribute-only
+    // or read open, and waits for it; that write is bounded, and a holder
+    // that never acknowledges fails the move as contention (742), which
+    // leaves the legacy descriptor for a rerun. A handle the user opened
+    // earlier keeps its access until it is closed, and
     // while its oplock break is unacknowledged a later AcquireWriter reports
     // contention instead of waiting; no new user open succeeds after the
     // move. One DACL write is the
@@ -1374,8 +1396,15 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             case AdmissionLockDescriptor.Unexpected:
                 throw new UnauthorizedAccessException("The native writer lock has an unexpected owner or DACL; it was preserved: " + path);
         }
-        security.SetSecurityDescriptorBinaryForm(PrivateFileSecurity(owner).GetSecurityDescriptorBinaryForm(), AccessControlSections.Access);
-        security.WriteAccess(handle);
+        var recipe = new RawSecurityDescriptor(PrivateFileSecurity(owner).GetSecurityDescriptorBinaryForm(), 0);
+        int error = SetDaclWithinBound(handle, new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative
+            | ControlFlags.DiscretionaryAclProtected, null, null, null, recipe.DiscretionaryAcl), path);
+        if (error == OperationAborted)
+        {
+            throw new IOException("The native writer lock was not moved to its private DACL because a holder did not acknowledge an oplock break in time: "
+                + path, new Win32Exception(NativeCustodyAdmission.OplockBreakInProgress));
+        }
+        if (error != 0) { throw new IOException("The native writer lock's private DACL could not be set: " + path, new Win32Exception(error)); }
         if (ClassifyAdmissionLock(new RawSecurityDescriptor(new HandleSecurity(handle, false).GetSecurityDescriptorBinaryForm(), 0), owner)
             != AdmissionLockDescriptor.Private)
         { throw new IOException("The native writer lock's private DACL could not be confirmed: " + path); }

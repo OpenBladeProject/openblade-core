@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
@@ -80,7 +82,10 @@ public sealed partial class ManagedMailboxCorrectionTests
 
     // A staged record arrives with exactly the descriptor its folder gives a
     // file created in place, in the root and in an epoch folder that inherits
-    // from it. A private custody record keeps its own explicit recipe.
+    // from it. A fixture's folders all carry the same owner grant, so the
+    // staged file is first given an explicit DACL that only Publish's DACL
+    // write replaces: a record published without that write differs. A private
+    // custody record keeps its own explicit recipe.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -95,16 +100,87 @@ public sealed partial class ManagedMailboxCorrectionTests
             string inPlace = Path.Combine(folder, "in-place.bin");
             File.WriteAllBytes(inPlace, [1]);
             string path = Path.Combine(folder, "record.bin"), custody = Path.Combine(folder, "custody.bin");
+            using var identity = WindowsIdentity.GetCurrent();
+            files.UnpublishedForTests = temporary =>
+            {
+                var staged = new FileInfo(temporary);
+                var explicitOnly = new FileSecurity();
+                explicitOnly.SetAccessRuleProtection(true, false);
+                explicitOnly.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl, AccessControlType.Allow));
+                staged.SetAccessControl(explicitOnly);
+            };
             files.Publish(path, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "record"));
+            files.UnpublishedForTests = null;
             files.PublishCustody(custody, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "custody"));
 
             Assert.Equal(FileDescriptor(inPlace), FileDescriptor(path));
-            using var identity = WindowsIdentity.GetCurrent();
+            Assert.All(new FileInfo(path).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>(),
+                rule => Assert.True(rule.IsInherited));
             Assert.True(WindowsNativeEpochFiles.AcceptsPrivateCustody(new RawSecurityDescriptor(FileDescriptor(custody), 0), identity.User));
             Assert.True(WindowsNativeEpochFiles.AcceptsPrivateStaging(new RawSecurityDescriptor(
                 new DirectoryInfo(files.Staging!).GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access).GetSecurityDescriptorBinaryForm(), 0),
                 identity.User));
             Assert.Empty(Directory.EnumerateFileSystemEntries(files.Staging!));
+        }
+        finally { RemoveFixture(files, root); }
+    }
+
+    // The DACL write takes its entries from the folder it is given, not the
+    // one the file sits in. Between two folders whose grants differ, as the
+    // product's private staging directory and its Users-readable record
+    // folders do, a moved file ends with exactly the descriptor of a file
+    // created in its new folder.
+    [Fact]
+    public void InheritedDaclComesFromTheRecordFolder()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        string run = Path.Combine(Path.GetTempPath(), "openblade-inherit-" + Guid.NewGuid().ToString("N"));
+        string staging = Path.Combine(run, "staging"), records = Path.Combine(run, "records");
+        try
+        {
+            DirectorySecurity Recipe(bool usersRead)
+            {
+                var security = new DirectorySecurity();
+                security.SetAccessRuleProtection(true, false);
+                const InheritanceFlags everything = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+                security.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl, everything,
+                    PropagationFlags.None, AccessControlType.Allow));
+                if (usersRead)
+                {
+                    security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                        FileSystemRights.ReadAndExecute, everything, PropagationFlags.None, AccessControlType.Allow));
+                }
+                return security;
+            }
+            Directory.CreateDirectory(run);
+            new DirectoryInfo(staging).Create(Recipe(usersRead: false));
+            new DirectoryInfo(records).Create(Recipe(usersRead: true));
+            string inPlace = Path.Combine(records, "in-place.bin"), staged = Path.Combine(staging, "staged.tmp"), record = Path.Combine(records, "record.bin");
+            File.WriteAllBytes(inPlace, [1]);
+            File.WriteAllBytes(staged, [1]);
+            Assert.NotEqual(FileDescriptor(inPlace), FileDescriptor(staged));
+            using (SafeFileHandle file = OpenForDescriptor(staged, directory: false))
+            using (SafeFileHandle folder = OpenForDescriptor(records, directory: true))
+            { WindowsNativeEpochFiles.ApplyInheritedDacl(file, folder, staged, record); }
+            File.Move(staged, record);
+            Assert.Equal(FileDescriptor(inPlace), FileDescriptor(record));
+        }
+        finally { try { Directory.Delete(run, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
+    // Every later view of a store, and a reopened one, stages where the store
+    // it came from does, so no view publishes beside its record.
+    [Fact]
+    public void ViewsOfAStoreStageWhereTheStoreDoes()
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        try
+        {
+            Assert.NotNull(files.Staging);
+            using (var view = files.RetainView()) { Assert.Equal(files.Staging, view.Staging); }
+            using (var view = files.RetainFixtureView()) { Assert.Equal(files.Staging, view.Staging); }
+            using (var view = files.ReopenLater()()) { Assert.Equal(files.Staging, view.Staging); }
         }
         finally { RemoveFixture(files, root); }
     }
@@ -210,6 +286,18 @@ public sealed partial class ManagedMailboxCorrectionTests
 
     private static byte[] FileDescriptor(string path) => new FileInfo(path)
         .GetAccessControl(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access).GetSecurityDescriptorBinaryForm();
+
+    private static SafeFileHandle OpenForDescriptor(string path, bool directory)
+    {
+        const uint readControl = 0x00020000, writeDac = 0x00040000, openExisting = 3, backupSemantics = 0x02000000;
+        SafeFileHandle handle = CreateFileForDescriptor(path, readControl | (directory ? 0 : writeDac),
+            FileShare.ReadWrite | FileShare.Delete, 0, openExisting, directory ? backupSemantics : 0, 0);
+        if (handle.IsInvalid) { throw new Win32Exception(Marshal.GetLastPInvokeError(), path); }
+        return handle;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileForDescriptor(string path, uint access, FileShare share, nint security, uint creation, uint flags, nint template);
 
     private static byte[] Binary(RawAcl acl)
     {
