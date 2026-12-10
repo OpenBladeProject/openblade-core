@@ -12,7 +12,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Fixed
 
 - Keyboard lighting that turns off with the display now comes back on after waking from sleep, even when OpenBlade cannot identify the power adapter right away. Before, the keyboard could stay off until the OpenBlade service restarted. Reported on the Blade 16 (2026, RZ09-0581). ([#1058](https://github.com/OpenBladeProject/openblade-core/pull/1058))
-- Fixed speed and fan curves now start from Automatic on the Blade 15 Advanced (Mid 2021, RZ09-0409) and other source-reviewed Blade laptops where they failed with "OpenBlade couldn’t complete that action." Physical validation is pending. ([#1059](https://github.com/OpenBladeProject/openblade-core/pull/1059))
+- Fixed speed and fan curves now start from Automatic on the Blade 15 Advanced (Mid 2021, RZ09-0409) and other source-reviewed Blade laptops when the fan speeds the laptop had stored were outside the supported range. Before, they failed with "OpenBlade couldn’t complete that action." Physical validation is pending. ([#1059](https://github.com/OpenBladeProject/openblade-core/pull/1059))
 
 ## [0.83.0-nightly.121] - 2026-12-06
 
