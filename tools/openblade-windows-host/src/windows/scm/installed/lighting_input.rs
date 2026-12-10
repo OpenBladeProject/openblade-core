@@ -112,6 +112,16 @@ pub(super) enum Frame {
     Failed,
 }
 
+/// The one automatic recovery a pair is owed (Q8), with the low-power
+/// generation its renderer was drawn under: a suspend and resume since then
+/// clears it, as managed clears its candidate at the boundary.
+#[derive(Clone)]
+pub(super) struct Recovery {
+    sid: String,
+    session: u32,
+    boundary: Option<u64>,
+}
+
 impl Session {
     /// Ends the renderer after a frame that was refused or not confirmed
     /// (managed publishes `Faulted` and clears the renderer). A frame known
@@ -121,17 +131,24 @@ impl Session {
     pub(super) fn end_faulted(&self, unwritten: Unwritten) {
         // A renderer a recovery drew owes none (read before `retire` clears it).
         let owed = matches!(unwritten, Unwritten::Unsent) && !self.recovered.get();
-        let who = self
-            .owner
-            .borrow()
-            .as_ref()
-            .map(|owner| (owner.sid.clone(), owner.session));
+        let who = self.owner.borrow().as_ref().map(|owner| Recovery {
+            sid: owner.sid.clone(),
+            session: owner.session,
+            boundary: owner.boundary,
+        });
         self.retire();
         self.faulted.set(true);
         self.republish.set(true);
         if owed {
             self.arm_recovery(who);
         }
+    }
+
+    /// A frame was confirmed written: a renderer a recovery drew has proved the
+    /// refusal that ended its predecessor is over, so a later one is owed its
+    /// own recovery again, as managed's is.
+    pub(super) fn frame_written(&self) {
+        self.recovered.set(false);
     }
 
     /// A renderer ended or began other than by a failed frame: the fault it
@@ -145,7 +162,7 @@ impl Session {
 
     /// Owes `who` one automatic recovery of the renderer a known-unsent frame
     /// ended. The restore slice's unmute reconciliation arms the same seam.
-    pub(super) fn arm_recovery(&self, who: Option<(String, u32)>) {
+    pub(super) fn arm_recovery(&self, who: Option<Recovery>) {
         *self.recovery.borrow_mut() = who;
     }
 
@@ -307,9 +324,11 @@ impl LightingInput {
             MailboxSource::Reader(reader) => Some(reader),
             _ => None,
         };
+        // The pause covers the Fan Stop guardian's block (`fan_stop_startup`
+        // `pause` reads its fence and its delegation), as managed's unavailable
+        // controls do; a frame also checks the block itself after the gate
+        // wait (`input_frame`), where no pause is read.
         let paused = reader.is_none_or(|reader| reader.laptop_control_pause().is_some());
-        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-        let paused = paused || self.runtime.fan_stop_blocks_hardware();
         InputAdmission {
             low_power: self.runtime.lighting_low_power(),
             delegated: (self.view)().delegated,
@@ -437,7 +456,7 @@ impl Runtime {
         // The flag changes under the gate, after the wait, so a Busy reply
         // leaves no flag a stream frame could draw.
         let Some(serial) = self.input_gate().await else {
-            return Ok((domain::INPUT_BUSY, false));
+            return Ok((domain::MUTE_BUSY, false));
         };
         let previous = self.lighting.overlay.set(muted);
         if previous == muted {
@@ -541,12 +560,18 @@ impl Runtime {
     /// fresh capture, the write gate, power classification, then one write.
     /// The recovery is consumed immediately before that write, so a failure
     /// of the recovery is not repeated. A locked console keeps it owed until
-    /// the session unlocks; a competing controller, a pause, a doubt, a new
-    /// renderer or any other refusal ends it unwritten. An uncertain first
+    /// the session unlocks; a competing controller, a pause, a doubt, low power or a
+    /// suspend and resume since the frame failed, a new renderer or any other
+    /// refusal ends it unwritten. An uncertain first
     /// submission owes none (`Session::end_faulted`).
     pub(super) async fn recover_lighting(&self, mailbox: &MailboxSource) -> io::Result<()> {
         let lighting = &self.lighting;
-        let Some((sid, session)) = lighting.recovery.borrow().clone() else {
+        let Some(Recovery {
+            sid,
+            session,
+            boundary,
+        }) = lighting.recovery.borrow().clone()
+        else {
             return Ok(());
         };
         let end = || {
@@ -556,11 +581,10 @@ impl Runtime {
         let MailboxSource::Reader(reader) = mailbox else {
             return end();
         };
-        if lighting.owner.borrow().is_some()
-            || lighting.latched()
-            || self.crossed_low_power()
-            || self.lighting_low_power()
-        {
+        // No renderer is owned here (the caller's branch), so no renderer's
+        // boundary generation notices a suspend and resume that no tick saw:
+        // the recovery carries its own.
+        if lighting.latched() || boundary != self.lighting_boundary() || self.lighting_low_power() {
             return end();
         }
         reader.custody().verify_integrity()?;

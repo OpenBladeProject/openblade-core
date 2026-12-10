@@ -388,6 +388,10 @@ impl Runtime {
             .unwrap_or(Err(Unwritten::InDoubt));
         verify_retained_failure(&self.fatal)?;
         claim.settle(matches!(written, Err(Unwritten::InDoubt)));
+        #[cfg(feature = "service-lighting-input-v1")]
+        if written.is_ok() {
+            lighting.frame_written();
+        }
         Ok(written)
     }
 

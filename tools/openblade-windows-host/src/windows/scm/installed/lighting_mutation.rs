@@ -259,10 +259,11 @@ pub(super) struct Session {
     /// The pair whose renderer a frame known not to have been submitted ended:
     /// the one automatic recovery it is owed (`Runtime::recover_lighting`).
     #[cfg(feature = "service-lighting-input-v1")]
-    recovery: RefCell<Option<(String, u32)>>,
-    /// The renderer owned now was drawn by that recovery: a frame of it refused
-    /// unsent owes none again, so a persistent refusal is not retried without
-    /// bound (managed ServiceControlRuntime.cs 22748-22752).
+    recovery: RefCell<Option<input::Recovery>>,
+    /// The renderer owned now was drawn by that recovery and has not yet had a
+    /// frame confirmed written: a frame of it refused unsent owes none again,
+    /// so a persistent refusal is not retried without bound (managed
+    /// ServiceControlRuntime.cs 22748-22752). A written frame clears it.
     #[cfg(feature = "service-lighting-input-v1")]
     recovered: Cell<bool>,
     /// The renderer's ownership changed outside a request (a stream frame
@@ -416,6 +417,17 @@ impl Session {
     /// The owned renderer's next keepalive instant.
     fn defer(&self, due: Instant) {
         if let Some(owner) = self.owner.borrow_mut().as_mut() {
+            owner.due = due;
+        }
+    }
+
+    /// Advances the keepalive after a job that ran with the gate released to
+    /// other requests: only if the due the job started from still stands, so a
+    /// due a request moved meanwhile (a Static mute, for its redraw) is kept.
+    fn defer_from(&self, seen: Instant, due: Instant) {
+        if let Some(owner) = self.owner.borrow_mut().as_mut()
+            && owner.due == seen
+        {
             owner.due = due;
         }
     }
@@ -1661,7 +1673,7 @@ impl Runtime {
         let in_doubt = permit.job.outcome().in_doubt();
         claim.settle(in_doubt);
         if !in_doubt {
-            lighting.defer(advance(due, observed()));
+            lighting.defer_from(due, advance(due, observed()));
         }
         Ok(())
     }

@@ -276,6 +276,10 @@ pub const MUTE_FAILED: Reply = Reply::failed("The playback mute indicator could 
 /// so it has no equivalent. The producer skips the frame and sends the next.
 pub const INPUT_BUSY: Reply =
     Reply::blocked("Keyboard lighting is busy with another request. The frame was not written.");
+/// The same for a mute change: no frame was due, and the indicator is unchanged.
+pub const MUTE_BUSY: Reply = Reply::blocked(
+    "Keyboard lighting is busy with another request. The playback mute indicator was not changed.",
+);
 
 /// The pulse ladder in managed's order: standby, delegation, unavailable
 /// controls, a renderer that takes no pulse, then the owned device. `None`
