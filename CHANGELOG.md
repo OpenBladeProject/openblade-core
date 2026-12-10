@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed speed and fan curves now start from Automatic on the Blade 15 Advanced (Mid 2021, RZ09-0409) and other source-reviewed Blade laptops where they failed with "OpenBlade couldn't complete this action." If anything goes wrong while starting, the fans stay on Automatic. Physical validation is pending. ([#1059](https://github.com/OpenBladeProject/openblade-core/pull/1059))
+
 ## [0.83.0-nightly.121] - 2026-12-06
 
 ### Added
