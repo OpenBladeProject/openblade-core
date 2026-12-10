@@ -1786,8 +1786,10 @@ the lane names the GPU half, as an explicit request's does.
 | Offsets the device does not report (`sameNullOffsetsOther`) | Not a change: the tuning is applied | The same: offsets the lane reads as none, such as ones outside its envelope, are not a change |
 | A startup, an activation and a round trip through battery over such offsets | Overwritten with the pair | The same |
 | A profile save while no application is active | Stored | The same; an active rule whose tuning changed applies it with its preset |
-| A profile save that changes the active rule's preset over offsets another tool changed (`sameProfileSaved`) | Stored, with Performance paused and marked | A named divergence of the save path: it applies the new preset and the tuning (`a_profile_save_applies_the_new_preset_where_managed_pauses`) |
-| A status read after the driver's offsets changed outside OpenBlade (`startup.observeDrifted`, `sameDriftObserveOther`, and `offsetsDrifted.powerUnchanged` as one instance of it) | Marks Performance changed outside OpenBlade | Nothing: a status reads no driver; the next reconciliation marks it, and pauses as managed does |
+| A profile save that changes the active rule's preset, with the offsets unchanged (`sameProfileSaved`) | Stored, with Performance paused and marked | A named divergence of the save path: it applies the new preset and the tuning (`a_profile_save_applies_the_new_preset_where_managed_pauses`) |
+| The same save over offsets another tool changed | Paused | The same (`a_profile_save_over_offsets_another_tool_changed_pauses`) |
+| A status read after the driver's offsets changed outside OpenBlade (`startup.observeDrifted`, `sameDriftObserveOther`) | Marks Performance changed outside OpenBlade | Nothing: a status reads no driver; the next reconciliation marks it, and pauses as managed does |
+| The unchanged source after such a change (`offsetsDrifted.powerUnchanged`) | Writes nothing, with Performance marked by the state read | Writes nothing, with nothing marked yet (`an_unchanged_source_over_changed_offsets_writes_nothing_and_marks_nothing_yet`) |
 | A round trip through battery over a changed preset and offsets (`driftedOverBatteryRoundTrip`) | Paused on the return, the management relinquished | The same |
 | `reapplyChangedSettings` after the driver's offsets changed outside OpenBlade | The offsets alone | Nothing until a reconciliation or a preset change marks it |
 | `reapplyChangedSettings` after the preset changed outside OpenBlade | Not recorded | The preset and the tuning as one pair |
@@ -1801,23 +1803,49 @@ its drift decision (`thermal_gpu::Lane::observe`, through
 `Transition::decide`, so both steps share it). It reads the offsets as managed
 refreshes them on a state read (`Management::read`, only while the dGPU is active,
 so an idle one is not woken) and returns them, with no verdict. The drift
-tracker judges them (`Tracker::gpu_changed`, managed's
+tracker judges them (`Tracker::judge_gpu`, managed's
 `PerformanceMatchesDesired` over the prior and the new desired tuning): offsets
 that match neither the ones OpenBlade last confirmed (`Own::gpu`, set when a
 GPU half is confirmed or found already applied, cleared when the management is
 relinquished) nor the tuning the step applies mark Performance changed outside
-OpenBlade, which pauses both steps with the existing exclusion. What they are
-compared with is not the lane's own cache, which every read, a resume and an
-abandoned call replace, so the pause lasts through every later reconciliation
-until the offsets match again, an overwrite applies over them or the management
-is relinquished. Offsets it could not read (none, an idle dGPU's absent cache,
-outside the envelope) are not a change, as in managed, and an observation that
-was not started, outlived its budget or found a call outstanding judges nothing
-and leaves the step's fence to refuse. The observation writes nothing, is
-bounded by the request, applies only where the class has a tuning (battery
-relinquishes and overwrites, as managed does) and hands its offsets to the
-step's first half, so a reconciliation asks the driver once. A startup, an
+OpenBlade, which pauses both steps with the existing exclusion. The mark is a
+flag of its own, which only this comparison and a settled GPU half set and
+clear: a preset reading, a settled preset write and a resume hold never clear it,
+and a confirmed explicit `setGpuClockTuning` or a relinquish clears it at once, as
+managed's confirmed scoped intent does. What the offsets are compared with is not
+the lane's own cache, which every read, a resume and an abandoned call replace, so
+the pause lasts through every later reconciliation until the offsets match again,
+an overwrite or an explicit tuning applies over them or the management is
+relinquished. Offsets the device shows none of (none, an idle dGPU's absent
+cache, outside the envelope) are not a change, as in managed.
+
+A GPU half that a step dropped at its bound, or that failed after the driver took
+it, may have landed. Its target is kept as `submitted.gpu` and settles like a
+preset setter's: the next observation that shows it adopts it as OpenBlade's own
+(`a_dropped_submission_that_lands_is_not_a_change_outside_openblade`), another
+tool's change after it still pauses
+(`a_change_after_a_dropped_submission_landed_still_pauses`), and the next settled
+half or relinquish clears it.
+
+An observation that could not run (a call outstanding, no time left or a call that
+outlived its budget) is no evidence either way, so the one decision refuses both
+steps behind the thermal fence (`Exclusion::Unobserved`, the pending-write
+message) and marks nothing; a later reconciliation observes afresh. Letting only
+the performance step refuse would let the fan step, which runs later, write
+beside it (`a_stalled_observation_refuses_both_steps_and_the_fans_do_not_write`).
+The observation writes nothing, is bounded by the request, and applies only where
+the class has a tuning (battery relinquishes and overwrites, as managed does). The
+step that takes the GPU half reads the driver once: a performance-first
+reconciliation's decision hands its offsets to the half, but when the fan step
+decides first, the performance step has none and reads for itself. A startup, an
 activation and `reapplyChangedSettings` overwrite drift and do not observe.
+
+A resume hold covers a preset firmware may still settle into, so offsets alone
+create none: GPU-only drift at a resume pauses without a hold, which is safe
+because nothing is written either way, and the case is nearly unreachable (the
+resume flag needs a power change inside the resume window). A hold that a preset
+change created settles on the preset alone, where managed also requires the
+offsets to match (`a_resume_creates_no_hold_for_offsets_alone`).
 
 Two paths keep the GPU refusal because porting them needs a mechanism native
 lacks. The convergence loop would have to read the driver's offsets in its
@@ -3022,10 +3050,11 @@ Native differs from managed in these ways:
   reads OpenBlade's intent again, an explicit request writes it, or the
   Service restarts. With it, the loop reconverges it
   ([Convergence loop](#convergence-loop)).
-- Own state at a report and at lease expiry. Managed publishes the new
+- Own state at a report, at a profile save and at lease expiry. Managed publishes the new
   desired state before the transition reads it as the prior one, so a
-  report that leaves a rule (`otherReportedWithOwnPreset`) and the lease
-  expiry (`leaseExpired`) both pause over OpenBlade's own preset, and
+  report that leaves a rule (`otherReportedWithOwnPreset`), a save that changes the
+  active rule's preset (`sameProfileSaved`) and the lease
+  expiry (`leaseExpired`) all pause over OpenBlade's own preset, and
   managed's convergence loop repairs that later. Native compares OpenBlade's
   own confirmed state and applies at once. This is a permanent, declared
   divergence, kept when native gains its convergence loop: managed's repair
@@ -3033,7 +3062,8 @@ Native differs from managed in these ways:
   on OpenBlade's own preset, and under Strict, where nothing converges, the
   pause strands OpenBlade's own Fixed fans until an explicit reapply. The
   vectors keep managed's rows, and
-  `a_report_over_its_own_preset_applies_where_managed_pauses` and
+  `a_report_over_its_own_preset_applies_where_managed_pauses`,
+  `a_profile_save_applies_the_new_preset_where_managed_pauses` and
   `an_expired_lease_applies_the_power_profile_once` pin native's outcome.
   A reconciliation deferred or retried before any submission keeps its
   prior state, as managed's `PendingTransitionContinuation.PriorDesired`
@@ -3369,6 +3399,12 @@ Native differs from managed in these ways:
   drift still converges. A return to Automatic carries the saved preset in
   its 0D/02 pair, as managed's fan setter carries a performance selector, so
   a fans-only attempt may write that preset.
+  The lasting pause over offsets another tool changed raises the cost of the GPU
+  refusal: offsets the driver reset (a hibernate, a driver restart) or left mixed
+  by OpenBlade's own failed submission park automatic Performance and Fans until
+  they match again, the management is relinquished, or a reapply or an explicit
+  request writes them. Managed pauses there too, but its convergence loop repairs
+  it.
 - The no-settle ambiguity. Native's steps cannot tell a possible submission
   that did not settle by readback any further than its journal row does:
   ReconciliationUnavailable while the row fences the store. Once every
