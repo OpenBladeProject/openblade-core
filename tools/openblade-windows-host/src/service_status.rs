@@ -48,8 +48,13 @@ pub(crate) use lighting_idle::LightingIdleFields;
 mod lighting_input;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(crate) use lighting_input::LightingInputFields;
+#[cfg(feature = "agent-lighting-reactive-v1")]
+#[path = "service_status/lighting_reactive.rs"]
+mod lighting_reactive;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(crate) use lighting_ops::AMBIENT_HOLES;
+#[cfg(feature = "agent-lighting-reactive-v1")]
+pub(crate) use lighting_reactive::LightingReactiveFields;
 
 use openblade_windows_host::json_object::{self, nullable_object, object};
 use serde::{Deserialize, Serialize};
@@ -2347,6 +2352,7 @@ impl Snapshot {
     /// field, and only while `deviceVerified`; an unverified status has none.
     #[cfg(any(
         feature = "agent-function-row-v1",
+        feature = "agent-lighting-reactive-v1",
         feature = "service-thermal-convergence-v1"
     ))]
     pub(crate) fn verified_model_number(&self) -> Option<&str> {

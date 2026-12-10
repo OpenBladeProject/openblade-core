@@ -111,6 +111,7 @@ fn main() {
         ("agent-session-power-relay-v1", "session-power-relay-v1"),
         ("agent-lighting-policy-v1", "session-lighting-policy-v1"),
         ("agent-lighting-input-v1", "session-lighting-input-v1"),
+        ("agent-lighting-reactive-v1", "session-lighting-reactive-v1"),
     ]
     .into_iter()
     .filter_map(|(feature, marker)| has(feature).then_some(marker))
@@ -126,12 +127,16 @@ fn main() {
         || has("agent-session-power-relay-v1")
         || has("agent-lighting-policy-v1")
         || has("agent-lighting-input-v1")
+        || has("agent-lighting-reactive-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_endpoint");
     }
     // The lighting roles share the stream channel, the report channel's
     // lighting uses and the long reply budget a keyboard-writing request waits.
-    if has("agent-lighting-policy-v1") || has("agent-lighting-input-v1") {
+    if has("agent-lighting-policy-v1")
+        || has("agent-lighting-input-v1")
+        || has("agent-lighting-reactive-v1")
+    {
         println!("cargo::rustc-cfg=openblade_agent_lighting");
     }
     // Shared write infrastructure (power admission, recovery, fence) for any

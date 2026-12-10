@@ -1210,6 +1210,7 @@ public sealed class WindowsNativeEpochTests
     [InlineData("agent-session-power-relay-v1", "session-power-relay-v1", "The session power relay is not admitted for packaging.")]
     [InlineData("agent-lighting-policy-v1", "session-lighting-policy-v1", "Lighting suppression is not admitted for packaging.")]
     [InlineData("agent-lighting-input-v1", "session-lighting-input-v1", "Lighting input is not admitted for packaging.")]
+    [InlineData("agent-lighting-reactive-v1", "session-lighting-reactive-v1", "Key-triggered lighting is not admitted for packaging.")]
     public void UnadmittedAgentRoleIsRefusedByFeatureAndMarker(string feature, string marker, string message)
     {
         string source = new('a', 40);
