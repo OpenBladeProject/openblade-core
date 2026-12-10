@@ -80,6 +80,9 @@
     "keyboardLightingLayoutId": "openblade.razer.rz09-0581.keyboard.6x17.v1",
     "logoLightingModes": [0,1,2]
   },
+  "lightingEffects": {
+    "lightingEffects": [0,1,2,3,4,5,6,7,8,9,10,11,13,12]
+  },
   "lightingWithProfiles": {
     "supportsKeyboardBrightness": true,
     "supportedLightingRefreshRates": [0,1]

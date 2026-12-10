@@ -119,11 +119,19 @@ fn the_record_admits_what_this_composition_serves() {
         record["hasFanStopTrialEvidence"] == true,
         serves("setFanStopMode")
     );
-    // Managed's effects native refuses stay out of the record: Reactive,
-    // Ripple, AmbientAwareness, AudioMeter and Sequence.
+    // Managed's host-rendered effects (Reactive, Ripple, AmbientAwareness,
+    // AudioMeter and Sequence) are in the record only where the renderer
+    // draws them (`service-lighting-effects-v2`).
     let effects = record["lightingEffects"].as_array().unwrap();
-    for refused in [4, 9, 10, 11, 13] {
-        assert!(!effects.contains(&json!(refused)), "{refused}");
+    for effect in [4, 9, 10, 11, 13] {
+        assert_eq!(
+            effects.contains(&json!(effect)),
+            cfg!(all(
+                feature = "service-lighting-v1",
+                feature = "service-lighting-effects-v2"
+            )),
+            "{effect}"
+        );
     }
     // Managed's ManualCurve stays out of the fan modes.
     assert!(!record["fanModes"].as_array().unwrap().contains(&json!(2)));
