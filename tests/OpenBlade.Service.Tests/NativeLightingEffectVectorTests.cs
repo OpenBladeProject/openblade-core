@@ -23,7 +23,7 @@ public sealed class NativeLightingEffectVectorTests
         + "durations by name) with a scripted palette selector that returns random in "
         + "order and a Tidal pair seed in hex, renders it at each elapsed tick, and "
         + "records for each sample GetNextFrameDelay, ApplyRefreshRateToDelay at 30 Hz "
-        + "and 60 Hz, the canvas frame as RGB hex, and the SHA-256 of the encoded "
+        + "and 60 Hz, the canvas frame as RGB hex, whether it carries logical key colors, and the SHA-256 of the encoded "
         + "feature report (transaction 1) projected onto layout bytes 0 and 255; draws "
         + "is how many selections the row used. An advance row records "
         + "AdvanceFrameDeadline for the effect at the rate. A hosted row (Reactive, Ripple, "
@@ -186,6 +186,7 @@ public sealed class NativeLightingEffectVectorTests
                     ? ProductionLightingPort.ApplyRefreshRateToDelay(
                         effect, paced, LightingRefreshRate.SixtyHz).Ticks
                     : null,
+                ["logicalKeyColors"] = frame.LogicalKeyColors,
                 ["canvas"] = Convert.ToHexString(frame.ToArray()
                     .SelectMany(color => new[] { color.Red, color.Green, color.Blue })
                     .ToArray()),

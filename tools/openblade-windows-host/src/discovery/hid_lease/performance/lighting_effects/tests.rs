@@ -284,6 +284,11 @@ fn lighting_effect_vectors_frames_match_managed() {
                 .flat_map(|color| [color.red, color.green, color.blue])
                 .collect();
             assert_eq!(expect["canvas"], hex(&canvas), "{name} at {tick}");
+            assert_eq!(
+                expect["logicalKeyColors"],
+                frame.logical_key_colors(),
+                "{name} at {tick}"
+            );
             for (index, layout) in [0u8, 255].into_iter().enumerate() {
                 let projected = RegionalProjection::new(&maps.layout(), layout).project(&frame);
                 let report = encode_feature_report(1, &projected);
@@ -403,49 +408,56 @@ fn the_system_random_source_draws_in_range() {
 #[test]
 fn the_renderers_effect_names_are_the_manifests() {
     let rgb = Rgb::default();
-    #[cfg_attr(not(feature = "service-lighting-effects-v2"), allow(unused_mut))]
-    let mut drawn = vec![
-        Effect::Static.manifest_name(),
-        Effect::Spectrum.manifest_name(),
+    #[cfg_attr(
+        not(feature = "service-lighting-effects-v2"),
+        allow(unused_mut, clippy::useless_vec)
+    )]
+    let mut effects = vec![
+        Effect::Static,
+        Effect::Spectrum,
         Effect::Breathing {
             mode: ColorMode::Single,
             primary: None,
             secondary: None,
-        }
-        .manifest_name(),
-        Effect::Wave { rightward: true }.manifest_name(),
+        },
+        Effect::Wave { rightward: true },
         Effect::Wheel {
             counterclockwise: true,
-        }
-        .manifest_name(),
+        },
         Effect::Tidal {
             primary: rgb,
             secondary: rgb,
             random: false,
             rightward: true,
-        }
-        .manifest_name(),
+        },
         Effect::Starlight {
             mode: ColorMode::Single,
             primary: None,
             secondary: None,
             duration: 0,
-        }
-        .manifest_name(),
-        Effect::Fire.manifest_name(),
+        },
+        Effect::Fire,
     ];
     #[cfg(feature = "service-lighting-effects-v2")]
-    drawn.extend([
+    effects.extend([
         Effect::Reactive {
             color: rgb,
             fade: 1,
-        }
-        .manifest_name(),
-        Effect::Ripple { color: rgb }.manifest_name(),
-        Effect::AmbientAwareness.manifest_name(),
-        Effect::AudioMeter.manifest_name(),
-        Effect::Sequence { digest: [0; 32] }.manifest_name(),
+        },
+        Effect::Ripple { color: rgb },
+        Effect::AmbientAwareness,
+        Effect::AudioMeter,
+        Effect::Sequence { digest: [0; 32] },
     ]);
+    // Each variant is drawn once: every ordinal 0..VARIANTS appears.
+    let mut ordinals: Vec<_> = effects.iter().map(ordinal).collect();
+    ordinals.sort_unstable();
+    assert_eq!(ordinals, (0..VARIANTS).collect::<Vec<_>>());
+    #[cfg_attr(not(feature = "service-lighting-effects-v2"), allow(unused_mut))]
+    let mut drawn: Vec<&str> = effects
+        .iter()
+        .map(|effect| effect.manifest_name())
+        .collect();
     for name in &drawn {
         assert!(super::super::lighting_admission::lists(name), "{name}");
     }
@@ -465,5 +477,152 @@ fn the_renderers_effect_names_are_the_manifests() {
         listed.sort_unstable();
         drawn.sort_unstable();
         assert_eq!(drawn, listed);
+    }
+}
+
+/// A place for each effect variant: adding one fails to compile here, and
+/// the test above then fails until the new variant is drawn and listed.
+fn ordinal(effect: &Effect) -> usize {
+    match effect {
+        Effect::Static => 0,
+        Effect::Spectrum => 1,
+        Effect::Breathing { .. } => 2,
+        Effect::Wave { .. } => 3,
+        Effect::Wheel { .. } => 4,
+        Effect::Tidal { .. } => 5,
+        Effect::Starlight { .. } => 6,
+        Effect::Fire => 7,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::Reactive { .. } => 8,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::Ripple { .. } => 9,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::AmbientAwareness => 10,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::AudioMeter => 11,
+        #[cfg(feature = "service-lighting-effects-v2")]
+        Effect::Sequence { .. } => 12,
+    }
+}
+
+#[cfg(feature = "service-lighting-effects-v2")]
+const VARIANTS: usize = 13;
+#[cfg(not(feature = "service-lighting-effects-v2"))]
+const VARIANTS: usize = 8;
+
+/// The hosted effects' deadline catch-up.
+#[cfg(feature = "service-lighting-effects-v2")]
+mod catch_up {
+    use super::*;
+    use std::sync::Arc;
+
+    fn base64(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut text = String::new();
+        for chunk in bytes.chunks(3) {
+            let group = chunk.iter().enumerate().fold(0u32, |group, (at, byte)| {
+                group | u32::from(*byte) << (16 - 8 * at)
+            });
+            for at in 0..=chunk.len() {
+                text.push(char::from(ALPHABET[(group >> (18 - 6 * at)) as usize & 63]));
+            }
+        }
+        while !text.len().is_multiple_of(4) {
+            text.push('=');
+        }
+        text
+    }
+
+    /// A timeline of the given frame durations, none changing a key (the
+    /// decoded size is bounded: 1363 frames of 3 bytes fill it).
+    fn timeline(durations: &[u16], looped: bool) -> Animation {
+        let mut bytes = b"OBSQ".to_vec();
+        bytes.push(1);
+        bytes.extend((durations.len() as u16).to_le_bytes());
+        for duration in durations {
+            bytes.extend(duration.to_le_bytes());
+            bytes.push(0);
+        }
+        let timeline = Arc::new(Timeline::decode(&base64(&bytes), looped).unwrap());
+        let effect = Effect::Sequence {
+            digest: timeline.digest(),
+        };
+        Animation::sequence(effect, timeline, Box::new(Failing)).unwrap()
+    }
+
+    /// Managed's boundary-by-boundary `AdvanceFrameDeadline`.
+    fn walked(
+        animation: &Animation,
+        deadline: i64,
+        observed: i64,
+        rate: RefreshRate,
+    ) -> Option<i64> {
+        let mut cursor = deadline;
+        while cursor <= observed {
+            cursor += animation.next_delay(cursor, rate)?;
+        }
+        Some(cursor)
+    }
+
+    /// Skipping whole loops reaches the deadline the walk reaches, from any
+    /// alignment of the cursor, gap, frame lengths and refresh rate.
+    #[test]
+    fn skipping_loops_equals_the_boundary_walk() {
+        let timelines = [
+            vec![1, 1],
+            vec![1; 17],
+            vec![100, 200],
+            vec![3, 1, 7, 250, 2],
+            vec![33, 33, 34],
+        ];
+        for durations in timelines {
+            let animation = timeline(&durations, true);
+            let span = durations.iter().map(|d| i64::from(*d)).sum::<i64>() * 10_000;
+            for deadline in [0, 1, 4_999, 10_000, 12_345, span - 1, span, span + 3_333] {
+                for gap in [
+                    0,
+                    1,
+                    9_999,
+                    span - 1,
+                    span,
+                    span + 1,
+                    span * 3,
+                    span * 3 + 4_321,
+                    span * 40 + 9_999,
+                ] {
+                    for rate in [RefreshRate::ThirtyHz, RefreshRate::SixtyHz] {
+                        let observed = deadline + gap;
+                        assert_eq!(
+                            animation.advance(deadline, observed, rate),
+                            walked(&animation, deadline, observed, rate),
+                            "{durations:?} from {deadline} observing {observed}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A pause of twelve hours is caught up without walking its loops: the
+    /// deadline of a 1363-frame, 1 ms looped timeline is found at once and is
+    /// the walk's.
+    #[test]
+    fn a_long_pause_is_caught_up_in_bounded_steps() {
+        let animation = timeline(&[1; 1363], true);
+        let observed = 12 * 3_600 * 10_000_000i64;
+        let started = std::time::Instant::now();
+        let next = animation
+            .advance(0, observed, RefreshRate::ThirtyHz)
+            .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(next > observed && next - observed <= 10_000);
+        // The walk's deadline, started on the loop boundary before the instant.
+        let span = 1363 * 10_000;
+        let aligned = observed / span * span;
+        assert_eq!(
+            Some(next),
+            walked(&animation, aligned, observed, RefreshRate::ThirtyHz)
+        );
     }
 }
