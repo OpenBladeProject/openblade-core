@@ -172,6 +172,9 @@ const _: () = assert!(drain_plan::fits(
 ));
 const MAX_SUBSCRIPTIONS: usize = 8;
 
+#[cfg(feature = "service-lighting-input-v1")]
+#[path = "readiness_lighting_input.rs"]
+mod lighting_input_stream;
 #[path = "subscription.rs"]
 mod subscription;
 use subscription::{Publication, Subscriptions, serve_subscription};
@@ -299,6 +302,12 @@ trait StatusSource {
     // The animated lighting stream loop (`Runtime::run_lighting_stream`),
     // taken once when connections are served; it ends only with fatal
     // admission evidence.
+    /// The handle of the lighting input a connection serves its stream with,
+    /// taken once under the source lock.
+    #[cfg(feature = "service-lighting-input-v1")]
+    fn lighting_input(&mut self) -> Option<Rc<thermal_mutation::LightingInput>> {
+        None
+    }
     #[cfg(feature = "service-lighting-v1")]
     fn lighting_stream(&mut self) -> Option<Reconciling> {
         None
@@ -1016,6 +1025,20 @@ async fn serve_connection(
             async { source.lock().await.refresh_publications().await.map(drop) },
         )
         .await
+    } else if cfg!(feature = "service-lighting-input-v1")
+        && lighting_input_stream::is_stream_class(&request)
+    {
+        #[cfg(feature = "service-lighting-input-v1")]
+        lighting_input_stream::serve_lighting_stream(
+            &mut *stream,
+            request,
+            caller,
+            &source,
+            &subscriptions,
+            &*guard,
+        )
+        .await?;
+        guard().map_err(ExchangeError::Runtime)
     } else if matches!(request, StatusRequest::ShutdownOpenBlade { .. }) {
         // Decoded only where the composition serves it (`validate`).
         #[cfg(feature = "service-lifecycle-shutdown-v1")]
@@ -1058,6 +1081,7 @@ async fn serve_connection(
                 | StatusRequest::SetLightingSuppression { .. }
                 | StatusRequest::SetExternalLightingOverridePolicy { .. }
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
+                | StatusRequest::SetPlaybackMuteIndicator { .. }
                 | StatusRequest::SetGpuClockTuning { .. }
         )
     {
@@ -1559,6 +1583,7 @@ async fn serve_mutation(
             StatusRequest::SetDisplayBrightnessHidUsage { .. }
                 | StatusRequest::SetIndependentLightingOverride { .. }
                 | StatusRequest::PushUniformLightingFrame { .. }
+                | StatusRequest::SetPlaybackMuteIndicator { .. }
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
         ) {

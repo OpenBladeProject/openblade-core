@@ -47,6 +47,10 @@ struct Identity {
     sid: String,
     session: u32,
     authentication: (u32, i32),
+    /// Whether the console session must be unlocked. Every capture requires
+    /// it but a `FrameGuard`, whose frames the console session's own Agent
+    /// keeps drawing while the session is locked (Q7).
+    unlocked: bool,
     controllers:
         Mutex<openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission>,
 }
@@ -80,6 +84,7 @@ impl Identity {
                 identity.authentication.LowPart,
                 identity.authentication.HighPart,
             ),
+            unlocked: true,
             controllers: Mutex::new(
                 openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
             ),
@@ -93,6 +98,7 @@ impl Identity {
             sid: self.sid.clone(),
             session: self.session,
             authentication: self.authentication,
+            unlocked: self.unlocked,
             controllers: Mutex::new(
                 openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
             ),
@@ -154,7 +160,7 @@ impl Identity {
         {
             return Err(Denial::Admission);
         }
-        if !session_unlocked(self.session) {
+        if self.unlocked && !session_unlocked(self.session) {
             return Err(Denial::LockedSession);
         }
         let identity = session_identity(self.session).map_err(|_| Denial::Admission)?;
@@ -367,12 +373,13 @@ impl WindowsGuard {
         self.admit_for(stop).ok()
     }
     /// One animated stream frame (`Runtime::stream_frame`): `admit_frame`
-    /// over the pinned lifecycle epoch, the same console session, unlocked
-    /// (WTS), a known AC line status (`GetSystemPowerStatus`) and the
-    /// custody's frame admission.
+    /// over the pinned lifecycle epoch, the same console session (locked or
+    /// not, Q7: `frame_session`), a known AC line status
+    /// (`GetSystemPowerStatus`) and the custody's frame admission.
     ///
     /// Deliberately not per frame, but from the origin tick's clean reading,
-    /// a full `capture` no older than 1 s: the loaded-origin process, package
+    /// a frame capture (`FrameGuard`, a full `capture` that tolerates a locked
+    /// console) no older than 1 s: the loaded-origin process, package
     /// (ACL and `current.bin`) and SCM verification, the original mapping
     /// (`managed-handoff.bin`), the journal custody, the primary SID and
     /// logon, and the competing-controller inventory. A per-frame pass would
@@ -383,10 +390,7 @@ impl WindowsGuard {
         let identity = &self.identity;
         admit_frame(
             || identity.origin.lifecycle.epoch_for(WriteScope::Ordinary) == Some(self.lifecycle),
-            || {
-                crate::console_session::observe() == Some(identity.session)
-                    && session_unlocked(identity.session)
-            },
+            || frame_session(identity.session, crate::console_session::observe()),
             || power_known().is_ok(),
             identity.custody.as_ref(),
         )
@@ -546,6 +550,57 @@ pub(super) fn admit_cleanup(
         return Err(Denial::Admission);
     }
     custody().ok_or(Denial::Admission)
+}
+/// Whether `console` names `session`: the supplier of a frame's session
+/// check. A frame needs the session the clean reading was taken for to still
+/// be the console's, and no more: the console session's own Agent keeps
+/// drawing while that session is locked, as managed's frames do (Q7). A
+/// different console session, or none, refuses it.
+#[cfg(feature = "service-lighting-v1")]
+const fn frame_session(session: u32, console: Option<u32>) -> bool {
+    matches!(console, Some(current) if current == session)
+}
+/// The clean reading of an animated stream's frames (`Capture::Frame`): the
+/// admission of a `WindowsGuard` capture, except that the console session may
+/// be locked (Q7). It holds a frame admission only: its `authorize` is never
+/// a read or write proof, so no exchange, setter or keepalive job can use it,
+/// and the thermal capture keeps its lock refusal.
+#[cfg(feature = "service-lighting-v1")]
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
+pub(super) struct FrameGuard(WindowsGuard);
+#[cfg(feature = "service-lighting-v1")]
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
+impl FrameGuard {
+    pub(super) fn capture(
+        origin: Arc<Origin>,
+        custody: Arc<dyn ReadCustody>,
+        sid: String,
+        session: u32,
+    ) -> io::Result<Arc<Self>> {
+        let mut identity = Identity::new(origin, custody, sid, session)?;
+        identity.unlocked = false;
+        let lifecycle = identity.origin.lifecycle.active().ok_or_else(deny)?;
+        let guard = WindowsGuard {
+            identity,
+            lifecycle,
+        };
+        let proof = guard.admit_for(false);
+        guard.verify_health()?;
+        proof.map_err(Denial::error)?;
+        Ok(Arc::new(Self(guard)))
+    }
+    pub(super) fn verify_health(&self) -> io::Result<()> {
+        self.0.verify_health()
+    }
+    pub(super) fn on_battery(&self) -> Option<bool> {
+        self.0.on_battery()
+    }
+    pub(super) fn power_generation(&self) -> Option<u64> {
+        self.0.power_generation()
+    }
+    pub(super) fn authorize_frame(&self) -> Option<ReadAdmission> {
+        self.0.authorize_frame()
+    }
 }
 /// A stream frame's admission over its suppliers, in order
 /// (`WindowsGuard::authorize_frame`): the pinned lifecycle epoch, which every

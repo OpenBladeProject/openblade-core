@@ -25,7 +25,7 @@ use openblade_protocol::{
 };
 
 mod render;
-pub(crate) use render::stream_report;
+pub(crate) use render::{Overlay, stream_report};
 use std::sync::Mutex;
 
 /// Managed `OwnedRendererOffObservation.OffConfirmationDelay`: the second
@@ -245,6 +245,9 @@ pub(crate) struct LightingJob {
     off_confirmation: bool,
     /// Managed `forceWrite` (`LightingJob::forced`).
     force: bool,
+    /// The playback mute indicator every frame the job writes carries
+    /// (`LightingJob::overlaid`); clear unless the session shares its own.
+    overlay: Overlay,
     /// An animated render job's effect, which draws its first frame and,
     /// once the job owns the matrix, the stream's (`take_animation`).
     animation: Mutex<Option<Animation>>,
@@ -282,6 +285,7 @@ impl LightingJob {
             work,
             off_confirmation,
             force: false,
+            overlay: Overlay::default(),
             animation: Mutex::new(None),
             state: Mutex::new(State {
                 outcome: LightingOutcome::Pending,
@@ -303,6 +307,14 @@ impl LightingJob {
     #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
     pub(crate) fn forced(mut self) -> Self {
         self.force = true;
+        self
+    }
+
+    /// This job with the session's playback mute indicator, which each frame
+    /// it writes carries (managed `WriteMatrixCoreAsync`).
+    #[cfg_attr(not(feature = "service-lighting-input-v1"), allow(dead_code))]
+    pub(crate) fn overlaid(mut self, overlay: Overlay) -> Self {
+        self.overlay = overlay;
         self
     }
 

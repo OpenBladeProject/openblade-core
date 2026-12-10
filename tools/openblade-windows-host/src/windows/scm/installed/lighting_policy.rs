@@ -62,7 +62,7 @@ impl PolicyRequest {
 /// preferences, as a thermal policy request words it.
 const PREFERENCES_UNAVAILABLE: &str = "Saved configuration or the current session is unavailable";
 
-fn reply(reply: Reply) -> Outcome {
+pub(super) fn reply(reply: Reply) -> Outcome {
     Outcome {
         status: reply.status as u8,
         message: reply.message.into(),
@@ -84,7 +84,7 @@ fn no_backend() -> Outcome {
 }
 
 /// Managed `LightingRendererOwnershipState` of a native renderer.
-fn ownership(effect: Effect) -> Ownership {
+pub(super) fn ownership(effect: Effect) -> Ownership {
     match effect {
         Effect::Static => Ownership::Static,
         Effect::Spectrum => Ownership::Spectrum,
@@ -141,13 +141,18 @@ impl Runtime {
     /// device's original custody is lost, the loaded origin's lifetime and
     /// the active lifecycle epoch. A renderer that custody refuses cannot
     /// draw, so it owns nothing.
-    fn lighting_ownership(&self, custody: &dyn ReadCustody) -> Ownership {
+    pub(super) fn lighting_ownership(&self, custody: &dyn ReadCustody) -> Ownership {
         if self.crossed_low_power() || custody.authorize_frame().is_none() {
             return Ownership::None;
         }
-        self.lighting
-            .renderer()
-            .map_or(Ownership::None, |renderer| ownership(renderer.effect))
+        match self.lighting.renderer() {
+            Some(renderer) => ownership(renderer.effect),
+            // A frame the host input drew ended the renderer: managed publishes
+            // Faulted until the next renderer or relinquish.
+            #[cfg(feature = "service-lighting-input-v1")]
+            None if self.lighting.faulted.get() => Ownership::Faulted,
+            None => Ownership::None,
+        }
     }
 
     /// The committed lighting preferences in the active client's view of a

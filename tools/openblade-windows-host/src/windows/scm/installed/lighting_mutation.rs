@@ -84,8 +84,8 @@ use super::{
 use crate::{
     discovery::performance::{
         Animation, ColorMode, Effect, LightingConfirmation, LightingJob, LightingOutcome,
-        LightingTarget, MatrixState, MatrixStream, ObservedPerformance, Random, ReadAdmission,
-        RefreshRate, RenderTarget, Renderer, Rgb, SystemRandom, Unwritten, lighting_approved,
+        LightingTarget, MatrixState, MatrixStream, ObservedPerformance, Overlay, Random,
+        ReadAdmission, RefreshRate, RenderTarget, Renderer, Rgb, SystemRandom, Unwritten, lighting_approved,
         lighting_lists,
         mutation::{Permit, Settlement},
     },
@@ -245,8 +245,21 @@ pub(super) struct Session {
     /// step that set no value clear it, so the next step reads 03/83 again;
     /// keepalive and stream frames keep it.
     raw: Cell<Option<u8>>,
+    /// Managed `renderPlaybackMuted`: painted on every frame written, from a
+    /// request, a keepalive or the stream, so it outlives each renderer. Only the
+    /// host lighting input sets it.
+    overlay: Overlay,
     /// Wakes the stream loop for a new animated renderer or cadence.
     wake: tokio::sync::Notify,
+    /// A frame the host input drew was refused or unconfirmed and ended the
+    /// renderer: managed publishes `Faulted` until the next renderer or
+    /// relinquish (`Session::end_faulted`).
+    #[cfg(feature = "service-lighting-input-v1")]
+    faulted: Cell<bool>,
+    /// The pair whose renderer a frame known not to have been submitted ended:
+    /// the one automatic recovery it is owed (`Runtime::recover_lighting`).
+    #[cfg(feature = "service-lighting-input-v1")]
+    recovery: RefCell<Option<(String, u32)>>,
     /// Managed's lighting suppressions (`lighting_suppression.rs`): never
     /// saved, changed only under the operation gate and published as the
     /// public `lightingSuppressions` member.
@@ -291,6 +304,11 @@ struct Owner {
 mod hosted;
 #[path = "lighting_stream.rs"]
 mod stream;
+#[cfg(feature = "service-lighting-input-v1")]
+#[path = "lighting_input.rs"]
+mod input;
+#[cfg(feature = "service-lighting-input-v1")]
+pub(in super::super::super) use input::LightingInput;
 #[cfg(test)]
 pub(in super::super) use stream::Next;
 pub(in super::super) use stream::STREAM_SETTLE_BUDGET;
@@ -333,6 +351,8 @@ impl Session {
     fn retire(&self) {
         self.owner.replace(None);
         self.close_stream();
+        #[cfg(feature = "service-lighting-input-v1")]
+        self.faulted.set(false);
     }
 
     /// The palette selector a new animation draws from.
@@ -397,6 +417,8 @@ impl Session {
         }
         match job.matrix() {
             MatrixState::Owned(renderer) => {
+                #[cfg(feature = "service-lighting-input-v1")]
+                self.faulted.set(false);
                 let stream = renderer.effect.animated().then(|| {
                     job.take_animation().map(|animation| Stream {
                         // The handshake precedes this call; a job clock ahead of
@@ -406,6 +428,8 @@ impl Session {
                         next: animation.next_delay(0, self.rate.get()),
                         animation,
                         clean: Some(Clean::new(fresh.clone(), now)),
+                        #[cfg(feature = "service-lighting-input-v1")]
+                        pulses: Default::default(),
                     })
                 });
                 // An animated renderer whose animation is gone has nothing
@@ -1415,7 +1439,8 @@ impl Runtime {
                     previous: lighting.renderer(),
                 },
                 animation,
-            )),
+            )
+            .overlaid(lighting.overlay.clone())),
             None => LightingJob::store(),
         };
         let admitted = fresh.clone();
@@ -1555,6 +1580,11 @@ impl Runtime {
                 )
             })
         else {
+            // No renderer: a frame the host input lost before it was submitted
+            // owes the pair its one automatic recovery (Q8).
+            #[cfg(feature = "service-lighting-input-v1")]
+            return self.recover_lighting(mailbox).await;
+            #[cfg(not(feature = "service-lighting-input-v1"))]
             return Ok(());
         };
         let MailboxSource::Reader(reader) = mailbox else {
@@ -1590,7 +1620,7 @@ impl Runtime {
             self,
             fresh,
             storage,
-            LightingJob::keepalive(renderer),
+            LightingJob::keepalive(renderer).overlaid(lighting.overlay.clone()),
             Intent::Nothing,
         );
         let result = reader

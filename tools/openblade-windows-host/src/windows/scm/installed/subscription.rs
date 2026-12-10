@@ -24,6 +24,9 @@ pub(super) struct Subscriptions {
     capacity: usize,
     slots: Semaphore,
     wake: Notify,
+    /// Managed's lighting stream slots (`MAX_LIGHTING_STREAMS`).
+    #[cfg(feature = "service-lighting-input-v1")]
+    lighting_streams: Semaphore,
     #[cfg(feature = "service-diagnostics-export-v1")]
     exports: super::export::Exports,
 }
@@ -34,6 +37,8 @@ impl Subscriptions {
             capacity,
             slots: Semaphore::new(capacity),
             wake: Notify::new(),
+            #[cfg(feature = "service-lighting-input-v1")]
+            lighting_streams: Semaphore::new(super::lighting_input_stream::MAX_LIGHTING_STREAMS),
             #[cfg(feature = "service-diagnostics-export-v1")]
             exports: super::export::Exports::new(),
         }
@@ -42,6 +47,12 @@ impl Subscriptions {
     #[cfg(feature = "service-diagnostics-export-v1")]
     pub(super) fn exports(&self) -> &super::export::Exports {
         &self.exports
+    }
+
+    /// One lighting stream slot, held for the connection's life.
+    #[cfg(feature = "service-lighting-input-v1")]
+    pub(super) fn lighting_stream(&self) -> Result<tokio::sync::SemaphorePermit<'_>, ()> {
+        self.lighting_streams.try_acquire().map_err(drop)
     }
 
     pub(super) fn has_subscribers(&self) -> bool {

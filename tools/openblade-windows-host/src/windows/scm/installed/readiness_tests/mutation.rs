@@ -1673,6 +1673,12 @@ impl Rig {
             if admission == crate::installed::readiness::thermal_mutation::Capture::Preferences {
                 return Ok((storage.clone(), fresh.clone()));
             }
+            // A frame capture admits a locked console session (Q7,
+            // `FrameGuard`); every other lock refusal below is unchanged.
+            #[cfg(feature = "service-lighting-v1")]
+            let locked_ok = admission == crate::installed::readiness::thermal_mutation::Capture::Frame;
+            #[cfg(not(feature = "service-lighting-v1"))]
+            let locked_ok = false;
             let _ = admission;
             if fresh.write_denied.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::PermissionDenied.into());
@@ -1683,7 +1689,7 @@ impl Rig {
             let proof: Arc<dyn Fresh> = if fresh.pinned_fresh.load(Ordering::Acquire) {
                 Arc::new(PinnedFresh::new(fresh.clone())?)
             } else if fresh.scoped_fresh.load(Ordering::Acquire) {
-                if fresh.console_locked.load(Ordering::Acquire) {
+                if !locked_ok && fresh.console_locked.load(Ordering::Acquire) {
                     return Err(crate::installed::readiness::thermal_mutation::locked_session());
                 }
                 if !fresh.current_console.load(Ordering::Acquire) {

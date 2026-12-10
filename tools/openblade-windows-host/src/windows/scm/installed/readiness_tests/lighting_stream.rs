@@ -5,7 +5,7 @@
 //! the host runs it.
 use super::*;
 use crate::discovery::performance::{
-    Animation, Effect, FailingRandom, MatrixReport, Random, RefreshRate, Rgb, ScriptedRandom,
+    Animation, Effect, FailingRandom, MatrixReport, Overlay, Random, RefreshRate, Rgb, ScriptedRandom,
     SystemRandom, stream_report,
 };
 use crate::installed::readiness::thermal_mutation::StreamNext::{At, Wake};
@@ -80,7 +80,7 @@ fn ticks(started: Instant, at: Instant) -> i64 {
 /// The frame `effect` draws at `elapsed` on the default (ANSI) layout.
 fn expected(effect: Effect, color: Rgb, random: Box<dyn Random>, elapsed: i64) -> MatrixFrame {
     let mut animation = Animation::new(effect, color, random).unwrap();
-    decoded(&stream_report(&mut animation, 0, elapsed).unwrap())
+    decoded(&stream_report(&mut animation, 0, elapsed, &Overlay::default()).unwrap())
 }
 const BLACK: Rgb = Rgb {
     red: 0,

@@ -1301,6 +1301,18 @@ impl Runtime {
         }
         captured
     }
+    /// The clean reading of an animated stream (`Capture::Frame`): the write
+    /// capture, except that the console session may be locked (Q7). Its
+    /// `Fresh` admits frames only.
+    #[cfg(feature = "service-lighting-v1")]
+    pub(super) fn capture_frame(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)> {
+        self.capture_scoped(sid, session, custody, false, Capture::Frame)
+    }
     /// Whether another user's fan write has not joined or is pending, or that
     /// user still owes a manual-fan release: that user's store must stay cached.
     fn fan_cross_user(&self, sid: &str, session: u32) -> bool {
