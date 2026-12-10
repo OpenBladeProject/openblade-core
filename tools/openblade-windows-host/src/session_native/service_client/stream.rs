@@ -11,13 +11,18 @@
 //! - Every exchange proves the held Service generation and the pipe peer
 //!   before its first byte and again before the reply is accepted, as every
 //!   native Agent exchange does; a reused pipe is proved again too.
-//! - A retryable transport failure or a capacity reply is retried once, on a
-//!   new pipe; only a capacity reply waits first, for managed's delay, since
-//!   the Service can still be releasing the slot of the pipe it just lost.
-//! - Any error, a capacity reply, a malformed reply and a canceled exchange
-//!   all drop the pipe, so stale framing is never reused. The pipe is out of
-//!   the channel for the whole exchange and returns only after a complete,
-//!   valid reply, so dropping the future needs no cleanup of its own.
+//! - A retryable transport failure before the request is answered, or a
+//!   capacity reply, is retried once, on a new pipe; only a capacity reply
+//!   waits first, for managed's delay, since the Service can still be
+//!   releasing the slot of the pipe it just lost. Everything else is final:
+//!   a failed connect (managed connects outside its retry), a verification
+//!   that fails once the reply was read (a resend would repeat an answered
+//!   request), a refusal and a reply without a result (both `InvalidData`,
+//!   as managed's `InvalidDataException`).
+//! - Any error, a capacity reply, a refusal, an invalid reply and a canceled
+//!   exchange all drop the pipe, so stale framing is never reused. The pipe
+//!   is out of the channel for the whole exchange and returns only after a
+//!   reply with a result, so dropping the future needs no cleanup of its own.
 //!
 //! Unlike managed, the connect is bounded by `REPORT_CONNECT_BUDGET`; the
 //! reply wait is not, as managed's, and ends when the role drops the exchange.
@@ -47,8 +52,11 @@ pub(super) enum Ended {
     Answered,
     /// The Service has no room for another connection right now.
     Capacity,
-    /// A transport or verification failure of this kind.
+    /// A transport failure of this kind before the request was answered.
     Failed(io::ErrorKind),
+    /// A failure managed does not retry: the connect, a refusal, an invalid
+    /// reply, and a verification that failed once the reply was read.
+    Final,
 }
 
 /// What an exchange does after an attempt.
@@ -70,7 +78,7 @@ pub(super) fn next(attempt: usize, ended: &Ended) -> Next {
         return Next::Done;
     }
     match ended {
-        Ended::Answered => Next::Done,
+        Ended::Answered | Ended::Final => Next::Done,
         Ended::Capacity => Next::RetryAfterDelay(INITIAL_RECONNECT_DELAY),
         Ended::Failed(kind) => {
             if retryable(&io::Error::from(*kind)) {
@@ -127,9 +135,10 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> StreamChannel<'a, S> {
     }
 
     /// Send `payload`, whose request id is `request_id`, and return the
-    /// Service's reply. A refusal that is not a capacity refusal is a reply;
-    /// the caller decodes what it means. `connect` opens a new pipe and
-    /// `peer` reads a pipe's server identity.
+    /// Service's reply, which carries a result. A capacity refusal is retried
+    /// once; any other refusal, and a reply without a result, is
+    /// `InvalidData`, as managed throws for them. `connect` opens a new pipe
+    /// and `peer` reads a pipe's server identity.
     pub(in crate::session_native) async fn exchange_on(
         &mut self,
         payload: &[u8],
@@ -143,11 +152,15 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> StreamChannel<'a, S> {
             let ended = match &result {
                 Ok(Some(_)) => Ended::Answered,
                 Ok(None) => Ended::Capacity,
-                Err(error) => Ended::Failed(error.kind()),
+                Err(Failure::Transport(error)) => Ended::Failed(error.kind()),
+                Err(Failure::Final(_)) => Ended::Final,
             };
             match next(attempt, &ended) {
                 Next::Done => {
-                    return result.and_then(|reply| reply.ok_or_else(capacity_unavailable));
+                    return match result {
+                        Ok(reply) => reply.ok_or_else(capacity_unavailable),
+                        Err(Failure::Transport(error) | Failure::Final(error)) => Err(error),
+                    };
                 }
                 Next::Retry => (),
                 Next::RetryAfterDelay(delay) => sleep(delay).await,
@@ -158,32 +171,64 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> StreamChannel<'a, S> {
 
     /// One exchange on the held pipe or a new one: the reply, `None` for a
     /// capacity refusal, or the failure. The pipe goes back to the channel
-    /// only after a complete, valid reply.
+    /// only after a reply that carries a result.
     async fn attempt(
         &mut self,
         payload: &[u8],
         request_id: &str,
         connect: &mut impl AsyncFnMut() -> io::Result<S>,
         peer: &impl Fn(&S) -> io::Result<(u32, u32)>,
-    ) -> io::Result<Option<Response>> {
+    ) -> Result<Option<Response>, Failure> {
         let admitted = self.generation.admit()?;
         let mut held = Held {
             slot: &mut self.generation.generation,
             admitted: Some(admitted),
         };
+        // Managed connects outside its retry: a connect failure is final.
         let mut pipe = match self.pipe.take() {
             Some(pipe) => pipe,
-            None => timeout_at(Instant::now() + REPORT_CONNECT_BUDGET, connect()).await??,
+            None => timeout_at(Instant::now() + REPORT_CONNECT_BUDGET, connect())
+                .await
+                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))
+                .and_then(|connected| connected)
+                .map_err(Failure::Final)?,
         };
         held.verify(&pipe, peer)?;
         write_payload(&mut pipe, payload).await?;
         let reply = read_payload(&mut pipe).await?;
-        held.verify(&pipe, peer)?;
-        let response = Response::decode(&reply, request_id)?;
+        // The request was answered, so a resend would repeat it: a failure to
+        // prove the reply's origin is final.
+        held.verify(&pipe, peer).map_err(Failure::Final)?;
+        let response = Response::decode(&reply, request_id).map_err(Failure::Final)?;
         if is_capacity(&response) {
             return Ok(None);
         }
+        if !response.success {
+            return Err(Failure::Final(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the Service refused the request",
+            )));
+        }
+        if response.result.is_none() {
+            return Err(Failure::Final(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the Service reply is missing its result body",
+            )));
+        }
         self.pipe = Some(pipe);
         Ok(Some(response))
+    }
+}
+
+/// How an attempt failed: a transport failure that may be retried, or one
+/// that managed does not retry.
+enum Failure {
+    Transport(io::Error),
+    Final(io::Error),
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::Transport(error)
     }
 }

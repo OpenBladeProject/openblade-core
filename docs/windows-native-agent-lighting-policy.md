@@ -76,14 +76,21 @@ installed-service authority and kept between requests:
 - One request is in flight; the pipe is held for the whole exchange.
 - The Service generation is acquired once and checked before each write and
   after each reply. A generation that changed is refused, and the pipe dropped.
-- A retryable transport failure (`ErrorKind` that managed treats as an
-  `IOException`: a broken or closed pipe, a timeout, a missing pipe) retries
-  once. A capacity refusal (`CapacityUnavailable`) retries once after
-  `INITIAL_RECONNECT_DELAY`, 250 ms, as managed waits. A second failure or
-  refusal is final, and a refused identity, an invalid frame or an unsupported
-  transport is never retried.
-- The pipe is dropped after any error and after cancellation, so a new request
-  never reads a stale reply.
+- A retryable transport failure before the request is answered (`ErrorKind`
+  that managed treats as an `IOException`: a broken or closed pipe, a timeout,
+  a missing pipe) retries once, at once, on a new pipe. A capacity refusal
+  (`CapacityUnavailable`) retries once after `INITIAL_RECONNECT_DELAY`, 250 ms,
+  as managed waits. A second failure or refusal is final.
+- These are final at once, as managed's retry covers only the exchange
+  (`ServiceClient.cs` 396-428): a failed connect (managed connects outside its
+  `try`), a Service or pipe peer that fails verification after the reply was
+  read (a resend would repeat an answered request), a refused identity, an
+  invalid frame, an unsupported transport, a refusal that is not a capacity
+  refusal, and a success without a result. The last two are `InvalidData`, as
+  managed's `InvalidDataException`.
+- The pipe is dropped after any error, a refusal and cancellation, so a new
+  request never reads a stale reply, as managed's catch-all resets the
+  connection.
 
 ## Deviations
 
@@ -111,6 +118,10 @@ installed-service authority and kept between requests:
 - The wire status check is shared with the power relay as
   `reporter_pipe::Response::mutation_status`, which decodes a success with a
   status of at most 3, or a refusal with a message, and refuses anything else.
+- A Service refusal (`success` false) of a suppression request is an error, as
+  managed's `ValidateResponse` throws for it: the evaluation ends and retries
+  after 5 s. A typed Blocked or Failed status is not, and the display reason
+  is still sent.
 - The suppression role sends over `ReportChannel`, one request per connection,
   as managed's mutation exchange does; `StreamChannel` is delivered for the
   loops that hold a connection.
@@ -118,6 +129,15 @@ installed-service authority and kept between requests:
   client, so no recorder produces vectors. The tests cite managed's lines and
   `ServiceLightingIdlePolicyLoopTests` cases, and the request payload equals
   the shape in managed's codec.
+
+## Left for later
+
+- A shared powrprof registration helper for this role and the session power
+  relay; the two registrations stay separate for now.
+- A `cfg` alias in `build.rs` for the Agent features that compile the shared
+  transport.
+- `classify_display` moves beside the display adapter if another role reads
+  the display state.
 
 ## Not validated
 

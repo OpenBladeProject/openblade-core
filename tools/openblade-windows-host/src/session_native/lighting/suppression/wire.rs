@@ -53,13 +53,22 @@ impl Request {
 }
 
 /// Whether a reply's `ControlOperationStatus` is one managed's loop records
-/// as sent: Stored (0) or Applied (1). Blocked and Failed are failures, as is
-/// a refusal.
-pub(super) fn accepted(status: Option<u8>) -> bool {
-    matches!(status, Some(0 | 1))
+/// as sent: Stored (0) or Applied (1). Blocked and Failed are not.
+pub(super) fn accepted(status: u8) -> bool {
+    matches!(status, 0 | 1)
 }
 
-/// The Service's answer to one request, as `Response::mutation_status`.
-pub(super) fn decode_reply(reply: &[u8], request_id: &str) -> io::Result<Option<u8>> {
-    Response::decode(reply, request_id)?.mutation_status()
+/// The Service's answer to one request: its `ControlOperationStatus`. A
+/// refusal (`success` false) is an error, as managed's `ValidateResponse`
+/// throws `InvalidDataException` for it, so it ends the evaluation like any
+/// other failed request.
+pub(super) fn decode_reply(reply: &[u8], request_id: &str) -> io::Result<u8> {
+    Response::decode(reply, request_id)?
+        .mutation_status()?
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the Service refused the request",
+            )
+        })
 }

@@ -97,8 +97,8 @@ pub enum LightingSuppressionNotice {
     /// verification failed.
     RequestFailed(io::ErrorKind),
     /// The Service answered a request with this `ControlOperationStatus`
-    /// other than Stored or Applied, or refused it (`None`).
-    NotAccepted(Option<u8>),
+    /// other than Stored or Applied.
+    NotAccepted(u8),
     /// The user's idle time could not be read, with the Win32 error.
     IdleUnavailable(Option<i32>),
     /// Windows refused the session display notification, or it cannot be

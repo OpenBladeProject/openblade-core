@@ -45,7 +45,7 @@ struct Rig {
     /// Every request the loop sent, with the time it was sent.
     sends: Rc<RefCell<Vec<(Reason, bool, Duration)>>>,
     /// The next replies; Applied when empty.
-    replies: Rc<RefCell<VecDeque<io::Result<Option<u8>>>>>,
+    replies: Rc<RefCell<VecDeque<io::Result<u8>>>>,
     /// While set, the next request waits for this before it is answered.
     gate: Rc<RefCell<Option<Rc<Notify>>>>,
     notices: Rc<RefCell<Vec<Notice>>>,
@@ -75,7 +75,7 @@ impl Rig {
         }
     }
 
-    async fn send(&self, reason: Reason, suppressed: bool) -> io::Result<Option<u8>> {
+    async fn send(&self, reason: Reason, suppressed: bool) -> io::Result<u8> {
         self.sends
             .borrow_mut()
             .push((reason, suppressed, self.started.elapsed()));
@@ -83,7 +83,7 @@ impl Rig {
         if let Some(gate) = gate {
             gate.notified().await;
         }
-        self.replies.borrow_mut().pop_front().unwrap_or(Ok(Some(1)))
+        self.replies.borrow_mut().pop_front().unwrap_or(Ok(1))
     }
 
     /// The requests so far.
@@ -246,7 +246,7 @@ async fn a_reconnect_discards_what_was_sent() {
 
 // Managed: PolicyChangeInterruptsLongBoundarySleep.
 #[tokio::test(start_paused = true)]
-async fn a_policy_change_evaluates_at_once_and_keeps_what_was_sent() {
+async fn a_policy_change_evaluates_at_once_without_waiting_for_the_boundary() {
     let rig = Rig::new();
     rig.run(async {
         rig.feed.connected(policy(false, Some(30)));
@@ -305,7 +305,7 @@ async fn a_request_the_service_did_not_accept_is_retried_after_five_seconds() {
     let rig = Rig::new();
     rig.idle.set(6 * MINUTE);
     // Blocked for the idle reason, then everything is accepted.
-    rig.replies.borrow_mut().push_back(Ok(Some(2)));
+    rig.replies.borrow_mut().push_back(Ok(2));
     rig.run(async {
         rig.feed.display(false);
         rig.feed.connected(policy(true, Some(5)));
@@ -325,7 +325,7 @@ async fn a_request_the_service_did_not_accept_is_retried_after_five_seconds() {
     // Only the refused edge is sent again.
     assert_eq!(rig.sent()[2..], [(Reason::UserIdle, true)]);
     assert_eq!(rig.sent_at()[2], RETRY_INTERVAL);
-    assert_eq!(*rig.notices.borrow(), [Notice::NotAccepted(Some(2))]);
+    assert_eq!(*rig.notices.borrow(), [Notice::NotAccepted(2)]);
 }
 
 // Managed: FailedSuppressionWriteUsesRetryDelayWhenPolicyIsDisabled.
@@ -365,7 +365,7 @@ async fn a_failed_request_ends_the_evaluation_and_retries_after_five_seconds() {
 async fn a_repeating_failure_is_one_notice_until_a_request_succeeds() {
     let rig = Rig::new();
     for _ in 0..3 {
-        rig.replies.borrow_mut().push_back(Ok(Some(3)));
+        rig.replies.borrow_mut().push_back(Ok(3));
     }
     rig.run(async {
         rig.feed.connected(Policy::default());
@@ -377,14 +377,14 @@ async fn a_repeating_failure_is_one_notice_until_a_request_succeeds() {
         // The fourth request is accepted; a failure after it is news again.
         assert_eq!(rig.sent().len(), 4);
         rig.feed.unavailable();
-        rig.replies.borrow_mut().push_back(Ok(Some(3)));
+        rig.replies.borrow_mut().push_back(Ok(3));
         rig.feed.connected(Policy::default());
         settle().await;
     })
     .await;
     assert_eq!(
         *rig.notices.borrow(),
-        [Notice::NotAccepted(Some(3)), Notice::NotAccepted(Some(3))]
+        [Notice::NotAccepted(3), Notice::NotAccepted(3)]
     );
 }
 
@@ -420,7 +420,7 @@ async fn a_lost_origin_ends_the_role_before_any_request() {
     let error = poll(
         &rig.feed,
         || panic!("no idle time is read"),
-        async |_: Reason, _: bool| -> io::Result<Option<u8>> { panic!("nothing is sent") },
+        async |_: Reason, _: bool| -> io::Result<u8> { panic!("nothing is sent") },
         || Err(io::Error::from(io::ErrorKind::PermissionDenied)),
         |_| (),
     )
@@ -486,10 +486,11 @@ async fn a_failed_display_subscription_is_reported_and_tried_again_after_five_se
         &feed,
         |_| {
             attempts.set(attempts.get() + 1);
-            if attempts.get() < 3 {
-                Err(1168)
-            } else {
-                Ok(())
+            // The same failure twice, then another, then success.
+            match attempts.get() {
+                1 | 2 => Err(1168),
+                3 => Err(5),
+                _ => Ok(()),
             }
         },
         &mut stop,
@@ -497,13 +498,14 @@ async fn a_failed_display_subscription_is_reported_and_tried_again_after_five_se
     );
     tokio::pin!(watching);
     assert!(tokio::time::timeout(MINUTE, &mut watching).await.is_err());
-    assert_eq!(attempts.get(), 3);
+    assert_eq!(attempts.get(), 4);
     assert_eq!(started.elapsed(), MINUTE);
+    // A repeated failure is one notice; a different one is news.
     assert_eq!(
         *notices.borrow(),
         [
             Notice::DisplayRegistrationFailed(1168),
-            Notice::DisplayRegistrationFailed(1168)
+            Notice::DisplayRegistrationFailed(5)
         ]
     );
     stop_tx.send(true).unwrap();
@@ -757,13 +759,7 @@ fn the_request_is_what_managed_writes() {
 
 #[test]
 fn only_stored_and_applied_are_accepted() {
-    for (status, expected) in [
-        (Some(0), true),
-        (Some(1), true),
-        (Some(2), false),
-        (Some(3), false),
-        (None, false),
-    ] {
+    for (status, expected) in [(0, true), (1, true), (2, false), (3, false)] {
         assert_eq!(wire::accepted(status), expected, "{status:?}");
     }
 }
@@ -782,11 +778,14 @@ fn a_reply_is_a_status_or_a_refusal() {
     let result = |status| json!({"status": status, "message": "m"});
     assert_eq!(
         wire::decode_reply(&reply(true, result(1), Value::Null, Value::Null), ID).unwrap(),
-        Some(1)
+        1
     );
+    // A refusal is an error, as managed throws for it.
     assert_eq!(
-        wire::decode_reply(&reply(false, Value::Null, json!("no"), Value::Null), ID).unwrap(),
-        None
+        wire::decode_reply(&reply(false, Value::Null, json!("no"), Value::Null), ID)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidData
     );
     for invalid in [
         reply(true, result(4), Value::Null, Value::Null),
@@ -871,4 +870,105 @@ fn the_next_evaluation_follows_managed() {
         next_evaluation(five, Some(Duration::from_millis(299_500)), false),
         at(1)
     );
+}
+
+// A Service refusal is an exception in managed (`ValidateResponse`), so it
+// ends the evaluation: the display reason waits for the retry.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_ends_the_evaluation_like_any_failed_request() {
+    let rig = Rig::new();
+    rig.idle.set(6 * MINUTE);
+    rig.replies
+        .borrow_mut()
+        .push_back(Err(io::Error::from(io::ErrorKind::InvalidData)));
+    rig.run(async {
+        rig.feed.display(false);
+        rig.feed.connected(policy(true, Some(5)));
+        settle().await;
+    })
+    .await;
+    assert_eq!(rig.sent(), [(Reason::UserIdle, true)]);
+}
+
+// Managed wakes on a policy change without resetting what was sent, so a
+// change that leaves both wanted values alone sends nothing.
+#[tokio::test(start_paused = true)]
+async fn a_policy_change_that_keeps_the_wanted_state_sends_nothing() {
+    let rig = Rig::new();
+    rig.run(async {
+        rig.feed.display(true);
+        rig.feed.connected(policy(true, Some(30)));
+        settle().await;
+        assert_eq!(
+            rig.sent(),
+            [(Reason::UserIdle, false), (Reason::DisplayOff, false)]
+        );
+        rig.feed.connected(policy(true, Some(20)));
+        settle().await;
+        rig.feed.connected(policy(false, Some(20)));
+        settle().await;
+    })
+    .await;
+    assert_eq!(rig.sent().len(), 2, "{:?}", rig.sent());
+}
+
+// Managed's PollAsync checks the user's session on every evaluation, and the
+// Origin loss ends the role.
+#[tokio::test(start_paused = true)]
+async fn an_origin_lost_later_ends_the_role_before_the_next_request() {
+    let feed = Feed::default();
+    let lost = Cell::new(false);
+    let sends = Cell::new(0u32);
+    feed.connected(Policy::default());
+    let looping = poll(
+        &feed,
+        || Ok(Duration::ZERO),
+        async |_: Reason, _: bool| -> io::Result<u8> {
+            sends.set(sends.get() + 1);
+            Ok(1)
+        },
+        || {
+            if lost.get() {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            } else {
+                Ok(())
+            }
+        },
+        |_| (),
+    );
+    tokio::pin!(looping);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), &mut looping)
+            .await
+            .is_err()
+    );
+    assert_eq!(sends.get(), 1);
+    lost.set(true);
+    feed.unavailable();
+    feed.connected(Policy::default());
+    let ended = tokio::time::timeout(Duration::from_secs(1), &mut looping)
+        .await
+        .expect("the role ends on the next evaluation");
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(sends.get(), 1, "nothing is sent after the origin is lost");
+}
+
+// The other roles' publishers refuse a status that is no longer fresh.
+#[test]
+fn a_stale_status_is_refused_and_marks_the_feed_unavailable() {
+    let feed = Feed::default();
+    let enabled = || status_value(0, Some(0), [saved(true, Some(5)), Value::Null, Value::Null]);
+    let event = |value: Value| {
+        let mut observation = fixture_initial().unwrap().1.into_observation();
+        observation.snapshot = snapshot(value);
+        StatusUpdate::Event(observation)
+    };
+    publish_status(&feed, &event(enabled()), || Ok(())).unwrap();
+    assert!(feed.observe().is_some());
+    let stale = event(enabled());
+    // The status budget runs on the wall clock.
+    std::thread::sleep(Duration::from_millis(2_100));
+    let error = publish_status(&feed, &stale, || Ok(())).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(feed.observe(), None);
 }

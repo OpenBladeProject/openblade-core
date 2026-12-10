@@ -102,7 +102,7 @@ async fn exchange(
     .await
     .expect("the exchange stalled")
     .and_then(|reply| reply.mutation_status())
-        .map(|status| status.expect("a result"))
+    .map(|status| status.expect("a result"))
 }
 
 /// What a server pipe read, and the pipe, to see afterwards whether the
@@ -222,11 +222,16 @@ async fn a_retryable_transport_failure_is_retried_once_at_once() {
         let mut first = first;
         read_payload(&mut first).await.unwrap();
     };
+    // A retry that never reaches the second pipe fails the bound, not the run.
     let (result, (), second) = tokio::join!(
         exchange(&mut channel, &pipes, b"request"),
         hang_up,
-        serve(second, vec![Some(applied())]),
+        timeout(
+            Duration::from_secs(60),
+            serve(second, vec![Some(applied())])
+        ),
     );
+    let second = second.expect("the retry reached the second pipe");
     assert_eq!(result.unwrap(), 1);
     assert_eq!(started.elapsed(), Duration::ZERO, "only capacity waits");
     assert_eq!(pipes.opened(), 2);
@@ -243,18 +248,19 @@ async fn a_second_transport_failure_is_final() {
     let hang_up = |mut server: DuplexStream| async move {
         read_payload(&mut server).await.unwrap();
     };
-    let (result, (), (), _) = tokio::join!(
+    let (result, (), second, _) = tokio::join!(
         exchange(&mut channel, &pipes, b"request"),
         hang_up(first),
-        hang_up(second),
+        timeout(Duration::from_secs(60), hang_up(second)),
         serve(third, vec![]),
     );
+    second.expect("the retry reached the second pipe");
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
     assert_eq!(pipes.opened(), 2, "one retry, not two");
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_connect_failure_is_retried_once() {
+async fn a_connect_failure_is_final() {
     let authority = Authority::live();
     let (pipes, servers) = Pipes::new(pairs(0));
     let mut channel = StreamChannel::new(Some(&authority));
@@ -263,7 +269,8 @@ async fn a_connect_failure_is_retried_once() {
         .await
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    assert_eq!(pipes.opened(), 2);
+    // Managed connects outside its retry.
+    assert_eq!(pipes.opened(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -405,6 +412,7 @@ fn the_retry_decision_follows_managed() {
         (0, Ended::Failed(BrokenPipe), Next::Retry),
         (0, Ended::Failed(TimedOut), Next::Retry),
         (0, Ended::Failed(NotFound), Next::Retry),
+        (0, Ended::Final, Next::Done),
         // A refused identity, a malformed frame and an unsupported transport
         // are final, as managed's non-IO exceptions are.
         (0, Ended::Failed(PermissionDenied), Next::Done),
@@ -417,4 +425,180 @@ fn the_retry_decision_follows_managed() {
     ] {
         assert_eq!(next(attempt, &ended), expected, "{attempt} {ended:?}");
     }
+}
+
+/// An installed Service whose first generation retires once `retired` is
+/// set; a later acquisition is a new, live generation with the same pid.
+struct Retiring {
+    retired: Cell<bool>,
+    acquired: Cell<u32>,
+}
+
+struct RetiringGeneration<'a> {
+    authority: &'a Retiring,
+    first: bool,
+}
+
+impl InstalledServiceAuthority for Retiring {
+    fn acquire_generation(
+        &self,
+    ) -> Result<Box<dyn InstalledServiceGeneration + '_>, ServiceAuthorityError> {
+        self.acquired.set(self.acquired.get() + 1);
+        Ok(Box::new(RetiringGeneration {
+            authority: self,
+            first: self.acquired.get() == 1,
+        }))
+    }
+}
+
+impl InstalledServiceGeneration for RetiringGeneration<'_> {
+    fn verify_live_process(&self) -> Result<NonZeroU32, ServiceAuthorityError> {
+        if self.first && self.authority.retired.get() {
+            return Err(ServiceAuthorityError::Retired);
+        }
+        Ok(NonZeroU32::new(PID).unwrap())
+    }
+}
+
+// Managed: ServiceClient.cs 396-428, where a request that was answered is
+// never sent again and the catch-all resets the connection.
+#[tokio::test(start_paused = true)]
+async fn a_reply_followed_by_a_retired_generation_is_not_sent_again() {
+    let authority = Retiring {
+        retired: Cell::new(false),
+        acquired: Cell::new(0),
+    };
+    let (pipes, servers) = Pipes::new(pairs(2));
+    let mut channel = StreamChannel::new(Some(&authority));
+    let [first, second]: [_; 2] = servers.try_into().unwrap();
+    let answering = async {
+        let mut first = first;
+        let request = read_payload(&mut first).await.unwrap();
+        // The Service retires between the request and the check of its reply.
+        authority.retired.set(true);
+        first.write_all(&applied()).await.unwrap();
+        (request, first)
+    };
+    let (result, (request, _first), second) = tokio::join!(
+        exchange(&mut channel, &pipes, b"pulse"),
+        answering,
+        serve(second, vec![]),
+    );
+    assert_eq!(request, b"pulse");
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
+    assert_eq!(pipes.opened(), 1, "the answered request was not resent");
+    assert!(second.requests.is_empty());
+}
+
+// Managed: ValidateResponse throws InvalidDataException for a refusal, and
+// the catch-all resets the connection.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_is_invalid_data_and_drops_the_pipe() {
+    let authority = Authority::live();
+    let (pipes, servers) = Pipes::new(pairs(2));
+    let mut channel = StreamChannel::new(Some(&authority));
+    let [first, second]: [_; 2] = servers.try_into().unwrap();
+    let refusal = response(|value| {
+        value["success"] = false.into();
+        value["result"] = serde_json::Value::Null;
+        value["error"] = "A lighting input stream accepts only one request type.".into();
+    });
+    let (results, mut first_seen, second_seen) = tokio::join!(
+        async {
+            let refused = exchange(&mut channel, &pipes, b"one").await;
+            let next = exchange(&mut channel, &pipes, b"two").await;
+            (refused, next)
+        },
+        serve(first, vec![Some(refusal)]),
+        serve(second, vec![Some(applied())]),
+    );
+    assert_eq!(results.0.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert_eq!(results.1.unwrap(), 1);
+    assert_eq!(pipes.opened(), 2, "the refused pipe was not reused");
+    assert!(first_seen.closed().await);
+    assert_eq!(second_seen.requests, [b"two"]);
+}
+
+// Managed: a success without a result throws InvalidDataException inside the
+// try, which resets the connection.
+#[tokio::test(start_paused = true)]
+async fn a_reply_without_a_result_is_invalid_data_and_drops_the_pipe() {
+    let authority = Authority::live();
+    let (pipes, servers) = Pipes::new(pairs(2));
+    let mut channel = StreamChannel::new(Some(&authority));
+    let [first, second]: [_; 2] = servers.try_into().unwrap();
+    let empty = response(|value| value["result"] = serde_json::Value::Null);
+    let (results, mut first_seen, second_seen) = tokio::join!(
+        async {
+            let first = exchange(&mut channel, &pipes, b"one").await;
+            let next = exchange(&mut channel, &pipes, b"two").await;
+            (first, next)
+        },
+        serve(first, vec![Some(empty)]),
+        serve(second, vec![Some(applied())]),
+    );
+    assert_eq!(results.0.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert_eq!(results.1.unwrap(), 1);
+    assert_eq!(pipes.opened(), 2, "the pipe of an invalid reply was reused");
+    assert!(first_seen.closed().await);
+    assert_eq!(second_seen.requests, [b"two"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_changed_before_the_reply_is_refused_and_not_resent() {
+    let authority = Authority::live();
+    let (pipes, servers) = Pipes::new(pairs(2));
+    let mut channel = StreamChannel::new(Some(&authority));
+    let [first, second]: [_; 2] = servers.try_into().unwrap();
+    let peer_pid = Cell::new(PID);
+    let answering = async {
+        let mut first = first;
+        read_payload(&mut first).await.unwrap();
+        peer_pid.set(PID + 1);
+        first.write_all(&applied()).await.unwrap();
+        first
+    };
+    let (result, _first, second_seen) = tokio::join!(
+        timeout(
+            Duration::from_secs(60),
+            channel.exchange_on(
+                b"request",
+                REQUEST_ID,
+                async || pipes.connect().await,
+                |_: &DuplexStream| Ok((peer_pid.get(), 0)),
+            ),
+        ),
+        answering,
+        serve(second, vec![]),
+    );
+    let error = result
+        .expect("no stall")
+        .err()
+        .expect("the reply is refused");
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(second_seen.requests.is_empty());
+    assert_eq!(pipes.opened(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_write_drops_the_pipe_and_the_retry_uses_a_new_one() {
+    let authority = Authority::live();
+    let (pipes, servers) = Pipes::new(pairs(2));
+    let mut channel = StreamChannel::new(Some(&authority));
+    let [first, second]: [_; 2] = servers.try_into().unwrap();
+    // The first server is gone before the request: the write fails.
+    drop(first);
+    let (result, second_seen) = tokio::join!(
+        exchange(&mut channel, &pipes, b"request"),
+        timeout(
+            Duration::from_secs(60),
+            serve(second, vec![Some(applied())])
+        ),
+    );
+    assert_eq!(result.unwrap(), 1);
+    assert_eq!(pipes.opened(), 2);
+    assert_eq!(
+        second_seen.expect("a request on a new pipe").requests,
+        [b"request"]
+    );
 }

@@ -152,12 +152,8 @@ async fn transport(
 }
 
 /// One `setLightingSuppression` over the held generation: the Service's
-/// status for the request, or `None` for a refusal.
-async fn send(
-    channel: &mut ReportChannel<'_>,
-    reason: Reason,
-    suppressed: bool,
-) -> io::Result<Option<u8>> {
+/// status for the request; a refusal is an error.
+async fn send(channel: &mut ReportChannel<'_>, reason: Reason, suppressed: bool) -> io::Result<u8> {
     let request = wire::Request {
         request_id: random_guid()?,
         reason,
@@ -194,11 +190,11 @@ async fn wait(changes: &mut watch::Receiver<u64>, interval: Option<Duration>) ->
 /// the role; every other failure is reported and retried.
 ///
 /// `idle` reads the user's idle time and `send` makes one request, answering
-/// with the Service's status or `None` for a refusal.
+/// with the Service's status; a refusal is an error.
 async fn poll(
     feed: &Feed,
     mut idle: impl FnMut() -> io::Result<Duration>,
-    mut send: impl AsyncFnMut(Reason, bool) -> io::Result<Option<u8>>,
+    mut send: impl AsyncFnMut(Reason, bool) -> io::Result<u8>,
     verify: impl Fn() -> io::Result<()>,
     mut report: impl FnMut(Notice),
 ) -> io::Result<()> {
@@ -288,13 +284,20 @@ async fn watch_display<R>(
     stop: &mut watch::Receiver<bool>,
     mut report: impl FnMut(Notice),
 ) -> io::Result<()> {
+    // As `poll` does, a failure that repeats every retry is one notice.
+    let mut last = None;
     loop {
         match register(Arc::clone(feed)) {
             Ok(_registration) => {
                 stopped(stop).await;
                 return Ok(());
             }
-            Err(code) => report(Notice::DisplayRegistrationFailed(code)),
+            Err(code) => {
+                let notice = Notice::DisplayRegistrationFailed(code);
+                if last.replace(notice) != Some(notice) {
+                    report(notice);
+                }
+            }
         }
         tokio::select! {
             () = stopped(stop) => return Ok(()),
