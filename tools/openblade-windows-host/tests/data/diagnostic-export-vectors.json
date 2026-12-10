@@ -526,6 +526,485 @@
           ""
         ]
       ]
+    },
+    {
+      "name": "hid descriptors of every collection and cap shape",
+      "input": {
+        "versions": {
+          "openBladeVersion": "Unavailable",
+          "windowsVersion": "Windows",
+          "biosVersion": "Unavailable",
+          "ecVersion": "Unavailable",
+          "mcuVersion": "Unavailable",
+          "vbiosVersion": "Unavailable",
+          "vbiosGpuName": "Unavailable",
+          "thunderboltFirmwareVersion": "Unavailable",
+          "touchpadFirmwareVersion": "Unavailable",
+          "thunderboltFirmwareAccess": null,
+          "touchpadFirmwareAccess": null
+        },
+        "device": {
+          "model": "Unavailable",
+          "vendorId": "Unavailable",
+          "productId": "Unavailable"
+        },
+        "capabilities": {},
+        "configuration": {},
+        "commandResults": [],
+        "logLines": [],
+        "tokens": [
+          "AB",
+          "FF",
+          "0x"
+        ],
+        "evicted": 0,
+        "dropped": 0,
+        "truncated": 0,
+        "characters": 0,
+        "hidDescriptors": {
+          "status": "Collected",
+          "vendorId": "1532",
+          "productId": "02C6",
+          "collections": [
+            {
+              "interface": "MI_00",
+              "collection": null,
+              "status": "Read",
+              "win32Error": null,
+              "failureType": null,
+              "ntStatus": null,
+              "usagePage": "0x0001",
+              "usage": "0x0006",
+              "inputReportByteLength": 9,
+              "outputReportByteLength": 2,
+              "featureReportByteLength": 0,
+              "inputButtonCapCount": 2,
+              "inputValueCapCount": 1,
+              "inputButtonCaps": [
+                {
+                  "reportId": 0,
+                  "usagePage": "0x0007",
+                  "usage": null,
+                  "usageMinimum": "0x00E0",
+                  "usageMaximum": "0x00E7",
+                  "bitField": "0x0002",
+                  "linkCollection": 0,
+                  "isAlias": false,
+                  "isAbsolute": true,
+                  "reportCount": 8,
+                  "bitSize": null,
+                  "logicalMinimum": null,
+                  "logicalMaximum": null,
+                  "hasNull": null
+                },
+                {
+                  "reportId": 2,
+                  "usagePage": "0x000C",
+                  "usage": "0x00E9",
+                  "usageMinimum": null,
+                  "usageMaximum": null,
+                  "bitField": "0x0000",
+                  "linkCollection": 0,
+                  "isAlias": true,
+                  "isAbsolute": true,
+                  "reportCount": 1,
+                  "bitSize": null,
+                  "logicalMinimum": null,
+                  "logicalMaximum": null,
+                  "hasNull": null
+                }
+              ],
+              "inputValueCaps": [
+                {
+                  "reportId": 4,
+                  "usagePage": "0xFFAB",
+                  "usage": null,
+                  "usageMinimum": "0x0000",
+                  "usageMaximum": "0x00FF",
+                  "bitField": "0x0102",
+                  "linkCollection": 3,
+                  "isAlias": false,
+                  "isAbsolute": false,
+                  "reportCount": 15,
+                  "bitSize": 8,
+                  "logicalMinimum": -127,
+                  "logicalMaximum": 255,
+                  "hasNull": true
+                }
+              ]
+            },
+            {
+              "interface": "MI_01",
+              "collection": "Col02",
+              "status": "OpenFailed",
+              "win32Error": 2,
+              "failureType": null,
+              "ntStatus": null,
+              "usagePage": null,
+              "usage": null,
+              "inputReportByteLength": null,
+              "outputReportByteLength": null,
+              "featureReportByteLength": null,
+              "inputButtonCapCount": null,
+              "inputValueCapCount": null,
+              "inputButtonCaps": [],
+              "inputValueCaps": []
+            },
+            {
+              "interface": "MI_02",
+              "collection": null,
+              "status": "ReadFailed",
+              "win32Error": 1167,
+              "failureType": "Win32Exception",
+              "ntStatus": null,
+              "usagePage": null,
+              "usage": null,
+              "inputReportByteLength": null,
+              "outputReportByteLength": null,
+              "featureReportByteLength": null,
+              "inputButtonCapCount": null,
+              "inputValueCapCount": null,
+              "inputButtonCaps": [],
+              "inputValueCaps": []
+            },
+            {
+              "interface": "MI_03",
+              "collection": "Col0A",
+              "status": "ReadFailed",
+              "win32Error": null,
+              "failureType": "HidDescriptorParseException",
+              "ntStatus": "0xC0110001",
+              "usagePage": null,
+              "usage": null,
+              "inputReportByteLength": null,
+              "outputReportByteLength": null,
+              "featureReportByteLength": null,
+              "inputButtonCapCount": null,
+              "inputValueCapCount": null,
+              "inputButtonCaps": [],
+              "inputValueCaps": []
+            }
+          ],
+          "matchedPathCount": 70,
+          "identityMismatchCount": 1,
+          "collectionsTruncated": true,
+          "failureType": null,
+          "win32Error": null
+        }
+      },
+      "expect": [
+        [
+          "versions.json",
+          "{\r\n  \u0022openBladeVersion\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022windowsVersion\u0022: \u0022Windows\u0022,\r\n  \u0022biosVersion\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022ecVersion\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022mcuVersion\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022vbiosVersion\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022vbiosGpuName\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022thunderboltFirmwareVersion\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022touchpadFirmwareVersion\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022thunderboltFirmwareAccess\u0022: null,\r\n  \u0022touchpadFirmwareAccess\u0022: null\r\n}"
+        ],
+        [
+          "device.json",
+          "{\r\n  \u0022model\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022vendorId\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022productId\u0022: \u0022Unavail[REDACTED]le\u0022,\r\n  \u0022serialNumber\u0022: null\r\n}"
+        ],
+        [
+          "device-verification.json",
+          "{\r\n  \u0022latestAttempt\u0022: null,\r\n  \u0022lastFailure\u0022: null,\r\n  \u0022evidenceSource\u0022: \u0022CachedServiceAdvisoryProbe\u0022\r\n}"
+        ],
+        [
+          "capabilities.json",
+          "{}"
+        ],
+        [
+          "configuration.json",
+          "{}"
+        ],
+        [
+          "command-results.json",
+          "[]"
+        ],
+        [
+          "service-history.json",
+          "{\r\n  \u0022evictedEntries\u0022: 0,\r\n  \u0022droppedEntries\u0022: 0,\r\n  \u0022truncatedValues\u0022: 0,\r\n  \u0022retainedEntries\u0022: 0,\r\n  \u0022retainedCharacters\u0022: 0\r\n}"
+        ],
+        [
+          "firmware-queries.json",
+          "[]"
+        ],
+        [
+          "hid-descriptors.json",
+          "{\r\n  \u0022status\u0022: \u0022Collected\u0022,\r\n  \u0022vendorId\u0022: \u00221532\u0022,\r\n  \u0022productId\u0022: \u002202C6\u0022,\r\n  \u0022collections\u0022: [\r\n    {\r\n      \u0022interface\u0022: \u0022MI_00\u0022,\r\n      \u0022collection\u0022: null,\r\n      \u0022status\u0022: \u0022Read\u0022,\r\n      \u0022win32Error\u0022: null,\r\n      \u0022failureType\u0022: null,\r\n      \u0022ntStatus\u0022: null,\r\n      \u0022usagePage\u0022: \u00220x0001\u0022,\r\n      \u0022usage\u0022: \u00220x0006\u0022,\r\n      \u0022inputReportByteLength\u0022: 9,\r\n      \u0022outputReportByteLength\u0022: 2,\r\n      \u0022featureReportByteLength\u0022: 0,\r\n      \u0022inputButtonCapCount\u0022: 2,\r\n      \u0022inputValueCapCount\u0022: 1,\r\n      \u0022inputButtonCaps\u0022: [\r\n        {\r\n          \u0022reportId\u0022: 0,\r\n          \u0022usagePage\u0022: \u00220x0007\u0022,\r\n          \u0022usage\u0022: null,\r\n          \u0022usageMinimum\u0022: \u00220x00E0\u0022,\r\n          \u0022usageMaximum\u0022: \u00220x00E7\u0022,\r\n          \u0022bitField\u0022: \u00220x0002\u0022,\r\n          \u0022linkCollection\u0022: 0,\r\n          \u0022isAlias\u0022: false,\r\n          \u0022isAbsolute\u0022: true,\r\n          \u0022reportCount\u0022: 8,\r\n          \u0022bitSize\u0022: null,\r\n          \u0022logicalMinimum\u0022: null,\r\n          \u0022logicalMaximum\u0022: null,\r\n          \u0022hasNull\u0022: null\r\n        },\r\n        {\r\n          \u0022reportId\u0022: 2,\r\n          \u0022usagePage\u0022: \u00220x000C\u0022,\r\n          \u0022usage\u0022: \u00220x00E9\u0022,\r\n          \u0022usageMinimum\u0022: null,\r\n          \u0022usageMaximum\u0022: null,\r\n          \u0022bitField\u0022: \u00220x0000\u0022,\r\n          \u0022linkCollection\u0022: 0,\r\n          \u0022isAlias\u0022: true,\r\n          \u0022isAbsolute\u0022: true,\r\n          \u0022reportCount\u0022: 1,\r\n          \u0022bitSize\u0022: null,\r\n          \u0022logicalMinimum\u0022: null,\r\n          \u0022logicalMaximum\u0022: null,\r\n          \u0022hasNull\u0022: null\r\n        }\r\n      ],\r\n      \u0022inputValueCaps\u0022: [\r\n        {\r\n          \u0022reportId\u0022: 4,\r\n          \u0022usagePage\u0022: \u00220xFFAB\u0022,\r\n          \u0022usage\u0022: null,\r\n          \u0022usageMinimum\u0022: \u00220x0000\u0022,\r\n          \u0022usageMaximum\u0022: \u00220x00FF\u0022,\r\n          \u0022bitField\u0022: \u00220x0102\u0022,\r\n          \u0022linkCollection\u0022: 3,\r\n          \u0022isAlias\u0022: false,\r\n          \u0022isAbsolute\u0022: false,\r\n          \u0022reportCount\u0022: 15,\r\n          \u0022bitSize\u0022: 8,\r\n          \u0022logicalMinimum\u0022: -127,\r\n          \u0022logicalMaximum\u0022: 255,\r\n          \u0022hasNull\u0022: true\r\n        }\r\n      ]\r\n    },\r\n    {\r\n      \u0022interface\u0022: \u0022MI_01\u0022,\r\n      \u0022collection\u0022: \u0022Col02\u0022,\r\n      \u0022status\u0022: \u0022OpenFailed\u0022,\r\n      \u0022win32Error\u0022: 2,\r\n      \u0022failureType\u0022: null,\r\n      \u0022ntStatus\u0022: null,\r\n      \u0022usagePage\u0022: null,\r\n      \u0022usage\u0022: null,\r\n      \u0022inputReportByteLength\u0022: null,\r\n      \u0022outputReportByteLength\u0022: null,\r\n      \u0022featureReportByteLength\u0022: null,\r\n      \u0022inputButtonCapCount\u0022: null,\r\n      \u0022inputValueCapCount\u0022: null,\r\n      \u0022inputButtonCaps\u0022: [],\r\n      \u0022inputValueCaps\u0022: []\r\n    },\r\n    {\r\n      \u0022interface\u0022: \u0022MI_02\u0022,\r\n      \u0022collection\u0022: null,\r\n      \u0022status\u0022: \u0022ReadFailed\u0022,\r\n      \u0022win32Error\u0022: 1167,\r\n      \u0022failureType\u0022: \u0022Win32Exception\u0022,\r\n      \u0022ntStatus\u0022: null,\r\n      \u0022usagePage\u0022: null,\r\n      \u0022usage\u0022: null,\r\n      \u0022inputReportByteLength\u0022: null,\r\n      \u0022outputReportByteLength\u0022: null,\r\n      \u0022featureReportByteLength\u0022: null,\r\n      \u0022inputButtonCapCount\u0022: null,\r\n      \u0022inputValueCapCount\u0022: null,\r\n      \u0022inputButtonCaps\u0022: [],\r\n      \u0022inputValueCaps\u0022: []\r\n    },\r\n    {\r\n      \u0022interface\u0022: \u0022MI_03\u0022,\r\n      \u0022collection\u0022: \u0022Col0A\u0022,\r\n      \u0022status\u0022: \u0022ReadFailed\u0022,\r\n      \u0022win32Error\u0022: null,\r\n      \u0022failureType\u0022: \u0022HidDescriptorParseException\u0022,\r\n      \u0022ntStatus\u0022: \u00220xC0110001\u0022,\r\n      \u0022usagePage\u0022: null,\r\n      \u0022usage\u0022: null,\r\n      \u0022inputReportByteLength\u0022: null,\r\n      \u0022outputReportByteLength\u0022: null,\r\n      \u0022featureReportByteLength\u0022: null,\r\n      \u0022inputButtonCapCount\u0022: null,\r\n      \u0022inputValueCapCount\u0022: null,\r\n      \u0022inputButtonCaps\u0022: [],\r\n      \u0022inputValueCaps\u0022: []\r\n    }\r\n  ],\r\n  \u0022matchedPathCount\u0022: 70,\r\n  \u0022identityMismatchCount\u0022: 1,\r\n  \u0022collectionsTruncated\u0022: true,\r\n  \u0022failureType\u0022: null,\r\n  \u0022win32Error\u0022: null\r\n}"
+        ],
+        [
+          "hyperboost-ownership.json",
+          "{\r\n  \u0022exists\u0022: false,\r\n  \u0022valid\u0022: true,\r\n  \u0022state\u0022: null,\r\n  \u0022baseMode\u0022: null,\r\n  \u0022requiresCoolingPad\u0022: null,\r\n  \u0022restoreIntent\u0022: null,\r\n  \u0022sha256\u0022: null,\r\n  \u0022restoreRetryDisposition\u0022: null,\r\n  \u0022restoreRetryTarget\u0022: null,\r\n  \u0022transitionId\u0022: null\r\n}"
+        ],
+        [
+          "logs.jsonl",
+          ""
+        ]
+      ]
+    },
+    {
+      "name": "hid descriptor enumeration failure",
+      "input": {
+        "versions": {
+          "openBladeVersion": "Unavailable",
+          "windowsVersion": "Windows",
+          "biosVersion": "Unavailable",
+          "ecVersion": "Unavailable",
+          "mcuVersion": "Unavailable",
+          "vbiosVersion": "Unavailable",
+          "vbiosGpuName": "Unavailable",
+          "thunderboltFirmwareVersion": "Unavailable",
+          "touchpadFirmwareVersion": "Unavailable",
+          "thunderboltFirmwareAccess": null,
+          "touchpadFirmwareAccess": null
+        },
+        "device": {
+          "model": "Unavailable",
+          "vendorId": "Unavailable",
+          "productId": "Unavailable"
+        },
+        "capabilities": {},
+        "configuration": {},
+        "commandResults": [],
+        "logLines": [],
+        "tokens": [],
+        "evicted": 0,
+        "dropped": 0,
+        "truncated": 0,
+        "characters": 0,
+        "hidDescriptors": {
+          "status": "EnumerationFailed",
+          "vendorId": "1532",
+          "productId": "02C6",
+          "collections": [],
+          "matchedPathCount": 0,
+          "identityMismatchCount": 0,
+          "collectionsTruncated": false,
+          "failureType": "Win32Exception",
+          "win32Error": 5
+        }
+      },
+      "expect": [
+        [
+          "versions.json",
+          "{\r\n  \u0022openBladeVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022windowsVersion\u0022: \u0022Windows\u0022,\r\n  \u0022biosVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022ecVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022mcuVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022vbiosVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022vbiosGpuName\u0022: \u0022Unavailable\u0022,\r\n  \u0022thunderboltFirmwareVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022touchpadFirmwareVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022thunderboltFirmwareAccess\u0022: null,\r\n  \u0022touchpadFirmwareAccess\u0022: null\r\n}"
+        ],
+        [
+          "device.json",
+          "{\r\n  \u0022model\u0022: \u0022Unavailable\u0022,\r\n  \u0022vendorId\u0022: \u0022Unavailable\u0022,\r\n  \u0022productId\u0022: \u0022Unavailable\u0022,\r\n  \u0022serialNumber\u0022: null\r\n}"
+        ],
+        [
+          "device-verification.json",
+          "{\r\n  \u0022latestAttempt\u0022: null,\r\n  \u0022lastFailure\u0022: null,\r\n  \u0022evidenceSource\u0022: \u0022CachedServiceAdvisoryProbe\u0022\r\n}"
+        ],
+        [
+          "capabilities.json",
+          "{}"
+        ],
+        [
+          "configuration.json",
+          "{}"
+        ],
+        [
+          "command-results.json",
+          "[]"
+        ],
+        [
+          "service-history.json",
+          "{\r\n  \u0022evictedEntries\u0022: 0,\r\n  \u0022droppedEntries\u0022: 0,\r\n  \u0022truncatedValues\u0022: 0,\r\n  \u0022retainedEntries\u0022: 0,\r\n  \u0022retainedCharacters\u0022: 0\r\n}"
+        ],
+        [
+          "firmware-queries.json",
+          "[]"
+        ],
+        [
+          "hid-descriptors.json",
+          "{\r\n  \u0022status\u0022: \u0022EnumerationFailed\u0022,\r\n  \u0022vendorId\u0022: \u00221532\u0022,\r\n  \u0022productId\u0022: \u002202C6\u0022,\r\n  \u0022collections\u0022: [],\r\n  \u0022matchedPathCount\u0022: 0,\r\n  \u0022identityMismatchCount\u0022: 0,\r\n  \u0022collectionsTruncated\u0022: false,\r\n  \u0022failureType\u0022: \u0022Win32Exception\u0022,\r\n  \u0022win32Error\u0022: 5\r\n}"
+        ],
+        [
+          "hyperboost-ownership.json",
+          "{\r\n  \u0022exists\u0022: false,\r\n  \u0022valid\u0022: true,\r\n  \u0022state\u0022: null,\r\n  \u0022baseMode\u0022: null,\r\n  \u0022requiresCoolingPad\u0022: null,\r\n  \u0022restoreIntent\u0022: null,\r\n  \u0022sha256\u0022: null,\r\n  \u0022restoreRetryDisposition\u0022: null,\r\n  \u0022restoreRetryTarget\u0022: null,\r\n  \u0022transitionId\u0022: null\r\n}"
+        ],
+        [
+          "logs.jsonl",
+          ""
+        ]
+      ]
+    },
+    {
+      "name": "hid descriptors with no collections",
+      "input": {
+        "versions": {
+          "openBladeVersion": "Unavailable",
+          "windowsVersion": "Windows",
+          "biosVersion": "Unavailable",
+          "ecVersion": "Unavailable",
+          "mcuVersion": "Unavailable",
+          "vbiosVersion": "Unavailable",
+          "vbiosGpuName": "Unavailable",
+          "thunderboltFirmwareVersion": "Unavailable",
+          "touchpadFirmwareVersion": "Unavailable",
+          "thunderboltFirmwareAccess": null,
+          "touchpadFirmwareAccess": null
+        },
+        "device": {
+          "model": "Unavailable",
+          "vendorId": "Unavailable",
+          "productId": "Unavailable"
+        },
+        "capabilities": {},
+        "configuration": {},
+        "commandResults": [],
+        "logLines": [],
+        "tokens": [],
+        "evicted": 0,
+        "dropped": 0,
+        "truncated": 0,
+        "characters": 0,
+        "hidDescriptors": {
+          "status": "NoMatchingCollections",
+          "vendorId": "1532",
+          "productId": "02C6",
+          "collections": [],
+          "matchedPathCount": 0,
+          "identityMismatchCount": 0,
+          "collectionsTruncated": false,
+          "failureType": null,
+          "win32Error": null
+        }
+      },
+      "expect": [
+        [
+          "versions.json",
+          "{\r\n  \u0022openBladeVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022windowsVersion\u0022: \u0022Windows\u0022,\r\n  \u0022biosVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022ecVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022mcuVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022vbiosVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022vbiosGpuName\u0022: \u0022Unavailable\u0022,\r\n  \u0022thunderboltFirmwareVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022touchpadFirmwareVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022thunderboltFirmwareAccess\u0022: null,\r\n  \u0022touchpadFirmwareAccess\u0022: null\r\n}"
+        ],
+        [
+          "device.json",
+          "{\r\n  \u0022model\u0022: \u0022Unavailable\u0022,\r\n  \u0022vendorId\u0022: \u0022Unavailable\u0022,\r\n  \u0022productId\u0022: \u0022Unavailable\u0022,\r\n  \u0022serialNumber\u0022: null\r\n}"
+        ],
+        [
+          "device-verification.json",
+          "{\r\n  \u0022latestAttempt\u0022: null,\r\n  \u0022lastFailure\u0022: null,\r\n  \u0022evidenceSource\u0022: \u0022CachedServiceAdvisoryProbe\u0022\r\n}"
+        ],
+        [
+          "capabilities.json",
+          "{}"
+        ],
+        [
+          "configuration.json",
+          "{}"
+        ],
+        [
+          "command-results.json",
+          "[]"
+        ],
+        [
+          "service-history.json",
+          "{\r\n  \u0022evictedEntries\u0022: 0,\r\n  \u0022droppedEntries\u0022: 0,\r\n  \u0022truncatedValues\u0022: 0,\r\n  \u0022retainedEntries\u0022: 0,\r\n  \u0022retainedCharacters\u0022: 0\r\n}"
+        ],
+        [
+          "firmware-queries.json",
+          "[]"
+        ],
+        [
+          "hid-descriptors.json",
+          "{\r\n  \u0022status\u0022: \u0022NoMatchingCollections\u0022,\r\n  \u0022vendorId\u0022: \u00221532\u0022,\r\n  \u0022productId\u0022: \u002202C6\u0022,\r\n  \u0022collections\u0022: [],\r\n  \u0022matchedPathCount\u0022: 0,\r\n  \u0022identityMismatchCount\u0022: 0,\r\n  \u0022collectionsTruncated\u0022: false,\r\n  \u0022failureType\u0022: null,\r\n  \u0022win32Error\u0022: null\r\n}"
+        ],
+        [
+          "hyperboost-ownership.json",
+          "{\r\n  \u0022exists\u0022: false,\r\n  \u0022valid\u0022: true,\r\n  \u0022state\u0022: null,\r\n  \u0022baseMode\u0022: null,\r\n  \u0022requiresCoolingPad\u0022: null,\r\n  \u0022restoreIntent\u0022: null,\r\n  \u0022sha256\u0022: null,\r\n  \u0022restoreRetryDisposition\u0022: null,\r\n  \u0022restoreRetryTarget\u0022: null,\r\n  \u0022transitionId\u0022: null\r\n}"
+        ],
+        [
+          "logs.jsonl",
+          ""
+        ]
+      ]
+    },
+    {
+      "name": "hid descriptors of an unrecognized model",
+      "input": {
+        "versions": {
+          "openBladeVersion": "Unavailable",
+          "windowsVersion": "Windows",
+          "biosVersion": "Unavailable",
+          "ecVersion": "Unavailable",
+          "mcuVersion": "Unavailable",
+          "vbiosVersion": "Unavailable",
+          "vbiosGpuName": "Unavailable",
+          "thunderboltFirmwareVersion": "Unavailable",
+          "touchpadFirmwareVersion": "Unavailable",
+          "thunderboltFirmwareAccess": null,
+          "touchpadFirmwareAccess": null
+        },
+        "device": {
+          "model": "Unavailable",
+          "vendorId": "Unavailable",
+          "productId": "Unavailable"
+        },
+        "capabilities": {},
+        "configuration": {},
+        "commandResults": [],
+        "logLines": [],
+        "tokens": [],
+        "evicted": 0,
+        "dropped": 0,
+        "truncated": 0,
+        "characters": 0,
+        "hidDescriptors": {
+          "status": "ModelNotRecognized",
+          "vendorId": "Unavailable",
+          "productId": "Unavailable",
+          "collections": [],
+          "matchedPathCount": 0,
+          "identityMismatchCount": 0,
+          "collectionsTruncated": false,
+          "failureType": null,
+          "win32Error": null
+        }
+      },
+      "expect": [
+        [
+          "versions.json",
+          "{\r\n  \u0022openBladeVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022windowsVersion\u0022: \u0022Windows\u0022,\r\n  \u0022biosVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022ecVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022mcuVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022vbiosVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022vbiosGpuName\u0022: \u0022Unavailable\u0022,\r\n  \u0022thunderboltFirmwareVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022touchpadFirmwareVersion\u0022: \u0022Unavailable\u0022,\r\n  \u0022thunderboltFirmwareAccess\u0022: null,\r\n  \u0022touchpadFirmwareAccess\u0022: null\r\n}"
+        ],
+        [
+          "device.json",
+          "{\r\n  \u0022model\u0022: \u0022Unavailable\u0022,\r\n  \u0022vendorId\u0022: \u0022Unavailable\u0022,\r\n  \u0022productId\u0022: \u0022Unavailable\u0022,\r\n  \u0022serialNumber\u0022: null\r\n}"
+        ],
+        [
+          "device-verification.json",
+          "{\r\n  \u0022latestAttempt\u0022: null,\r\n  \u0022lastFailure\u0022: null,\r\n  \u0022evidenceSource\u0022: \u0022CachedServiceAdvisoryProbe\u0022\r\n}"
+        ],
+        [
+          "capabilities.json",
+          "{}"
+        ],
+        [
+          "configuration.json",
+          "{}"
+        ],
+        [
+          "command-results.json",
+          "[]"
+        ],
+        [
+          "service-history.json",
+          "{\r\n  \u0022evictedEntries\u0022: 0,\r\n  \u0022droppedEntries\u0022: 0,\r\n  \u0022truncatedValues\u0022: 0,\r\n  \u0022retainedEntries\u0022: 0,\r\n  \u0022retainedCharacters\u0022: 0\r\n}"
+        ],
+        [
+          "firmware-queries.json",
+          "[]"
+        ],
+        [
+          "hid-descriptors.json",
+          "{\r\n  \u0022status\u0022: \u0022ModelNotRecognized\u0022,\r\n  \u0022vendorId\u0022: \u0022Unavailable\u0022,\r\n  \u0022productId\u0022: \u0022Unavailable\u0022,\r\n  \u0022collections\u0022: [],\r\n  \u0022matchedPathCount\u0022: 0,\r\n  \u0022identityMismatchCount\u0022: 0,\r\n  \u0022collectionsTruncated\u0022: false,\r\n  \u0022failureType\u0022: null,\r\n  \u0022win32Error\u0022: null\r\n}"
+        ],
+        [
+          "hyperboost-ownership.json",
+          "{\r\n  \u0022exists\u0022: false,\r\n  \u0022valid\u0022: true,\r\n  \u0022state\u0022: null,\r\n  \u0022baseMode\u0022: null,\r\n  \u0022requiresCoolingPad\u0022: null,\r\n  \u0022restoreIntent\u0022: null,\r\n  \u0022sha256\u0022: null,\r\n  \u0022restoreRetryDisposition\u0022: null,\r\n  \u0022restoreRetryTarget\u0022: null,\r\n  \u0022transitionId\u0022: null\r\n}"
+        ],
+        [
+          "logs.jsonl",
+          ""
+        ]
+      ]
     }
   ],
   "refusals": [

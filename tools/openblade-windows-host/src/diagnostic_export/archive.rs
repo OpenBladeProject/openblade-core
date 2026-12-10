@@ -7,6 +7,8 @@
 //!   advisory probe (`DiagnosticDeviceVerification`).
 //! - `firmware-queries.json` is `[]`: native records no firmware query log
 //!   (`FirmwareQueryDiagnostics`).
+//! - `hid-descriptors.json` is native's own capture: zero-access descriptor
+//!   reads of the recognized model's collections (`hid_descriptors`).
 //! - `hyperboost-ownership.json` is `Missing`: native keeps no HyperBoost
 //!   ownership journal.
 //! - `experimental-support.json` is absent: native detects no experimental
@@ -19,6 +21,7 @@ use serde_json::Value;
 
 use super::{
     Cancel, Failure, HostMetadata, Timestamp,
+    hid_descriptors::Report as HidDescriptorReport,
     history::{CommandResult, Snapshot},
     json::{Json, timestamp},
     redact::Plan,
@@ -26,12 +29,14 @@ use super::{
     zip::Writer,
 };
 
-/// What one export reads: the caller-projected status, the history and the
-/// host metadata, all captured before the build starts.
+/// What one export reads: the caller-projected status, the history, the host
+/// metadata and the HID descriptor report, all captured before the build
+/// starts.
 pub(crate) struct Request {
     pub(crate) status: Value,
     pub(crate) history: Snapshot,
     pub(crate) metadata: HostMetadata,
+    pub(crate) hid_descriptors: HidDescriptorReport,
     pub(crate) live_readings_enabled: bool,
 }
 
@@ -50,6 +55,8 @@ pub(crate) struct Bundle {
     pub(crate) configuration: Vec<(String, String)>,
     pub(crate) history: Snapshot,
     pub(crate) tokens: Vec<String>,
+    /// Managed writes `hid-descriptors.json` only when the bundle has one.
+    pub(crate) hid_descriptors: Option<HidDescriptorReport>,
 }
 
 pub(crate) fn build(request: Request, cancel: &Cancel) -> Result<Archive, Failure> {
@@ -72,6 +79,7 @@ pub(crate) fn build_bounded(
             .collect(),
         history: request.history,
         tokens: request.metadata.tokens,
+        hid_descriptors: Some(request.hid_descriptors),
     };
     let mut writer = Writer::bounded(request.metadata.local_time.dos(), limit);
     for (name, text) in entries(&bundle, cancel)? {
@@ -98,7 +106,7 @@ pub(crate) fn entries(
     let redact = |text: &str| plan.apply(text);
     // `WriteJsonEntryAsync` with the bundle tokens: names and values.
     let redacted = |value: &Json| value.redacted(&redact, true).write(true);
-    let mut entries = Vec::with_capacity(10);
+    let mut entries = Vec::with_capacity(11);
     entries.push(("versions.json", redacted(&bundle.versions)));
     entries.push(("device.json", redacted(&bundle.device)));
     entries.push((
@@ -162,6 +170,12 @@ pub(crate) fn entries(
         .write(true),
     ));
     entries.push(("firmware-queries.json", Json::Array(Vec::new()).write(true)));
+    // Closed typed descriptor metadata: hex usages, byte lengths and
+    // `MI_xx`/`Colxx` tokens only. Managed skips substring redaction here,
+    // which would corrupt short hex values.
+    if let Some(report) = &bundle.hid_descriptors {
+        entries.push(("hid-descriptors.json", report.to_json().write(true)));
+    }
     entries.push((
         "hyperboost-ownership.json",
         Json::object([

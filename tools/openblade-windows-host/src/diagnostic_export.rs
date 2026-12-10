@@ -3,10 +3,11 @@
 //! Service already publishes, with the managed `DiagnosticHistory` retention.
 //!
 //! The archive is built from evidence the Service holds: the status snapshot
-//! a GET would return, the bounded history and host metadata. No firmware,
-//! device or storage read runs on the export path. Sections whose managed
-//! source has no native producer carry exactly what managed writes when that
-//! source is empty (`archive::Gap`).
+//! a GET would return, the bounded history and host metadata. No firmware
+//! command or storage read runs on the export path; the one device read is the
+//! zero-access HID descriptor capture (`hid_descriptors`), which reads and
+//! sends no report. Sections whose managed source has no native producer carry
+//! exactly what managed writes when that source is empty (`archive::Gap`).
 
 use std::{
     fmt,
@@ -17,6 +18,7 @@ use std::{
 };
 
 mod archive;
+pub(crate) mod hid_descriptors;
 mod history;
 #[cfg(windows)]
 mod host;
@@ -194,16 +196,19 @@ pub(crate) trait Metadata: Send + Sync {
 pub(crate) struct Sources {
     pub(crate) history: Arc<History>,
     pub(crate) metadata: Arc<dyn Metadata>,
+    pub(crate) hid_descriptors: Arc<dyn hid_descriptors::HidDescriptors>,
 }
 
 impl Sources {
-    /// The Service's own sources: the host metadata and an empty history,
-    /// for a composition with no history producer.
+    /// The Service's own sources: the host metadata, the zero-access HID
+    /// descriptor reader and an empty history, for a composition with no
+    /// history producer.
     #[cfg(windows)]
     pub(crate) fn service() -> Self {
         Self {
             history: Arc::new(History::unrecorded()),
             metadata: Arc::new(WindowsHost),
+            hid_descriptors: Arc::new(hid_descriptors::WindowsHidDescriptors),
         }
     }
 }
@@ -224,6 +229,12 @@ impl Cancel {
         } else {
             Ok(())
         }
+    }
+
+    /// The flag itself, for a read that takes one (the discovery scan).
+    #[cfg(windows)]
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
     }
 }
 

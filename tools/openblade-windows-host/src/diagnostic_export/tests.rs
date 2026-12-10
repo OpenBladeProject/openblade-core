@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::{
     archive::{Bundle, Request, build_bounded, entries, file_name},
+    hid_descriptors::Report,
     history::{CommandResult, History, Limits, Snapshot},
     json::Json,
     redact::redact_text,
@@ -54,6 +55,7 @@ fn bundle(versions: Json, history: Snapshot, tokens: Vec<String>) -> Bundle {
         configuration: Vec::new(),
         history,
         tokens,
+        hid_descriptors: None,
     }
 }
 
@@ -209,6 +211,10 @@ fn read_bundle(input: &Value) -> Bundle {
             retained_characters: input["characters"].as_u64().unwrap() as usize,
         },
         tokens: strings(&input["tokens"]),
+        hid_descriptors: input
+            .get("hidDescriptors")
+            .filter(|report| !report.is_null())
+            .map(|report| serde_json::from_value(report.clone()).unwrap()),
     }
 }
 
@@ -386,6 +392,7 @@ fn request(status: Value, history: Snapshot) -> Request {
         status,
         history,
         metadata: metadata(Vec::new()),
+        hid_descriptors: Report::model_not_recognized(),
         live_readings_enabled: false,
     }
 }
@@ -417,6 +424,7 @@ fn an_archive_reads_back_with_the_managed_entry_order() {
             "command-results.json",
             "service-history.json",
             "firmware-queries.json",
+            "hid-descriptors.json",
             "hyperboost-ownership.json",
             "logs.jsonl",
         ]
