@@ -335,6 +335,27 @@ pub(super) struct Read {
     pub(super) input_value_caps: Vec<ReportCap>,
 }
 
+/// One `CreateFileW` request (managed `DescriptorOpenParameters`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OpenParameters {
+    pub(super) desired_access: u32,
+    pub(super) share_mode: u32,
+    pub(super) creation_disposition: u32,
+    pub(super) flags: u32,
+}
+
+/// The descriptor open: no access rights, so Windows skips the share-access
+/// check and the open can read or write no report; share read and write
+/// (`FILE_SHARE_READ | FILE_SHARE_WRITE`); `OPEN_EXISTING`; no flags. The
+/// Win32 edge forwards these fields to its one `CreateFileW`; the tests pin
+/// the values, every fake open and the call's source.
+pub(super) const DESCRIPTOR_OPEN: OpenParameters = OpenParameters {
+    desired_access: 0,
+    share_mode: 0x0000_0003,
+    creation_disposition: 3,
+    flags: 0,
+};
+
 /// Why a descriptor read failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadFailure {
@@ -369,8 +390,8 @@ pub(super) trait Native {
 
     /// The present HID interface paths.
     fn paths(&self, cancel: &Cancel) -> Result<Vec<String>, Enumeration>;
-    /// The zero-access open; the error is the Win32 last error.
-    fn open(&self, path: &str) -> Result<Self::Handle, i32>;
+    /// Opens with `parameters`; the error is the Win32 last error.
+    fn open(&self, path: &str, parameters: OpenParameters) -> Result<Self::Handle, i32>;
     fn read(&self, handle: &Self::Handle) -> Result<Read, ReadFailure>;
 }
 
@@ -483,7 +504,7 @@ fn read_collection<N: Native>(
         ..
     } = identity;
     let failed = Collection::new(interface, collection, CollectionStatus::OpenFailed);
-    let handle = match native.open(path) {
+    let handle = match native.open(path, DESCRIPTOR_OPEN) {
         Ok(handle) => handle,
         // The collection can disappear between enumeration and open.
         Err(error) => {

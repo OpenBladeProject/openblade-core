@@ -30,10 +30,13 @@ use windows_sys::Win32::{
         HidP_GetCaps, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
     },
     Foundation::{GetLastError, INVALID_HANDLE_VALUE, NTSTATUS},
-    Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+    Storage::FileSystem::CreateFileW,
 };
 
-use super::{Cause, Enumeration, Native, Read, ReadFailure, Report, ReportCap, collect, hex};
+use super::{
+    Cause, Enumeration, MAXIMUM_CAPS_PER_KIND, Native, OpenParameters, Read, ReadFailure, Report,
+    ReportCap, collect, hex,
+};
 use crate::{
     diagnostic_export::{Cancel, Failure},
     discovery::windows::hid_interfaces,
@@ -63,19 +66,18 @@ impl Native for WindowsNative {
             })
     }
 
-    fn open(&self, path: &str) -> Result<OwnedHandle, i32> {
+    fn open(&self, path: &str, parameters: OpenParameters) -> Result<OwnedHandle, i32> {
         let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
-        // SAFETY: The path is NUL-terminated. Managed's `DescriptorOpenParameters`:
-        // desired access 0, share read and write, no security attributes (so
-        // not inheritable), existing only, no flags and no template.
+        // SAFETY: The path is NUL-terminated. No security attributes (so not
+        // inheritable) and no template; the rest is the caller's request.
         let raw = unsafe {
             CreateFileW(
                 path.as_ptr(),
-                0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                parameters.desired_access,
+                parameters.share_mode,
                 null(),
-                OPEN_EXISTING,
-                0,
+                parameters.creation_disposition,
+                parameters.flags,
                 null_mut(),
             )
         };
@@ -126,9 +128,17 @@ impl Native for WindowsNative {
             output_report_byte_length: caps.OutputReportByteLength,
             feature_report_byte_length: caps.FeatureReportByteLength,
             input_button_cap_count: button_count,
-            input_button_caps: buttons.iter().map(button_cap).collect(),
+            input_button_caps: buttons
+                .iter()
+                .take(MAXIMUM_CAPS_PER_KIND)
+                .map(button_cap)
+                .collect(),
             input_value_cap_count: value_count,
-            input_value_caps: values.iter().map(value_cap).collect(),
+            input_value_caps: values
+                .iter()
+                .take(MAXIMUM_CAPS_PER_KIND)
+                .map(value_cap)
+                .collect(),
         })
     }
 }
@@ -230,7 +240,10 @@ fn usage_fields(
 }
 
 /// Managed `CollectionFailed`'s exception type and Win32 code: a Win32 error
-/// is a `Win32Exception`, and any other failure an `IOException`.
+/// is a `Win32Exception`, and any other failure an `IOException`. The
+/// `hid_interfaces` scan reports incomplete enumeration without an OS code
+/// today, so the first arm is defensive: it keeps the report faithful if the
+/// shared scan starts to surface one.
 fn cause(error: &io::Error) -> Cause {
     match error.raw_os_error() {
         Some(code) => Cause {

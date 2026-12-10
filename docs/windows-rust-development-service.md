@@ -1329,7 +1329,8 @@ managed's non-Windows answer; interface enumeration is the discovery scan's
 (`hid_interfaces`), which skips an interface whose devnode hardware IDs
 cannot be read, and an incomplete scan is an `EnumerationFailed` report whose
 `failureType` is `IOException` (managed's SetupAPI failure is a
-`Win32Exception`, which native also reports when the scan has an OS error);
+`Win32Exception`, which native reports only if the shared scan ever surfaces
+an OS code, so that arm is defensive today);
 and the caps are read through the typed `windows-sys` `HIDP_*_CAPS`
 structures, whose layout the tests pin to managed's byte offsets. A stalled
 open can hold the build to its 20 s bound like any other uninterruptible read.

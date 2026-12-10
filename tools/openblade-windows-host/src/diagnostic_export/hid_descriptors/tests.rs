@@ -20,6 +20,10 @@ const CONTROL: &str =
     r"\\?\hid#vid_1532&pid_0270&mi_02#8&abcdef01&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
 const OTHER_MODEL: &str =
     r"\\?\hid#vid_1532&pid_02e0&mi_00#8&11111111&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+/// Another vendor's collection of the model's own product ID: only the
+/// vendor half of the filter rejects it.
+const VENDOR_MISMATCH: &str =
+    r"\\?\hid#vid_046d&pid_0270&mi_00#8&33333333&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
 const OTHER_VENDOR: &str = r"\\?\hid#vid_046d&pid_c52b&mi_02&col01#8&22222222&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
 
 /// A source that answers every capture with a recorded report, or with the
@@ -95,7 +99,8 @@ impl Native for Fake {
         }
     }
 
-    fn open(&self, path: &str) -> Result<Handle, i32> {
+    fn open(&self, path: &str, parameters: OpenParameters) -> Result<Handle, i32> {
+        assert_eq!(parameters, DESCRIPTOR_OPEN);
         self.opened.borrow_mut().push(path.to_owned());
         if let Some(error) = self.open_errors.get(path) {
             return Err(*error);
@@ -210,10 +215,31 @@ fn the_path_parser_rejects_other_shapes() {
     }
 }
 
+/// Managed `HidDescriptorDiagnosticsTests.DescriptorOpenParameters`: no
+/// access, share read and write (1 | 2), OPEN_EXISTING (3), no flags.
+#[test]
+fn the_descriptor_open_is_zero_access_shared_existing_only_and_flagless() {
+    assert_eq!(
+        DESCRIPTOR_OPEN,
+        OpenParameters {
+            desired_access: 0,
+            share_mode: 1 | 2,
+            creation_disposition: 3,
+            flags: 0,
+        }
+    );
+}
+
 #[test]
 fn collection_reads_only_the_exact_model_with_zero_access_and_no_path_data() {
     let fake = Fake {
-        paths: names(&[OTHER_VENDOR, CONSUMER, OTHER_MODEL, KEYBOARD]),
+        paths: names(&[
+            OTHER_VENDOR,
+            CONSUMER,
+            OTHER_MODEL,
+            VENDOR_MISMATCH,
+            KEYBOARD,
+        ]),
         reads: map([
             (KEYBOARD, Ok(read(0x01, 0x06, 9, 2, 0))),
             (CONSUMER, Ok(read(0x0C, 0x01, 3, 0, 0))),
@@ -302,7 +328,8 @@ fn a_canceled_enumeration_fails_the_export() {
         fn paths(&self, _: &Cancel) -> Result<Vec<String>, Enumeration> {
             Err(Enumeration::Canceled(Failure::new("canceled")))
         }
-        fn open(&self, _: &str) -> Result<(), i32> {
+        fn open(&self, _: &str, parameters: OpenParameters) -> Result<(), i32> {
+            assert_eq!(parameters, DESCRIPTOR_OPEN);
             unreachable!()
         }
         fn read(&self, (): &()) -> Result<Read, ReadFailure> {
@@ -374,25 +401,34 @@ fn a_descriptor_parse_failure_records_the_nt_status_only() {
 #[test]
 fn an_identity_mismatch_is_dropped_and_counted() {
     let fake = Fake {
-        paths: names(&[KEYBOARD, OTHER_MODEL]),
-        reads: map([(
-            KEYBOARD,
-            Ok(Read {
-                product_id: 0x02E0,
-                ..read(0x01, 0x06, 9, 2, 0)
-            }),
-        )]),
+        paths: names(&[KEYBOARD, CONSUMER, OTHER_MODEL]),
+        reads: map([
+            (
+                KEYBOARD,
+                Ok(Read {
+                    product_id: 0x02E0,
+                    ..read(0x01, 0x06, 9, 2, 0)
+                }),
+            ),
+            (
+                CONSUMER,
+                Ok(Read {
+                    vendor_id: 0x046D,
+                    ..read(0x0C, 0x01, 3, 0, 0)
+                }),
+            ),
+        ]),
         ..Fake::default()
     };
 
     let report = collect_fake(&fake);
 
     assert_eq!(report.status, Status::NoMatchingCollections);
-    assert_eq!(report.identity_mismatch_count, 1);
-    assert_eq!(report.matched_path_count, 1);
+    assert_eq!(report.identity_mismatch_count, 2);
+    assert_eq!(report.matched_path_count, 2);
     assert!(report.collections.is_empty());
-    assert_eq!(*fake.opened.borrow(), [KEYBOARD]);
-    assert_eq!(fake.closed.get(), 1);
+    assert_eq!(*fake.opened.borrow(), [KEYBOARD, CONSUMER]);
+    assert_eq!(fake.closed.get(), 2);
 }
 
 #[test]

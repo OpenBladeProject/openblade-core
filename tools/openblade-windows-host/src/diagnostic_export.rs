@@ -3,10 +3,11 @@
 //! Service already publishes, with the managed `DiagnosticHistory` retention.
 //!
 //! The archive is built from evidence the Service holds: the status snapshot
-//! a GET would return, the bounded history and host metadata. No firmware,
-//! device or storage read runs on the export path. Sections whose managed
-//! source has no native producer carry exactly what managed writes when that
-//! source is empty (`archive::Gap`).
+//! a GET would return, the bounded history and host metadata. No firmware
+//! command or storage read runs on the export path; the one device read is the
+//! zero-access HID descriptor capture (`hid_descriptors`), which reads and
+//! sends no report. Sections whose managed source has no native producer carry
+//! exactly what managed writes when that source is empty (`archive::Gap`).
 
 use std::{
     fmt,

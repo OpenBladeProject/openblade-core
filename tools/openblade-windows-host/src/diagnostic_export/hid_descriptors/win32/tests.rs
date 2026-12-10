@@ -13,6 +13,76 @@ fn the_hidpi_layouts_are_the_ones_managed_parses_by_offset() {
     // value-only members at 16, 18, 40 and 44.
     assert_eq!(size_of::<HIDP_BUTTON_CAPS>(), 72);
     assert_eq!(size_of::<HIDP_VALUE_CAPS>(), 72);
+    for (name, offset, expected) in [
+        (
+            "UsagePage",
+            std::mem::offset_of!(HIDP_BUTTON_CAPS, UsagePage),
+            0,
+        ),
+        (
+            "ReportID",
+            std::mem::offset_of!(HIDP_BUTTON_CAPS, ReportID),
+            2,
+        ),
+        (
+            "IsAlias",
+            std::mem::offset_of!(HIDP_BUTTON_CAPS, IsAlias),
+            3,
+        ),
+        (
+            "BitField",
+            std::mem::offset_of!(HIDP_BUTTON_CAPS, BitField),
+            4,
+        ),
+        (
+            "LinkCollection",
+            std::mem::offset_of!(HIDP_BUTTON_CAPS, LinkCollection),
+            6,
+        ),
+        (
+            "IsRange",
+            std::mem::offset_of!(HIDP_BUTTON_CAPS, IsRange),
+            12,
+        ),
+        (
+            "IsAbsolute",
+            std::mem::offset_of!(HIDP_BUTTON_CAPS, IsAbsolute),
+            15,
+        ),
+        (
+            "UsagePage",
+            std::mem::offset_of!(HIDP_VALUE_CAPS, UsagePage),
+            0,
+        ),
+        (
+            "ReportID",
+            std::mem::offset_of!(HIDP_VALUE_CAPS, ReportID),
+            2,
+        ),
+        ("IsAlias", std::mem::offset_of!(HIDP_VALUE_CAPS, IsAlias), 3),
+        (
+            "BitField",
+            std::mem::offset_of!(HIDP_VALUE_CAPS, BitField),
+            4,
+        ),
+        (
+            "LinkCollection",
+            std::mem::offset_of!(HIDP_VALUE_CAPS, LinkCollection),
+            6,
+        ),
+        (
+            "IsRange",
+            std::mem::offset_of!(HIDP_VALUE_CAPS, IsRange),
+            12,
+        ),
+        (
+            "IsAbsolute",
+            std::mem::offset_of!(HIDP_VALUE_CAPS, IsAbsolute),
+            15,
+        ),
+    ] {
+        assert_eq!(offset, expected, "{name}");
+    }
     assert_eq!(std::mem::offset_of!(HIDP_BUTTON_CAPS, ReportCount), 16);
     assert_eq!(std::mem::offset_of!(HIDP_BUTTON_CAPS, Anonymous), 56);
     assert_eq!(std::mem::offset_of!(HIDP_VALUE_CAPS, HasNull), 16);
@@ -119,6 +189,20 @@ fn value_caps_decode_geometry_and_the_signed_logical_range() {
             has_null: Some(true),
         }
     );
+}
+
+/// The descriptor open must stay the one zero-access `CreateFileW` that
+/// forwards the shared request; `WindowsNative::open` needs a live device,
+/// so this pins the source.
+#[test]
+fn the_descriptor_open_is_one_create_file_that_forwards_the_request() {
+    let source = include_str!("../win32.rs");
+    let source = source.split("\n#[cfg(test)]").next().unwrap();
+    assert_eq!(source.matches("CreateFileW(").count(), 1);
+    assert!(source.contains(
+        "CreateFileW(\n                path.as_ptr(),\n                parameters.desired_access,\n                parameters.share_mode,\n                null(),\n                parameters.creation_disposition,\n                parameters.flags,\n                null_mut(),\n            )"
+    ));
+    assert!(!source.contains("GENERIC_") && !source.contains("FILE_FLAG_"));
 }
 
 #[test]
