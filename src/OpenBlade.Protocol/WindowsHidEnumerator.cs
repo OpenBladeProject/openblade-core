@@ -52,6 +52,28 @@ internal static class WindowsHidEnumerator
         return FindCollections(new WindowsHidNative(), vendorId, productId);
     }
 
+    /// <summary>
+    /// Captures static descriptor caps of the exact VID/PID's HID collections
+    /// for Export diagnostics. Read-only: zero-access opens and preparsed
+    /// descriptor data only.
+    /// </summary>
+    internal static HidDescriptorDiagnosticReport CaptureDescriptorDiagnostics(
+        ushort vendorId,
+        ushort productId,
+        CancellationToken cancellationToken)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return HidDescriptorDiagnosticReport.Unsupported(vendorId, productId);
+        }
+
+        return HidDescriptorDiagnosticsCollector.Collect(
+            new WindowsHidNative(),
+            vendorId,
+            productId,
+            cancellationToken);
+    }
+
     internal static CoolingPadConnectionState ObserveCoolingPad()
     {
         if (!OperatingSystem.IsWindows())

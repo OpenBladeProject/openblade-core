@@ -161,7 +161,8 @@ public sealed partial class DiagnosticArchiveProviderTests
             runtime,
             history,
             new FixedMetadataSource(secret),
-            new FirmwareQueryDiagnostics());
+            new FirmwareQueryDiagnostics(),
+            new RecordingHidDescriptorSource((_, _) => HidDescriptorDiagnosticReport.ModelNotRecognized()));
 
         DiagnosticArchive result = await provider.CreateAsync(
             liveReadingsEnabled: true,
@@ -177,7 +178,7 @@ public sealed partial class DiagnosticArchiveProviderTests
 
         using var archive = new ZipArchive(new MemoryStream(result.ZipBytes), ZipArchiveMode.Read);
         Assert.Equal(
-            ["versions.json", "device.json", "device-verification.json", "capabilities.json", "configuration.json", "command-results.json", "service-history.json", "firmware-queries.json", "hyperboost-ownership.json", "logs.jsonl"],
+            ["versions.json", "device.json", "device-verification.json", "capabilities.json", "configuration.json", "command-results.json", "service-history.json", "firmware-queries.json", "hid-descriptors.json", "hyperboost-ownership.json", "logs.jsonl"],
             archive.Entries.Select(entry => entry.FullName));
         foreach (ZipArchiveEntry entry in archive.Entries)
         {

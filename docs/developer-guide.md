@@ -259,6 +259,19 @@ untrusted response. Serial queries, device paths and full HID reports are
 excluded. Exporting makes no additional hardware requests and does not change
 write admission.
 
+`hid-descriptors.json` lists the static HID descriptor capabilities of the
+recognized model's exact USB VID/PID: each collection's interface (`MI_xx`) and
+collection (`Colxx`), usage page and usage, input, output and feature report
+lengths, and the input button and value caps per report ID (usage page, usage
+or usage range, bit field, and for values bit size, count and logical range).
+It gives report geometry for models without a reviewed keyboard MCU image. The
+service reads it through zero-access handles and preparsed descriptor data
+only: it reads no input report, sends no report, and does not contend with the
+control handle or keyboard input. Device paths, instance IDs and serials are
+not recorded. A collection that disappears or fails to read keeps its
+`OpenFailed` or `ReadFailed` status with the error code. This is descriptor
+metadata, not a traffic recording, and admits no capability.
+
 For adapter classification, use the [pinned Synapse wattage definitions](synapse-adapter-wattage.md)
 first. The reply contains both connected and recommended wattage; insufficient
 power does not identify a connector. Use retained diagnostics when vendor data
