@@ -714,6 +714,15 @@ impl Runtime {
         // The renderer it drew, if any, is not recovered again. Drawing it
         // cleared the mark (`Session::render`), so the mark is set after.
         lighting.recovered.set(lighting.owner.borrow().is_some());
+        // An applied recovery acknowledges an external change, as managed's
+        // does (22819).
+        #[cfg(feature = "service-lighting-restore-v1")]
+        if applied
+            .as_ref()
+            .is_ok_and(|lit| lit.outcome.status == super::APPLIED)
+        {
+            self.clear_lighting_drift();
+        }
         applied.map(drop)
     }
 }

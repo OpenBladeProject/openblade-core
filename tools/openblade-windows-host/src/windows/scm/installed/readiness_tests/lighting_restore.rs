@@ -43,12 +43,56 @@ fn files(always_override: bool) -> MemoryFiles {
 
 /// The rig with its console user, a published status and a lit keyboard.
 async fn rig(always_override: bool) -> Rig {
-    let rig = Rig::new(files(always_override));
+    rig_with(files(always_override)).await
+}
+
+async fn rig_with(files: MemoryFiles) -> Rig {
+    let rig = Rig::new(files);
     rig.runtime
         .read_console(|| Some((SID.to_owned(), USER.session)));
     rig.get().await;
     lit(&rig, [0x40, 1, 0]);
     rig
+}
+
+/// One `stepKeyboardBrightness` up for the console user.
+async fn step(rig: &Rig, n: u8) -> (i64, String) {
+    let response = rig
+        .request(json!({
+            "operation": "stepKeyboardBrightness",
+            "version": 92,
+            "requestId": format!("dddddddd-bbbb-cccc-dddd-{n:012}"),
+            "direction": 1,
+            "lifetime": 0,
+        }))
+        .await;
+    let (status, message) = reply(&response);
+    (status, message.to_owned())
+}
+
+/// Whether the published status carries a yield or a pause message of the
+/// lighting ownership, for a named controller or a warning.
+async fn yielded(rig: &Rig) -> bool {
+    let mut texts = Vec::new();
+    for (controller, explicit) in [(true, true), (true, false), (false, true), (false, false)] {
+        let decision = Yield {
+            controller,
+            warning: !controller,
+            explicit,
+            ..Yield::default()
+        };
+        texts.extend([
+            decision.pause_message(),
+            decision.yield_message(true),
+            decision.yield_message(false),
+        ]);
+    }
+    for text in texts {
+        if says(rig, text).await {
+            return true;
+        }
+    }
+    false
 }
 
 fn suppression(n: u8, suppressed: bool) -> Value {
@@ -215,6 +259,123 @@ async fn a_refused_request_relinquishes_as_the_tick_does() {
     rig.stop().await;
 }
 
+/// With the policy on, a lighting request or a brightness step that a named
+/// controller refuses yields nothing: the renderer and its explicit
+/// ownership stay, no yield or pause is published, and the next keepalive
+/// still writes beside the controller (F1).
+#[tokio::test]
+async fn with_the_policy_on_a_refused_request_keeps_the_renderer() {
+    for stepped in [false, true] {
+        let rig = rig(true).await;
+        rig.start_static_renderer().await;
+        competitor(&rig, true, false);
+        let (status, _) = if stepped {
+            step(&rig, 2).await
+        } else {
+            set(&rig, 2, STATIC).await
+        };
+        assert_ne!(status, 1, "stepped={stepped}");
+        assert!(
+            rig.runtime.explicit_lighting_for_tests(),
+            "stepped={stepped}"
+        );
+        assert!(rig.runtime.lighting_notice_for_tests().is_none());
+        assert!(!yielded(&rig).await, "stepped={stepped}");
+        let drawn = frames(&rig).len();
+        origin(&rig, keepalive(&rig)).await;
+        assert_eq!(frames(&rig).len(), drawn + 1, "stepped={stepped}");
+        rig.stop().await;
+    }
+}
+
+/// With the policy on, a request a detection warning refuses publishes no
+/// pause and keeps the renderer (F1).
+#[tokio::test]
+async fn with_the_policy_on_a_warning_refusal_publishes_no_pause() {
+    let rig = rig(true).await;
+    rig.start_static_renderer().await;
+    competitor(&rig, true, true);
+    assert_ne!(set(&rig, 2, STATIC).await.0, 1);
+    assert!(rig.runtime.lighting_notice_for_tests().is_none());
+    assert!(rig.runtime.lighting_pause_for_tests().is_none());
+    assert!(!yielded(&rig).await);
+    assert!(rig.runtime.keepalive_due_for_tests().is_some());
+    rig.stop().await;
+}
+
+/// While the startup fence holds, a refused request yields nothing, as
+/// managed's relinquish returns first while Fan Stop blocks hardware.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_keeps_what_a_refused_request_would_release() {
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    let rig = rig(false).await;
+    rig.start_static_renderer().await;
+    super::super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+    competitor(&rig, true, false);
+    assert_ne!(set(&rig, 2, STATIC).await.0, 1);
+    assert!(rig.runtime.keepalive_due_for_tests().is_some(), "kept");
+    assert!(rig.runtime.explicit_lighting_for_tests());
+    rig.stop().await;
+}
+
+/// A pause episode ends when an automatic capture admits a write again, so
+/// a second warning pauses and publishes anew (F7).
+#[tokio::test]
+async fn a_second_warning_episode_pauses_again() {
+    let rig = rig(false).await;
+    rig.start_static_renderer().await;
+    let pause = Yield {
+        warning: true,
+        explicit: true,
+        ..Yield::default()
+    }
+    .pause_message();
+    competitor(&rig, true, true);
+    origin(&rig, keepalive(&rig)).await;
+    assert_eq!(rig.runtime.lighting_pause_for_tests(), Some(pause));
+    competitor(&rig, false, false);
+    let drawn = frames(&rig).len();
+    origin(&rig, keepalive(&rig)).await;
+    assert_eq!(frames(&rig).len(), drawn + 1, "resumed");
+    assert!(
+        rig.runtime.lighting_pause_for_tests().is_none(),
+        "episode over"
+    );
+    competitor(&rig, true, true);
+    origin(&rig, keepalive(&rig)).await;
+    assert_eq!(rig.runtime.lighting_pause_for_tests(), Some(pause));
+    assert!(says(&rig, pause).await);
+    rig.stop().await;
+}
+
+/// A pause withdraws an animated renderer's clean reading: after the policy
+/// is disabled beside a detection warning, no stream frame is written until
+/// a tick admits one again (F3).
+#[tokio::test]
+async fn a_pause_withdraws_the_stream_clean_reading() {
+    let rig = rig(true).await;
+    assert_eq!(set(&rig, 1, SPECTRUM).await.0, 1);
+    competitor(&rig, true, true);
+    let reading = Instant::now();
+    origin(&rig, reading).await;
+    assert!(rig.runtime.stream_clean_for_tests().is_some(), "beside it");
+    rig.request(override_policy(3, false)).await;
+    assert!(rig.runtime.stream_due_for_tests().is_some(), "paused, kept");
+    assert!(rig.runtime.stream_clean_for_tests().is_none(), "withdrawn");
+    let (next, _, _) = due(&rig);
+    let drawn = frames(&rig).len();
+    rig.runtime.stream_frame(next.max(reading)).await.ok();
+    assert_eq!(frames(&rig).len(), drawn, "no frame while paused");
+    competitor(&rig, false, false);
+    origin(&rig, Instant::now()).await;
+    assert!(
+        rig.runtime.stream_clean_for_tests().is_some(),
+        "admitted again"
+    );
+    rig.stop().await;
+}
+
 // --- Q2: the policy on admits automatic writes beside a controller ------
 
 /// With the policy on, the keepalive writes beside a named controller.
@@ -335,6 +496,117 @@ async fn the_restore_pass_runs_every_thirtieth_origin_tick() {
     period(&rig).await;
     assert_eq!(written(&rig), before);
     rig.stop().await;
+}
+
+/// A restore keeps any owned renderer, even one no explicit request drew,
+/// unless it corrects an external change (managed 14561-14571; the
+/// correction is `the_always_override_policy_corrects_a_latched_external_change`):
+/// the candidate is consumed and nothing is written (F5).
+#[tokio::test]
+async fn a_restore_keeps_an_owned_renderer_it_does_not_correct() {
+    let rig = rig(false).await;
+    rig.runtime
+        .arm_restore_for_tests(SID, USER.session, green());
+    period(&rig).await;
+    assert_eq!(frames(&rig).len(), 1, "the restore drew it");
+    assert!(!rig.runtime.explicit_lighting_for_tests());
+    let mut blue = green();
+    blue.color.blue = 250;
+    blue.parameters = Some(LightingParameters::Static { color: blue.color });
+    rig.runtime.arm_restore_for_tests(SID, USER.session, blue);
+    let before = written(&rig);
+    period(&rig).await;
+    assert!(!rig.runtime.restore_pending_for_tests(), "consumed");
+    assert_eq!(written(&rig), before, "kept");
+    rig.stop().await;
+}
+
+/// A delegated keyboard drops the pending restore unwritten.
+#[tokio::test]
+async fn a_delegated_keyboard_drops_the_restore() {
+    let files = files(false);
+    commit_lighting(&files, 1, false, 0);
+    let rig = rig_with(files).await;
+    rig.runtime
+        .arm_restore_for_tests(SID, USER.session, green());
+    period(&rig).await;
+    assert!(!rig.runtime.restore_pending_for_tests(), "dropped");
+    assert!(frames(&rig).is_empty());
+    rig.stop().await;
+}
+
+/// The low-power gate returns before the restore does anything: the
+/// candidate is kept and nothing is published.
+#[tokio::test]
+async fn the_restore_waits_out_low_power() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+    const SUSPEND: u32 = 4;
+    let rig = rig(false).await;
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_low_power(move || custody.lifecycle.low_power());
+    rig.runtime
+        .arm_restore_for_tests(SID, USER.session, green());
+    rig.custody.scoped_fresh.store(true, Ordering::Release);
+    rig.custody.lifecycle.ingress(POWER, SUSPEND);
+    let before = written(&rig);
+    period(&rig).await;
+    assert!(rig.runtime.restore_pending_for_tests());
+    assert_eq!(written(&rig), before);
+    assert!(rig.runtime.lighting_notice_for_tests().is_none());
+    assert!(!says(&rig, domain::RESTORE_DEFERRED).await);
+    rig.stop().await;
+}
+
+/// The startup fence pauses the restore pass, with a latched doubt too: no
+/// read, no setter, the candidate kept and nothing published (T2).
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_pauses_the_restore_pass_whatever_the_doubt() {
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    for latched in [false, true] {
+        let rig = rig(false).await;
+        rig.runtime
+            .arm_restore_for_tests(SID, USER.session, green());
+        super::super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+        if latched {
+            rig.runtime.latch_lighting_for_tests();
+        }
+        let (before, reports) = (written(&rig), reads(&rig));
+        period(&rig).await;
+        assert_eq!(written(&rig), before, "latched={latched}");
+        assert_eq!(reads(&rig), reports, "latched={latched}");
+        assert!(rig.runtime.restore_pending_for_tests());
+        assert!(!says(&rig, domain::RESTORE_DEFERRED).await);
+        rig.stop().await;
+    }
+}
+
+/// A pending one-shot record pauses the restore pass as it pauses every
+/// other lighting writer (T2).
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_pauses_the_restore_pass() {
+    let rig = rig(false).await;
+    super::super::one_shot::pend(&rig).await;
+    rig.runtime
+        .arm_restore_for_tests(SID, USER.session, green());
+    let (before, reports) = (written(&rig), reads(&rig));
+    period(&rig).await;
+    assert_eq!(written(&rig), before);
+    assert_eq!(reads(&rig), reports);
+    assert!(rig.runtime.restore_pending_for_tests());
+    assert!(!says(&rig, domain::RESTORE_DEFERRED).await);
+    rig.stop().await;
+}
+
+/// The lighting reports the rig answered.
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+fn reads(rig: &Rig) -> usize {
+    rig.port.state.lock().unwrap().lighting_sent.len()
 }
 
 /// A pending restore for another session is not the console's: it is kept
@@ -479,6 +751,73 @@ async fn with_the_policy_off_a_latched_change_relinquishes_the_renderer() {
     period(&rig).await;
     assert_eq!(written(&rig), before);
     assert_eq!(ownership(&rig).await, 0);
+    rig.stop().await;
+}
+
+/// Disabling the policy keeps the latch: only an applied request, an
+/// applied recovery or enabling the policy acknowledge the change (T8).
+#[tokio::test]
+async fn disabling_the_policy_keeps_the_latch() {
+    let rig = rig(true).await;
+    rig.runtime.latch_lighting_drift_for_tests();
+    rig.request(override_policy(2, false)).await;
+    assert!(rig.runtime.lighting_drifted_for_tests());
+    rig.stop().await;
+}
+
+/// OpenBlade's own suppression Off is its confirmed baseline: reading it
+/// back when the display returns is no external change, even beside a
+/// controller with the policy on (F2).
+#[tokio::test]
+async fn the_own_suppression_off_is_no_external_change() {
+    let rig = rig(true).await;
+    rig.start_static_renderer().await;
+    competitor(&rig, true, false);
+    assert_eq!(
+        reply(&rig.request(suppression(2, true)).await),
+        (1, SUPPRESSED_OFF)
+    );
+    assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
+    assert_eq!(reply(&rig.request(suppression(3, false)).await).0, 1);
+    assert_ne!(rig.port.state.lock().unwrap().lighting[0], 0, "restored");
+    assert!(!rig.runtime.lighting_drifted_for_tests());
+    let status = rig.get().await;
+    assert!(
+        !status["status"]["externalChanges"]
+            .as_array()
+            .is_some_and(|changes| changes.contains(&json!(3))),
+        "{status}"
+    );
+    rig.stop().await;
+}
+
+/// An applied Faulted recovery acknowledges an external change, as
+/// managed's does (22819, F6).
+#[tokio::test]
+async fn an_applied_recovery_clears_the_latch() {
+    let rig = rig(true).await;
+    assert_eq!(set(&rig, 1, &ambient()).await.0, 1);
+    let drawn = refuse_one_frame(&rig).await;
+    rig.runtime.latch_lighting_drift_for_tests();
+    origin(&rig, Instant::now()).await;
+    assert_eq!(frames(&rig).len(), drawn + 1, "recovered");
+    assert!(!rig.runtime.lighting_drifted_for_tests());
+    rig.stop().await;
+}
+
+/// A recovery whose apply is refused before submission is consumed before
+/// that write and runs once (T1).
+#[tokio::test]
+async fn a_recovery_refused_before_submission_runs_once() {
+    let rig = rig(false).await;
+    assert_eq!(set(&rig, 1, &ambient()).await.0, 1);
+    let drawn = refuse_one_frame(&rig).await;
+    rig.custody.write_denied.store(true, Ordering::Release);
+    origin(&rig, Instant::now()).await;
+    assert!(!rig.runtime.recovery_owed_for_tests(), "consumed");
+    rig.custody.write_denied.store(false, Ordering::Release);
+    origin(&rig, Instant::now()).await;
+    assert_eq!(frames(&rig).len(), drawn, "not run again");
     rig.stop().await;
 }
 

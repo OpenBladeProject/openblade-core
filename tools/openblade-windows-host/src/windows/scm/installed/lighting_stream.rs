@@ -249,8 +249,12 @@ impl Runtime {
 
     /// Withdraws the stream's clean reading, so no frame is written until an
     /// origin tick confirms one (`confirm_stream_clean`): a one-shot record
-    /// that has begun to require reconciliation pauses frames at once.
-    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    /// that has begun to require reconciliation, and a lighting yield that
+    /// pauses the renderer, pause frames at once.
+    #[cfg(any(
+        feature = "service-one-shot-laptop-controls-v1",
+        feature = "service-lighting-restore-v1"
+    ))]
     pub(in super::super) fn withdraw_stream_clean(&self) {
         if let Some(stream) = self
             .lighting

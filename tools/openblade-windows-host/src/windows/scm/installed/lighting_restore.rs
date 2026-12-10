@@ -43,6 +43,7 @@
 use super::input::RestoreCandidate;
 use super::*;
 use crate::discovery::performance::LightingReading;
+use crate::installed::readiness::mailbox_read::ReadSource;
 use crate::installed::readiness::thermal_mutation::{
     Capture, controller_named, is_competing_controller,
 };
@@ -72,8 +73,15 @@ pub(super) struct Ownership {
     /// Managed `explicitLightingOwnershipActive`: the user's last applied
     /// lit override or step owns the renderer.
     explicit: Cell<bool>,
-    /// Managed `lightingRecoveryPauseMessage`: published once per change.
+    /// Managed `lightingRecoveryPauseMessage`: published once per pause
+    /// episode. An automatic capture that admits a write and the end of the
+    /// renderer close the episode (18761, 22751).
     pause: Cell<Option<&'static str>>,
+    /// Whether the keyboard's last confirmed state is an Off OpenBlade wrote
+    /// (its suppression, or an Off request or restore). Managed compares a
+    /// reading against its own confirmed baseline, so reading that Off back
+    /// is no external change (`latches`).
+    own_off: Cell<bool>,
     /// A message for the next origin step to publish.
     notice: Cell<Option<&'static str>>,
     /// Origin ticks since the last restore pass.
@@ -100,6 +108,13 @@ impl Ownership {
 
     pub(super) fn set_explicit(&self, explicit: bool) {
         self.explicit.set(explicit);
+    }
+
+    /// The renderer ended or was released: no explicit ownership, and the
+    /// pause episode is over.
+    pub(super) fn released(&self) {
+        self.explicit.set(false);
+        self.pause.set(None);
     }
 
     fn notify(&self, message: &'static str) {
@@ -144,19 +159,34 @@ fn unsent(outcome: &LightingOutcome) -> bool {
 /// controller or a detection warning, or the readback after a write shows
 /// another logo than the requested one. An Off with no competitor is
 /// unattributed: a lid, standby or a stopped renderer explain it, so it never
-/// latches.
+/// latches. Neither does an Off OpenBlade wrote itself (`own_off`): it is
+/// managed's confirmed baseline, not a change.
 pub(super) fn latches(
     baseline: Option<LightingReading>,
     readback: Option<LightingReading>,
     wanted_lit: bool,
-    competitor: bool,
+    (competitor, own_off): (bool, bool),
     written_logo: Option<LogoMode>,
 ) -> bool {
     let off = baseline.is_some_and(|read| read.brightness == Some(0));
     let other_logo = written_logo.is_some_and(|logo| {
         readback.is_some_and(|read| read.logo.is_some_and(|read| read != logo))
     });
-    (off && wanted_lit && competitor) || other_logo
+    (off && wanted_lit && competitor && !own_off) || other_logo
+}
+
+/// The user's saved override policy (managed
+/// `AlwaysOverrideExternalLightingChanges`), the one reading every automatic
+/// lighting writer and every yield decides from. Only fatal admission
+/// evidence is an error; an unreadable store is the inner error.
+fn saved_override(storage: &Storage) -> io::Result<Result<bool, io::Error>> {
+    match storage.lighting_preferences() {
+        Ok(preferences) => Ok(Ok(
+            preferences.is_some_and(|preferences| preferences.always_override)
+        )),
+        Err(error) if is_fatal_admission(&error) => Err(error),
+        Err(error) => Ok(Err(error)),
+    }
 }
 
 impl Runtime {
@@ -181,7 +211,8 @@ impl Runtime {
     /// reading before it wrote and the one after, what the request wanted,
     /// and whether its capture admitted itself beside a competitor
     /// (`Fresh::beside_competitor`). Only a readback after a write judges the
-    /// logo.
+    /// logo. The job then records whether the keyboard's confirmed state is
+    /// an Off it wrote: a write sets it, and a lit reading ends it.
     pub(super) fn observe_lighting_drift(
         &self,
         outcome: &LightingOutcome,
@@ -198,15 +229,21 @@ impl Runtime {
             Some(Request::Off(target)) => (false, target.logo),
             None => (false, None),
         };
+        let own_off = &self.lighting.ownership.own_off;
         if latches(
             baseline,
             readback,
             wanted_lit,
-            fresh.beside_competitor(),
+            (fresh.beside_competitor(), own_off.get()),
             logo.filter(|_| written),
         ) && self.set_lighting_drift(true)
         {
             self.lighting.republish.set(true);
+        }
+        if written && request.is_some() {
+            own_off.set(!wanted_lit);
+        } else if baseline.is_some_and(|read| read.brightness.is_some_and(|raw| raw > 0)) {
+            own_off.set(false);
         }
     }
 
@@ -220,8 +257,14 @@ impl Runtime {
             .ownership
             .set_explicit(lit && lighting.renderer().is_some());
         lighting.ownership.pause.set(None);
+        self.clear_lighting_drift();
+    }
+
+    /// Clears the latch (an applied request or recovery, or the policy
+    /// enabled), publishing the change.
+    pub(super) fn clear_lighting_drift(&self) {
         if self.set_lighting_drift(false) {
-            lighting.republish.set(true);
+            self.lighting.republish.set(true);
         }
     }
 
@@ -246,11 +289,25 @@ impl Runtime {
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => return Ok(Automatic::Refused(error)),
         };
-        let always_override = match storage.lighting_preferences() {
-            Ok(preferences) => preferences.is_some_and(|preferences| preferences.always_override),
-            Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(error) => return Ok(Automatic::Refused(error)),
-        };
+        match saved_override(&storage)? {
+            Ok(always_override) => {
+                self.capture_under(sid, session, custody, frame, always_override)
+            }
+            Err(error) => Ok(Automatic::Refused(error)),
+        }
+    }
+
+    /// `capture_automatic` under the override policy its caller already
+    /// read under the same gate (`restore_lighting`). A capture that admits
+    /// the write ends any pause episode, so the next pause publishes again.
+    fn capture_under(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn crate::installed::readiness::mailbox_read::ReadCustody>,
+        frame: bool,
+        always_override: bool,
+    ) -> io::Result<Automatic> {
         let capture = match (frame, always_override) {
             (false, beside_controller) => Capture::Lighting { beside_controller },
             (true, false) => Capture::Frame,
@@ -266,6 +323,7 @@ impl Runtime {
             Ok(_) if decision.yields() => Ok(Automatic::Yield(decision)),
             Ok((storage, fresh)) => {
                 fresh.verify_health()?;
+                self.lighting.ownership.pause.set(None);
                 Ok(Automatic::Write(storage, fresh))
             }
             Err(error) if is_fatal_admission(&error) => Err(error),
@@ -282,10 +340,11 @@ impl Runtime {
     /// Managed's relinquish or pause for `decision`. A relinquish ends the
     /// renderer without a write and forgets the restore candidate and the
     /// explicit ownership, and publishes managed's yield message when it
-    /// released anything; a pause keeps them and publishes the pause message
-    /// once. With the policy off a named controller always relinquishes
-    /// (the module's first deviation). Returns whether a renderer is still
-    /// owned.
+    /// released anything; a pause keeps them, withdraws an animated
+    /// renderer's clean reading, so no frame is written until a tick admits
+    /// one again, and publishes the pause message once per episode. With the
+    /// policy off a named controller always relinquishes (the module's first
+    /// deviation). Returns whether a renderer is still owned.
     pub(super) fn yield_lighting(&self, decision: Yield) -> bool {
         let lighting = &self.lighting;
         let ownership = &lighting.ownership;
@@ -296,13 +355,13 @@ impl Runtime {
             if remembered {
                 lighting.retire();
                 lighting.candidate.borrow_mut().take();
-                ownership.set_explicit(false);
-                ownership.pause.set(None);
+                ownership.released();
                 ownership.notify(decision.yield_message(owned));
                 lighting.republish.set(true);
             }
             return false;
         }
+        self.withdraw_stream_clean();
         let message = decision.pause_message();
         if ownership.pause.replace(Some(message)) != Some(message) {
             ownership.notify(message);
@@ -311,21 +370,40 @@ impl Runtime {
     }
 
     /// One lighting request's competitor refusal (managed refreshes the
-    /// controller presence and relinquishes before each request, 16235):
-    /// the request keeps native's refusal before the store, and what it
-    /// remembers yields as the tick's would.
-    pub(super) fn yield_on_refusal(&self, error: &io::Error) {
-        if !is_competing_controller(error) {
-            return;
+    /// controller presence and relinquishes before each request,
+    /// 16235-16262): the request keeps native's refusal before the store, and
+    /// what it remembers yields as the tick's would, decided from the saved
+    /// override policy (`saved_override`). With the policy on nothing yields,
+    /// as the automatic writers write beside the competitor; an unreadable
+    /// policy counts as off. Managed yields nothing while a laptop-control
+    /// record is pending or Fan Stop blocks hardware (16239-16242), the
+    /// pauses `write_pause` reads. Only fatal admission evidence is an error.
+    pub(super) fn yield_on_refusal(
+        &self,
+        reader: &ReadSource,
+        (sid, session): (&str, u32),
+        error: &io::Error,
+    ) -> io::Result<()> {
+        if !is_competing_controller(error) || self.write_pause(reader).is_some() {
+            return Ok(());
         }
+        let always_override = match self.preferences_storage(sid, session, reader.custody()) {
+            Ok(storage) => saved_override(&storage)?.unwrap_or(false),
+            Err(error) if is_fatal_admission(&error) => return Err(error),
+            Err(_) => false,
+        };
         let controller = controller_named(error);
-        self.yield_lighting(Yield {
-            always_override: false,
+        let decision = Yield {
+            always_override,
             latched: self.lighting_drifted(),
             controller,
             warning: !controller,
             explicit: self.lighting.ownership.explicit(),
-        });
+        };
+        if decision.yields() {
+            self.yield_lighting(decision);
+        }
+        Ok(())
     }
 
     /// Managed's periodic `RestoreLightingRendererAsync` (14428-14727), on
@@ -340,7 +418,8 @@ impl Runtime {
     /// 4. a yield relinquishes or pauses (`yield_lighting`);
     /// 5. an unclassified power class keeps the candidate;
     /// 6. an Off candidate writes only if the keyboard does not read Off;
-    /// 7. an owned explicit renderer is kept unless this is a correction;
+    /// 7. an owned renderer is kept unless this is a correction (managed
+    ///    keeps any owned renderer, 14561-14571);
     /// 8. the candidate is applied, forced with the policy on.
     ///
     /// The candidate is consumed before the write. A write refused before
@@ -385,10 +464,8 @@ impl Runtime {
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(_) => return Ok(()),
         }
-        let always_override = match storage.lighting_preferences() {
-            Ok(preferences) => preferences.is_some_and(|preferences| preferences.always_override),
-            Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(_) => return Ok(()),
+        let Ok(always_override) = saved_override(&storage)? else {
+            return Ok(());
         };
         let correction = always_override && self.lighting_drifted();
         // `None` is the desired lighting `apply_target` resolves at the
@@ -406,7 +483,7 @@ impl Runtime {
             return Ok(());
         }
         let (storage, fresh) =
-            match self.capture_automatic(&sid, session, reader.custody(), false)? {
+            match self.capture_under(&sid, session, reader.custody(), false, always_override)? {
                 Automatic::Write(storage, fresh) => (storage, fresh),
                 Automatic::Yield(decision) => {
                     self.yield_lighting(decision);
@@ -427,8 +504,7 @@ impl Runtime {
         };
         // Consumed before the write.
         let carried = lighting.candidate.borrow_mut().take();
-        lighting.ownership.pause.set(None);
-        if !correction && lighting.ownership.explicit() && lighting.renderer().is_some() {
+        if !correction && lighting.renderer().is_some() {
             return Ok(());
         }
         let off = requested
@@ -490,6 +566,10 @@ impl Runtime {
     pub(in super::super::super) fn explicit_lighting_for_tests(&self) -> bool {
         self.lighting.ownership.explicit()
     }
+    /// The pause message of the current pause episode, if any.
+    pub(in super::super::super) fn lighting_pause_for_tests(&self) -> Option<&'static str> {
+        self.lighting.ownership.pause.get()
+    }
     /// The message the next origin step publishes, without taking it.
     pub(in super::super::super) fn lighting_notice_for_tests(&self) -> Option<&'static str> {
         self.lighting.ownership.notice.get()
@@ -519,21 +599,25 @@ mod tests {
     fn only_an_attributed_off_or_another_logo_latches() {
         let off = Some(reading(0, None));
         let lit = Some(reading(100, None));
+        let (alone, beside, own_off) = ((false, false), (true, false), (true, true));
         // An Off with no competitor is unattributed, wanted lit or not.
-        assert!(!latches(off, lit, true, false, None));
+        assert!(!latches(off, lit, true, alone, None));
         // Off beside a competitor before a job that wanted lit.
-        assert!(latches(off, lit, true, true, None));
+        assert!(latches(off, lit, true, beside, None));
+        // The same Off, when OpenBlade wrote it, is its own baseline.
+        assert!(!latches(off, lit, true, own_off, None));
         // Off beside a competitor when OpenBlade wanted Off.
-        assert!(!latches(off, off, false, true, None));
+        assert!(!latches(off, off, false, beside, None));
         // A lit baseline is no evidence; an Off readback alone is not either.
-        assert!(!latches(lit, off, true, true, None));
+        assert!(!latches(lit, off, true, beside, None));
         // A readback after a write that shows another logo.
         let [first, second] = [LogoMode::Static, LogoMode::Off];
         let shown = |logo| Some(reading(100, Some(logo)));
-        assert!(latches(lit, shown(second), true, false, Some(first)));
-        assert!(!latches(lit, shown(first), true, false, Some(first)));
+        assert!(latches(lit, shown(second), true, alone, Some(first)));
+        assert!(latches(lit, shown(second), true, own_off, Some(first)));
+        assert!(!latches(lit, shown(first), true, alone, Some(first)));
         // An unread logo is no evidence.
-        assert!(!latches(lit, lit, true, false, Some(first)));
+        assert!(!latches(lit, lit, true, alone, Some(first)));
     }
 
     #[test]

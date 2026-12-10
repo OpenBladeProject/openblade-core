@@ -204,7 +204,7 @@ impl Runtime {
                 // Managed relinquishes before the request; native still
                 // refuses it before the store.
                 #[cfg(feature = "service-lighting-restore-v1")]
-                self.yield_on_refusal(&error);
+                self.yield_on_refusal(reader, (&sid, caller.session), &error)?;
                 return done(unavailable(&error));
             }
         };

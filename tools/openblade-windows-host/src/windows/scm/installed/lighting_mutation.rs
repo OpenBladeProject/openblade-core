@@ -1186,7 +1186,7 @@ impl Runtime {
                 // Managed relinquishes before the request; native still
                 // refuses it before the store.
                 #[cfg(feature = "service-lighting-restore-v1")]
-                self.yield_on_refusal(&error);
+                self.yield_on_refusal(&reader, (&sid, caller.session), &error)?;
                 return Ok(Lit::refused(unavailable(&error)));
             }
         };
@@ -1792,10 +1792,10 @@ impl Runtime {
     pub(in super::super) fn retire_renderer(&self) {
         self.lighting.retire();
         self.lighting.layout.set(None);
-        // Managed clears the explicit ownership at the boundary
-        // (`InvalidatePendingWriteConfirmations`, 18745-18760).
+        // Managed clears the explicit ownership and the pause at the
+        // boundary (`InvalidatePendingWriteConfirmations`, 18745-18761).
         #[cfg(feature = "service-lighting-restore-v1")]
-        self.lighting.ownership.set_explicit(false);
+        self.lighting.ownership.released();
     }
 
     /// Whether the owned renderer crossed a low-power boundary: the gate
