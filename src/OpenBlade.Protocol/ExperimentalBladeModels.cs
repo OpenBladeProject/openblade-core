@@ -73,8 +73,8 @@ internal static class ExperimentalBladeModels
                         ? "IndependentKeyboardBrightness" : "IndependentKeyboardBrightnessAndLogo",
                         "SynapseSourceBackedWithoutPhysicalValidation", sources) }
                     : []),
-                // RZ09-0370's review adds pinned OpenRazer and OpenRGB; RZ09-0409's
-                // rests on the exact Synapse 630 sources alone.
+                // RZ09-0370's review adds pinned OpenRazer and OpenRGB; RZ09-0409's and
+                // RZ09-0406's rest on their exact Synapse 630 and 633 sources alone.
                 .. (ExperimentalBladePort.UsesIntentOnlyMatrixEffects(model)
                     ? new ExperimentalFeatureEvidence[] { new("KeyboardBuiltInEffectsWithoutEffectReadback",
                         model.ProductId == 0x0270 ? "SynapseAndUpstreamSourceBackedWithoutPhysicalValidation"

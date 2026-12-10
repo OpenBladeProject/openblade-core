@@ -83,6 +83,10 @@
     {
       "path": "2026-12-03-rz09-0370-keyboard-effects.json",
       "sha256": "8fe2354ecb086b812fbc6f8780069af9ea475c73e20a6b0ec18be1ca239382df"
+    },
+    {
+      "path": "2026-12-05-rz09-0406-keyboard-effects.json",
+      "sha256": "fab98548171bb7a9e0ee0a190eea4abd767cff3d858267e3c0d7591237af99d1"
     }
   ],
   "models": [
@@ -379,25 +383,33 @@
     {
       "model": "RZ09-0406",
       "pid": "0279",
-      "primaryEvidence": "Exact-model Synapse product 633 independent LED fields; its LED and command modules are normalized-identical to reviewed product 630 (RZ09-0409). See 2026-12-05-rz09-0406.json.",
-      "mcuAvailabilityRecord": "Not performed for this addition; no exact-model keyboard MCU inventory.",
+      "primaryEvidence": "Exact-model Synapse product 633 independent LED fields, effect catalog and wired lighting-engine interface; its LED and command modules are normalized-identical to reviewed product 630 (RZ09-0409). See 2026-12-05-rz09-0406.json.",
+      "mcuAvailabilityRecord": "Razer publishes no MCU or EC updater for RZ09-0406; its only firmware package, BIOS 1.06, holds no EC or keyboard MCU image (2026-12-05-rz09-0406-bios-firmware.json).",
       "upstreamReview": "Not performed for this addition; OpenRazer pins the PID only.",
+      "effectReview": "2026-12-05-rz09-0406-keyboard-effects.json",
       "brightness": true,
       "logo": [
         "Off",
         "Static",
         "Breathing"
       ],
-      "writableEffects": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
       "independentFieldControls": true,
-      "frameTransport": "Not admitted; no MCU or upstream frame review for this model.",
+      "frameTransport": "Built-in 03/0A matrix effects from the Synapse 633 wired encoder (2026-12-05-rz09-0406-keyboard-effects.json); host-drawn frames not admitted.",
       "geometry": "Not admitted by this backend; no exact-model geometry reviewed.",
       "keyMap": "No exact physical input-to-light map admitted.",
-      "readback": "Independent brightness and available logo fields; keyboard effect/RGB unavailable.",
-      "restoration": "Field-specific baseline and readback; no effect or pixel write.",
+      "readback": "Independent brightness and available logo fields; the wired source has no keyboard effect getter, so the effect stays OpenBlade intent, as in Synapse.",
+      "restoration": "Field-specific brightness and logo baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
       "gaps": [
-        "No keyboard MCU inventory or upstream lighting cross-check was performed for this model.",
-        "Synapse quick effects use software intent, without an independently confirmed firmware baseline."
+        "No exact-model keyboard MCU located in reviewed sources.",
+        "No wired firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Host-drawn frames are not admitted: no restore baseline."
       ],
       "physicalValidation": "Pending for these additions."
     },

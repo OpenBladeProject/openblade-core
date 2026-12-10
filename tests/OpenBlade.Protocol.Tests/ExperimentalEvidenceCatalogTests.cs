@@ -188,7 +188,7 @@ public sealed class ExperimentalEvidenceCatalogTests
                 }
                 else if (feature.Feature == "KeyboardBuiltInEffectsWithoutEffectReadback")
                 {
-                    // Neither model has a keyboard MCU image; each effect review is
+                    // No such model has a keyboard MCU image; each effect review is
                     // its own local record plus that exact product's Synapse sources.
                     // Only RZ09-0370's review adds pinned OpenRazer and OpenRGB.
                     (string basis, string record, string synapseProduct) = model.ProductId switch
@@ -197,6 +197,8 @@ public sealed class ExperimentalEvidenceCatalogTests
                             "evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json", "624"),
                         0x0276 => ("SynapseSourceBackedWithoutPhysicalValidation",
                             "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json", "630"),
+                        0x0279 => ("SynapseSourceBackedWithoutPhysicalValidation",
+                            "evidence/source-reviewed-blades/2026-12-05-rz09-0406-keyboard-effects.json", "633"),
                         _ => throw new Xunit.Sdk.XunitException($"Unexpected intent-only effect model {model.ModelNumber}."),
                     };
                     Assert.Equal(basis, feature.Basis);
