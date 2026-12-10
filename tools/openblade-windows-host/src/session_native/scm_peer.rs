@@ -169,9 +169,7 @@ impl InstalledServiceGeneration for Generation {
     // full proof classifies it.
     #[cfg(openblade_agent_lighting)]
     fn unchanged(&self) -> bool {
-        self.state.get() == 0
-            && self.origin.lifetime().verify().is_ok()
-            && wait(&self.process).is_ok()
+        unchanged_retained(&self.state, self.origin.lifetime(), || wait(&self.process))
     }
 }
 // Origin/package/query/identity errors stay denied. Operational availability is
@@ -223,6 +221,18 @@ fn verify_retained<T>(
         _ => (),
     }
     result
+}
+
+/// `verify_retained` without its observation, as a yes or a doubt: no sticky
+/// outcome, a live origin lifetime and an original process that has not
+/// exited. The wait is not made once the state or the lifetime doubts.
+#[cfg(openblade_agent_lighting)]
+fn unchanged_retained(
+    state: &Cell<u8>,
+    lifetime: &crate::origin_lifetime::Lifetime,
+    wait_original: impl Fn() -> Result<(), ServiceAuthorityError>,
+) -> bool {
+    state.get() == 0 && lifetime.verify().is_ok() && wait_original().is_ok()
 }
 
 fn wait(process: &OwnedHandle) -> Result<(), ServiceAuthorityError> {
@@ -307,6 +317,51 @@ mod tests {
             Err(io::ErrorKind::InvalidData.into())
         });
         assert!(matches!(denied, Err(ServiceAuthorityError::Denied(_))));
+    }
+
+    #[cfg(openblade_agent_lighting)]
+    #[test]
+    fn the_cheap_check_needs_every_half_and_waits_last() {
+        use crate::origin_lifetime::Lifetime;
+        let waits = Cell::new(0);
+        let count = &waits;
+        let wait_with = |result: fn() -> Result<(), ServiceAuthorityError>| {
+            move || {
+                count.set(count.get() + 1);
+                result()
+            }
+        };
+        let state = Cell::new(0);
+        let lifetime = Lifetime::default();
+        assert!(unchanged_retained(&state, &lifetime, wait_with(|| Ok(()))));
+        assert_eq!(waits.get(), 1);
+        // A wait that sees the exit, or fails, is a doubt and never a verdict.
+        assert!(!unchanged_retained(
+            &state,
+            &lifetime,
+            wait_with(|| Err(ServiceAuthorityError::Retired))
+        ));
+        assert!(!unchanged_retained(
+            &state,
+            &lifetime,
+            wait_with(|| Err(ServiceAuthorityError::Denied(deny())))
+        ));
+        assert_eq!(waits.get(), 3);
+        // A sticky retired or denied outcome is a doubt without a wait.
+        for sticky in [1, 2] {
+            state.set(sticky);
+            assert!(!unchanged_retained(&state, &lifetime, wait_with(|| Ok(()))));
+        }
+        // So is an origin whose trust was lost or that was stopped.
+        state.set(0);
+        let lost = Lifetime::default();
+        lost.lose_trust();
+        let stopped = Lifetime::default();
+        stopped.stop();
+        for lifetime in [&lost, &stopped] {
+            assert!(!unchanged_retained(&state, lifetime, wait_with(|| Ok(()))));
+        }
+        assert_eq!(waits.get(), 3, "no wait once the state or lifetime doubts");
     }
 
     fn scm(state: u32, pid: u32, matches_config: bool) -> crate::scm_identity::ScmEvidence {

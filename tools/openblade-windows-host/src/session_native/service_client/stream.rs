@@ -52,13 +52,14 @@ use crate::service_frame::{read_payload, write_payload};
 const CAPACITY_UNAVAILABLE: i32 = 0;
 /// One retry, as managed's `attempt == 0`.
 const ATTEMPTS: usize = 2;
-/// How long a full generation proof holds for the exchanges after it. The
-/// Agent's 250 ms origin tick (`installed_monitor`) ends every role on a lost
-/// origin, a replaced Agent package or a Service that stopped, so this bounds
-/// only what the cheap checks cannot see: the installed Service package
-/// replaced or its SCM registration reconfigured while the same process keeps
-/// serving. The roles' origin cadences are private to each module, so none is
-/// shared here.
+/// How long a full generation proof holds for the exchanges after it, on both
+/// sides of an exchange. The cheap checks see a Service process that exited
+/// (the held handle; the status watcher ends the roles too) and a lost origin
+/// (`Origin::lifetime`, which every `verify_origin` latches, and the roles
+/// verify it on each send). What only a full proof sees is the SCM
+/// registration reconfigured, or its image path changed, while the same
+/// process keeps serving: that stays unseen for at most this long. The
+/// roles' origin cadences are private to each module, so none is shared.
 pub(super) const PROOF_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What one attempt ended with, before the retry decision.
@@ -210,16 +211,18 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> StreamChannel<'a, S> {
         // Cheap checks only on a held pipe within the interval of a full proof
         // and with a generation that reports nothing changed; otherwise the
         // generation is proved again or acquired, and every check is full.
-        let (reused, mut proved_at) = match proved.and_then(|at| Some((self.take_unchanged()?, at)))
-        {
-            Some((admitted, at)) => (Some(admitted), at),
-            None => (None, Instant::now()),
-        };
-        let cheap = reused.is_some();
-        let admitted = match reused {
-            Some(admitted) => admitted,
-            None => self.generation.admit()?,
-        };
+        let held_pid = self.generation.generation.as_ref().map(|(_, pid)| *pid);
+        let (admitted, held_pipe, mut proved_at, cheap) =
+            match proved.and_then(|at| Some((self.take_unchanged()?, at))) {
+                Some((admitted, at)) => (admitted, held_pipe, at, true),
+                None => {
+                    let admitted = self.generation.admit()?;
+                    // A pipe proved against another Service process, after a
+                    // restart, is dropped: a new pipe is opened and proved.
+                    let held_pipe = held_pipe.filter(|_| held_pid == Some(admitted.1));
+                    (admitted, held_pipe, Instant::now(), false)
+                }
+            };
         let mut held = Held {
             slot: &mut self.generation.generation,
             admitted: Some(admitted),
@@ -233,16 +236,15 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> StreamChannel<'a, S> {
                 .and_then(|connected| connected)
                 .map_err(Failure::Final)?,
         };
-        if held.check(&pipe, peer, cheap)? {
-            proved_at = Instant::now();
-        }
+        held.check(&pipe, peer, cheap, &mut proved_at)?;
         write_payload(&mut pipe, payload).await?;
         let reply = read_payload(&mut pipe).await?;
-        // The request was answered, so a resend would repeat it: a failure to
-        // prove the reply's origin is final.
-        if held.check(&pipe, peer, cheap).map_err(Failure::Final)? {
-            proved_at = Instant::now();
-        }
+        // The reply may come long after the write, so the interval is read
+        // again. The request was answered, so a resend would repeat it: a
+        // failure to prove the reply's origin is final.
+        let cheap = cheap && proved_at.elapsed() < PROOF_INTERVAL;
+        held.check(&pipe, peer, cheap, &mut proved_at)
+            .map_err(Failure::Final)?;
         let response = Response::decode(&reply, request_id).map_err(Failure::Final)?;
         if is_capacity(&response) {
             return Ok(None);
@@ -278,22 +280,25 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> StreamChannel<'a, S> {
 }
 
 impl Held<'_, '_> {
-    /// The check of one side of an exchange: the full `verify` unless `cheap`,
-    /// and then only if the cheap checks hold. Those are the generation's
-    /// `unchanged` and the pipe peer, a kernel call on the open handle. Any
-    /// doubt runs the full proof, so a refusal here is exactly a full proof's
-    /// refusal and only it classifies Retired or Denied. Whether a full proof ran.
+    /// Check the generation and the pipe peer on one side of an exchange. A
+    /// `cheap` check passes if the generation reports nothing changed and the
+    /// peer is still the Service process. Anything else, and every check that
+    /// is not `cheap`, is the full `verify`, so a refusal is always a full
+    /// proof's: only a full proof classifies a failure as Retired or Denied.
+    /// A full proof that passes restarts the interval at `proved_at`.
     fn check<S>(
         &mut self,
         stream: &S,
         peer: &impl Fn(&S) -> io::Result<(u32, u32)>,
         cheap: bool,
-    ) -> io::Result<bool> {
+        proved_at: &mut Instant,
+    ) -> io::Result<()> {
         if cheap && self.unchanged(stream, peer) {
-            return Ok(false);
+            return Ok(());
         }
         self.verify(stream, peer)?;
-        Ok(true)
+        *proved_at = Instant::now();
+        Ok(())
     }
 
     fn unchanged<S>(&self, stream: &S, peer: &impl Fn(&S) -> io::Result<(u32, u32)>) -> bool {

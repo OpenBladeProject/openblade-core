@@ -18,6 +18,11 @@ struct Probe {
     cheap: Cell<u32>,
     epoch: Cell<u32>,
     denied: Cell<bool>,
+    /// A change only a full proof sees, as an SCM reconfiguration of the same
+    /// running process: `unchanged` never reports it.
+    reconfigured: Cell<bool>,
+    /// How far the running Service's pid is from `PID`.
+    pid_offset: Cell<u32>,
     /// Doubts the cheap check on its call number, counted from the next one.
     doubt_on_call: Cell<Option<u32>>,
 }
@@ -26,26 +31,36 @@ impl Probe {
     fn exit(&self) {
         self.epoch.set(self.epoch.get() + 1);
     }
+
+    /// The Service restarts as a new process with another pid.
+    fn restart(&self) {
+        self.exit();
+        self.pid_offset.set(self.pid_offset.get() + 1);
+    }
+
+    fn hidden_denial() -> ServiceAuthorityError {
+        ServiceAuthorityError::Denied(io::ErrorKind::PermissionDenied.into())
+    }
 }
 
 struct ProbeGeneration<'a> {
     probe: &'a Probe,
     epoch: u32,
+    pid: NonZeroU32,
 }
 
 impl InstalledServiceAuthority for Probe {
     fn acquire_generation(
         &self,
     ) -> Result<Box<dyn InstalledServiceGeneration + '_>, ServiceAuthorityError> {
-        if self.denied.get() {
-            return Err(ServiceAuthorityError::Denied(
-                io::ErrorKind::PermissionDenied.into(),
-            ));
+        if self.denied.get() || self.reconfigured.get() {
+            return Err(Self::hidden_denial());
         }
         self.acquired.set(self.acquired.get() + 1);
         Ok(Box::new(ProbeGeneration {
             probe: self,
             epoch: self.epoch.get(),
+            pid: NonZeroU32::new(PID + self.pid_offset.get()).unwrap(),
         }))
     }
 }
@@ -53,15 +68,13 @@ impl InstalledServiceAuthority for Probe {
 impl InstalledServiceGeneration for ProbeGeneration<'_> {
     fn verify_live_process(&self) -> Result<NonZeroU32, ServiceAuthorityError> {
         self.probe.full.set(self.probe.full.get() + 1);
-        if self.probe.denied.get() {
-            return Err(ServiceAuthorityError::Denied(
-                io::ErrorKind::PermissionDenied.into(),
-            ));
+        if self.probe.denied.get() || self.probe.reconfigured.get() {
+            return Err(Probe::hidden_denial());
         }
         if self.probe.epoch.get() != self.epoch {
             return Err(ServiceAuthorityError::Retired);
         }
-        Ok(NonZeroU32::new(PID).unwrap())
+        Ok(self.pid)
     }
 
     fn unchanged(&self) -> bool {
@@ -400,4 +413,154 @@ async fn the_interval_starts_at_the_proof_after_a_slow_reply() {
         assert_eq!(probe.full.get(), full);
     };
     let _ = tokio::join!(exchanging, serving);
+}
+
+/// One exchange whose connect runs `on_connect` first.
+async fn send(
+    channel: &mut StreamChannel<'_, DuplexStream>,
+    pipes: &Pipes,
+    payload: &[u8],
+    on_connect: impl Fn(),
+) -> io::Result<u8> {
+    timeout(
+        Duration::from_secs(60),
+        channel.exchange_on(
+            payload,
+            REQUEST_ID,
+            async || {
+                on_connect();
+                pipes.connect().await
+            },
+            |_: &DuplexStream| Ok((PID, 0)),
+        ),
+    )
+    .await
+    .expect("the exchange stalled")
+    .and_then(|reply| reply.mutation_status())
+    .map(|status| status.expect("a result"))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_during_the_connect_is_refused_before_the_first_byte() {
+    let probe = Probe::default();
+    let (pipes, servers) = Pipes::new(pairs(1));
+    let mut channel = StreamChannel::new(Some(&probe));
+    let [server]: [_; 1] = servers.try_into().unwrap();
+    // The first exchange admits a generation, connects, and only then proves
+    // the new pipe in full, so a change in between is seen before any byte.
+    let (result, seen) = tokio::join!(
+        send(&mut channel, &pipes, b"one", || probe
+            .reconfigured
+            .set(true)),
+        serve(server, vec![Some(applied())]),
+    );
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert!(seen.requests.is_empty(), "nothing was written");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_only_a_full_proof_sees_is_refused_at_the_interval() {
+    let probe = Probe::default();
+    let (pipes, servers) = Pipes::new(pairs(1));
+    let mut channel = StreamChannel::new(Some(&probe));
+    let [server]: [_; 1] = servers.try_into().unwrap();
+    let exchanging = async {
+        send(&mut channel, &pipes, b"one", || ()).await.unwrap();
+        probe.reconfigured.set(true);
+        advance(PROOF_INTERVAL).await;
+        send(&mut channel, &pipes, b"two", || ()).await
+    };
+    let (result, seen) = tokio::join!(
+        exchanging,
+        serve(server, vec![Some(applied()), Some(applied())])
+    );
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(seen.requests, [b"one"], "nothing written at the interval");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_only_a_full_proof_sees_is_served_until_the_interval_ends() {
+    let probe = Probe::default();
+    let (pipes, servers) = Pipes::new(pairs(1));
+    let mut channel = StreamChannel::new(Some(&probe));
+    let [server]: [_; 1] = servers.try_into().unwrap();
+    let exchanging = async {
+        send(&mut channel, &pipes, b"one", || ()).await.unwrap();
+        probe.reconfigured.set(true);
+        advance(PROOF_INTERVAL - Duration::from_millis(1)).await;
+        let inside = send(&mut channel, &pipes, b"two", || ()).await;
+        advance(Duration::from_millis(1)).await;
+        let at = send(&mut channel, &pipes, b"three", || ()).await;
+        (inside, at)
+    };
+    let ((inside, at), seen) = tokio::join!(
+        exchanging,
+        serve(
+            server,
+            vec![Some(applied()), Some(applied()), Some(applied())]
+        )
+    );
+    // The accepted window: the change goes unseen until the interval ends.
+    assert_eq!(inside.unwrap(), 1);
+    assert_eq!(at.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(seen.requests, [b"one".as_slice(), b"two".as_slice()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_after_the_interval_is_proved_in_full_and_not_resent() {
+    let probe = Probe::default();
+    let (pipes, servers) = Pipes::new(pairs(2));
+    let mut channel = StreamChannel::new(Some(&probe));
+    let [mut first, second]: [_; 2] = servers.try_into().unwrap();
+    let serving = async {
+        answer_on(&mut first, 1).await;
+        read_payload(&mut first).await.unwrap();
+        sleep(Duration::from_secs(1)).await;
+        probe.reconfigured.set(true);
+        sleep(Duration::from_secs(4)).await;
+        first.write_all(&applied()).await.unwrap();
+        first
+    };
+    let exchanging = async {
+        send(&mut channel, &pipes, b"one", || ()).await.unwrap();
+        advance(Duration::from_millis(900)).await;
+        // Started inside the interval, answered 5 s later, after a change only
+        // a full proof sees: the reply is refused, final, and not resent.
+        send(&mut channel, &pipes, b"two", || ()).await
+    };
+    let (result, _first, second_seen) = tokio::join!(exchanging, serving, serve(second, vec![]));
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(pipes.opened(), 1, "the answered request was not resent");
+    assert!(second_seen.requests.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restarted_service_gets_a_new_pipe_proved_in_full() {
+    let probe = Probe::default();
+    let (pipes, servers) = Pipes::new(pairs(2));
+    let mut channel = StreamChannel::new(Some(&probe));
+    let [first, second]: [_; 2] = servers.try_into().unwrap();
+    let exchanging = async {
+        let on_pipe = |pipes: &Pipes| PID + (pipes.opened() as u32 - 1);
+        let peer = |_: &DuplexStream| Ok((on_pipe(&pipes), 0));
+        let exchange = async |channel: &mut StreamChannel<'_, DuplexStream>, payload: &[u8]| {
+            channel
+                .exchange_on(payload, REQUEST_ID, async || pipes.connect().await, peer)
+                .await
+        };
+        exchange(&mut channel, b"one").await.unwrap();
+        // The old pipe still reports the old process; the new generation is
+        // the restarted one. The pipe is not checked against it.
+        probe.restart();
+        exchange(&mut channel, b"two").await.unwrap();
+        assert_eq!(pipes.opened(), 2);
+        assert_eq!(probe.acquired.get(), 2);
+    };
+    let (_, first_seen, second_seen) = tokio::join!(
+        exchanging,
+        serve(first, vec![Some(applied())]),
+        serve(second, vec![Some(applied())]),
+    );
+    assert_eq!(first_seen.requests, [b"one"]);
+    assert_eq!(second_seen.requests, [b"two"]);
 }

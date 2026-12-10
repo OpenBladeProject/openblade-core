@@ -363,7 +363,9 @@ async fn a_generation_that_changed_is_refused_before_a_byte_is_written() {
         "the pipe of a refused generation is dropped"
     );
     assert!(second_seen.requests.is_empty());
-    assert_eq!(pipes.opened(), 1, "a refused identity is not retried");
+    // The other Service process gets a new pipe, which its peer (still the
+    // old pid in this fake) refuses before a byte; the refusal is not retried.
+    assert_eq!(pipes.opened(), 2, "a refused identity is not retried");
 }
 
 #[tokio::test(start_paused = true)]

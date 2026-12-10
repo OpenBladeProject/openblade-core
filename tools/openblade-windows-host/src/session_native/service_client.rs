@@ -740,8 +740,8 @@ pub(super) async fn connect_installed() -> io::Result<NamedPipeClient> {
     }
 }
 
-// The lighting input roles send over its per-class pipes; only the suppression
-// role is selected so far, and it sends one request per connection.
+// The lighting input roles (ambient, meter, reactive) send over their
+// per-class stream pipes; the channel keeps one pipe per request class.
 #[cfg(openblade_agent_lighting)]
 pub(super) mod stream;
 
