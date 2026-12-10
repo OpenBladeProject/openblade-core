@@ -1731,7 +1731,7 @@ impl ReadSource {
     }
     /// A request's confirmed lighting members, retained for the read cadence
     /// and projected on the status it publishes.
-    #[cfg(feature = "service-lighting-v1")]
+    #[cfg(feature = "service-lighting-policy-v1")]
     pub(super) fn project_lighting(
         &self,
         status: Snapshot,

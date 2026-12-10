@@ -27,7 +27,10 @@ pub(in super::super) struct Updated {
     pub(in super::super) outcome: Outcome,
     pub(in super::super) stored: bool,
     pub(in super::super) snapshot: Option<Snapshot>,
+    // Read by the lighting policy's restore only.
+    #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
     pub(in super::super) plain: bool,
+    #[cfg_attr(not(feature = "service-lighting-policy-v1"), allow(dead_code))]
     pub(in super::super) reading: Reading,
 }
 

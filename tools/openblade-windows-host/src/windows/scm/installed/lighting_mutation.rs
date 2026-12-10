@@ -178,6 +178,7 @@ impl Lit {
     /// What the job left the confirmed lighting members, as status carries
     /// them: brightness and the logo wire value, each `None` to keep the
     /// published one.
+    #[cfg(feature = "service-lighting-policy-v1")]
     pub(in super::super) fn reading(&self) -> (Option<Option<u8>>, Option<Option<i32>>) {
         (
             self.confirmation.brightness,
