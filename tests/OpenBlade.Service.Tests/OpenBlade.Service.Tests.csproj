@@ -49,6 +49,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/hyperboost-owned-vectors.json" Link="hyperboost-owned-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/hyperboost-gpu-exit-vectors.json" Link="hyperboost-gpu-exit-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/gpu-clock-tuning-vectors.json" Link="gpu-clock-tuning-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/gpu-tuning-restore-vectors.json" Link="gpu-tuning-restore-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/hyperboost-journal-vectors.json" Link="hyperboost-journal-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-vectors.json" Link="fan-stop-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-domain-vectors.json" Link="fan-stop-domain-vectors.json" CopyToOutputDirectory="PreserveNewest" />

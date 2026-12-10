@@ -597,9 +597,10 @@ pub(super) struct Runtime {
     // request before any read or write.
     #[cfg(feature = "service-hyperboost-v1")]
     hyperboost: Rc<std::cell::OnceCell<hyperboost::Probes>>,
-    // GPU clock tuning on the explicit performance path (`thermal_gpu`).
-    // The native composition sets it when its worker starts; unset keeps
-    // every GPU clock effect refused as incomplete (`Cause::Gpu`). Every
+    // GPU clock tuning (`thermal_gpu`): the explicit performance path, the
+    // exit of HyperBoost and the reconciliations. The native composition
+    // sets it when its worker starts; unset keeps every GPU clock effect
+    // refused as incomplete (`Cause::Gpu`). Every
     // thermal writer reads its fence (`Runtime::gpu_fence`).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu: Rc<std::cell::OnceCell<Arc<thermal_gpu::Lane>>>,
@@ -803,6 +804,26 @@ pub(super) const PENDING_PERFORMANCE: &str = "A thermal write requires read-only
 /// writer.
 pub(super) const PENDING_OTHER: &str =
     "A thermal write requires read-only reconciliation before another command can be submitted.";
+/// What a reconciliation's GPU lane showed of the driver's clock offsets
+/// (`thermal_gpu::Lane::observe`), which the drift decision judges
+/// (`thermal_drift::Tracker::judge_gpu`) and the step that takes the GPU half
+/// then reads in place of its own read.
+#[cfg(any(
+    feature = "service-profile-triggers-v1",
+    feature = "service-gpu-clock-tuning-v1"
+))]
+#[cfg_attr(not(feature = "service-gpu-clock-tuning-v1"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GpuObserved {
+    /// The lane could not look: a call was outstanding, or none could run
+    /// within the request. That is no evidence either way, so the
+    /// reconciliation writes nothing of either thermal subsystem.
+    Blind,
+    /// A read that showed no offsets.
+    NoOffsets,
+    /// A read that showed these offsets.
+    Offsets(openblade_domain::profile_set::model::GpuClockOffsets),
+}
 /// A performance step whose fresh admission refused before anything was
 /// accepted, read or submitted.
 const CURRENT_ADMISSION_UNAVAILABLE: &str =
@@ -1798,8 +1819,13 @@ impl Runtime {
         let application = self.foreground(&sid, caller.session);
         #[cfg(feature = "service-profile-triggers-v1")]
         if let Some(classes) = reconcile
-            && let Some(refused) =
-                refused_by_saved_intent(&storage, &application, classes, fresh.as_ref())?
+            && let Some(refused) = refused_by_saved_intent(
+                &storage,
+                &application,
+                classes,
+                fresh.as_ref(),
+                self.gpu_lane_composed(),
+            )?
         {
             return Ok(refused);
         }
@@ -1813,26 +1839,14 @@ impl Runtime {
         let Staged::Value(value) = staged;
         #[cfg(not(feature = "service-performance-shortcut-v1"))]
         let requested = OnceLock::from(Requested::new(value)?);
-        // The GPU half (`thermal_gpu`) belongs to a step that stores intent,
-        // to an explicit HyperBoost exit, which restores the saved tuning
-        // with its destination (`hyperboost::Step::restores_gpu`), and to a
-        // `setGpuClockTuning` request, which is only that half. A
-        // reconciliation and a lifecycle exit keep every GPU clock effect
-        // refused as incomplete.
+        // The GPU half (`thermal_gpu`) belongs to every step: a step that stores
+        // intent, a reconciliation, which applies the saved tuning as managed's
+        // transition does, an exit of HyperBoost, which restores it, and a
+        // `setGpuClockTuning` request, which is only that half. A HyperBoost
+        // entry holds the lane too, to know it is composed, and prepares no
+        // half: it writes nothing to the GPU.
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
-        let gpu = {
-            #[cfg(feature = "service-hyperboost-v1")]
-            let restores_gpu = hyperboost
-                .as_ref()
-                .is_some_and(hyperboost::Step::restores_gpu);
-            #[cfg(not(feature = "service-hyperboost-v1"))]
-            let restores_gpu = false;
-            let writes_tuning = gpu_clock.is_some();
-            self.gpu
-                .get()
-                .filter(|_| !stores_nothing || restores_gpu || writes_tuning)
-                .cloned()
-        };
+        let gpu = self.gpu.get().cloned();
         let permit = Arc::new(RequestPermit {
             storage,
             fresh,
@@ -1871,6 +1885,8 @@ impl Runtime {
             gpu_tuning: Mutex::new(None),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu_half: Mutex::new(None),
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            gpu_seen: Mutex::new(None),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             deadline,
             gpu_fence: self.gpu_fence(),
@@ -1971,6 +1987,13 @@ impl Runtime {
         // A failure is managed's reply, never retried.
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         let gpu = complete_gpu(&permit, observed.is_some(), proof).await?;
+        // What OpenBlade manages now is what its GPU half settled, whatever
+        // else the step does (`thermal_drift::Tracker::own_gpu`).
+        #[cfg(all(
+            feature = "service-profile-triggers-v1",
+            feature = "service-gpu-clock-tuning-v1"
+        ))]
+        permit.settle_gpu(&self.drift, gpu.as_ref())?;
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         let gpu_applied = gpu.as_ref().is_none_or(|c| c.applied);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -2172,9 +2195,10 @@ impl Runtime {
 }
 /// A reconciliation's performance step refused from saved intent alone, before
 /// any firmware read or transaction pair (`Runtime::reconcile_locked`): at every
-/// class its reading could find, the saved policy carries a GPU clock effect,
-/// which has no native writer, or selects no destination. The step would read
-/// the adapter only to reach the same refusal at whichever class it found.
+/// class its reading could find, the saved policy carries a GPU clock effect
+/// and no GPU lane is composed to apply it (`gpu_composed`), or selects no
+/// destination. The step would read the adapter only to reach the same
+/// refusal at whichever class it found.
 /// `classes` must cover every class fresh Windows power admits, or the reading
 /// could find one the trigger did not change, which writes nothing either but
 /// replies so. A store or profile read that fails is a transient refusal; a
@@ -2185,6 +2209,7 @@ fn refused_by_saved_intent(
     application: &Foreground,
     classes: Classes,
     fresh: &dyn Fresh,
+    gpu_composed: bool,
 ) -> io::Result<Option<Stepped>> {
     if classes != Classes::admitted(fresh) {
         return Ok(None);
@@ -2198,13 +2223,15 @@ fn refused_by_saved_intent(
             // expires a temporary kept for another (`Storage::unexpired`).
             let cause = storage.unexpired(|| {
                 let profile = layer.at(class)?;
-                Ok(if storage.gpu_incomplete(class, profile.as_ref())? {
-                    Some(Cause::Gpu)
-                } else if storage.desired(class, profile.as_ref())?.is_none() {
-                    Some(Cause::NoEligiblePolicy)
-                } else {
-                    None
-                })
+                Ok(
+                    if !gpu_composed && storage.gpu_incomplete(class, profile.as_ref())? {
+                        Some(Cause::Gpu)
+                    } else if storage.desired(class, profile.as_ref())?.is_none() {
+                        Some(Cause::NoEligiblePolicy)
+                    } else {
+                        None
+                    },
+                )
             })?;
             let Some(cause) = cause else {
                 return Ok(None);
@@ -2311,9 +2338,8 @@ struct RequestPermit {
     cause: Mutex<Cause>,
     // Reader refusal is Option-valued; retain typed trust loss across that boundary.
     fatal: Arc<Mutex<Option<&'static str>>>,
-    // GPU clock tuning (`thermal_gpu`) for an explicit request and an
-    // explicit HyperBoost exit; a reconciliation and a lifecycle exit keep
-    // every GPU clock effect refused as incomplete.
+    // GPU clock tuning (`thermal_gpu`), held by every step when the Service
+    // composes the lane.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu: Option<Arc<thermal_gpu::Lane>>,
     // The lifecycle this step was admitted under.
@@ -2325,6 +2351,10 @@ struct RequestPermit {
     gpu_tuning: Mutex<Option<GpuSelection>>,
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     gpu_half: Mutex<Option<thermal_gpu::Half>>,
+    // What the drift decision's observation read, which the first half takes
+    // for its own read (`observe_gpu`).
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    gpu_seen: Mutex<Option<GpuObserved>>,
     // The request's deadline, which bounds both GPU halves.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     deadline: Instant,
@@ -2344,6 +2374,17 @@ struct RequestPermit {
 /// confirmation blocks every thermal write. None fences nothing.
 pub(super) type GpuFence = Option<Arc<dyn Fn(std::time::Duration) -> bool + Send + Sync>>;
 impl Runtime {
+    /// Whether the GPU clock lane is composed, which publishes managed's
+    /// `GpuOverclock` ReadWrite record: a saved GPU clock effect is then
+    /// restorable intent (managed `IsSupportedHyperBoostRestoreIntent`), and
+    /// every step but a HyperBoost entry applies it.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn gpu_lane_composed(&self) -> bool {
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        return self.gpu.get().is_some();
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        false
+    }
     /// The fence for a writer or trigger admitted now: it carries the
     /// lifecycle the writer was admitted under (`Runtime::gpu_boundary`), so
     /// its resolution read crosses a power change as a GPU step would. A
@@ -2375,6 +2416,19 @@ impl Requested {
 /// `GpuClockTuningSettings.IsWellFormed` refuses.
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 type GpuSelection = Result<Option<thermal_gpu::Tuning>, ()>;
+/// The tuning class `power` selects from the saved intent, `Err` for tuning
+/// managed `GpuClockTuningSettings.IsWellFormed` refuses.
+#[cfg(feature = "service-gpu-clock-tuning-v1")]
+fn saved_gpu_tuning(
+    storage: &Storage,
+    power: i32,
+    profile: Option<&Resolution<'_>>,
+) -> io::Result<GpuSelection> {
+    Ok(match storage.gpu_tuning(power, profile)? {
+        None => Ok(None),
+        Some(value) => thermal_gpu::Tuning::parse(&value).map(Some).ok_or(()),
+    })
+}
 /// Whether `cause` is a GPU clock failure managed reports as Failed.
 fn gpu_failed(cause: &Cause) -> bool {
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -2582,7 +2636,9 @@ impl RequestPermit {
     fn value(&self) -> Option<&Override> {
         self.requested.get().and_then(|r| r.value.as_ref())
     }
-    /// Whether this step writes GPU clock tuning itself (`thermal_gpu`).
+    /// Whether the Service composes the GPU clock lane (`Runtime::gpu_lane_composed`),
+    /// which every step holds: a saved GPU clock effect is then restorable
+    /// intent.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     fn gpu_composed(&self) -> bool {
         self.gpu.is_some()
@@ -2599,10 +2655,60 @@ impl RequestPermit {
         power: i32,
         profile: Option<&Resolution<'_>>,
     ) -> io::Result<GpuSelection> {
-        Ok(match self.storage.gpu_tuning(power, profile)? {
-            None => Ok(None),
-            Some(value) => thermal_gpu::Tuning::parse(&value).map(Some).ok_or(()),
-        })
+        saved_gpu_tuning(&self.storage, power, profile)
+    }
+    /// Tells the drift tracker which GPU clock offsets OpenBlade manages once
+    /// this step's GPU half settled: found already applied, relinquished, or
+    /// confirmed by the half's `completed` result (`Half::managed_offsets`).
+    /// A write half that failed or was dropped may have landed: its target
+    /// settles at the next observation instead (`Half::submitted_offsets`),
+    /// like a preset setter's. A half that was never reached leaves them as
+    /// they were.
+    #[cfg(all(
+        feature = "service-profile-triggers-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    ))]
+    fn settle_gpu(
+        &self,
+        drift: &Mutex<thermal_drift::Tracker>,
+        completed: Option<&thermal_gpu::Completed>,
+    ) -> io::Result<()> {
+        let Some(half) = *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? else {
+            return Ok(());
+        };
+        let mut tracker = drift.lock().map_err(|_| io::ErrorKind::Other)?;
+        if let Some(offsets) = half.managed_offsets(completed.is_some_and(|c| c.applied)) {
+            tracker.own_gpu(offsets);
+        } else if completed.is_some_and(|c| !c.applied && c.failed)
+            && let Some(target) = half.submitted_offsets()
+        {
+            tracker.submitted_gpu(target);
+        }
+        Ok(())
+    }
+    /// A reconciliation's drift decision looks at the GPU lane at class
+    /// `power` (`thermal_drift::Transition::decide`): what the driver's
+    /// offsets show, kept for the first half, which then reads nothing
+    /// itself. Nothing without a lane.
+    #[cfg(all(
+        feature = "service-profile-triggers-v1",
+        feature = "service-gpu-clock-tuning-v1"
+    ))]
+    fn observe_gpu(&self, power: i32) -> io::Result<thermal_drift::Observed> {
+        let Some(lane) = self.gpu.clone() else {
+            return Ok(GpuObserved::NoOffsets);
+        };
+        let boundary = *self.gpu_boundary.lock().map_err(|_| io::ErrorKind::Other)?;
+        let seen = thermal_gpu::Observer::new(lane, boundary, self.deadline).observe(power);
+        *self.gpu_seen.lock().map_err(|_| io::ErrorKind::Other)? = Some(seen);
+        Ok(seen)
+    }
+    #[cfg(all(
+        feature = "service-profile-triggers-v1",
+        not(feature = "service-gpu-clock-tuning-v1")
+    ))]
+    fn observe_gpu(&self, _: i32) -> io::Result<thermal_drift::Observed> {
+        Ok(GpuObserved::NoOffsets)
     }
     /// Whether a fresh external class `power` selects the tuning the first
     /// half was decided for (`PowerFence::admits`).
@@ -2671,7 +2777,16 @@ impl RequestPermit {
             }));
         };
         Ok(
-            match lane.prepare(boundary, tuning, firmware_unchanged, self.gpu_budget()) {
+            match lane.prepare(
+                boundary,
+                tuning,
+                firmware_unchanged,
+                self.gpu_seen
+                    .lock()
+                    .map_err(|_| io::ErrorKind::Other)?
+                    .take(),
+                self.gpu_budget(),
+            ) {
                 thermal_gpu::Prepared::Proceed(half) => {
                     *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? = Some(half);
                     None
@@ -2686,7 +2801,8 @@ impl RequestPermit {
             },
         )
     }
-    /// An explicit HyperBoost exit's GPU half (`thermal_gpu::Half::Deferred`):
+    /// A HyperBoost exit's GPU half, explicit or at the battery boundary of a
+    /// reconciliation (`thermal_gpu::Half::Deferred`):
     /// the tuning class `power` selects, kept for `complete_gpu` after the
     /// firmware readback. It calls nothing on the lane, so no GPU call
     /// precedes the exit's rows, and refuses nothing: tuning managed would
@@ -3273,7 +3389,8 @@ impl Permit for RequestPermit {
             if let Some(transition) = &self.transition
                 && let Some(exclusion) = transition.decide(
                     baseline,
-                    drift_intent(&self.storage, power, profile.as_ref())?,
+                    drift_intent(&self.storage, power, profile.as_ref(), self.gpu_composed())?,
+                    &|| self.observe_gpu(power),
                 )?
             {
                 self.set_cause(Cause::Excluded(exclusion));
@@ -3384,21 +3501,35 @@ impl Permit for RequestPermit {
 }
 /// The thermal intent a reconciliation's drift decision compares at class
 /// `power` (`thermal_drift::Desired`): the destination `select` resolves,
-/// none for an incomplete GPU clock policy, and the saved fan mode toward
-/// it. Both steps compare the same intent, whichever reads first.
+/// none for a GPU clock policy no composed lane applies (`gpu_composed`), and
+/// the saved fan mode toward it. Both steps compare the same intent, whichever
+/// reads first, so both pass what the Service composes.
 #[cfg(feature = "service-profile-triggers-v1")]
 pub(super) fn drift_intent(
     storage: &Storage,
     power: i32,
     profile: Option<&Resolution<'_>>,
+    gpu_composed: bool,
 ) -> io::Result<thermal_drift::Desired> {
-    let performance = if storage.gpu_incomplete(power, profile)? {
+    let performance = if !gpu_composed && storage.gpu_incomplete(power, profile)? {
         None
     } else {
         storage
             .desired(power, profile)?
             .map(|(destination, _)| destination)
     };
+    // The offsets the saved tuning applies; none the lane cannot apply.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    let gpu = if gpu_composed && performance.is_some() {
+        saved_gpu_tuning(storage, power, profile)?
+            .ok()
+            .flatten()
+            .map(thermal_gpu::Tuning::effective)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+    let gpu = None;
     Ok(thermal_drift::Desired {
         performance,
         fans: thermal_drift::Fans::of(
@@ -3406,6 +3537,7 @@ pub(super) fn drift_intent(
             power,
             performance,
         ),
+        gpu,
     })
 }
 impl RequestPermit {

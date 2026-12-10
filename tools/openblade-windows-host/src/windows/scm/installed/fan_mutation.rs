@@ -97,6 +97,10 @@ pub(super) struct FanPermit {
     // uncertain.
     thermal_pending: AtomicBool,
     gpu_fence: GpuFence,
+    // The GPU clock lane's observer when the Service composes one, for a
+    // reconciliation's drift decision (`observe_gpu`).
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    gpu: Option<thermal_gpu::Observer>,
     // This request returns saved manual fans to Automatic (`previousManual`).
     returning: AtomicBool,
     record: Mutex<Option<FanRecord>>,
@@ -196,6 +200,34 @@ impl FanPermit {
             return Ok(None);
         }
         Ok(desired.map(|(p, _)| p))
+    }
+    /// Whether the Service composes the GPU clock lane
+    /// (`Runtime::gpu_lane_composed`): the reconciliation's drift decision
+    /// compares the intent, and looks at the offsets, as its performance step
+    /// does.
+    fn gpu_lane_composed(&self) -> bool {
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        return self.gpu.is_some();
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        false
+    }
+    /// The drift decision's look at the GPU lane at class `power`, as the
+    /// performance step's (`RequestPermit::observe_gpu`): this step may
+    /// decide first, and keeps nothing for a half it does not take.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn observe_gpu(&self, power: i32) -> io::Result<thermal_drift::Observed> {
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        return Ok(self
+            .gpu
+            .as_ref()
+            .map_or(thermal_drift::Observed::NoOffsets, |observer| {
+                observer.observe(power)
+            }));
+        #[cfg(not(feature = "service-gpu-clock-tuning-v1"))]
+        {
+            let _ = power;
+            Ok(thermal_drift::Observed::NoOffsets)
+        }
     }
     fn observe_power(&self, power: i32) -> io::Result<()> {
         let generation = self
@@ -614,8 +646,11 @@ impl Permit for FanPermit {
         // tries a subsystem.
         #[cfg(feature = "service-profile-triggers-v1")]
         if let Some(transition) = &self.transition
-            && let Some(exclusion) =
-                transition.decide(baseline, drift_intent(&self.storage, power, profile)?)?
+            && let Some(exclusion) = transition.decide(
+                baseline,
+                drift_intent(&self.storage, power, profile, self.gpu_lane_composed())?,
+                &|| self.observe_gpu(power),
+            )?
         {
             *self.excluded.lock().map_err(|_| io::ErrorKind::Other)? = Some(exclusion);
             return Ok(None);
@@ -1582,6 +1617,10 @@ impl Runtime {
             deadline: AtomicBool::new(false),
             thermal_pending: AtomicBool::new(false),
             gpu_fence: self.gpu_fence(),
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            gpu: self.gpu.get().map(|lane| {
+                thermal_gpu::Observer::new(lane.clone(), self.gpu_boundary(), deadline)
+            }),
             verified: Mutex::new(None),
             returning: AtomicBool::new(false),
             record: Mutex::new(None),
@@ -1817,9 +1856,13 @@ impl Runtime {
             ));
         }
         if status == 1 && permit.performance_gpu.load(Ordering::Acquire) {
-            message.push_str(
-                " The saved performance intent was not applied: GPU clock handling is incomplete.",
-            );
+            // A reconciliation with the GPU lane composed applies the saved
+            // preset and tuning in its own performance step, which reports it.
+            if permit.reconcile.is_none() || !permit.gpu_lane_composed() {
+                message.push_str(
+                    " The saved performance intent was not applied: GPU clock handling is incomplete.",
+                );
+            }
         } else if status == 1 && matched.is_none() && permit.reconcile.is_none() {
             // Managed's trigger is request-level (`previousManual`), so a retry after
             // a refused return, or fans already Automatic, carries no preset. Say so
