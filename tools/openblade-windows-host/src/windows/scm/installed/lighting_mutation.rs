@@ -176,13 +176,14 @@ impl Lit {
     }
 }
 
-/// Managed's suppression projection of `settings` (`ResolveHardwareDesired`,
-/// 20331): Off with no logo mode, keeping `ControlsKeyboardEffect`.
-fn suppressed_lighting(settings: &LightingSettings) -> LightingSettings {
-    LightingSettings {
-        controls_keyboard_effect: settings.controls_keyboard_effect,
-        ..LightingSettings::off()
-    }
+/// Managed's suppression projection of the desired lighting
+/// (`ResolveHardwareDesired`, 20331): Off with no logo mode. Managed keeps the
+/// desired lighting's `ControlsKeyboardEffect` on it, which this model's
+/// admission refuses, so the projection is the unflagged Off: a suppression
+/// switches the keyboard off whatever the desired lighting is. The restore
+/// writes the desired lighting itself and keeps the refusal for a flagged one.
+fn suppressed_lighting() -> LightingSettings {
+    LightingSettings::off()
 }
 
 /// Managed `Pid02E0LightingTiming.IdleKeepaliveInterval`: an owned Static
@@ -495,7 +496,7 @@ enum Intent {
     #[cfg(feature = "service-profiles-v1")]
     Admit,
     /// Applies the desired lighting resolved at this power class and stores
-    /// nothing (`Runtime::apply_desired`). A job that classifies another
+    /// nothing (`Runtime::apply_at`). A job that classifies another
     /// class writes nothing: the desired lighting was resolved for this one.
     #[cfg(feature = "service-lighting-policy-v1")]
     Apply(i32),
@@ -1082,10 +1083,7 @@ impl Runtime {
             Err(error) => return Ok(Lit::refused(unavailable(&error))),
         };
         let request = match &value {
-            Some(value) if suppressed => target(
-                &suppressed_lighting(&value.settings),
-                self.lighting.approved(),
-            ),
+            Some(value) if suppressed => target(&suppressed_lighting(), self.lighting.approved()),
             Some(value) => target(&value.settings, self.lighting.approved()),
             None => None,
         };
@@ -1128,10 +1126,10 @@ impl Runtime {
     fn write_pause(&self, reader: &super::super::mailbox_read::ReadSource) -> Option<String> {
         #[cfg(feature = "service-fan-stop-v1")]
         if let Some(pause) = reader.fan_stop_startup().pause() {
-            return Some(pause.to_string());
+            return Some(pause);
         }
         if !self.lighting.latched() {
-            return reader.laptop_control_pause().map(|pause| pause.to_string());
+            return reader.laptop_control_pause();
         }
         None
     }
@@ -1226,7 +1224,7 @@ impl Runtime {
         };
         let suppressed = self.lighting.suppressions.get().any();
         let hardware = if suppressed {
-            suppressed_lighting(&desired)
+            suppressed_lighting()
         } else {
             desired.clone()
         };
@@ -1269,7 +1267,7 @@ impl Runtime {
     /// One lighting write under the gate and `draw`'s fresh admission: the
     /// stream, the job for `request`, its renderer and its doubt. The one
     /// path from a request to the lighting job (`setLightingOverride`, and
-    /// `apply_desired` for the desired lighting). Returns the permit, whose
+    /// `apply_at` for the desired lighting). Returns the permit, whose
     /// `finish` is the reply.
     async fn run_lighting(
         &self,

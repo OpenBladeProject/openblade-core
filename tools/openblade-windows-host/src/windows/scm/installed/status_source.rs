@@ -1367,7 +1367,7 @@ impl StatusSource for GuardedStatus {
                         ));
                     };
                     let status = publisher.borrow().active.clone();
-                    let (outcome, stored, reconciled) = runtime
+                    let ((outcome, stored, reconciled), reading) = runtime
                         .update_profiles(
                             mailbox.clone(),
                             caller,
@@ -1378,6 +1378,8 @@ impl StatusSource for GuardedStatus {
                             status,
                         )
                         .await?;
+                    #[cfg(not(feature = "service-lighting-policy-v1"))]
+                    let _ = reading;
                     if !stored {
                         return Ok((outcome, None));
                     }
@@ -1390,6 +1392,13 @@ impl StatusSource for GuardedStatus {
                     };
                     if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                         status = reader.current_policy(status)?;
+                        // The lighting restore's confirmed members, as the
+                        // suppression requests publish theirs.
+                        #[cfg(feature = "service-lighting-policy-v1")]
+                        {
+                            reader.record_lighting(reading.0, reading.1);
+                            status = status.with_lighting_reading(reading.0, reading.1);
+                        }
                         reader.retain_mutation(&status);
                     }
                     status.set_observation_revision(

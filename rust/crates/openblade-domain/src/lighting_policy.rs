@@ -308,9 +308,10 @@ pub const fn suppression_configured(policy: PowerPolicy, reason: SuppressionReas
 /// change still owes a write, and the console display's own state. Pure: the
 /// host decides when each rule runs and owns the lock that orders them.
 ///
-/// The set is never saved. A user activation and a delegation clear it, a
-/// power change adopts the display-off reason, and a profile change removes
-/// the reasons the profile no longer enables.
+/// The set is never saved. A user activation clears it (managed also clears it
+/// at a delegation, which the host does not: a delegated lighting refuses the
+/// requests instead), a power change adopts the display-off reason, and a
+/// profile change removes the reasons the profile no longer enables.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Suppressions {
     display_off: bool,
@@ -461,11 +462,11 @@ pub const SUPPRESSION_DEFERRED_LOW_POWER: Reply = Reply::stored(
 pub const SUPPRESSION_DEFERRED_EXTERNAL: Reply = Reply::stored(
     "Lighting power policy state was recorded without changing externally controlled lighting.",
 );
-/// A change recorded and owed because the write capture refused for a reason
-/// other than another controller (a locked console session): native's own
-/// reply, where managed admits the write.
+/// A change recorded and owed because the console session is locked: native's
+/// own reply, where managed admits the write. The next policy request after
+/// the unlock writes it.
 pub const SUPPRESSION_DEFERRED_ADMISSION: Reply = Reply::stored(
-    "Lighting power policy state was recorded; the write waits for the active session to be admitted.",
+    "Lighting power policy state was recorded; the next policy request writes it once the console session is unlocked.",
 );
 pub const SUPPRESSION_UNMANAGED: Reply = Reply::stored(
     "Keyboard brightness is not managed by this profile; its lighting power policy was recorded.",

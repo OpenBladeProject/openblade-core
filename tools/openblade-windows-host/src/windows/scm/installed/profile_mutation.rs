@@ -6,7 +6,8 @@
 //! With it, a save that changes the active application's thermal intent
 //! applies that intent as managed's full transition does
 //! (`Runtime::save_profiles_locked`), with every per-write admission.
-//! Managed's restore of lighting it had suppressed is not composed here.
+//! A save that leaves no lighting suppression held restores the keyboard
+//! (`Runtime::after_profile_save`).
 use super::*;
 #[cfg(not(feature = "service-profile-triggers-v1"))]
 use crate::installed::readiness::thermal_storage::ProfileSave;
@@ -17,6 +18,11 @@ use openblade_domain::profile_set::update::STORED_MESSAGE;
 /// The reply, whether the saved set changed, and the status a
 /// reconciliation the save triggered returned.
 pub(in super::super) type Updated = (Outcome, bool, Option<Snapshot>);
+
+/// The confirmed lighting members a save's lighting restore read, for the
+/// status the save publishes (`LightingConfirmation`): brightness and the
+/// logo wire value, each `None` to keep the published one.
+pub(in super::super) type Reading = (Option<Option<u8>>, Option<Option<i32>>);
 
 impl Runtime {
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
@@ -30,13 +36,14 @@ impl Runtime {
         profiles: &ProfileSet,
         deadline: Instant,
         status: Snapshot,
-    ) -> io::Result<Updated> {
+    ) -> io::Result<(Updated, Reading)> {
         #[cfg(test)]
         self.entered.set(self.entered.get() + 1);
         // One mutation at a time, as managed's operation gate allows.
         let _serial = self.gate.lock().await;
         verify_retained_failure(&self.fatal)?;
-        let blocked = |message: String| Ok((Outcome::blocked(message), false, None));
+        let blocked =
+            |message: String| Ok(((Outcome::blocked(message), false, None), Reading::default()));
         if caller.logon != Logon::Interactive || caller.control_session != Some(caller.session) {
             return blocked("The active interactive Windows user is required.".into());
         }
@@ -88,18 +95,20 @@ impl Runtime {
                 })
                 .await?;
             #[cfg(feature = "service-lighting-policy-v1")]
-            let updated = if updated.1 {
+            let (updated, reading) = if updated.1 {
                 let (outcome, saved, snapshot) = updated;
-                let outcome = self
+                let (outcome, reading) = self
                     .after_profile_save(&mailbox, (&who.0, who.1), &storage, deadline, outcome)
                     .await?;
-                (outcome, saved, snapshot)
+                ((outcome, saved, snapshot), reading)
             } else {
-                updated
+                (updated, Reading::default())
             };
+            #[cfg(not(feature = "service-lighting-policy-v1"))]
+            let reading = Reading::default();
             // Without triggers the block below is the tail instead.
             #[allow(clippy::needless_return)]
-            return Ok(updated);
+            return Ok((updated, reading));
         }
         #[cfg(not(feature = "service-profile-triggers-v1"))]
         {
@@ -113,7 +122,7 @@ impl Runtime {
                         message: STORED_MESSAGE.into(),
                     };
                     #[cfg(feature = "service-lighting-policy-v1")]
-                    let stored = self
+                    let (stored, reading) = self
                         .after_profile_save(
                             &mailbox,
                             (&sid, caller.session),
@@ -122,11 +131,18 @@ impl Runtime {
                             stored,
                         )
                         .await?;
-                    (stored, true, None)
+                    #[cfg(not(feature = "service-lighting-policy-v1"))]
+                    let reading = Reading::default();
+                    ((stored, true, None), reading)
                 }
                 // Managed `Failed`.
-                ProfileSave::Rejected(message) => (Outcome { status: 3, message }, false, None),
-                ProfileSave::Blocked(message) => (Outcome::blocked(message), false, None),
+                ProfileSave::Rejected(message) => (
+                    (Outcome { status: 3, message }, false, None),
+                    Reading::default(),
+                ),
+                ProfileSave::Blocked(message) => {
+                    ((Outcome::blocked(message), false, None), Reading::default())
+                }
             })
         }
     }

@@ -420,7 +420,7 @@ async fn a_locked_console_records_the_change_and_owes_the_write() {
     let before = written(&rig);
     let deferred = rig.request(suppression(2, DISPLAY, true)).await;
     assert_eq!(reply(&deferred).0, 0, "{deferred}");
-    assert!(reply(&deferred).1.contains("waits for the active session"));
+    assert!(reply(&deferred).1.contains("next policy request writes it"));
     assert_eq!(suppressions(&rig).await, json!([0]));
     assert_eq!(written(&rig), before);
     rig.custody.current_console.store(true, Ordering::Release);
@@ -590,9 +590,270 @@ async fn a_fenced_startup_pauses_the_suppression_apply_and_the_policy_reapply() 
     rig.stop().await;
 }
 
+const STORED_ONLY: &str = openblade_domain::profile_set::update::STORED_MESSAGE;
+const FLAGGED: &str = r#"{"effect":1,"color":{"red":71,"green":225,"blue":12},"brightness":10,"parameters":{"kind":"static","color":{"red":71,"green":225,"blue":12}},"logoMode":null,"controlsKeyboardEffect":true}"#;
+const STORED_FLAGGED: &str = "Lighting override intent was stored. Hardware result: Lighting value is not supported by the verified capability table.";
+const NOT_SUPPORTED: &str = "Lighting value is not supported by the verified capability table.";
+const UNCLASSIFIED: &str = "Hardware application was not confirmed. The external power adapter could not be classified; lighting power policy writes are blocked.";
+
+fn save_request(n: u8, profiles: &Value) -> Value {
+    json!({"operation":"updateProfiles","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
+}
+
+/// The saved profiles with the display-off policy turned off at every class.
+fn without_display_policy(rig: &Rig) -> Value {
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    for source in ["pluggedIn", "battery", "usbC"] {
+        profiles[source]["lightingPowerPolicy"]["turnOffWhenDisplayTurnsOff"] = json!(false);
+    }
+    profiles
+}
+
+/// A save that restores the lighting publishes what the restore confirmed,
+/// as the suppression release and the tick do: the next status read and the
+/// save's publication agree, and both match the release's.
+#[tokio::test]
+async fn a_profile_save_restore_publishes_what_it_confirmed() {
+    let confirmed = |release: bool| async move {
+        let rig = Rig::new(files(true, false, false));
+        rig.get().await;
+        assert_eq!(rig.set(90, value(2, 1)).await["result"]["status"], 1);
+        rig.start_static_renderer().await;
+        assert_eq!(
+            reply(&rig.request(suppression(2, DISPLAY, true)).await),
+            (1, SUPPRESSED_OFF)
+        );
+        let request = if release {
+            suppression(3, DISPLAY, false)
+        } else {
+            save_request(3, &without_display_policy(&rig))
+        };
+        assert_eq!(
+            reply(&rig.request(request).await).0,
+            if release { 1 } else { 0 }
+        );
+        assert_ne!(rig.port.state.lock().unwrap().lighting[0], 0);
+        let published = published(&rig).await;
+        let read = rig.get().await["status"].clone();
+        for member in ["lighting", "logoLighting"] {
+            assert_eq!(
+                published["confirmedState"][member], read["confirmedState"][member],
+                "{member}"
+            );
+        }
+        assert_eq!(published["lightingRendererOwnership"], 1);
+        rig.stop().await;
+        published["confirmedState"].clone()
+    };
+    let saved = confirmed(false).await;
+    assert_eq!(
+        saved["lighting"],
+        Value::Null,
+        "the suppression's Off lingers"
+    );
+    assert_eq!(saved["lighting"], confirmed(true).await["lighting"]);
+}
+
+/// Managed restores only at PluggedIn, Battery or UsbC: on an adapter that
+/// fresh evidence does not admit as a class the save replies for the stored
+/// profiles alone and leaves the keyboard as it is.
+#[tokio::test]
+async fn a_profile_save_does_not_restore_on_an_unclassified_adapter() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+        1
+    );
+    rig.port.state.lock().unwrap().power_status = 3;
+    let before = setters(&rig);
+    let saved = rig
+        .request(save_request(3, &without_display_policy(&rig)))
+        .await;
+    assert_eq!(reply(&saved), (0, STORED_ONLY));
+    assert_eq!(setters(&rig), before);
+    assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
+    assert!(!rig.runtime.suppressions_for_tests().any());
+    rig.stop().await;
+}
+
+/// A suppression on an adapter that cannot be classified replies managed's
+/// unclassified refusal and records nothing.
+#[tokio::test]
+async fn a_suppression_on_an_unclassified_adapter_is_refused() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    rig.port.state.lock().unwrap().windows_on_battery = Some(None);
+    let before = setters(&rig);
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await),
+        (2, UNCLASSIFIED)
+    );
+    assert_eq!(setters(&rig), before);
+    assert!(!rig.runtime.suppressions_for_tests().any());
+    rig.stop().await;
+}
+
+/// A reapply that fails after the policy was saved keeps the saved policy
+/// and managed's prefix.
+#[tokio::test]
+async fn a_failed_reapply_keeps_the_saved_policy_and_the_prefix() {
+    let files = files(false, false, false);
+    let rig = Rig::new(files.clone());
+    lit(&rig, [0xc5, 1, 0]);
+    assert_eq!(set(&rig, 2, Some(OFF), 1).await.0, 1);
+    // The keyboard is lit again, so the reapply's Off needs a setter, whose
+    // reply times out.
+    lit(&rig, [0xc5, 1, 0]);
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        let sent = state.lighting_sent.iter().filter(|sent| sent.2).count();
+        state.lighting_timeout = Some(sent + 1);
+    }
+    let enabled = rig.request(override_policy(3, true)).await;
+    rig.port.state.lock().unwrap().lighting_timeout = None;
+    let (status, message) = reply(&enabled);
+    assert_eq!(status, 3, "{message}");
+    assert!(
+        message.starts_with(openblade_domain::lighting_policy::REAPPLY_FAILED),
+        "{message}"
+    );
+    assert_eq!(saved(&files), json!([0, true, 0]));
+    rig.stop().await;
+}
+
+/// A suppression switches the keyboard off whatever the desired lighting is:
+/// managed keeps the effect-controlling flag on the projection, which this
+/// model refuses, so the projection is the unflagged Off. The restore writes
+/// the desired lighting itself and keeps the refusal for a flagged one.
+#[tokio::test]
+async fn a_suppression_switches_a_flagged_lighting_off_and_its_restore_is_refused() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    // The flagged intent is stored, and its hardware result is the refusal.
+    let stored = set(&rig, 2, Some(FLAGGED), 1).await;
+    assert_eq!(
+        (stored.0, stored.1.as_str()),
+        (2, STORED_FLAGGED),
+        "{stored:?}"
+    );
+    assert_eq!(
+        reply(&rig.request(suppression(3, DISPLAY, true)).await),
+        (1, SUPPRESSED_OFF)
+    );
+    assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
+    let released = rig.request(suppression(4, DISPLAY, false)).await;
+    assert_eq!(reply(&released), (2, NOT_SUPPORTED));
+    assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
+    rig.stop().await;
+}
+
+/// A save is paced as a recipe, not a frame: on a slow device its restore
+/// still applies, as the suppression release does.
+#[tokio::test]
+async fn a_profile_save_restore_is_paced_as_a_recipe() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+        1
+    );
+    rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(100));
+    let saved = rig
+        .request(save_request(3, &without_display_policy(&rig)))
+        .await;
+    rig.port.state.lock().unwrap().latency = None;
+    assert_eq!(reply(&saved), (0, STORED_ONLY));
+    assert_ne!(rig.port.state.lock().unwrap().lighting[0], 0);
+    rig.stop().await;
+}
+
+/// Every lighting writer takes the explicit fence of a startup the guardian
+/// has not resolved, with a latched doubt too (which resolves read-only
+/// elsewhere, but not under the fence): no read and no setter, each reply the
+/// fence's.
+#[cfg(feature = "service-fan-stop-v1")]
+#[tokio::test]
+async fn a_fenced_startup_pauses_every_lighting_writer_whatever_the_doubt() {
+    use crate::service_status::fan_stop::RECOVERY;
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    for latched in [false, true] {
+        for writer in ["release", "enable", "save", "step"] {
+            let rig = Rig::new(files(true, false, false));
+            rig.get().await;
+            rig.start_static_renderer().await;
+            assert_eq!(
+                reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+                1
+            );
+            super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+            if latched {
+                rig.runtime.latch_lighting_for_tests();
+            }
+            let (before, reports) = (setters(&rig), sent(&rig).len());
+            let request = match writer {
+                "release" => suppression(3, DISPLAY, false),
+                "enable" => override_policy(4, true),
+                "save" => save_request(5, &without_display_policy(&rig)),
+                _ => {
+                    json!({"operation":"stepKeyboardBrightness","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":1,"lifetime":0})
+                }
+            };
+            let answered = rig.request(request).await;
+            let (status, message) = reply(&answered);
+            let case = format!("{writer} latched={latched}");
+            if writer == "save" {
+                assert_eq!(status, 0, "{case}");
+                assert_eq!(
+                    message,
+                    format!("Profiles were stored. Lighting restore result: {RECOVERY}"),
+                    "{case}"
+                );
+            } else {
+                assert_eq!((status, message), (2, RECOVERY), "{case}");
+            }
+            assert_eq!(setters(&rig), before, "{case}: a setter");
+            assert_eq!(sent(&rig).len(), reports, "{case}: a read");
+            rig.stop().await;
+        }
+    }
+}
+
+/// A pending one-shot record pauses a save's restore as it pauses the other
+/// writers: no setter, and the reply carries the pause.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_pauses_the_profile_save_restore() {
+    use super::one_shot::{PAUSED, pend};
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    assert_eq!(
+        reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+        1
+    );
+    pend(&rig).await;
+    let (before, reports) = (setters(&rig), sent(&rig).len());
+    let saved = rig
+        .request(save_request(3, &without_display_policy(&rig)))
+        .await;
+    let (status, message) = reply(&saved);
+    assert_eq!(status, 0, "{saved}");
+    assert!(message.ends_with(PAUSED), "{message}");
+    assert_eq!(setters(&rig), before);
+    assert_eq!(sent(&rig).len(), reports);
+    rig.stop().await;
+}
+
 #[cfg(feature = "service-profile-triggers-v1")]
 mod triggers {
     use super::*;
+    const POLICY_DEFERRED: &str =
+        "The preference was saved. The last lighting effect is not reapplied during standby.";
     const DEFERRED_LOW_POWER: &str = "Lighting power policy state was recorded without a firmware write while the low-power gate is active.";
     use openblade_domain::power_setting::{PBT_POWERSETTINGCHANGE, PowerSetting};
     use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
@@ -816,5 +1077,155 @@ mod triggers {
             (1, SUPPRESSED_OFF)
         );
         rig.stop().await;
+    }
+
+    /// A save that changes the active application's thermal intent keeps the
+    /// reconciliation's reply, and a restore that is not Applied adds its
+    /// result to the message. Native's reconciliation has no lighting step,
+    /// so the restore runs where managed's `activeApplicationIntentChanged`
+    /// would skip it.
+    #[tokio::test]
+    async fn a_reconciling_save_keeps_its_reply_and_appends_the_restore_result() {
+        // One save, with or without a reason held, under a latched doubt that
+        // refuses the restore.
+        let save = |held: bool| async move {
+            let rig = Rig::new(files(true, false, false));
+            rig.get().await;
+            rig.start_static_renderer().await;
+            if held {
+                assert_eq!(
+                    reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+                    1
+                );
+            }
+            report_game(&rig).await;
+            let mut profiles = without_display_policy(&rig);
+            profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
+            rig.runtime.latch_lighting_for_tests();
+            let answered = rig.request(save_request(3, &profiles)).await;
+            let saved = (reply(&answered).0, reply(&answered).1.to_owned());
+            rig.stop().await;
+            saved
+        };
+        let (status, message) = save(false).await;
+        assert_ne!(message, STORED_ONLY, "the control reconciles");
+        let (held_status, held_message) = save(true).await;
+        assert_eq!(held_status, status);
+        assert_eq!(
+            held_message,
+            format!("{message} Lighting restore result: {PENDING}")
+        );
+    }
+
+    /// A reconciliation that leaves a write in doubt ends the save there: no
+    /// lighting setter follows it and its reply stands, as a thermal write
+    /// pauses on the same record.
+    #[tokio::test]
+    async fn a_save_whose_reconciliation_is_in_doubt_restores_nothing() {
+        let save = |held: bool| async move {
+            let rig = Rig::new(files(true, false, false));
+            rig.get().await;
+            rig.start_static_renderer().await;
+            if held {
+                assert_eq!(
+                    reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+                    1
+                );
+            }
+            report_game(&rig).await;
+            let mut profiles = without_display_policy(&rig);
+            profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
+            {
+                let mut state = rig.port.state.lock().unwrap();
+                state.corrupt_ack = Some(state.writes + 1);
+            }
+            let (before, reports) = (setters(&rig), sent(&rig).len());
+            let answered = rig.request(save_request(3, &profiles)).await;
+            let saved = (reply(&answered).0, reply(&answered).1.to_owned());
+            rig.port.state.lock().unwrap().corrupt_ack = None;
+            let dark = rig.port.state.lock().unwrap().lighting[0] == 0;
+            let lighting = (setters(&rig) - before, sent(&rig).len() - reports);
+            rig.stop().await;
+            (saved.0, saved.1, dark, lighting)
+        };
+        let (status, message, _, _) = save(false).await;
+        assert!(message.contains("may have been submitted"), "{message}");
+        let (held_status, held_message, dark, lighting) = save(true).await;
+        assert_eq!((held_status, held_message), (status, message));
+        assert!(dark, "the restore wrote after an unsettled thermal write");
+        assert_eq!(lighting.0, 0, "a lighting setter followed the doubt");
+    }
+
+    /// A disable in standby replies as managed does, and an enable keeps the
+    /// preference without reapplying anything.
+    #[tokio::test]
+    async fn enabling_the_override_policy_in_low_power_defers_the_reapply() {
+        let files = files(false, false, false);
+        let rig = Rig::new(files.clone());
+        wired(&rig);
+        rig.get().await;
+        rig.start_static_renderer().await;
+        rig.custody.lifecycle.ingress(POWER, 4);
+        let before = written(&rig);
+        assert_eq!(
+            reply(&rig.request(override_policy(2, true)).await),
+            (0, POLICY_DEFERRED)
+        );
+        assert_eq!(saved(&files), json!([0, true, 0]));
+        assert_eq!(written(&rig), before);
+        rig.stop().await;
+    }
+
+    /// A write capture that is refused for any reason but a competing
+    /// controller or a locked session is the request's own refusal: nothing
+    /// is recorded or owed, so the Agent that retries finds the table as it
+    /// was. The tick's display report waits for the next evaluation instead.
+    #[tokio::test]
+    async fn another_capture_refusal_is_the_requests_own_refusal() {
+        let rig = Rig::new(files(true, false, false));
+        wired(&rig);
+        rig.get().await;
+        rig.start_static_renderer().await;
+        rig.custody.write_denied.store(true, Ordering::Release);
+        let before = setters(&rig);
+        let refused = rig.request(suppression(2, DISPLAY, true)).await;
+        assert_eq!(reply(&refused).0, 2, "{refused}");
+        assert!(!reply(&refused).1.contains("recorded"), "{refused}");
+        assert!(!rig.runtime.suppressions_for_tests().any());
+        assert!(!rig.runtime.suppressions_for_tests().write_pending());
+        rig.custody.write_denied.store(false, Ordering::Release);
+        assert_eq!(
+            reply(&rig.request(suppression(3, DISPLAY, true)).await),
+            (1, SUPPRESSED_OFF)
+        );
+        assert_eq!(setters(&rig), before + 1);
+        rig.stop().await;
+    }
+
+    /// A display-off transition under a fenced startup writes and reads
+    /// nothing, and the report is kept for the next evaluation.
+    #[cfg(feature = "service-fan-stop-v1")]
+    #[tokio::test]
+    async fn the_display_tick_under_a_fenced_startup_writes_nothing() {
+        use openblade_domain::fan_stop::reservation::StartupDisposition;
+        for latched in [false, true] {
+            let rig = Rig::new(files(true, false, false));
+            wired(&rig);
+            rig.get().await;
+            rig.start_static_renderer().await;
+            display(&rig, 1);
+            tick(&rig).await;
+            super::super::fan_stop::fence(&rig, StartupDisposition::Unresolved);
+            if latched {
+                rig.runtime.latch_lighting_for_tests();
+            }
+            let (before, reports) = (setters(&rig), sent(&rig).len());
+            display(&rig, 0);
+            tick(&rig).await;
+            assert_eq!(setters(&rig), before, "latched={latched}: a setter");
+            assert_eq!(sent(&rig).len(), reports, "latched={latched}: a read");
+            assert!(rig.runtime.suppressions_for_tests().display_reported_off());
+            rig.stop().await;
+        }
     }
 }

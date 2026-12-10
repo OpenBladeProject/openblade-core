@@ -588,6 +588,9 @@ struct Custody {
     current_sid: StdMutex<String>,
     current_session: AtomicUsize,
     current_console: AtomicBool,
+    // The write capture refuses as an admission failure that is neither a
+    // competing controller nor a locked session.
+    write_denied: AtomicBool,
     scoped_fresh: AtomicBool,
     // The next write captures pin the lifecycle epoch, as `WindowsGuard`
     // does (`PinnedFresh`).
@@ -666,6 +669,7 @@ impl Custody {
             current_sid: StdMutex::new(SID.into()),
             current_session: AtomicUsize::new(7),
             current_console: AtomicBool::new(true),
+            write_denied: AtomicBool::new(false),
             scoped_fresh: AtomicBool::new(false),
             pinned_fresh: AtomicBool::new(false),
             other_storage: AtomicBool::new(false),
@@ -1665,6 +1669,9 @@ impl Rig {
                 return Ok((storage.clone(), fresh.clone()));
             }
             let _ = admission;
+            if fresh.write_denied.load(Ordering::Acquire) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             if fresh.controller.load(Ordering::Acquire) {
                 return Err(crate::installed::readiness::thermal_mutation::competing_controller());
             }
@@ -1672,7 +1679,7 @@ impl Rig {
                 Arc::new(PinnedFresh::new(fresh.clone())?)
             } else if fresh.scoped_fresh.load(Ordering::Acquire) {
                 if !fresh.current_console.load(Ordering::Acquire) {
-                    return Err(io::ErrorKind::PermissionDenied.into());
+                    return Err(crate::installed::readiness::thermal_mutation::locked_session());
                 }
                 Arc::new(tfc_corrections::CapturedFresh::new(fresh.clone(), session)?)
             } else {

@@ -82,6 +82,29 @@ impl std::error::Error for CompetingController {}
 pub(super) fn competing_controller() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, CompetingController)
 }
+/// A write capture refused because the console session is locked, with the
+/// same ordinary refusal message. Managed admits a lighting write whatever
+/// the session's lock, so only the lighting suppression asks for it
+/// (`is_locked_session`).
+#[derive(Debug)]
+struct LockedSession;
+impl std::fmt::Display for LockedSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("fresh installed mutation admission is unavailable")
+    }
+}
+impl std::error::Error for LockedSession {}
+// Built by the native guard, and by the rig in tests.
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn locked_session() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, LockedSession)
+}
+#[cfg(feature = "service-lighting-policy-v1")]
+pub(super) fn is_locked_session(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<LockedSession>())
+}
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "service-lighting-v1"

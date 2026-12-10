@@ -14,7 +14,7 @@
 //! | `ReportConsoleDisplayState` and the DisplayOff and DisplayOn triggers (`ServiceLifecycleRefreshLoop` 121-162) | `observe_console_display`, on the origin tick |
 //! | `lightingSuppressions.Clear()` at an activation (1710) | `lighting_activated`, on the lifecycle tick |
 //! | `AdoptDisplayOffSuppressionForPowerSource` (20449) | `adopt_display_off`, when `setLightingOverride` next resolves its lighting under a classified power |
-//! | `RemoveDisabledLightingSuppressions` (20485) | `remove_disabled_suppressions`, after a profile save |
+//! | `RemoveDisabledLightingSuppressions` (20485) | `after_profile_save`, which removes them and restores |
 //!
 //! Differences from managed, each in `docs/windows-native-lighting.md`:
 //!
@@ -30,13 +30,17 @@
 //! - The Service's own display transitions publish with the next status
 //!   read, which carries every public member.
 use super::*;
+use crate::installed::readiness::thermal_mutation::logo_wire;
+use crate::installed::readiness::thermal_mutation::profiles::Reading;
 use crate::installed::readiness::{
-    thermal_mutation::is_competing_controller,
+    thermal_mutation::{is_competing_controller, is_locked_session},
     thermal_storage::{Foreground, PreferencesSave, QUARANTINE_BLOCKED},
 };
+use openblade_domain::automation::UNCLASSIFIED_EXTERNAL;
 use openblade_domain::lighting_policy::{
     self as policy, Edge, Next, PowerPolicy, Reply, SuppressionReason,
 };
+use openblade_domain::profile_set::update::STORED_MESSAGE;
 
 fn reply(reply: Reply) -> Outcome {
     Outcome {
@@ -112,10 +116,26 @@ impl Runtime {
     /// Managed `UpdateProfilesAsync` after a profile save (2145, 2182-2210):
     /// `RemoveDisabledLightingSuppressions`, and when that left no reason
     /// held, the lighting restore under the full admission and the writers'
-    /// gate. A restore that is not Applied replaces the reply with "Profiles
-    /// were stored. Lighting restore result: ...". A profile the store cannot
-    /// read leaves the set as it is, and a restore that cannot be admitted
-    /// (another controller, a locked session) leaves the keyboard as it is.
+    /// gate. `stored` is the save's reply, a reconciliation's included.
+    ///
+    /// A restore that is not Applied adds "Lighting restore result: ..." to
+    /// the reply: it follows the storage-only reply as "Profiles were stored.
+    /// Lighting restore result: ...", and is appended to a reconciliation's
+    /// reply, which keeps its status and message. The confirmed lighting
+    /// members the restore read are returned for the status the save
+    /// publishes.
+    ///
+    /// Native differs from managed here. Managed restores unless the save
+    /// changed the active application's intent (`activeApplicationIntentChanged`),
+    /// because its transition then restores lighting itself. Native's
+    /// reconciliation has no lighting step, so the restore always runs, except
+    /// where the reconciliation left a write in doubt (`Storage::pending`,
+    /// as `thermal_mutation::write_pause`): nothing is written after it and
+    /// its reply stands. A profile the store cannot read leaves the set as it
+    /// is, a restore that cannot be admitted (another controller, a locked
+    /// session) leaves the keyboard as it is, and so does an adapter that
+    /// fresh evidence does not classify, because managed restores only at
+    /// PluggedIn, Battery or UsbC.
     pub(in super::super::super) async fn after_profile_save(
         &self,
         mailbox: &MailboxSource,
@@ -123,57 +143,67 @@ impl Runtime {
         storage: &Storage,
         deadline: Instant,
         stored: Outcome,
-    ) -> io::Result<Outcome> {
+    ) -> io::Result<(Outcome, Reading)> {
+        let unchanged = |stored| Ok((stored, Reading::default()));
         let mut state = self.lighting.suppressions.get();
         if !state.any() {
-            return Ok(stored);
+            return unchanged(stored);
         }
         match self.power_policy(storage, None) {
             Ok(policy) if state.remove_disabled(policy) => self.lighting.suppressions.set(state),
             Err(error) if is_fatal_admission(&error) => return Err(error),
-            _ => return Ok(stored),
+            _ => return unchanged(stored),
         }
         let MailboxSource::Reader(reader) = mailbox else {
-            return Ok(stored);
+            return unchanged(stored);
         };
-        if state.any() {
-            return Ok(stored);
+        if state.any() || storage.pending() {
+            return unchanged(stored);
         }
         let (sid, session) = who;
         let (storage, fresh) = match self.capture_intent(sid, session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(_) => return Ok(stored),
+            Err(_) => return unchanged(stored),
         };
         fresh.verify_health()?;
         let restored = match self
             .lighting_write_gate(reader, &storage, &fresh, deadline)
             .await?
         {
-            Some(refused) => refused.outcome,
+            Some(refused) => refused,
             None => match self
                 .classify_power(reader, &storage, &fresh, deadline)
                 .await?
             {
+                Ok(UNCLASSIFIED_EXTERNAL) => return unchanged(stored),
                 Ok(power) => {
                     self.apply_at(reader, storage, fresh, who, power, true, deadline)
                         .await?
-                        .outcome
                 }
-                Err(outcome) => outcome,
+                Err(outcome) => Lit::refused(outcome),
             },
         };
-        Ok(if restored.status == APPLIED {
-            stored
+        let reading = (
+            restored.confirmation.brightness,
+            restored.confirmation.logo.map(|mode| mode.map(logo_wire)),
+        );
+        if restored.outcome.status == APPLIED {
+            return Ok((stored, reading));
+        }
+        let result = restored.outcome.message;
+        let message = if stored.status == STORED && stored.message == STORED_MESSAGE {
+            format!("Profiles were stored. Lighting restore result: {result}")
         } else {
+            format!("{} Lighting restore result: {result}", stored.message)
+        };
+        Ok((
             Outcome {
-                status: STORED,
-                message: format!(
-                    "Profiles were stored. Lighting restore result: {}",
-                    restored.message
-                ),
-            }
-        })
+                status: stored.status,
+                message,
+            },
+            reading,
+        ))
     }
 
     /// Managed `lightingSuppressions.Clear()` at a user activation (1710).
@@ -286,14 +316,16 @@ impl Runtime {
             // Managed admits the write whatever the session's lock; native's
             // write capture refuses a locked console, so the change is
             // recorded and owed, as a yield records it, and the next request
-            // after the unlock applies it (documented deviation).
-            Err(_) => {
+            // after the unlock applies it (documented deviation). Any other
+            // refusal is its own reply, which the Agent retries.
+            Err(error) if is_locked_session(&error) => {
                 return Ok(self.defer_suppression(
                     reason,
                     suppressed,
                     policy::SUPPRESSION_DEFERRED_ADMISSION,
                 ));
             }
+            Err(error) => return Ok(Lit::refused(unavailable(&error))),
         };
         fresh.verify_health()?;
         // The writers' gate, before anything is classified or written: a
@@ -537,6 +569,7 @@ impl Runtime {
         use openblade_domain::power_setting::{
             DisplayTransition, classify_console_display_transition,
         };
+        verify_retained_failure(&self.fatal)?;
         let Some(current) = self.console_display.get().and_then(|read| read()) else {
             return Ok(());
         };

@@ -155,7 +155,7 @@ impl Identity {
             return Err(Denial::Admission);
         }
         if !session_unlocked(self.session) {
-            return Err(Denial::Admission);
+            return Err(Denial::LockedSession);
         }
         let identity = session_identity(self.session).map_err(|_| Denial::Admission)?;
         if !identity.primary
@@ -233,21 +233,25 @@ fn power_known() -> Result<(), Denial> {
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Denial {
-    /// Any check but the competing-controller one: origin trust, the
-    /// lifecycle epoch, the console session, its lock state, the primary
-    /// identity or the AC line status.
+    /// Any check but the two below: origin trust, the lifecycle epoch, the
+    /// console session, the primary identity or the AC line status.
     Admission,
+    /// The console session is locked.
+    LockedSession,
     /// Fresh competing-controller absence was not confirmed.
     CompetingController,
 }
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 impl Denial {
     /// The capture's error: a typed one for a competing controller, which
-    /// the lifecycle tick asks for (`is_competing_controller`).
+    /// the lifecycle tick asks for (`is_competing_controller`), and for a
+    /// locked session, which the lighting suppression asks for
+    /// (`is_locked_session`).
     pub(super) fn error(self) -> io::Error {
         match self {
             Self::Admission => deny(),
             Self::CompetingController => super::thermal_mutation::competing_controller(),
+            Self::LockedSession => super::thermal_mutation::locked_session(),
         }
     }
 }
