@@ -498,18 +498,25 @@ shares):
   `ReadCustody::authorize_cleanup`, which names the admitted device. A fan
   handback also needs the owner's own custody generation.
 
-Its authority is the release's `00/04:0000`, the owned fan handback and the
-exit of owned HyperBoost, and nothing else. `Cleanup` is not a `Fresh` or a
-`Settle`, so no request, reconciliation, acquire or settle permit can hold
-it. Exactly three permits do: `DriverModePermit::release`, whose job writes
-Normal only after a fresh `00/84` read of Driver, `FanHandbackPermit`, which
-journals only the owner's cleanup stages (31, 40-43, 50 and 51) for its exact
-retained record and refuses every request stage, preparation, resolution and
-no-op confirmation, and the owned HyperBoost exit's
-(`hyperboost_cleanup.rs`), which journals only managed's Balanced restore
-after a fresh read of HyperBoost the journal says native owns
-([Owned HyperBoost](windows-native-thermal-mutation.md#owned-hyperboost-service-hyperboost-v1)).
-None resolves or applies saved intent. The lane runs each job only through
+Its authority is the release's `00/04:0000`, the owned fan handback, the
+exit of owned HyperBoost and the standby lighting Off, and nothing else.
+`Cleanup` is not a `Fresh` or a `Settle`, so no request, reconciliation,
+acquire or settle permit can hold it. Exactly four permits do:
+`DriverModePermit::release`, whose job writes Normal only after a fresh
+`00/84` read of Driver, `FanHandbackPermit`, which journals only the owner's
+cleanup stages (31, 40-43, 50 and 51) for its exact retained record and
+refuses every request stage, preparation, resolution and no-op confirmation,
+the owned HyperBoost exit's (`hyperboost_cleanup.rs`), which journals only
+managed's Balanced restore after a fresh read of HyperBoost the journal says
+native owns
+([Owned HyperBoost](windows-native-thermal-mutation.md#owned-hyperboost-service-hyperboost-v1)),
+and, with lighting restore, the standby lighting Off's `StandbyPermit`,
+which at a suspend only writes the 03/03 brightness zero after a fresh 03/83
+read and keeps no journal row
+([lifecycle lighting](windows-native-lighting.md#lifecycle-lighting-slice-l4f)).
+None resolves or applies saved intent. `cleanup_guard_tests.rs` fails when
+another non-test file names `dyn Cleanup` or `CleanupGuard`. The lane runs
+each job only through
 `ReadSource::mutate_cleanup_in`, which requires the permit's admission to
 equal the custody's cleanup admission of that scope, and each journal row is
 written under that same scope (`ReadCustody::journal_replace_cleanup`).

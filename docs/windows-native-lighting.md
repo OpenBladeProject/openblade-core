@@ -1201,10 +1201,14 @@ carries no settings of its own.
 - **Startup.** `Runtime::native` arms one for whoever holds the console and
   makes the pass due at the first origin tick (managed's startup
   `pendingLightingRestore`).
-- **Suspend.** A boundary that ends an explicit renderer keeps it as the
-  owner's lifecycle candidate, unless one is already owed (managed
-  13619-13625, 14341-14353). An automatic renderer is not kept; its own
-  trigger redraws it.
+- **Suspend.** A boundary that ends a renderer keeps it as the owner's
+  lifecycle candidate, unless one is already owed (managed 13619-13625,
+  14341-14353). Every owned renderer is lit, and managed's
+  `IsExplicitLightingOwnership` tests the renderer kind, not the explicit
+  flag, so a renderer the restore pass drew is kept as the user's own is.
+  Nothing else redraws it after the resume. A candidate already owed is a
+  request stored in low power before the boundary's tick ended the
+  renderer; it stays, as managed keeps it.
 - **A request in low power** is stored as before. Its desired lighting
   becomes the caller's lifecycle candidate, and a Stored reply says
   managed's "Lighting intent was stored and will be applied after standby."
@@ -1233,7 +1237,7 @@ the keyboard Normal-mode release and the HyperBoost exit, as managed's
 1. It waits for the operation gate within its share (`EXHAUSTED`).
 2. A generation no longer current, or no longer suspending, is stale
    (`STALE`).
-3. The renderer ends without a write; an explicit one is kept as above.
+3. The renderer ends without a write and is kept as above.
 4. A delegated keyboard or a latched doubt skips it (`UNAUTHORIZED`). The
    delegation is read from the console user's saved preferences; nobody at
    the console delegates nothing, and unreadable preferences skip the Off.
@@ -1250,7 +1254,9 @@ the keyboard Normal-mode release and the HyperBoost exit, as managed's
    (`CONFIRMED`). A setter whose acknowledgement or readback is not
    confirmed may have been submitted: the reply is Failed and the claim
    latches the doubt, which the next request resolves read-only. One that
-   submitted nothing is Blocked. Nothing is replayed.
+   submitted nothing is Blocked. A share that ends before the lane registers
+   the job, or before it runs, submitted nothing either: the reply is
+   managed's `EXHAUSTED` and nothing is latched. Nothing is replayed.
 
 The reply is published as the lighting policy message at the next origin
 tick. Only fatal admission evidence is an error, which stops the Service as
@@ -1259,10 +1265,12 @@ the keyboard release's does.
 The step's share is what the window holds beyond the keyboard's share, at
 most managed's 2 s (`lighting_share`): 600 ms of a fresh 1.5 s window, none
 once only the keyboard's 900 ms is left. The build checks that the window is
-the notice's maximum age and that the lighting and keyboard shares fit it
-(`drain_plan::STANDBY_LIGHTING`). The Fan Stop handback then has what the
-Off left beyond the keyboard's share; a handback with no time left still
-latches its owner's Auto, as a slow owner's does. Stop runs no lighting Off.
+the notice's maximum age, that `lighting_share` of the whole window is
+`drain_plan::STANDBY_LIGHTING`, and that the lighting and keyboard shares fit
+the window. Every step takes its share of what is left of the window when it
+starts, so the Fan Stop handback then has what the Off left beyond the
+keyboard's share; a handback with no time left still latches its owner's
+Auto, as a slow owner's does. Stop runs no lighting Off.
 
 ### Differences from managed
 
@@ -1279,9 +1287,12 @@ latches its owner's Auto, as a slow owner's does. Stop runs no lighting Off.
 - Managed tracks `lastLightingOffSuspendGeneration`; native's preparation
   already runs once per generation.
 - The renderer, its fault and an owed recovery end at the boundary whatever
-  the Off's admission decides, and an explicit renderer is kept as the
-  candidate. Managed's Off changes them only once its port ran, so a refused
-  Off leaves the renderer to its own boundary invalidation.
+  the Off's admission decides, and the renderer is kept as the candidate.
+  Managed's Off changes them only once its port ran, so a refused Off leaves
+  the renderer to its own boundary invalidation.
+- The Off runs whether or not a renderer is owned. Managed runs it through
+  its retained lighting port and, without one, replies Stored "No retained
+  keyboard lighting port was available for standby Off."
 - Fan Stop guardian delegation refuses the cleanup admission, so the Off is
   Blocked; managed fails with its "could not be prepared" text.
 - The two "not confirmed" replies use native text: managed's port reports
