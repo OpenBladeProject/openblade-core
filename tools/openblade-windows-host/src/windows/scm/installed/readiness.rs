@@ -1025,9 +1025,7 @@ async fn serve_connection(
             async { source.lock().await.refresh_publications().await.map(drop) },
         )
         .await
-    } else if cfg!(feature = "service-lighting-input-v1")
-        && lighting_input_stream::is_stream_class(&request)
-    {
+    } else if opens_lighting_stream(&request) {
         #[cfg(feature = "service-lighting-input-v1")]
         lighting_input_stream::serve_lighting_stream(
             &mut *stream,
@@ -1114,6 +1112,19 @@ async fn serve_connection(
             .await
             .map_err(ExchangeError::Client)?;
         guard().map_err(ExchangeError::Runtime)
+    }
+}
+
+/// Whether `request` opens a persistent lighting input connection: only with
+/// the host lighting input; without it a pulse or ambient frame is never
+/// decoded, and a uniform frame is an ordinary mutation.
+fn opens_lighting_stream(request: &StatusRequest) -> bool {
+    #[cfg(feature = "service-lighting-input-v1")]
+    return lighting_input_stream::is_stream_class(request);
+    #[cfg(not(feature = "service-lighting-input-v1"))]
+    {
+        let _ = request;
+        false
     }
 }
 
