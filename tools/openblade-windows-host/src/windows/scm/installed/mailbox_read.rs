@@ -1729,6 +1729,17 @@ impl ReadSource {
             })
         })
     }
+    /// A request's confirmed lighting members, retained for the read cadence
+    /// and projected on the status it publishes.
+    #[cfg(feature = "service-lighting-v1")]
+    pub(super) fn project_lighting(
+        &self,
+        status: Snapshot,
+        reading: (Option<Option<u8>>, Option<Option<i32>>),
+    ) -> Snapshot {
+        self.record_lighting(reading.0, reading.1);
+        status.with_lighting_reading(reading.0, reading.1)
+    }
     /// Joins what a lighting request left the confirmed lighting members
     /// (`Snapshot::with_lighting_reading`) to the retained thermal read, so
     /// each later projection of that read (`decorate`) carries them until the

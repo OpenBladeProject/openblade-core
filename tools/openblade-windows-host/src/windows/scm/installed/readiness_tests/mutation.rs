@@ -591,6 +591,10 @@ struct Custody {
     // The write capture refuses as an admission failure that is neither a
     // competing controller nor a locked session.
     write_denied: AtomicBool,
+    // The console session is locked: its write capture refuses with the typed
+    // locked-session error, where a session that is not the console's gets
+    // the plain admission refusal (`current_console`).
+    console_locked: AtomicBool,
     scoped_fresh: AtomicBool,
     // The next write captures pin the lifecycle epoch, as `WindowsGuard`
     // does (`PinnedFresh`).
@@ -670,6 +674,7 @@ impl Custody {
             current_session: AtomicUsize::new(7),
             current_console: AtomicBool::new(true),
             write_denied: AtomicBool::new(false),
+            console_locked: AtomicBool::new(false),
             scoped_fresh: AtomicBool::new(false),
             pinned_fresh: AtomicBool::new(false),
             other_storage: AtomicBool::new(false),
@@ -1678,8 +1683,11 @@ impl Rig {
             let proof: Arc<dyn Fresh> = if fresh.pinned_fresh.load(Ordering::Acquire) {
                 Arc::new(PinnedFresh::new(fresh.clone())?)
             } else if fresh.scoped_fresh.load(Ordering::Acquire) {
-                if !fresh.current_console.load(Ordering::Acquire) {
+                if fresh.console_locked.load(Ordering::Acquire) {
                     return Err(crate::installed::readiness::thermal_mutation::locked_session());
+                }
+                if !fresh.current_console.load(Ordering::Acquire) {
+                    return Err(io::ErrorKind::PermissionDenied.into());
                 }
                 Arc::new(tfc_corrections::CapturedFresh::new(fresh.clone(), session)?)
             } else {

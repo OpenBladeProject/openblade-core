@@ -416,14 +416,14 @@ async fn a_locked_console_records_the_change_and_owes_the_write() {
     rig.get().await;
     rig.start_static_renderer().await;
     rig.custody.scoped_fresh.store(true, Ordering::Release);
-    rig.custody.current_console.store(false, Ordering::Release);
+    rig.custody.console_locked.store(true, Ordering::Release);
     let before = written(&rig);
     let deferred = rig.request(suppression(2, DISPLAY, true)).await;
     assert_eq!(reply(&deferred).0, 0, "{deferred}");
     assert!(reply(&deferred).1.contains("next policy request writes it"));
     assert_eq!(suppressions(&rig).await, json!([0]));
     assert_eq!(written(&rig), before);
-    rig.custody.current_console.store(true, Ordering::Release);
+    rig.custody.console_locked.store(false, Ordering::Release);
     assert_eq!(
         reply(&rig.request(suppression(3, DISPLAY, true)).await),
         (1, SUPPRESSED_OFF)
@@ -849,6 +849,31 @@ async fn a_pending_one_shot_record_pauses_the_profile_save_restore() {
     rig.stop().await;
 }
 
+/// A write capture that is refused for any reason but a competing
+/// controller or a locked session is the request's own refusal: nothing
+/// is recorded or owed, so the Agent that retries finds the table as it
+/// was. The tick's display report waits for the next evaluation instead.
+#[tokio::test]
+async fn another_capture_refusal_is_the_requests_own_refusal() {
+    let rig = Rig::new(files(true, false, false));
+    rig.get().await;
+    rig.start_static_renderer().await;
+    rig.custody.write_denied.store(true, Ordering::Release);
+    let before = setters(&rig);
+    let refused = rig.request(suppression(2, DISPLAY, true)).await;
+    assert_eq!(reply(&refused).0, 2, "{refused}");
+    assert!(!reply(&refused).1.contains("recorded"), "{refused}");
+    assert!(!rig.runtime.suppressions_for_tests().any());
+    assert!(!rig.runtime.suppressions_for_tests().write_pending());
+    rig.custody.write_denied.store(false, Ordering::Release);
+    assert_eq!(
+        reply(&rig.request(suppression(3, DISPLAY, true)).await),
+        (1, SUPPRESSED_OFF)
+    );
+    assert_eq!(setters(&rig), before + 1);
+    rig.stop().await;
+}
+
 #[cfg(feature = "service-profile-triggers-v1")]
 mod triggers {
     use super::*;
@@ -1066,12 +1091,12 @@ mod triggers {
         display(&rig, 1);
         tick(&rig).await;
         rig.custody.scoped_fresh.store(true, Ordering::Release);
-        rig.custody.current_console.store(false, Ordering::Release);
+        rig.custody.console_locked.store(true, Ordering::Release);
         display(&rig, 0);
         tick(&rig).await;
         let table = rig.runtime.suppressions_for_tests();
         assert!(table.write_pending() && table.any());
-        rig.custody.current_console.store(true, Ordering::Release);
+        rig.custody.console_locked.store(false, Ordering::Release);
         assert_eq!(
             reply(&rig.request(suppression(2, DISPLAY, true)).await),
             (1, SUPPRESSED_OFF)
@@ -1109,51 +1134,170 @@ mod triggers {
         };
         let (status, message) = save(false).await;
         assert_ne!(message, STORED_ONLY, "the control reconciles");
+        assert_eq!(status, 1, "the reconciliation applied");
         let (held_status, held_message) = save(true).await;
-        assert_eq!(held_status, status);
+        // A restore that is not Applied makes the combined reply Stored, as
+        // managed's combined result does.
+        assert_eq!(held_status, 0);
         assert_eq!(
             held_message,
             format!("{message} Lighting restore result: {PENDING}")
         );
     }
 
-    /// A reconciliation that leaves a write in doubt ends the save there: no
-    /// lighting setter follows it and its reply stands, as a thermal write
-    /// pauses on the same record.
+    /// A reconciliation that leaves a write in doubt ends the save there, whatever
+    /// left it in doubt: no lighting setter follows it, its reply stands, and
+    /// the removal stays owed to the Agent's release instead of being lost.
     #[tokio::test]
     async fn a_save_whose_reconciliation_is_in_doubt_restores_nothing() {
-        let save = |held: bool| async move {
-            let rig = Rig::new(files(true, false, false));
-            rig.get().await;
-            rig.start_static_renderer().await;
-            if held {
-                assert_eq!(
-                    reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
-                    1
-                );
+        // The knob that leaves the reconciliation's write in doubt, with a
+        // doubt latch on the lighting side or without.
+        for knob in [
+            "corrupt_ack",
+            "corrupt_ack+latched",
+            "final_read_timeout",
+            "mismatch",
+        ] {
+            let save = |held: bool| async move {
+                let rig = Rig::new(files(true, false, false));
+                rig.get().await;
+                rig.start_static_renderer().await;
+                if held {
+                    assert_eq!(
+                        reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+                        1
+                    );
+                }
+                report_game(&rig).await;
+                let mut profiles = without_display_policy(&rig);
+                profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] =
+                    json!(0);
+                {
+                    let mut state = rig.port.state.lock().unwrap();
+                    match knob {
+                        "final_read_timeout" => state.final_read_timeout = true,
+                        "mismatch" => state.mismatch = true,
+                        _ => state.corrupt_ack = Some(state.writes + 1),
+                    }
+                }
+                if knob.ends_with("latched") {
+                    rig.runtime.latch_lighting_for_tests();
+                }
+                let (before, reports) = (setters(&rig), sent(&rig).len());
+                let answered = rig.request(save_request(3, &profiles)).await;
+                let saved = (reply(&answered).0, reply(&answered).1.to_owned());
+                {
+                    let mut state = rig.port.state.lock().unwrap();
+                    state.corrupt_ack = None;
+                    state.final_read_timeout = false;
+                    state.mismatch = false;
+                }
+                let dark = rig.port.state.lock().unwrap().lighting[0] == 0;
+                let lighting = (setters(&rig) - before, sent(&rig).len() - reports);
+                let table = rig.runtime.suppressions_for_tests();
+                rig.stop().await;
+                (saved.0, saved.1, dark, lighting, table)
+            };
+            let (status, message, _, _, plain) = save(false).await;
+            assert!(!plain.any() && !plain.write_pending(), "{knob}");
+            let (held_status, held_message, dark, lighting, table) = save(true).await;
+            assert_eq!((held_status, held_message), (status, message), "{knob}");
+            assert!(dark, "{knob}: the restore wrote after an unsettled write");
+            assert_eq!(
+                lighting.0, 0,
+                "{knob}: a lighting setter followed the doubt"
+            );
+            // The reason is gone, the write it owed is not.
+            assert!(!table.any() && table.write_pending(), "{knob}: {table:?}");
+        }
+    }
+
+    /// A save that is past its deadline once the reconciliation is done does
+    /// not wait on a dropped step's worker under the gate: the reply is the
+    /// reconciliation's, at the bound, and the restore stays owed.
+    #[tokio::test]
+    async fn a_save_past_its_deadline_skips_the_restore_and_owes_it() {
+        keep_real_clock();
+        let rig = Rig::new(files(true, false, false));
+        rig.get().await;
+        rig.start_static_renderer().await;
+        assert_eq!(
+            reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+            1
+        );
+        report_game(&rig).await;
+        let mut profiles = without_display_policy(&rig);
+        profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
+        // The step's worker hands back only after the bound: the watchdog
+        // frees it a long time later, or when the test ends.
+        let release = Arc::new(AtomicBool::new(false));
+        let released = release.clone();
+        let once = Arc::new(AtomicBool::new(false));
+        rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+            if !once.swap(true, Ordering::AcqRel) {
+                let held = Instant::now();
+                while !released.load(Ordering::Acquire)
+                    && held.elapsed() < std::time::Duration::from_secs(40)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
             }
-            report_game(&rig).await;
-            let mut profiles = without_display_policy(&rig);
-            profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
-            {
-                let mut state = rig.port.state.lock().unwrap();
-                state.corrupt_ack = Some(state.writes + 1);
-            }
-            let (before, reports) = (setters(&rig), sent(&rig).len());
-            let answered = rig.request(save_request(3, &profiles)).await;
-            let saved = (reply(&answered).0, reply(&answered).1.to_owned());
-            rig.port.state.lock().unwrap().corrupt_ack = None;
-            let dark = rig.port.state.lock().unwrap().lighting[0] == 0;
-            let lighting = (setters(&rig) - before, sent(&rig).len() - reports);
-            rig.stop().await;
-            (saved.0, saved.1, dark, lighting)
-        };
-        let (status, message, _, _) = save(false).await;
-        assert!(message.contains("may have been submitted"), "{message}");
-        let (held_status, held_message, dark, lighting) = save(true).await;
-        assert_eq!((held_status, held_message), (status, message));
-        assert!(dark, "the restore wrote after an unsettled thermal write");
-        assert_eq!(lighting.0, 0, "a lighting setter followed the doubt");
+        }));
+        let before = setters(&rig);
+        let started = Instant::now();
+        let saved = rig.request(save_request(3, &profiles)).await;
+        let elapsed = started.elapsed();
+        release.store(true, Ordering::Release);
+        assert!(
+            elapsed < std::time::Duration::from_secs(18),
+            "the save waited for the worker: {elapsed:?}"
+        );
+        assert!(
+            !reply(&saved).1.contains("Lighting restore result"),
+            "{saved}"
+        );
+        assert_eq!(setters(&rig), before, "a lighting setter followed");
+        let table = rig.runtime.suppressions_for_tests();
+        assert!(!table.any() && table.write_pending(), "{table:?}");
+        rig.port.state.lock().unwrap().on_mutation_retired = None;
+        rig.stop().await;
+    }
+
+    /// A save in standby that releases the last reason defers the thermal
+    /// change and skips the restore before its capture, with no restore result
+    /// that would contradict the standby sentence. The removal stays owed, and
+    /// the Agent's release after the resume writes it.
+    #[tokio::test]
+    async fn a_save_in_low_power_skips_the_restore_and_owes_it() {
+        let rig = Rig::new(files(true, false, false));
+        wired(&rig);
+        rig.get().await;
+        rig.start_static_renderer().await;
+        assert_eq!(
+            reply(&rig.request(suppression(2, DISPLAY, true)).await).0,
+            1
+        );
+        report_game(&rig).await;
+        let mut profiles = without_display_policy(&rig);
+        profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
+        rig.custody.lifecycle.ingress(POWER, 4);
+        let before = setters(&rig);
+        let saved = rig.request(save_request(3, &profiles)).await;
+        assert_eq!(reply(&saved).0, 0, "{saved}");
+        assert!(reply(&saved).1.contains("after standby"), "{saved}");
+        assert!(
+            !reply(&saved).1.contains("Lighting restore result"),
+            "{saved}"
+        );
+        assert_eq!(setters(&rig), before, "a lighting setter in standby");
+        let table = rig.runtime.suppressions_for_tests();
+        assert!(!table.any() && table.write_pending(), "{table:?}");
+        rig.custody.lifecycle.ingress(POWER, 18);
+        let release = rig.request(suppression(4, DISPLAY, false)).await;
+        assert_eq!(reply(&release).0, 1, "{release}");
+        assert_ne!(rig.port.state.lock().unwrap().lighting[0], 0);
+        assert!(!rig.runtime.suppressions_for_tests().write_pending());
+        rig.stop().await;
     }
 
     /// A disable in standby replies as managed does, and an enable keeps the
@@ -1173,32 +1317,6 @@ mod triggers {
         );
         assert_eq!(saved(&files), json!([0, true, 0]));
         assert_eq!(written(&rig), before);
-        rig.stop().await;
-    }
-
-    /// A write capture that is refused for any reason but a competing
-    /// controller or a locked session is the request's own refusal: nothing
-    /// is recorded or owed, so the Agent that retries finds the table as it
-    /// was. The tick's display report waits for the next evaluation instead.
-    #[tokio::test]
-    async fn another_capture_refusal_is_the_requests_own_refusal() {
-        let rig = Rig::new(files(true, false, false));
-        wired(&rig);
-        rig.get().await;
-        rig.start_static_renderer().await;
-        rig.custody.write_denied.store(true, Ordering::Release);
-        let before = setters(&rig);
-        let refused = rig.request(suppression(2, DISPLAY, true)).await;
-        assert_eq!(reply(&refused).0, 2, "{refused}");
-        assert!(!reply(&refused).1.contains("recorded"), "{refused}");
-        assert!(!rig.runtime.suppressions_for_tests().any());
-        assert!(!rig.runtime.suppressions_for_tests().write_pending());
-        rig.custody.write_denied.store(false, Ordering::Release);
-        assert_eq!(
-            reply(&rig.request(suppression(3, DISPLAY, true)).await),
-            (1, SUPPRESSED_OFF)
-        );
-        assert_eq!(setters(&rig), before + 1);
         rig.stop().await;
     }
 

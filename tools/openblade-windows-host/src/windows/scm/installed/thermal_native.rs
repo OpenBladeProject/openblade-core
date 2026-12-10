@@ -236,7 +236,8 @@ pub(super) enum Denial {
     /// Any check but the two below: origin trust, the lifecycle epoch, the
     /// console session, the primary identity or the AC line status.
     Admission,
-    /// The console session is locked.
+    /// The console session is locked, or its lock state could not be read
+    /// (a failed or non-active session query).
     LockedSession,
     /// Fresh competing-controller absence was not confirmed.
     CompetingController,

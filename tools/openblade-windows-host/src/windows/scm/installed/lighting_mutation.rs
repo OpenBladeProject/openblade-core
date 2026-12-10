@@ -174,6 +174,16 @@ impl Lit {
             confirmation: LightingConfirmation::default(),
         }
     }
+
+    /// What the job left the confirmed lighting members, as status carries
+    /// them: brightness and the logo wire value, each `None` to keep the
+    /// published one.
+    pub(in super::super) fn reading(&self) -> (Option<Option<u8>>, Option<Option<i32>>) {
+        (
+            self.confirmation.brightness,
+            self.confirmation.logo.map(|mode| mode.map(logo_wire)),
+        )
+    }
 }
 
 /// Managed's suppression projection of the desired lighting

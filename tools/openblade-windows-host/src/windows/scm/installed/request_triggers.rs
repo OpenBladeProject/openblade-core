@@ -36,7 +36,7 @@ use super::*;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 use crate::installed::readiness::mailbox_read::GpuClockPublication;
 use crate::installed::readiness::thermal_storage::ProfileSave;
-use openblade_domain::profile_set::{ProfileSet, update::STORED_MESSAGE};
+use openblade_domain::profile_set::ProfileSet;
 use tokio::time::timeout_at;
 
 #[cfg(feature = "service-thermal-convergence-v1")]
@@ -759,7 +759,7 @@ impl Runtime {
             status,
         } = saving;
         if Instant::now() >= deadline {
-            return Ok((Outcome::blocked(DEADLINE_PASSED), false, None));
+            return Ok(Updated::refused(Outcome::blocked(DEADLINE_PASSED)));
         }
         // The terms managed compares at its active power source. Native learns
         // the external class only from the step's own adapter reading, so
@@ -789,20 +789,13 @@ impl Runtime {
             ProfileSave::Stored => self.record_stored_profiles(),
             // Managed `Failed`.
             ProfileSave::Rejected(message) => {
-                return Ok((Outcome { status: 3, message }, false, None));
+                return Ok(Updated::refused(Outcome { status: 3, message }));
             }
-            ProfileSave::Blocked(message) => return Ok((Outcome::blocked(message), false, None)),
+            ProfileSave::Blocked(message) => {
+                return Ok(Updated::refused(Outcome::blocked(message)));
+            }
         }
-        let stored = || {
-            Ok((
-                Outcome {
-                    status: 0,
-                    message: STORED_MESSAGE.into(),
-                },
-                true,
-                None,
-            ))
-        };
+        let stored = || Ok(Updated::plain());
         // Managed `ProfileAutomationState.UpdateProfiles`: the active pair
         // survives only while its rule still holds its path. The save
         // committed, so a read that fails now leaves the stored reply.
@@ -880,12 +873,11 @@ impl Runtime {
             // Managed `ApplyFullTransitionAsync` defers in low power after its
             // pending-reconciliation check; the save is Stored either way.
             if !pending && self.gate() == Gate::Low {
-                return Ok((
+                return Ok(Updated::carrying(
                     Outcome {
                         status: 0,
                         message: format!("Profiles were stored. {LOW_POWER_DEFERRED}"),
                     },
-                    true,
                     None,
                 ));
             }
@@ -895,12 +887,11 @@ impl Runtime {
         // stays owed to the report after a read resolves it
         // (`TriggerAdmission::ThermalPending`).
         if self.gpu_fenced(deadline).await {
-            return Ok((
+            return Ok(Updated::carrying(
                 Outcome {
                     status: 0,
                     message: format!("Profiles were stored. {PENDING_OTHER}"),
                 },
-                true,
                 None,
             ));
         }
@@ -951,7 +942,7 @@ impl Runtime {
             return stored();
         }
         let (outcome, snapshot) = reconciled.into_outcome(true, "Profiles were stored.");
-        Ok((outcome, true, snapshot))
+        Ok(Updated::carrying(outcome, snapshot))
     }
 
     /// Managed `ApplyFullTransitionAsync` for performance and fans, under the

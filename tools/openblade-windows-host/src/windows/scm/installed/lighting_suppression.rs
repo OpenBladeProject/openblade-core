@@ -30,8 +30,7 @@
 //! - The Service's own display transitions publish with the next status
 //!   read, which carries every public member.
 use super::*;
-use crate::installed::readiness::thermal_mutation::logo_wire;
-use crate::installed::readiness::thermal_mutation::profiles::Reading;
+use crate::installed::readiness::thermal_mutation::profiles::Updated;
 use crate::installed::readiness::{
     thermal_mutation::{is_competing_controller, is_locked_session},
     thermal_storage::{Foreground, PreferencesSave, QUARANTINE_BLOCKED},
@@ -40,7 +39,6 @@ use openblade_domain::automation::UNCLASSIFIED_EXTERNAL;
 use openblade_domain::lighting_policy::{
     self as policy, Edge, Next, PowerPolicy, Reply, SuppressionReason,
 };
-use openblade_domain::profile_set::update::STORED_MESSAGE;
 
 fn reply(reply: Reply) -> Outcome {
     Outcome {
@@ -116,55 +114,64 @@ impl Runtime {
     /// Managed `UpdateProfilesAsync` after a profile save (2145, 2182-2210):
     /// `RemoveDisabledLightingSuppressions`, and when that left no reason
     /// held, the lighting restore under the full admission and the writers'
-    /// gate. `stored` is the save's reply, a reconciliation's included.
+    /// gate. `saved` is the save's reply, a reconciliation's included.
     ///
-    /// A restore that is not Applied adds "Lighting restore result: ..." to
-    /// the reply: it follows the storage-only reply as "Profiles were stored.
-    /// Lighting restore result: ...", and is appended to a reconciliation's
-    /// reply, which keeps its status and message. The confirmed lighting
-    /// members the restore read are returned for the status the save
-    /// publishes.
+    /// A restore that is not Applied replies Stored (a Failed reply stays
+    /// Failed, as managed's combined result keeps it) with " Lighting restore
+    /// result: ..." added: after the plain storage-only reply it reads
+    /// "Profiles were stored. Lighting restore result: ...", and a reply that
+    /// carries its own message (a reconciliation's) keeps that message. The
+    /// confirmed lighting members the restore read are returned for the
+    /// status the save publishes.
     ///
     /// Native differs from managed here. Managed restores unless the save
     /// changed the active application's intent (`activeApplicationIntentChanged`),
     /// because its transition then restores lighting itself. Native's
-    /// reconciliation has no lighting step, so the restore always runs, except
-    /// where the reconciliation left a write in doubt (`Storage::pending`,
-    /// as `thermal_mutation::write_pause`): nothing is written after it and
-    /// its reply stands. A profile the store cannot read leaves the set as it
-    /// is, a restore that cannot be admitted (another controller, a locked
-    /// session) leaves the keyboard as it is, and so does an adapter that
-    /// fresh evidence does not classify, because managed restores only at
-    /// PluggedIn, Battery or UsbC.
+    /// reconciliation has no lighting step, so the restore always runs,
+    /// except where it must not be attempted: a reconciliation that left a
+    /// write in doubt (`Storage::pending`, as `thermal_mutation::write_pause`),
+    /// a save whose deadline has passed (the restore would wait on a dropped
+    /// step's worker under the gate) and the low-power gate. Each leaves the
+    /// removal owed (`Suppressions::owe_removed`), so the Agent's next release
+    /// applies it under its own admission, as managed continues a deferred
+    /// lighting step; the reply is the save's own. A profile the store cannot
+    /// read leaves the set as it is, a restore that cannot be admitted
+    /// (another controller, a locked session) leaves the keyboard as it is,
+    /// and so does an adapter that fresh evidence does not classify, because
+    /// managed restores only at PluggedIn, Battery or UsbC.
     pub(in super::super::super) async fn after_profile_save(
         &self,
         mailbox: &MailboxSource,
         who: (&str, u32),
         storage: &Storage,
         deadline: Instant,
-        stored: Outcome,
-    ) -> io::Result<(Outcome, Reading)> {
-        let unchanged = |stored| Ok((stored, Reading::default()));
+        saved: Updated,
+    ) -> io::Result<Updated> {
         let mut state = self.lighting.suppressions.get();
         if !state.any() {
-            return unchanged(stored);
+            return Ok(saved);
         }
         match self.power_policy(storage, None) {
             Ok(policy) if state.remove_disabled(policy) => self.lighting.suppressions.set(state),
             Err(error) if is_fatal_admission(&error) => return Err(error),
-            _ => return unchanged(stored),
+            _ => return Ok(saved),
+        }
+        if state.any() {
+            return Ok(saved);
         }
         let MailboxSource::Reader(reader) = mailbox else {
-            return unchanged(stored);
+            return Ok(saved);
         };
-        if state.any() || storage.pending() {
-            return unchanged(stored);
+        if storage.pending() || Instant::now() >= deadline || self.lighting_low_power() {
+            state.owe_removed();
+            self.lighting.suppressions.set(state);
+            return Ok(saved);
         }
         let (sid, session) = who;
         let (storage, fresh) = match self.capture_intent(sid, session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(_) => return unchanged(stored),
+            Err(_) => return Ok(saved),
         };
         fresh.verify_health()?;
         let restored = match self
@@ -176,7 +183,7 @@ impl Runtime {
                 .classify_power(reader, &storage, &fresh, deadline)
                 .await?
             {
-                Ok(UNCLASSIFIED_EXTERNAL) => return unchanged(stored),
+                Ok(UNCLASSIFIED_EXTERNAL) => return Ok(saved),
                 Ok(power) => {
                     self.apply_at(reader, storage, fresh, who, power, true, deadline)
                         .await?
@@ -184,26 +191,35 @@ impl Runtime {
                 Err(outcome) => Lit::refused(outcome),
             },
         };
-        let reading = (
-            restored.confirmation.brightness,
-            restored.confirmation.logo.map(|mode| mode.map(logo_wire)),
-        );
+        let reading = restored.reading();
         if restored.outcome.status == APPLIED {
-            return Ok((stored, reading));
+            return Ok(Updated { reading, ..saved });
         }
         let result = restored.outcome.message;
-        let message = if stored.status == STORED && stored.message == STORED_MESSAGE {
-            format!("Profiles were stored. Lighting restore result: {result}")
+        let (status, message) = if saved.plain {
+            (
+                STORED,
+                format!("Profiles were stored. Lighting restore result: {result}"),
+            )
         } else {
-            format!("{} Lighting restore result: {result}", stored.message)
+            let status = if saved.outcome.status == FAILED {
+                FAILED
+            } else {
+                STORED
+            };
+            (
+                status,
+                format!(
+                    "{} Lighting restore result: {result}",
+                    saved.outcome.message
+                ),
+            )
         };
-        Ok((
-            Outcome {
-                status: stored.status,
-                message,
-            },
+        Ok(Updated {
+            outcome: Outcome { status, message },
             reading,
-        ))
+            ..saved
+        })
     }
 
     /// Managed `lightingSuppressions.Clear()` at a user activation (1710).
@@ -598,8 +614,7 @@ impl Runtime {
             .await?;
         // The read cadence publishes what the apply confirmed.
         if let MailboxSource::Reader(reader) = mailbox {
-            let brightness = lit.confirmation.brightness;
-            let logo = lit.confirmation.logo.map(|mode| mode.map(logo_wire));
+            let (brightness, logo) = lit.reading();
             if brightness.is_some() || logo.is_some() {
                 reader.record_lighting(brightness, logo);
             }
