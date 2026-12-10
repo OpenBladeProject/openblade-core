@@ -170,6 +170,12 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // Refuse the feature and its capability marker by name (docs/windows-native-lighting.md).
         if (features.Contains("service-lighting-policy-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-lighting-policy-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Keyboard lighting policy is not admitted for packaging."); }
+        // The host-rendered keyboard effects draw Reactive, Ripple, the session frames and imported sequences through the
+        // lighting composition, which packaging has not admitted, and their attended RZ09-0581 validation is outstanding.
+        // Admitting them is a separate packaging decision. Refuse the feature and its capability marker by name
+        // (docs/windows-native-lighting.md).
+        if (features.Contains("service-lighting-effects-v2", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-lighting-effects-v2", StringComparer.Ordinal))
+        { throw new InvalidDataException("Host-rendered keyboard lighting effects are not admitted for packaging."); }
         // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04 setters, which no admitted
         // composition sends, and their attended RZ09-0581 validation is outstanding. Their pending record has no
         // handback family (WindowsNativeHandback), and managed reads only its own record, so a pending entry would
