@@ -526,10 +526,10 @@ public sealed partial class SourceReviewedBladeModelTests
         // Returned for the LED38 effect GET before it is recorded, like a refusal
         // that never reaches the device.
         internal HidSessionResult<ReadOnlyMemory<byte>>? VaporChamberEffectQueryRefusal;
-        internal byte Fan1 = 45;
-        internal byte Fan2 = 45;
         // Replaces the zone byte of 0D/81 replies, like a malformed target GET.
         internal byte? TargetZoneOverride;
+        internal byte Fan1 = 45;
+        internal byte Fan2 = 45;
         internal byte[] DynamicFanRange = [0, 0, 0, 0, 0, 0, 37, 0, 45, 0, 53, 0];
         internal bool RejectDynamicFanRange;
         internal byte Battery = 0xD0;

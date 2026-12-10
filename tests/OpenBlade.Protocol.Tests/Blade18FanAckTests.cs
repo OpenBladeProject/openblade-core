@@ -109,7 +109,7 @@ public sealed partial class ExperimentalThermalExpansionTests
     }
 
     [Fact]
-    public async Task Blade18FanMode_AckWithoutApplicationPausesAfterConfirmedTargets()
+    public async Task Blade18FanMode_AckWithoutApplicationPausesBeforeTargets()
     {
         var session = new Session { IgnoreFanMode = true, FanModeAckPayloadOverride = [] };
         var policy = new ExperimentalFeaturesPolicy(Model(0x02A0));
@@ -120,19 +120,9 @@ public sealed partial class ExperimentalThermalExpansionTests
 
         Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
         Assert.False(policy.WritesAllowed);
-        // Both targets are written and confirmed with the flags at Automatic.
-        // Fresh paired flags then reject the unapplied first mode write before
-        // zone two, so the fans stay Automatic.
-        Assert.Equal(2, session.FanTargetSetAttempts);
+        // Fresh paired flags reject the unconfirmed first mode write before zone two.
         Assert.Equal(1, session.FanModeSetAttempts);
-        Assert.Equal((30, 30), ((int)session.FirstTarget, (int)session.SecondTarget));
-        Assert.Equal(0, session.Fan);
-        int commandCount = session.Commands.Count;
-        await Assert.ThrowsAsync<BladeWriteException>(() =>
-            port.SetFanTargetsAsync(3000, 3000, CancellationToken.None));
-        Assert.Equal(commandCount, session.Commands.Count);
-        Assert.Equal(1, session.FanModeSetAttempts);
-        Assert.Equal(2, session.FanTargetSetAttempts);
+        Assert.Equal(0, session.FanTargetSetAttempts);
     }
 
     [Theory]
@@ -172,14 +162,9 @@ public sealed partial class ExperimentalThermalExpansionTests
             port.SetFanTargetsAsync(3000, 3000, CancellationToken.None));
 
         Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
-        // From Automatic the echoed targets precede the mode setter; the first
-        // setter without an exact echo is the last write, with no replay.
-        Assert.Equal(modeSetter ? new byte[] { 1, 1, 2 } : [1], session.Writes.Select(command => command.CommandId));
-        Assert.All(session.Writes, setter =>
-        {
-            Assert.False(setter.AllowVariableResponseLength);
-            Assert.Null(setter.PayloadValidator);
-        });
+        RazerCommandSpec setter = Assert.Single(session.Writes);
+        Assert.False(setter.AllowVariableResponseLength);
+        Assert.Null(setter.PayloadValidator);
         Assert.False(policy.WritesAllowed);
     }
 }

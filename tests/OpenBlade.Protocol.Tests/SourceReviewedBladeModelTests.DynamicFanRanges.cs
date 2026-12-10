@@ -110,8 +110,9 @@ public sealed partial class SourceReviewedBladeModelTests
 
     // Issue #1032: from Automatic, the stored 0D/81 registers are not a
     // restoration baseline and may hold values outside every manual range.
-    // Entry writes and confirms both admitted targets while the flags are still
-    // Automatic, then sets the flags, whatever the stored values were.
+    // Admitted stored values keep the old order, flags then targets. Values
+    // outside every admitted range take targets-first entry: both targets are
+    // written and confirmed while the flags are Automatic, then the flags.
     [Theory]
     [InlineData(3400, true, (byte)45)]
     [InlineData(3400, true, (byte)0)]
@@ -122,6 +123,7 @@ public sealed partial class SourceReviewedBladeModelTests
     public async Task Rz090409_BalancedAcFixedEntryUsesFreshRange(int minimum, bool admitted, byte stored)
     {
         const int targetRpm = 3700;
+        bool targetsFirst = stored != 45;
         var session = new Session
         {
             Adapter = [0x0D, 0x0D],
@@ -158,14 +160,15 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal(1, session.Manual);
         Assert.Equal((targetRpm / 100, targetRpm / 100), ((int)session.Fan1, (int)session.Fan2));
         Assert.Equal(
-            new byte[] { 0x01, 0x01, 0x02, 0x02 },
+            targetsFirst ? new byte[] { 0x01, 0x01, 0x02, 0x02 } : new byte[] { 0x02, 0x02, 0x01, 0x01 },
             session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
                 .Select(command => command.CommandId));
-        Assert.Equal(new byte[] { 0, 0 }, manualAtTargetSet);
+        Assert.Equal(targetsFirst ? new byte[] { 0, 0 } : new byte[] { 1, 1 }, manualAtTargetSet);
         Assert.True(policy.WritesAllowed);
         Assert.Contains(policy.Snapshot().Observations, item => item.Operation == "Fans" && item.Stage == "Baseline"
-            && item.ConfirmedValue!.Contains(
-                $"Fan1StoredTargetRpm={stored * 100};Fan2StoredTargetRpm={stored * 100}", StringComparison.Ordinal));
+            && item.ConfirmedValue!.Contains(targetsFirst
+                ? $"Fan1StoredTargetRpm={stored * 100};Fan2StoredTargetRpm={stored * 100}"
+                : "Fan1TargetRpm=4500;Fan2TargetRpm=4500", StringComparison.Ordinal));
         AssertFreshAdapterBeforeSetters(session);
     }
 
@@ -214,7 +217,8 @@ public sealed partial class SourceReviewedBladeModelTests
     public async Task DynamicFanAutomaticEntry_UntouchedZoneChangeAfterFirstTargetPausesBeforeFlags(
         int product, int minimum, int maximum)
     {
-        var session = new Session { DynamicFanRange = FanMetadata(minimum, maximum) };
+        // Out-of-range stored zeros take targets-first entry.
+        var session = new Session { Fan1 = 0, Fan2 = 0, DynamicFanRange = FanMetadata(minimum, maximum) };
         session.BeforeSubmission = command =>
         {
             if (command.ClassId == 0x0D && command.CommandId == 0x81
@@ -241,6 +245,8 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal(before, session.Commands.Count);
     }
 
+    // Both entry orders read the stored replies first; a wrong zone byte stops
+    // before either order is chosen.
     [Theory]
     [InlineData(0x0245, 3700, 5300)]
     [InlineData(0x0276, 3400, 5200)]
@@ -291,6 +297,43 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal((byte)1, session.Manual);
         Assert.True(policy.WritesAllowed);
         AssertFreshAdapterBeforeSetters(session);
+    }
+
+    // Targets-first entry reads the range before the write, before each target
+    // SET (reads 2 and 3), and before each flag SET (reads 4 and 5). A fresh
+    // range that no longer admits the written targets stops before that flag;
+    // the targets were submitted, so writes pause and nothing is replayed.
+    [Theory]
+    [InlineData(4, 0)]
+    [InlineData(5, 1)]
+    public async Task TargetsFirstEntry_RangeNarrowedBeforeFlagStopsWithoutReplay(int narrowAt, int flagSets)
+    {
+        var session = new Session { Fan1 = 0, Fan2 = 0, DynamicFanRange = FanMetadata(3400, 5200) };
+        int ranges = 0;
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x83 && ++ranges == narrowAt)
+            {
+                session.DynamicFanRange = FanMetadata(3400, 4400);
+            }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x0276));
+        await using var port = Create(0x0276, session, policy, power: () => PowerSource.ExternalUnknown);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(
+            () => port.SetFanTargetsAsync(4600, 4600, default));
+
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.Equal(new byte[] { 0x01, 0x01, 0x02 }[..(2 + flagSets)],
+            session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
+                .Select(command => command.CommandId));
+        Assert.Equal((46, 46), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Equal((byte)flagSets, session.Manual);
+        Assert.False(policy.WritesAllowed);
+        session.BeforeSubmission = null;
+        int before = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.Equal(before, session.Commands.Count);
     }
 
     [Theory]
@@ -446,23 +489,16 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal((minimum / 100, minimum / 100), ((int)session.Fan1, (int)session.Fan2));
     }
 
-    // Automatic entry submits 01, 01, 02, 02. An adapter change seen at the
-    // fresh read before either flag setter stops it; the targets were already
-    // submitted, so the outcome is indeterminate and writes pause.
     [Theory]
-    [InlineData(0x02C5, 2)]
-    [InlineData(0x02C5, 3)]
-    [InlineData(0x02C7, 2)]
-    [InlineData(0x02C7, 3)]
-    public async Task DynamicBatteryFixedFans_EntryRequiresFreshBatteryAdapterBeforeEachFlagSetter(
-        int product, int settersBeforeChange)
+    [InlineData(0x02C5)]
+    [InlineData(0x02C7)]
+    public async Task DynamicBatteryFixedFans_EntryRequiresFreshBatteryAdapterBeforeEachFlagSetter(int product)
     {
         var session = new Session { Mode = 6, Adapter = [0, 0x11] };
         var policy = new ExperimentalFeaturesPolicy(Model(product));
         session.BeforeSubmission = command =>
         {
-            if (command.CommandId == 0x8C
-                && session.Commands.Count(item => item.ClassId == 0x0D && item.CommandId < 0x80) == settersBeforeChange)
+            if (command.CommandId == 0x8C && session.Commands.Any(item => item.CommandId == 0x02))
             {
                 session.Adapter = [0x11, 0x11];
             }
@@ -470,14 +506,9 @@ public sealed partial class SourceReviewedBladeModelTests
         await using var port = Create(product, session, policy, power: () => PowerSource.Battery);
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanTargetsAsync(4600, 4600, default));
         Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
-        Assert.Equal(2, session.Commands.Count(command => command.CommandId == 0x01));
-        Assert.Equal(settersBeforeChange - 2, session.Commands.Count(command => command.CommandId == 0x02));
-        Assert.Equal(settersBeforeChange == 2 ? (byte)0 : (byte)1, session.Manual);
-        Assert.Equal((46, 46), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Single(session.Commands, command => command.CommandId == 0x02);
+        Assert.DoesNotContain(session.Commands, command => command.CommandId == 0x01);
         Assert.False(policy.WritesAllowed);
-        int before = session.Commands.Count;
-        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
-        Assert.Equal(before, session.Commands.Count);
     }
 
     [Theory]
@@ -554,9 +585,7 @@ public sealed partial class SourceReviewedBladeModelTests
 
     [Theory]
     [InlineData((byte)1, 33)]
-    // Automatic entry adds one exact 0D/81 pair after the flag readback, which
-    // proves the flag writes did not replace the confirmed targets.
-    [InlineData((byte)0, 55)]
+    [InlineData((byte)0, 53)]
     public async Task DynamicFanUpdates_BoundExchangesWithoutReusingAdmissionAcrossSetters(byte manual, int expectedExchanges)
     {
         var session = new Session { Manual = manual };
@@ -662,10 +691,7 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal((byte)1, session.Manual);
         Assert.Equal((byte)1, session.SecondManual);
         Assert.Equal((46, 47), ((int)session.Fan1, (int)session.Fan2));
-        Assert.Equal(new byte[] { 0x01, 0x01, 0x02, 0x02 },
-            session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
-                .Select(command => command.CommandId));
-        Assert.Equal(55, session.Commands.Count);
+        Assert.Equal(53, session.Commands.Count);
         Assert.Equal(5, session.Commands.Count(command => command.CommandId == 0x83));
     }
 
@@ -685,11 +711,9 @@ public sealed partial class SourceReviewedBladeModelTests
         AssertFreshAdapterBeforeSetters(session);
     }
 
-    // Both paths read the pre-write range first, then a fresh range before each
-    // target SET; Automatic curve entry writes its targets before the flags.
     [Theory]
     [InlineData(false, 3)]
-    [InlineData(true, 3)]
+    [InlineData(true, 5)]
     public async Task DynamicFanTargets_SecondRangeExcludingFirstTargetStopsFixedAndCurveEntryBeforeSecondSet(
         bool curveEntry, int narrowAt)
     {
@@ -711,8 +735,6 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Single(session.Commands, command => command.CommandId == 0x01);
         Assert.Equal(curveEntry ? 53 : 50, session.Fan1);
         Assert.Equal((byte)45, session.Fan2);
-        Assert.DoesNotContain(session.Commands, command => command.CommandId == 0x02);
-        Assert.Equal(curveEntry ? (byte)0 : (byte)1, session.Manual);
         Assert.False(policy.WritesAllowed);
     }
 
@@ -759,14 +781,15 @@ public sealed partial class SourceReviewedBladeModelTests
     }
 
     // A manual baseline's stored targets are the restoration baseline and keep
-    // the active preset's range admission. From Automatic they are not: entry
-    // writes and confirms admitted targets before the flags (issue #1032).
+    // the active preset's range admission. From Automatic, stored targets inside
+    // the model's admitted ranges keep flags-then-targets entry; values outside
+    // all of them take targets-first entry (issue #1032).
     [Theory]
-    [InlineData((byte)1, (byte)70)]
-    [InlineData((byte)1, (byte)52)]
-    [InlineData((byte)0, (byte)70)]
-    [InlineData((byte)0, (byte)52)]
-    public async Task DynamicFanRetainedTargets_RejectUnknownManualBaselineTargetsButAdmitAutomaticEntry(byte manual, byte retained)
+    [InlineData((byte)1, (byte)52, false)]
+    [InlineData((byte)0, (byte)70, true)]
+    [InlineData((byte)0, (byte)52, false)]
+    public async Task DynamicFanRetainedTargets_RejectUnknownManualBaselineTargetsButAdmitAutomaticEntry(
+        byte manual, byte retained, bool targetsFirst)
     {
         var session = new Session
         {
@@ -789,7 +812,7 @@ public sealed partial class SourceReviewedBladeModelTests
             return;
         }
         await port.SetFanTargetsAsync(3600, 3600, default);
-        Assert.Equal(new byte[] { 0x01, 0x01, 0x02, 0x02 },
+        Assert.Equal(targetsFirst ? new byte[] { 0x01, 0x01, 0x02, 0x02 } : new byte[] { 0x02, 0x02, 0x01, 0x01 },
             session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
                 .Select(command => command.CommandId));
         Assert.Equal((36, 36), ((int)session.Fan1, (int)session.Fan2));

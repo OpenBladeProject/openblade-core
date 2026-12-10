@@ -98,21 +98,14 @@ public sealed partial class SourceReviewedBladeModelTests
         }
     }
 
-    // Automatic entry reads metadata before the write, then before each of
-    // 01, 01, 02, 02. Failure at read 3 follows the first target, at read 4
-    // both targets, and at read 5 the first flag; each stops without replay.
-    [Theory]
-    [InlineData(3, 1, 0)]
-    [InlineData(4, 2, 0)]
-    [InlineData(5, 2, 1)]
-    public async Task Rz090301_MetadataFailureAfterAnyEntrySetterStopsLaterSettersWithoutReplay(
-        int failingQuery, int targetSets, int flagSets)
+    [Fact]
+    public async Task Rz090301_MetadataFailureAfterFirstModeFlagStopsSecondFlagAndTargetsWithoutReplay()
     {
         var session = new Session();
         int metadataQueries = 0;
         session.BeforeSubmission = command =>
         {
-            if (command.CommandId == 0x83 && ++metadataQueries >= failingQuery)
+            if (command.CommandId == 0x83 && ++metadataQueries >= 3)
             {
                 session.DynamicFanRange = new byte[12];
             }
@@ -122,9 +115,8 @@ public sealed partial class SourceReviewedBladeModelTests
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanTargetsAsync(4500, 4500, default));
         Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
         Assert.False(policy.WritesAllowed);
-        Assert.Equal(targetSets, session.Commands.Count(command => command.CommandId == 0x01));
-        Assert.Equal(flagSets, session.Commands.Count(command => command.CommandId == 0x02));
-        Assert.Equal((byte)flagSets, session.Manual);
+        Assert.Single(session.Commands, command => command.CommandId == 0x02);
+        Assert.DoesNotContain(session.Commands, command => command.CommandId == 0x01);
         int before = session.Commands.Count;
         await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
         Assert.Equal(before, session.Commands.Count);
