@@ -78,9 +78,10 @@ pub(super) struct Ownership {
     /// renderer close the episode (18761, 22751).
     pause: Cell<Option<&'static str>>,
     /// Whether the keyboard's last confirmed state is an Off OpenBlade wrote
-    /// (its suppression, or an Off request or restore). Managed compares a
-    /// reading against its own confirmed baseline, so reading that Off back
-    /// is no external change (`latches`).
+    /// (its suppression, or an Off request or restore) and nothing since lit
+    /// it (`observe_own_off`). Managed compares a reading against its own
+    /// confirmed baseline, so reading that Off back is no external change
+    /// (`latches`).
     own_off: Cell<bool>,
     /// A message for the next origin step to publish.
     notice: Cell<Option<&'static str>>,
@@ -115,6 +116,32 @@ impl Ownership {
     pub(super) fn released(&self) {
         self.explicit.set(false);
         self.pause.set(None);
+    }
+
+    /// Records whether one lighting job left the keyboard in an Off
+    /// OpenBlade wrote (`own_off`), from its outcome, what its request
+    /// wanted (`Some(true)` lit, `Some(false)` Off, `None` no request) and
+    /// its baseline and final readings. A job that may have sent a setter
+    /// decides it: an Off owns the state only when its final reading
+    /// confirms Off, so a setter the firmware ignored claims nothing, and a
+    /// lit job ends it. Any other job ends it when its baseline read the
+    /// keyboard lit, and otherwise keeps it: an Off it only read is not
+    /// OpenBlade's.
+    fn observe_own_off(
+        &self,
+        outcome: &LightingOutcome,
+        wanted_lit: Option<bool>,
+        (baseline, readback): (Option<LightingReading>, Option<LightingReading>),
+    ) {
+        let reads = |reading: Option<LightingReading>, lit: bool| {
+            reading.is_some_and(|read| read.brightness.is_some_and(|raw| (raw > 0) == lit))
+        };
+        let sent = !unsent(outcome) && !matches!(outcome, LightingOutcome::Observed);
+        match wanted_lit {
+            Some(lit) if sent => self.own_off.set(!lit && reads(readback, false)),
+            _ if reads(baseline, true) => self.own_off.set(false),
+            _ => {}
+        }
     }
 
     fn notify(&self, message: &'static str) {
@@ -212,7 +239,7 @@ impl Runtime {
     /// and whether its capture admitted itself beside a competitor
     /// (`Fresh::beside_competitor`). Only a readback after a write judges the
     /// logo. The job then records whether the keyboard's confirmed state is
-    /// an Off it wrote: a write sets it, and a lit reading ends it.
+    /// an Off it wrote (`Ownership::observe_own_off`).
     pub(super) fn observe_lighting_drift(
         &self,
         outcome: &LightingOutcome,
@@ -229,22 +256,18 @@ impl Runtime {
             Some(Request::Off(target)) => (false, target.logo),
             None => (false, None),
         };
-        let own_off = &self.lighting.ownership.own_off;
+        let ownership = &self.lighting.ownership;
         if latches(
             baseline,
             readback,
             wanted_lit,
-            (fresh.beside_competitor(), own_off.get()),
+            (fresh.beside_competitor(), ownership.own_off.get()),
             logo.filter(|_| written),
         ) && self.set_lighting_drift(true)
         {
             self.lighting.republish.set(true);
         }
-        if written && request.is_some() {
-            own_off.set(!wanted_lit);
-        } else if baseline.is_some_and(|read| read.brightness.is_some_and(|raw| raw > 0)) {
-            own_off.set(false);
-        }
+        ownership.observe_own_off(outcome, request.map(|_| wanted_lit), (baseline, readback));
     }
 
     /// A lighting request the user made applied (managed's `afterApply` of
@@ -631,6 +654,42 @@ mod tests {
         assert!(ownership.tick());
         ownership.ran();
         assert!(!ownership.tick());
+    }
+
+    #[test]
+    fn only_a_confirmed_off_openblade_wrote_is_its_own_until_something_lights_it() {
+        use LightingOutcome::{Mismatched, Observed, Refused, Rendered, Written};
+        let (off, lit) = (Some(reading(0, None)), Some(reading(100, None)));
+        let mismatched = Mismatched {
+            failure: "",
+            restored: Some(true),
+        };
+        // From a set or a cleared flag, what one job leaves it.
+        let after = |owned: bool, outcome: &LightingOutcome, wanted_lit, readings| {
+            let ownership = Ownership::default();
+            ownership.own_off.set(owned);
+            ownership.observe_own_off(outcome, wanted_lit, readings);
+            ownership.own_off.get()
+        };
+        for owned in [false, true] {
+            // An Off whose final reading confirms Off is OpenBlade's.
+            assert!(after(owned, &Written, Some(false), (lit, off)));
+            // An Off the firmware ignored, or one no reading confirmed,
+            // claims nothing.
+            assert!(!after(owned, &mismatched, Some(false), (lit, None)));
+            assert!(!after(owned, &Written, Some(false), (lit, lit)));
+            // A lit job that may have lit the keyboard ends it, read or not.
+            for outcome in [&Rendered, &Written, &mismatched] {
+                assert!(!after(owned, outcome, Some(true), (off, None)));
+            }
+            // A job that sent nothing and read the keyboard lit ends it.
+            assert!(!after(owned, &Refused, Some(false), (lit, None)));
+            assert!(!after(owned, &Observed, None, (lit, lit)));
+            // An Off only read, or nothing read, keeps it.
+            assert_eq!(after(owned, &Observed, Some(false), (off, off)), owned);
+            assert_eq!(after(owned, &Refused, Some(true), (off, None)), owned);
+            assert_eq!(after(owned, &Refused, Some(true), (None, None)), owned);
+        }
     }
 
     #[test]

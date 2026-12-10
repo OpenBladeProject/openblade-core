@@ -1136,10 +1136,11 @@ waiting for the gate only the frame budget.
 
 An Off with no competitor is unattributed (a lid, standby or a stopped
 renderer explain it) and never latches. Neither does an Off OpenBlade wrote
-itself, such as its display-off suppression: until a lit write or a lit
-reading, it is OpenBlade's confirmed baseline, as managed compares against its
-own. With the policy off the latch
-yields: the next keepalive relinquishes the renderer. With it on, each pass
+itself, such as its display-off suppression, once its final reading confirmed
+it: until a lit job or a lit reading, it is OpenBlade's confirmed baseline, as
+managed compares against its own. An Off whose setter the firmware ignored
+claims nothing. With the policy off the latch yields: the next keepalive
+relinquishes the renderer. With it on, each pass
 corrects the change and repeats while the latch stays set, as managed's does.
 
 Q4: managed's restore reads no lighting. `ObserveAsync` reads it on status

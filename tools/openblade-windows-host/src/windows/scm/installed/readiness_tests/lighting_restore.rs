@@ -303,6 +303,55 @@ async fn with_the_policy_on_a_warning_refusal_publishes_no_pause() {
     rig.stop().await;
 }
 
+/// With the policy off, the latch makes a detection warning's refusal
+/// relinquish where a warning alone pauses (managed's yield predicate).
+#[tokio::test]
+async fn a_latched_warning_refusal_relinquishes() {
+    let rig = rig(false).await;
+    rig.start_static_renderer().await;
+    rig.runtime.latch_lighting_drift_for_tests();
+    competitor(&rig, true, true);
+    assert_ne!(set(&rig, 2, STATIC).await.0, 1);
+    assert!(rig.runtime.keepalive_due_for_tests().is_none(), "retired");
+    assert!(!rig.runtime.explicit_lighting_for_tests());
+    assert!(rig.runtime.lighting_pause_for_tests().is_none());
+    rig.stop().await;
+}
+
+/// Saved preferences that cannot be read count as the policy off, so a
+/// named controller's refusal relinquishes even where the saved policy is
+/// on.
+#[tokio::test]
+async fn unreadable_preferences_count_as_the_policy_off() {
+    let files = files(true);
+    let rig = rig_with(files.clone()).await;
+    rig.start_static_renderer().await;
+    competitor(&rig, true, false);
+    files.fail_preferences_read.store(1, Ordering::Release);
+    assert_ne!(set(&rig, 2, STATIC).await.0, 1);
+    assert_eq!(files.fail_preferences_read.load(Ordering::Acquire), 0);
+    assert!(rig.runtime.keepalive_due_for_tests().is_none(), "retired");
+    assert!(!rig.runtime.explicit_lighting_for_tests());
+    rig.stop().await;
+}
+
+/// While a one-shot record is pending, a refused request yields nothing, as
+/// managed's relinquish returns first while a laptop-control record is
+/// pending (T2).
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_keeps_what_a_refused_request_would_release() {
+    let rig = rig(false).await;
+    rig.start_static_renderer().await;
+    super::super::one_shot::pend(&rig).await;
+    competitor(&rig, true, false);
+    assert_ne!(set(&rig, 2, STATIC).await.0, 1);
+    assert!(rig.runtime.keepalive_due_for_tests().is_some(), "kept");
+    assert!(rig.runtime.explicit_lighting_for_tests());
+    assert!(rig.runtime.lighting_notice_for_tests().is_none());
+    rig.stop().await;
+}
+
 /// While the startup fence holds, a refused request yields nothing, as
 /// managed's relinquish returns first while Fan Stop blocks hardware.
 #[cfg(feature = "service-fan-stop-v1")]
@@ -788,6 +837,48 @@ async fn the_own_suppression_off_is_no_external_change() {
             .is_some_and(|changes| changes.contains(&json!(3))),
         "{status}"
     );
+    rig.stop().await;
+}
+
+/// Once OpenBlade relit the keyboard after its own Off, an Off read beside
+/// the controller is another controller's again: the policy's reapply
+/// latches it (L1).
+#[tokio::test]
+async fn an_off_after_the_own_relight_is_an_external_change() {
+    let rig = rig(true).await;
+    rig.start_static_renderer().await;
+    competitor(&rig, true, false);
+    assert_eq!(
+        reply(&rig.request(suppression(2, true)).await),
+        (1, SUPPRESSED_OFF)
+    );
+    assert_eq!(reply(&rig.request(suppression(3, false)).await).0, 1);
+    assert!(!rig.runtime.lighting_drifted_for_tests());
+    rig.port.state.lock().unwrap().lighting[0] = 0;
+    assert_eq!(reply(&rig.request(override_policy(4, true)).await).0, 1);
+    assert!(rig.runtime.lighting_drifted_for_tests());
+    rig.stop().await;
+}
+
+/// An Off whose setter the firmware ignored leaves the keyboard lit and
+/// claims nothing: an Off read when the display returns is another
+/// controller's (L2).
+#[tokio::test]
+async fn an_off_the_firmware_ignored_claims_nothing() {
+    let rig = rig(true).await;
+    rig.start_static_renderer().await;
+    competitor(&rig, true, false);
+    {
+        let mut state = rig.port.state.lock().unwrap();
+        let next = state.lighting_sent.iter().filter(|sent| sent.2).count() + 1;
+        state.lighting_ignore = vec![next];
+    }
+    assert_eq!(reply(&rig.request(suppression(2, true)).await).0, 3);
+    assert_ne!(rig.port.state.lock().unwrap().lighting[0], 0, "still lit");
+    assert!(!rig.runtime.lighting_drifted_for_tests());
+    rig.port.state.lock().unwrap().lighting[0] = 0;
+    assert_eq!(reply(&rig.request(suppression(3, false)).await).0, 1);
+    assert!(rig.runtime.lighting_drifted_for_tests());
     rig.stop().await;
 }
 
