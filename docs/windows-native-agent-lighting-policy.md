@@ -76,6 +76,29 @@ installed-service authority and kept between requests:
 - One request is in flight; the pipe is held for the whole exchange.
 - The Service generation is acquired once and checked before each write and
   after each reply. A generation that changed is refused, and the pipe dropped.
+- The check is a full proof (`verify_live_process`: origin, package, SCM
+  registration, process metadata) only when a generation is acquired, on a
+  new pipe, on the first exchange after any failure, and when `PROOF_INTERVAL`
+  (1 s) has passed since the last full proof. Between full proofs each exchange
+  makes cheap checks before the write and after the reply: the generation's
+  original process has not exited (a zero-timeout wait on the held handle), its
+  sticky outcome is unset, the Agent's origin lifetime is live, and the pipe
+  peer is still `(pid, 0)`. A cheap check never classifies a failure. Any
+  doubt runs the full proof, which alone says Retired or Denied, so a refusal
+  is the one a full proof makes. A 60 Hz role thus makes about one full proof a
+  second, not hundreds of SCM queries and package re-verifications. Managed
+  makes no per-frame identity proof. The interval applies on both sides of an
+  exchange: a reply that arrives after it is proved in full, and a refusal
+  there is final, so the answered request is not resent. The cheap checks see
+  a Service process that exited (the status watcher ends the roles too) and
+  a lost origin, which every `verify_origin` latches and the roles check on
+  each send. What remains between full proofs is the SCM registration
+  reconfigured, or its image path changed, while the same process keeps
+  serving, for at most one interval.
+- The channel drops its held pipe when admission fails, and when admission
+  returns a generation for another Service process, as after a restart: the
+  exchange then opens a new pipe and proves it in full, instead of refusing
+  the old pipe against the new process.
 - A retryable transport failure before the request is answered (`ErrorKind`
   that managed treats as an `IOException`: a broken or closed pipe, a timeout,
   a missing pipe) retries once, at once, on a new pipe. A capacity refusal
