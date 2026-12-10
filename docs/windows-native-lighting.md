@@ -1374,6 +1374,9 @@ is composed, run the checks in both modes.
 ## Follow-ups
 
 - The Dynamic Lighting advisory observation.
+- The Agent side of lighting suppression is built behind
+  `agent-lighting-policy-v1` and refused by both package readers; see
+  [Native Agent lighting policy](windows-native-agent-lighting-policy.md).
 - Lighting in power-source transitions and profile reconciliation, and the
   periodic lighting read.
 - The native fixture-manifest corpus for lighting must land before lighting

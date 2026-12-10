@@ -119,6 +119,23 @@ impl Response {
             _ => Err(invalid()),
         }
     }
+
+    /// The `ControlOperationStatus` of a mutation reply that carries a result,
+    /// or `None` for a refusal (a failed reply with a message). Anything else,
+    /// including a reply that carries a status snapshot or an error code, is
+    /// invalid.
+    pub fn mutation_status(self) -> io::Result<Option<u8>> {
+        if self.status.is_some() {
+            return Err(invalid());
+        }
+        match (self.success, self.result, self.error) {
+            (true, Some(result), None) if self.error_code.is_none() && result.status <= 3 => {
+                Ok(Some(result.status))
+            }
+            (false, None, Some(error)) if !error.trim().is_empty() => Ok(None),
+            _ => Err(invalid()),
+        }
+    }
 }
 
 pub async fn send(mut pipe: NamedPipeClient, payload: &[u8]) -> io::Result<NamedPipeClient> {

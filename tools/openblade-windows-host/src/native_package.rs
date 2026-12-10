@@ -1033,6 +1033,18 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // Lighting suppression sends the user's idle and display edges to the
+    // Service. No stage selects it yet, so it is refused by feature and marker
+    // (docs/windows-native-agent-lighting-policy.md).
+    const AGENT_LIGHTING_POLICY: &str = "agent-lighting-policy-v1";
+    const AGENT_LIGHTING_POLICY_MARKER: &str = "session-lighting-policy-v1";
+    if has(AGENT_LIGHTING_POLICY)
+        || value.split(',').any(|capability| {
+            capability == AGENT_LIGHTING_POLICY || capability == AGENT_LIGHTING_POLICY_MARKER
+        })
+    {
+        return Err(deny());
+    }
     if (agent_write || agent_hdr || agent_refresh || agent_color) && !agent_display {
         return Err(deny());
     }

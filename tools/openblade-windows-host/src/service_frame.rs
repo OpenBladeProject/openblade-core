@@ -13,10 +13,12 @@ pub(crate) const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 /// The deadline of a request that may reconcile saved intent
 /// (`reportApplicationContext`, `updateProfiles`): a performance step and a
 /// fan step after the status snapshot. The Service sizes it next to its
-/// recipe budget; the Agent's report waits for it and one frame more.
+/// recipe budget; the Agent's report waits for it and one frame more, and so
+/// does a lighting suppression request, which can write the keyboard.
 #[cfg(any(
     feature = "service-profile-triggers-v1",
-    feature = "agent-application-reporter-v1"
+    feature = "agent-application-reporter-v1",
+    feature = "agent-lighting-policy-v1"
 ))]
 // The wire fixture binary includes this module too and reads neither role's
 // budget.

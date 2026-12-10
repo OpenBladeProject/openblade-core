@@ -230,6 +230,10 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // (docs/windows-native-agent-session-power-relay.md).
         if (features.Contains("agent-session-power-relay-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-session-power-relay-v1" or "session-power-relay-v1"))
         { throw new InvalidDataException("The session power relay is not admitted for packaging."); }
+        // Lighting suppression sends the user's idle and display edges to the Service. No stage selects it yet, so
+        // its feature and its capability marker are refused by name (docs/windows-native-agent-lighting-policy.md).
+        if (features.Contains("agent-lighting-policy-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-lighting-policy-v1" or "session-lighting-policy-v1"))
+        { throw new InvalidDataException("Lighting suppression is not admitted for packaging."); }
         if (agentWrite && !agentDisplay) { throw new InvalidDataException("Brightness write requires the display query contract."); }
         if (agentHdr && !agentDisplay) { throw new InvalidDataException("HDR write requires the display query contract."); }
         if (agentRefresh && !agentDisplay) { throw new InvalidDataException("Refresh-rate write requires the display query contract."); }

@@ -79,15 +79,5 @@ impl Request {
 /// result, or `None` for a refusal. Anything else, including a reply for
 /// another request, is invalid.
 pub(super) fn decode_reply(reply: &[u8], request_id: &str) -> io::Result<Option<u8>> {
-    let response = Response::decode(reply, request_id)?;
-    if response.status.is_some() {
-        return Err(invalid());
-    }
-    match (response.success, response.result, response.error) {
-        (true, Some(result), None) if response.error_code.is_none() && result.status <= 3 => {
-            Ok(Some(result.status))
-        }
-        (false, None, Some(error)) if !error.trim().is_empty() => Ok(None),
-        _ => Err(invalid()),
-    }
+    Response::decode(reply, request_id)?.mutation_status()
 }
