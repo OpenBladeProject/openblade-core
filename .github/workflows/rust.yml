@@ -504,7 +504,7 @@ jobs:
           # The lighting suppression role alone. Its tests script the idle time,
           # the display state and the Service replies, and register no Windows
           # callback; the stream channel runs over in-memory pipes.
-          $lightingPolicy = @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1')
+          $agentLightingPolicy = @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1')
           # The read-only keyboard Driver mode alone, and beside every Service
           # write it can publish through. The lanes without it pin that their
           # images send no 00/84 query and publish no Driver-mode member.
@@ -747,10 +747,10 @@ jobs:
               ($powerRelay + 'service_client::tests::exchange'),
               ($powerRelay + 'native_package'),
               ($powerRelay + 'feature_lifetime'),
-              ($lightingPolicy + 'session_native::lighting'),
-              ($lightingPolicy + 'service_client::tests::stream'),
-              ($lightingPolicy + 'native_package'),
-              ($lightingPolicy + 'feature_lifetime'),
+              ($agentLightingPolicy + 'session_native::lighting'),
+              ($agentLightingPolicy + 'service_client::tests::stream'),
+              ($agentLightingPolicy + 'native_package'),
+              ($agentLightingPolicy + 'feature_lifetime'),
               ($driverMode + 'driver_mode::tests'),
               ($driverMode + 'device_mode'),
               # The shared job body of every composition: bind, retirement and
