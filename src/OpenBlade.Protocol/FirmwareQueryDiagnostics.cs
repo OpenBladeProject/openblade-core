@@ -202,6 +202,8 @@ internal sealed class FirmwareQueryDiagnostics
             (0x0D, 0x80) => arguments.Length == 80 && !arguments.ContainsAnyExcept((byte)0),
             // Validated models use class 1; the experimental definitions use 0.
             (0x0D, 0x82) => arguments is [0 or 1, 1 or 2, 0, 0],
+            // Stored fan targets; neither a tachometer reading nor a serial.
+            (0x0D, 0x81) => arguments is [0 or 1, 1 or 2, 0],
             (0x0D, 0x87) => arguments is [0 or 1, 1 or 2, 0],
             (0x0D, 0x88) => arguments is [1, 1 or 2, 0],
             _ => false,
