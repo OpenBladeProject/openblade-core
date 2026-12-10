@@ -76,6 +76,23 @@ installed-service authority and kept between requests:
 - One request is in flight; the pipe is held for the whole exchange.
 - The Service generation is acquired once and checked before each write and
   after each reply. A generation that changed is refused, and the pipe dropped.
+- The check is a full proof (`verify_live_process`: origin, package, SCM
+  registration, process metadata) only when a generation is acquired, on a
+  new pipe, on the first exchange after any failure, and when `PROOF_INTERVAL`
+  (1 s) has passed since the last full proof. Between full proofs each exchange
+  makes cheap checks before the write and after the reply: the generation's
+  original process has not exited (a zero-timeout wait on the held handle), its
+  sticky outcome is unset, the Agent's origin lifetime is live, and the pipe
+  peer is still `(pid, 0)`. A cheap check never classifies a failure. Any
+  doubt runs the full proof, which alone says Retired or Denied, so a refusal
+  is the one a full proof makes. A 60 Hz role thus makes about one full proof a
+  second, not hundreds of SCM queries and package re-verifications. Managed
+  makes no per-frame identity proof. The worst-case window is the installed
+  Service package replaced, or its SCM registration reconfigured, while the
+  same process keeps serving: up to one interval, and the Agent's 250 ms origin
+  tick (`installed_monitor`) still ends every role on a lost origin, so the
+  Agent's own package is covered at that cadence. The channel also drops its
+  pipe whenever admission fails, which it did not before.
 - A retryable transport failure before the request is answered (`ErrorKind`
   that managed treats as an `IOException`: a broken or closed pipe, a timeout,
   a missing pipe) retries once, at once, on a new pipe. A capacity refusal

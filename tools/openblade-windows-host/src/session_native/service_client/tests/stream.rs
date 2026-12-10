@@ -12,17 +12,17 @@ use crate::session_native::service_client::stream::{
     Ended, Next, StreamChannel, is_capacity_unavailable, next,
 };
 
-type Pair = (DuplexStream, DuplexStream);
+pub(super) type Pair = (DuplexStream, DuplexStream);
 
 /// The pipes a channel opens, in order. Opening past the script fails, so a
 /// retry that managed would not make cannot hide.
-struct Pipes {
+pub(super) struct Pipes {
     clients: RefCell<VecDeque<DuplexStream>>,
     opened: Cell<usize>,
 }
 
 impl Pipes {
-    fn new(pairs: impl IntoIterator<Item = Pair>) -> (Rc<Self>, Vec<DuplexStream>) {
+    pub(super) fn new(pairs: impl IntoIterator<Item = Pair>) -> (Rc<Self>, Vec<DuplexStream>) {
         let (clients, servers) = pairs.into_iter().unzip::<_, _, VecDeque<_>, Vec<_>>();
         (
             Rc::new(Self {
@@ -33,7 +33,7 @@ impl Pipes {
         )
     }
 
-    async fn connect(&self) -> io::Result<DuplexStream> {
+    pub(super) async fn connect(&self) -> io::Result<DuplexStream> {
         self.opened.set(self.opened.get() + 1);
         self.clients
             .borrow_mut()
@@ -41,12 +41,12 @@ impl Pipes {
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
     }
 
-    fn opened(&self) -> usize {
+    pub(super) fn opened(&self) -> usize {
         self.opened.get()
     }
 }
 
-fn pairs(count: usize) -> Vec<Pair> {
+pub(super) fn pairs(count: usize) -> Vec<Pair> {
     (0..count).map(|_| duplex(16_384)).collect()
 }
 
@@ -54,7 +54,7 @@ fn frame(payload: &[u8]) -> Vec<u8> {
     [(payload.len() as i32).to_le_bytes().as_slice(), payload].concat()
 }
 
-fn response(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+pub(super) fn response(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
     let mut value = serde_json::json!({
         "frame": "response",
         "version": 92,
@@ -70,7 +70,7 @@ fn response(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
     frame(&serde_json::to_vec(&value).unwrap())
 }
 
-fn applied() -> Vec<u8> {
+pub(super) fn applied() -> Vec<u8> {
     response(|_| ())
 }
 
@@ -88,7 +88,7 @@ fn peer(_: &DuplexStream) -> io::Result<(u32, u32)> {
     Ok((PID, 0))
 }
 
-async fn exchange(
+pub(super) async fn exchange(
     channel: &mut StreamChannel<'_, DuplexStream>,
     pipes: &Pipes,
     payload: &[u8],
@@ -107,14 +107,14 @@ async fn exchange(
 
 /// What a server pipe read, and the pipe, to see afterwards whether the
 /// client closed it.
-struct Seen {
-    requests: Vec<Vec<u8>>,
+pub(super) struct Seen {
+    pub(super) requests: Vec<Vec<u8>>,
     server: DuplexStream,
 }
 
 impl Seen {
     /// The client closed its end and wrote nothing after the requests seen.
-    async fn closed(&mut self) -> bool {
+    pub(super) async fn closed(&mut self) -> bool {
         matches!(
             timeout(Duration::from_secs(1), read_payload(&mut self.server)).await,
             Ok(Err(_))
@@ -125,7 +125,7 @@ impl Seen {
 /// Read one request on `server` for each of `replies` and answer it with the
 /// reply, if any. `None` reads the request and answers nothing, leaving the
 /// client waiting. No replies reads nothing.
-async fn serve(mut server: DuplexStream, replies: Vec<Option<Vec<u8>>>) -> Seen {
+pub(super) async fn serve(mut server: DuplexStream, replies: Vec<Option<Vec<u8>>>) -> Seen {
     let mut requests = Vec::new();
     for reply in replies {
         let Ok(request) = read_payload(&mut server).await else {

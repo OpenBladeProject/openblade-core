@@ -61,6 +61,18 @@ impl ServiceAuthorityError {
 // has the same PID. Never resolve the current PID/path to rebind this object.
 pub(crate) trait InstalledServiceGeneration {
     fn verify_live_process(&self) -> Result<NonZeroU32, ServiceAuthorityError>;
+
+    /// A cheap check that nothing about this generation changed since its last
+    /// full `verify_live_process`: its original process is still running, no
+    /// earlier proof classified it retired or denied, and the Agent's own
+    /// origin trust is live. It touches neither the package nor the SCM, and it
+    /// never classifies: `false` is only a doubt, and the caller runs the full
+    /// proof, which alone says Retired or Denied. The default is that doubt, so
+    /// a generation that offers no cheap check is always proved in full.
+    #[cfg(openblade_agent_lighting)]
+    fn unchanged(&self) -> bool {
+        false
+    }
 }
 
 // Acquire a fresh independently authorized generation for each new stream.

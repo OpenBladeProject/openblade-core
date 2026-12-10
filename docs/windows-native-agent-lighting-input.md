@@ -87,6 +87,12 @@ Windows adapters, `rust/crates/openblade-platform-windows/src/lighting_input/`.
 | `PushAmbientLightingFrameAsync` | `input/wire.rs` over `StreamChannel::exchange_on` |
 | Failures and notices | `Event::LightingInput` in the Agent diagnostics |
 
+The frame role's per-frame Service check is bounded: `StreamChannel` proves the
+Service generation in full about once a second and makes only cheap checks
+(original process still running, origin trust live, pipe peer unchanged) between
+those proofs, falling back to a full proof on any doubt. See the stream channel
+section of [the lighting policy design](windows-native-agent-lighting-policy.md).
+
 The status watcher hands every verified, fresh status to `input::publish_status`,
 which decodes it once into what the roles need. The mute role and the frame
 role are two supervised features, each on its own Service transport thread, so

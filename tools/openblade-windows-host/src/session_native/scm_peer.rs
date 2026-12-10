@@ -161,6 +161,18 @@ impl InstalledServiceGeneration for Generation {
             },
         )
     }
+
+    // The cheap half of `verify_retained`: the sticky state, a zero-timeout
+    // wait on the original process handle, and the Agent's origin lifetime, an
+    // atomic; no package read and no SCM query.
+    // An exit, a sticky outcome or a lost origin is only a doubt here; the
+    // full proof classifies it.
+    #[cfg(openblade_agent_lighting)]
+    fn unchanged(&self) -> bool {
+        self.state.get() == 0
+            && self.origin.lifetime().verify().is_ok()
+            && wait(&self.process).is_ok()
+    }
 }
 // Origin/package/query/identity errors stay denied. Operational availability is
 // classified only after the exact immutable configuration has been validated.
