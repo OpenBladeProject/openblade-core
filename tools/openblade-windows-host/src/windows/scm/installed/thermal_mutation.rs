@@ -7,6 +7,8 @@ use super::thermal_gpu;
 use super::thermal_native::CleanupGuard;
 #[cfg(feature = "service-lighting-v1")]
 use super::thermal_native::FrameGuard;
+#[cfg(feature = "service-lighting-restore-v1")]
+use super::thermal_native::LightingGuard;
 #[cfg(any(
     feature = "service-firmware-override-v1",
     feature = "service-lighting-policy-v1"
@@ -70,9 +72,18 @@ pub(super) fn is_fatal_admission(error: &io::Error) -> bool {
 /// was not confirmed: a controller is present, or detection failed or ran
 /// too long (`ReadOnlyAdmission::confirms_fresh_absence`). It is
 /// `PermissionDenied` with the ordinary refusal message, so a caller that
-/// does not ask for it treats it as any other refusal.
+/// does not ask for it treats it as any other refusal. It carries whether a
+/// controller was named (managed `HasCompetingLightingController`) or only
+/// detection was incomplete (managed `ControllerDetectionWarning`), which
+/// only the lighting ownership asks (`controller_named`).
 #[derive(Debug)]
-struct CompetingController;
+struct CompetingController {
+    #[cfg_attr(
+        not(feature = "service-lighting-restore-v1"),
+        allow(dead_code, reason = "only the lighting ownership asks")
+    )]
+    named: bool,
+}
 impl std::fmt::Display for CompetingController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("fresh installed mutation admission is unavailable")
@@ -82,7 +93,29 @@ impl std::error::Error for CompetingController {}
 // Built by the native guard, and by the trigger rig in tests.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn competing_controller() -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, CompetingController)
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        CompetingController { named: true },
+    )
+}
+/// A write capture refused because controller detection did not confirm
+/// absence and named no controller: `is_competing_controller` holds, and
+/// `controller_named` does not.
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn controller_detection_warning() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        CompetingController { named: false },
+    )
+}
+/// Whether a competing-controller refusal named a controller, rather than
+/// incomplete detection.
+#[cfg(feature = "service-lighting-restore-v1")]
+pub(super) fn controller_named(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<CompetingController>())
+        .is_some_and(|cause| cause.named)
 }
 /// A write capture refused because the console session is locked, with the
 /// same ordinary refusal message. Managed admits a lighting write whatever
@@ -101,7 +134,11 @@ impl std::error::Error for LockedSession {}
 pub(super) fn locked_session() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, LockedSession)
 }
-#[cfg(feature = "service-lighting-policy-v1")]
+// The restore slice admits the locked console to its lighting writes.
+#[cfg(all(
+    feature = "service-lighting-policy-v1",
+    not(feature = "service-lighting-restore-v1")
+))]
 pub(super) fn is_locked_session(error: &io::Error) -> bool {
     error
         .get_ref()
@@ -331,6 +368,15 @@ pub(super) trait Fresh: Send + Sync {
     fn admitted_at_capture(&self) -> bool {
         self.authorize().is_some()
     }
+    /// Whether a lighting capture with the user's override policy on
+    /// (`Capture::Lighting`, `Capture::BesideFrame`) last admitted itself
+    /// beside a competing controller or a detection warning: what the
+    /// lighting latch reads (`lighting_drift`). `false`, the default, for
+    /// every capture that refuses one.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    fn beside_competitor(&self) -> bool {
+        false
+    }
     /// Whether storing request intent is admitted now: every check of
     /// `authorize` except the lifecycle epoch, so the low-power gate does not
     /// refuse it (`WindowsGuard::authorize_storage`). It admits no read or
@@ -482,6 +528,42 @@ impl Fresh for FrameGuard {
     fn admitted_at_capture(&self) -> bool {
         true
     }
+    #[cfg(feature = "service-lighting-restore-v1")]
+    fn beside_competitor(&self) -> bool {
+        self.beside_competitor()
+    }
+}
+/// The automatic lighting writes' admission: a write admission whose console
+/// session may be locked and, with the policy on, whose controller check
+/// admits a present controller. No settle or owned-stop admission.
+#[cfg(feature = "service-lighting-restore-v1")]
+impl Fresh for LightingGuard {
+    fn on_battery(&self) -> Option<bool> {
+        self.0.on_battery()
+    }
+    fn power_generation(&self) -> Option<u64> {
+        self.0.power_generation()
+    }
+    fn authentication(&self) -> Option<(u32, i32)> {
+        Some(self.0.authentication())
+    }
+    fn verify_health(&self) -> io::Result<()> {
+        self.0.verify_health()
+    }
+    fn authorize(&self) -> Option<ReadAdmission> {
+        self.0.authorize()
+    }
+    fn authorize_frame(&self) -> Option<ReadAdmission> {
+        self.0.authorize_frame()
+    }
+    // `LightingGuard::capture` refuses to build a guard its own admission
+    // refused.
+    fn admitted_at_capture(&self) -> bool {
+        true
+    }
+    fn beside_competitor(&self) -> bool {
+        self.0.beside_competitor()
+    }
 }
 #[cfg(feature = "service-profile-triggers-v1")]
 impl Fresh for StorageGuard {
@@ -542,6 +624,20 @@ pub(super) enum Capture {
     /// write, only frames.
     #[cfg(feature = "service-lighting-v1")]
     Frame,
+    /// An automatic lighting write (`LightingGuard`): the write capture,
+    /// except that the active console session may be locked, as managed
+    /// writes lighting whatever the lock (L4b F2). With
+    /// `beside_controller`, which only the user's saved override policy
+    /// sets, a present competing controller or a detection warning does not
+    /// refuse it either (Q2); it is recorded (`Fresh::beside_competitor`).
+    /// Every other check stays fresh on each `authorize`. Its `Fresh` is a
+    /// read and write admission, so only the lighting writers capture it.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    Lighting { beside_controller: bool },
+    /// A stream's clean reading with the user's override policy on: `Frame`,
+    /// except that a present competing controller does not refuse it (Q2).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    BesideFrame,
 }
 type Factory =
     dyn Fn(&str, u32, Arc<dyn ReadCustody>, Capture) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)>;
@@ -1335,6 +1431,21 @@ impl Runtime {
                         custody.clone(),
                         sid.to_owned(),
                         session,
+                    )?,
+                    #[cfg(feature = "service-lighting-restore-v1")]
+                    Capture::BesideFrame => FrameGuard::capture_beside(
+                        origin.clone(),
+                        custody.clone(),
+                        sid.to_owned(),
+                        session,
+                    )?,
+                    #[cfg(feature = "service-lighting-restore-v1")]
+                    Capture::Lighting { beside_controller } => LightingGuard::capture(
+                        origin.clone(),
+                        custody.clone(),
+                        sid.to_owned(),
+                        session,
+                        beside_controller,
                     )?,
                 };
                 let mut stores = stores.borrow_mut();

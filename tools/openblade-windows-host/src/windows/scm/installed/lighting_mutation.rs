@@ -256,10 +256,12 @@ pub(super) struct Session {
     /// relinquish (`Session::end_faulted`).
     #[cfg(feature = "service-lighting-input-v1")]
     faulted: Cell<bool>,
-    /// The pair whose renderer a frame known not to have been submitted ended:
-    /// the one automatic recovery it is owed (`Runtime::recover_lighting`).
+    /// What an automatic restore owes (`input::RestoreCandidate`): the one
+    /// recovery a renderer a frame known not to have been submitted ended is
+    /// owed (`Runtime::recover_lighting`), or, with the restore slice, a
+    /// pending restore (`Runtime::restore_lighting`).
     #[cfg(feature = "service-lighting-input-v1")]
-    recovery: RefCell<Option<input::Recovery>>,
+    candidate: RefCell<Option<input::RestoreCandidate>>,
     /// The renderer owned now was drawn by that recovery and has not yet had a
     /// frame confirmed written: a frame of it refused unsent owes none again,
     /// so a persistent refusal is not retried without bound (managed
@@ -275,6 +277,10 @@ pub(super) struct Session {
     /// public `lightingSuppressions` member.
     #[cfg(feature = "service-lighting-policy-v1")]
     suppressions: Cell<Suppressions>,
+    /// Managed's explicit ownership, pause message and restore cadence
+    /// (`lighting_restore.rs`).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    ownership: restore::Ownership,
     /// The console display state the last tick saw, for its transitions.
     #[cfg(all(
         feature = "service-lighting-policy-v1",
@@ -319,6 +325,9 @@ mod input;
 mod stream;
 #[cfg(feature = "service-lighting-input-v1")]
 pub(in super::super::super) use input::LightingInput;
+#[cfg(feature = "service-lighting-restore-v1")]
+#[path = "lighting_restore.rs"]
+mod restore;
 #[cfg(test)]
 pub(in super::super) use stream::Next;
 pub(in super::super) use stream::STREAM_SETTLE_BUDGET;
@@ -455,6 +464,9 @@ impl Session {
             MatrixState::Owned(renderer) => {
                 #[cfg(feature = "service-lighting-input-v1")]
                 self.clear_fault();
+                // A renderer drawn now supersedes a pending restore.
+                #[cfg(feature = "service-lighting-restore-v1")]
+                self.candidate.borrow_mut().take();
                 let stream = renderer.effect.animated().then(|| {
                     job.take_animation().map(|animation| Stream {
                         // The handshake precedes this call; a job clock ahead of
@@ -1170,7 +1182,13 @@ impl Runtime {
         let (storage, fresh) = match self.capture_intent(&sid, caller.session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(error) => return Ok(Lit::refused(unavailable(&error))),
+            Err(error) => {
+                // Managed relinquishes before the request; native still
+                // refuses it before the store.
+                #[cfg(feature = "service-lighting-restore-v1")]
+                self.yield_on_refusal(&error);
+                return Ok(Lit::refused(unavailable(&error)));
+            }
         };
         fresh.verify_health()?;
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
@@ -1227,6 +1245,14 @@ impl Runtime {
             )
             .await?;
         let lit = permit.finish();
+        #[cfg(feature = "service-lighting-restore-v1")]
+        if lit.outcome.status == APPLIED {
+            self.lighting_request_applied(
+                permit
+                    .value()
+                    .is_some_and(|value| value.settings.effect != LightingEffect::OFF),
+            );
+        }
         // Managed `TryPersistRememberedLightingIntentAsync` after an applied
         // or unchanged lighting intent: the override just stored is the
         // desired lighting at the job's power class. A clear applies nothing.
@@ -1338,13 +1364,40 @@ impl Runtime {
         force: bool,
         deadline: Instant,
     ) -> io::Result<Lit> {
+        self.apply_target(reader, (storage, fresh), who, power, force, deadline, None)
+            .await
+            .map(|(lit, _)| lit)
+    }
+
+    /// `apply_at` for `requested`, or for the desired lighting at `power`
+    /// when `None` (managed `ApplyLightingOutcomeAsync(requested)`), with the
+    /// permit whose job ran, when one did.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_target(
+        &self,
+        reader: &super::super::mailbox_read::ReadSource,
+        (storage, fresh): (Arc<Storage>, Arc<dyn Fresh>),
+        who: (&str, u32),
+        power: i32,
+        force: bool,
+        deadline: Instant,
+        requested: Option<LightingSettings>,
+    ) -> io::Result<(Lit, Option<Arc<LightingPermit>>)> {
         let (sid, session) = who;
-        let application = self.foreground(sid, session);
-        let desired = match controls::desired_lighting(&storage, &application, power) {
-            Ok(Some(desired)) => desired,
-            Ok(None) => return Ok(Lit::refused(Outcome::blocked(UNRESOLVED_APPLY))),
-            Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(error) => return Ok(Lit::refused(unavailable(&error))),
+        let desired = match requested {
+            Some(requested) => requested,
+            None => {
+                let application = self.foreground(sid, session);
+                match controls::desired_lighting(&storage, &application, power) {
+                    Ok(Some(desired)) => desired,
+                    Ok(None) => {
+                        return Ok((Lit::refused(Outcome::blocked(UNRESOLVED_APPLY)), None));
+                    }
+                    Err(error) if is_fatal_admission(&error) => return Err(error),
+                    Err(error) => return Ok((Lit::refused(unavailable(&error)), None)),
+                }
+            }
         };
         let suppressed = self.lighting.suppressions.get().any();
         let hardware = if suppressed {
@@ -1372,7 +1425,7 @@ impl Runtime {
         if lit.outcome.status == APPLIED {
             controls::remember_lighting(&permit.storage, &desired);
         }
-        Ok(lit)
+        Ok((lit, Some(permit)))
     }
 
     /// Whether managed's suppressions make the hardware desired lighting
@@ -1482,6 +1535,8 @@ impl Runtime {
             None => LightingJob::store(),
         };
         let admitted = fresh.clone();
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let evidence = fresh.clone();
         // A write job holds the session until its outcome is read, so a
         // request dropped meanwhile latches the doubt.
         let claim = request.is_some().then(|| lighting.claim());
@@ -1507,6 +1562,13 @@ impl Runtime {
         if let Some(claim) = claim {
             claim.settle(permit.job.outcome().in_doubt());
         }
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.observe_lighting_drift(
+            &permit.job.outcome(),
+            (permit.job.baseline(), permit.job.final_reading()),
+            request.as_ref(),
+            &evidence,
+        );
         // A request that leaves no animated renderer closes the collection
         // it opened.
         if !lighting.animated() {
@@ -1577,11 +1639,18 @@ impl Runtime {
     /// The step skips a gate a request holds, and waits for one a stream
     /// frame holds until that frame's deadline: the stream's own frames never
     /// cost it the clean reading they need (`confirm_stream_clean`).
+    ///
+    /// With the restore slice, every 30th tick also runs managed's 15 s
+    /// restore pass after the owned renderer's step (`restore_lighting`); a
+    /// pass due while a request holds the gate runs at the next tick that
+    /// finds it free.
     pub(in super::super) async fn maintain_lighting(
         &self,
         mailbox: &MailboxSource,
         now: Instant,
     ) -> io::Result<()> {
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let restore_due = self.lighting.ownership.tick();
         let started = Instant::now();
         let _serial = match self.gate.try_lock() {
             Ok(serial) => serial,
@@ -1595,6 +1664,23 @@ impl Runtime {
                 }
             }
         };
+        self.maintain_owner(mailbox, now, started).await?;
+        #[cfg(feature = "service-lighting-restore-v1")]
+        if restore_due {
+            self.lighting.ownership.ran();
+            self.restore_lighting(mailbox).await?;
+        }
+        Ok(())
+    }
+
+    /// The owned renderer's step of the origin tick, under the gate the tick
+    /// holds (`maintain_lighting`).
+    async fn maintain_owner(
+        &self,
+        mailbox: &MailboxSource,
+        now: Instant,
+        started: Instant,
+    ) -> io::Result<()> {
         // The console display's transitions, which managed's lifecycle loop
         // turns into display-off suppression requests (G14).
         #[cfg(all(
@@ -1644,6 +1730,27 @@ impl Runtime {
             lighting.defer(advance(due, observed()));
             return Ok(());
         }
+        // With the restore slice the keepalive takes the automatic lighting
+        // capture: the locked console session's own renderer keeps its
+        // frames, the user's override policy admits a present controller, and
+        // without it a controller relinquishes the renderer and a detection
+        // warning pauses it (managed's periodic relinquish).
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let (storage, fresh) =
+            match self.capture_automatic(&sid, session, reader.custody(), false)? {
+                restore::Automatic::Write(storage, fresh) => (storage, fresh),
+                restore::Automatic::Yield(decision) => {
+                    if self.yield_lighting(decision) {
+                        lighting.defer(advance(due, observed()));
+                    }
+                    return Ok(());
+                }
+                restore::Automatic::Refused(_) => {
+                    lighting.defer(advance(due, observed()));
+                    return Ok(());
+                }
+            };
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
         let (storage, fresh) = match self.capture(&sid, session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -1685,6 +1792,10 @@ impl Runtime {
     pub(in super::super) fn retire_renderer(&self) {
         self.lighting.retire();
         self.lighting.layout.set(None);
+        // Managed clears the explicit ownership at the boundary
+        // (`InvalidatePendingWriteConfirmations`, 18745-18760).
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.lighting.ownership.set_explicit(false);
     }
 
     /// Whether the owned renderer crossed a low-power boundary: the gate

@@ -196,7 +196,26 @@ impl Runtime {
     ) -> io::Result<()> {
         verify_retained_failure(&self.fatal)?;
         reader.custody().verify_integrity()?;
-        let clean = match self.capture_frame(sid, session, reader.custody()) {
+        // With the restore slice the clean reading takes the automatic
+        // capture: the user's override policy admits a present controller
+        // (`Capture::BesideFrame`, Q2), and without it a controller
+        // relinquishes the renderer and a detection warning pauses it, with no
+        // clean reading, so the stream writes nothing until a later tick
+        // confirms one.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let captured = match self.capture_automatic(sid, session, reader.custody(), true)? {
+            super::restore::Automatic::Write(storage, fresh) => Ok((storage, fresh)),
+            super::restore::Automatic::Yield(decision) => {
+                self.yield_lighting(decision);
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            }
+            super::restore::Automatic::Refused(_) => {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            }
+        };
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
+        let captured = self.capture_frame(sid, session, reader.custody());
+        let clean = match captured {
             // Managed `RequiresReconciliation` (ServiceControlRuntime.cs
             // 14432): a paused record confirms no clean reading, so the
             // stream writes no frame.

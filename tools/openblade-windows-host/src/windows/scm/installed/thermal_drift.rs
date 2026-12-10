@@ -53,6 +53,9 @@ use tokio::time::Instant;
 /// Managed `DeviceSubsystem.Performance` and `DeviceSubsystem.Fans`.
 pub(super) const PERFORMANCE: i32 = 0;
 pub(super) const FANS: i32 = 1;
+/// Managed `DeviceSubsystem.Lighting`.
+#[cfg(feature = "service-lighting-restore-v1")]
+pub(super) const LIGHTING: i32 = 3;
 /// Managed `ResumeStateValidationTracker.ObservationWindow`: how long a
 /// resume hold lasts, and how long after a gate boundary a power change is
 /// applied as the resume's.
@@ -199,6 +202,11 @@ pub(super) struct Tracker {
     /// (`Tracker::left_hyperboost`).
     #[cfg(feature = "service-hyperboost-v1")]
     left_hyperboost: bool,
+    /// Lighting changed outside OpenBlade (`lighting_drift`): its own flag,
+    /// which only the lighting job's evidence sets and only the lighting
+    /// ownership's three events clear, so no thermal reading touches it.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    lighting: bool,
     /// How many published readings it has observed
     /// (`Tracker::observe_published`).
     #[cfg(feature = "service-thermal-convergence-v1")]
@@ -515,10 +523,25 @@ impl Tracker {
         [
             (self.performance || self.gpu_external, PERFORMANCE),
             (self.fans, FANS),
+            #[cfg(feature = "service-lighting-restore-v1")]
+            (self.lighting, LIGHTING),
         ]
         .into_iter()
         .filter_map(|(changed, subsystem)| changed.then_some(subsystem))
         .collect()
+    }
+
+    /// Whether lighting changed outside OpenBlade (`lighting_drift`).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(super) fn lighting_external(&self) -> bool {
+        self.lighting
+    }
+
+    /// Sets or clears the lighting latch (`lighting_drift`); whether it
+    /// changed.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(super) fn set_lighting_external(&mut self, changed: bool) -> bool {
+        std::mem::replace(&mut self.lighting, changed) != changed
     }
 
     /// One reconciliation's decision from its fresh `reading` before any

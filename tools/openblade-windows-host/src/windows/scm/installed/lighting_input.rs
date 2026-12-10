@@ -35,8 +35,9 @@
 //!   an animated renderer is redrawn at once.
 //! - A recovery (Q8) publishes no message and writes no history text, where
 //!   managed records it in both; a renderer a recovery drew owes none again.
-//! - The unmute's reconciliation (managed `ReconcileUnmutedLightingRendererAsync`)
-//!   is the restore slice's (G12): `Session::arm_recovery` is its seam.
+//! - Without the restore slice, the unmute's reconciliation (managed
+//!   `ReconcileUnmutedLightingRendererAsync`) is not run; with it, it runs
+//!   the owed recovery at once (`Runtime::reconcile_unmuted`).
 use super::super::{Caller, MailboxSource, Outcome, Runtime, verify_retained_failure};
 use super::{Session, Unwritten, policy, stream};
 use crate::{
@@ -122,6 +123,19 @@ pub(super) struct Recovery {
     boundary: Option<u64>,
 }
 
+/// What an automatic restore owes, in one slot: managed's
+/// `faultedLightingRecoveryCandidate` (`Faulted`, the one recovery a frame
+/// known unsent owes, Q8) and, with the restore slice, its
+/// `pendingLightingRestore` (`Pending`, which the startup, resume and
+/// arrival restores of slice L4f arm).
+#[derive(Clone)]
+pub(super) enum RestoreCandidate {
+    Faulted(Recovery),
+    #[cfg(feature = "service-lighting-restore-v1")]
+    #[allow(dead_code, reason = "slice L4f arms the pending restore")]
+    Pending(super::restore::Pending),
+}
+
 impl Session {
     /// Ends the renderer after a frame that was refused or not confirmed
     /// (managed publishes `Faulted` and clears the renderer). A frame known
@@ -156,14 +170,28 @@ impl Session {
     /// renderer a frame failed, and only until anything replaces or ends it.
     pub(super) fn clear_fault(&self) {
         self.faulted.set(false);
-        self.recovery.borrow_mut().take();
+        let mut candidate = self.candidate.borrow_mut();
+        if matches!(*candidate, Some(RestoreCandidate::Faulted(_))) {
+            *candidate = None;
+        }
         self.recovered.set(false);
     }
 
     /// Owes `who` one automatic recovery of the renderer a known-unsent frame
-    /// ended. The restore slice's unmute reconciliation arms the same seam.
+    /// ended (`RestoreCandidate::Faulted`). The unmute's reconciliation runs
+    /// what this seam armed (`Runtime::reconcile_unmuted`).
     pub(super) fn arm_recovery(&self, who: Option<Recovery>) {
-        *self.recovery.borrow_mut() = who;
+        if let Some(who) = who {
+            *self.candidate.borrow_mut() = Some(RestoreCandidate::Faulted(who));
+        }
+    }
+
+    /// The recovery owed now, if any.
+    fn owed_recovery(&self) -> Option<Recovery> {
+        match self.candidate.borrow().as_ref() {
+            Some(RestoreCandidate::Faulted(recovery)) => Some(recovery.clone()),
+            _ => None,
+        }
     }
 
     /// The stream of the owned renderer, when it has one.
@@ -291,9 +319,16 @@ impl LightingInput {
                     .await?
             }
             Input::Mute(muted) => {
-                self.runtime
+                let (reply, publish) = self
+                    .runtime
                     .lighting_mute(self.admission(), muted, Instant::now())
-                    .await?
+                    .await?;
+                #[cfg(feature = "service-lighting-restore-v1")]
+                let publish = publish
+                    || (!muted
+                        && reply.status == domain::Status::Applied
+                        && self.runtime.reconcile_unmuted(&self.mailbox).await?);
+                (reply, publish)
             }
             // L4a's refusal-only ladder: the exact model has no uniform frame.
             Input::Uniform => {
@@ -552,6 +587,39 @@ impl Runtime {
         }
     }
 
+    /// Managed `ReconcileUnmutedLightingRendererAsync` (5666-5688), after an
+    /// applied unmute: under the gate, waited for only the frame budget, a
+    /// renderer still owned yields as the tick's would, and a recovery the
+    /// `arm_recovery` seam owes runs now rather than at the next tick.
+    /// Whether the ownership changed, so the status is published again.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(super) async fn reconcile_unmuted(&self, mailbox: &MailboxSource) -> io::Result<bool> {
+        let owner = self
+            .lighting
+            .owner
+            .borrow()
+            .as_ref()
+            .map(|owner| (owner.sid.clone(), owner.session));
+        if owner.is_none() && self.lighting.owed_recovery().is_none() {
+            return Ok(false);
+        }
+        let Some(_serial) = self.input_gate().await else {
+            return Ok(false);
+        };
+        verify_retained_failure(&self.fatal)?;
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(false);
+        };
+        if let Some((sid, session)) = owner
+            && let super::restore::Automatic::Yield(decision) =
+                self.capture_automatic(&sid, session, reader.custody(), false)?
+        {
+            self.yield_lighting(decision);
+        }
+        self.recover_lighting(mailbox).await?;
+        Ok(self.lighting.republish.get())
+    }
+
     /// Q8: the one automatic recovery a frame known not to have been submitted
     /// owes. Managed publishes Faulted and tries one recovery
     /// (`RecoverFaultedLightingRendererCoreAsync`); native runs it on the
@@ -570,12 +638,12 @@ impl Runtime {
             sid,
             session,
             boundary,
-        }) = lighting.recovery.borrow().clone()
+        }) = lighting.owed_recovery()
         else {
             return Ok(());
         };
         let end = || {
-            lighting.recovery.borrow_mut().take();
+            lighting.candidate.borrow_mut().take();
             Ok(())
         };
         let MailboxSource::Reader(reader) = mailbox else {
@@ -588,6 +656,24 @@ impl Runtime {
             return end();
         }
         reader.custody().verify_integrity()?;
+        // With the restore slice: a suppression keeps it owed (managed
+        // 22668-22676), the lighting capture admits the locked console session,
+        // and a yield discards or pauses it (22690-22720).
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let (storage, fresh) = {
+            if lighting.suppressions.get().any() {
+                return Ok(());
+            }
+            match self.capture_automatic(&sid, session, reader.custody(), false)? {
+                super::restore::Automatic::Write(storage, fresh) => (storage, fresh),
+                super::restore::Automatic::Yield(decision) => {
+                    self.yield_lighting(decision);
+                    return Ok(());
+                }
+                super::restore::Automatic::Refused(_) => return end(),
+            }
+        };
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
         let (storage, fresh) = match self.capture_intent(&sid, session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if super::super::is_fatal_admission(&error) => return Err(error),
@@ -612,7 +698,7 @@ impl Runtime {
             Err(_) => return end(),
         };
         // Consumed before the write.
-        lighting.recovery.borrow_mut().take();
+        lighting.candidate.borrow_mut().take();
         lighting.republish.set(true);
         let applied = self
             .apply_at(
@@ -649,6 +735,12 @@ impl Runtime {
     pub(in super::super::super) fn take_lighting_republish(&self) -> bool {
         self.lighting.republish.replace(false)
     }
+    /// The lighting ownership's message to publish (a yield, a pause or a
+    /// restore), once.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(in super::super::super) fn take_lighting_notice(&self) -> Option<&'static str> {
+        self.lighting.ownership.take_notice()
+    }
 }
 
 #[cfg(test)]
@@ -673,7 +765,7 @@ impl Runtime {
     }
     /// Whether an automatic recovery is owed.
     pub(in super::super::super) fn recovery_owed_for_tests(&self) -> bool {
-        self.lighting.recovery.borrow().is_some()
+        self.lighting.owed_recovery().is_some()
     }
     /// A frame of the owned renderer ended it, as `end_faulted` does.
     pub(in super::super::super) fn end_faulted_for_tests(&self, unwritten: Unwritten) {

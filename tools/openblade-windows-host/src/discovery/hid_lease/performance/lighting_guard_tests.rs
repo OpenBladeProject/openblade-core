@@ -460,3 +460,94 @@ fn the_host_lighting_input_builds_no_command() {
     assert_eq!(SETTER_USERS.len(), 3);
     assert_eq!(MATRIX_SETTER_USERS.len(), 3);
 }
+
+/// The lighting ownership and restore (slice L4e) writes only through the one
+/// recipe owner's `apply_target` and the capture it chooses: it names no
+/// report, command ID, setter, job, frame encoder, handle or write permit, so
+/// no command is added and the allowlists above stay the only builders of a
+/// setter, a matrix frame or a job.
+#[test]
+fn the_lighting_restore_builds_no_command() {
+    const FILE: &str = "tools/openblade-windows-host/src/windows/scm/installed/lighting_restore.rs";
+    const DEVICE: [&str; 15] = [
+        "RazerReport",
+        "LightingSet",
+        "LightingJob",
+        "LightingTarget",
+        "MatrixStream",
+        "MatrixReport",
+        "TransitionSet",
+        "encode_feature_report",
+        "Permit",
+        "submit",
+        "submit_frame",
+        "MATRIX_COMMAND",
+        "MATRIX_CLASS",
+        "MATRIX_STREAM",
+        "ReportId",
+    ];
+    let text = fs::read_to_string(root().join(FILE)).unwrap();
+    let production = production(&text);
+    for ident in DEVICE {
+        assert!(!names(production, ident), "{FILE} names {ident}");
+    }
+    assert!(!production.contains(".mutate("), "{FILE} mutates");
+    assert!(
+        !production.contains("0x0B") && !production.contains("0x0b"),
+        "{FILE}"
+    );
+    for needed in [
+        "fn capture_automatic",
+        "fn yield_lighting",
+        "fn restore_lighting",
+    ] {
+        assert!(
+            production.contains(needed),
+            "the scan is truncated before {needed}"
+        );
+    }
+    assert_eq!(JOB_USERS.len(), 2);
+    assert_eq!(SETTER_USERS.len(), 3);
+    assert_eq!(MATRIX_SETTER_USERS.len(), 3);
+}
+
+/// The captures that admit a locked console session and, with the user's
+/// override policy, a present competing controller (`Capture::Lighting`,
+/// `Capture::BesideFrame`) are chosen only by the lighting ownership
+/// (`Runtime::capture_automatic`) and built only by the capture factory, so
+/// no thermal, battery or other writer can reach them. Documentation may
+/// name them.
+#[test]
+fn only_the_lighting_ownership_chooses_the_lighting_captures() {
+    let root = root();
+    let mut files = Vec::new();
+    sources(&root.join("tools/openblade-windows-host/src"), &mut files);
+    let mut users = Vec::new();
+    for file in &files {
+        let text = fs::read_to_string(file).unwrap();
+        // Code only: documentation may name the captures.
+        let code = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .any(|line| {
+                line.contains("Capture::Lighting") || line.contains("Capture::BesideFrame")
+            });
+        if code {
+            users.push(
+                file.strip_prefix(&root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    users.sort();
+    assert_eq!(
+        users,
+        [
+            "tools/openblade-windows-host/src/windows/scm/installed/lighting_restore.rs",
+            "tools/openblade-windows-host/src/windows/scm/installed/thermal_mutation.rs",
+        ]
+    );
+}

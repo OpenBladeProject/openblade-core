@@ -51,6 +51,14 @@ struct Identity {
     /// it but a `FrameGuard`, whose frames the console session's own Agent
     /// keeps drawing while the session is locked (Q7).
     unlocked: bool,
+    /// Whether a present competing controller or a detection warning is
+    /// admitted rather than refused: only an automatic lighting write with
+    /// the user's override policy on (`LightingGuard`, Q2). Every other
+    /// capture refuses it.
+    beside_controller: bool,
+    /// What the last admission of a `beside_controller` identity sampled: a
+    /// controller named or detection incomplete (`Fresh::beside_competitor`).
+    beside: std::sync::atomic::AtomicBool,
     controllers:
         Mutex<openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission>,
 }
@@ -85,6 +93,8 @@ impl Identity {
                 identity.authentication.HighPart,
             ),
             unlocked: true,
+            beside_controller: false,
+            beside: std::sync::atomic::AtomicBool::new(false),
             controllers: Mutex::new(
                 openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
             ),
@@ -99,6 +109,8 @@ impl Identity {
             session: self.session,
             authentication: self.authentication,
             unlocked: self.unlocked,
+            beside_controller: self.beside_controller,
+            beside: std::sync::atomic::AtomicBool::new(false),
             controllers: Mutex::new(
                 openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
             ),
@@ -156,13 +168,15 @@ impl Identity {
                 .map_err(|_| Denial::Admission)?
         } else {
             self.origin.committed().map_err(|_| Denial::Admission)?
-        } || crate::console_session::observe() != Some(self.session)
-        {
+        } {
             return Err(Denial::Admission);
         }
-        if self.unlocked && !session_unlocked(self.session) {
-            return Err(Denial::LockedSession);
-        }
+        console_admits(
+            self.session,
+            crate::console_session::observe(),
+            self.unlocked,
+            session_unlocked,
+        )?;
         let identity = session_identity(self.session).map_err(|_| Denial::Admission)?;
         if !identity.primary
             || identity.session != self.session
@@ -174,7 +188,24 @@ impl Identity {
         {
             return Err(Denial::Admission);
         }
-        power_and_controllers(&self.controllers)?;
+        if self.beside_controller {
+            // The user's policy admits a competing controller (Q2): the AC
+            // line status is still required, and the inventory is still read,
+            // fresh, so the writer knows what it wrote beside.
+            power_known()?;
+            let presence = self
+                .controllers
+                .lock()
+                .map_err(|_| Denial::Admission)?
+                .fresh_presence();
+            self.beside.store(
+                presence
+                    != openblade_platform_windows::controller_presence::admission::Presence::Absent,
+                std::sync::atomic::Ordering::Release,
+            );
+        } else {
+            power_and_controllers(&self.controllers)?;
+        }
         // Mutable callback fencing cannot revive an earlier operation. A new
         // request captures a fresh epoch and rechecks every Windows supplier.
         verify().map_err(|_| Denial::Admission)?;
@@ -214,15 +245,17 @@ fn power_and_controllers(
         openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission,
     >,
 ) -> Result<(), Denial> {
+    use openblade_platform_windows::controller_presence::admission::Presence;
     power_known()?;
-    if !controllers
+    match controllers
         .lock()
         .map_err(|_| Denial::Admission)?
-        .confirms_fresh_absence()
+        .fresh_presence()
     {
-        return Err(Denial::CompetingController);
+        Presence::Absent => Ok(()),
+        Presence::Controller => Err(Denial::CompetingController),
+        Presence::Warning => Err(Denial::DetectionWarning),
     }
-    Ok(())
 }
 /// A known AC line status. This excludes an unknown coarse source only; typed
 /// 07/8C independently decides sufficient versus limited adapter.
@@ -232,6 +265,25 @@ fn power_known() -> Result<(), Denial> {
     // SAFETY: writable native output.
     if unsafe { GetSystemPowerStatus(&mut status) } == 0 || status.ACLineStatus > 1 {
         return Err(Denial::Admission);
+    }
+    Ok(())
+}
+/// The console-session part of an admission: the captured session must be
+/// the active console session, and, unless the capture admits a locked
+/// console (a frame's clean reading, Q7, and the automatic lighting writes,
+/// L4b F2), unlocked. Another session, or none, is always refused.
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
+fn console_admits(
+    session: u32,
+    console: Option<u32>,
+    unlocked: bool,
+    is_unlocked: impl FnOnce(u32) -> bool,
+) -> Result<(), Denial> {
+    if console != Some(session) {
+        return Err(Denial::Admission);
+    }
+    if unlocked && !is_unlocked(session) {
+        return Err(Denial::LockedSession);
     }
     Ok(())
 }
@@ -245,8 +297,12 @@ pub(super) enum Denial {
     /// The console session is locked, or its lock state could not be read
     /// (a failed or non-active session query).
     LockedSession,
-    /// Fresh competing-controller absence was not confirmed.
+    /// A competing controller was named.
     CompetingController,
+    /// Fresh competing-controller absence was not confirmed, and no
+    /// controller was named: detection failed, was incomplete or ran too
+    /// long, which managed reads as a controller that may own the device.
+    DetectionWarning,
 }
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 impl Denial {
@@ -258,6 +314,7 @@ impl Denial {
         match self {
             Self::Admission => deny(),
             Self::CompetingController => super::thermal_mutation::competing_controller(),
+            Self::DetectionWarning => super::thermal_mutation::controller_detection_warning(),
             Self::LockedSession => super::thermal_mutation::locked_session(),
         }
     }
@@ -295,6 +352,40 @@ impl WindowsGuard {
         guard.verify_health()?;
         proof.map_err(Denial::error)?;
         Ok(guard)
+    }
+    /// A lighting capture (`FrameGuard`, `LightingGuard`): `capture`,
+    /// except that the active console session may be locked, and, with
+    /// `beside_controller`, a present competing controller is admitted and
+    /// recorded. The session must still be the console's, with the same
+    /// primary SID and logon; another session is refused.
+    #[cfg(feature = "service-lighting-v1")]
+    fn capture_lighting(
+        origin: Arc<Origin>,
+        custody: Arc<dyn ReadCustody>,
+        sid: String,
+        session: u32,
+        beside_controller: bool,
+    ) -> io::Result<Self> {
+        let mut identity = Identity::new(origin, custody, sid, session)?;
+        identity.unlocked = false;
+        identity.beside_controller = beside_controller;
+        let lifecycle = identity.origin.lifecycle.active().ok_or_else(deny)?;
+        let guard = Self {
+            identity,
+            lifecycle,
+        };
+        let proof = guard.admit_for(false);
+        guard.verify_health()?;
+        proof.map_err(Denial::error)?;
+        Ok(guard)
+    }
+    /// Whether the last admission of a `beside_controller` capture sampled
+    /// a competing controller or a detection warning.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(super) fn beside_competitor(&self) -> bool {
+        self.identity
+            .beside
+            .load(std::sync::atomic::Ordering::Acquire)
     }
     /// A capture that admits storing request intent and nothing else: every
     /// check of `capture` but the lifecycle epoch
@@ -577,17 +668,20 @@ impl FrameGuard {
         sid: String,
         session: u32,
     ) -> io::Result<Arc<Self>> {
-        let mut identity = Identity::new(origin, custody, sid, session)?;
-        identity.unlocked = false;
-        let lifecycle = identity.origin.lifecycle.active().ok_or_else(deny)?;
-        let guard = WindowsGuard {
-            identity,
-            lifecycle,
-        };
-        let proof = guard.admit_for(false);
-        guard.verify_health()?;
-        proof.map_err(Denial::error)?;
-        Ok(Arc::new(Self(guard)))
+        WindowsGuard::capture_lighting(origin, custody, sid, session, false)
+            .map(|guard| Arc::new(Self(guard)))
+    }
+    /// A clean reading with the user's override policy on: a present
+    /// competing controller does not refuse it (Q2).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(super) fn capture_beside(
+        origin: Arc<Origin>,
+        custody: Arc<dyn ReadCustody>,
+        sid: String,
+        session: u32,
+    ) -> io::Result<Arc<Self>> {
+        WindowsGuard::capture_lighting(origin, custody, sid, session, true)
+            .map(|guard| Arc::new(Self(guard)))
     }
     pub(super) fn verify_health(&self) -> io::Result<()> {
         self.0.verify_health()
@@ -600,6 +694,37 @@ impl FrameGuard {
     }
     pub(super) fn authorize_frame(&self) -> Option<ReadAdmission> {
         self.0.authorize_frame()
+    }
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(super) fn beside_competitor(&self) -> bool {
+        self.0.beside_competitor()
+    }
+}
+/// An automatic lighting write's admission (`Capture::Lighting`): a
+/// `WindowsGuard` whose console session may be locked (L4b F2: managed
+/// writes lighting whatever the lock, as Q7 admitted for frames) and, only
+/// with the user's saved override policy on, whose competing-controller
+/// check admits and records a present controller (Q2). Each `authorize`
+/// keeps every other check fresh: origin and package trust, the lifecycle
+/// epoch, the console session, the primary SID and logon, a known AC line
+/// status and the custody. It exposes no owned-stop or settle admission, so
+/// no fan or Stop path can use it, and the thermal capture keeps its lock and
+/// controller refusals.
+#[cfg(feature = "service-lighting-restore-v1")]
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
+pub(super) struct LightingGuard(pub(super) WindowsGuard);
+#[cfg(feature = "service-lighting-restore-v1")]
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
+impl LightingGuard {
+    pub(super) fn capture(
+        origin: Arc<Origin>,
+        custody: Arc<dyn ReadCustody>,
+        sid: String,
+        session: u32,
+        beside_controller: bool,
+    ) -> io::Result<Arc<Self>> {
+        WindowsGuard::capture_lighting(origin, custody, sid, session, beside_controller)
+            .map(|guard| Arc::new(Self(guard)))
     }
 }
 /// A stream frame's admission over its suppliers, in order
@@ -1097,6 +1222,32 @@ mod tests {
                 Some(true)
             );
         }
+    }
+
+    /// The automatic lighting writes and a frame's clean reading admit the
+    /// console session while it is locked; every capture refuses another
+    /// session or none, and the thermal capture keeps its lock refusal.
+    #[test]
+    fn only_the_console_session_is_admitted_and_only_lighting_while_locked() {
+        let locked = |_| false;
+        let open = |_| true;
+        // A lighting capture (`unlocked` false).
+        assert_eq!(console_admits(2, Some(2), false, locked), Ok(()));
+        assert_eq!(
+            console_admits(2, Some(3), false, open),
+            Err(Denial::Admission)
+        );
+        assert_eq!(console_admits(2, None, false, open), Err(Denial::Admission));
+        // Every other capture.
+        assert_eq!(
+            console_admits(2, Some(2), true, locked),
+            Err(Denial::LockedSession)
+        );
+        assert_eq!(console_admits(2, Some(2), true, open), Ok(()));
+        assert_eq!(
+            console_admits(2, Some(3), true, open),
+            Err(Denial::Admission)
+        );
     }
 
     /// Q7: a frame needs the console session the reading was taken for, locked

@@ -31,9 +31,11 @@
 //!   read, which carries every public member.
 use super::*;
 use crate::installed::readiness::thermal_mutation::profiles::Updated;
-use crate::installed::readiness::{
-    thermal_mutation::{is_competing_controller, is_locked_session},
-    thermal_storage::{Foreground, PreferencesSave, QUARANTINE_BLOCKED},
+// The restore slice's automatic capture tells these apart itself.
+#[cfg(not(feature = "service-lighting-restore-v1"))]
+use crate::installed::readiness::thermal_mutation::{is_competing_controller, is_locked_session};
+use crate::installed::readiness::thermal_storage::{
+    Foreground, PreferencesSave, QUARANTINE_BLOCKED,
 };
 use openblade_domain::automation::UNCLASSIFIED_EXTERNAL;
 use openblade_domain::lighting_policy::{
@@ -317,8 +319,29 @@ impl Runtime {
                 policy::SUPPRESSION_DEFERRED_LOW_POWER,
             ));
         }
+        // The automatic lighting capture: the console session's own change is
+        // written while it is locked, as managed writes it, and the user's
+        // override policy admits a present controller (Q2). Without it,
+        // another controller's presence is managed's yield, which records the
+        // change and applies nothing.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let (storage, fresh) =
+            match self.capture_automatic(sid, session, reader.custody(), false)? {
+                super::restore::Automatic::Write(storage, fresh) => (storage, fresh),
+                super::restore::Automatic::Yield(_) => {
+                    return Ok(self.defer_suppression(
+                        reason,
+                        suppressed,
+                        policy::SUPPRESSION_DEFERRED_EXTERNAL,
+                    ));
+                }
+                super::restore::Automatic::Refused(error) => {
+                    return Ok(Lit::refused(unavailable(&error)));
+                }
+            };
         // The write capture. Another controller's presence is managed's
         // yield, which records the change and applies nothing.
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
         let (storage, fresh) = match self.capture_intent(sid, session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -482,6 +505,10 @@ impl Runtime {
             }
         };
         let message = stored.then(|| policy::override_policy_message(enabled));
+        // Managed `AcknowledgeIntentionalWithoutReadback(Lighting)` when the
+        // policy is enabled: the lighting latch clears.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let stored = stored | (enabled && self.set_lighting_drift(false));
         let done = |outcome: Outcome, publish: bool| {
             Ok((
                 Lit {
@@ -507,7 +534,34 @@ impl Runtime {
                 false,
             );
         }
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
         let captured = self.capture_intent(sid, session, reader.custody());
+        // With the restore slice both go through the automatic lighting
+        // capture, after the save: enabling reapplies beside a present
+        // controller (Q2) and for the locked console session, and disabling
+        // yields as managed's predicates say (`yield_lighting`).
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let captured = {
+            let owned = self.lighting.renderer().is_some();
+            use super::restore::Automatic;
+            match (
+                enabled,
+                self.capture_automatic(sid, session, reader.custody(), false)?,
+            ) {
+                (true, Automatic::Write(storage, fresh)) => Ok((storage, fresh)),
+                (true, Automatic::Refused(error)) => Err(error),
+                // The policy just saved on yields to nothing; an unreadable
+                // save refuses the reapply.
+                (true, Automatic::Yield(_)) => Err(io::ErrorKind::PermissionDenied.into()),
+                (false, Automatic::Yield(decision)) => {
+                    self.yield_lighting(decision);
+                    let released = owned && self.lighting.renderer().is_none();
+                    return done(reply(policy::OVERRIDE_POLICY_DISABLED), released);
+                }
+                (false, _) => return done(reply(policy::OVERRIDE_POLICY_DISABLED), false),
+            }
+        };
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
         if !enabled {
             // Managed `RefreshControllerPresenceAndRelinquishLightingAsync`:
             // with the policy off, another controller owns the keyboard, so
@@ -544,8 +598,6 @@ impl Runtime {
                 message,
             ));
         }
-        // `AcknowledgeIntentionalWithoutReadback(Lighting)` clears the
-        // external-change latch, which no native path sets yet.
         let power = match self
             .classify_power(reader, &storage, &fresh, deadline)
             .await?

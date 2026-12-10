@@ -615,6 +615,10 @@ struct Custody {
     // refuses them with the typed `competing_controller` error, as
     // `WindowsGuard::capture` does, and every fresh authorization refuses.
     controller: AtomicBool,
+    // With `controller`: detection is incomplete rather than a controller
+    // named, so the factory refuses with the typed detection warning.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    controller_warning: AtomicBool,
     // A fatal admission error in the storage-only capture alone.
     #[cfg(feature = "service-profile-triggers-v1")]
     storage_fatal: AtomicBool,
@@ -687,6 +691,8 @@ impl Custody {
             full_authorizations: AtomicUsize::new(0),
             fresh_refuse: AtomicBool::new(false),
             controller: AtomicBool::new(false),
+            #[cfg(feature = "service-lighting-restore-v1")]
+            controller_warning: AtomicBool::new(false),
             #[cfg(feature = "service-profile-triggers-v1")]
             storage_fatal: AtomicBool::new(false),
             fatal_health: AtomicBool::new(false),
@@ -1044,6 +1050,45 @@ impl Fresh for Custody {
             .authorize_owned_stop()
             .ok_or(io::ErrorKind::PermissionDenied)?;
         Ok(Arc::new(fresh))
+    }
+}
+/// Test model of a policy-on lighting capture (`LightingGuard` and
+/// `FrameGuard::capture_beside`): the custody's write admission with a
+/// present competing controller admitted and recorded, and, in scoped mode,
+/// the captured console session. A locked console is admitted.
+#[cfg(feature = "service-lighting-restore-v1")]
+struct BesideFresh {
+    custody: Arc<Custody>,
+    session: u32,
+}
+#[cfg(feature = "service-lighting-restore-v1")]
+impl Fresh for BesideFresh {
+    fn on_battery(&self) -> Option<bool> {
+        Fresh::on_battery(self.custody.as_ref())
+    }
+    fn power_generation(&self) -> Option<u64> {
+        Fresh::power_generation(self.custody.as_ref())
+    }
+    fn verify_health(&self) -> io::Result<()> {
+        Fresh::verify_health(self.custody.as_ref())
+    }
+    fn authorize(&self) -> Option<ReadAdmission> {
+        let c = &self.custody;
+        if c.fresh_refuse.load(Ordering::Acquire)
+            || c.fatal_health.load(Ordering::Acquire)
+            || c.current_session.load(Ordering::Acquire) != self.session as usize
+            || (c.scoped_fresh.load(Ordering::Acquire)
+                && !c.current_console.load(Ordering::Acquire))
+        {
+            return None;
+        }
+        ReadCustody::authorize(c.as_ref())
+    }
+    fn authorize_frame(&self) -> Option<ReadAdmission> {
+        Fresh::authorize_frame(self.custody.as_ref())
+    }
+    fn beside_competitor(&self) -> bool {
+        self.custody.controller.load(Ordering::Acquire)
     }
 }
 /// Test model of `WindowsGuard::capture_settle`: the owner's SID, session and
@@ -1674,18 +1719,57 @@ impl Rig {
                 return Ok((storage.clone(), fresh.clone()));
             }
             // A frame capture admits a locked console session (Q7,
-            // `FrameGuard`); every other lock refusal below is unchanged.
+            // `FrameGuard`), and so does the automatic lighting capture
+            // (`LightingGuard`); every other lock refusal below is unchanged.
             #[cfg(feature = "service-lighting-v1")]
             let locked_ok =
                 admission == crate::installed::readiness::thermal_mutation::Capture::Frame;
             #[cfg(not(feature = "service-lighting-v1"))]
             let locked_ok = false;
+            // The policy-on lighting captures admit a present controller (Q2).
+            #[cfg(feature = "service-lighting-restore-v1")]
+            let (locked_ok, beside) = {
+                use crate::installed::readiness::thermal_mutation::Capture;
+                (
+                    locked_ok
+                        || matches!(admission, Capture::Lighting { .. } | Capture::BesideFrame),
+                    matches!(
+                        admission,
+                        Capture::Lighting {
+                            beside_controller: true
+                        } | Capture::BesideFrame
+                    ),
+                )
+            };
+            #[cfg(not(feature = "service-lighting-restore-v1"))]
+            let beside = false;
             let _ = admission;
             if fresh.write_denied.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            if fresh.controller.load(Ordering::Acquire) {
+            if fresh.controller.load(Ordering::Acquire) && !beside {
+                #[cfg(feature = "service-lighting-restore-v1")]
+                if fresh.controller_warning.load(Ordering::Acquire) {
+                    return Err(
+                        crate::installed::readiness::thermal_mutation::controller_detection_warning(
+                        ),
+                    );
+                }
                 return Err(crate::installed::readiness::thermal_mutation::competing_controller());
+            }
+            #[cfg(feature = "service-lighting-restore-v1")]
+            if beside {
+                if fresh.scoped_fresh.load(Ordering::Acquire)
+                    && !fresh.current_console.load(Ordering::Acquire)
+                {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                let proof = BesideFresh {
+                    custody: fresh.clone(),
+                    session,
+                };
+                proof.authorize().ok_or(io::ErrorKind::PermissionDenied)?;
+                return Ok((storage.clone(), Arc::new(proof)));
             }
             let proof: Arc<dyn Fresh> = if fresh.pinned_fresh.load(Ordering::Acquire) {
                 Arc::new(PinnedFresh::new(fresh.clone())?)
