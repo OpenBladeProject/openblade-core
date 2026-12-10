@@ -177,8 +177,8 @@ internal sealed partial class ExperimentalBladePort
     }
 
     // Reads both stored target registers exactly, without range admission.
-    // Use it only where values are compared for equality and never written
-    // back: staged readback, and the untouched zone during entry from Automatic.
+    // Only targets-first entry uses it, where stored values outside every
+    // range are compared for equality and never written back.
     private async Task<(int First, int Second)> ReadExactStoredFanTargetsAsync(CancellationToken cancellationToken)
     {
         (ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second) =
@@ -187,6 +187,32 @@ internal sealed partial class ExperimentalBladePort
         int secondRpm = second.Span[2] * 100;
         RecordQuery("FanTargets", "Confirmed", $"Fan1StoredTargetRpm={firstRpm};Fan2StoredTargetRpm={secondRpm}");
         return (firstRpm, secondRpm);
+    }
+
+    // Entry from Automatic reads the stored targets once, with the same
+    // admission the ordinary entry always used. Admitted values keep the
+    // flags-then-targets entry unchanged; values outside every admitted range
+    // (issue #1032) select targets-first entry instead.
+    private async Task<(int First, int Second, bool Admitted)> ReadAutomaticEntryTargetsAsync(
+        CancellationToken cancellationToken)
+    {
+        if (GetExperimentalFanRange(model) is null)
+        {
+            throw new CapabilityUnavailableException("The exact model has no admitted fixed fan range.");
+        }
+        (ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second) =
+            await ReadStoredFanTargetRepliesAsync(cancellationToken).ConfigureAwait(false);
+        int firstRpm = first.Span[2] * 100;
+        int secondRpm = second.Span[2] * 100;
+        if (SupportsExperimentalFanTarget(model, firstRpm)
+            && SupportsExperimentalFanTarget(model, secondRpm))
+        {
+            RecordQuery("FanTargets", "Confirmed", $"Fan1TargetRpm={firstRpm};Fan2TargetRpm={secondRpm}");
+            return (firstRpm, secondRpm, true);
+        }
+        RecordQuery("FanTargets", "Confirmed",
+            $"Fan1StoredTargetRpm={firstRpm};Fan2StoredTargetRpm={secondRpm};OutsideAdmittedRange");
+        return (firstRpm, secondRpm, false);
     }
 
     private async Task<(ReadOnlyMemory<byte> First, ReadOnlyMemory<byte> Second)> ReadStoredFanTargetRepliesAsync(
@@ -364,24 +390,38 @@ internal sealed partial class ExperimentalBladePort
             // Automatic handback changes only the mode flag. Target-free profiles
             // do not query or invent a baseline; admitted manual target paths retain
             // independently read values so an untouched zone is never guessed.
-            // From Automatic, the stored registers are not a restoration baseline:
-            // leaving manual control is the Automatic flag handback, which writes
-            // no target, and they can hold values outside every manual range
-            // (issue #1032). Entry from Automatic therefore writes and confirms
-            // the admitted targets while both flags are still Automatic, and only
-            // then sets the manual flags, so manual control never runs on a stored
-            // value. Synapse 630 itself writes 0D/01 targets with the flag at
-            // Automatic (6737.71d0d0b36aad77ffb446.js cleanup, bytes ~1,173,202-
-            // 1,173,855). A failure before the flag writes leaves fans Automatic.
-            bool automaticEntry = targets.HasValue && baseline.Fans == FanMode.Automatic;
-            bool readTargets = targets.HasValue && !automaticEntry;
-            (int First, int Second) saved = automaticEntry
-                ? await ReadExactStoredFanTargetsAsync(cancellationToken).ConfigureAwait(false)
-                : !readTargets ? default : await ReadFanTargetsAsync(
-                    cancellationToken, curveUpdate ? sourceEnvelope : activeRange,
-                    baseline.Performance, readDynamicRange: false).ConfigureAwait(false);
+            // Entry from Automatic with admitted stored targets keeps the vendor
+            // order: manual flags, then targets. In Automatic the stored registers
+            // are not a restoration baseline (the handback writes no target) and
+            // can hold values outside every manual range (issue #1032). Only then
+            // does entry write and confirm the requested targets while both flags
+            // are still Automatic, and set the manual flags afterwards; a readback
+            // after the flags catches a flag write that replaced them. Synapse
+            // writes 0D/01 with the flag at Automatic during cleanup (product 630,
+            // 6737.71d0d0b36aad77ffb446.js, bytes ~1,173,202-1,173,855); EC
+            // retention is checked by readback, not assumed. Limiting this order
+            // to values the old order always rejected keeps every previously
+            // working entry unchanged.
+            bool targetsFirst = false;
+            bool readTargets = targets.HasValue;
+            (int First, int Second) saved = default;
+            if (targets.HasValue && baseline.Fans == FanMode.Automatic)
+            {
+                (int first, int second, bool admitted) = await ReadAutomaticEntryTargetsAsync(
+                    cancellationToken).ConfigureAwait(false);
+                saved = (first, second);
+                targetsFirst = !admitted;
+            }
+            else if (readTargets)
+            {
+                saved = await ReadFanTargetsAsync(
+                    cancellationToken,
+                    baseline.Fans == FanMode.Fixed
+                        ? curveUpdate ? sourceEnvelope : activeRange
+                        : null, baseline.Performance, readDynamicRange: false).ConfigureAwait(false);
+            }
             policy.Record("Fans", "Baseline", "Confirmed", requested: targets?.ToString() ?? "Automatic",
-                confirmed: automaticEntry
+                confirmed: targetsFirst
                     ? $"{baseline.Performance}/{baseline.Fans};Fan1StoredTargetRpm={saved.First};Fan2StoredTargetRpm={saved.Second}"
                     : !readTargets ? $"{baseline.Performance}/{baseline.Fans};Targets=NotQueried"
                     : $"{baseline.Performance}/{baseline.Fans};Fan1TargetRpm={saved.First};Fan2TargetRpm={saved.Second}");
@@ -412,7 +452,7 @@ internal sealed partial class ExperimentalBladePort
             bool acceptsStatusOnlyAck = UsesSourceBackedSetAckContract(model);
             byte baselineFlag = baseline.Fans == FanMode.Fixed ? (byte)1 : (byte)0;
             byte requestedFlag = targets.HasValue ? (byte)1 : (byte)0;
-            if (targets is { } entryTargets && automaticEntry)
+            if (targets is { } entryTargets && targetsFirst)
             {
                 saved = await WriteConfirmedTargetsAsync(entryTargets, flag: 0).ConfigureAwait(false);
             }
@@ -421,18 +461,35 @@ internal sealed partial class ExperimentalBladePort
                 foreach (byte zone in new byte[] { 1, 2 })
                 {
                     RequireWriteAdmission(fanMode: targets.HasValue ? FanMode.Fixed : FanMode.Automatic);
-                    if (automaticEntry && UsesDynamicExperimentalFanRange(model))
+                    if (targets is { } flagTargets && UsesDynamicExperimentalFanRange(model))
                     {
-                        // The targets are already written and confirmed. Never
-                        // re-project them here; a narrower fresh range stops
-                        // before this flag write instead.
                         FanSpeedRange flagRange = await ReadDynamicExperimentalFanRangeAsync(
                             cancellationToken, baseline.Performance,
                             (zone == 1 ? baselineFlag : requestedFlag, baselineFlag, zone == 2 ? requestedFlag : null))
                             .ConfigureAwait(false);
-                        if (!flagRange.Supports(saved.First) || !flagRange.Supports(saved.Second))
+                        if (targetsFirst)
                         {
-                            throw new CapabilityUnavailableException("The written targets no longer fit the fresh range before manual entry.");
+                            // The targets are already written and confirmed. Never
+                            // re-project them here; a narrower fresh range stops
+                            // before this flag write instead.
+                            if (!flagRange.Supports(saved.First) || !flagRange.Supports(saved.Second))
+                            {
+                                throw new CapabilityUnavailableException("The written targets no longer fit the fresh range before manual entry.");
+                            }
+                        }
+                        else
+                        {
+                            if (projectCurve)
+                            {
+                                targets = useDynamicMaximum
+                                    ? (flagRange.MaximumRpm, flagRange.MaximumRpm)
+                                    : (flagRange.Quantize(flagTargets.First), flagRange.Quantize(flagTargets.Second));
+                                flagTargets = targets.Value;
+                            }
+                            if (!flagRange.Supports(flagTargets.First) || !flagRange.Supports(flagTargets.Second))
+                            {
+                                throw new CapabilityUnavailableException("The targets no longer fit the fresh range before manual entry.");
+                            }
                         }
                     }
                     await RequirePresetRangedFanStateAsync(mode,
@@ -449,6 +506,9 @@ internal sealed partial class ExperimentalBladePort
                         writeAdmission: SourceUnchanged).ConfigureAwait(false);
                     submitted = true;
                 }
+                // The mode flag changes before either retained target is
+                // replaced. Accept either admitted preset range only within
+                // this staged transition; final readback remains exact.
                 ProductionPerformanceFanState entered = await ReadPerformanceAsync(
                     cancellationToken,
                     allowTransitionalFanTargets: true,
@@ -460,13 +520,13 @@ internal sealed partial class ExperimentalBladePort
                     throw new IOException("Independent fan-mode readback did not confirm the requested state.");
                 }
                 // The flag writes must not have replaced the confirmed targets.
-                if (automaticEntry
+                if (targetsFirst
                     && await ReadExactStoredFanTargetsAsync(cancellationToken).ConfigureAwait(false) != saved)
                 {
                     throw new IOException("Independent fan-target readback changed during manual entry.");
                 }
             }
-            if (targets is { } target && !automaticEntry)
+            if (targets is { } target && !targetsFirst)
             {
                 saved = await WriteConfirmedTargetsAsync(target, flag: 1).ConfigureAwait(false);
             }
@@ -531,7 +591,11 @@ internal sealed partial class ExperimentalBladePort
                     // The untouched target can belong to another reviewed preset
                     // after an Automatic transition. Its exact saved value remains
                     // independently confirmed; only new SETs use the fresh range.
-                    if (await ReadExactStoredFanTargetsAsync(cancellationToken).ConfigureAwait(false) != saved)
+                    (int First, int Second) staged = targetsFirst
+                        ? await ReadExactStoredFanTargetsAsync(cancellationToken).ConfigureAwait(false)
+                        : await ReadFanTargetsAsync(cancellationToken, expectedPerformance: baseline.Performance,
+                            readDynamicRange: false).ConfigureAwait(false);
+                    if (staged != saved)
                     {
                         throw new IOException("Independent fan-target readback did not confirm both zones.");
                     }
