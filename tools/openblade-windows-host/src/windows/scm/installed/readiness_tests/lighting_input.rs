@@ -549,7 +549,12 @@ async fn another_session_is_refused_before_the_runtime() {
         ..USER
     };
     let request = serde_json::from_slice::<Value>(&ambient_frame(2, 3, [255, 0, 0])).unwrap();
-    let response = super::super::lighting_policy::exchange_as(&rig, &request, other).await;
+    let response = tokio::time::timeout(
+        Duration::from_secs(10),
+        super::super::lighting_policy::exchange_as(&rig, &request, other),
+    )
+    .await
+    .expect("the refusal closes the connection");
     let text = String::from_utf8_lossy(&response);
     assert!(
         text.contains(r#""success":false"#)
@@ -622,7 +627,11 @@ mod connections {
             client.read_to_end(&mut rest).await.unwrap();
             assert!(rest.is_empty(), "the connection closes");
         };
-        let (served, ()) = tokio::join!(served, script);
+        let (served, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(served, script)
+        })
+        .await
+        .expect("the class lock closes the connection");
         assert!(served.is_ok());
         assert_eq!(rig.runtime.pulses_queued_for_tests(), Some(3));
         rig.stop().await;
@@ -740,4 +749,347 @@ mod connections {
         assert!(served.is_ok());
         rig.stop().await;
     }
+}
+
+async fn ownership(rig: &Rig) -> Value {
+    super::super::lighting_policy::published(rig).await["lightingRendererOwnership"].clone()
+}
+
+/// The mark that bounds a recovery lasts until the renderer the recovery
+/// drew has had a frame written: then a later transient refusal is owed its
+/// own recovery again, as managed's is, while a refusal that persists (the
+/// recovered renderer's first frame fails) stays one recovery.
+#[tokio::test]
+async fn a_written_frame_clears_the_recovered_mark() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    refuse_one_frame(&rig).await;
+    tick(&rig, Instant::now()).await;
+    assert!(rig.runtime.recovered_for_tests(), "drawn by the recovery");
+    assert_eq!(
+        send(
+            &rig,
+            "pushAmbientLightingFrame",
+            ambient_frame(3, 4, [0, 255, 0])
+        )
+        .await,
+        answer(domain::AMBIENT_APPLIED)
+    );
+    assert!(!rig.runtime.recovered_for_tests(), "a frame was written");
+    refuse_one_frame(&rig).await;
+    rig.stop().await;
+}
+
+/// The control: a renderer a user request drew anew is not a recovered one,
+/// so its first refused frame is owed a recovery.
+#[tokio::test]
+async fn a_redrawn_renderer_is_recovered_again() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    refuse_one_frame(&rig).await;
+    tick(&rig, Instant::now()).await;
+    assert!(rig.runtime.recovered_for_tests());
+    assert_eq!(set(&rig, 3, &reactive()).await, (1, RENDERED.into()));
+    assert_eq!(set(&rig, 4, &ambient()).await, (1, RENDERED.into()));
+    assert!(!rig.runtime.recovered_for_tests(), "drawn by a request");
+    refuse_one_frame(&rig).await;
+    rig.stop().await;
+}
+
+/// An animation that draws nothing (a failed random source) ends as every
+/// unwritten frame does: `Faulted`, one recovery, and none for the renderer
+/// the recovery draws when it fails the same way. The stream path.
+#[tokio::test]
+async fn a_stream_animation_that_draws_nothing_is_recovered_once() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    // Each animation gets one cycle colour: its source fails at the second
+    // cycle, 7 s after the effect starts.
+    rig.runtime.script_lighting_random(|| {
+        Box::new(ScriptedRandom {
+            indices: [3].into(),
+            seed: [7; 32],
+            draws: Arc::new(AtomicUsize::new(0)),
+        })
+    });
+    assert_eq!(set(&rig, 1, RANDOM_BREATHING).await, (1, RENDERED.into()));
+    let drawn = frames(&rig).len();
+    let (_, _, started) = due(&rig);
+    let later = started + Duration::from_secs(8);
+    tick(&rig, later).await;
+    rig.runtime.stream_frame(later).await.unwrap();
+    assert_eq!(frames(&rig).len(), drawn, "nothing was sent");
+    assert!(rig.runtime.stream_due_for_tests().is_none(), "ended");
+    assert!(rig.runtime.recovery_owed_for_tests());
+    assert!(!rig.runtime.lighting_latched_for_tests());
+    tick(&rig, Instant::now()).await;
+    assert_eq!(frames(&rig).len(), drawn + 1, "the recovery drew");
+    assert!(rig.runtime.recovered_for_tests());
+    // The recovered renderer fails the same way at its second cycle.
+    let (_, _, started) = rig.runtime.stream_due_for_tests().expect("recovered");
+    let later = started + Duration::from_secs(8);
+    tick(&rig, later).await;
+    rig.runtime.stream_frame(later).await.unwrap();
+    assert!(rig.runtime.stream_due_for_tests().is_none());
+    assert!(!rig.runtime.recovery_owed_for_tests(), "owes none");
+    let after = (frames(&rig).len(), written(&rig));
+    for _ in 0..3 {
+        tick(&rig, Instant::now()).await;
+    }
+    assert_eq!((frames(&rig).len(), written(&rig)), after, "no loop");
+    assert_eq!(ownership(&rig).await, 9, "Faulted until the next request");
+    rig.stop().await;
+}
+
+/// The same end through the input path: a mute redraw whose animation draws
+/// nothing replies Failed, restores the flag and owes one recovery.
+#[tokio::test]
+async fn an_input_animation_that_draws_nothing_is_recovered_once() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    rig.runtime.script_lighting_random(|| {
+        Box::new(ScriptedRandom {
+            indices: [3].into(),
+            seed: [7; 32],
+            draws: Arc::new(AtomicUsize::new(0)),
+        })
+    });
+    assert_eq!(set(&rig, 1, RANDOM_BREATHING).await, (1, RENDERED.into()));
+    let drawn = frames(&rig).len();
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(8)).await;
+    tick(&rig, Instant::now()).await;
+    assert_eq!(
+        send(&rig, "setPlaybackMuteIndicator", mute(2, true)).await,
+        answer(domain::MUTE_FAILED)
+    );
+    assert_eq!(frames(&rig).len(), drawn, "nothing was sent");
+    assert!(rig.runtime.stream_due_for_tests().is_none(), "ended");
+    assert!(rig.runtime.recovery_owed_for_tests());
+    assert!(!rig.runtime.lighting_latched_for_tests());
+    assert_eq!(ownership(&rig).await, 9);
+    tick(&rig, Instant::now()).await;
+    assert_eq!(frames(&rig).len(), drawn + 1, "the recovery drew");
+    assert!(rig.runtime.recovered_for_tests());
+    rig.stop().await;
+}
+
+/// A session frame answered Busy is not stored: a later redraw of what the
+/// animation holds does not draw it.
+#[tokio::test]
+async fn a_busy_session_frame_stores_nothing() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    let held = rig.runtime.hold_lighting_gate_for_tests();
+    assert_eq!(
+        send(
+            &rig,
+            "pushAmbientLightingFrame",
+            ambient_frame(2, 3, [255, 0, 0])
+        )
+        .await,
+        answer(domain::INPUT_BUSY)
+    );
+    drop(held);
+    // A fresh clean reading, then a mute redraw of what the animation holds.
+    tick(&rig, Instant::now()).await;
+    let drawn = frames(&rig).len();
+    assert_eq!(
+        send(&rig, "setPlaybackMuteIndicator", mute(3, true)).await,
+        answer(domain::mute_applied(true))
+    );
+    assert_eq!(frames(&rig).len(), drawn + 1, "the redraw drew");
+    assert!(
+        last(&rig)
+            .slots()
+            .iter()
+            .enumerate()
+            .all(|(slot, color)| slot == 2 || *color != RED),
+        "a Busy frame was stored and drawn later"
+    );
+    rig.stop().await;
+}
+
+/// A mute change answered Busy leaves no flag, so a later frame does not draw
+/// the indicator, and its reply says the indicator was not changed.
+#[tokio::test]
+async fn a_busy_mute_sets_no_flag() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    let held = rig.runtime.hold_lighting_gate_for_tests();
+    let started = Instant::now();
+    assert_eq!(
+        send(&rig, "setPlaybackMuteIndicator", mute(2, true)).await,
+        answer(domain::MUTE_BUSY)
+    );
+    assert!(started.elapsed() >= Duration::from_millis(450));
+    drop(held);
+    tick(&rig, Instant::now()).await;
+    let drawn = frames(&rig).len();
+    assert_eq!(
+        send(
+            &rig,
+            "pushAmbientLightingFrame",
+            ambient_frame(3, 5, [0, 255, 0])
+        )
+        .await,
+        answer(domain::AMBIENT_APPLIED)
+    );
+    assert_eq!(frames(&rig).len(), drawn + 1, "the push drew");
+    assert_ne!(last(&rig).slots()[2], RED, "a Busy mute left its flag");
+    rig.stop().await;
+}
+
+/// L1: a recovery owed when a suspend and a resume both arrive before the
+/// next origin tick finds the gate free is cleared: nothing owns the
+/// keyboard, so no renderer's boundary generation notices it, and the
+/// recovery carries its own.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn a_recovery_owed_across_a_boundary_no_tick_saw_is_dropped() {
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+    const SUSPEND: u32 = 4;
+    const RESUME: u32 = 18;
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_low_power(move || custody.lifecycle.low_power());
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    refuse_one_frame(&rig).await;
+    rig.custody.scoped_fresh.store(true, Ordering::Release);
+    rig.custody.lifecycle.ingress(POWER, SUSPEND);
+    rig.custody.lifecycle.ingress(POWER, RESUME);
+    rig.custody.scoped_fresh.store(false, Ordering::Release);
+    assert!(rig.runtime.recovery_owed_for_tests());
+    let before = (frames(&rig).len(), written(&rig));
+    tick(&rig, Instant::now()).await;
+    assert_eq!((frames(&rig).len(), written(&rig)), before, "no write");
+    assert!(!rig.runtime.recovery_owed_for_tests(), "dropped");
+    rig.stop().await;
+}
+
+/// T-a: the Fan Stop fences of the input. While the guardian blocks ordinary
+/// hardware a pulse, a session frame and a mute change draw nothing, and a
+/// fence that arrives while a request waits on the gate still stops its
+/// frame (the check after the wait, not only the ladder's).
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod fenced {
+    use super::super::super::fan_stop_guardian::{Guarded, guarded};
+    use super::*;
+
+    async fn owned(settings: &str) -> Guarded {
+        let guarded = guarded();
+        lit(&guarded.rig, [0x40, 1, 0]);
+        assert_eq!(set(&guarded.rig, 1, settings).await, (1, RENDERED.into()));
+        guarded
+    }
+
+    #[tokio::test]
+    async fn a_pulse_is_refused_while_the_guardian_blocks_hardware() {
+        let guarded = owned(&reactive()).await;
+        let lease = guarded
+            .rig
+            .reader
+            .delegate_fan_stop()
+            .await
+            .expect("a delegation");
+        let reply = send(&guarded.rig, "pulseReactiveKey", pulse(2, 5)).await;
+        assert_eq!(
+            reply,
+            (
+                2,
+                "Key-triggered lighting input is blocked while laptop controls are unavailable."
+                    .into()
+            )
+        );
+        assert_eq!(guarded.rig.runtime.pulses_queued_for_tests(), Some(0));
+        drop(lease);
+        assert_eq!(
+            send(&guarded.rig, "pulseReactiveKey", pulse(3, 5)).await,
+            answer(domain::PULSE_APPLIED)
+        );
+        guarded.rig.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_frame_and_a_mute_are_refused_while_the_guardian_blocks_hardware() {
+        let guarded = owned(&ambient()).await;
+        let rig = &guarded.rig;
+        let drawn = frames(rig).len();
+        let lease = rig.reader.delegate_fan_stop().await.expect("a delegation");
+        let frame = send(
+            rig,
+            "pushAmbientLightingFrame",
+            ambient_frame(2, 3, [255, 0, 0]),
+        )
+        .await;
+        assert_eq!(
+            frame,
+            (
+                2,
+                "Ambient Awareness is blocked while laptop controls are unavailable.".into()
+            )
+        );
+        let muted = send(rig, "setPlaybackMuteIndicator", mute(3, true)).await;
+        assert_eq!(
+            muted,
+            (
+                2,
+                "Playback mute indication is blocked while laptop controls are unavailable.".into()
+            )
+        );
+        assert_eq!(frames(rig).len(), drawn, "nothing drew");
+        drop(lease);
+        rig.stop().await;
+    }
+
+    /// The fence arrives after the ladder admitted the request and before it
+    /// has the gate: the frame is still not drawn.
+    #[tokio::test]
+    async fn a_fence_that_arrives_while_a_frame_waits_on_the_gate_stops_it() {
+        let guarded = owned(&ambient()).await;
+        let rig = &guarded.rig;
+        let drawn = frames(rig).len();
+        let held = rig.runtime.hold_lighting_gate_for_tests();
+        let request = send(
+            rig,
+            "pushAmbientLightingFrame",
+            ambient_frame(2, 3, [255, 0, 0]),
+        );
+        let fence = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let lease = rig.reader.delegate_fan_stop().await.expect("a delegation");
+            drop(held);
+            lease
+        };
+        let (reply, lease) = tokio::join!(request, fence);
+        assert_ne!(reply, answer(domain::AMBIENT_APPLIED), "{reply:?}");
+        assert_ne!(reply, answer(domain::INPUT_BUSY), "the gate was freed");
+        assert_eq!(frames(rig).len(), drawn, "nothing drew");
+        drop(lease);
+        rig.stop().await;
+    }
+}
+
+/// The control for the boundary check: with a lifecycle reading composed and
+/// no suspend or resume since the frame failed, the recovery still runs.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn a_recovery_under_an_unchanged_boundary_runs() {
+    let rig = Rig::new(MemoryFiles::default());
+    lit(&rig, [0x40, 1, 0]);
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_low_power(move || custody.lifecycle.low_power());
+    assert_eq!(set(&rig, 1, &ambient()).await, (1, RENDERED.into()));
+    let drawn = refuse_one_frame(&rig).await;
+    tick(&rig, Instant::now()).await;
+    assert!(!rig.runtime.recovery_owed_for_tests());
+    assert_eq!(frames(&rig).len(), drawn + 1, "the recovery drew");
+    rig.stop().await;
 }

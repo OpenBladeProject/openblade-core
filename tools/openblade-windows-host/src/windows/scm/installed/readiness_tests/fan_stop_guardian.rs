@@ -54,15 +54,15 @@ impl Power for CustodyPower {
 /// A framed rig with the guardian controller composed over the scripted
 /// client, on a Balanced device whose adapter is limited, with the reader's
 /// supply query reading Windows power from the rig's custody.
-struct Guarded {
-    rig: Rig,
+pub(super) struct Guarded {
+    pub(super) rig: Rig,
     client: Arc<Client>,
     continuity: Arc<FanStopContinuity>,
     ended: Arc<AtomicBool>,
     mailbox: MailboxSource,
 }
 
-fn guarded() -> Guarded {
+pub(super) fn guarded() -> Guarded {
     let files = MemoryFiles::default();
     files.profiles(1);
     guarded_over(files)

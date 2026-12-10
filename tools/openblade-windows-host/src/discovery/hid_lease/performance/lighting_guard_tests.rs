@@ -82,12 +82,31 @@ fn names(text: &str, ident: &str) -> bool {
     })
 }
 
-/// A file's production text: everything before its trailing test items (the
+/// A file's production text: everything before its trailing test item (the
 /// last `#[cfg(test)]` at column 0), so a test-only field, helper or module
-/// declared earlier never hides the production code after it.
+/// declared earlier never hides the production code after it. It fails
+/// closed: the stripped tail must be that one item, so production code placed
+/// after the last test item is a failure and not an unscanned blind spot.
 fn production(text: &str) -> &str {
-    text.rsplit_once("\n#[cfg(test)]\n")
-        .map_or(text, |(head, _)| head)
+    let Some((head, tail)) = text.rsplit_once("\n#[cfg(test)]\n") else {
+        return text;
+    };
+    // The item's own attributes and body: its column-0 lines other than
+    // attributes, closers and comments name it, and only one may.
+    let items = tail
+        .lines()
+        .filter(|line| {
+            !line.is_empty()
+                && !line.starts_with(|c: char| c.is_whitespace() || matches!(c, '}' | ')' | ']'))
+                && !line.starts_with("#[")
+                && !line.starts_with("//")
+        })
+        .count();
+    assert_eq!(
+        items, 1,
+        "the text after the last #[cfg(test)] is not one test item"
+    );
+    head
 }
 
 fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
