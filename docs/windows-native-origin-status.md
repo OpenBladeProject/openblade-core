@@ -184,7 +184,11 @@ admission avoids depending on such an open (#1022):
   DACL, which grants Users read. Setup replaces exactly that inherited
   descriptor with the private one before it takes the lock. It opens the lock
   without data access, so no share mode refuses it, and with
-  `FILE_COMPLETE_IF_OPLOCKED`, so it does not wait for a user's oplock break. A
+  `FILE_COMPLETE_IF_OPLOCKED`, so the open does not wait for a user's oplock
+  break. Its DACL write breaks a read and handle-caching oplock that a user
+  took through an attribute-only or read open, and waits for it within the
+  one-second publication bound; a holder that never acknowledges fails the
+  move as contention (742) and leaves the legacy descriptor for the next run. A
   rerun leaves a private lock unchanged, and any other descriptor refuses and is
   preserved. A user's handle opened before the change keeps its access until it
   is closed; an oplock break it does not acknowledge makes a later
@@ -372,14 +376,29 @@ root, so builds that check the root's exact entries never see it:
   A private custody record keeps its own explicit recipe.
 - The rename by handle then moves the file into place in one step. A user who
   learns the file's random name, for example from a change notification, can
-  open it by path once it has its record's DACL and hold it; that only makes
-  the rename fail as contention, and the file stays in staging.
+  open it by path once it has its record's DACL and hold it, and a reviewer's
+  test won that race every time. The rename then fails as contention and the
+  file stays in staging, not in the record folder.
 
-Anything left in the staging directory grants nothing and is never read as
-evidence; Setup's uninstall removes it with the machine-data folder. Stores
-whose folders standard users cannot list, such as the handoff storage, still
-stage beside their records. A `receipt-*.tmp` that an earlier build left in
-the native root still fences admission until it is removed by hand.
+Staging removes the kept file, not the failure. What a held publication means
+to its caller is unchanged: a native epoch transaction
+(`WindowsNativeEpochTransaction.Begin`) that fails after its first write
+leaves an abandoned preparation, and later runs refuse it
+(`UnknownBootstrapHistory`) until explicit recovery. Begin also writes its
+evidence files in place under fixed names (`WriteEvidence`), and a user who
+holds one of those open makes Begin fail the same way without touching a
+staged file. That fence is deliberate; whether those writes should stage too,
+or an abandoned preparation of the same package should resume, is an open
+owner decision (#1062).
+
+A file kept in the staging directory has its record's DACL but is never read
+as evidence, and the next publication uses a new name. Setup's uninstall with
+saved-data removal deletes it with the machine-data folder. Stores whose
+folders standard users cannot list, such as the handoff storage, still stage
+beside their records, and so does LocalDev trust enrollment
+(`WindowsNativeTrustLifecycle`), whose private lock record lives under Program
+Files. A `receipt-*.tmp` that an earlier build left in the native root still
+fences admission until it is removed by hand.
 
 Setup's native epoch admission and LocalDev enrollment changes take the same
 custody without this retry. A held lock fails the operation; after Setup has
