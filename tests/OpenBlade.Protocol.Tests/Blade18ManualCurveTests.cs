@@ -8,6 +8,11 @@ public sealed partial class ExperimentalThermalExpansionTests
     public async Task Blade18ManualCurve_EntersBalancedManualModeAtMaximumLinkedTarget()
     {
         var session = new Session { FirstTarget = 30, SecondTarget = 30 };
+        var fanAtTargetSet = new List<byte>();
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x01) { fanAtTargetSet.Add(session.Fan); }
+        };
         await using var port = Create(0x02A0, session);
 
         await port.SetFanControlAsync(
@@ -18,9 +23,11 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.Equal(1, session.Fan);
         Assert.Equal(38, session.FirstTarget);
         Assert.Equal(38, session.SecondTarget);
+        // The maximum targets are written while the flags are still Automatic.
         Assert.Equal(
-            new byte[] { 0x02, 0x02, 0x01, 0x01 },
+            new byte[] { 0x01, 0x01, 0x02, 0x02 },
             session.Writes.Select(command => command.CommandId));
+        Assert.Equal(new byte[] { 0, 0 }, fanAtTargetSet);
     }
 
     [Fact]

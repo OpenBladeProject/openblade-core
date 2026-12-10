@@ -129,16 +129,19 @@ public sealed partial class SourceReviewedBladeModelTests
         }
     }
 
+    // Automatic curve entry submits 01, 01, 02, 02; an owned curve submits 01, 01.
+    // The adapter changes after each possible setter count except the last.
     public static IEnumerable<object[]> CurveAdapterChangeCases =>
         from product in new[] { 0x029D, 0x029F, 0x02A0, 0x0245 }
         from manual in new[] { false, true }
         from actual in new byte[] { 0x0C, 0, 0xFE }
-        select new object[] { product, manual, actual };
+        from setters in manual ? new[] { 1 } : new[] { 1, 2, 3 }
+        select new object[] { product, manual, actual, setters };
 
     [Theory]
     [MemberData(nameof(CurveAdapterChangeCases))]
     public async Task HostCurves_RequireFreshFullAdapterAtEveryFlagAndTargetSetterEvenWhenWindowsAcStaysConstant(
-        int product, bool alreadyManual, byte changedActual)
+        int product, bool alreadyManual, byte changedActual, int settersBeforeChange)
     {
         var session = new Session
         {
@@ -147,10 +150,10 @@ public sealed partial class SourceReviewedBladeModelTests
             Fan2 = product == 0x02A0 ? (byte)30 : (byte)45,
             EchoThermalAck = true,
         };
-        byte firstSet = alreadyManual ? (byte)0x01 : (byte)0x02;
         session.BeforeSubmission = command =>
         {
-            if (command.CommandId == 0x8C && session.Commands.Any(item => item.CommandId == firstSet))
+            if (command.CommandId == 0x8C
+                && session.Commands.Count(item => item.ClassId == 0x0D && item.CommandId < 0x80) == settersBeforeChange)
             {
                 session.Adapter = [changedActual, 0x11];
             }
@@ -159,7 +162,11 @@ public sealed partial class SourceReviewedBladeModelTests
         await using var port = Create(product, session, policy, power: () => PowerSource.ExternalUnknown);
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.ManualCurve, default));
         Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
-        Assert.Single(session.Commands, command => command.ClassId == 0x0D && command.CommandId < 0x80);
+        byte[] expected = new byte[] { 0x01, 0x01, 0x02 }[..settersBeforeChange];
+        Assert.Equal(expected, session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
+            .Select(command => command.CommandId));
+        // Before either flag setter the fans remain Automatic.
+        Assert.Equal(alreadyManual || settersBeforeChange == 3 ? (byte)1 : (byte)0, session.Manual);
         Assert.False(policy.WritesAllowed);
         int before = session.Commands.Count;
         await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));

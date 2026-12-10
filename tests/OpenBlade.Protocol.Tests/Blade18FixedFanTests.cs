@@ -85,9 +85,11 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.DoesNotContain(session.Commands, command => command.CommandId == 0x88);
         Assert.All(session.Commands.Where(command => command.CommandId == 0x81),
             command => Assert.Equal(1, command.Arguments.Span[0]));
+        // From Automatic, both targets are written and confirmed before the flags.
         RazerCommandSpec[] writes = session.Writes.ToArray();
-        Assert.Equal(new byte[] { 2, 2, 1, 1 }, writes.Select(command => command.CommandId));
-        Assert.All(writes.Take(2), command => Assert.Equal(new byte[] { 0, 1 }, command.Arguments.ToArray()[2..]));
+        Assert.Equal(new byte[] { 1, 1, 2, 2 }, writes.Select(command => command.CommandId));
+        Assert.All(writes.Take(2), command => Assert.Equal((byte)30, command.Arguments.Span[2]));
+        Assert.All(writes.Skip(2), command => Assert.Equal(new byte[] { 0, 1 }, command.Arguments.ToArray()[2..]));
 
         await port.SetFanControlAsync(new FanControlSettings(FanMode.Fixed, 3800, ManualFanCurve.Default), CancellationToken.None);
         await port.SetFanModeAsync(FanMode.Automatic, CancellationToken.None);
@@ -124,16 +126,32 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.Empty(session.Commands);
     }
 
-    [Fact]
-    public async Task Blade18FixedFans_RequireRestorableStoredTargetsBeforeAnyWrite()
+    // A Fixed baseline's stored targets are its restoration baseline and must be
+    // admitted before any write. From Automatic they are not a baseline: entry
+    // writes and confirms admitted targets before the flags (issue #1032).
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task Blade18FixedFans_RequireRestorableStoredTargetsOnlyForFixedBaseline(byte fan)
     {
-        var session = new Session { FirstTarget = 0 };
+        var session = new Session { Fan = fan, FirstTarget = 0 };
         await using var port = Create(0x02A0, session);
-        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
-            port.SetFanControlAsync(new FanControlSettings(FanMode.Fixed, 3000, ManualFanCurve.Default), CancellationToken.None));
-        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
-        Assert.Empty(session.Writes);
-        Assert.Equal([(0x0D, 0x81, FirmwareQueryOutcome.ContentRejected)], session.RetainedQueryFailures);
+        Task request = port.SetFanControlAsync(
+            new FanControlSettings(FanMode.Fixed, 3000, ManualFanCurve.Default), CancellationToken.None);
+        if (fan == 1)
+        {
+            BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() => request);
+            Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+            Assert.Empty(session.Writes);
+            Assert.Equal(0, session.FirstTarget);
+            Assert.Equal([(0x0D, 0x81, FirmwareQueryOutcome.ContentRejected)], session.RetainedQueryFailures);
+            return;
+        }
+        await request;
+        Assert.Equal(new byte[] { 1, 1, 2, 2 }, session.Writes.Select(command => command.CommandId));
+        Assert.Equal((30, 30), ((int)session.FirstTarget, (int)session.SecondTarget));
+        Assert.Equal(1, session.Fan);
+        Assert.Empty(session.RetainedQueryFailures);
     }
 
     [Fact]
@@ -151,22 +169,40 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.Single(session.Writes);
     }
 
-    [Fact]
-    public async Task Blade18FixedFans_PowerChangeAtNativeSubmissionBlocksBeforeWrite()
+    // Automatic entry submits 01, 01, 02, 02. A power change at the first
+    // target setter blocks it with nothing submitted; one at the first flag
+    // setter blocks that flag after confirmed targets, leaving fans Automatic.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Blade18FixedFans_PowerChangeAtNativeSubmissionBlocksThatSetter(byte setter)
     {
         PowerSource power = PowerSource.PluggedIn;
         var session = new Session();
         session.BeforeSubmission = command =>
         {
-            if (command.CommandId == 2) { power = PowerSource.Battery; }
+            if (command.ClassId == 0x0D && command.CommandId == setter) { power = PowerSource.Battery; }
         };
         var policy = new ExperimentalFeaturesPolicy(Model(0x02A0));
         await using var port = Create(0x02A0, session, policy, () => power);
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
             port.SetFanControlAsync(new FanControlSettings(FanMode.Fixed, 3000, ManualFanCurve.Default), CancellationToken.None));
-        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
-        Assert.Empty(session.Writes);
-        Assert.True(policy.WritesAllowed);
+        Assert.Equal(0, session.Fan);
+        if (setter == 1)
+        {
+            Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+            Assert.Empty(session.Writes);
+            Assert.True(policy.WritesAllowed);
+            return;
+        }
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.Equal(new byte[] { 1, 1 }, session.Writes.Select(command => command.CommandId));
+        Assert.Equal((30, 30), ((int)session.FirstTarget, (int)session.SecondTarget));
+        Assert.False(policy.WritesAllowed);
+        int commandCount = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanModeAsync(FanMode.Automatic, CancellationToken.None));
+        Assert.Equal(commandCount, session.Commands.Count);
     }
 
     [Theory]

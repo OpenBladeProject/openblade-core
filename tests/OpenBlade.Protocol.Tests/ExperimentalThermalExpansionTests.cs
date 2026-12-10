@@ -265,14 +265,19 @@ public sealed partial class ExperimentalThermalExpansionTests
             command => Assert.Equal(0, command.Arguments.Span[3]));
     }
 
-    [Fact]
-    public async Task FixedFans_KnownSourceChangeAtNativeSubmissionStopsWithoutWrite()
+    // Automatic entry submits 01, 01, 02, 02. A source change at the first
+    // target setter stops it with nothing submitted; one at the first flag
+    // setter stops that flag after confirmed targets, leaving fans Automatic.
+    [Theory]
+    [InlineData(0x01)]
+    [InlineData(0x02)]
+    public async Task FixedFans_KnownSourceChangeAtNativeSubmissionStopsThatSetter(byte setter)
     {
         PowerSource source = PowerSource.Battery;
         var session = new Session { AdapterPowerPayload = [0x00, 0x11] };
         session.BeforeSubmission = command =>
         {
-            if (command.CommandId == 0x02)
+            if (command.ClassId == 0x0D && command.CommandId == setter)
             {
                 source = PowerSource.UsbC;
             }
@@ -283,9 +288,51 @@ public sealed partial class ExperimentalThermalExpansionTests
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
             port.SetFanTargetsAsync(2000, 5000, CancellationToken.None));
 
-        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
-        Assert.Empty(session.Writes);
-        Assert.True(policy.WritesAllowed);
+        Assert.Equal(0, session.Fan);
+        Assert.Equal(0, session.Mode);
+        if (setter == 0x01)
+        {
+            Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+            Assert.Empty(session.Writes);
+            Assert.True(policy.WritesAllowed);
+            return;
+        }
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.Equal(new byte[] { 0x01, 0x01 }, session.Writes.Select(command => command.CommandId));
+        Assert.Equal((20, 50), ((int)session.FirstTarget, (int)session.SecondTarget));
+        Assert.False(policy.WritesAllowed);
+        int commandCount = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanModeAsync(FanMode.Automatic, CancellationToken.None));
+        Assert.Equal(commandCount, session.Commands.Count);
+    }
+
+    [Theory]
+    [InlineData(0x029F)]
+    [InlineData(0x02A0)]
+    public async Task AutomaticFixedEntry_FlagWriteThatReplacesConfirmedTargetsPausesWithoutReplay(int pid)
+    {
+        // The EC rewrites zone one while applying the mode flag.
+        var session = new Session { ResetTargetsOnModeWrite = true };
+        var policy = new ExperimentalFeaturesPolicy(Model(pid));
+        await using var port = Create(pid, session, policy);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanTargetsAsync(3500, 3500, CancellationToken.None));
+
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.Contains("changed during manual entry", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(new byte[] { 0x01, 0x01, 0x02, 0x02 }, session.Writes.Select(command => command.CommandId));
+        Assert.Equal((30, 35), ((int)session.FirstTarget, (int)session.SecondTarget));
+        Assert.False(policy.WritesAllowed);
+        int commandCount = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanTargetsAsync(3500, 3500, CancellationToken.None));
+        await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanModeAsync(FanMode.Automatic, CancellationToken.None));
+        Assert.Equal(commandCount, session.Commands.Count);
+        Assert.Equal(2, session.FanTargetSetAttempts);
+        Assert.Equal(2, session.FanModeSetAttempts);
     }
 
     [Fact]
@@ -602,10 +649,11 @@ public sealed partial class ExperimentalThermalExpansionTests
             && item.ConfirmedValue!.Contains("MaximumFans=True", StringComparison.Ordinal));
     }
 
+    // A Fixed baseline's stored targets are its restoration baseline.
     [Fact]
     public async Task InvalidStoredFanTarget_RetainsFailureReplyWithoutWriting()
     {
-        var session = new Session { FirstTarget = 0 };
+        var session = new Session { Fan = 1, FirstTarget = 0 };
         var policy = new ExperimentalFeaturesPolicy(Model(0x029F));
         await using var port = Create(0x029F, session, policy);
         BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
@@ -617,6 +665,26 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.Contains(policy.Snapshot().Observations, item => item.Operation == "FanTargets"
             && item.FailureCategory == "OutsideRepresentableTargets"
             && item.ConfirmedValue == "Reply1=000100;Reply2=000219");
+    }
+
+    // From Automatic the stored registers are not a restoration baseline, so
+    // values outside the static range do not block entry (issue #1032).
+    [Fact]
+    public async Task AutomaticFixedEntry_StaticRangeAcceptsUnadmittedStoredTargets()
+    {
+        var session = new Session { FirstTarget = 0, SecondTarget = 0 };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x029F));
+        await using var port = Create(0x029F, session, policy);
+
+        await port.SetFanTargetsAsync(3000, 3000, CancellationToken.None);
+
+        Assert.Equal((30, 30), ((int)session.FirstTarget, (int)session.SecondTarget));
+        Assert.Equal(1, session.Fan);
+        Assert.Equal(new byte[] { 0x01, 0x01, 0x02, 0x02 }, session.Writes.Select(command => command.CommandId));
+        Assert.Empty(session.RetainedQueryFailures);
+        Assert.True(policy.WritesAllowed);
+        Assert.Contains(policy.Snapshot().Observations, item => item.Operation == "Fans" && item.Stage == "Baseline"
+            && item.ConfirmedValue == "Balanced/Automatic;Fan1StoredTargetRpm=0;Fan2StoredTargetRpm=0");
     }
 
     private static ExperimentalBladeModel Model(int pid) => ExperimentalBladeModels.All.Single(item => item.ProductId == pid);
