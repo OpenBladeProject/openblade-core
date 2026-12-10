@@ -1782,9 +1782,13 @@ the lane names the GPU half, as an explicit request's does.
 | The same class again | Nothing | Nothing |
 | A lease expiry, a resume after a deferral | Nothing | The pair when the application's preset or tuning differs from what firmware holds: the lifecycle tick's existing divergences ("Own state at a report and at lease expiry" below, and the resume's), now also writing NVML (`a_lease_expiry_and_a_deferred_resume_write_the_pair_where_managed_writes_nothing`) |
 | A report, the lease expiry or a power change over offsets another tool changed (`sameDriftThenOther`, `sameDriftThenLease`, `gameDriftThenOther`) | Nothing written, Performance marked changed outside OpenBlade, the driver left as it is | The same: a reconciliation that preserves drift looks at the offsets once, read-only and only while the dGPU is active, before its drift decision (below) |
+| Every reconciliation after that, until the offsets match again: a second report, a lease expiry, an unchanged power source, the first reconciliation after a resume (`sameDriftOtherSame`, `gameDriftOtherGame`, `sameDriftLeaseGame`, `sameDriftOtherPowerUnchangedSame`, `sameDriftOverLowPowerOther`) | Paused each time: it compares the prior and the new desired tuning, which no read replaces | The same: the comparison is with the offsets OpenBlade last confirmed and the new intent's, held by the drift tracker, which no read of the driver, resume or abandoned call changes |
+| Offsets the device does not report (`sameNullOffsetsOther`) | Not a change: the tuning is applied | The same: offsets the lane reads as none, such as ones outside its envelope, are not a change |
 | A startup, an activation and a round trip through battery over such offsets | Overwritten with the pair | The same |
-| A profile save | Stored while no application is active | The same; an active rule whose tuning changed applies it with its preset |
-| A status read after the driver's offsets changed outside OpenBlade (`startup.observeDrifted`) | Marks Performance changed outside OpenBlade | Nothing: a status reads no driver; the next reconciliation marks it |
+| A profile save while no application is active | Stored | The same; an active rule whose tuning changed applies it with its preset |
+| A profile save that changes the active rule's preset over offsets another tool changed (`sameProfileSaved`) | Stored, with Performance paused and marked | A named divergence of the save path: it applies the new preset and the tuning (`a_profile_save_applies_the_new_preset_where_managed_pauses`) |
+| A status read after the driver's offsets changed outside OpenBlade (`startup.observeDrifted`, `sameDriftObserveOther`, and `offsetsDrifted.powerUnchanged` as one instance of it) | Marks Performance changed outside OpenBlade | Nothing: a status reads no driver; the next reconciliation marks it, and pauses as managed does |
+| A round trip through battery over a changed preset and offsets (`driftedOverBatteryRoundTrip`) | Paused on the return, the management relinquished | The same |
 | `reapplyChangedSettings` after the driver's offsets changed outside OpenBlade | The offsets alone | Nothing until a reconciliation or a preset change marks it |
 | `reapplyChangedSettings` after the preset changed outside OpenBlade | Not recorded | The preset and the tuning as one pair |
 | The battery-boundary exit of owned HyperBoost | HyperBoost off, the battery preset, relinquish | The same (`hyperboost_lifecycle.rs`) |
@@ -1793,14 +1797,26 @@ the lane names the GPU half, as an explicit request's does.
 
 A reconciliation that preserves drift (a report, a lease expiry, a power change, a
 profile save, a resume) first takes one read-only observation of the GPU lane for
-its drift decision (`thermal_gpu::Lane::changed_outside`, through
+its drift decision (`thermal_gpu::Lane::observe`, through
 `Transition::decide`, so both steps share it). It reads the offsets as managed
 refreshes them on a state read (`Management::read`, only while the dGPU is active,
-so an idle one is not woken) and, when they match neither the ones OpenBlade last
-confirmed nor the tuning the step applies, marks Performance changed outside
-OpenBlade, which pauses both steps with the existing exclusion. The observation
-writes nothing, is bounded by the request, and applies only where the class has a
-tuning (battery relinquishes and overwrites, as managed does). A startup, an
+so an idle one is not woken) and returns them, with no verdict. The drift
+tracker judges them (`Tracker::gpu_changed`, managed's
+`PerformanceMatchesDesired` over the prior and the new desired tuning): offsets
+that match neither the ones OpenBlade last confirmed (`Own::gpu`, set when a
+GPU half is confirmed or found already applied, cleared when the management is
+relinquished) nor the tuning the step applies mark Performance changed outside
+OpenBlade, which pauses both steps with the existing exclusion. What they are
+compared with is not the lane's own cache, which every read, a resume and an
+abandoned call replace, so the pause lasts through every later reconciliation
+until the offsets match again, an overwrite applies over them or the management
+is relinquished. Offsets it could not read (none, an idle dGPU's absent cache,
+outside the envelope) are not a change, as in managed, and an observation that
+was not started, outlived its budget or found a call outstanding judges nothing
+and leaves the step's fence to refuse. The observation writes nothing, is
+bounded by the request, applies only where the class has a tuning (battery
+relinquishes and overwrites, as managed does) and hands its offsets to the
+step's first half, so a reconciliation asks the driver once. A startup, an
 activation and `reapplyChangedSettings` overwrite drift and do not observe.
 
 Two paths keep the GPU refusal because porting them needs a mechanism native
@@ -3025,7 +3041,9 @@ Native differs from managed in these ways:
   OpenBlade's own from that readback.
 - Narrower readings. Native reads the selector pair and the manual-fan bit:
   fans compare as manual or Automatic, so Stop and Fixed both read as
-  manual, and GPU clock offsets are no evidence. HyperBoost unknown has no
+  manual, and a reading carries no GPU clock offsets (a reconciliation
+  compares them through its GPU lane, [above](#reconciliation-with-a-saved-gpu-tuning)).
+  HyperBoost unknown has no
   native reading; an undecodable reading resolves nothing and writes
   nothing. A competing controller refuses the capture before any reading,
   so native records no external change there where managed does
