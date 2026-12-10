@@ -36,6 +36,13 @@ const MISMATCH: &str = "The Windows Dynamic Lighting report does not match the v
 const CONTROLS_UNAVAILABLE: &str =
     "Uniform lighting is blocked while laptop controls are unavailable.";
 const DELEGATED: &str = "Keyboard lighting is delegated to Windows Dynamic Lighting. OpenBlade did not write the keyboard.";
+/// The reply rows each scenario replays: eight policy requests and, with the
+/// host lighting input, its pulse, ambient frame and mute.
+const REPLIES: usize = if cfg!(feature = "service-lighting-input-v1") {
+    11
+} else {
+    8
+};
 const MUTE_KEPT: &str = "The playback mute indicator was enabled.";
 const FOREIGN: &str = "S-1-5-21-111-222-333-1002";
 
@@ -246,6 +253,15 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
             continue;
         }
         let name = row["request"].as_str().unwrap();
+        // The host lighting input rows are served only with its feature; without
+        // it these operations keep managed's unsupported reply (`unserved`).
+        if !cfg!(feature = "service-lighting-input-v1")
+            && ["pulse/", "ambient/", "mute/"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        {
+            continue;
+        }
         assert_eq!(row["lightingWrites"], 0, "{name}");
         let files = files_with(0, false, 0);
         let rig = Rig::new(files.clone());
@@ -314,7 +330,7 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
 
 #[tokio::test]
 async fn managed_verified_replies_replay_through_the_dispatcher() {
-    assert_eq!(replay("verified", |_| {}).await, 11);
+    assert_eq!(replay("verified", |_| {}).await, REPLIES);
 }
 
 /// Before a mutation reads the device the published status is unverified,
@@ -322,7 +338,7 @@ async fn managed_verified_replies_replay_through_the_dispatcher() {
 /// model.
 #[tokio::test]
 async fn managed_unverified_replies_replay_through_the_dispatcher() {
-    assert_eq!(replay("unverified", |_| {}).await, 11);
+    assert_eq!(replay("unverified", |_| {}).await, REPLIES);
 }
 
 /// Managed refuses a uniform frame during standby before anything else; the
@@ -339,7 +355,7 @@ async fn managed_standby_replies_replay_through_the_dispatcher() {
         rig.custody.lifecycle.ingress(POWER, SUSPEND);
     })
     .await;
-    assert_eq!(replayed, 11);
+    assert_eq!(replayed, REPLIES);
 }
 
 /// The recorded members of one managed status scenario, in each view.

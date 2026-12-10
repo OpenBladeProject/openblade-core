@@ -1,4 +1,4 @@
-# Native Service keyboard lighting (slices L1 to L4c)
+# Native Service keyboard lighting (slices L1 to L4d)
 
 A Service built with `service-lighting-v1` serves `setLightingOverride` on
 exact RZ09-0581 (`1532:02E0`). Slice L1 admits the keyboard Off with every
@@ -906,6 +906,95 @@ that would use it are not accepted yet.
 - A refused chance at or past an unlooped Sequence's end keeps its deadline,
   so the last frame is drawn once a reading admits it.
 
+## Host lighting input (slice L4d)
+
+`service-lighting-input-v1` implies the policy and the host-rendered effects
+and serves `pulseReactiveKey`, `pushAmbientLightingFrame` and
+`setPlaybackMuteIndicator` for the active console session's Agent. Package
+readers refuse the feature and its capability marker by name. It adds no
+command: every frame goes through `Runtime::submit_frame`, the stream's own
+submission of the admitted 03/0B report, and the one recovery through the
+recipe owner's `apply_at` (`the_host_lighting_input_builds_no_command`).
+
+| Request | Managed | Native |
+|---|---|---|
+| `pulseReactiveKey` | The ladder, a queue of 1024 trimmed to 256, a stream wake, no gate | The same ladder (`pulse_input`), the same queue on the renderer's stream, a wake, no gate and no hardware |
+| `pushAmbientLightingFrame` | The ladder, the frame in the effect, one write | The same ladder, the frame in the animation's single slot (latest wins), one frame drawn at once by `Runtime::input_frame` |
+| `setPlaybackMuteIndicator` | The flag and one redraw of an active effect, restored on failure | The flag (slot 2 painted FF0000 before the regional projection) and one redraw of an animated renderer, restored on failure |
+| `pushUniformLightingFrame` | Accepted | Still refused (L4a): the exact model has no uniform frame |
+
+### Frames
+
+`input_frame` is `stream_frame` without the due check and with the same
+admission order: the gate, the low-power boundary, the port, a latched doubt,
+the Fan Stop block, a clean controller reading no older than 1 s
+(`Clean::admits`, which runs the frame admission), the frame budget, the
+claim and settle, and a retire on failure. It waits for the gate at most the
+500 ms frame budget and then replies Blocked, "Keyboard lighting is busy with
+another request. The frame was not written." A written frame is Applied. A
+refused or unconfirmed frame is Failed, ends the renderer and publishes
+`Faulted` ownership (9); an unconfirmed one also latches the doubt. A pulse
+drains into the animation at the next frame, stamped from the Agent's QPC
+reading by its age at receipt, or at the drain when the stamp is missing or
+not later than the effect's start.
+
+### Persistent connections (G10)
+
+After a first Pulse, Ambient or Uniform request a connection serves only that
+class, with no read deadline between requests (each frame keeps its frame
+budget). A request of another class is answered Failed, "A lighting input
+stream accepts only one request type.", and the connection closes, as does one
+whose response is Failed. At most two lighting streams exist; a third gets
+CapacityUnavailable, "The service has reached its lighting stream capacity."
+The connections count against the 14 of the pipe server. One source-lock take
+per connection yields the `LightingInput` handle; every request re-checks the
+caller against the active console pair. Mute is an ordinary unary request.
+
+### Locked sessions (Q7)
+
+The Agent's frames continue while the console session is locked, as managed's
+do. The stream's clean reading uses `Capture::Frame` (`FrameGuard`), which
+admits the console session whether or not it is locked and is never a read or
+write proof, so no exchange, setter or keepalive job can use it; the frame
+admission (`authorize_frame`) requires only that the session the reading was
+taken for is still the console's (`frame_session`). Another session or user is
+refused before the runtime. The thermal capture keeps its lock refusal.
+Remaining: a Static renderer's keepalive job still pauses while the session
+is locked (L4e).
+
+### Recovery (Q8)
+
+A frame known not to have been submitted ends the renderer, publishes
+`Faulted` and owes the pair one automatic recovery. The next origin tick
+captures the intent, passes the lighting write gate and power classification
+and applies the desired lighting once (`recover_lighting`, forced, consumed
+before the write). A locked session keeps it owed; a competing controller, a
+pause, a latched doubt or a new renderer drops it. A frame that may have been
+submitted owes none: the doubt resolves read-only on the next request and
+nothing replays. `Session::arm_recovery` is the seam for the unmute's
+reconciliation (G12, L4e).
+
+### Differences from managed
+
+- A frame waits for the gate only for the frame budget and then replies busy
+  (managed's port waits without a bound).
+- A frame with no clean reading replies as for unavailable controls; managed
+  writes. The stored frame draws with the next push.
+- The input ladders read the Fan Stop block and a laptop-control pause, but
+  not a cached verification: every native status is write-blocked between
+  reads, so reading it would refuse every frame. An unverified device reaches
+  the renderer check, and the frame admission is the hardware gate
+  (`readiness_tests/lighting_policy.rs` documents the three affected replies).
+- The capability record publishes `supportsPlaybackMuteIndicator`; a verified
+  mute with no renderer is kept as the flag and Applied (managed: unavailable
+  for this laptop).
+- A mute change over a Static renderer redraws at the next origin tick (at
+  most 500 ms) through the keepalive; there is no rollback for it.
+- `Faulted` from a stream frame is published at the next origin tick; one
+  from an input request is published before its reply.
+- A pulse past the 102-slot canvas replies Failed, "Reactive lighting input
+  could not be applied."; a hole is accepted and drops at the drain.
+
 ## Guards
 
 `lighting_guard_tests.rs` fails when non-test source names a lighting setter,
@@ -916,7 +1005,8 @@ changes the class, query or setter IDs the codecs build, or enables
 file names a report, setter, job, frame, renderer handle or write permit, and
 when managed's `forceWrite` is set outside the job owner or read outside the
 lighting recipe (`lighting.rs`). The host-rendered effects' files name no report,
-command ID, setter, job, frame encoder or write permit.
+command ID, setter, job, frame encoder or write permit, and so do the host
+lighting input's runtime and stream connection.
 
 ## Validation still needed
 
@@ -945,6 +1035,10 @@ transport, which no laptop has run:
 - Reactive, Ripple, Ambient Awareness, Audio Meter and a Sequence of one frame,
   several frames, looped and not: what the keyboard shows before any input
   arrives, and that the held effects stay lit without a keepalive.
+- Key pulses, session frames and the mute overlay from the Session Agent: a
+  pulse on Reactive and Ripple, an Ambient Awareness and an Audio Meter
+  stream, the mute indicator on animated and Static renderers, a locked
+  console, and a refused frame's recovery.
 
 Record the keyboard device mode (Normal or Driver) of each run. Managed
 writes these commands in Driver mode; a Service without
@@ -954,10 +1048,9 @@ is composed, run the checks in both modes.
 
 ## Follow-ups
 
-- The Session Agent frame operations (`pulseReactiveKey`,
-  `pushAmbientLightingFrame`, `setPlaybackMuteIndicator`) that feed the
-  host-rendered effects, the restore loop and the Dynamic Lighting advisory
-  observation.
+- The restore loop and the unmute's reconciliation (G12), a Static keepalive
+  that continues while the session is locked, and the Dynamic Lighting
+  advisory observation (L4e).
 - Lighting in power-source transitions and profile reconciliation, the
   periodic lighting read, and managed's low-power Off and resume restore.
 - The native fixture-manifest corpus for lighting must land before lighting

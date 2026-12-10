@@ -615,6 +615,13 @@ jobs:
           $lightingEffects = @('openblade-windows-service-candidate', 'service-lighting-effects-v2')
           $lightingEffectsProfiles = @('openblade-windows-service-candidate', 'service-lighting-effects-v2,service-profiles-v1')
           $lightingEffectsPolicy = @('openblade-windows-service-candidate', 'service-lighting-effects-v2,service-lighting-policy-v1')
+          # The host lighting input (slice L4d): key pulses, session frames, the
+          # playback mute overlay and persistent stream connections, alone, beside
+          # the profiles (keyboard brightness and refresh rate) and the triggers
+          # (suspend and resume end the renderer the input drives).
+          $lightingInput = @('openblade-windows-service-candidate', 'service-lighting-input-v1')
+          $lightingInputProfiles = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profiles-v1')
+          $lightingInputTriggers = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profile-triggers-v1')
           # One-shot laptop controls on RZ09-0581 over the scripted mutation
           # lane, alone, with the export, which records each executed
           # request, and beside keyboard lighting, which shares the recipe's
@@ -899,6 +906,13 @@ jobs:
               ($lightingEffectsProfiles + 'profiles::'),
               ($lightingEffectsPolicy + 'lighting'),
               ($lightingEffectsPolicy + 'lighting_policy'),
+              ($lightingInput + 'lighting'),
+              ($lightingInput + 'native_package'),
+              ($lightingInput + 'service_status::capability'),
+              ($lightingInput + 'lighting_policy'),
+              ($lightingInputProfiles + 'lighting'),
+              ($lightingInputProfiles + 'profiles::'),
+              ($lightingInputTriggers + 'lighting'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),
               ($oneShot + 'laptop_control_guard'),
@@ -1142,6 +1156,9 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lighting-effects-v2'),
               @('openblade-windows-service-candidate', 'service-lighting-effects-v2,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-effects-v2,service-lighting-policy-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-input-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profiles-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profile-triggers-v1'),
               @('openblade-windows-service-candidate', 'service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-v1,service-one-shot-laptop-controls-v1'),
