@@ -814,10 +814,14 @@ The evidence is the code: managed builds Audio Meter as the Ambient Awareness
 session-frame effect, whose frames and a Sequence's decoded frames both reach
 the device only through `WriteMatrixCoreAsync`, which projects the frame and
 sends the admitted 03/0B report. Reactive and Ripple were already listed.
-Native admits an effect only when the manifest it embeds lists it
-(`lighting_lists`), so `only_the_effects_the_manifest_lists_are_admitted` and
-`the_renderers_effect_names_are_the_manifests` fail if either side adds or
-drops one. A Sequence naming another layout is stored and refused, as
+A request is admitted only when the manifest it embeds lists its
+effect (`lighting_lists`, applied in `target` for Off and for every lit
+effect): `a_request_for_an_effect_the_manifest_omits_sends_nothing` pins that
+a request for an unlisted effect is stored and refused with nothing sent, and
+`only_the_effects_the_manifest_lists_are_admitted` and
+`the_renderers_effect_names_are_the_manifests` fail if the manifest and the
+renderers' names differ (every effect variant must be ordered in the latter, so
+a new one cannot go unlisted). A Sequence naming another layout is stored and refused, as
 managed's effect constructor refuses it.
 
 ### What each effect shows before input arrives
@@ -857,6 +861,21 @@ that would use it are not accepted yet.
   streamed effects do, not from the elapsed time at the stream's start.
 - Without the input slice no pulse or session frame can arrive, so a
   Reactive or Ripple renderer never leaves its idle frame.
+- A held renderer with no further deadline (Ambient Awareness, Audio Meter, a
+  single-frame or ended Sequence) still has its competing-controller check on
+  every origin tick, which captures the request's full admission each time,
+  where Static takes its capture at the keepalive cadence. Managed's lifecycle
+  loop refreshes controllers on each tick as well, and the retirement of the
+  renderer on a competing controller needs that tick, so the capture is kept.
+- After a pause the stream's deadline is caught up exactly as managed's
+  `AdvanceFrameDeadline` walks it, boundary by boundary; a looped Sequence
+  adds whole loops at once (the deadlines repeat every loop once the cursor is
+  on one) so a long pause costs constant time under the operation gate. The
+  skip is pinned equal to the walk (`skipping_loops_equals_the_boundary_walk`)
+  and a 12 hour pause over 1363 one-millisecond frames
+  (`a_long_pause_is_caught_up_in_bounded_steps`).
+- A refused chance at or past an unlooped Sequence's end keeps its deadline,
+  so the last frame is drawn once a reading admits it.
 
 ## Guards
 

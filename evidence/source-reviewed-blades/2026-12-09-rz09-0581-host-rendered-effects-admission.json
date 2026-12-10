@@ -8,6 +8,7 @@
   "captureOracleSha256": "5177FA9F6F91D96C9C34C5506CDA8EDC0A86EE5B5EEFA5F4322F4E4633C23521",
   "wireKnownAnswerSha256": "7AFEE96E76C0547BE237465CAA2149E9254BD71DC1DE8D3EC17E5F2F0976C98F",
   "previousManifestSha256": "9F70CE8889361D153D50BDAA14E414A71CEDEF54BD3D5FE4B6EE612BE3DEED31",
+  "pinnedForm": "Each file is pinned by its committed Git blob (LF, as src/OpenBlade.Protocol sources are), not by the working-tree form, which Windows core.autocrlf checkouts may convert to CRLF.",
   "files": [
     {
       "path": "src/OpenBlade.Protocol/ProductionLightingPort.cs",
@@ -41,9 +42,9 @@
     },
     {
       "path": "src/OpenBlade.Contracts/KeyboardLightingSequence.cs",
-      "bytes": 13649,
-      "sha256": "79F82CB6B7A4A9329A490546A0B0929E20AD5FF9D6668BDA7A5C39F0B3DD875D",
-      "lineEndings": "CRLF"
+      "bytes": 13280,
+      "sha256": "51C3869D8EF9E54F31DEA7CBDD68BA48F8A6949541BF10D2F0F453E86F3EF678",
+      "lineEndings": "LF"
     },
     {
       "path": "src/OpenBlade.Protocol/Pid02E0MatrixReport.cs",
