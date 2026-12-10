@@ -31,17 +31,19 @@ use tokio::{
     time::{Instant, sleep},
 };
 
+use super::super::mute_indicator::{
+    BLOCKED, FAILED, loops,
+    machine::{Failure, Machine},
+};
 use super::{
     cadence::{Cadence, Decision, KEEPALIVE_INTERVAL, Pacer, Rate, STATIC_INTERVAL},
     feed::Feed,
     frames::{self, FAILURE_RETRY_DELAY, Source},
-    machine::{Failure, Machine},
-    mute,
     render::{
         BYTES, COLUMNS, Frame, Smoother, black_holes, lit_columns, render_columns, render_peak,
     },
     status::{self, Frames, Status},
-    wire::{APPLIED, BLOCKED, FAILED},
+    wire::APPLIED,
 };
 use crate::{
     service_status::{AMBIENT_HOLES, FeatureRecord, LightingInputFields},
@@ -852,8 +854,9 @@ impl MuteRig {
 
     async fn run<T>(&self, driver: impl Future<Output = T>) -> T {
         let (rig, notices) = (self.clone(), Rc::clone(&self.notices));
-        let looping = mute::poll(
-            &self.feed,
+        let looping = loops::poll(
+            self.feed.as_ref(),
+            Role::PlaybackMute,
             async move |muted| {
                 rig.sends.borrow_mut().push((muted, rig.started.elapsed()));
                 rig.replies.borrow_mut().pop_front().unwrap_or(Ok(APPLIED))
@@ -971,8 +974,9 @@ async fn losing_the_origin_ends_the_mute_role_before_anything_is_sent() {
     let sends = Cell::new(0_u32);
     let ended = tokio::time::timeout(
         Duration::from_secs(10),
-        mute::poll(
+        loops::poll(
             &feed,
+            Role::PlaybackMute,
             async |_| {
                 sends.set(sends.get() + 1);
                 Ok(APPLIED)
@@ -1005,6 +1009,42 @@ async fn a_state_that_changes_while_disconnected_is_sent_after_the_reconnect() {
     .await;
 }
 
+#[test]
+fn the_role_is_the_playbacks_in_its_notices_request_and_watch() {
+    assert_eq!(super::MUTE_SPEC.role, Role::PlaybackMute);
+    assert_eq!(
+        super::MUTE_SPEC.source,
+        openblade_platform_windows::lighting_input::mute::Source::Playback
+    );
+    assert_eq!(super::MUTE_SPEC.name, "OpenBlade playback mute indicator");
+    for muted in [true, false] {
+        assert_eq!(
+            (super::MUTE_SPEC.request)([0x44; 16], muted).unwrap(),
+            super::wire::mute_indicator([0x44; 16], muted).unwrap()
+        );
+    }
+}
+
+// A new subscription sends the state again even when the delivery did not
+// change and nothing reconnected in between.
+#[tokio::test(start_paused = true)]
+async fn an_opened_status_with_the_same_delivery_sends_the_mute_state_again() {
+    let rig = MuteRig::new();
+    rig.run(async {
+        rig.feed.connected(mute_status(true), true);
+        rig.feed.muted(Some(true));
+        settle().await;
+        assert_eq!(rig.sent(), [true]);
+        rig.feed.connected(mute_status(true), false);
+        settle().await;
+        assert_eq!(rig.sent(), [true]);
+        rig.feed.connected(mute_status(true), true);
+        settle().await;
+        assert_eq!(rig.sent(), [true, true]);
+    })
+    .await;
+}
+
 // The mute watch's supervisor.
 
 type Sinks = Rc<RefCell<Vec<Box<dyn Fn(Event) + Send>>>>;
@@ -1017,8 +1057,9 @@ async fn the_mute_watch_feeds_the_state_and_is_started_again_after_it_fails_or_e
     let sinks = Sinks::default();
     let failures = RefCell::new(VecDeque::from([0x8889_0004_u32]));
     let notices = Rc::new(RefCell::new(Vec::new()));
-    let supervising = mute::supervise(
+    let supervising = loops::supervise(
         &feed,
+        Role::PlaybackMute,
         |sink, opened| {
             starts.set(starts.get() + 1);
             match failures.borrow_mut().pop_front() {
@@ -1061,9 +1102,9 @@ async fn the_mute_watch_feeds_the_state_and_is_started_again_after_it_fails_or_e
     assert_eq!(
         *notices.borrow(),
         [
-            Notice::MuteWatchFailed(0x8889_0004),
-            Notice::MuteBindFailed(7),
-            Notice::MuteWatchEnded
+            Notice::MuteWatchFailed(Role::PlaybackMute, 0x8889_0004),
+            Notice::MuteBindFailed(Role::PlaybackMute, 7),
+            Notice::MuteWatchEnded(Role::PlaybackMute)
         ]
     );
 }
@@ -1075,8 +1116,9 @@ async fn the_stop_does_not_wait_for_a_watch_whose_setup_never_finishes() {
     let feed = Arc::new(Feed::default());
     let (stop_tx, mut stop) = watch::channel(false);
     let held = Opened::default();
-    let supervising = mute::supervise(
+    let supervising = loops::supervise(
         &feed,
+        Role::PlaybackMute,
         |_sink, opened| {
             held.borrow_mut().push(opened);
             Ok(())
@@ -1103,8 +1145,9 @@ async fn a_watch_whose_setup_fails_is_reported_and_started_again() {
     let (stop_tx, mut stop) = watch::channel(false);
     let starts = Cell::new(0_u32);
     let notices = RefCell::new(Vec::new());
-    let supervising = mute::supervise(
+    let supervising = loops::supervise(
         &feed,
+        Role::PlaybackMute,
         |_sink, opened| {
             starts.set(starts.get() + 1);
             // The thread starts, then Core Audio refuses; a third start works.
@@ -1126,7 +1169,10 @@ async fn a_watch_whose_setup_fails_is_reported_and_started_again() {
     let (result, ()) = tokio::join!(supervising, driver);
     result.unwrap();
     // The same refusal twice is one notice.
-    assert_eq!(*notices.borrow(), [Notice::MuteWatchFailed(0x8889_0004)]);
+    assert_eq!(
+        *notices.borrow(),
+        [Notice::MuteWatchFailed(Role::PlaybackMute, 0x8889_0004)]
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1135,8 +1181,9 @@ async fn each_end_of_a_running_watch_is_reported_even_when_it_ends_the_same_way(
     let (stop_tx, mut stop) = watch::channel(false);
     let sinks = Sinks::default();
     let notices = RefCell::new(Vec::new());
-    let supervising = mute::supervise(
+    let supervising = loops::supervise(
         &feed,
+        Role::PlaybackMute,
         |sink, opened| {
             sinks.borrow_mut().push(sink);
             opened(Ok(()));
@@ -1160,7 +1207,10 @@ async fn each_end_of_a_running_watch_is_reported_even_when_it_ends_the_same_way(
     result.unwrap();
     assert_eq!(
         *notices.borrow(),
-        [Notice::MuteWatchEnded, Notice::MuteWatchEnded]
+        [
+            Notice::MuteWatchEnded(Role::PlaybackMute),
+            Notice::MuteWatchEnded(Role::PlaybackMute)
+        ]
     );
 }
 

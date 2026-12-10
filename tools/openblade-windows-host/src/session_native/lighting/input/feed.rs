@@ -9,7 +9,10 @@ use openblade_platform_windows::agent_diagnostics::{FramesIneligibility, Lightin
 use tokio::sync::watch;
 
 use super::{
-    machine::{Failure, Machine, Pending},
+    super::mute_indicator::{
+        MuteFeed,
+        machine::{Failure, Machine, Pending},
+    },
     status::{Frames, Status},
 };
 
@@ -100,5 +103,32 @@ impl Feed {
 
     pub(super) fn failed(&self, pending: Pending) -> Failure {
         self.state().machine.failed(pending)
+    }
+}
+
+/// The mute loops read and record through the same methods the role does.
+impl MuteFeed for Feed {
+    fn subscribe(&self) -> watch::Receiver<u64> {
+        Self::subscribe(self)
+    }
+
+    fn muted(&self, state: Option<bool>) {
+        Self::muted(self, state);
+    }
+
+    fn pending(&self) -> Option<Pending> {
+        Self::pending(self)
+    }
+
+    fn sent(&self, pending: Pending) {
+        Self::sent(self, pending);
+    }
+
+    fn blocked(&self, pending: Pending) {
+        Self::blocked(self, pending);
+    }
+
+    fn failed(&self, pending: Pending) -> Failure {
+        Self::failed(self, pending)
     }
 }

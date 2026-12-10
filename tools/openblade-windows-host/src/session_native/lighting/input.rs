@@ -17,26 +17,30 @@
 //! Each role runs on its own Service transport thread, because the Service
 //! generation it holds blocks to acquire and verify and the COM interfaces of
 //! the playback endpoint belong to the thread that bound them. The microphone
-//! mute indicator has no native Agent role yet
-//! (docs/windows-native-agent-lighting-input.md).
+//! mute indicator is the sibling role of `lighting::microphone`, which shares
+//! the mute loops of `lighting::mute_indicator`.
 use std::{io, sync::Arc};
 
 use openblade_platform_windows::{
-    agent_diagnostics::{Event, record},
-    lighting_input::mute::watch_default_render,
+    agent_diagnostics::{Event, LightingInputRole, record},
+    lighting_input::mute::Source,
 };
-use tokio::{net::windows::named_pipe::NamedPipeClient, sync::watch, time::Instant};
+use tokio::{net::windows::named_pipe::NamedPipeClient, sync::watch};
 
-use super::{status_of, verified};
+use super::{
+    mute_indicator::{
+        opens_subscription,
+        transport::{self, Spec},
+    },
+    status_of, verified,
+};
 use crate::{
     service_status::random_guid,
     session_native::{
         feature_lifetime::stopped,
         origin_error,
         scm_peer::WindowsInstalledServiceAuthority,
-        service_client::{
-            self, REPORT_REPLY_BUDGET, ReportChannel, StatusUpdate, stream::StreamChannel,
-        },
+        service_client::{self, StatusUpdate, stream::StreamChannel},
         transport_thread, verify_origin,
     },
 };
@@ -46,8 +50,6 @@ use status::Frames;
 mod cadence;
 mod feed;
 mod frames;
-mod machine;
-mod mute;
 mod render;
 mod status;
 #[cfg(test)]
@@ -70,7 +72,7 @@ pub(crate) fn publish_status(
     match snapshot.as_ref().ok().copied().flatten() {
         Some(snapshot) => feed.connected(
             status::decode(&snapshot.lighting_input()),
-            matches!(update, StatusUpdate::Opened(_)),
+            opens_subscription(update),
         ),
         None => feed.unavailable(),
     }
@@ -83,12 +85,17 @@ pub(in crate::session_native) async fn run_mute(
     stop: watch::Receiver<bool>,
     feed: Arc<Feed>,
 ) -> io::Result<()> {
-    verify_origin(&origin)?;
-    transport_thread::host("OpenBlade playback mute indicator", move || {
-        mute_transport(origin, stop, feed)
-    })
-    .await
+    transport::run(MUTE_SPEC, origin, stop, feed).await
 }
+
+/// What makes this role the playback's: its notices, request and the render
+/// endpoint it watches.
+const MUTE_SPEC: Spec = Spec {
+    name: "OpenBlade playback mute indicator",
+    role: LightingInputRole::PlaybackMute,
+    request: wire::mute_indicator,
+    source: Source::Playback,
+};
 
 /// The installed ambient and audio meter role.
 pub(in crate::session_native) async fn run_frames(
@@ -101,39 +108,6 @@ pub(in crate::session_native) async fn run_frames(
         frames_transport(origin, stop, feed)
     })
     .await
-}
-
-async fn mute_transport(
-    origin: Arc<crate::loaded_origin::Origin>,
-    mut stop: watch::Receiver<bool>,
-    feed: Arc<Feed>,
-) -> io::Result<()> {
-    let authority =
-        WindowsInstalledServiceAuthority::from_agent(Arc::clone(&origin)).map_err(origin_error)?;
-    let mut channel = ReportChannel::new(Some(&authority));
-    // A Service that is not running yet is acquired again by the first request.
-    let _ = channel.prime();
-    let verify = || verify_origin(&origin);
-    let mut watch_stop = stop.clone();
-    let work = async {
-        tokio::try_join!(
-            mute::poll(
-                &feed,
-                async |muted| send_mute(&mut channel, muted).await,
-                &verify,
-                |notice| record(Event::LightingInput(notice)),
-            ),
-            mute::supervise(&feed, watch_default_render, &mut watch_stop, |notice| {
-                record(Event::LightingInput(notice))
-            },),
-        )
-        .map(drop)
-    };
-    tokio::select! {
-        biased;
-        () = stopped(&mut stop) => Ok(()),
-        result = work => result,
-    }
 }
 
 async fn frames_transport(
@@ -184,21 +158,6 @@ async fn frames_transport(
         () = stopped(&mut stop) => Ok(()),
         result = work => result,
     }
-}
-
-/// One `setPlaybackMuteIndicator` over the held generation: the Service's
-/// status for the request; a refusal is an error.
-async fn send_mute(channel: &mut ReportChannel<'_>, muted: bool) -> io::Result<u8> {
-    let (request_id, payload) = wire::mute_indicator(random_guid()?, muted)?;
-    let reply = channel
-        .exchange_on(
-            &payload,
-            || Ok(Instant::now() + REPORT_REPLY_BUDGET),
-            service_client::connect_installed,
-            service_client::installed_peer,
-        )
-        .await?;
-    super::decode_reply(&reply, &request_id)
 }
 
 /// One `pushAmbientLightingFrame` on the frame class's own pipe: the

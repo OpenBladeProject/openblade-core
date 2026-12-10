@@ -16,9 +16,9 @@ use windows_sys::Win32::Foundation::{E_NOINTERFACE, S_OK};
 use super::{
     com::{
         CONSOLE, Code, DeviceNotifier, MULTIMEDIA, RENDER, TEST_IIDS, TEST_UNKNOWN, VolumeCallback,
-        VolumeNotification, layout,
+        VolumeNotification, layout, read_wide,
     },
-    mute::{Endpoints, Event, Mailbox, serve},
+    mute::{Endpoints, Event, Mailbox, microphone_state, playback_state, serve},
     screen::{self, Region},
 };
 
@@ -30,6 +30,15 @@ fn the_vtables_have_the_sdk_slot_counts() {
     for (size, slots) in layout::sizes() {
         assert_eq!(size, slots * layout::SLOT);
     }
+}
+
+// An endpoint id is read up to its NUL, as `IMMDevice::GetId` returns it.
+#[test]
+fn an_endpoint_id_is_read_up_to_its_terminator() {
+    const ID: &str = "{0.0.1.00000000}.{ab-12}\u{e9}";
+    let id: Vec<u16> = ID.encode_utf16().chain([0, u16::from(b'x')]).collect();
+    assert_eq!(read_wide(&id), ID);
+    assert_eq!(read_wide(&[0_u16]), "");
 }
 
 // The callback objects.
@@ -80,36 +89,53 @@ fn the_callbacks_answer_only_their_own_interface_and_iunknown() {
 
 // The mute worker.
 
-type Script = VecDeque<Result<Option<bool>, Code>>;
+/// What each bind answers: the bound endpoints' states (none: no endpoint) or a failure.
+type Script = VecDeque<Result<Vec<bool>, Code>>;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Fake {
     script: Arc<Mutex<Script>>,
+    combine: fn(&[bool]) -> Option<bool>,
     generations: Arc<Mutex<Vec<u64>>>,
+    /// The endpoints alive when each bind began.
+    live_at_bind: Arc<Mutex<Vec<usize>>>,
     live: Arc<AtomicUsize>,
 }
 
-struct Held(Arc<AtomicUsize>);
+/// The endpoints of one bind, each counted live until the binding is dropped.
+struct Held(Vec<Arc<AtomicUsize>>);
 
 impl Drop for Held {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        for live in &self.0 {
+            live.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
 impl Endpoints for Fake {
     type Binding = Held;
 
-    fn bind(&mut self, generation: u64) -> Result<Option<(Held, bool)>, Code> {
+    fn bind(&mut self, generation: u64) -> Result<Option<(Held, Vec<bool>)>, Code> {
         self.generations.lock().unwrap().push(generation);
-        match self.script.lock().unwrap().pop_front().unwrap_or(Ok(None)) {
-            Ok(Some(muted)) => {
-                self.live.fetch_add(1, Ordering::SeqCst);
-                Ok(Some((Held(Arc::clone(&self.live)), muted)))
-            }
-            Ok(None) => Ok(None),
-            Err(code) => Err(code),
+        let alive = self.live.load(Ordering::SeqCst);
+        self.live_at_bind.lock().unwrap().push(alive);
+        let states = self
+            .script
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Ok(vec![]))?;
+        if states.is_empty() {
+            return Ok(None);
         }
+        self.live.fetch_add(states.len(), Ordering::SeqCst);
+        let held = states.iter().map(|_| Arc::clone(&self.live)).collect();
+        Ok(Some((Held(held), states)))
+    }
+
+    fn combine(&self, states: &[bool]) -> Option<bool> {
+        (self.combine)(states)
     }
 }
 
@@ -121,8 +147,27 @@ struct Rig {
 }
 
 impl Rig {
+    /// A playback watch: each bind answers one endpoint's state, or none.
     fn start(script: impl IntoIterator<Item = Result<Option<bool>, Code>>) -> Self {
-        let fake = Fake::default();
+        Self::start_with(
+            playback_state,
+            script
+                .into_iter()
+                .map(|bound| bound.map(|state| state.into_iter().collect())),
+        )
+    }
+
+    fn start_with(
+        combine: fn(&[bool]) -> Option<bool>,
+        script: impl IntoIterator<Item = Result<Vec<bool>, Code>>,
+    ) -> Self {
+        let fake = Fake {
+            script: Arc::default(),
+            combine,
+            generations: Arc::default(),
+            live_at_bind: Arc::default(),
+            live: Arc::default(),
+        };
         fake.script.lock().unwrap().extend(script);
         let (mailbox, woken) = Mailbox::new();
         let (sender, events) = channel();
@@ -162,12 +207,12 @@ impl Rig {
 fn the_worker_publishes_the_initial_state_and_each_notification_of_the_current_binding() {
     let mut rig = Rig::start([Ok(Some(false))]);
     assert_eq!(rig.next(), Event::State(Some(false)));
-    rig.mailbox.volume(1, Some(true));
+    rig.mailbox.volume(1, 0, Some(true));
     assert_eq!(rig.next(), Event::State(Some(true)));
-    rig.mailbox.volume(1, None);
+    rig.mailbox.volume(1, 0, None);
     assert_eq!(rig.next(), Event::State(None));
     // A notification of any other binding is dropped.
-    rig.mailbox.volume(7, Some(true));
+    rig.mailbox.volume(7, 0, Some(true));
     assert_eq!(rig.stop(), []);
     assert_eq!(rig.fake.live.load(Ordering::SeqCst), 0, "released on stop");
 }
@@ -179,8 +224,8 @@ fn a_default_device_change_binds_the_new_endpoint_and_drops_the_old_ones_late_st
     rig.mailbox.rebind();
     assert_eq!(rig.next(), Event::State(Some(true)));
     // The first binding's late notification is not the new default's state.
-    rig.mailbox.volume(1, Some(false));
-    rig.mailbox.volume(2, Some(false));
+    rig.mailbox.volume(1, 0, Some(false));
+    rig.mailbox.volume(2, 0, Some(false));
     assert_eq!(rig.next(), Event::State(Some(false)));
     assert_eq!(*rig.fake.generations.lock().unwrap(), [1, 2]);
     // Only the current endpoint stays bound.
@@ -224,7 +269,7 @@ fn a_burst_of_notifications_is_one_wake_with_the_newest_state() {
     let mut rig = Rig::start([Ok(Some(false))]);
     assert_eq!(rig.next(), Event::State(Some(false)));
     for muted in [true, false, true, false, true] {
-        rig.mailbox.volume(1, Some(muted));
+        rig.mailbox.volume(1, 0, Some(muted));
     }
     // The newest state is published last, whatever was coalesced.
     let mut last = None;
@@ -232,6 +277,125 @@ fn a_burst_of_notifications_is_one_wake_with_the_newest_state() {
         last = Some(event);
     }
     assert_eq!(last, Some(Event::State(Some(true))));
+    rig.stop();
+}
+
+// The microphone watch: managed `WindowsMicrophoneMuteStateSource` over the
+// default capture endpoints of every role.
+
+/// Managed `ServiceMicrophoneMuteIndicatorLoopTests.
+/// CaptureEndpointStatesRequireEveryEndpointMuted`'s theory, row by row.
+#[test]
+fn the_microphone_indicator_needs_at_least_one_endpoint_and_every_one_muted() {
+    for (states, expected) in [
+        (&[true][..], true),
+        (&[true, true, true], true),
+        (&[false], false),
+        (&[true, false], false),
+        (&[false, true], false),
+        (&[], false),
+    ] {
+        assert_eq!(microphone_state(states), Some(expected), "{states:?}");
+    }
+}
+
+#[test]
+fn the_playback_state_is_the_one_endpoints_and_none_without_exactly_one() {
+    assert_eq!(playback_state(&[true]), Some(true));
+    assert_eq!(playback_state(&[false]), Some(false));
+    assert_eq!(playback_state(&[]), None);
+    assert_eq!(playback_state(&[true, true]), None);
+}
+
+#[test]
+fn no_capture_endpoint_is_a_known_off_state_not_an_unknown_one() {
+    let mut rig = Rig::start_with(microphone_state, [Ok(vec![]), Ok(vec![true])]);
+    assert_eq!(rig.next(), Event::State(Some(false)));
+    rig.mailbox.rebind();
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    rig.stop();
+}
+
+#[test]
+fn the_indicator_follows_each_endpoints_notifications() {
+    let mut rig = Rig::start_with(microphone_state, [Ok(vec![true, true, true])]);
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    // One endpoint unmuting turns the indicator off, and it stays off while
+    // any endpoint is unmuted.
+    rig.mailbox.volume(1, 1, Some(false));
+    assert_eq!(rig.next(), Event::State(Some(false)));
+    rig.mailbox.volume(1, 2, Some(false));
+    assert_eq!(rig.next(), Event::State(Some(false)));
+    rig.mailbox.volume(1, 1, Some(true));
+    assert_eq!(rig.next(), Event::State(Some(false)));
+    // It is on again once the last unmuted endpoint is muted.
+    rig.mailbox.volume(1, 2, Some(true));
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    // An index the binding does not have is dropped.
+    rig.mailbox.volume(1, 3, Some(false));
+    rig.mailbox.volume(1, 2, Some(true));
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    assert_eq!(rig.stop(), []);
+}
+
+#[test]
+fn a_notification_without_data_is_unknown_and_the_next_one_combines_the_endpoints_again() {
+    let mut rig = Rig::start_with(microphone_state, [Ok(vec![false, true])]);
+    assert_eq!(rig.next(), Event::State(Some(false)));
+    rig.mailbox.volume(1, 1, None);
+    assert_eq!(rig.next(), Event::State(None));
+    // Endpoint 0 is still unmuted, whatever endpoint 1 reported without data.
+    rig.mailbox.volume(1, 1, Some(true));
+    assert_eq!(rig.next(), Event::State(Some(false)));
+    rig.mailbox.volume(1, 0, Some(true));
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    rig.stop();
+}
+
+#[test]
+fn a_late_notification_of_a_replaced_capture_binding_is_dropped_for_every_endpoint() {
+    let mut rig = Rig::start_with(
+        microphone_state,
+        [Ok(vec![true, true]), Ok(vec![false, true])],
+    );
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    rig.mailbox.rebind();
+    assert_eq!(rig.next(), Event::State(Some(false)));
+    // The first binding's endpoints raise their last notifications.
+    rig.mailbox.volume(1, 0, Some(true));
+    rig.mailbox.volume(1, 1, Some(true));
+    // The current binding's own notification is the next state published.
+    rig.mailbox.volume(2, 0, Some(true));
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    assert_eq!(rig.stop(), []);
+}
+
+#[test]
+fn a_capture_rebind_releases_every_previous_endpoint_before_it_binds_again() {
+    let mut rig = Rig::start_with(
+        microphone_state,
+        [Ok(vec![true, true, true]), Ok(vec![true, false])],
+    );
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    assert_eq!(rig.fake.live.load(Ordering::SeqCst), 3);
+    rig.mailbox.rebind();
+    assert_eq!(rig.next(), Event::State(Some(false)));
+    assert_eq!(rig.fake.live.load(Ordering::SeqCst), 2);
+    // The new bind began with none of the old endpoints alive.
+    assert_eq!(*rig.fake.live_at_bind.lock().unwrap(), [0, 0]);
+    assert_eq!(*rig.fake.generations.lock().unwrap(), [1, 2]);
+    rig.stop();
+    assert_eq!(rig.fake.live.load(Ordering::SeqCst), 0, "released on stop");
+}
+
+#[test]
+fn a_failed_capture_rebind_releases_every_previous_endpoint() {
+    let mut rig = Rig::start_with(microphone_state, [Ok(vec![true, true, true]), Err(1)]);
+    assert_eq!(rig.next(), Event::State(Some(true)));
+    rig.mailbox.rebind();
+    assert_eq!(rig.next(), Event::BindFailed(1));
+    assert_eq!(rig.next(), Event::State(None));
+    assert_eq!(rig.fake.live.load(Ordering::SeqCst), 0);
     rig.stop();
 }
 

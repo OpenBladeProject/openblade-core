@@ -163,15 +163,12 @@ sit behind small traits (`Endpoints`, `Source`) so every test injects a fake.
   lines and `ServiceAudioMeterLightingLoopTests` cases, and the byte vectors
   are `RenderColumns` evaluated column by column.
 
-## Gap: the microphone mute indicator
+## The microphone mute indicator
 
-Managed also sends the microphone's mute state (`ServiceMicrophoneMuteIndicatorLoop`,
-through `applyOneShotLaptopControl` with the microphone mute indicator
-control). The native Service serves that request; the native Agent has no role
-that sends it. This slice does not implement it (AGENTS.md architecture rule
-9): a model that shows the microphone indicator gets no update from a native
-Agent until a role lands. It needs its own source (the default capture
-endpoint), its own eligibility and its own tests.
+Managed also sends the microphone's mute state (`ServiceMicrophoneMuteIndicatorLoop`). The
+native Agent role for it is a separate feature, `agent-microphone-mute-v1`, that
+reuses this document's mute machinery. See
+[native Agent microphone mute indicator](windows-native-agent-microphone-mute.md).
 
 ## Not validated
 

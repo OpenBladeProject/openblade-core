@@ -1,11 +1,12 @@
-//! Managed `ServicePlaybackMuteIndicatorLoop`: the default playback
-//! endpoint's mute state, sent to the Service whenever it changes and again
-//! after every reconnect, while the status says the model can show it.
+//! Managed `ServiceMuteIndicatorLoop`: the watched endpoints' mute state, sent
+//! to the Service whenever it changes and again after every reconnect, while
+//! the status says the model can show it.
 //!
 //! Two tasks run side by side, as managed's. `supervise` owns the Core Audio
 //! watch and keeps the feed's latest mute state current, starting the watch
 //! again after it fails or ends. `poll` sends: it asks the feed's machine
-//! what is pending and records the Service's answer (see `machine`).
+//! what is pending and records the Service's answer (see `machine`). Both
+//! take the role their notices belong to.
 use std::{io, sync::Arc, time::Duration};
 
 use openblade_platform_windows::{
@@ -18,13 +19,10 @@ use tokio::{
 };
 
 use super::{
-    feed::Feed,
+    BLOCKED, FAILED, MuteFeed,
     machine::{FAILURE_RETRY_INTERVAL, Failure, Pending},
-    wire::{BLOCKED, FAILED},
 };
 use crate::session_native::feature_lifetime::stopped;
-
-const ROLE: LightingInputRole = LightingInputRole::PlaybackMute;
 
 /// Managed `FailureRetryInterval` of `WatchMuteStateAsync`.
 const WATCH_RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -37,8 +35,9 @@ async fn changed(changes: &mut watch::Receiver<u64>) -> bool {
 /// Managed `SendChangesAsync`: send each pending state until it is recorded,
 /// blocked or given up on. Origin loss (`verify`) ends the role; every other
 /// failure is reported and retried as the machine decides.
-pub(super) async fn poll(
-    feed: &Feed,
+pub(in super::super) async fn poll(
+    feed: &impl MuteFeed,
+    role: LightingInputRole,
     mut send: impl AsyncFnMut(bool) -> io::Result<u8>,
     verify: impl Fn() -> io::Result<()>,
     mut report: impl FnMut(Notice),
@@ -65,10 +64,10 @@ pub(super) async fn poll(
         match send(pending.muted).await {
             Ok(BLOCKED) => {
                 feed.blocked(pending);
-                note(Notice::NotAccepted(ROLE, BLOCKED), &mut last);
+                note(Notice::NotAccepted(role, BLOCKED), &mut last);
             }
             Ok(FAILED) => {
-                note(Notice::NotAccepted(ROLE, FAILED), &mut last);
+                note(Notice::NotAccepted(role, FAILED), &mut last);
                 if retry(feed, pending).await {
                     continue;
                 }
@@ -78,7 +77,7 @@ pub(super) async fn poll(
                 last = None;
             }
             Err(error) => {
-                note(Notice::RequestFailed(ROLE, error.kind()), &mut last);
+                note(Notice::RequestFailed(role, error.kind()), &mut last);
                 if retry(feed, pending).await {
                     continue;
                 }
@@ -89,7 +88,7 @@ pub(super) async fn poll(
 
 /// After a failed send: wait the interval and evaluate again, or give up on
 /// the state. `true` when the interval was waited.
-async fn retry(feed: &Feed, pending: Pending) -> bool {
+async fn retry(feed: &impl MuteFeed, pending: Pending) -> bool {
     match feed.failed(pending) {
         Failure::Retry => {
             sleep(FAILURE_RETRY_INTERVAL).await;
@@ -115,8 +114,9 @@ const SETUP_LOST: u32 = 0x8000_4005;
 /// and the callback that reports its setup, and returns the watch to hold at
 /// once: the setup is waited for here, beside the stop, so a Core Audio that
 /// never answers cannot hold up the stop.
-pub(super) async fn supervise<W>(
-    feed: &Arc<Feed>,
+pub(in super::super) async fn supervise<F: MuteFeed, W>(
+    feed: &Arc<F>,
+    role: LightingInputRole,
     mut start: impl FnMut(
         Box<dyn Fn(Event) + Send>,
         Box<dyn FnOnce(Result<(), u32>) + Send>,
@@ -169,18 +169,18 @@ pub(super) async fn supervise<W>(
                                 biased;
                                 () = stopped(stop) => return Ok(()),
                                 Some(code) = failures.recv() => {
-                                    note(Notice::MuteBindFailed(code), &mut last);
+                                    note(Notice::MuteBindFailed(role, code), &mut last);
                                 }
                                 () = signals.ended.notified() => break,
                             }
                         }
                         drop(watch);
-                        note(Notice::MuteWatchEnded, &mut last);
+                        note(Notice::MuteWatchEnded(role), &mut last);
                     }
-                    Err(code) => note(Notice::MuteWatchFailed(code), &mut last),
+                    Err(code) => note(Notice::MuteWatchFailed(role, code), &mut last),
                 }
             }
-            Err(code) => note(Notice::MuteWatchFailed(code), &mut last),
+            Err(code) => note(Notice::MuteWatchFailed(role, code), &mut last),
         }
         tokio::select! {
             () = stopped(stop) => return Ok(()),

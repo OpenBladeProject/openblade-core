@@ -1,4 +1,4 @@
-//! The Core Audio COM boundary of the lighting input adapters.
+//! The Core Audio COM boundary of the lighting input and microphone mute adapters.
 //!
 //! Only the calls the adapters make are declared, with every earlier vtable
 //! slot present so the offsets match `mmdeviceapi.h` and `endpointvolume.h`.
@@ -27,7 +27,7 @@ use windows_sys::{
         Foundation::{E_NOINTERFACE, E_POINTER, S_FALSE, S_OK},
         System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-            CoUninitialize,
+            CoTaskMemFree, CoUninitialize,
         },
     },
     core::GUID,
@@ -41,10 +41,14 @@ pub(super) type Code = u32;
 
 /// `EDataFlow::eRender`.
 pub(super) const RENDER: i32 = 0;
+/// `EDataFlow::eCapture`.
+pub(super) const CAPTURE: i32 = 1;
 /// `ERole::eConsole`.
 pub(super) const CONSOLE: i32 = 0;
 /// `ERole::eMultimedia`.
 pub(super) const MULTIMEDIA: i32 = 1;
+/// `ERole::eCommunications`.
+pub(super) const COMMUNICATIONS: i32 = 2;
 /// `CLSCTX_ALL`, the context managed activates the endpoint volume in.
 const CLSCTX_ALL: u32 = 23;
 /// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: no default endpoint of that role.
@@ -99,7 +103,7 @@ pub(super) struct DeviceVtable {
     unknown: UnknownVtable,
     activate: unsafe extern "system" fn(Raw, *const GUID, u32, *const c_void, *mut Raw) -> i32,
     open_property_store: Slot,
-    get_id: Slot,
+    get_id: unsafe extern "system" fn(Raw, *mut *mut u16) -> i32,
     get_state: Slot,
 }
 
@@ -273,6 +277,24 @@ impl Device {
         adopt(status, raw)
     }
 
+    /// The endpoint's id string (`IMMDevice::GetId`), which tells two roles'
+    /// default endpoints apart when they are the same device.
+    pub(super) fn id(&self) -> Result<String, Code> {
+        let mut raw = null_mut();
+        // SAFETY: a live device and an output pointer the wrapper takes over.
+        let status = unsafe { (self.0.table().get_id)(self.0.raw(), &mut raw) };
+        // Own the string at once, so a failed call that returned one frees it.
+        let owned = CoString(raw);
+        check(status)?;
+        if raw.is_null() {
+            return Err(E_POINTER as Code);
+        }
+        // SAFETY: `GetId` returned a NUL-terminated string that `owned` frees.
+        let id = unsafe { wide_string(raw) };
+        drop(owned);
+        Ok(id)
+    }
+
     pub(super) fn volume(&self) -> Result<EndpointVolume, Code> {
         self.activate(&IID_AUDIO_ENDPOINT_VOLUME, CLSCTX_ALL)
             .map(EndpointVolume)
@@ -282,6 +304,31 @@ impl Device {
         self.activate(&IID_AUDIO_METER_INFORMATION, CLSCTX_INPROC_SERVER)
             .map(MeterInformation)
     }
+}
+
+/// A string Core Audio allocated with `CoTaskMemAlloc`, freed on drop.
+struct CoString(*mut u16);
+
+impl Drop for CoString {
+    fn drop(&mut self) {
+        // SAFETY: the pointer is null or the allocation `GetId` returned, and
+        // this wrapper is its one owner.
+        unsafe { CoTaskMemFree(self.0.cast()) };
+    }
+}
+
+/// The text of a NUL-terminated UTF-16 string.
+///
+/// # Safety
+/// `text` points to a readable, NUL-terminated UTF-16 string.
+pub(super) unsafe fn wide_string(text: *const u16) -> String {
+    let mut length = 0;
+    // SAFETY: the caller's string is readable up to and including its NUL.
+    while unsafe { *text.add(length) } != 0 {
+        length += 1;
+    }
+    // SAFETY: the `length` code units just read.
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) })
 }
 
 pub(super) struct EndpointVolume(Com<VolumeVtable>);
@@ -493,6 +540,14 @@ impl Drop for DeviceNotifier {
         // SAFETY: the one reference `new` returned.
         unsafe { release::<NotifySink>(self.0) };
     }
+}
+
+/// Read a NUL-terminated wide string held in a slice, as a test does.
+#[cfg(test)]
+pub(super) fn read_wide(text: &[u16]) -> String {
+    assert!(text.contains(&0), "the string is not terminated");
+    // SAFETY: the slice holds a terminator, so the read stops inside it.
+    unsafe { wide_string(text.as_ptr()) }
 }
 
 #[cfg(test)]

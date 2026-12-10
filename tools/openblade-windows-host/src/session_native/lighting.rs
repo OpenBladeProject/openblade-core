@@ -11,6 +11,13 @@ use crate::session_native::service_client::StatusUpdate;
 
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(super) mod input;
+#[cfg(feature = "agent-microphone-mute-v1")]
+pub(super) mod microphone;
+#[cfg(any(
+    feature = "agent-lighting-input-v1",
+    feature = "agent-microphone-mute-v1"
+))]
+mod mute_indicator;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 pub(super) mod reactive;
 #[cfg(feature = "agent-lighting-policy-v1")]
@@ -43,7 +50,8 @@ pub(super) fn verified(
 /// other failed request.
 #[cfg(any(
     feature = "agent-lighting-policy-v1",
-    feature = "agent-lighting-input-v1"
+    feature = "agent-lighting-input-v1",
+    feature = "agent-microphone-mute-v1"
 ))]
 pub(super) fn decode_reply(reply: &[u8], request_id: &str) -> io::Result<u8> {
     status_of(Response::decode(reply, request_id)?)

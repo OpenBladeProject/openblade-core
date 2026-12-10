@@ -243,6 +243,13 @@ or Ripple ownership and sends them as reactive key pulses, as managed
 the marker. See
 [Native Agent key-triggered lighting](../docs/windows-native-agent-lighting-reactive.md).
 
+The `agent-microphone-mute-v1` build (marker `session-microphone-mute-v1`)
+sends the default capture endpoints' mute state to the Service as the typed
+microphone mute indicator request, as managed
+`ServiceMicrophoneMuteIndicatorLoop` does. Both package readers refuse the
+feature and the marker. See
+[Native Agent microphone mute indicator](../docs/windows-native-agent-microphone-mute.md).
+
 Current HDR output mode, complete snapshot parity, and native display behavior
 need separate evidence before replacement. Live refresh still needs authorized
 validation of the exact packet on the active console, fresh power/session and

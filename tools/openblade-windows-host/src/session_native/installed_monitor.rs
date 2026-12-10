@@ -100,6 +100,11 @@ pub(super) fn run(
         // while the status names Reactive or Ripple ownership.
         #[cfg(feature = "agent-lighting-reactive-v1")]
         let lighting_reactive = Arc::new(super::lighting::reactive::Feed::default());
+        // The microphone mute role reads the same statuses: its state is sent
+        // again after every reconnect, and only while the status lists the
+        // indicator.
+        #[cfg(feature = "agent-microphone-mute-v1")]
+        let microphone_mute = Arc::new(super::lighting::microphone::Feed::default());
         let canceled = async {
             let result = async {
                 loop {
@@ -148,6 +153,10 @@ pub(super) fn run(
                 })?;
                 #[cfg(feature = "agent-lighting-reactive-v1")]
                 super::lighting::reactive::publish_status(&lighting_reactive, &update, || {
+                    super::verify_origin(&origin)
+                })?;
+                #[cfg(feature = "agent-microphone-mute-v1")]
+                super::lighting::microphone::publish_status(&microphone_mute, &update, || {
                     super::verify_origin(&origin)
                 })?;
                 #[cfg(openblade_display_write)]
@@ -292,6 +301,14 @@ pub(super) fn run(
                     origin.clone(),
                     feature_stop,
                     lighting_reactive.clone(),
+                )
+            }));
+            #[cfg(feature = "agent-microphone-mute-v1")]
+            features.push(feature(|feature_stop| {
+                super::lighting::microphone::run(
+                    origin.clone(),
+                    feature_stop,
+                    microphone_mute.clone(),
                 )
             }));
             run_all(canceled, watch, features).await

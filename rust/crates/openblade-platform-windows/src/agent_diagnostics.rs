@@ -114,10 +114,12 @@ pub enum LightingSuppressionNotice {
     DisplayUnregistrationFailed(u32),
 }
 
-/// The lighting input role a notice belongs to.
+/// The lighting input role a notice belongs to. The microphone mute indicator
+/// shares the playback mute role's notices.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum LightingInputRole {
     PlaybackMute,
+    MicrophoneMute,
     AmbientAwareness,
     AudioMeter,
 }
@@ -128,17 +130,17 @@ pub enum LightingInputNotice {
     /// A request did not complete: the exchange or its Service verification failed.
     RequestFailed(LightingInputRole, io::ErrorKind),
     /// The Service answered with this `ControlOperationStatus` where the role
-    /// needs Applied (a frame) or Stored or Applied (the mute indicator).
+    /// needs Applied (a frame) or Stored or Applied (a mute indicator).
     NotAccepted(LightingInputRole, u8),
     /// The role's source failed: the screen sample or the endpoint peak, with
     /// its Win32 error or `HRESULT`. The role recreates it and tries again.
     SourceFailed(LightingInputRole, u32),
-    /// Core Audio refused the playback mute subscription; the role retries it.
-    MuteWatchFailed(u32),
-    /// Binding the default playback endpoint failed; the watch retries it.
-    MuteBindFailed(u32),
-    /// The playback mute watch ended without being stopped; the role starts it again.
-    MuteWatchEnded,
+    /// Core Audio refused the role's mute subscription; the role retries it.
+    MuteWatchFailed(LightingInputRole, u32),
+    /// Binding the role's default endpoints failed; the watch retries it.
+    MuteBindFailed(LightingInputRole, u32),
+    /// The role's mute watch ended without being stopped; the role starts it again.
+    MuteWatchEnded(LightingInputRole),
     /// The Service publishes this frame role's ownership, but the role cannot
     /// render it. Recorded once while the reason lasts.
     FramesIneligible(LightingInputRole, FramesIneligibility),
