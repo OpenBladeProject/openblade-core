@@ -801,11 +801,16 @@ fn publish_preview(
 fn republish_lighting(
     publisher: &watch::Sender<Arc<Publication>>,
     mailbox: &super::mailbox_read::MailboxSource,
+    notice: Option<&str>,
 ) -> io::Result<()> {
     let latest = publisher.borrow().active.clone();
     let status = match mailbox {
         super::mailbox_read::MailboxSource::Reader(reader) => reader.current_policy(latest)?,
         _ => latest,
+    };
+    let status = match notice {
+        Some(message) => status.with_lighting_policy_message(message),
+        None => status,
     };
     publish_next(publisher, status).map(drop)
 }
@@ -824,7 +829,15 @@ fn lighting_input_handle(
     };
     let publish = {
         let mailbox = mailbox.clone();
-        Box::new(move || republish_lighting(&publisher, &mailbox))
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let runtime = runtime.clone();
+        Box::new(move || {
+            #[cfg(feature = "service-lighting-restore-v1")]
+            let notice = runtime.take_lighting_notice();
+            #[cfg(not(feature = "service-lighting-restore-v1"))]
+            let notice = None;
+            republish_lighting(&publisher, &mailbox, notice)
+        })
     };
     super::thermal_mutation::LightingInput::new(runtime, mailbox, view, publish)
 }
@@ -1091,12 +1104,17 @@ impl StatusSource for GuardedStatus {
         let publisher = self.inner.publisher.clone();
         Some(Box::pin(async move {
             runtime.maintain_lighting(&mailbox, now).await?;
-            // A recovery or a failed stream frame changed the ownership.
+            // A recovery or a failed stream frame changed the ownership, or
+            // the lighting ownership has a message to publish.
             #[cfg(feature = "service-lighting-input-v1")]
-            if let Some(publisher) = publisher
-                && runtime.take_lighting_republish()
-            {
-                republish_lighting(&publisher, &mailbox)?;
+            if let Some(publisher) = publisher {
+                #[cfg(feature = "service-lighting-restore-v1")]
+                let notice = runtime.take_lighting_notice();
+                #[cfg(not(feature = "service-lighting-restore-v1"))]
+                let notice = None;
+                if runtime.take_lighting_republish() | notice.is_some() {
+                    republish_lighting(&publisher, &mailbox, notice)?;
+                }
             }
             Ok(())
         }))

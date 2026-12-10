@@ -494,7 +494,10 @@ async fn a_dropped_keepalive_latches_the_doubt() {
 /// Keepalive frames pause while their fresh admission refuses them, a
 /// competing controller present or the owning console session inactive:
 /// each refused capture waits for the next instant, and the frames resume
-/// by themselves, with no handshake, when the admission returns.
+/// by themselves, with no handshake, when the admission returns. With the
+/// restore slice a named controller relinquishes the renderer
+/// (`lighting_restore`), so the competitor here is a detection warning,
+/// which pauses it.
 #[tokio::test]
 async fn the_keepalive_pauses_while_its_admission_refuses_it() {
     let rig = Rig::new(MemoryFiles::default());
@@ -503,6 +506,10 @@ async fn the_keepalive_pauses_while_its_admission_refuses_it() {
     let first = due(&rig);
     let at = |ms: u64| first + Duration::from_millis(ms);
     let reports = sent(&rig).len();
+    #[cfg(feature = "service-lighting-restore-v1")]
+    rig.custody
+        .controller_warning
+        .store(true, Ordering::Release);
     rig.custody.controller.store(true, Ordering::Release);
     keepalive(&rig, at(0)).await;
     keepalive(&rig, at(500)).await;

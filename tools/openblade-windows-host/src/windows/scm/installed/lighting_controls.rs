@@ -200,7 +200,13 @@ impl Runtime {
         let (storage, fresh) = match self.capture_intent(&sid, caller.session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
-            Err(error) => return done(unavailable(&error)),
+            Err(error) => {
+                // Managed relinquishes before the request; native still
+                // refuses it before the store.
+                #[cfg(feature = "service-lighting-restore-v1")]
+                self.yield_on_refusal(reader, (&sid, caller.session), &error)?;
+                return done(unavailable(&error));
+            }
         };
         fresh.verify_health()?;
         reader.retain_policy(self.thermal_policy(sid.clone(), caller.session, reader.custody()));
@@ -351,6 +357,9 @@ impl Runtime {
             }));
         }
         remember_lighting(&storage, &next);
+        // Managed's explicit ownership while the step leaves it lit.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.lighting_request_applied(raw > 0);
         Ok(Stepped::Done(Lit {
             outcome: Outcome {
                 status: APPLIED,

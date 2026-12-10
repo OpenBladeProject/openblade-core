@@ -10,9 +10,9 @@
 //! recalled (`MatrixStream::retire`) and the operation gate is released. An
 //! open that outlasts its budget is recalled and cancelled the same way, and
 //! the request refuses before any setter.
-use super::super::{
-    Fresh, Runtime, is_competing_controller, is_fatal_admission, verify_retained_failure,
-};
+#[cfg(not(feature = "service-lighting-restore-v1"))]
+use super::super::is_competing_controller;
+use super::super::{Fresh, Runtime, is_fatal_admission, verify_retained_failure};
 use super::{Session, Unwritten};
 use crate::discovery::performance::{Animation, MatrixReport, MatrixStream, stream_report};
 use std::{cell::Cell, io, rc::Rc, sync::Arc, time::Duration};
@@ -196,7 +196,26 @@ impl Runtime {
     ) -> io::Result<()> {
         verify_retained_failure(&self.fatal)?;
         reader.custody().verify_integrity()?;
-        let clean = match self.capture_frame(sid, session, reader.custody()) {
+        // With the restore slice the clean reading takes the automatic
+        // capture: the user's override policy admits a present controller
+        // (`Capture::BesideFrame`, Q2), and without it a controller
+        // relinquishes the renderer and a detection warning pauses it, with no
+        // clean reading, so the stream writes nothing until a later tick
+        // confirms one.
+        #[cfg(feature = "service-lighting-restore-v1")]
+        let captured = match self.capture_automatic(sid, session, reader.custody(), true)? {
+            super::restore::Automatic::Write(storage, fresh) => Ok((storage, fresh)),
+            super::restore::Automatic::Yield(decision) => {
+                self.yield_lighting(decision);
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            }
+            super::restore::Automatic::Refused(_) => {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            }
+        };
+        #[cfg(not(feature = "service-lighting-restore-v1"))]
+        let captured = self.capture_frame(sid, session, reader.custody());
+        let clean = match captured {
             // Managed `RequiresReconciliation` (ServiceControlRuntime.cs
             // 14432): a paused record confirms no clean reading, so the
             // stream writes no frame.
@@ -206,6 +225,9 @@ impl Runtime {
                     .then(|| Clean::new(fresh, now))
             }
             Err(error) if is_fatal_admission(&error) => return Err(error),
+            // With the restore slice the automatic capture decided the
+            // controller's yield above, and its refusals carry no controller.
+            #[cfg(not(feature = "service-lighting-restore-v1"))]
             Err(error) if is_competing_controller(&error) => {
                 self.lighting.retire();
                 return Ok(());
@@ -230,8 +252,12 @@ impl Runtime {
 
     /// Withdraws the stream's clean reading, so no frame is written until an
     /// origin tick confirms one (`confirm_stream_clean`): a one-shot record
-    /// that has begun to require reconciliation pauses frames at once.
-    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    /// that has begun to require reconciliation, and a lighting yield that
+    /// pauses the renderer, pause frames at once.
+    #[cfg(any(
+        feature = "service-one-shot-laptop-controls-v1",
+        feature = "service-lighting-restore-v1"
+    ))]
     pub(in super::super) fn withdraw_stream_clean(&self) {
         if let Some(stream) = self
             .lighting

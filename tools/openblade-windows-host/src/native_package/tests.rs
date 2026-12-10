@@ -1071,6 +1071,40 @@ fn a_lighting_input_service_is_not_admitted_by_feature_or_marker() {
 }
 
 #[test]
+fn a_lighting_restore_service_is_not_admitted_by_feature_or_marker() {
+    // The same shape as the input test: the reader refuses the lighting
+    // ownership and restore by name, with its own message, whether the build
+    // carries the feature, a forged marker, or both. The list leaves the
+    // implied lighting features out, so the refusal can only come from this
+    // feature or marker.
+    const MARKER: &str = "service-lighting-restore-v1";
+    let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+    let admitted = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+    assert!(capabilities(2, "service", features, admitted).is_ok());
+    let mut built: Vec<&str> = features.split(',').chain([MARKER]).collect();
+    built.sort_unstable();
+    let built = built.join(",");
+    let marked = format!("{admitted},{MARKER}");
+    let refusal = |version, role, features: &str, claimed: &str| {
+        capabilities(version, role, features, claimed)
+            .expect_err("refused")
+            .to_string()
+    };
+    for claimed in [marked.as_str(), admitted, "none"] {
+        for role in ["service", "agent"] {
+            for version in [1, 2] {
+                assert!(
+                    refusal(version, role, &built, claimed)
+                        .contains("lighting ownership and restore"),
+                    "{version} {role} {claimed}"
+                );
+            }
+        }
+    }
+    assert!(refusal(2, "service", features, &marked).contains("lighting ownership and restore"));
+}
+
+#[test]
 fn a_one_shot_laptop_control_service_is_not_admitted_by_feature_or_marker() {
     // The features and marker build.rs gives the admitted temporary-charge
     // composition built with service-one-shot-laptop-controls-v1. Packaging

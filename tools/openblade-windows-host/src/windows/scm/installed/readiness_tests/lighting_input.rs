@@ -24,7 +24,7 @@ fn body(n: u8, operation: &str, members: Value) -> Vec<u8> {
 fn pulse(n: u8, slot: u8) -> Vec<u8> {
     body(n, "pulseReactiveKey", json!({"pulse":{"matrixSlot":slot}}))
 }
-fn mute(n: u8, muted: bool) -> Vec<u8> {
+pub(super) fn mute(n: u8, muted: bool) -> Vec<u8> {
     body(n, "setPlaybackMuteIndicator", json!({"muted":muted}))
 }
 /// An ambient frame with `slot` lit `color`, as the codec carries it.
@@ -41,7 +41,7 @@ fn ambient_frame(n: u8, slot: usize, color: [u8; 3]) -> Vec<u8> {
         .collect();
     body(n, "pushAmbientLightingFrame", json!({"rgbBytes": text}))
 }
-async fn send(rig: &Rig, operation: &str, payload: Vec<u8>) -> (i64, String) {
+pub(super) async fn send(rig: &Rig, operation: &str, payload: Vec<u8>) -> (i64, String) {
     let response = rig.request_payload(operation, payload, USER, SID).await;
     let (status, message) = reply(&response);
     (status, message.to_owned())
@@ -357,7 +357,7 @@ async fn an_uncertain_frame_is_not_recovered() {
 
 /// A frame refused before submission on an animated renderer, so the pair is
 /// owed a recovery and nothing owns the keyboard.
-async fn refuse_one_frame(rig: &Rig) -> usize {
+pub(super) async fn refuse_one_frame(rig: &Rig) -> usize {
     let drawn = frames(rig).len();
     rig.port.state.lock().unwrap().matrix_refuse = Some(drawn + 1);
     assert_eq!(
@@ -473,7 +473,9 @@ async fn only_a_frame_known_unsent_arms_the_recovery() {
 }
 
 /// A locked console keeps the recovery owed and writes nothing; it runs once
-/// the session unlocks.
+/// the session unlocks. The restore slice admits the locked console
+/// (`lighting_restore::a_locked_console_session_is_recovered_at_once`).
+#[cfg(not(feature = "service-lighting-restore-v1"))]
 #[tokio::test]
 async fn a_locked_console_keeps_the_recovery_owed_until_it_unlocks() {
     let rig = Rig::new(MemoryFiles::default());

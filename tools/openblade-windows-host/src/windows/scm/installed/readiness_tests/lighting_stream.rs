@@ -1667,3 +1667,6 @@ mod hosted {
 #[cfg(feature = "service-lighting-input-v1")]
 #[path = "lighting_input.rs"]
 mod input;
+#[cfg(feature = "service-lighting-restore-v1")]
+#[path = "lighting_restore.rs"]
+mod restore;

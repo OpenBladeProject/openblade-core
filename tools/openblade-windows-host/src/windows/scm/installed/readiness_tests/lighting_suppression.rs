@@ -409,7 +409,9 @@ async fn enabling_the_override_policy_under_a_latched_doubt_writes_nothing() {
 }
 
 /// A locked console is not refused by managed; native records the change and
-/// owes the write, which the next request after the unlock applies.
+/// owes the write, which the next request after the unlock applies. The
+/// restore slice writes it (`lighting_restore::a_locked_console_session_writes_its_suppression`).
+#[cfg(not(feature = "service-lighting-restore-v1"))]
 #[tokio::test]
 async fn a_locked_console_records_the_change_and_owes_the_write() {
     let rig = Rig::new(files(true, false, false));
@@ -1081,7 +1083,10 @@ mod triggers {
     }
 
     /// A locked console at the display-off transition keeps the report, and
-    /// the write the transition owes is applied by the next request.
+    /// the write the transition owes is applied by the next request. The
+    /// restore slice writes it at the transition
+    /// (`lighting_restore::a_display_off_while_locked_is_written`).
+    #[cfg(not(feature = "service-lighting-restore-v1"))]
     #[tokio::test]
     async fn a_display_off_while_locked_is_recorded_and_owed() {
         let rig = Rig::new(files(true, false, false));
@@ -1101,6 +1106,27 @@ mod triggers {
             reply(&rig.request(suppression(2, DISPLAY, true)).await),
             (1, SUPPRESSED_OFF)
         );
+        rig.stop().await;
+    }
+
+    /// With the restore slice the console session's own display-off
+    /// transition is written while it is locked, at the transition.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    #[tokio::test]
+    async fn a_display_off_while_locked_is_written() {
+        let rig = Rig::new(files(true, false, false));
+        wired(&rig);
+        rig.get().await;
+        rig.start_static_renderer().await;
+        display(&rig, 1);
+        tick(&rig).await;
+        rig.custody.scoped_fresh.store(true, Ordering::Release);
+        rig.custody.console_locked.store(true, Ordering::Release);
+        display(&rig, 0);
+        tick(&rig).await;
+        let table = rig.runtime.suppressions_for_tests();
+        assert!(!table.write_pending() && table.any());
+        assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
         rig.stop().await;
     }
 

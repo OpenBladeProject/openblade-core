@@ -36,10 +36,15 @@ public sealed partial class ServiceControlRuntimeTests
         + "seeded the status message after the save. A status row holds the lighting policy members "
         + "of each scenario's status in the active view and in ControlRequestHandler's "
         + "inactive-session and non-interactive projections; seeded-saved is seeded after the save. "
-        + "An ownership row is ProductionLightingPort.OwnershipFor of each effect.";
+        + "An ownership row is ProductionLightingPort.OwnershipFor of each effect. A yield row owns "
+        + "an explicit Static renderer on the verified device with the override policy saved off "
+        + "or on, then observes a named controller (RazerAppEngine) or a detection warning, runs "
+        + "the periodic RefreshControllerPresenceAndRelinquishLightingAsync and "
+        + "RestoreLightingRendererAsync, and records the published ownership, the status message "
+        + "and the lighting writes.";
 
     private static readonly string[] NativeLightingPolicySections =
-        ["codec", "replies", "status", "ownership"];
+        ["codec", "replies", "status", "ownership", "yield"];
 
     [Fact]
     public async Task NativeLightingPolicyVectors_MatchManagedCodecAndRuntime()
@@ -54,6 +59,7 @@ public sealed partial class ServiceControlRuntimeTests
             ["replies"] = new JsonArray(),
             ["status"] = new JsonArray(),
             ["ownership"] = LightingOwnershipRows(),
+            ["yield"] = new JsonArray(),
         };
         foreach (string scenario in new[] { "verified", "standby", "unverified" })
         {
@@ -78,6 +84,13 @@ public sealed partial class ServiceControlRuntimeTests
         }
 
         sections["status"]!.AsArray().Add(await LightingPolicyOwnedAsync());
+        foreach (bool alwaysOverride in new[] { false, true })
+        {
+            foreach (bool named in new[] { true, false })
+            {
+                sections["yield"]!.AsArray().Add(await LightingPolicyYieldAsync(alwaysOverride, named));
+            }
+        }
 
         if (!string.IsNullOrEmpty(output))
         {
@@ -322,6 +335,42 @@ public sealed partial class ServiceControlRuntimeTests
             Assert.Equal(ControlOperationStatus.Applied, lit.Status);
             return LightingPolicyStatus("owned", runtime.GetStatus());
         });
+
+    // Managed's periodic yield (slice L4e): an explicit Static renderer, the
+    // override policy saved off or on, and a named controller or only a
+    // detection warning observed before the restore step.
+    private async Task<JsonObject> LightingPolicyYieldAsync(bool alwaysOverride, bool named) =>
+        await WithLightingPolicyRuntimeAsync(true,
+            new BatteryAutomationPreferences(
+                ProtectionEnabled: true,
+                AlwaysOverrideExternalLightingChanges: alwaysOverride,
+                KeyboardLightingControlMode: KeyboardLightingControlMode.OpenBlade,
+                LightingRefreshRate: LightingRefreshRate.ThirtyHz),
+            async (context, runtime) =>
+            {
+                ControlOperationResult lit = await runtime.SetLightingOverrideAsync(
+                    new ManualOverride<LightingSettings>(
+                        LightingSettingsFactory.Static(new RgbColor(200, 10, 5), 10), OverrideLifetime.Persistent),
+                    CancellationToken.None);
+                Assert.Equal(ControlOperationStatus.Applied, lit.Status);
+                int writes = context.Device.LightingSetCalls;
+                context.Monitor.Current = named
+                    ? new ControllerPresenceObservation(["RazerAppEngine"], null)
+                    : new ControllerPresenceObservation([], "Controller detection was incomplete.");
+                await (Task)typeof(ServiceControlRuntime)
+                    .GetMethod("RefreshControllerPresenceAndRelinquishLightingAsync",
+                        BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(runtime, [CancellationToken.None, false])!;
+                await runtime.RestoreLightingRendererAsync(CancellationToken.None);
+                ServiceStatusSnapshot status = runtime.GetStatus();
+                return new JsonObject
+                {
+                    ["scenario"] = (named ? "controller" : "warning") + (alwaysOverride ? "/policy-on" : "/policy-off"),
+                    ["ownership"] = (int)status.LightingRendererOwnership,
+                    ["message"] = status.Message,
+                    ["lightingWrites"] = context.Device.LightingSetCalls - writes,
+                };
+            });
 
     // Exact RZ09-0581 battery and production lighting capabilities and
     // firmware, observed and with the advisory user activated, as each

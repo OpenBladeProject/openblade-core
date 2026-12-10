@@ -181,6 +181,12 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // validation is outstanding. Refuse the feature and its capability marker by name (docs/windows-native-lighting.md).
         if (features.Contains("service-lighting-input-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-lighting-input-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Host lighting input is not admitted for packaging."); }
+        // The lighting ownership and restore writes lighting automatically from the origin tick, beside a competing
+        // controller when the user's override policy is on and while the console session is locked, which packaging has
+        // not admitted, and its attended RZ09-0581 validation is outstanding. Refuse the feature and its capability
+        // marker by name (docs/windows-native-lighting.md).
+        if (features.Contains("service-lighting-restore-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-lighting-restore-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("Keyboard lighting ownership and restore is not admitted for packaging."); }
         // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04 setters, which no admitted
         // composition sends, and their attended RZ09-0581 validation is outstanding. Their pending record has no
         // handback family (WindowsNativeHandback), and managed reads only its own record, so a pending entry would
