@@ -91,6 +91,11 @@ pub(super) fn run(
         // reconnect or an unreadable status discards what it has sent.
         #[cfg(feature = "agent-lighting-policy-v1")]
         let lighting = Arc::new(super::lighting::suppression::Feed::default());
+        // The lighting input roles read the same statuses: the playback mute
+        // state is sent again after every reconnect, and frames render only
+        // while the status names their ownership.
+        #[cfg(feature = "agent-lighting-input-v1")]
+        let lighting_input = Arc::new(super::lighting::input::Feed::default());
         let canceled = async {
             let result = async {
                 loop {
@@ -131,6 +136,10 @@ pub(super) fn run(
                 })?;
                 #[cfg(feature = "agent-lighting-policy-v1")]
                 super::lighting::suppression::publish_status(&lighting, &update, || {
+                    super::verify_origin(&origin)
+                })?;
+                #[cfg(feature = "agent-lighting-input-v1")]
+                super::lighting::input::publish_status(&lighting_input, &update, || {
                     super::verify_origin(&origin)
                 })?;
                 #[cfg(openblade_display_write)]
@@ -252,6 +261,22 @@ pub(super) fn run(
             #[cfg(feature = "agent-lighting-policy-v1")]
             features.push(feature(|feature_stop| {
                 super::lighting::suppression::run(origin.clone(), feature_stop, lighting.clone())
+            }));
+            #[cfg(feature = "agent-lighting-input-v1")]
+            features.push(feature(|feature_stop| {
+                super::lighting::input::run_mute(
+                    origin.clone(),
+                    feature_stop,
+                    lighting_input.clone(),
+                )
+            }));
+            #[cfg(feature = "agent-lighting-input-v1")]
+            features.push(feature(|feature_stop| {
+                super::lighting::input::run_frames(
+                    origin.clone(),
+                    feature_stop,
+                    lighting_input.clone(),
+                )
             }));
             run_all(canceled, watch, features).await
         }

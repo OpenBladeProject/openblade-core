@@ -34,7 +34,7 @@ use tokio::{
 };
 
 use crate::{
-    service_status::{Snapshot, random_guid},
+    service_status::random_guid,
     session_native::{
         feature_lifetime::stopped,
         origin_error,
@@ -44,6 +44,8 @@ use crate::{
     },
 };
 use policy::{RETRY_INTERVAL, Reason, next_evaluation, wanted};
+
+use super::verified;
 
 mod feed;
 mod policy;
@@ -76,27 +78,6 @@ pub(crate) fn publish_status(
         None => feed.unavailable(),
     }
     snapshot.map(drop)
-}
-
-/// The status of an update that may be acted on: its Origin verified and it
-/// fresh. `None` for a reconnect, which carries no status.
-fn verified(
-    update: &StatusUpdate,
-    verify: impl Fn() -> io::Result<()>,
-) -> io::Result<Option<&Snapshot>> {
-    Ok(match update {
-        StatusUpdate::Opened(initial) => {
-            verify()?;
-            initial.require_fresh()?;
-            Some(initial.snapshot())
-        }
-        StatusUpdate::Event(observation) => {
-            verify()?;
-            observation.require_fresh()?;
-            Some(&observation.snapshot)
-        }
-        StatusUpdate::Reconnecting => None,
-    })
 }
 
 /// The installed role. Its Service transport runs on its own thread and

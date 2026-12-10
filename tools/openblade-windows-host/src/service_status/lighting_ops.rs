@@ -96,8 +96,21 @@ pub(crate) struct Rgb {
 
 /// Managed `AmbientLightingFrame.RgbByteCount`: 6 rows of 17 RGB slots.
 pub(crate) const AMBIENT_BYTES: usize = 6 * 17 * 3;
+/// The status members of the lighting renderer's ownership and effective
+/// refresh rate, read by the lighting policy and the Agent's input roles.
+#[cfg(any(
+    feature = "service-lighting-policy-v1",
+    feature = "agent-lighting-input-v1"
+))]
+pub(super) const OWNERSHIP_MEMBER: &str = "lightingRendererOwnership";
+#[cfg(any(
+    feature = "service-lighting-policy-v1",
+    feature = "agent-lighting-input-v1"
+))]
+pub(super) const REFRESH_RATE_MEMBER: &str = "lightingRefreshRate";
+
 /// Managed `AmbientLightingFrame.LayoutHoleSlots`, which must stay black.
-const AMBIENT_HOLES: [usize; 16] = [
+pub(crate) const AMBIENT_HOLES: [usize; 16] = [
     0, 17, 31, 34, 48, 51, 64, 65, 68, 70, 81, 82, 85, 89, 92, 93,
 ];
 

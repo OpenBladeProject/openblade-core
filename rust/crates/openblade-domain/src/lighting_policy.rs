@@ -123,6 +123,28 @@ pub enum Ownership {
 }
 
 impl Ownership {
+    /// The defined wire value.
+    pub const fn from_wire(value: i32) -> Option<Self> {
+        Some(match value {
+            0 => Self::None,
+            1 => Self::Static,
+            2 => Self::Spectrum,
+            3 => Self::Breathing,
+            4 => Self::Reactive,
+            5 => Self::Tidal,
+            6 => Self::Starlight,
+            7 => Self::Wave,
+            8 => Self::Wheel,
+            9 => Self::Faulted,
+            10 => Self::Ripple,
+            11 => Self::AmbientAwareness,
+            12 => Self::AudioMeter,
+            13 => Self::Fire,
+            14 => Self::Sequence,
+            _ => return None,
+        })
+    }
+
     pub const fn wire(self) -> i32 {
         self as i32
     }
@@ -142,6 +164,9 @@ impl Ownership {
 
 /// Managed `LightingRefreshRate.ThirtyHz`.
 pub const THIRTY_HZ: i32 = 0;
+
+/// Managed `LightingRefreshRate.SixtyHz`.
+pub const SIXTY_HZ: i32 = 1;
 
 /// Managed `EffectiveLightingRefreshRate`: the saved rate when the
 /// capabilities list it, otherwise 30 Hz.
@@ -900,6 +925,21 @@ mod tests {
         let reply = reply.expect("a refusal");
         assert_eq!(reply.status, Status::Blocked);
         reply.message
+    }
+
+    #[test]
+    fn every_defined_ownership_round_trips_and_nothing_else_is_defined() {
+        for value in 0..=14 {
+            assert_eq!(
+                Ownership::from_wire(value).map(Ownership::wire),
+                Some(value)
+            );
+        }
+        assert_eq!(Ownership::from_wire(-1), None);
+        assert_eq!(Ownership::from_wire(15), None);
+        assert_eq!(Ownership::from_wire(11), Some(Ownership::AmbientAwareness));
+        assert_eq!(Ownership::from_wire(12), Some(Ownership::AudioMeter));
+        assert_eq!((THIRTY_HZ, SIXTY_HZ), (0, 1));
     }
 
     #[test]

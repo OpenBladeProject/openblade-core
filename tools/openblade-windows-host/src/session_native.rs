@@ -30,7 +30,7 @@ mod function_row;
 mod gpu;
 #[cfg(not(test))]
 mod installed_monitor;
-#[cfg(feature = "agent-lighting-policy-v1")]
+#[cfg(openblade_agent_lighting)]
 #[cfg_attr(test, allow(dead_code))]
 // The production sources are built only by the non-test installed monitor.
 mod lighting;
@@ -62,7 +62,7 @@ mod token;
 #[cfg(any(
     feature = "agent-application-reporter-v1",
     feature = "agent-session-power-relay-v1",
-    feature = "agent-lighting-policy-v1"
+    openblade_agent_lighting
 ))]
 #[cfg_attr(test, allow(dead_code))]
 // The roles host their transports only in the non-test installed monitor.

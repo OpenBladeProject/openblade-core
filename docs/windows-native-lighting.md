@@ -1377,6 +1377,9 @@ is composed, run the checks in both modes.
 - The Agent side of lighting suppression is built behind
   `agent-lighting-policy-v1` and refused by both package readers; see
   [Native Agent lighting policy](windows-native-agent-lighting-policy.md).
+- The Agent side of the playback mute, ambient and audio meter inputs is built
+  behind `agent-lighting-input-v1` and refused by both package readers; see
+  [Native Agent lighting input](windows-native-agent-lighting-input.md).
 - Lighting in power-source transitions and profile reconciliation, and the
   periodic lighting read.
 - The native fixture-manifest corpus for lighting must land before lighting

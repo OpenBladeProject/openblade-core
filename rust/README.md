@@ -229,6 +229,13 @@ channel for the loops that follow. Both package readers refuse the feature and
 the marker. See
 [Native Agent lighting policy](../docs/windows-native-agent-lighting-policy.md).
 
+The `agent-lighting-input-v1` build (marker `session-lighting-input-v1`) sends
+the default playback endpoint's mute state and the ambient and audio meter
+frames to the Service, as managed `ServicePlaybackMuteIndicatorLoop`,
+`ServiceAmbientLightingLoop` and `ServiceAudioMeterLightingLoop` do. Both
+package readers refuse the feature and the marker. See
+[Native Agent lighting input](../docs/windows-native-agent-lighting-input.md).
+
 Current HDR output mode, complete snapshot parity, and native display behavior
 need separate evidence before replacement. Live refresh still needs authorized
 validation of the exact packet on the active console, fresh power/session and

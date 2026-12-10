@@ -78,6 +78,19 @@ agent-lighting-policy-v1 = [
     "windows-sys/Win32_System_Power",
     "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
+# Current-user lighting input (managed ServicePlaybackMuteIndicatorLoop,
+# ServiceAmbientLightingLoop and ServiceAudioMeterLightingLoop): the default
+# playback endpoint's mute state, the screen sampled into the keyboard grid
+# and the endpoint's peak level, sent to the Service as typed
+# setPlaybackMuteIndicator, pushAmbientLightingFrame requests. The frames go
+# only while the Service publishes the matching renderer ownership. It touches
+# no hardware, but it is the client of an unadmitted Service composition, so
+# packaging refuses an image that carries it.
+agent-lighting-input-v1 = [
+    "native-agent-entry-compile-check",
+    "openblade-domain/profile-set",
+    "openblade-platform-windows/lighting-input",
+]
 native-agent-entry-compile-check = ["windows-sys/Win32_System_RemoteDesktop"]
 cpu-worker-fixture = []
 scratch-writer-fence = []
