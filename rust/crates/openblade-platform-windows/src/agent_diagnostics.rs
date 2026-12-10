@@ -47,6 +47,9 @@ pub enum Event {
     /// One session power transition report ended, as the managed relay traces
     /// each result.
     SessionPowerRelay(SessionPowerRelayNotice),
+    /// One lighting suppression step failed, as the managed idle policy loop
+    /// reports its failures.
+    LightingSuppression(LightingSuppressionNotice),
 }
 
 /// The failed step of one Windows power-mode apply. Win32 codes only.
@@ -85,6 +88,24 @@ pub enum SessionPowerRelayNotice {
     RegistrationFailed(u32),
     /// Windows refused to unregister; the callback context is kept alive.
     UnregistrationFailed(u32),
+}
+
+/// How a lighting suppression step failed. Win32 codes and error kinds only.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum LightingSuppressionNotice {
+    /// A suppression request did not complete: the exchange or its Service
+    /// verification failed.
+    RequestFailed(io::ErrorKind),
+    /// The Service answered a request with this `ControlOperationStatus`
+    /// other than Stored or Applied, or refused it (`None`).
+    NotAccepted(Option<u8>),
+    /// The user's idle time could not be read, with the Win32 error.
+    IdleUnavailable(Option<i32>),
+    /// Windows refused the session display notification, or it cannot be
+    /// resolved; the role retries it.
+    DisplayRegistrationFailed(u32),
+    /// Windows refused to unregister; the callback context is kept alive.
+    DisplayUnregistrationFailed(u32),
 }
 
 /// Fixed notices of the function-row role. None carries a key sequence, a

@@ -371,7 +371,7 @@ pub fn lighting(json: &Json) -> Decoded<LightingSettings> {
     })
 }
 
-fn lighting_power_policy(json: &Json) -> Decoded<LightingPowerPolicy> {
+pub fn lighting_power_policy(json: &Json) -> Decoded<LightingPowerPolicy> {
     let object = Object::of(json, &["turnOffWhenDisplayTurnsOff", "idleTimeoutMinutes"])?;
     let policy = LightingPowerPolicy {
         turn_off_when_display_turns_off: boolean(object.required("turnOffWhenDisplayTurnsOff")?)?,
