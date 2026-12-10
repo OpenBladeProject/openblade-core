@@ -449,7 +449,7 @@ fn the_renderers_effect_names_are_the_manifests() {
         Effect::AudioMeter,
         Effect::Sequence { digest: [0; 32] },
     ]);
-    // Each variant is drawn once: every ordinal 0..VARIANTS appears.
+    // Each variant is drawn once: every ordinal 0..VARIANTS appears (a new variant needs an ordinal and a raised VARIANTS).
     let mut ordinals: Vec<_> = effects.iter().map(ordinal).collect();
     ordinals.sort_unstable();
     assert_eq!(ordinals, (0..VARIANTS).collect::<Vec<_>>());
@@ -480,8 +480,9 @@ fn the_renderers_effect_names_are_the_manifests() {
     }
 }
 
-/// A place for each effect variant: adding one fails to compile here, and
-/// the test above then fails until the new variant is drawn and listed.
+/// A place for each effect variant: adding one fails to compile here until
+/// it has an ordinal, and the test above then fails until `VARIANTS` is
+/// raised and the variant is drawn and listed.
 fn ordinal(effect: &Effect) -> usize {
     match effect {
         Effect::Static => 0,
@@ -605,17 +606,22 @@ mod catch_up {
     }
 
     /// A pause of twelve hours is caught up without walking its loops: the
-    /// deadline of a 1363-frame, 1 ms looped timeline is found at once and is
-    /// the walk's.
+    /// deadline of a 1363-frame, 1 ms looped timeline is found in at most the
+    /// frames of one loop plus one steps, and is the walk's.
     #[test]
     fn a_long_pause_is_caught_up_in_bounded_steps() {
         let animation = timeline(&[1; 1363], true);
         let observed = 12 * 3_600 * 10_000_000i64;
-        let started = std::time::Instant::now();
         let next = animation
             .advance(0, observed, RefreshRate::ThirtyHz)
             .unwrap();
-        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        // One step to the cursor's first boundary, then the remainder of a
+        // loop: the walk takes 43 million.
+        assert!(
+            animation.steps.get() <= 1363 + 1,
+            "{}",
+            animation.steps.get()
+        );
         assert!(next > observed && next - observed <= 10_000);
         // The walk's deadline, started on the loop boundary before the instant.
         let span = 1363 * 10_000;

@@ -962,7 +962,7 @@ mod controls {
             .await;
         reply(&response)
     }
-    async fn rate(rig: &Rig, n: u8, rate: u8) -> (i64, String) {
+    pub(super) async fn rate(rig: &Rig, n: u8, rate: u8) -> (i64, String) {
         let response = rig
             .request(json!({
                 "operation": "setLightingRefreshRate",
@@ -1382,6 +1382,8 @@ mod hosted {
     const TICKS: i64 = 10_000_000;
     const SINGLE: &str = "T0JTUQEBAGQAAQEJCAc=";
     const TWO: &str = "T0JTUQECAGQAAQEJCAfIAAEBAQID";
+    /// Three 100 ms frames, each changing key 1: (9,8,7), (1,2,3), (4,5,6).
+    const THREE: &str = "T0JTUQEDAGQAAQEJCAdkAAEBAQIDZAABAQQFBg==";
     const LAYOUT: &str = "openblade.razer.rz09-0581.keyboard.6x17.v1";
 
     /// The settings color is black unless the effect's parameters carry the
@@ -1558,33 +1560,89 @@ mod hosted {
         rig.stop().await;
     }
 
+    const LAST: Rgb = Rgb {
+        red: 4,
+        green: 5,
+        blue: 6,
+    };
+
+    /// An unlooped three-frame sequence after its second frame: the next
+    /// deadline (the third frame's) and the instant a reading is stale.
+    async fn refused_before_the_last_frame(rig: &Rig) -> (usize, Instant, Instant) {
+        lit(rig, [0x40, 1, 0]);
+        assert_eq!(
+            set(rig, 1, &sequence(THREE, false)).await,
+            (1, RENDERED.into())
+        );
+        let (next, _, _) = due(rig);
+        let At(third) = rig.runtime.stream_frame(next).await.unwrap() else {
+            panic!("the third frame is still due");
+        };
+        let drawn = frames(rig).len();
+        // The reading is older than `CLEAN_READING_AGE` by then: refused.
+        let late = third + Duration::from_millis(1_100);
+        assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
+        assert_eq!(frames(rig).len(), drawn, "nothing is drawn unadmitted");
+        (drawn, third, late)
+    }
+
     /// A chance refused past an unlooped sequence's end keeps its pending
-    /// deadline: the last frame is drawn once a tick confirms a reading,
-    /// where it was once dropped with the stream.
+    /// deadline: the last frame, new to the keyboard, is drawn once a tick
+    /// confirms a reading, where it was once dropped with the stream.
     #[tokio::test]
     async fn a_refused_chance_at_the_sequence_end_still_draws_the_last_frame() {
         let rig = Rig::new(MemoryFiles::default());
-        lit(&rig, [0x40, 1, 0]);
-        assert_eq!(
-            set(&rig, 1, &sequence(TWO, false)).await,
-            (1, RENDERED.into())
-        );
-        let (next, _, started) = due(&rig);
-        let At(end) = rig.runtime.stream_frame(next).await.unwrap() else {
-            panic!("the end is still due");
-        };
-        let drawn = frames(&rig).len();
-        // The reading is older than `CLEAN_READING_AGE` by then: refused.
-        let late = end + Duration::from_millis(1_100);
-        assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
-        assert_eq!(frames(&rig).len(), drawn, "nothing is drawn unadmitted");
-        let (pending, _, _) = due(&rig);
-        assert_eq!(ticks(started, pending), ticks(started, end));
+        let (drawn, third, late) = refused_before_the_last_frame(&rig).await;
+        let (pending, _, started) = due(&rig);
+        assert_eq!(ticks(started, pending), ticks(started, third));
         tick(&rig, late).await;
         assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
         assert_eq!(frames(&rig).len(), drawn + 1, "the final frame is drawn");
+        assert_eq!(frames(&rig).last().unwrap().slots()[1], LAST);
         assert!(rig.runtime.stream_due_for_tests().is_none());
         rig.stop().await;
+    }
+
+    /// A refresh-rate request retimes a stream with a further delay and keeps
+    /// the pending deadline of one without (the refused last frame).
+    #[cfg(feature = "service-profiles-v1")]
+    #[tokio::test]
+    async fn a_refresh_rate_request_keeps_the_refused_last_frame_pending() {
+        let rig = Rig::new(MemoryFiles::default());
+        let (drawn, third, late) = refused_before_the_last_frame(&rig).await;
+        // The request retimes from the real clock: past the 300 ms timeline.
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(super::controls::rate(&rig, 1, 1).await.0, 1);
+        let (pending, _, started) = due(&rig);
+        assert_eq!(ticks(started, pending), ticks(started, third));
+        tick(&rig, late).await;
+        assert_eq!(rig.runtime.stream_frame(late).await.unwrap(), Wake);
+        assert_eq!(frames(&rig).len(), drawn + 1, "the final frame is drawn");
+        assert_eq!(frames(&rig).last().unwrap().slots()[1], LAST);
+        rig.stop().await;
+    }
+
+    /// The manifest's list gates each hosted effect as it gates Off and
+    /// Static: a request for an effect it omits is stored and refused with
+    /// nothing sent.
+    #[tokio::test]
+    async fn a_hosted_effect_the_manifest_omits_sends_nothing() {
+        for (name, settings) in [
+            ("reactive", reactive()),
+            ("ripple", ripple()),
+            ("ambientAwareness", ambient()),
+            ("audioMeter", meter()),
+            ("sequence", sequence(TWO, true)),
+        ] {
+            let rig = Rig::new(MemoryFiles::default());
+            lit(&rig, [0x40, 1, 0]);
+            rig.runtime.unlist_lighting_effect_for_tests(name);
+            let (status, _) = set(&rig, 1, &settings).await;
+            assert_eq!(status, 2, "{name}");
+            assert!(frames(&rig).is_empty(), "{name}");
+            assert!(rig.runtime.stream_due_for_tests().is_none(), "{name}");
+            rig.stop().await;
+        }
     }
 
     /// A sequence for another layout is stored and refused: managed's

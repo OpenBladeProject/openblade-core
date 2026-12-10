@@ -295,6 +295,12 @@ impl Session {
         lighting_approved()
     }
 
+    /// The request `settings` make under this session's admissions: the
+    /// semantic admission and the manifest's list of effects (`target`).
+    fn request_for(&self, settings: &LightingSettings) -> Option<Request> {
+        target(settings, self.approved(), &|name| self.lists(name))
+    }
+
     /// Whether the pinned manifest lists `effect` (`lighting_lists`), which
     /// only a test can narrow.
     fn lists(&self, effect: &str) -> bool {
@@ -1129,14 +1135,10 @@ impl Runtime {
             Err(error) => return Ok(Lit::refused(unavailable(&error))),
         };
         let request = match &value {
-            Some(value) if suppressed => target(
-                &suppressed_lighting(&value.settings),
-                self.lighting.approved(),
-                &|name| self.lighting.lists(name),
-            ),
-            Some(value) => target(&value.settings, self.lighting.approved(), &|name| {
-                self.lighting.lists(name)
-            }),
+            Some(value) if suppressed => self
+                .lighting
+                .request_for(&suppressed_lighting(&value.settings)),
+            Some(value) => self.lighting.request_for(&value.settings),
             None => None,
         };
         let permit = self
@@ -1280,9 +1282,7 @@ impl Runtime {
         } else {
             desired.clone()
         };
-        let request = target(&hardware, self.lighting.approved(), &|name| {
-            self.lighting.lists(name)
-        });
+        let request = self.lighting.request_for(&hardware);
         let permit = self
             .run_lighting(
                 reader,

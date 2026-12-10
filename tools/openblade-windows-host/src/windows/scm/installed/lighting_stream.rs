@@ -243,7 +243,7 @@ impl Runtime {
     /// (`run_lighting_stream`), and what the loop does next. Managed
     /// `RunStreamAsync`: the frame is the animation at the time elapsed since
     /// the effect started, and the next deadline advances from the instant
-    /// observed after the write (`Effect::advance`). Each frame, before
+    /// observed after the write (`Animation::advance`). Each frame, before
     /// anything is sent:
     ///
     /// - takes the operation gate without waiting: while a request or the
