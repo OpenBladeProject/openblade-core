@@ -262,16 +262,40 @@ async fn a_pending_gpu_confirmation_holds_the_boundary_exit() {
     rig.stop_in_hyperboost().await;
 }
 
-/// A lifecycle exit takes no GPU half, as a reconciliation does not: with the
-/// GPU clock lane composed and tuning saved, the battery boundary's exit
-/// writes the saved battery intent and makes no GPU call, so the management
-/// is neither relinquished nor written. Only an explicit exit restores the
-/// tuning (`hyperboost::Step::restores_gpu`).
+/// A lifecycle exit takes the GPU half, as an explicit exit does: with the GPU
+/// clock lane composed and tuning saved, the battery boundary's exit writes
+/// the saved battery intent and relinquishes the management after the
+/// firmware readback (no tuning applies off external power), without an NVML
+/// write. Managed's recorded boundary exit
+/// (`NativeGpuTuningRestoreVectors`, `batteryBoundary`) writes HyperBoost and
+/// the battery preset, and relinquishes.
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 #[tokio::test]
-async fn a_boundary_exit_takes_no_gpu_half() {
+async fn a_boundary_exit_relinquishes_the_gpu_management() {
     use super::super::super::super::gpu_clock_tuning::compose;
     use crate::installed::readiness::gpu_clock_offsets::{Called, State, fake::Fake};
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/data/gpu-tuning-restore-vectors.json"
+    ))
+    .unwrap();
+    let row = vectors["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "batteryBoundary")
+        .unwrap()["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["step"] == "powerToBattery")
+        .unwrap()
+        .clone();
+    assert_eq!(row["hyperBoostWrites"], 1);
+    assert_eq!(row["performanceWrites"], 1);
+    assert_eq!(row["gpuWrites"], 0);
+    assert_eq!(row["performance"], "BatterySaver");
+    assert_eq!(row["gpuManagement"], "Relinquished");
+    assert_eq!(row["offsets"], Value::Null);
     let rig = owned().await;
     let fake = Fake::new(0, 0);
     let lane = compose(&rig, &fake, Arc::default());
@@ -290,7 +314,11 @@ async fn a_boundary_exit_takes_no_gpu_half() {
     let Called::Done(state) = lane.call_for_tests(|m| m.state()) else {
         panic!("the management state");
     };
-    assert_eq!(state, State::Unknown);
+    assert_eq!(state, State::Relinquished);
+    assert_eq!(
+        status["status"]["confirmedState"]["gpuClockOffsets"],
+        Value::Null
+    );
     rig.stop().await;
 }
 

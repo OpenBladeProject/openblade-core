@@ -308,9 +308,10 @@ pub const fn suppression_configured(policy: PowerPolicy, reason: SuppressionReas
 /// change still owes a write, and the console display's own state. Pure: the
 /// host decides when each rule runs and owns the lock that orders them.
 ///
-/// The set is never saved. A user activation and a delegation clear it, a
-/// power change adopts the display-off reason, and a profile change removes
-/// the reasons the profile no longer enables.
+/// The set is never saved. A user activation clears it (managed also clears it
+/// at a delegation, which the host does not: a delegated lighting refuses the
+/// requests instead), a power change adopts the display-off reason, and a
+/// profile change removes the reasons the profile no longer enables.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Suppressions {
     display_off: bool,
@@ -398,6 +399,16 @@ impl Suppressions {
         }
     }
 
+    /// A removal whose restore was not attempted (a write in doubt, the
+    /// save's deadline, the low-power gate) leaves the aggregate edge owed, as
+    /// managed continues a deferred lighting step: the next request that
+    /// applies the suppression writes it. Meaningful once no reason is held.
+    pub fn owe_removed(&mut self) {
+        if !self.any() {
+            self.write_pending = true;
+        }
+    }
+
     /// The write the change owed was applied (5308).
     pub fn applied(&mut self) {
         self.write_pending = false;
@@ -461,11 +472,12 @@ pub const SUPPRESSION_DEFERRED_LOW_POWER: Reply = Reply::stored(
 pub const SUPPRESSION_DEFERRED_EXTERNAL: Reply = Reply::stored(
     "Lighting power policy state was recorded without changing externally controlled lighting.",
 );
-/// A change recorded and owed because the write capture refused for a reason
-/// other than another controller (a locked console session): native's own
-/// reply, where managed admits the write.
+/// A change recorded and owed because the console session is locked: native's
+/// own reply, where managed admits the write. The next request that names a
+/// reason the policy enables writes it after the unlock; one that names a
+/// reason it does not enable is refused first and applies nothing.
 pub const SUPPRESSION_DEFERRED_ADMISSION: Reply = Reply::stored(
-    "Lighting power policy state was recorded; the write waits for the active session to be admitted.",
+    "Lighting power policy state was recorded; the next policy request writes it once the console session is unlocked.",
 );
 pub const SUPPRESSION_UNMANAGED: Reply = Reply::stored(
     "Keyboard brightness is not managed by this profile; its lighting power policy was recorded.",
@@ -957,6 +969,25 @@ mod tests {
         assert!(state.remove_disabled(policy(false, None)));
         assert!(!state.any() && !state.write_pending());
         assert!(!state.remove_disabled(policy(false, None)));
+    }
+
+    #[test]
+    fn a_removal_without_a_restore_leaves_the_edge_owed() {
+        let mut state = Suppressions::default();
+        state.change(DISPLAY, true);
+        assert!(state.remove_disabled(policy(false, None)));
+        assert!(!state.write_pending());
+        state.owe_removed();
+        assert!(!state.any() && state.write_pending());
+        // A later release request applies it, and nothing is owed after.
+        assert!(suppression_refusal(state, DISPLAY, false, false).is_none());
+        state.applied();
+        assert!(!state.write_pending());
+        // A reason still held is never owed by this rule.
+        let mut held = Suppressions::default();
+        held.change(IDLE, true);
+        held.owe_removed();
+        assert!(!held.write_pending());
     }
 
     #[test]

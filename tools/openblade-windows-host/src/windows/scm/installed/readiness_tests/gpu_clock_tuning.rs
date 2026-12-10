@@ -207,7 +207,7 @@ async fn a_refused_write_admission_stores_nothing_and_calls_no_nvml() {
 /// Makes the NVML submission fail after its core write, with a failing
 /// restore, from the first firmware write on: after the preflight, before
 /// the submission. `lost` also makes the driver unreadable then.
-fn fail_after_firmware(rig: &Rig, fake: &Fake, lost: bool) {
+pub(super) fn fail_after_firmware(rig: &Rig, fake: &Fake, lost: bool) {
     let mut state = rig.port.state.lock().unwrap();
     let previous = state.before_write.take().unwrap();
     let fake = fake.clone();
@@ -541,7 +541,7 @@ async fn an_uncertain_gpu_submission_fences_a_trigger_reconciliation() {
         power: Some(1),
         source: None,
     };
-    lane.prepare(seen, None, true, CALL_BUDGET);
+    lane.prepare(seen, None, true, None, CALL_BUDGET);
     leave_uncertain(&rig, &lane, &fake);
     let refused = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
     assert!(
@@ -799,18 +799,22 @@ async fn an_owned_stop_after_an_unseen_unplug_hands_the_fans_back() {
     assert_eq!(fake.sets(), sets);
 }
 
-/// A profile save is a reconciliation, and a reconciliation leaves every
-/// GPU clock effect refused as incomplete: saving an active rule that
-/// carries GPU clock tuning writes neither firmware nor NVML.
+/// A profile save is a reconciliation, and a reconciliation applies the saved
+/// GPU clock tuning with its preset: saving an active rule that carries
+/// tuning writes the rule's preset and the offsets as one pair
+/// (`gpu_tuning_restore`). Managed stores a changed plugged-in tuning with no
+/// application active and applies nothing (`profileSaved` in
+/// `gpu-tuning-restore-vectors.json`); native compares an active
+/// application's rule only, as it does without GPU tuning.
 #[tokio::test]
-async fn a_profile_save_with_gpu_clock_tuning_is_refused_as_incomplete() {
+async fn a_profile_save_with_gpu_clock_tuning_applies_it_with_the_preset() {
     let fake = Fake::new(0, 0);
     let files = MemoryFiles::default();
     files.profiles(1);
     let (rig, _, _, _) = rig_with(files, 0, &fake, Arc::default());
     let applied = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
     assert_eq!(applied["result"]["status"], 1, "{applied}");
-    let (firmware, inits) = (writes(&rig), fake.inits());
+    let (firmware, sets) = (writes(&rig), fake.sets());
     let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
     let game = &mut profiles["applicationProfiles"][0]["overrides"]["pluggedIn"];
     game["performance"] = json!(0);
@@ -819,17 +823,10 @@ async fn a_profile_save_with_gpu_clock_tuning_is_refused_as_incomplete() {
     let saved = rig
         .request(json!({"operation":"updateProfiles","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
-    assert!(
-        saved["result"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("GPU clock handling is incomplete; no thermal setter was submitted."),
-        "{saved}"
-    );
-    assert_eq!(
-        (writes(&rig), fake.inits(), fake.sets()),
-        (firmware, inits, 0)
-    );
+    assert_eq!(saved["result"]["status"], 1, "{saved}");
+    assert!(writes(&rig) > firmware, "{saved}");
+    assert!(fake.sets() > sets, "{saved}");
+    assert_eq!(fake.current(), (125, 500));
     rig.stop().await;
 }
 

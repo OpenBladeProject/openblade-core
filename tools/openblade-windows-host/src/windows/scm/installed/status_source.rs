@@ -1367,7 +1367,7 @@ impl StatusSource for GuardedStatus {
                         ));
                     };
                     let status = publisher.borrow().active.clone();
-                    let (outcome, stored, reconciled) = runtime
+                    let saved = runtime
                         .update_profiles(
                             mailbox.clone(),
                             caller,
@@ -1378,18 +1378,24 @@ impl StatusSource for GuardedStatus {
                             status,
                         )
                         .await?;
-                    if !stored {
-                        return Ok((outcome, None));
+                    if !saved.stored {
+                        return Ok((saved.outcome, None));
                     }
                     // Managed publishes the saved set with its Stored reply.
                     // Start from the latest status, rebased with any
                     // reconciliation result, and project this user again.
-                    let mut status = match reconciled {
+                    let mut status = match saved.snapshot {
                         Some(status) => status.rebase_thermal_mutation(&publisher.borrow().active),
                         None => publisher.borrow().active.clone(),
                     };
                     if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                         status = reader.current_policy(status)?;
+                        // The lighting restore's confirmed members, as the
+                        // suppression requests publish theirs.
+                        #[cfg(feature = "service-lighting-policy-v1")]
+                        {
+                            status = reader.project_lighting(status, saved.reading);
+                        }
                         reader.retain_mutation(&status);
                     }
                     status.set_observation_revision(
@@ -1404,7 +1410,7 @@ impl StatusSource for GuardedStatus {
                         inactive: status.inactive_mutation(),
                         active: status.clone(),
                     }));
-                    Ok((outcome, Some(status)))
+                    Ok((saved.outcome, Some(status)))
                 }
                 #[cfg(feature = "service-profile-triggers-v1")]
                 crate::service_status::StatusRequest::SetThermalControlPolicy { .. }
@@ -1540,13 +1546,7 @@ impl StatusSource for GuardedStatus {
                     let mut status = publisher.borrow().active.clone();
                     if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                         status = reader.current_policy(status)?;
-                        let brightness = lit.confirmation.brightness;
-                        let logo = lit
-                            .confirmation
-                            .logo
-                            .map(|mode| mode.map(super::thermal_mutation::logo_wire));
-                        reader.record_lighting(brightness, logo);
-                        status = status.with_lighting_reading(brightness, logo);
+                        status = reader.project_lighting(status, lit.reading());
                     }
                     if let Some(message) = message {
                         status = status.with_lighting_policy_message(message);

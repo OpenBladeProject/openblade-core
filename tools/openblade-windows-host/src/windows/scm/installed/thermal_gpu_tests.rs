@@ -78,7 +78,7 @@ fn no_tuning_relinquishes_and_writes_nothing() {
     let fake = Fake::new(0, 0);
     let mut m = management(&fake);
     assert_eq!(
-        prepare(&mut m, None, false),
+        prepare(&mut m, None, false, None),
         Prepared::Proceed(Half::Relinquished)
     );
     assert_eq!(m.state(), State::Relinquished);
@@ -91,7 +91,7 @@ fn a_paired_write_is_preflighted_before_any_firmware_write_and_submitted_after()
     let mut m = management(&fake);
     let wanted = tuning(true, 125, 500);
     assert_eq!(
-        prepare(&mut m, Some(wanted), false),
+        prepare(&mut m, Some(wanted), false, None),
         Prepared::Proceed(Half::Paired(wanted))
     );
     // The preflight queried and wrote nothing.
@@ -123,7 +123,12 @@ fn a_refused_preflight_writes_nothing() {
         fake.with(|d| d.queries_fail = queries_fail);
         let mut m = management(&fake);
         assert_eq!(
-            prepare(&mut m, Some(tuning(true, offsets.0, offsets.1)), false),
+            prepare(
+                &mut m,
+                Some(tuning(true, offsets.0, offsets.1)),
+                false,
+                None
+            ),
             Prepared::Refused {
                 message: message.into(),
                 failed: false,
@@ -141,11 +146,11 @@ fn a_matching_tuning_writes_nothing_and_a_differing_one_is_gpu_only() {
     m.set(tuning(true, 125, 500).effective(), true).unwrap();
     let sets = fake.sets();
     assert_eq!(
-        prepare(&mut m, Some(tuning(true, 125, 500)), true),
-        Prepared::Proceed(Half::Matches)
+        prepare(&mut m, Some(tuning(true, 125, 500)), true, None),
+        Prepared::Proceed(Half::Matches(tuning(true, 125, 500)))
     );
     let wanted = tuning(true, 50, 500);
-    let Prepared::Proceed(half) = prepare(&mut m, Some(wanted), true) else {
+    let Prepared::Proceed(half) = prepare(&mut m, Some(wanted), true, None) else {
         panic!("GPU-only");
     };
     assert_eq!(
@@ -171,18 +176,18 @@ fn a_disabled_tuning_matches_only_a_confirmed_reset() {
     let disabled = tuning(false, 125, 500);
     // Defaults the driver happens to hold are not OpenBlade's reset.
     assert!(matches!(
-        prepare(&mut m, Some(disabled), true),
+        prepare(&mut m, Some(disabled), true, None),
         Prepared::Proceed(Half::GpuOnly { .. })
     ));
     m.set(GpuClockOffsets::default(), false).unwrap();
     assert_eq!(
-        prepare(&mut m, Some(disabled), true),
-        Prepared::Proceed(Half::Matches)
+        prepare(&mut m, Some(disabled), true, None),
+        Prepared::Proceed(Half::Matches(disabled))
     );
     // A paired disable reuses the confirmed reset without a query.
     let inits = fake.inits();
     assert_eq!(
-        prepare(&mut m, Some(disabled), false),
+        prepare(&mut m, Some(disabled), false, None),
         Prepared::Proceed(Half::PairedReuse)
     );
     assert_eq!(fake.inits(), inits);
@@ -201,7 +206,7 @@ fn an_nvml_failure_mid_pair_is_indeterminate_judged_read_only_and_never_replayed
     let mut m = management(&fake);
     let wanted = tuning(true, 125, 500);
     assert_eq!(
-        prepare(&mut m, Some(wanted), false),
+        prepare(&mut m, Some(wanted), false, None),
         Prepared::Proceed(Half::Paired(wanted))
     );
     fail_mid_pair(&fake);
@@ -255,7 +260,7 @@ fn an_unreadable_uncertain_submission_blocks_the_next_step_until_resolved() {
     fake.with(|d| d.queries_fail = false);
     for next in [Some(wanted), None] {
         for unchanged in [false, true] {
-            assert_eq!(prepare(&mut m, next, unchanged), Prepared::Pending);
+            assert_eq!(prepare(&mut m, next, unchanged, None), Prepared::Pending);
         }
     }
     assert_eq!((fake.sets(), fake.inits()), (sets, inits));
@@ -263,8 +268,8 @@ fn an_unreadable_uncertain_submission_blocks_the_next_step_until_resolved() {
     // the core landed and the memory did not.
     m.rearm();
     assert_eq!(
-        prepare(&mut m, Some(tuning(true, 125, 0)), true),
-        Prepared::Proceed(Half::Matches)
+        prepare(&mut m, Some(tuning(true, 125, 0)), true, None),
+        Prepared::Proceed(Half::Matches(tuning(true, 125, 0)))
     );
     assert_eq!(fake.sets(), sets);
 }
@@ -332,13 +337,14 @@ fn a_moved_gate_generation_withdraws_a_confirmed_reset_before_the_next_decision(
     };
     let disabled = tuning(false, 125, 500);
     // A confirmed reset.
-    let Prepared::Proceed(half) = lane.prepare(before, Some(disabled), true, CALL_BUDGET) else {
+    let Prepared::Proceed(half) = lane.prepare(before, Some(disabled), true, None, CALL_BUDGET)
+    else {
         panic!("GPU-only");
     };
     assert!(matches!(half, Half::GpuOnly { .. }));
     assert!(lane.complete(before, half, CALL_BUDGET).unwrap().applied);
     assert_eq!(
-        lane.prepare(before, Some(disabled), false, CALL_BUDGET),
+        lane.prepare(before, Some(disabled), false, None, CALL_BUDGET),
         Prepared::Proceed(Half::PairedReuse)
     );
     // After a resume the reset is not evidence: the paired disable queries
@@ -349,12 +355,12 @@ fn a_moved_gate_generation_withdraws_a_confirmed_reset_before_the_next_decision(
     };
     let inits = fake.inits();
     assert_eq!(
-        lane.prepare(resumed, Some(disabled), false, CALL_BUDGET),
+        lane.prepare(resumed, Some(disabled), false, None, CALL_BUDGET),
         Prepared::Proceed(Half::Paired(disabled))
     );
     assert_eq!(fake.inits(), inits + 1);
     assert!(matches!(
-        lane.prepare(resumed, Some(disabled), true, CALL_BUDGET),
+        lane.prepare(resumed, Some(disabled), true, None, CALL_BUDGET),
         Prepared::Proceed(Half::GpuOnly { .. })
     ));
 }
@@ -374,7 +380,7 @@ fn a_moved_power_generation_rearms_one_ungated_query() {
     };
     let wanted = tuning(true, 125, 500);
     assert_eq!(
-        lane.prepare(first, Some(wanted), false, CALL_BUDGET),
+        lane.prepare(first, Some(wanted), false, None, CALL_BUDGET),
         Prepared::Proceed(Half::Paired(wanted))
     );
     // The paired submission fails after writing core, and the driver is
@@ -404,11 +410,11 @@ fn a_moved_power_generation_rearms_one_ungated_query() {
     // The dGPU is idle and the one ungated query was spent: refused, with
     // no query and no write.
     assert_eq!(
-        lane.prepare(first, Some(wanted), true, CALL_BUDGET),
+        lane.prepare(first, Some(wanted), true, None, CALL_BUDGET),
         Prepared::Pending
     );
     assert_eq!(
-        lane.prepare(first, None, false, CALL_BUDGET),
+        lane.prepare(first, None, false, None, CALL_BUDGET),
         Prepared::Pending
     );
     assert_eq!(fake.inits(), inits);
@@ -418,7 +424,7 @@ fn a_moved_power_generation_rearms_one_ungated_query() {
         ..first
     };
     assert_eq!(
-        lane.prepare(changed, Some(wanted), true, CALL_BUDGET),
+        lane.prepare(changed, Some(wanted), true, None, CALL_BUDGET),
         Prepared::Proceed(Half::GpuOnly {
             tuning: wanted,
             initial: Some(tuning(true, 125, 0).offsets),
@@ -431,7 +437,7 @@ fn a_moved_power_generation_rearms_one_ungated_query() {
 #[test]
 fn a_lost_admission_submits_nothing_and_names_the_applied_firmware_half() {
     let wanted = tuning(true, 125, 500);
-    assert_eq!(unadmitted(Half::Matches), None);
+    assert_eq!(unadmitted(Half::Matches(wanted)), None);
     assert_eq!(
         unadmitted(Half::GpuOnly {
             tuning: wanted,
@@ -582,7 +588,7 @@ fn a_classified_source_change_rearms_one_ungated_query() {
     };
     let wanted = tuning(true, 125, 500);
     assert_eq!(
-        lane.prepare(first, Some(wanted), false, CALL_BUDGET),
+        lane.prepare(first, Some(wanted), false, None, CALL_BUDGET),
         Prepared::Proceed(Half::Paired(wanted))
     );
     fail_mid_pair(&fake);
@@ -599,7 +605,7 @@ fn a_classified_source_change_rearms_one_ungated_query() {
     });
     let (sets, inits) = (fake.sets(), fake.inits());
     assert_eq!(
-        lane.prepare(first, Some(wanted), true, CALL_BUDGET),
+        lane.prepare(first, Some(wanted), true, None, CALL_BUDGET),
         Prepared::Pending
     );
     assert_eq!(fake.inits(), inits);
@@ -610,7 +616,7 @@ fn a_classified_source_change_rearms_one_ungated_query() {
         ..first
     };
     assert_eq!(
-        lane.prepare(changed, Some(wanted), true, CALL_BUDGET),
+        lane.prepare(changed, Some(wanted), true, None, CALL_BUDGET),
         Prepared::Proceed(Half::GpuOnly {
             tuning: wanted,
             initial: Some(tuning(true, 125, 0).offsets),
@@ -627,7 +633,7 @@ fn a_call_that_outlasts_its_request_is_indeterminate_and_fences_writers_until_it
     let boundary = Boundary::default();
     let wanted = tuning(true, 125, 500);
     assert_eq!(
-        lane.prepare(boundary, Some(wanted), false, CALL_BUDGET),
+        lane.prepare(boundary, Some(wanted), false, None, CALL_BUDGET),
         Prepared::Proceed(Half::Paired(wanted))
     );
     assert!(!lane.fenced(boundary, CALL_BUDGET));
@@ -644,7 +650,7 @@ fn a_call_that_outlasts_its_request_is_indeterminate_and_fences_writers_until_it
     // Every writer is fenced while it runs, and the next step is pending.
     assert!(lane.fenced(boundary, CALL_BUDGET));
     assert_eq!(
-        lane.prepare(boundary, Some(wanted), true, CALL_BUDGET),
+        lane.prepare(boundary, Some(wanted), true, None, CALL_BUDGET),
         Prepared::Pending
     );
     release.send(()).unwrap();
@@ -652,8 +658,8 @@ fn a_call_that_outlasts_its_request_is_indeterminate_and_fences_writers_until_it
     assert!(unfenced(&lane, boundary));
     assert_eq!(fake.current(), (125, 500));
     assert_eq!(
-        lane.prepare(boundary, Some(wanted), true, CALL_BUDGET),
-        Prepared::Proceed(Half::Matches)
+        lane.prepare(boundary, Some(wanted), true, None, CALL_BUDGET),
+        Prepared::Proceed(Half::Matches(wanted))
     );
 }
 
@@ -664,13 +670,14 @@ fn a_spent_request_starts_no_gpu_call() {
     let boundary = Boundary::default();
     let wanted = tuning(true, 125, 500);
     assert_eq!(
-        lane.prepare(boundary, Some(wanted), false, Duration::ZERO),
+        lane.prepare(boundary, Some(wanted), false, None, Duration::ZERO),
         Prepared::Refused {
             message: UNRESPONSIVE.into(),
             failed: false,
         }
     );
-    let Prepared::Proceed(half) = lane.prepare(boundary, Some(wanted), false, CALL_BUDGET) else {
+    let Prepared::Proceed(half) = lane.prepare(boundary, Some(wanted), false, None, CALL_BUDGET)
+    else {
         panic!("paired");
     };
     // The firmware half landed; the GPU half never started.
@@ -695,7 +702,7 @@ fn an_uncertain_submission_fences_writers_until_a_read_resolves_it() {
     };
     let wanted = tuning(true, 125, 500);
     assert_eq!(
-        lane.prepare(first, Some(wanted), false, CALL_BUDGET),
+        lane.prepare(first, Some(wanted), false, None, CALL_BUDGET),
         Prepared::Proceed(Half::Paired(wanted))
     );
     fail_mid_pair(&fake);
@@ -725,6 +732,7 @@ fn an_uncertain_submission_fences_writers_until_a_read_resolves_it() {
             },
             Some(wanted),
             true,
+            None,
             CALL_BUDGET
         ),
         Prepared::Proceed(Half::GpuOnly { .. })
@@ -748,7 +756,7 @@ fn a_fence_crosses_a_power_change_and_keeps_the_source_it_does_not_know() {
     };
     let wanted = tuning(true, 125, 500);
     assert_eq!(
-        lane.prepare(first, Some(wanted), false, CALL_BUDGET),
+        lane.prepare(first, Some(wanted), false, None, CALL_BUDGET),
         Prepared::Proceed(Half::Paired(wanted))
     );
     fail_mid_pair(&fake);
@@ -770,7 +778,7 @@ fn a_fence_crosses_a_power_change_and_keeps_the_source_it_does_not_know() {
     };
     assert!(lane.fenced(fence, CALL_BUDGET));
     assert_eq!(
-        lane.prepare(first, Some(wanted), true, CALL_BUDGET),
+        lane.prepare(first, Some(wanted), true, None, CALL_BUDGET),
         Prepared::Pending
     );
     assert!(lane.fenced(fence, CALL_BUDGET));
@@ -859,7 +867,7 @@ fn the_status_publishes_only_offsets_the_management_confirmed() {
     };
     // A preflight confirms nothing.
     assert_eq!(
-        lane.prepare(at, Some(wanted), false, CALL_BUDGET),
+        lane.prepare(at, Some(wanted), false, None, CALL_BUDGET),
         Prepared::Proceed(Half::Paired(wanted))
     );
     assert_eq!(lane.published(Some(3)), None);
@@ -874,7 +882,7 @@ fn the_status_publishes_only_offsets_the_management_confirmed() {
     assert_eq!(lane.published(None), None);
     // While the GPU-only submission runs nothing is published.
     let next = tuning(true, 200, 600);
-    let Prepared::Proceed(half) = lane.prepare(at, Some(next), true, CALL_BUDGET) else {
+    let Prepared::Proceed(half) = lane.prepare(at, Some(next), true, None, CALL_BUDGET) else {
         panic!("the GPU-only setter");
     };
     assert_eq!(lane.published(Some(3)), Some(confirmed(125, 500)));
@@ -897,18 +905,19 @@ fn the_status_publishes_only_offsets_the_management_confirmed() {
         ..at
     };
     assert!(matches!(
-        lane.prepare(resumed, Some(next), true, CALL_BUDGET),
+        lane.prepare(resumed, Some(next), true, None, CALL_BUDGET),
         Prepared::Proceed(Half::GpuOnly { initial: None, .. })
     ));
     assert_eq!(lane.published(Some(5)), None);
     assert_eq!(lane.published(Some(3)), None);
     // An uncertain submission leaves none.
-    let Prepared::Proceed(half) = lane.prepare(resumed, Some(next), true, CALL_BUDGET) else {
+    let Prepared::Proceed(half) = lane.prepare(resumed, Some(next), true, None, CALL_BUDGET) else {
         panic!("the GPU-only setter");
     };
     assert!(lane.complete(resumed, half, CALL_BUDGET).unwrap().applied);
     assert_eq!(lane.published(Some(5)), Some(confirmed(200, 600)));
-    let Prepared::Proceed(half) = lane.prepare(resumed, Some(wanted), true, CALL_BUDGET) else {
+    let Prepared::Proceed(half) = lane.prepare(resumed, Some(wanted), true, None, CALL_BUDGET)
+    else {
         panic!("the GPU-only setter");
     };
     fail_mid_pair(&fake);
@@ -972,4 +981,258 @@ fn a_gpu_only_half_names_the_subject_it_is_about() {
             .message,
         "GPU clock tuning write was not applied: GPU clock tuning did not start."
     );
+}
+
+/// A lane over a driver whose dGPU is active, so a read queries it.
+fn active_lane(fake: &Fake) -> Lane {
+    let driver = fake.clone();
+    Lane::new(
+        Worker::spawn(move || {
+            Management::new(
+                Box::new(driver) as Backend,
+                Box::new(|| Some(true)) as Activity,
+                RZ09_0581,
+            )
+        })
+        .unwrap(),
+    )
+}
+
+/// Another tool sets the driver's offsets (NVML units: memory doubled).
+fn outside(fake: &Fake, core: i32, memory: i32) {
+    fake.with(|d| {
+        d.core.2 = core;
+        d.memory.2 = memory * 2;
+    });
+}
+
+const AT: Boundary = Boundary {
+    gate: Some(0),
+    power: Some(1),
+    source: Some(1),
+};
+
+fn offsets(core: i32, memory: i32) -> GpuClockOffsets {
+    tuning(true, core, memory).offsets
+}
+
+/// The observation returns the offsets the driver shows, as a state read
+/// reads them (only while the dGPU is active), and leaves the verdict to the
+/// drift tracker: the same read twice shows the same offsets, since nothing
+/// the lane keeps is the baseline it compares with.
+#[test]
+fn an_observation_returns_the_driver_offsets_each_time_it_is_asked() {
+    let fake = Fake::new(0, 0);
+    let lane = active_lane(&fake);
+    let wanted = tuning(true, 125, 500);
+    assert_eq!(
+        lane.prepare(AT, Some(wanted), false, None, CALL_BUDGET),
+        Prepared::Proceed(Half::Paired(wanted))
+    );
+    assert!(
+        lane.complete(AT, Half::Paired(wanted), CALL_BUDGET)
+            .unwrap()
+            .applied
+    );
+    assert_eq!(
+        lane.observe(AT, CALL_BUDGET),
+        Observed::Offsets(offsets(125, 500))
+    );
+    outside(&fake, 10, 20);
+    for _ in 0..3 {
+        assert_eq!(
+            lane.observe(AT, CALL_BUDGET),
+            Observed::Offsets(offsets(10, 20))
+        );
+    }
+    // It writes nothing.
+    assert_eq!(fake.sets(), 2);
+}
+
+/// A resume withdraws the management's confirmation, and the first
+/// observation after it reads the driver afresh: it still shows what another
+/// tool set, so a comparison against OpenBlade's own offsets, which no resume
+/// withdraws, still finds the change.
+#[test]
+fn an_observation_after_a_resume_reads_the_driver_afresh() {
+    let fake = Fake::new(0, 0);
+    let lane = active_lane(&fake);
+    let wanted = tuning(true, 125, 500);
+    assert_eq!(
+        lane.prepare(AT, Some(wanted), false, None, CALL_BUDGET),
+        Prepared::Proceed(Half::Paired(wanted))
+    );
+    assert!(
+        lane.complete(AT, Half::Paired(wanted), CALL_BUDGET)
+            .unwrap()
+            .applied
+    );
+    outside(&fake, 10, 20);
+    let resumed = Boundary {
+        gate: Some(1),
+        ..AT
+    };
+    assert_eq!(
+        lane.observe(resumed, CALL_BUDGET),
+        Observed::Offsets(offsets(10, 20))
+    );
+    // An idle dGPU after the resume shows nothing: the confirmation is gone.
+    let idle = lane_idle_after(&fake);
+    assert_eq!(idle.observe(AT, CALL_BUDGET), Observed::NoOffsets);
+}
+
+fn lane_idle_after(fake: &Fake) -> Lane {
+    let lane = lane(fake);
+    assert_eq!(lane.observe(AT, CALL_BUDGET), Observed::NoOffsets);
+    lane
+}
+
+/// An observation behind a running call starts nothing, and one whose budget
+/// leaves no time reads nothing: neither queues work behind the call, and
+/// neither is a verdict.
+#[test]
+fn an_observation_queues_nothing_behind_an_outstanding_call_or_without_time() {
+    let fake = Fake::new(0, 0);
+    let lane = Arc::new(active_lane(&fake));
+    let (release, hold) = std::sync::mpsc::channel();
+    fake.with(|d| d.hold = Some(hold));
+    let (started, running) = std::sync::mpsc::channel();
+    let busy = {
+        let lane = lane.clone();
+        std::thread::spawn(move || {
+            lane.call_for_tests(move |m| {
+                started.send(()).unwrap();
+                let _ = m.set(tuning(true, 125, 500).effective(), true);
+            })
+        })
+    };
+    running.recv().unwrap();
+    // It returns at once rather than waiting out its budget behind the call.
+    let asked = std::time::Instant::now();
+    assert_eq!(lane.observe(AT, CALL_BUDGET), Observed::Blind);
+    assert!(asked.elapsed() < CALL_BUDGET / 2, "{:?}", asked.elapsed());
+    release.send(()).unwrap();
+    assert!(matches!(busy.join().unwrap(), Called::Done(())));
+    // Only the running call was outstanding, and it ended: nothing was queued.
+    let queries = fake.queries();
+    assert_eq!(lane.observe(AT, Duration::ZERO), Observed::Blind);
+    assert_eq!(fake.queries(), queries);
+    assert_eq!(
+        lane.observe(AT, CALL_BUDGET),
+        Observed::Offsets(offsets(125, 500))
+    );
+}
+
+/// The drift decision's observation is bounded by what remains of the
+/// request, less the reply margin: with no time left it reads nothing, and
+/// with time it reads the driver.
+#[test]
+fn an_observer_is_bounded_by_the_request_deadline_less_the_reply_margin() {
+    let fake = Fake::new(0, 0);
+    let lane = Arc::new(active_lane(&fake));
+    let wanted = tuning(true, 125, 500);
+    assert_eq!(
+        lane.prepare(AT, Some(wanted), false, None, CALL_BUDGET),
+        Prepared::Proceed(Half::Paired(wanted))
+    );
+    assert!(
+        lane.complete(AT, Half::Paired(wanted), CALL_BUDGET)
+            .unwrap()
+            .applied
+    );
+    let queries = fake.queries();
+    let now = tokio::time::Instant::now();
+    for left in [Duration::ZERO, REPLY_MARGIN / 2, REPLY_MARGIN] {
+        let observer = Observer::new(lane.clone(), AT, now + left);
+        assert_eq!(observer.observe(1), Observed::Blind, "{left:?}");
+    }
+    assert_eq!(fake.queries(), queries);
+    let observer = Observer::new(lane.clone(), AT, now + Duration::from_secs(60));
+    assert_eq!(observer.observe(1), Observed::Offsets(offsets(125, 500)));
+    assert!(fake.queries() > queries);
+}
+
+/// A step takes the offsets its drift decision observed for its own read, so
+/// a reconciliation asks the driver once.
+#[test]
+fn a_prepare_reads_nothing_when_the_decision_just_observed() {
+    let fake = Fake::new(0, 0);
+    let lane = active_lane(&fake);
+    let wanted = tuning(true, 125, 500);
+    assert_eq!(
+        lane.prepare(AT, Some(wanted), false, None, CALL_BUDGET),
+        Prepared::Proceed(Half::Paired(wanted))
+    );
+    assert!(
+        lane.complete(AT, Half::Paired(wanted), CALL_BUDGET)
+            .unwrap()
+            .applied
+    );
+    let queries = fake.queries();
+    // The observation showed the tuning already applied: nothing to write.
+    assert_eq!(
+        lane.prepare(
+            AT,
+            Some(wanted),
+            true,
+            Some(Observed::Offsets(offsets(125, 500))),
+            CALL_BUDGET
+        ),
+        Prepared::Proceed(Half::Matches(wanted))
+    );
+    assert_eq!(fake.queries(), queries);
+    // Without one it reads, and sees what the driver shows.
+    outside(&fake, 10, 20);
+    assert!(matches!(
+        lane.prepare(AT, Some(wanted), true, None, CALL_BUDGET),
+        Prepared::Proceed(Half::GpuOnly { .. })
+    ));
+    assert!(fake.queries() > queries);
+}
+
+/// What OpenBlade manages once a half settled, for the drift tracker.
+#[test]
+fn a_settled_half_names_the_offsets_openblade_manages() {
+    let wanted = tuning(true, 125, 500);
+    let off = tuning(false, 125, 500);
+    assert_eq!(Half::Relinquished.managed_offsets(false), Some(None));
+    assert_eq!(
+        Half::Matches(wanted).managed_offsets(false),
+        Some(Some(offsets(125, 500)))
+    );
+    assert_eq!(
+        Half::Matches(off).managed_offsets(false),
+        Some(Some(GpuClockOffsets::default()))
+    );
+    let written = [
+        Half::Paired(wanted),
+        Half::GpuOnly {
+            tuning: wanted,
+            initial: None,
+            subject: Subject::Performance,
+        },
+        Half::Deferred(Some(wanted)),
+    ];
+    for half in written {
+        assert_eq!(half.managed_offsets(true), Some(Some(offsets(125, 500))));
+        // A write that was not confirmed settles nothing, and may have left
+        // its target in the driver.
+        assert_eq!(half.managed_offsets(false), None);
+        assert_eq!(half.submitted_offsets(), Some(offsets(125, 500)));
+    }
+    assert_eq!(
+        Half::PairedReuse.managed_offsets(true),
+        Some(Some(GpuClockOffsets::default()))
+    );
+    assert_eq!(
+        Half::PairedReuse.submitted_offsets(),
+        Some(GpuClockOffsets::default())
+    );
+    assert_eq!(Half::Deferred(None).managed_offsets(true), Some(None));
+    assert_eq!(Half::Deferred(None).submitted_offsets(), None);
+    assert_eq!(Half::Unsupported.managed_offsets(true), None);
+    // A half that writes nothing leaves nothing that may have landed.
+    for half in [Half::Relinquished, Half::Matches(wanted), Half::Unsupported] {
+        assert_eq!(half.submitted_offsets(), None);
+    }
 }

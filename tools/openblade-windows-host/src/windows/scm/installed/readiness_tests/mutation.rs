@@ -588,6 +588,13 @@ struct Custody {
     current_sid: StdMutex<String>,
     current_session: AtomicUsize,
     current_console: AtomicBool,
+    // The write capture refuses as an admission failure that is neither a
+    // competing controller nor a locked session.
+    write_denied: AtomicBool,
+    // The console session is locked: its write capture refuses with the typed
+    // locked-session error, where a session that is not the console's gets
+    // the plain admission refusal (`current_console`).
+    console_locked: AtomicBool,
     scoped_fresh: AtomicBool,
     // The next write captures pin the lifecycle epoch, as `WindowsGuard`
     // does (`PinnedFresh`).
@@ -666,6 +673,8 @@ impl Custody {
             current_sid: StdMutex::new(SID.into()),
             current_session: AtomicUsize::new(7),
             current_console: AtomicBool::new(true),
+            write_denied: AtomicBool::new(false),
+            console_locked: AtomicBool::new(false),
             scoped_fresh: AtomicBool::new(false),
             pinned_fresh: AtomicBool::new(false),
             other_storage: AtomicBool::new(false),
@@ -1665,12 +1674,18 @@ impl Rig {
                 return Ok((storage.clone(), fresh.clone()));
             }
             let _ = admission;
+            if fresh.write_denied.load(Ordering::Acquire) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             if fresh.controller.load(Ordering::Acquire) {
                 return Err(crate::installed::readiness::thermal_mutation::competing_controller());
             }
             let proof: Arc<dyn Fresh> = if fresh.pinned_fresh.load(Ordering::Acquire) {
                 Arc::new(PinnedFresh::new(fresh.clone())?)
             } else if fresh.scoped_fresh.load(Ordering::Acquire) {
+                if fresh.console_locked.load(Ordering::Acquire) {
+                    return Err(crate::installed::readiness::thermal_mutation::locked_session());
+                }
                 if !fresh.current_console.load(Ordering::Acquire) {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
@@ -6903,6 +6918,40 @@ async fn fan_handback_applies_a_saved_silent_profile_unless_fans_were_automatic(
     assert!(out["result"]["message"].as_str().unwrap().ends_with(
         " The saved performance intent was not applied: GPU clock handling is incomplete."
     ));
+    r.origin.stop();
+    r.stop().await;
+}
+
+// An explicit fan request applies no saved GPU clock tuning even where the
+// Service composes the lane: only a reconciliation's performance step does, so
+// the reply of an explicit handback keeps saying the saved preset was not
+// applied (`Permit::gpu_lane_composed` narrows the wording to reconciliations).
+#[cfg(all(
+    feature = "service-fan-mutation-v2",
+    feature = "service-gpu-clock-tuning-v1"
+))]
+#[tokio::test]
+async fn an_explicit_fan_handback_beside_a_saved_tuning_says_it_was_not_applied() {
+    let r = fan_rig(0, 0);
+    let fake = crate::installed::readiness::gpu_clock_offsets::fake::Fake::new(0, 0);
+    gpu_clock_tuning::compose(&r, &fake, std::sync::Arc::default());
+    r.get().await;
+    assert_eq!(
+        r.request(fan_request(230, Some(1), 3700)).await["result"]["status"],
+        1
+    );
+    let mut desired = value(2, 1);
+    desired["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
+    r.set(231, desired).await;
+    let out = r.request(fan_request(232, None, 0)).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    assert!(
+        out["result"]["message"].as_str().unwrap().ends_with(
+            " The saved performance intent was not applied: GPU clock handling is incomplete."
+        ),
+        "{out}"
+    );
     r.origin.stop();
     r.stop().await;
 }

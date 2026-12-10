@@ -2,12 +2,13 @@
 //! admitted over HyperBoost this Service owns and over nothing else, a managed
 //! journal that is not Relinquished or a transition still unsettled refuses
 //! it, and the override it stores is the tuning an owned exit restores
-//! (`hyperboost::Step::restores_gpu`). Every NVML call is scripted.
+//! (`thermal_gpu::Half::Deferred`). Every NVML call is scripted.
 use super::*;
 use crate::installed::readiness::gpu_clock_offsets::{
     Activity, Called, Management, RZ09_0581, Worker, fake::Fake,
 };
-use crate::installed::readiness::thermal_gpu::{Backend, Lane};
+use crate::installed::readiness::tests::mutation::gpu_clock_tuning::fenced;
+use crate::installed::readiness::thermal_gpu::{Backend, CALL_BUDGET, Lane};
 use openblade_domain::profile_set::model::GpuClockOffsets;
 
 const RECONCILE: &str =
@@ -261,5 +262,178 @@ async fn a_reading_outside_hyperboost_ends_the_ownership() {
         "GPU clock tuning requires confirmed OpenBlade ownership of active HyperBoost.",
         "{reply}"
     );
+    rig.stop().await;
+}
+
+/// Managed's recorded entries with a saved tuning
+/// (`ServiceControlRuntimeTests.NativeGpuTuningRestoreVectors`).
+const RESTORE_VECTORS: &str =
+    include_str!("../../../../../tests/data/gpu-tuning-restore-vectors.json");
+const ENTRY_NOT_ADMITTED: &str = "The current external-power performance or fan intent is not admitted for this verified device.";
+
+/// Balanced on both adapters with enabled tuning 125/500 saved plugged in.
+fn tuned_files() -> MemoryFiles {
+    let files = MemoryFiles::default();
+    files.profiles_document(
+        1,
+        None,
+        json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}}),
+    );
+    files
+}
+
+/// A rig with the saved tuning, the GPU clock lane over `fake` with an active
+/// dGPU, and the management left Managed at 125/500, as managed's stored
+/// override left it before the entry.
+fn tuned_rig(fake: &Fake) -> (Rig, Arc<Lane>) {
+    let rig = rig_at(0, 0, FULL, tuned_files());
+    let driver = fake.clone();
+    let worker = Worker::spawn(move || {
+        Management::new(
+            Box::new(driver) as Backend,
+            Box::new(|| Some(true)) as Activity,
+            RZ09_0581,
+        )
+    })
+    .unwrap();
+    let lane = Arc::new(Lane::new(worker));
+    rig.runtime.compose_gpu(lane.clone());
+    let Called::Done(Ok(_)) = lane.call_for_tests(|m| {
+        m.set(
+            GpuClockOffsets {
+                core_megahertz: 125,
+                memory_megahertz: 500,
+            },
+            true,
+        )
+    }) else {
+        panic!("the managed offsets");
+    };
+    (rig, lane)
+}
+
+fn entry_steps(name: &str) -> Vec<Value> {
+    let vectors: Value = serde_json::from_str(RESTORE_VECTORS).unwrap();
+    vectors["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("{name}"))["steps"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// Managed's entry with a saved GPU clock tuning is admitted and writes only
+/// HyperBoost (`IsSupportedHyperBoostRestoreIntent` admits the intent while
+/// the GPU overclock capability is ReadWrite, which the composed lane
+/// publishes), whether the confirmed offsets match the tuning or changed
+/// outside OpenBlade. Native matches each recorded reply, its firmware
+/// destination and its GPU state: no NVML write, the offsets the driver held,
+/// the management still Managed, and writes not blocked. It writes the enable
+/// pair where managed counts one HyperBoost call.
+#[tokio::test]
+async fn managed_entry_vectors_replay_through_the_dispatcher() {
+    for name in ["match", "drifted"] {
+        let managed = &entry_steps(name)[0];
+        let fake = Fake::new(0, 0);
+        let (rig, lane) = tuned_rig(&fake);
+        if name == "drifted" {
+            fake.with(|d| {
+                d.core.2 = 0;
+                d.memory.2 = 0;
+            });
+        }
+        let sets = fake.sets();
+        let entered = rig.hyperboost(1, true).await;
+        assert_eq!(
+            entered["result"],
+            json!({"status":managed["status"],"message":managed["message"]}),
+            "{name}: {entered}"
+        );
+        assert_eq!(managed["hyperBoostWrites"], 1, "{name}");
+        assert_eq!(managed["performanceWrites"], 0, "{name}");
+        assert_eq!(managed["gpuWrites"], 0, "{name}");
+        assert_eq!(setters(&rig), enable(), "{name}");
+        assert_eq!(fake.sets(), sets, "{name}");
+        let offsets = managed["offsets"].as_object().unwrap();
+        assert_eq!(
+            fake.current(),
+            (
+                offsets["coreMegahertz"].as_i64().unwrap() as i32,
+                offsets["memoryMegahertz"].as_i64().unwrap() as i32
+            ),
+            "{name}"
+        );
+        let Called::Done(management) = lane.call_for_tests(|m| m.state()) else {
+            panic!("the management state");
+        };
+        assert_eq!(
+            format!("{management:?}"),
+            managed["gpuManagement"].as_str().unwrap(),
+            "{name}"
+        );
+        assert_eq!(managed["writesBlocked"], false, "{name}");
+        assert!(!fenced(&rig, CALL_BUDGET), "{name}");
+        assert_eq!(hyperboost_active(&rig.get().await), true, "{name}");
+        rig.stop_in_hyperboost().await;
+    }
+}
+
+/// The 8c review's probe: enter, tune while owned, exit, enter again. The
+/// tuning the request stored is the saved intent: the exit restores it with
+/// the saved destination, and the second entry is admitted, as managed's is
+/// (`reenter`). Before the entry admitted a saved GPU clock effect it was
+/// refused with managed's intent text.
+#[tokio::test]
+async fn entry_after_an_owned_tuning_is_admitted_and_the_exit_restored_it() {
+    let managed = entry_steps("reenter");
+    let fake = Fake::new(0, 0);
+    let (rig, _lane) = tuned_rig(&fake);
+    let entered = rig.hyperboost(1, true).await;
+    assert_eq!(
+        entered["result"]["status"], managed[0]["status"],
+        "{entered}"
+    );
+    let tuned = rig.gpu_clock_set(2, 150, 600).await;
+    assert_eq!(
+        tuned["result"],
+        json!({"status":managed[1]["status"],"message":managed[1]["message"]}),
+        "{tuned}"
+    );
+    assert_eq!(fake.current(), (150, 600));
+    let exit = rig.hyperboost(3, false).await;
+    assert_eq!(exit["result"]["status"], managed[2]["status"], "{exit}");
+    assert_eq!(managed[2]["performance"], "Balanced");
+    assert_eq!(hyperboost_active(&rig.get().await), false);
+    // The exit restored what the request stored.
+    assert_eq!(fake.current(), (150, 600));
+    let again = rig.hyperboost(4, true).await;
+    assert_eq!(
+        again["result"],
+        json!({"status":managed[3]["status"],"message":managed[3]["message"]}),
+        "{again}"
+    );
+    assert_ne!(again["result"]["message"], ENTRY_NOT_ADMITTED);
+    assert_eq!(hyperboost_active(&rig.get().await), true);
+    assert_eq!(fake.current(), (150, 600));
+    rig.stop_in_hyperboost().await;
+}
+
+/// Without the lane no tuning is restorable, and the entry keeps managed's
+/// refusal text before any row (managed's capability has no GPU overclock
+/// access then): a saved GPU clock effect is not admitted intent.
+#[tokio::test]
+async fn an_entry_without_the_lane_refuses_a_saved_tuning() {
+    let rig = rig_at(0, 0, FULL, tuned_files());
+    let entered = rig.hyperboost(1, true).await;
+    assert_eq!(
+        entered["result"],
+        json!({"status":2,"message":ENTRY_NOT_ADMITTED}),
+        "{entered}"
+    );
+    assert!(setters(&rig).is_empty());
+    assert!(rows(&rig).is_empty());
     rig.stop().await;
 }

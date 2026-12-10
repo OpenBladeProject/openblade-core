@@ -83,7 +83,7 @@ struct Admitted {
 
 /// One `setGpuClockTuning` request, carried by its permit.
 pub(super) struct Step {
-    tuning: Tuning,
+    pub(super) tuning: Tuning,
     /// The request's `GpuClockTuningSettings`, as the saved override stores it.
     value: Value,
     /// Managed `OverrideLifetime`: 0 until the power source changes, 1 persistent.
@@ -145,7 +145,7 @@ fn half_reply(
             status: if completed.failed { FAILED } else { BLOCKED },
             message: completed.message.clone(),
         }),
-        (None, Some(thermal_gpu::Half::Matches)) => Ok(Subject::GpuClockTuning.unchanged()),
+        (None, Some(thermal_gpu::Half::Matches(_))) => Ok(Subject::GpuClockTuning.unchanged()),
         (None, _) => Err(Outcome {
             status: FAILED,
             message: Subject::GpuClockTuning.not_applied(DID_NOT_RUN),
@@ -290,7 +290,7 @@ impl RequestPermit {
             boundary.source = Some(power);
             *boundary
         };
-        match lane.prepare(boundary, Some(step.tuning), true, self.gpu_budget()) {
+        match lane.prepare(boundary, Some(step.tuning), true, None, self.gpu_budget()) {
             Prepared::Proceed(half) => {
                 *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? =
                     Some(half.about(Subject::GpuClockTuning));
@@ -547,7 +547,16 @@ mod tests {
     #[test]
     fn a_missing_result_is_a_match_only_for_the_matches_half() {
         let unchanged = Subject::GpuClockTuning.unchanged();
-        assert_eq!(half_reply(Some(Half::Matches), None), Ok(unchanged));
+        assert_eq!(
+            half_reply(
+                Some(Half::Matches(Tuning {
+                    enabled: false,
+                    offsets: Default::default()
+                })),
+                None
+            ),
+            Ok(unchanged)
+        );
         for half in [
             None,
             Some(Half::Relinquished),
@@ -564,6 +573,15 @@ mod tests {
             );
         }
         let applied = Completed::blocked("x");
-        assert!(half_reply(Some(Half::Matches), Some(&applied)).is_err());
+        assert!(
+            half_reply(
+                Some(Half::Matches(Tuning {
+                    enabled: false,
+                    offsets: Default::default()
+                })),
+                Some(&applied)
+            )
+            .is_err()
+        );
     }
 }

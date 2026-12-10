@@ -1,4 +1,4 @@
-//! The GPU half of an explicit HyperBoost exit (`hyperboost::Step::restores_gpu`):
+//! The GPU half of an explicit HyperBoost exit (`thermal_gpu::Half::Deferred`):
 //! the saved GPU clock tuning is restored with the saved destination, as
 //! managed's restore applies it after its firmware exit. No GPU call
 //! precedes the exit's rows: the half is decided and submitted in one call
