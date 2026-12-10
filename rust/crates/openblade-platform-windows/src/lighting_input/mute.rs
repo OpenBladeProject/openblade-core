@@ -367,7 +367,7 @@ pub(super) fn stop_for_test(mailbox: &Mailbox) {
 mod tests {
     use std::sync::{
         atomic::AtomicUsize,
-        mpsc::{RecvTimeoutError, channel},
+        mpsc::{RecvTimeoutError, Sender, channel},
     };
 
     use super::*;
@@ -402,8 +402,9 @@ mod tests {
     struct Fake {
         live: Arc<AtomicUsize>,
         panics: bool,
-        /// The bind waits for this before it returns, as a Core Audio that is slow.
-        hold: Option<Receiver<()>>,
+        /// The bind says it began, then waits for the release before it
+        /// returns, as a Core Audio that is slow.
+        hold: Option<(Sender<()>, Receiver<()>)>,
     }
 
     impl Endpoints for Fake {
@@ -411,8 +412,9 @@ mod tests {
 
         fn bind(&mut self, _generation: u64) -> Result<Option<(Counted, bool)>, Code> {
             assert!(!self.panics, "the bind panics");
-            if let Some(hold) = self.hold.take() {
-                let _ = hold.recv();
+            if let Some((began, release)) = self.hold.take() {
+                let _ = began.send(());
+                let _ = release.recv();
             }
             Ok(Some((Counted::new(&self.live), true)))
         }
@@ -425,7 +427,11 @@ mod tests {
         live: Arc<AtomicUsize>,
     }
 
-    fn start(panics: bool, hold: Option<Receiver<()>>, stop_wait: Duration) -> Started {
+    fn start(
+        panics: bool,
+        hold: Option<(Sender<()>, Receiver<()>)>,
+        stop_wait: Duration,
+    ) -> Started {
         let live = Arc::default();
         let (events_tx, events) = channel();
         let (opened_tx, opened) = channel();
@@ -489,9 +495,13 @@ mod tests {
 
     #[test]
     fn a_worker_stuck_in_core_audio_is_left_after_the_stop_wait_and_finishes_alone() {
-        let (release, hold) = channel();
-        let started = start(false, Some(hold), Duration::from_millis(50));
+        let (release, held) = channel();
+        let (began_tx, began) = channel();
+        let started = start(false, Some((began_tx, held)), Duration::from_millis(50));
         assert_eq!(started.opened.recv_timeout(WAIT), Ok(Ok(())));
+        // Stop only once the worker is inside the bind; a worker that has not
+        // reached it yet would see the stop first and never bind.
+        assert_eq!(began.recv_timeout(WAIT), Ok(()));
         let begun = Instant::now();
         drop(started.watch);
         assert!(begun.elapsed() < Duration::from_secs(2), "the drop gave up");
