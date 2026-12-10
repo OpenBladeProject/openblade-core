@@ -1245,9 +1245,15 @@ mod triggers {
         }));
         let before = setters(&rig);
         let started = Instant::now();
-        let saved = rig.request(save_request(3, &profiles)).await;
+        // A save that waits for the worker fails here instead of hanging.
+        let saved = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            rig.request(save_request(3, &profiles)),
+        )
+        .await;
         let elapsed = started.elapsed();
         release.store(true, Ordering::Release);
+        let saved = saved.expect("the save waited for the worker past 30 s");
         assert!(
             elapsed < std::time::Duration::from_secs(18),
             "the save waited for the worker: {elapsed:?}"
