@@ -413,6 +413,10 @@ pub(crate) struct Animation {
 struct Host {
     pulses: host::Pulses,
     timeline: Option<std::sync::Arc<Timeline>>,
+    /// The session agent's latest frame for Ambient Awareness and Audio
+    /// Meter (managed `Pid02E0SessionFrameEffect.Update`): one slot, so the
+    /// latest frame wins. `None` draws the effect's initial uniform black.
+    session: Option<MatrixFrame>,
 }
 
 impl std::fmt::Debug for Animation {
@@ -451,6 +455,7 @@ impl Animation {
             host: Host {
                 pulses: host::Pulses::new(),
                 timeline: None,
+                session: None,
             },
             #[cfg(test)]
             steps: std::cell::Cell::default(),
@@ -480,10 +485,31 @@ impl Animation {
     /// key-triggered effects. `false` when the effect takes no pulse or the
     /// slot is a layout hole, which managed refuses.
     #[cfg(feature = "service-lighting-effects-v2")]
-    #[cfg_attr(not(test), allow(dead_code))] // Delivered by the input slice.
+    #[cfg_attr(
+        not(any(test, feature = "service-lighting-input-v1")),
+        allow(dead_code)
+    )] // Delivered by the input slice.
     pub(crate) fn pulse(&mut self, slot: usize, at: i64) -> bool {
         matches!(self.effect, Effect::Reactive { .. } | Effect::Ripple { .. })
             && self.host.pulses.record(slot, at)
+    }
+
+    /// Managed `Pid02E0SessionFrameEffect.Update`: keeps `slots` as the frame
+    /// the next render draws, replacing the one before it. `false` for an
+    /// effect that draws no session frame. The slots are the logical canvas
+    /// with its holes black, which the caller's codec admitted; the frame
+    /// keeps no per-key flag, so the regional projection samples spatially.
+    #[cfg(feature = "service-lighting-effects-v2")]
+    #[cfg_attr(
+        not(any(test, feature = "service-lighting-input-v1")),
+        allow(dead_code)
+    )] // Delivered by the input slice.
+    pub(crate) fn session_frame(&mut self, slots: [Rgb; SLOT_COUNT]) -> bool {
+        if !matches!(self.effect, Effect::AmbientAwareness | Effect::AudioMeter) {
+            return false;
+        }
+        self.host.session = Some(MatrixFrame::new(slots, false));
+        true
     }
 
     /// Managed `GetNextFrameDelay` at `elapsed`, before the refresh rate
@@ -649,9 +675,14 @@ impl Animation {
             }
             #[cfg(feature = "service-lighting-effects-v2")]
             Effect::Ripple { color } => host::ripple(&self.host.pulses, elapsed, color),
-            // No session frame has arrived: managed's initial uniform black.
+            // The session frame, or managed's initial uniform black until one
+            // arrives.
             #[cfg(feature = "service-lighting-effects-v2")]
-            Effect::AmbientAwareness | Effect::AudioMeter => MatrixFrame::uniform(Rgb::default()),
+            Effect::AmbientAwareness | Effect::AudioMeter => self
+                .host
+                .session
+                .clone()
+                .unwrap_or_else(|| MatrixFrame::uniform(Rgb::default())),
             #[cfg(feature = "service-lighting-effects-v2")]
             Effect::Sequence { .. } => self.host.timeline.as_ref()?.render(elapsed),
         })

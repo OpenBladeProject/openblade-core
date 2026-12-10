@@ -5,6 +5,8 @@ use super::thermal_drift;
 use super::thermal_gpu;
 #[cfg(feature = "service-fan-mutation-v2")]
 use super::thermal_native::CleanupGuard;
+#[cfg(feature = "service-lighting-v1")]
+use super::thermal_native::FrameGuard;
 #[cfg(any(
     feature = "service-firmware-override-v1",
     feature = "service-lighting-policy-v1"
@@ -218,6 +220,8 @@ mod keyboard;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_mutation.rs"]
 mod lighting;
+#[cfg(feature = "service-lighting-input-v1")]
+pub(super) use lighting::LightingInput;
 #[cfg(feature = "service-lighting-policy-v1")]
 pub(super) use lighting::LightingPolicyRequest;
 #[cfg(all(test, feature = "service-lighting-v1"))]
@@ -455,6 +459,30 @@ impl Fresh for WindowsGuard {
         self.authorize_storage()
     }
 }
+#[cfg(feature = "service-lighting-v1")]
+impl Fresh for FrameGuard {
+    fn on_battery(&self) -> Option<bool> {
+        self.on_battery()
+    }
+    fn power_generation(&self) -> Option<u64> {
+        self.power_generation()
+    }
+    fn verify_health(&self) -> io::Result<()> {
+        self.verify_health()
+    }
+    // Never a read or write: a frame capture's console session may be locked.
+    fn authorize(&self) -> Option<ReadAdmission> {
+        None
+    }
+    fn authorize_frame(&self) -> Option<ReadAdmission> {
+        self.authorize_frame()
+    }
+    // `FrameGuard::capture` refuses to build a guard its own admission
+    // refused.
+    fn admitted_at_capture(&self) -> bool {
+        true
+    }
+}
 #[cfg(feature = "service-profile-triggers-v1")]
 impl Fresh for StorageGuard {
     fn on_battery(&self) -> Option<bool> {
@@ -509,6 +537,11 @@ pub(super) enum Capture {
         feature = "service-lighting-policy-v1"
     ))]
     Preferences,
+    /// A stream's clean reading: a write capture that admits a locked
+    /// console session (`FrameGuard`, Q7). Its `Fresh` authorizes no read or
+    /// write, only frames.
+    #[cfg(feature = "service-lighting-v1")]
+    Frame,
 }
 type Factory =
     dyn Fn(&str, u32, Arc<dyn ReadCustody>, Capture) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)>;
@@ -1291,6 +1324,13 @@ impl Runtime {
                         feature = "service-lighting-policy-v1"
                     ))]
                     Capture::Preferences => PreferencesGuard::capture(
+                        origin.clone(),
+                        custody.clone(),
+                        sid.to_owned(),
+                        session,
+                    )?,
+                    #[cfg(feature = "service-lighting-v1")]
+                    Capture::Frame => FrameGuard::capture(
                         origin.clone(),
                         custody.clone(),
                         sid.to_owned(),

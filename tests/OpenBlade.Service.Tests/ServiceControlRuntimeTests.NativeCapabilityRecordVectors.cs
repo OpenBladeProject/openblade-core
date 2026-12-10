@@ -44,13 +44,14 @@ public sealed partial class ServiceControlRuntimeTests
         + "(native's fan recipes plan from those baselines alone), lighting effects with Off, Static, "
         + "Spectrum, Breathing, Tidal, "
         + "Starlight, Wave, Wheel and Fire (and with lightingEffects also Reactive, Ripple, Ambient "
-        + "Awareness, Audio Meter and Sequence), special keys and the playback mute indicator are absent, "
+        + "Awareness, Audio Meter and Sequence), special keys are absent, the playback mute indicator is "
+        + "present only with lightingInput (the host lighting input), "
         + "and keyboard brightness and refresh rates need profiles (stepKeyboardBrightness and "
         + "setLightingRefreshRate).";
 
     private static readonly string[] NativeCapabilityRecordGroups =
     [
-        "thermal", "fans", "battery", "temporaryCharge", "profiles", "lighting", "lightingEffects",
+        "thermal", "fans", "battery", "temporaryCharge", "profiles", "lighting", "lightingEffects", "lightingInput",
         "hyperBoost", "gpuClockTuning", "fanStop", "oneShot",
     ];
 
@@ -242,7 +243,7 @@ public sealed partial class ServiceControlRuntimeTests
             SupportedBreathingColorModes = lighting.SupportedBreathingColorModes,
             SupportsUniformLightingFrames = lighting.SupportsUniformLightingFrames,
             SupportsWaveDirectionSelection = lighting.SupportsWaveDirectionSelection,
-            SupportsPlaybackMuteIndicator = false,
+            SupportsPlaybackMuteIndicator = lighting.SupportsPlaybackMuteIndicator && Has("lightingInput"),
             KeyboardLightingLayoutId = lighting.KeyboardLightingLayoutId,
             Blade18KeyboardLayoutId = lighting.Blade18KeyboardLayoutId,
             Blade14KeyboardEdition = lighting.Blade14KeyboardEdition,

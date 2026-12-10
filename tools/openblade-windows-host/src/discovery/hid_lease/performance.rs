@@ -58,7 +58,7 @@ mod matrix_lane;
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use lighting::{
     BRIGHTNESS_STEP, LightingConfirmation, LightingJob, LightingOutcome, LightingReading,
-    LightingTarget, MatrixState, RenderTarget, Renderer, Rgb, StepTarget, stream_report,
+    LightingTarget, MatrixState, Overlay, RenderTarget, Renderer, Rgb, StepTarget, stream_report,
 };
 #[cfg(feature = "service-lighting-v1")]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.

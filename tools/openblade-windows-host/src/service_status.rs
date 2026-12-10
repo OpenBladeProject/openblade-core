@@ -619,9 +619,9 @@ impl StatusRequest {
         const FIRMWARE_OVERRIDE: bool = cfg!(feature = "service-firmware-override-v1");
         const GPU_CLOCK_TUNING: bool = cfg!(feature = "service-gpu-clock-tuning-v1");
         const LIGHTING_POLICY: bool = cfg!(feature = "service-lighting-policy-v1");
-        // A lighting operation whose slice has not landed keeps the typed
-        // unsupported reply whatever the composition (`lighting_ops`).
-        const LATER: bool = false;
+        // The host lighting input (slice L4d): key pulses, session frames and the
+        // playback mute indicator.
+        const LIGHTING_INPUT: bool = cfg!(feature = "service-lighting-input-v1");
         const COMPILED: [bool; 40] = [
             BATTERY,
             BATTERY,
@@ -657,10 +657,10 @@ impl StatusRequest {
             LIGHTING_POLICY,
             LIGHTING_POLICY,
             LIGHTING_POLICY,
-            LATER,
-            LATER,
+            LIGHTING_INPUT,
+            LIGHTING_INPUT,
             LIGHTING_POLICY,
-            LATER,
+            LIGHTING_INPUT,
             LIGHTING_POLICY,
             GPU_CLOCK_TUNING,
         ];

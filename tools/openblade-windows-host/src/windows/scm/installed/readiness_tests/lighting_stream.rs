@@ -5,8 +5,8 @@
 //! the host runs it.
 use super::*;
 use crate::discovery::performance::{
-    Animation, Effect, FailingRandom, MatrixReport, Random, RefreshRate, Rgb, ScriptedRandom,
-    SystemRandom, stream_report,
+    Animation, Effect, FailingRandom, MatrixReport, Overlay, Random, RefreshRate, Rgb,
+    ScriptedRandom, SystemRandom, stream_report,
 };
 use crate::installed::readiness::thermal_mutation::StreamNext::{At, Wake};
 use openblade_protocol::lighting::matrix::MatrixFrame;
@@ -80,7 +80,7 @@ fn ticks(started: Instant, at: Instant) -> i64 {
 /// The frame `effect` draws at `elapsed` on the default (ANSI) layout.
 fn expected(effect: Effect, color: Rgb, random: Box<dyn Random>, elapsed: i64) -> MatrixFrame {
     let mut animation = Animation::new(effect, color, random).unwrap();
-    decoded(&stream_report(&mut animation, 0, elapsed).unwrap())
+    decoded(&stream_report(&mut animation, 0, elapsed, &Overlay::default()).unwrap())
 }
 const BLACK: Rgb = Rgb {
     red: 0,
@@ -1394,21 +1394,21 @@ mod hosted {
             r#"{{"effect":{effect},"color":{{"red":{red},"green":{green},"blue":{blue}}},"brightness":50,"parameters":{parameters},"logoMode":null}}"#
         )
     }
-    fn reactive() -> String {
+    pub(super) fn reactive() -> String {
         settings(
             4,
             [1, 2, 3],
             r#"{"kind":"reactive","color":{"red":1,"green":2,"blue":3},"duration":0}"#,
         )
     }
-    fn ripple() -> String {
+    pub(super) fn ripple() -> String {
         settings(
             9,
             [1, 2, 3],
             r#"{"kind":"ripple","color":{"red":1,"green":2,"blue":3}}"#,
         )
     }
-    fn ambient() -> String {
+    pub(super) fn ambient() -> String {
         settings(10, [0; 3], r#"{"kind":"ambientAwareness","region":0}"#)
     }
     fn meter() -> String {
@@ -1663,3 +1663,7 @@ mod hosted {
         rig.stop().await;
     }
 }
+
+#[cfg(feature = "service-lighting-input-v1")]
+#[path = "lighting_input.rs"]
+mod input;

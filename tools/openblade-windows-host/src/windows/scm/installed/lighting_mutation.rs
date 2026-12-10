@@ -84,9 +84,9 @@ use super::{
 use crate::{
     discovery::performance::{
         Animation, ColorMode, Effect, LightingConfirmation, LightingJob, LightingOutcome,
-        LightingTarget, MatrixState, MatrixStream, ObservedPerformance, Random, ReadAdmission,
-        RefreshRate, RenderTarget, Renderer, Rgb, SystemRandom, Unwritten, lighting_approved,
-        lighting_lists,
+        LightingTarget, MatrixState, MatrixStream, ObservedPerformance, Overlay, Random,
+        ReadAdmission, RefreshRate, RenderTarget, Renderer, Rgb, SystemRandom, Unwritten,
+        lighting_approved, lighting_lists,
         mutation::{Permit, Settlement},
     },
     service_status::LightingOverride,
@@ -245,8 +245,31 @@ pub(super) struct Session {
     /// step that set no value clear it, so the next step reads 03/83 again;
     /// keepalive and stream frames keep it.
     raw: Cell<Option<u8>>,
+    /// Managed `renderPlaybackMuted`: painted on every frame written, from a
+    /// request, a keepalive or the stream, so it outlives each renderer. Only the
+    /// host lighting input sets it.
+    overlay: Overlay,
     /// Wakes the stream loop for a new animated renderer or cadence.
     wake: tokio::sync::Notify,
+    /// A frame the host input drew was refused or unconfirmed and ended the
+    /// renderer: managed publishes `Faulted` until the next renderer or
+    /// relinquish (`Session::end_faulted`).
+    #[cfg(feature = "service-lighting-input-v1")]
+    faulted: Cell<bool>,
+    /// The pair whose renderer a frame known not to have been submitted ended:
+    /// the one automatic recovery it is owed (`Runtime::recover_lighting`).
+    #[cfg(feature = "service-lighting-input-v1")]
+    recovery: RefCell<Option<input::Recovery>>,
+    /// The renderer owned now was drawn by that recovery and has not yet had a
+    /// frame confirmed written: a frame of it refused unsent owes none again,
+    /// so a persistent refusal is not retried without bound (managed
+    /// ServiceControlRuntime.cs 22748-22752). A written frame clears it.
+    #[cfg(feature = "service-lighting-input-v1")]
+    recovered: Cell<bool>,
+    /// The renderer's ownership changed outside a request (a stream frame
+    /// failed, or a recovery drew): the next origin step publishes it.
+    #[cfg(feature = "service-lighting-input-v1")]
+    republish: Cell<bool>,
     /// Managed's lighting suppressions (`lighting_suppression.rs`): never
     /// saved, changed only under the operation gate and published as the
     /// public `lightingSuppressions` member.
@@ -289,8 +312,13 @@ struct Owner {
 
 #[path = "lighting_hosted.rs"]
 mod hosted;
+#[cfg(feature = "service-lighting-input-v1")]
+#[path = "lighting_input.rs"]
+mod input;
 #[path = "lighting_stream.rs"]
 mod stream;
+#[cfg(feature = "service-lighting-input-v1")]
+pub(in super::super::super) use input::LightingInput;
 #[cfg(test)]
 pub(in super::super) use stream::Next;
 pub(in super::super) use stream::STREAM_SETTLE_BUDGET;
@@ -333,6 +361,23 @@ impl Session {
     fn retire(&self) {
         self.owner.replace(None);
         self.close_stream();
+        #[cfg(feature = "service-lighting-input-v1")]
+        self.clear_fault();
+    }
+
+    /// Ends the renderer after a frame that was not written, the one outcome
+    /// of a frame refused before submission, of one that may have been
+    /// submitted (which `Claim::settle` latched) and of an animation that drew
+    /// nothing: with the host input it is `Faulted` (`Session::end_faulted`),
+    /// without it a plain retire. The next request draws anew.
+    pub(super) fn end_unwritten(&self, unwritten: Unwritten) {
+        #[cfg(feature = "service-lighting-input-v1")]
+        self.end_faulted(unwritten);
+        #[cfg(not(feature = "service-lighting-input-v1"))]
+        {
+            let _ = unwritten;
+            self.retire();
+        }
     }
 
     /// The palette selector a new animation draws from.
@@ -376,6 +421,17 @@ impl Session {
         }
     }
 
+    /// Advances the keepalive after a job that ran with the gate released to
+    /// other requests: only if the due the job started from still stands, so a
+    /// due a request moved meanwhile (a Static mute, for its redraw) is kept.
+    fn defer_from(&self, seen: Instant, due: Instant) {
+        if let Some(owner) = self.owner.borrow_mut().as_mut()
+            && owner.due == seen
+        {
+            owner.due = due;
+        }
+    }
+
     /// The renderer a render job left (`LightingJob::matrix`): a new one
     /// owned by this request from now, the same one kept for this request's
     /// user, or none. An animated renderer's stream starts from its
@@ -397,6 +453,8 @@ impl Session {
         }
         match job.matrix() {
             MatrixState::Owned(renderer) => {
+                #[cfg(feature = "service-lighting-input-v1")]
+                self.clear_fault();
                 let stream = renderer.effect.animated().then(|| {
                     job.take_animation().map(|animation| Stream {
                         // The handshake precedes this call; a job clock ahead of
@@ -406,6 +464,8 @@ impl Session {
                         next: animation.next_delay(0, self.rate.get()),
                         animation,
                         clean: Some(Clean::new(fresh.clone(), now)),
+                        #[cfg(feature = "service-lighting-input-v1")]
+                        pulses: Default::default(),
                     })
                 });
                 // An animated renderer whose animation is gone has nothing
@@ -1405,17 +1465,20 @@ impl Runtime {
                 effect,
                 color,
                 ..
-            }) => forced(LightingJob::render(
-                RenderTarget {
-                    brightness: *brightness,
-                    logo: *logo,
-                    effect: *effect,
-                    color: *color,
-                    layout: lighting.layout.get(),
-                    previous: lighting.renderer(),
-                },
-                animation,
-            )),
+            }) => forced(
+                LightingJob::render(
+                    RenderTarget {
+                        brightness: *brightness,
+                        logo: *logo,
+                        effect: *effect,
+                        color: *color,
+                        layout: lighting.layout.get(),
+                        previous: lighting.renderer(),
+                    },
+                    animation,
+                )
+                .overlaid(lighting.overlay.clone()),
+            ),
             None => LightingJob::store(),
         };
         let admitted = fresh.clone();
@@ -1555,6 +1618,11 @@ impl Runtime {
                 )
             })
         else {
+            // No renderer: a frame the host input lost before it was submitted
+            // owes the pair its one automatic recovery (Q8).
+            #[cfg(feature = "service-lighting-input-v1")]
+            return self.recover_lighting(mailbox).await;
+            #[cfg(not(feature = "service-lighting-input-v1"))]
             return Ok(());
         };
         let MailboxSource::Reader(reader) = mailbox else {
@@ -1590,7 +1658,7 @@ impl Runtime {
             self,
             fresh,
             storage,
-            LightingJob::keepalive(renderer),
+            LightingJob::keepalive(renderer).overlaid(lighting.overlay.clone()),
             Intent::Nothing,
         );
         let result = reader
@@ -1605,7 +1673,7 @@ impl Runtime {
         let in_doubt = permit.job.outcome().in_doubt();
         claim.settle(in_doubt);
         if !in_doubt {
-            lighting.defer(advance(due, observed()));
+            lighting.defer_from(due, advance(due, observed()));
         }
         Ok(())
     }

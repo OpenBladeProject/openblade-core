@@ -34,6 +34,20 @@ impl Reply {
         }
     }
 
+    const fn failed(message: &'static str) -> Self {
+        Self {
+            status: Status::Failed,
+            message,
+        }
+    }
+
+    const fn applied(message: &'static str) -> Self {
+        Self {
+            status: Status::Applied,
+            message,
+        }
+    }
+
     const fn stored(message: &'static str) -> Self {
         Self {
             status: Status::Stored,
@@ -117,6 +131,12 @@ impl Ownership {
     /// admits a frame only while one of these owns the renderer.
     pub const fn host_rendered(self) -> bool {
         matches!(self, Self::AmbientAwareness | Self::AudioMeter)
+    }
+
+    /// Managed `IsKeyTriggeredLightingOwnership`: whether a key pulse may
+    /// reach the renderer.
+    pub const fn key_triggered(self) -> bool {
+        matches!(self, Self::Reactive | Self::Ripple)
     }
 }
 
@@ -220,6 +240,173 @@ pub const fn uniform_frame(admission: UniformAdmission) -> Option<Reply> {
     }
     None
 }
+
+/// What the host lighting input ladders read before they look at the
+/// renderer (`PulseReactiveKeyAsync`, `PushAmbientLightingFrameAsync` and
+/// `SetPlaybackMuteIndicatorAsync`, ServiceControlRuntime.cs 5325-5664).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct InputAdmission {
+    /// `lowPowerGate.IsActive`.
+    pub low_power: bool,
+    /// `IsKeyboardLightingDelegated`.
+    pub delegated: bool,
+    /// `!DeviceVerified`, a pending reconciliation, a Fan Stop guardian that
+    /// blocks ordinary hardware or a laptop recovery observation.
+    pub controls_unavailable: bool,
+    /// An owned device that takes the input, or for the mute indicator the
+    /// capability that publishes it.
+    pub device: bool,
+    /// The renderer's ownership now.
+    pub ownership: Ownership,
+}
+
+/// `PulseReactiveKeyAsync`'s successful reply.
+pub const PULSE_APPLIED: Reply = Reply::applied("Key-triggered lighting input was applied.");
+/// Its reply for any other failure, which includes a slot past the reviewed
+/// keyboard map: managed's `KnownNotApplied` falls into its general catch.
+pub const PULSE_FAILED: Reply = Reply::failed("Reactive lighting input could not be applied.");
+/// `PushAmbientLightingFrameAsync`'s successful reply.
+pub const AMBIENT_APPLIED: Reply = Reply::applied("Ambient Awareness frame was applied.");
+/// Its reply for a refused or unconfirmed frame.
+pub const AMBIENT_FAILED: Reply = Reply::failed("Ambient Awareness could not update the keyboard.");
+/// `SetPlaybackMuteIndicatorAsync`'s failure reply.
+pub const MUTE_FAILED: Reply = Reply::failed("The playback mute indicator could not be updated.");
+/// Native's reply to a frame that waited a whole frame budget for the
+/// operation gate: managed's port waits for its write gate without a bound,
+/// so it has no equivalent. The producer skips the frame and sends the next.
+pub const INPUT_BUSY: Reply =
+    Reply::blocked("Keyboard lighting is busy with another request. The frame was not written.");
+/// The same for a mute change: no frame was due, and the indicator is unchanged.
+pub const MUTE_BUSY: Reply = Reply::blocked(
+    "Keyboard lighting is busy with another request. The playback mute indicator was not changed.",
+);
+
+/// The pulse ladder in managed's order: standby, delegation, unavailable
+/// controls, a renderer that takes no pulse, then the owned device. `None`
+/// admits the pulse to the renderer.
+pub const fn pulse_input(admission: InputAdmission) -> Option<Reply> {
+    if admission.low_power {
+        return Some(Reply::blocked(
+            "Key-triggered lighting is paused during standby.",
+        ));
+    }
+    if admission.delegated {
+        return Some(DELEGATED);
+    }
+    if admission.controls_unavailable {
+        return Some(Reply::blocked(
+            "Key-triggered lighting input is blocked while laptop controls are unavailable.",
+        ));
+    }
+    if !admission.ownership.key_triggered() {
+        return Some(Reply::blocked(
+            "Key-triggered lighting is not currently active.",
+        ));
+    }
+    if !admission.device {
+        return Some(Reply::blocked(
+            "Key-triggered lighting input is unavailable for this laptop.",
+        ));
+    }
+    None
+}
+
+/// The ambient frame ladder: standby, delegation, a frame the codec would
+/// have refused (`AmbientLightingFrame.IsWellFormed`), unavailable controls,
+/// a renderer that takes no session frame, then the owned device.
+pub const fn ambient_input(admission: InputAdmission, well_formed: bool) -> Option<Reply> {
+    if admission.low_power {
+        return Some(Reply::blocked("Ambient lighting is paused during standby."));
+    }
+    if admission.delegated {
+        return Some(DELEGATED);
+    }
+    if !well_formed {
+        return Some(Reply::failed("The Ambient Awareness frame is invalid."));
+    }
+    if admission.controls_unavailable {
+        return Some(Reply::blocked(
+            "Ambient Awareness is blocked while laptop controls are unavailable.",
+        ));
+    }
+    if !admission.ownership.host_rendered() {
+        return Some(Reply::blocked("Ambient Awareness is not currently active."));
+    }
+    if !admission.device {
+        return Some(Reply::blocked(
+            "Ambient Awareness is unavailable for this laptop.",
+        ));
+    }
+    None
+}
+
+/// The playback mute indicator ladder: standby, delegation, unavailable
+/// controls, then the capability and device. `None` admits the change.
+pub const fn mute_input(admission: InputAdmission) -> Option<Reply> {
+    if admission.low_power {
+        return Some(Reply::blocked(
+            "Playback lighting is paused during standby.",
+        ));
+    }
+    if admission.delegated {
+        return Some(DELEGATED);
+    }
+    if admission.controls_unavailable {
+        return Some(Reply::blocked(
+            "Playback mute indication is blocked while laptop controls are unavailable.",
+        ));
+    }
+    if !admission.device {
+        return Some(Reply::blocked(
+            "Playback mute indication is unavailable for this laptop.",
+        ));
+    }
+    None
+}
+
+/// The indicator change's successful reply.
+pub const fn mute_applied(muted: bool) -> Reply {
+    Reply::applied(if muted {
+        "The playback mute indicator was enabled."
+    } else {
+        "The playback mute indicator was disabled."
+    })
+}
+
+/// `LightingKeyPulseTiming.MaximumKeyPulsePreAge`: 75 ms in ticks.
+pub const PULSE_PRE_AGE: i64 = 750_000;
+
+/// `LightingKeyPulseTiming.ResolveElapsed`, in ticks since the effect
+/// started: where a pulse enters the renderer's timeline. `observed` is the
+/// pulse's own stamp relative to the start, `None` when the producer gave
+/// none or it did not postdate the start. A stamp at or past `fallback`
+/// (the drain's own elapsed time) or before the start uses `fallback`; an
+/// earlier one counts, but never more than 75 ms before it.
+pub const fn pulse_elapsed(observed: Option<i64>, fallback: i64) -> i64 {
+    let Some(observed) = observed else {
+        return fallback;
+    };
+    if observed < 0 || observed >= fallback {
+        return fallback;
+    }
+    let earliest = if fallback > PULSE_PRE_AGE {
+        fallback - PULSE_PRE_AGE
+    } else {
+        0
+    };
+    if observed < earliest {
+        earliest
+    } else {
+        observed
+    }
+}
+
+/// Managed `MaximumPendingKeyTriggeredPulses`: the queue length at which the
+/// next pulse first trims it.
+pub const PULSE_QUEUE_LIMIT: usize = 1024;
+/// Managed `PendingKeyTriggeredPulseTrimTarget`: the length a full queue
+/// trims to, dropping the oldest pulses.
+pub const PULSE_QUEUE_TRIM: usize = 256;
 
 /// `SetKeyboardLightingControlModeAsync` (ServiceControlRuntime.cs
 /// 3739-3745): Windows Dynamic Lighting needs a LampArray capability, and
@@ -1025,5 +1212,195 @@ mod tests {
             "External lighting changes will be preserved."
         );
         assert!(REAPPLY_FAILED.ends_with(". "));
+    }
+
+    fn input_open(ownership: Ownership) -> InputAdmission {
+        InputAdmission {
+            device: true,
+            ownership,
+            ..InputAdmission::default()
+        }
+    }
+
+    #[test]
+    fn the_pulse_ladder_keeps_managed_order() {
+        assert_eq!(pulse_input(input_open(Ownership::Reactive)), None);
+        assert_eq!(pulse_input(input_open(Ownership::Ripple)), None);
+        for other in [
+            Ownership::None,
+            Ownership::Static,
+            Ownership::Faulted,
+            Ownership::AmbientAwareness,
+            Ownership::Sequence,
+        ] {
+            assert_eq!(
+                blocked(pulse_input(input_open(other))),
+                "Key-triggered lighting is not currently active.",
+                "{other:?}"
+            );
+        }
+        let every = InputAdmission {
+            low_power: true,
+            delegated: true,
+            controls_unavailable: true,
+            device: false,
+            ownership: Ownership::Static,
+        };
+        assert_eq!(
+            blocked(pulse_input(every)),
+            "Key-triggered lighting is paused during standby."
+        );
+        let every = InputAdmission {
+            low_power: false,
+            ..every
+        };
+        assert_eq!(blocked(pulse_input(every)), DELEGATED.message);
+        let every = InputAdmission {
+            delegated: false,
+            ..every
+        };
+        assert_eq!(
+            blocked(pulse_input(every)),
+            "Key-triggered lighting input is blocked while laptop controls are unavailable."
+        );
+        let every = InputAdmission {
+            controls_unavailable: false,
+            ..every
+        };
+        assert_eq!(
+            blocked(pulse_input(every)),
+            "Key-triggered lighting is not currently active."
+        );
+        assert_eq!(
+            blocked(pulse_input(InputAdmission {
+                ownership: Ownership::Reactive,
+                ..every
+            })),
+            "Key-triggered lighting input is unavailable for this laptop."
+        );
+    }
+
+    #[test]
+    fn the_ambient_ladder_keeps_managed_order() {
+        for owner in [Ownership::AmbientAwareness, Ownership::AudioMeter] {
+            assert_eq!(ambient_input(input_open(owner), true), None);
+        }
+        let invalid = ambient_input(input_open(Ownership::AmbientAwareness), false).unwrap();
+        assert_eq!(invalid.status, Status::Failed);
+        assert_eq!(invalid.message, "The Ambient Awareness frame is invalid.");
+        let every = InputAdmission {
+            low_power: true,
+            delegated: true,
+            controls_unavailable: true,
+            device: false,
+            ownership: Ownership::Reactive,
+        };
+        assert_eq!(
+            blocked(ambient_input(every, false)),
+            "Ambient lighting is paused during standby."
+        );
+        let every = InputAdmission {
+            low_power: false,
+            ..every
+        };
+        assert_eq!(blocked(ambient_input(every, false)), DELEGATED.message);
+        let every = InputAdmission {
+            delegated: false,
+            ..every
+        };
+        // An ill-formed frame is refused before the controls are read.
+        assert_eq!(
+            ambient_input(every, false).unwrap().message,
+            "The Ambient Awareness frame is invalid."
+        );
+        assert_eq!(
+            blocked(ambient_input(every, true)),
+            "Ambient Awareness is blocked while laptop controls are unavailable."
+        );
+        let every = InputAdmission {
+            controls_unavailable: false,
+            ..every
+        };
+        assert_eq!(
+            blocked(ambient_input(every, true)),
+            "Ambient Awareness is not currently active."
+        );
+        assert_eq!(
+            blocked(ambient_input(
+                InputAdmission {
+                    ownership: Ownership::AudioMeter,
+                    ..every
+                },
+                true
+            )),
+            "Ambient Awareness is unavailable for this laptop."
+        );
+    }
+
+    #[test]
+    fn the_mute_ladder_keeps_managed_order() {
+        assert_eq!(mute_input(input_open(Ownership::None)), None);
+        let every = InputAdmission {
+            low_power: true,
+            delegated: true,
+            controls_unavailable: true,
+            device: false,
+            ownership: Ownership::None,
+        };
+        assert_eq!(
+            blocked(mute_input(every)),
+            "Playback lighting is paused during standby."
+        );
+        let every = InputAdmission {
+            low_power: false,
+            ..every
+        };
+        assert_eq!(blocked(mute_input(every)), DELEGATED.message);
+        let every = InputAdmission {
+            delegated: false,
+            ..every
+        };
+        assert_eq!(
+            blocked(mute_input(every)),
+            "Playback mute indication is blocked while laptop controls are unavailable."
+        );
+        let every = InputAdmission {
+            controls_unavailable: false,
+            ..every
+        };
+        assert_eq!(
+            blocked(mute_input(every)),
+            "Playback mute indication is unavailable for this laptop."
+        );
+        assert_eq!(
+            mute_applied(true).message,
+            "The playback mute indicator was enabled."
+        );
+        assert_eq!(
+            mute_applied(false).message,
+            "The playback mute indicator was disabled."
+        );
+        assert_eq!(Ownership::Reactive.key_triggered(), true);
+        assert!(!Ownership::AmbientAwareness.key_triggered());
+    }
+
+    #[test]
+    fn a_pulse_stamp_counts_unless_it_is_missing_early_or_future() {
+        const FALLBACK: i64 = 10_000_000;
+        assert_eq!(pulse_elapsed(None, FALLBACK), FALLBACK);
+        assert_eq!(pulse_elapsed(Some(-1), FALLBACK), FALLBACK);
+        assert_eq!(pulse_elapsed(Some(FALLBACK), FALLBACK), FALLBACK);
+        assert_eq!(pulse_elapsed(Some(FALLBACK + 1), FALLBACK), FALLBACK);
+        assert_eq!(pulse_elapsed(Some(FALLBACK - 1), FALLBACK), FALLBACK - 1);
+        // Never more than 75 ms before the drain.
+        assert_eq!(pulse_elapsed(Some(1), FALLBACK), FALLBACK - PULSE_PRE_AGE);
+        assert_eq!(
+            pulse_elapsed(Some(FALLBACK - PULSE_PRE_AGE), FALLBACK),
+            FALLBACK - PULSE_PRE_AGE
+        );
+        // A drain within 75 ms of the start has no earlier floor than zero.
+        assert_eq!(pulse_elapsed(Some(10), 100), 10);
+        assert_eq!(PULSE_QUEUE_LIMIT, 1024);
+        assert_eq!(PULSE_QUEUE_TRIM, 256);
     }
 }

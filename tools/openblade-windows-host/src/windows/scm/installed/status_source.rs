@@ -796,6 +796,38 @@ fn publish_preview(
     let latest = publisher.borrow().active.clone();
     publish_next(publisher, reader.current_policy(latest)?)
 }
+/// Publishes the latest status again with the ownership as it is now.
+#[cfg(feature = "service-lighting-input-v1")]
+fn republish_lighting(
+    publisher: &watch::Sender<Arc<Publication>>,
+    mailbox: &super::mailbox_read::MailboxSource,
+) -> io::Result<()> {
+    let latest = publisher.borrow().active.clone();
+    let status = match mailbox {
+        super::mailbox_read::MailboxSource::Reader(reader) => reader.current_policy(latest)?,
+        _ => latest,
+    };
+    publish_next(publisher, status).map(drop)
+}
+
+/// The lighting input's handle on the latest publication: its delegation view
+/// and its republication when a failed frame ends the renderer (`Faulted`).
+#[cfg(feature = "service-lighting-input-v1")]
+fn lighting_input_handle(
+    runtime: super::thermal_mutation::Runtime,
+    mailbox: super::mailbox_read::MailboxSource,
+    publisher: watch::Sender<Arc<Publication>>,
+) -> std::rc::Rc<super::thermal_mutation::LightingInput> {
+    let view = {
+        let publisher = publisher.clone();
+        Box::new(move || publisher.borrow().active.lighting_view())
+    };
+    let publish = {
+        let mailbox = mailbox.clone();
+        Box::new(move || republish_lighting(&publisher, &mailbox))
+    };
+    super::thermal_mutation::LightingInput::new(runtime, mailbox, view, publish)
+}
 /// Sends `status` with the revision after the latest publication's.
 #[cfg(any(
     feature = "service-profile-triggers-v1",
@@ -1055,8 +1087,18 @@ impl StatusSource for GuardedStatus {
         let mailbox = self.mailbox.clone();
         // A frame failure continues the loop; only fatal admission evidence
         // stops the Service. A keepalive changes no published member.
+        #[cfg(feature = "service-lighting-input-v1")]
+        let publisher = self.inner.publisher.clone();
         Some(Box::pin(async move {
-            runtime.maintain_lighting(&mailbox, now).await
+            runtime.maintain_lighting(&mailbox, now).await?;
+            // A recovery or a failed stream frame changed the ownership.
+            #[cfg(feature = "service-lighting-input-v1")]
+            if let Some(publisher) = publisher
+                && runtime.take_lighting_republish()
+            {
+                republish_lighting(&publisher, &mailbox)?;
+            }
+            Ok(())
         }))
     }
     #[cfg(feature = "service-lighting-v1")]
@@ -1142,6 +1184,17 @@ impl StatusSource for GuardedStatus {
         })
     }
 
+    #[cfg(feature = "service-lighting-input-v1")]
+    fn lighting_input(&mut self) -> Option<std::rc::Rc<super::thermal_mutation::LightingInput>> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        Some(lighting_input_handle(
+            runtime,
+            self.mailbox.clone(),
+            publisher,
+        ))
+    }
+
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn mutate(
         &mut self,
@@ -1185,6 +1238,28 @@ impl StatusSource for GuardedStatus {
             // Each reads the latest published status where managed reads its
             // cached one; a saved control mode is projected again for this
             // user and published with managed's message.
+            // The playback mute indicator: managed's unary lighting input, which
+            // the active console session's Agent alone may send (the stream
+            // connections check the same pair per request).
+            #[cfg(feature = "service-lighting-input-v1")]
+            if matches!(
+                request,
+                crate::service_status::StatusRequest::SetPlaybackMuteIndicator { .. }
+            ) {
+                if caller.access()? != 0 {
+                    return Ok((
+                        super::thermal_mutation::Outcome {
+                            status: 3,
+                            message:
+                                "Another Windows session currently controls OpenBlade hardware."
+                                    .into(),
+                        },
+                        None,
+                    ));
+                }
+                let input = lighting_input_handle(runtime, mailbox, publisher);
+                return Ok((input.serve(&request, caller, &sid).await?, None));
+            }
             #[cfg(feature = "service-lighting-policy-v1")]
             if let Some(policy) = super::thermal_mutation::LightingPolicyRequest::of(&request) {
                 let view = || publisher.borrow().active.lighting_view();

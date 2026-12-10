@@ -902,6 +902,20 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(paths::denied(LIGHTING_EFFECTS_REFUSAL));
     }
+    // The host lighting input feeds key pulses, ambient and audio-meter frames
+    // and the playback mute overlay into those effects through persistent
+    // stream connections, which packaging has not admitted, and its attended
+    // RZ09-0581 validation is outstanding. Refuse the feature and its marker
+    // by name (docs/windows-native-lighting.md).
+    const LIGHTING_INPUT: &str = "service-lighting-input-v1";
+    const LIGHTING_INPUT_REFUSAL: &str = "host lighting input is not admitted for packaging";
+    if has(LIGHTING_INPUT)
+        || value
+            .split(',')
+            .any(|capability| capability == LIGHTING_INPUT)
+    {
+        return Err(paths::denied(LIGHTING_INPUT_REFUSAL));
+    }
     // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04
     // setters, which no admitted composition sends, and their attended
     // RZ09-0581 validation is outstanding. Their pending record has no

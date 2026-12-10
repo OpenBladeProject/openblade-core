@@ -85,6 +85,18 @@ impl MatrixFrame {
         Self::new(slots, false)
     }
 
+    /// Managed `Pid02E0MatrixFrame.WithSlot`: this frame with `slot` set to
+    /// `color`, keeping the logical-key flag. `None` for a slot past the
+    /// matrix or a canvas hole, for which managed throws.
+    pub fn with_slot(&self, slot: usize, color: Rgb) -> Option<Self> {
+        if is_canvas_hole(slot) {
+            return None;
+        }
+        let mut slots = self.slots;
+        *slots.get_mut(slot)? = color;
+        Some(Self::new(slots, self.logical_key_colors))
+    }
+
     pub fn slots(&self) -> &[Rgb; SLOT_COUNT] {
         &self.slots
     }

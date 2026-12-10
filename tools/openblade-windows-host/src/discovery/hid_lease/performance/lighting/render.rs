@@ -26,7 +26,10 @@ use openblade_protocol::{
         LayoutQuery, MatrixFrame, RegionalProjection, TransitionSet, encode_feature_report,
     },
 };
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU32, Ordering},
+};
 
 /// Every ID a render job may send: the baseline brightness (1) and logo (2),
 /// the layout (1), the brightness setter and readback (2), the handshake
@@ -55,16 +58,60 @@ fn matrix_transaction() -> u8 {
 /// canvas, projected onto its layout's physical map. `None` when the
 /// reviewed source maps did not load, which also refuses admission, or for
 /// an animated renderer, whose frames only its animation draws.
-fn frame(renderer: Renderer) -> Option<MatrixReport> {
+fn frame(renderer: Renderer, overlay: &Overlay) -> Option<MatrixReport> {
     if renderer.effect.animated() {
         return None;
     }
-    encode(&MatrixFrame::uniform(renderer.color), renderer.layout)
+    encode(
+        &MatrixFrame::uniform(renderer.color),
+        renderer.layout,
+        overlay,
+    )
 }
 
-fn encode(canvas: &MatrixFrame, layout: u8) -> Option<MatrixReport> {
+/// Managed `PlaybackMuteKeyMatrixSlot`.
+const MUTE_SLOT: usize = 2;
+/// Managed `PlaybackMuteIndicatorColor`.
+const MUTE_COLOR: Rgb = Rgb {
+    red: 0xFF,
+    green: 0,
+    blue: 0,
+};
+
+/// Managed `renderPlaybackMuted`: whether the playback mute indicator paints
+/// its key on every frame written, whatever effect draws it. The session owns
+/// it and its render jobs share it, as the jobs run on a worker thread while
+/// the stream encodes on the Service's own.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Overlay(Arc<AtomicBool>);
+
+impl Overlay {
+    /// Whether the indicator is on.
+    pub(crate) fn muted(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// Turns the indicator on or off for every later frame, and returns what
+    /// it was.
+    #[cfg(feature = "service-lighting-input-v1")]
+    pub(crate) fn set(&self, muted: bool) -> bool {
+        self.0.swap(muted, Ordering::AcqRel)
+    }
+}
+
+/// `canvas` projected onto `layout`'s physical map and encoded, with the
+/// mute indicator's key painted first when `overlay` is on: managed
+/// `WriteMatrixCoreAsync` applies `WithSlot` before the regional projection.
+fn encode(canvas: &MatrixFrame, layout: u8, overlay: &Overlay) -> Option<MatrixReport> {
     let maps = super::super::lighting_layout::source_maps()?;
     let projection = RegionalProjection::new(&maps.layout(), layout);
+    let painted;
+    let canvas = if overlay.muted() {
+        painted = canvas.with_slot(MUTE_SLOT, MUTE_COLOR)?;
+        &painted
+    } else {
+        canvas
+    };
     Some(encode_feature_report(
         matrix_transaction(),
         &projection.project(canvas),
@@ -80,18 +127,19 @@ pub(crate) fn stream_report(
     animation: &mut Animation,
     layout: u8,
     elapsed: i64,
+    overlay: &Overlay,
 ) -> Option<MatrixReport> {
-    encode(&animation.render(elapsed)?, layout)
+    encode(&animation.render(elapsed)?, layout, overlay)
 }
 
 /// The first frame of a render job's `renderer`: its animation's at elapsed
 /// zero, or the Static canvas.
 fn first_frame(job: &LightingJob, renderer: Renderer) -> Option<MatrixReport> {
     if !renderer.effect.animated() {
-        return frame(renderer);
+        return frame(renderer, &job.overlay);
     }
     let mut animation = job.animation.lock().ok()?;
-    stream_report(animation.as_mut()?, renderer.layout, 0)
+    stream_report(animation.as_mut()?, renderer.layout, 0, &job.overlay)
 }
 
 impl<P: Port> Reader<P, ReadAdmission> {
@@ -107,7 +155,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
     ) -> Option<()> {
         let admission = self.admission;
         job.record(LightingOutcome::Refused);
-        let report = frame(renderer)?;
+        let report = frame(renderer, &job.overlay)?;
         self.port.open_matrix(limit).ok()?;
         let mut attempt = Attempt {
             reader: self,
@@ -470,7 +518,7 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
                     restored = false;
                 }
                 Some(previous) => {
-                    let report = frame(previous)?;
+                    let report = frame(previous, &job.overlay)?;
                     job.record(unrestored);
                     let sent = job.setters_sent();
                     match self.handshake(authorize, admission, limit, run).await {

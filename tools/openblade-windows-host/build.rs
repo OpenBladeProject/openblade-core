@@ -272,6 +272,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the host lighting input (slice L4d), under the same rule.
+        let capabilities = if role == "service" && has("service-lighting-input-v1") {
+            format!("{capabilities},service-lighting-input-v1")
+        } else {
+            capabilities
+        };
         // Nor the one-shot laptop controls, under the same rule.
         let capabilities = if role == "service" && has("service-one-shot-laptop-controls-v1") {
             format!("{capabilities},service-one-shot-laptop-controls-v1")

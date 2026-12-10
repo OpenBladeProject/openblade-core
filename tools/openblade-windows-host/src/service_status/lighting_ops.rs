@@ -116,7 +116,7 @@ impl AmbientFrame {
             .then(|| Self(Box::new(bytes)))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "service-lighting-input-v1"))]
     pub(crate) fn bytes(&self) -> &[u8; AMBIENT_BYTES] {
         &self.0
     }
@@ -168,9 +168,12 @@ impl StatusRequest {
     /// then whether this composition serves the operation. A body the codec
     /// refuses closes the connection as every malformed served request does.
     pub(super) fn validate_lighting_policy(&self) -> io::Result<()> {
+        // Whether the host lighting input (slice L4d) is composed: it serves the
+        // pulse, the ambient frame and the mute indicator.
+        const INPUT: bool = cfg!(feature = "service-lighting-input-v1");
         let (well_formed, served) = match self {
             Self::SetExternalLightingOverridePolicy { .. } => (true, true),
-            Self::SetPlaybackMuteIndicator { .. } => (true, false),
+            Self::SetPlaybackMuteIndicator { .. } => (true, INPUT),
             Self::SetIndependentLightingOverride { value, .. } => (
                 value.as_ref().is_none_or(IndependentOverride::well_formed),
                 true,
@@ -182,10 +185,10 @@ impl StatusRequest {
                 (SuppressionReason::from_wire(*reason).is_some(), true)
             }
             Self::PulseReactiveKey { pulse, .. } => {
-                (pulse.matrix_slot <= MAXIMUM_MATRIX_SLOT, false)
+                (pulse.matrix_slot <= MAXIMUM_MATRIX_SLOT, INPUT)
             }
             // Bound well-formed by its deserializer (`AmbientFrame`).
-            Self::PushAmbientLightingFrame { .. } => (true, false),
+            Self::PushAmbientLightingFrame { .. } => (true, INPUT),
             Self::PushUniformLightingFrame { .. } => (true, true),
             // Managed's report must name a listed model exactly.
             Self::ReportWindowsDynamicLightingAdvisory {

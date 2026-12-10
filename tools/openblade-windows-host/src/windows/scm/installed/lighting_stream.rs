@@ -14,7 +14,7 @@ use super::super::{
     Fresh, Runtime, is_competing_controller, is_fatal_admission, verify_retained_failure,
 };
 use super::{Session, Unwritten};
-use crate::discovery::performance::{Animation, MatrixStream, stream_report};
+use crate::discovery::performance::{Animation, MatrixReport, MatrixStream, stream_report};
 use std::{cell::Cell, io, rc::Rc, sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout_at};
 
@@ -31,6 +31,11 @@ pub(super) struct Stream {
     /// The latest admission that confirmed a clean controller reading: the
     /// request that started the stream, then each origin tick's capture.
     pub(super) clean: Option<Clean>,
+    /// The key pulses the host input queued since the last frame, which the next
+    /// frame drains into the animation (managed `pendingKeyTriggeredPulses`).
+    /// It lives and dies with the renderer, as managed clears it.
+    #[cfg(feature = "service-lighting-input-v1")]
+    pub(super) pulses: std::collections::VecDeque<super::input::Pulse>,
 }
 
 /// One clean reading: when it was taken, its admission and the Windows
@@ -55,7 +60,7 @@ impl Clean {
     /// `CLEAN_READING_AGE`, its admission admits a frame
     /// (`Fresh::authorize_frame`), and the Windows power generation is the
     /// one it was taken at.
-    fn admits(&self, now: Instant) -> bool {
+    pub(super) fn admits(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.at) <= CLEAN_READING_AGE
             && self.fresh.authorize_frame().is_some()
             && self.fresh.power_generation() == self.generation
@@ -132,7 +137,7 @@ impl Session {
     }
 
     /// The bound on one frame.
-    fn frame_budget(&self) -> Duration {
+    pub(super) fn frame_budget(&self) -> Duration {
         #[cfg(test)]
         if let Some(budget) = self.frame_budget.get() {
             return budget;
@@ -191,7 +196,7 @@ impl Runtime {
     ) -> io::Result<()> {
         verify_retained_failure(&self.fatal)?;
         reader.custody().verify_integrity()?;
-        let clean = match self.capture(sid, session, reader.custody()) {
+        let clean = match self.capture_frame(sid, session, reader.custody()) {
             // Managed `RequiresReconciliation` (ServiceControlRuntime.cs
             // 14432): a paused record confirms no clean reading, so the
             // stream writes no frame.
@@ -321,34 +326,29 @@ impl Runtime {
                     .or(Some(next));
                 return Ok(Next::Wake);
             }
+            // The pulses queued since the last frame enter the animation first,
+            // and only once a clean reading admits the frame, so a refused
+            // chance keeps them for the next (managed drains when it writes).
+            #[cfg(feature = "service-lighting-input-v1")]
+            stream.drain_pulses(now);
             let elapsed = ticks(stream.started, now);
-            match stream_report(&mut stream.animation, layout, elapsed) {
+            match stream_report(&mut stream.animation, layout, elapsed, &lighting.overlay) {
                 Some(report) => report,
                 // The effect drew nothing (a failed random source): nothing
                 // was sent, and nothing more will be drawn.
                 None => {
                     drop(guard);
-                    lighting.retire();
+                    lighting.end_unwritten(Unwritten::Unsent);
                     return Ok(Next::Wake);
                 }
             }
         };
-        let deadline = Instant::now() + lighting.frame_budget();
-        let _hold = Hold::new(&lighting.stream_hold, deadline);
-        let claim = lighting.claim();
-        // The lane opens the collection for a frame when it is not, as after
-        // an open the request gave up on: the next retire must close it.
-        lighting.stream_open.set(true);
-        let written = timeout_at(deadline, port.frame(report, deadline))
-            .await
-            .unwrap_or(Err(Unwritten::InDoubt));
-        verify_retained_failure(&self.fatal)?;
-        claim.settle(matches!(written, Err(Unwritten::InDoubt)));
-        if written.is_err() {
+        let written = self.submit_frame(&port, report).await?;
+        if let Err(unwritten) = written {
             // A frame refused before submission ends the stream as one that
             // may have been submitted does (which `settle` latched): the
             // next request draws anew.
-            lighting.retire();
+            lighting.end_unwritten(unwritten);
             return Ok(Next::Wake);
         }
         let mut owner = lighting.owner.borrow_mut();
@@ -362,6 +362,37 @@ impl Runtime {
         Ok(stream
             .next
             .map_or(Next::Wake, |next| Next::At(at_ticks(stream.started, next))))
+    }
+
+    /// Submits one encoded frame on the matrix stream within the frame budget
+    /// (`FRAME_BUDGET`), the operation gate held by the caller and marked as a
+    /// frame's hold until the deadline (`Hold`). The frame is claimed first and
+    /// settled when it returns, so one that may have been submitted without
+    /// completing, or that outlasts its budget, latches the doubt, and a frame
+    /// dropped midway does too. Only fatal evidence is an error; what the caller
+    /// does with a refused frame is its own.
+    pub(super) async fn submit_frame(
+        &self,
+        port: &Rc<dyn MatrixStream>,
+        report: MatrixReport,
+    ) -> io::Result<Result<(), Unwritten>> {
+        let lighting = &self.lighting;
+        let deadline = Instant::now() + lighting.frame_budget();
+        let _hold = Hold::new(&lighting.stream_hold, deadline);
+        let claim = lighting.claim();
+        // The lane opens the collection for a frame when it is not, as after
+        // an open the request gave up on: the next retire must close it.
+        lighting.stream_open.set(true);
+        let written = timeout_at(deadline, port.frame(report, deadline))
+            .await
+            .unwrap_or(Err(Unwritten::InDoubt));
+        verify_retained_failure(&self.fatal)?;
+        claim.settle(matches!(written, Err(Unwritten::InDoubt)));
+        #[cfg(feature = "service-lighting-input-v1")]
+        if written.is_ok() {
+            lighting.frame_written();
+        }
+        Ok(written)
     }
 
     /// The stream loop: one frame at each deadline `stream_frame` returns,

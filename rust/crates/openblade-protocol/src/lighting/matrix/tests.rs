@@ -355,3 +355,32 @@ fn a_handshake_without_the_exact_echo_is_refused() {
         Err(ProtocolValidationFailure::PayloadLength)
     );
 }
+
+#[test]
+fn with_slot_sets_one_slot_and_keeps_the_logical_flag() {
+    let red = Rgb {
+        red: 0xFF,
+        green: 0,
+        blue: 0,
+    };
+    for logical in [false, true] {
+        let frame = MatrixFrame::new([Rgb::default(); SLOT_COUNT], logical);
+        let set = frame.with_slot(2, red).unwrap();
+        assert_eq!(set.slots()[2], red);
+        assert_eq!(set.logical_key_colors(), logical);
+        let mut others = *set.slots();
+        others[2] = Rgb::default();
+        assert_eq!(others, *frame.slots());
+        // A hole is refused, as managed refuses it.
+        assert!(
+            CANVAS_HOLES
+                .iter()
+                .all(|&hole| frame.with_slot(hole, red).is_none())
+        );
+    }
+    assert!(
+        MatrixFrame::uniform(red)
+            .with_slot(SLOT_COUNT, red)
+            .is_none()
+    );
+}
