@@ -104,26 +104,32 @@ recovery observes state without replaying a request.
 
 ## Manual entry from Automatic
 
-In Automatic, the stored `0D/81` target registers are not a restoration
-baseline: leaving manual control is the Automatic flag handback, which writes
-no target. They can also hold values outside every manual range, as on
-RZ09-0409 in [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032).
-Entry from Automatic therefore reads both registers exactly, without range
-admission, then writes and confirms each requested target while both fan flags
-are still Automatic, and only then sets the manual flags. Manual control never
-runs on a stored value, and any failure before the flag writes leaves the fans
-on Automatic. After the flags change, both targets must read back unchanged.
+Entry from Automatic reads both stored `0D/81` target registers once. When both
+fit a range the model admits, entry is unchanged: the manual flags, then the
+targets, as in Synapse's own manual entry.
 
-Each pinned Synapse middleware build for the source-reviewed profiles writes a
-`0D/01` target after returning the fans to Automatic during cleanup
-(`setThermalFanSpeed(1, 1, 45)`; product 630
+In Automatic, the stored registers are not a restoration baseline: leaving
+manual control is the Automatic flag handback, which writes no target. They can
+also hold values outside every manual range, which the earlier entry always
+rejected; [#1032](https://github.com/OpenBladeProject/openblade-core/issues/1032)
+on RZ09-0409 is the likely case. Only for such values, entry writes and
+confirms each requested target while both fan flags are still Automatic, then
+sets the manual flags and requires both targets to read back unchanged. A
+failure before the first flag write leaves the fans on Automatic. A failure
+after it pauses writes with the fans possibly in manual control, as any
+interrupted manual entry does; nothing is retried.
+
+The pinned Synapse middleware build of every source-reviewed profile (the
+`SHA256=` pins in `src/OpenBlade.Protocol`, each re-downloaded and matched for
+this review) calls `setThermalFanSpeed(1, 1, 45)` after returning the fans to
+Automatic in `cleanUpDevice`; for product 630 that is
 `6737.71d0d0b36aad77ffb446.js`, SHA-256
 `80A872631CBD5E16F713467DA13B9B7D76889487E22A6CE3DB854A15E1631558`, bytes
-~1,173,202–1,173,855). This establishes a target write with the flag at
-Automatic; Synapse's own manual entry sets each flag and then its target. That
-a controller keeps a target written in Automatic is checked by readback on
-every entry, not assumed. Changes between manual targets still require
-admitted stored targets, because those are the restoration baseline.
+~1,173,202–1,173,855. That call writes one zone, ignores errors and is never
+read back, so it shows the controller accepts a target write in Automatic, not
+that it keeps one. Retention is checked by readback on every such entry.
+Changes between manual targets still require admitted stored targets, because
+those are the restoration baseline.
 
 ## Issue 967 and firmware findings
 

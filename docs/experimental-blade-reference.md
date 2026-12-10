@@ -68,8 +68,9 @@ targets are 2,000-5,000 RPM on the Blade 16 (2023) and 2,200-5,000 RPM on the
 Blade 14 (2023), in 100 RPM steps. Blade 18 (2023) admits one shared
 2,200-3,800 RPM target in Balanced and 3,700-5,300 RPM in Silent, using its
 pinned class-1 target getter. A change between manual targets requires both
-zones to return representable stored targets; entry from Automatic writes and
-confirms the targets before setting the manual flags. Each setter confirms both
+zones to return representable stored targets; entry from Automatic with stored
+targets outside every admitted range writes and confirms the targets before setting the
+manual flags. Each setter confirms both
 registers independently.
 The existing host curve loop is admitted in Balanced, preserving separate zone
 targets and holding the range maximum when temperature data is missing.
