@@ -590,3 +590,56 @@ async fn a_locked_console_session_is_recovered_at_once() {
     assert_eq!(frames(&rig).len(), drawn + 1);
     rig.stop().await;
 }
+
+// --- managed's recorded yield rows ----------------------------------------
+
+const VECTORS: &str = include_str!("../../../../../tests/data/lighting-policy-vectors.json");
+
+/// Managed's yield rows (`lighting-policy-vectors.json`): with an explicit
+/// Static renderer managed relinquishes nothing and publishes no yield, with
+/// the policy on or off, as its predicates say (`Relinquish` needs the latch
+/// or a non-explicit renderer). Native agrees with the policy on, and keeps
+/// two documented deviations with it off: a named controller retires the
+/// renderer and publishes None with the yield message (the brief's Static
+/// fix: nothing writes beside a controller with the policy off), and a
+/// detection warning pauses it with the pause message.
+#[tokio::test]
+async fn managed_yield_rows_replay_with_the_documented_deviations() {
+    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+    let rows = vectors["yield"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        let scenario = row["scenario"].as_str().unwrap();
+        let (kind, policy) = scenario.split_once('/').unwrap();
+        let (named, always_override) = (kind == "controller", policy == "policy-on");
+        assert_eq!(row["ownership"], 1, "{scenario}");
+        assert_eq!(row["lightingWrites"], 0, "{scenario}");
+        let rig = rig(always_override).await;
+        rig.start_static_renderer().await;
+        competitor(&rig, true, !named);
+        origin(&rig, keepalive(&rig)).await;
+        let decision = Yield {
+            controller: named,
+            warning: !named,
+            explicit: true,
+            ..Yield::default()
+        };
+        match (always_override, named) {
+            // Managed's message is its request's; neither publishes a yield.
+            (true, _) => {
+                assert_eq!(ownership(&rig).await, row["ownership"], "{scenario}");
+                assert!(!says(&rig, decision.pause_message()).await, "{scenario}");
+                assert!(!says(&rig, decision.yield_message(true)).await, "{scenario}");
+            }
+            (false, false) => {
+                assert_eq!(ownership(&rig).await, row["ownership"], "{scenario}");
+                assert!(says(&rig, decision.pause_message()).await, "{scenario}");
+            }
+            (false, true) => {
+                assert_eq!(ownership(&rig).await, 0, "{scenario}");
+                assert!(says(&rig, decision.yield_message(true)).await, "{scenario}");
+            }
+        }
+        rig.stop().await;
+    }
+}
