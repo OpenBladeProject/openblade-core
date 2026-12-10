@@ -629,7 +629,10 @@ async fn managed_yield_rows_replay_with_the_documented_deviations() {
             (true, _) => {
                 assert_eq!(ownership(&rig).await, row["ownership"], "{scenario}");
                 assert!(!says(&rig, decision.pause_message()).await, "{scenario}");
-                assert!(!says(&rig, decision.yield_message(true)).await, "{scenario}");
+                assert!(
+                    !says(&rig, decision.yield_message(true)).await,
+                    "{scenario}"
+                );
             }
             (false, false) => {
                 assert_eq!(ownership(&rig).await, row["ownership"], "{scenario}");
