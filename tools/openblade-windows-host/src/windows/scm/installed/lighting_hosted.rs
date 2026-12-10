@@ -85,3 +85,40 @@ fn fade(duration: LightingDuration) -> Option<i64> {
         _ => return None,
     })
 }
+
+#[cfg(all(test, feature = "service-lighting-effects-v2"))]
+mod tests {
+    use super::*;
+
+    /// \`ReactiveFadeDuration\` is managed's: the recorded fade of each
+    /// duration, and no other duration.
+    #[test]
+    fn the_reactive_fades_are_managed_s() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tests/data/lighting-effect-vectors.json"
+        ))
+        .unwrap();
+        let constants = vectors["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == "constants")
+            .unwrap();
+        let recorded: Vec<i64> = constants["expect"]["reactiveFadeDurations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|fade| fade.as_i64().unwrap())
+            .collect();
+        let native: Vec<i64> = [
+            LightingDuration::SHORT,
+            LightingDuration::MEDIUM,
+            LightingDuration::LONG,
+        ]
+        .into_iter()
+        .map(|duration| fade(duration).unwrap())
+        .collect();
+        assert_eq!(native, recorded);
+        assert_eq!(fade(LightingDuration(3)), None);
+    }
+}

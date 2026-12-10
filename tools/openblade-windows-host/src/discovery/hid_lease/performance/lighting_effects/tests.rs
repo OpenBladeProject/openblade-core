@@ -6,6 +6,10 @@ use openblade_protocol::lighting::matrix::{RegionalProjection, encode_feature_re
 use serde_json::json;
 use std::collections::VecDeque;
 
+/// The samples and deadlines the hosted rows record.
+const HOSTED_SAMPLES: usize = 147;
+const HOSTED_ADVANCES: usize = 10;
+
 const VECTORS: &str = include_str!("../../../../../tests/data/lighting-effect-vectors.json");
 
 /// A palette selector that returns the row's indices in order, and the
@@ -62,6 +66,10 @@ fn mode(value: &Value) -> ColorMode {
 
 fn effect(spec: &Value) -> Effect {
     let direction = |name: &str| spec["direction"] == name;
+    #[cfg(feature = "service-lighting-effects-v2")]
+    if let Some(hosted) = hosted_effect(spec) {
+        return hosted;
+    }
     match spec["kind"].as_str().unwrap() {
         "Spectrum" => Effect::Spectrum,
         "Breathing" => Effect::Breathing {
@@ -97,6 +105,85 @@ fn effect(spec: &Value) -> Effect {
     }
 }
 
+/// The host-rendered effect a hosted row names.
+#[cfg(feature = "service-lighting-effects-v2")]
+fn hosted_effect(spec: &Value) -> Option<Effect> {
+    Some(match spec["kind"].as_str()? {
+        "Reactive" => Effect::Reactive {
+            color: rgb(&spec["color"]).unwrap(),
+            fade: match spec["duration"].as_str().unwrap() {
+                "Short" => 500 * 10_000,
+                "Medium" => 1500 * 10_000,
+                "Long" => 2000 * 10_000,
+                other => panic!("duration {other}"),
+            },
+        },
+        "Ripple" => Effect::Ripple {
+            color: rgb(&spec["color"]).unwrap(),
+        },
+        "AmbientAwareness" => Effect::AmbientAwareness,
+        "AudioMeter" => Effect::AudioMeter,
+        "Sequence" => return Some(sequence(spec).0),
+        _ => return None,
+    })
+}
+
+/// The Sequence effect and timeline a hosted row names.
+#[cfg(feature = "service-lighting-effects-v2")]
+fn sequence(spec: &Value) -> (Effect, std::sync::Arc<Timeline>) {
+    let timeline = std::sync::Arc::new(
+        Timeline::decode(
+            spec["timeline"].as_str().unwrap(),
+            spec["loop"].as_bool().unwrap(),
+        )
+        .unwrap(),
+    );
+    let effect = Effect::Sequence {
+        digest: timeline.digest(),
+    };
+    (effect, timeline)
+}
+
+/// An animation for a row's effect, with the row's pulses applied; the
+/// refusals of the slots the row offers, as managed's `Pulse` refuses them.
+fn animation(row: &Value, random: Box<dyn Random>) -> (Animation, Option<Vec<bool>>) {
+    let spec = &row["effect"];
+    #[cfg(feature = "service-lighting-effects-v2")]
+    if spec["kind"] == "Sequence" {
+        let (effect, timeline) = sequence(spec);
+        let animation = Animation::sequence(effect, timeline, random).unwrap();
+        return (animation, None);
+    }
+    #[allow(unused_mut)]
+    let mut animation = Animation::new(effect(spec), Rgb::default(), random).unwrap();
+    #[cfg(feature = "service-lighting-effects-v2")]
+    {
+        let mut refused = None;
+        if matches!(spec["kind"].as_str(), Some("Reactive" | "Ripple")) {
+            for pulse in row["pulses"].as_array().into_iter().flatten() {
+                assert!(animation.pulse(
+                    pulse["slot"].as_u64().unwrap() as usize,
+                    pulse["at"].as_i64().unwrap()
+                ));
+            }
+            refused = row["refusedSlots"].as_array().map(|slots| {
+                slots
+                    .iter()
+                    .map(|slot| !animation.pulse(slot.as_u64().unwrap() as usize, 0))
+                    .collect()
+            });
+        }
+        return (animation, refused);
+    }
+    #[cfg(not(feature = "service-lighting-effects-v2"))]
+    (animation, None)
+}
+
+/// Whether the build draws the row: hosted rows need their feature.
+fn drawn(row: &Value) -> bool {
+    cfg!(feature = "service-lighting-effects-v2") || row["hosted"] != true
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02X}")).collect()
 }
@@ -129,6 +216,8 @@ fn lighting_effect_vectors_constants_match_managed() {
         expect["idleKeepaliveInterval"],
         Effect::Static.delay(0).unwrap()
     );
+    #[cfg(feature = "service-lighting-effects-v2")]
+    assert_eq!(expect["rippleDuration"], host::RIPPLE_LIFETIME);
     assert_eq!(expect["spectrumCycle"], SPECTRUM_CYCLE);
     assert_eq!(expect["breathingCycle"], BREATHING_CYCLE);
     assert_eq!(expect["tidalCycle"], TIDAL_CYCLE);
@@ -142,9 +231,11 @@ fn lighting_effect_vectors_constants_match_managed() {
 fn lighting_effect_vectors_frames_match_managed() {
     let maps = super::super::lighting_layout::source_maps().unwrap();
     let mut checked = 0;
-    for row in rows().into_iter().filter(|row| row["kind"] == "frames") {
+    for row in rows()
+        .into_iter()
+        .filter(|row| row["kind"] == "frames" && drawn(row))
+    {
         let name = row["name"].as_str().unwrap();
-        let effect = effect(&row["effect"]);
         let mut seed = [0u8; 32];
         if let Some(text) = row["seed"].as_str() {
             for (index, byte) in seed.iter_mut().enumerate() {
@@ -160,7 +251,10 @@ fn lighting_effect_vectors_frames_match_managed() {
             seed,
             draws: std::sync::Arc::clone(&draws),
         };
-        let mut animation = Animation::new(effect, Rgb::default(), Box::new(random)).unwrap();
+        let (mut animation, refused) = animation(&row, Box::new(random));
+        if let Some(refused) = refused {
+            assert_eq!(row["expect"]["refused"], json!(refused), "{name}");
+        }
         let samples = row["expect"]["samples"].as_array().unwrap();
         let elapsed = row["elapsed"].as_array().unwrap();
         assert_eq!(samples.len(), elapsed.len(), "{name}");
@@ -206,15 +300,24 @@ fn lighting_effect_vectors_frames_match_managed() {
         );
     }
     // Every sample the managed generator recorded.
-    assert_eq!(checked, 91);
+    assert_eq!(
+        checked,
+        91 + if cfg!(feature = "service-lighting-effects-v2") {
+            HOSTED_SAMPLES
+        } else {
+            0
+        }
+    );
 }
 
 #[test]
 fn lighting_effect_vectors_deadlines_match_managed() {
     let mut checked = 0;
-    for row in rows().into_iter().filter(|row| row["kind"] == "advance") {
-        let animation =
-            Animation::new(effect(&row["effect"]), Rgb::default(), Box::new(Failing)).unwrap();
+    for row in rows()
+        .into_iter()
+        .filter(|row| row["kind"] == "advance" && drawn(row))
+    {
+        let (animation, _) = animation(&row, Box::new(Failing));
         let next = animation.advance(
             row["deadline"].as_i64().unwrap(),
             row["observed"].as_i64().unwrap(),
@@ -223,7 +326,14 @@ fn lighting_effect_vectors_deadlines_match_managed() {
         assert_eq!(row["expect"], json!(next), "{}", row["name"]);
         checked += 1;
     }
-    assert_eq!(checked, 8);
+    assert_eq!(
+        checked,
+        8 + if cfg!(feature = "service-lighting-effects-v2") {
+            HOSTED_ADVANCES
+        } else {
+            0
+        }
+    );
 }
 
 #[test]

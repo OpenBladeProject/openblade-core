@@ -303,8 +303,9 @@ mod tests {
     const VECTORS: &str = include_str!("../../../../tests/data/lighting-policy-vectors.json");
 
     /// Managed `ProductionLightingPort.OwnershipFor` of every effect a native
-    /// renderer draws; the others (Off, Reactive, Ripple and the host-rendered
-    /// effects) have no native renderer yet.
+    /// renderer draws; Off has no renderer, and the host-rendered effects
+    /// (Reactive, Ripple, Ambient Awareness, Audio Meter and Sequence) have
+    /// one only with `service-lighting-effects-v2`.
     #[test]
     fn a_renderer_publishes_managed_ownership() {
         let vectors: Value = serde_json::from_str(VECTORS).unwrap();
@@ -336,6 +337,19 @@ mod tests {
                     duration: 5_000_000,
                 },
                 "Fire" => Effect::Fire,
+                #[cfg(feature = "service-lighting-effects-v2")]
+                "Reactive" => Effect::Reactive {
+                    color: rgb,
+                    fade: 5_000_000,
+                },
+                #[cfg(feature = "service-lighting-effects-v2")]
+                "Ripple" => Effect::Ripple { color: rgb },
+                #[cfg(feature = "service-lighting-effects-v2")]
+                "AmbientAwareness" => Effect::AmbientAwareness,
+                #[cfg(feature = "service-lighting-effects-v2")]
+                "AudioMeter" => Effect::AudioMeter,
+                #[cfg(feature = "service-lighting-effects-v2")]
+                "Sequence" => Effect::Sequence { digest: [0; 32] },
                 _ => continue,
             };
             assert_eq!(
@@ -345,6 +359,13 @@ mod tests {
             );
             replayed += 1;
         }
-        assert_eq!(replayed, 8);
+        assert_eq!(
+            replayed,
+            8 + if cfg!(feature = "service-lighting-effects-v2") {
+                5
+            } else {
+                0
+            }
+        );
     }
 }
