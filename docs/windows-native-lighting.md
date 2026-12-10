@@ -305,7 +305,8 @@ Before each frame it:
 4. takes that reading's admission for a frame (`Fresh::authorize_frame`) at
    the same Windows power generation: the pinned lifecycle epoch, which
    every suspend, resume, session change and power notice advances; the
-   same console session, unlocked; a known AC line status; and the
+   same console session (a Static keepalive needs it unlocked; the stream's
+   reading admits a locked console, Q7); a known AC line status; and the
    custody's frame admission (`ReadCustody::authorize_frame`), which checks
    the custody's latched state, its retained failure, the loaded origin's
    lifetime, which a revocation, a lost trust or Stop ends at once, and the
@@ -461,9 +462,11 @@ Each is named by a test where one applies:
   admission refuses each Static keepalive frame while one is present, and
   the frames resume by themselves when it leaves; an animated renderer
   retires.
-- Managed's stream has no session gating. Native's frames take the owning
-  request's session admission, so they pause while that console session is
-  locked or inactive, and resume when it is active again.
+- Managed's stream has no session gating. Native's Static keepalive takes the
+  owning request's session admission, so it pauses while that console session
+  is locked or inactive, and resumes when it is active again. The streamed
+  effects' frames continue while the console session is locked and pause only
+  when it is inactive (Q7 below).
 
 ## Slice L3 differences from managed
 
@@ -942,9 +945,12 @@ not later than the effect's start.
 
 After a first Pulse, Ambient or Uniform request a connection serves only that
 class, with no read deadline between requests (each frame keeps its frame
-budget). A request of another class is answered Failed, "A lighting input
-stream accepts only one request type.", and the connection closes, as does one
-whose response is Failed. At most two lighting streams exist; a third gets
+budget). A request of another class, or one from a caller that lost the active
+console session, is answered with managed's failure response (`Success: false`,
+"A lighting input stream accepts only one request type." or "Another Windows
+session currently controls OpenBlade hardware.") and the connection closes,
+as managed's pipe server does for a transport failure. A Failed operation result
+is an ordinary reply and keeps the connection open. At most two lighting streams exist; a third gets
 CapacityUnavailable, "The service has reached its lighting stream capacity."
 The connections count against the 14 of the pipe server. One source-lock take
 per connection yields the `LightingInput` handle; every request re-checks the
@@ -969,10 +975,14 @@ A frame known not to have been submitted ends the renderer, publishes
 captures the intent, passes the lighting write gate and power classification
 and applies the desired lighting once (`recover_lighting`, forced, consumed
 before the write). A locked session keeps it owed; a competing controller, a
-pause, a latched doubt or a new renderer drops it. A frame that may have been
-submitted owes none: the doubt resolves read-only on the next request and
-nothing replays. `Session::arm_recovery` is the seam for the unmute's
-reconciliation (G12, L4e).
+pause, a latched doubt or low power drops it, and so does anything that ends
+or replaces the renderer it was owed to: a request that draws a new renderer,
+a retire at a boundary or at Stop (`Session::clear_fault`). A frame that may
+have been submitted owes none: the doubt resolves read-only on the next request
+and nothing replays. A renderer a recovery drew owes none in turn, so a
+refusal that persists is one retry, not a loop at the origin tick's rate
+(managed: a persistent failure must not become an unbounded retry loop).
+`Session::arm_recovery` is the seam for the unmute's reconciliation (G12, L4e).
 
 ### Differences from managed
 
@@ -984,7 +994,7 @@ reconciliation (G12, L4e).
   not a cached verification: every native status is write-blocked between
   reads, so reading it would refuse every frame. An unverified device reaches
   the renderer check, and the frame admission is the hardware gate
-  (`readiness_tests/lighting_policy.rs` documents the three affected replies).
+  (`readiness_tests/lighting_policy.rs` documents the four affected replies).
 - The capability record publishes `supportsPlaybackMuteIndicator`; a verified
   mute with no renderer is kept as the flag and Applied (managed: unavailable
   for this laptop).
@@ -992,6 +1002,11 @@ reconciliation (G12, L4e).
   most 500 ms) through the keepalive; there is no rollback for it.
 - `Faulted` from a stream frame is published at the next origin tick; one
   from an input request is published before its reply.
+- A recovery publishes no message and writes no history text, where managed
+  records its recovery in both.
+- A session frame and the mute flag change under the operation gate, after the
+  wait, so a Busy reply leaves neither visible to the stream. A mute change over
+  a Static renderer sets the flag at once, with no gate, as no frame is drawn.
 - A pulse past the 102-slot canvas replies Failed, "Reactive lighting input
   could not be applied."; a hole is accepted and drops at the drain.
 
@@ -1056,6 +1071,9 @@ is composed, run the checks in both modes.
 - The native fixture-manifest corpus for lighting must land before lighting
   joins a packaged tuple or makes the Tray path reachable.
 - The uniform, ambient, pulse and mute slices that can admit a request must:
+  - add a delegation check to the input ladders when a delegating setter lands
+    (they read `delegated` from the published view, which no setter can set
+    yet);
   - take "controls unavailable" from fresh per-request admission, not from
     the published `writesBlocked`, `deviceVerified` or
     `activePowerSource == 3`, which L4a's refusal-only uniform ladder reads;
