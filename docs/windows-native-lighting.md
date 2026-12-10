@@ -1,4 +1,4 @@
-# Native Service keyboard lighting (slices L1 to L4d)
+# Native Service keyboard lighting (slices L1 to L4e)
 
 A Service built with `service-lighting-v1` serves `setLightingOverride` on
 exact RZ09-0581 (`1532:02E0`). Slice L1 admits the keyboard Off with every
@@ -10,6 +10,8 @@ stream, `stepKeyboardBrightness` and `setLightingRefreshRate`. Slice L4a
 typed bodies of the nine lighting policy and host-input requests, managed's
 refusals for the four it refuses on this model, and the OpenBlade keyboard
 lighting control mode ([The lighting policy](#the-lighting-policy-slice-l4a)).
+Slice L4e adds the ownership and restore
+([Ownership and restore](#ownership-and-restore-slice-l4e)).
 The features are source-reviewed against managed and the reviewed capture
 evidence, have software failure and recovery tests, and have not been run on
 a laptop. Both package readers refuse each by name, so no packaged image
@@ -461,10 +463,12 @@ Each is named by a test where one applies:
   sending frames while a competing controller is present. Native's fresh
   admission refuses each Static keepalive frame while one is present, and
   the frames resume by themselves when it leaves; an animated renderer
-  retires.
+  retires. Slice L4e replaces this with managed's yield and the override
+  policy's admission.
 - Managed's stream has no session gating. Native's Static keepalive takes the
   owning request's session admission, so it pauses while that console session
-  is locked or inactive, and resumes when it is active again. The streamed
+  is locked or inactive, and resumes when it is active again (slice L4e
+  keeps it for the locked console session). The streamed
   effects' frames continue while the console session is locked and pause only
   when it is inactive (Q7 below).
 
@@ -747,9 +751,8 @@ controller.
 - A competing controller is refused by the write capture whether the override
   policy is on or off, so no write reaches the keyboard beside one. A request
   that managed applies beside a controller with the policy on is recorded and
-  owed as managed records it for a yielding policy; the policy-on admission
-  waits for the ownership slice, which owns the tick, the keepalive and the
-  stream beside the same admission.
+  owed as managed records it for a yielding policy. Slice L4e writes it with
+  the policy on (Q2).
 - Managed's power-change transition (5260-5268) runs no lighting step in
   native, and `AdoptDisplayOffSuppressionForPowerSource` runs when
   `setLightingOverride` next resolves its lighting, not at the power change.
@@ -770,8 +773,8 @@ controller.
   the owed write, and a user activation clears it. The Service's display
   tick records a display-off the same way. Any other refusal of the write
   capture is the request's own refusal (Blocked): nothing is recorded or owed,
-  so the Agent that retries finds the table as it was. A lighting capture
-  that admits the locked session waits with the policy-on admission (L4e).
+  so the Agent that retries finds the table as it was. Slice L4e writes the
+  locked console session's change at once and retires this fallback.
 - A profile save that removes the last held reason restores the lighting
   through the full admission and the gate. When the restore is not Applied
   the save replies Stored (a Failed reconciliation stays Failed): a save that
@@ -965,8 +968,8 @@ write proof, so no exchange, setter or keepalive job can use it; the frame
 admission (`authorize_frame`) requires only that the session the reading was
 taken for is still the console's (`frame_session`). Another session or user is
 refused before the runtime. The thermal capture keeps its lock refusal.
-Remaining: a Static renderer's keepalive job still pauses while the session
-is locked (L4e).
+Without slice L4e a Static renderer's keepalive job still pauses while the
+session is locked; with it the keepalive continues.
 
 ### Recovery (Q8)
 
@@ -974,7 +977,8 @@ A frame known not to have been submitted ends the renderer, publishes
 `Faulted` and owes the pair one automatic recovery. The next origin tick
 captures the intent, passes the lighting write gate and power classification
 and applies the desired lighting once (`recover_lighting`, forced, consumed
-before the write). A locked session keeps it owed; a competing controller, a
+before the write). A locked session keeps it owed (slice L4e runs it, and
+folds it into the restore candidate); a competing controller, a
 pause, a latched doubt or low power drops it, as does a suspend and resume
 since the frame failed that no tick saw (the recovery carries the low-power
 generation its renderer was drawn under, as managed clears its candidate at the
@@ -989,7 +993,8 @@ unbounded retry loop), while a later transient refusal is owed its own recovery
 again, as managed re-arms after a successful recovery. A request that draws the
 renderer anew also clears the mark; one that keeps it (the same settings) does
 not.
-`Session::arm_recovery` is the seam for the unmute's reconciliation (G12, L4e).
+`Session::arm_recovery` arms it; with slice L4e an applied unmute runs it at
+once.
 
 ### Differences from managed
 
@@ -1023,6 +1028,134 @@ not.
 - A pulse past the 102-slot canvas replies Failed, "Reactive lighting input
   could not be applied."; a hole is accepted and drops at the drain.
 
+## Ownership and restore (slice L4e)
+
+`service-lighting-restore-v1` composes the host input and the profile
+triggers and adds managed's lighting ownership: the yield to a competing
+controller (G11), the 15 s restore pass (G12), the lighting latch, and the
+console session's automatic writes while it is locked. The runtime is
+`installed/lighting_restore.rs`; managed's predicates and texts are
+`openblade_domain::lighting_policy::Yield` and its `RESTORE_*` constants.
+Both package readers refuse the feature by name. It adds no command: every
+write is an existing 03/0B frame or lighting job.
+
+### Automatic writes and the yield (G11)
+
+Every automatic lighting writer takes one capture,
+`Runtime::capture_automatic`: the Static keepalive and the stream's clean
+reading on the origin tick, the suppression write and the display tick, the
+reapply when the override policy is enabled, the Faulted recovery and the
+restore pass. It reads the saved override policy under the operation gate,
+which every policy change also holds.
+
+- With the policy on, the capture (`Capture::Lighting { beside_controller }`,
+  or `Capture::BesideFrame` for a clean reading) admits a present competing
+  controller (Q2). The AC line status and every other check stay fresh on
+  each write, and the inventory is still sampled, so the job knows it wrote
+  beside one (`Fresh::beside_competitor`).
+- With the policy off, a competitor refuses the capture, and the typed
+  refusal says whether a controller was named or detection only warned
+  (`controller_named`). Managed's predicates (16312-16331) then decide:
+
+| Predicate | Managed | Native |
+|---|---|---|
+| Yield | `!AO && (latched \|\| warning \|\| controller)` | the same |
+| Relinquish | `Yield && (latched \|\| controller && !explicit)` | the same, or any named controller |
+| Pause | `Yield && !Discard` | the same, without a named controller |
+
+A relinquish ends the renderer without a write, forgets the restore
+candidate, the explicit ownership and the pause, publishes None and managed's
+yield message when it released anything. A pause keeps them and publishes the
+pause message once. Explicit ownership follows managed: an applied lit
+`setLightingOverride` or brightness step owns the renderer; Off, a relinquish
+and a retire at a boundary or Stop clear it. A lighting request that a
+competitor refuses still refuses before its store (D2), and what it
+remembered yields as the tick's would.
+
+### The locked console session
+
+The automatic lighting capture admits the console session while it is
+locked, as managed writes it: the suppression and its display tick, the
+override reapply, the Static keepalive, the Faulted recovery and the restore.
+Another session, or none, is refused (`console_admits`, the one session check
+every capture runs). The thermal capture keeps its lock refusal. This retires
+L4b's record-and-owe fallback for a locked console and L4d's Static keepalive
+pause while locked; without the feature both stay as described above.
+
+### The restore pass (G12)
+
+Every 30th 500 ms origin tick (managed's 15 s), after the owned renderer's
+step, the tick runs `restore_lighting` under the gate it holds; a pass that
+falls due while a request holds the gate runs at the next tick that gets it.
+In managed's order (14428-14727):
+
+1. A write pause, the low-power gate or a latched doubt returns; so does no
+   console user.
+2. A delegated keyboard drops the pending candidate.
+3. The candidate: the pending restore for the console pair, or, with the
+   policy on and the latch set, the correction `LastKnownLighting ?? desired`.
+   Nothing else is restored.
+4. Any held suppression returns without a write and keeps the candidate.
+5. The capture yields (above) or, refused, keeps the candidate
+   (`RESTORE_DEFERRED`).
+6. An unclassified power class keeps the candidate.
+7. The candidate is consumed before the write. An owned explicit renderer is
+   kept unless this is a correction.
+8. The candidate is applied, forced with the policy on.
+
+A write refused before anything was submitted owes the candidate again
+(Deferred). One that failed or may have been submitted publishes `Faulted`
+with managed's failure text (`RESTORE_FAILED`) and is not retried; an
+uncertain one latched the doubt, which the next request resolves read-only.
+Success publishes `RESTORE_APPLIED`.
+
+The candidate slot holds the Q8 recovery as `RestoreCandidate::Faulted`, with
+its guarantees unchanged, and `RestoreCandidate::Pending` for the startup,
+resume and arrival restores, which slice L4f arms. An applied unmute runs an
+owed recovery at once (managed `ReconcileUnmutedLightingRendererAsync`),
+waiting for the gate only the frame budget.
+
+### The lighting latch
+
+`externalChanges` carries `3` (Lighting) while the latch is set:
+
+- set when a lighting job read the keyboard Off before a write that wanted it
+  lit, beside a competing controller or a detection warning, or read back
+  another logo than the one it wrote;
+- cleared by an applied `setLightingOverride` or brightness step, by enabling
+  the override policy, and by a restart.
+
+An Off with no competitor is unattributed (a lid, standby or a stopped
+renderer explain it) and never latches. With the policy off the latch
+yields: the next keepalive relinquishes the renderer. With it on, each pass
+corrects the change and repeats while the latch stays set, as managed's does.
+
+Q4: managed's restore reads no lighting. `ObserveAsync` reads it on status
+requests (ControlRequestHandler.cs 498) and on the periodic loop only when a
+thermal convergence or a pending observation is due, so the native latch
+moves only when a lighting job reads, and no periodic read is added.
+
+### Differences from managed
+
+- With the policy off, a named controller relinquishes an explicit renderer
+  too; managed keeps it and its port keeps writing. Native writes nothing
+  beside a controller with the policy off, so a kept renderer could only
+  freeze. The yield rows of `lighting-policy-vectors.json` record managed's
+  behavior, and the replay asserts both deviations.
+- A detection warning pauses an explicit renderer and publishes the pause
+  message at its keepalive; managed publishes it only from a restore with a
+  candidate.
+- The restore runs before the keyboard Driver-mode step on the origin tick;
+  managed's periodic loop runs it after.
+- An Off candidate is applied without `forceWrite`, so the job's own read
+  decides the no-op that managed decides from its cached confirmed state.
+- Yield, pause and restore messages publish as the lighting policy message
+  and write no history text.
+- Only an automatic write can read beside a competitor, since a request is
+  refused first, so the latch's Off evidence comes only from those writes.
+- Managed clears the explicit ownership on delegation to Windows Dynamic
+  Lighting; the exact model refuses delegation, so native never does.
+
 ## Guards
 
 `lighting_guard_tests.rs` fails when non-test source names a lighting setter,
@@ -1034,7 +1167,9 @@ file names a report, setter, job, frame, renderer handle or write permit, and
 when managed's `forceWrite` is set outside the job owner or read outside the
 lighting recipe (`lighting.rs`). The host-rendered effects' files name no report,
 command ID, setter, job, frame encoder or write permit, and so do the host
-lighting input's runtime and stream connection.
+lighting input's runtime and stream connection and the ownership and
+restore runtime. Only the lighting ownership chooses the captures that admit
+a locked console or a present controller.
 
 ## Validation still needed
 
@@ -1067,6 +1202,10 @@ transport, which no laptop has run:
   pulse on Reactive and Ripple, an Ambient Awareness and an Audio Meter
   stream, the mute indicator on animated and Static renderers, a locked
   console, and a refused frame's recovery.
+- Ownership and restore: Razer Synapse started and stopped beside a Static
+  and an animated renderer with the override policy off and on, a detection
+  warning, a locked console's keepalive and suppression, a restore pass after
+  an external change with the policy on, and an unmute after a refused frame.
 
 Record the keyboard device mode (Normal or Driver) of each run. Managed
 writes these commands in Driver mode; a Service without
@@ -1076,9 +1215,8 @@ is composed, run the checks in both modes.
 
 ## Follow-ups
 
-- The restore loop and the unmute's reconciliation (G12), a Static keepalive
-  that continues while the session is locked, and the Dynamic Lighting
-  advisory observation (L4e).
+- The startup, resume and arrival restores that arm the pending candidate
+  (L4f), and the Dynamic Lighting advisory observation.
 - Lighting in power-source transitions and profile reconciliation, the
   periodic lighting read, and managed's low-power Off and resume restore.
 - The native fixture-manifest corpus for lighting must land before lighting

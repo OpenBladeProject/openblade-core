@@ -626,6 +626,13 @@ jobs:
           # frame and a mute change while the guardian blocks hardware, including one
           # that arrives while a frame waits on the gate, compile and run beside the input.
           $lightingInputFanStop = @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-fan-stop-guardian-client-v1')
+          # The lighting ownership and restore (slice L4e): the yield to a
+          # competing controller, the periodic restore, the latch and the locked
+          # console's automatic writes, alone (it implies the input and the
+          # triggers) and beside the Fan Stop guardian client, whose fences
+          # refuse the restore's writes while the guardian blocks hardware.
+          $lightingRestore = @('openblade-windows-service-candidate', 'service-lighting-restore-v1')
+          $lightingRestoreFanStop = @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-fan-stop-guardian-client-v1')
           # One-shot laptop controls on RZ09-0581 over the scripted mutation
           # lane, alone, with the export, which records each executed
           # request, and beside keyboard lighting, which shares the recipe's
@@ -919,6 +926,12 @@ jobs:
               ($lightingInputProfiles + 'profiles::'),
               ($lightingInputTriggers + 'lighting'),
               ($lightingInputFanStop + 'lighting'),
+              ($lightingRestore + 'lighting'),
+              ($lightingRestore + 'native_package'),
+              ($lightingRestore + 'service_status::capability'),
+              ($lightingRestore + 'thermal_native'),
+              ($lightingRestore + 'lighting_policy'),
+              ($lightingRestoreFanStop + 'lighting'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),
               ($oneShot + 'laptop_control_guard'),
@@ -1166,6 +1179,8 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-profile-triggers-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-input-v1,service-fan-stop-guardian-client-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-restore-v1'),
+              @('openblade-windows-service-candidate', 'service-lighting-restore-v1,service-fan-stop-guardian-client-v1'),
               @('openblade-windows-service-candidate', 'service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-v1,service-one-shot-laptop-controls-v1'),

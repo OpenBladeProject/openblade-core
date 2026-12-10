@@ -28,12 +28,15 @@ SCM power/session ingress other than a power-setting read advances a separate
 lifecycle epoch and fences old operations while preserving loaded-origin
 custody. Only STOP/SHUTDOWN or actual trust loss is terminal. Suspend sets the low-power gate, which blocks mutation
 until a resume clears it; session events cannot establish resume. Fresh exact
-WTSInfoEx active/unlocked session admission is required for mutation. A keyboard
-matrix frame is the one exception (slice L4d, `Capture::Frame`): the active
-console session's own frames continue while it is locked, as managed's do, under
-the frame admission alone (`authorize_frame`); the capture is never a read or
-write proof, and another session or user is refused. The thermal capture keeps
-its lock refusal. The gate
+WTSInfoEx active/unlocked session admission is required for mutation. Keyboard
+lighting is the one exception. A matrix frame (slice L4d, `Capture::Frame`)
+continues for the active console session while it is locked, as managed's do,
+under the frame admission alone (`authorize_frame`); the capture is never a read
+or write proof. With slice L4e the automatic lighting writes (`Capture::Lighting`,
+`Capture::BesideFrame`) admit the locked console session too, with every other
+check fresh, and, with the user's saved override policy on, a present competing
+controller. Another session or user is always refused (`console_admits`). The
+thermal capture keeps its lock refusal. The gate
 starts clear, as managed does; display-off alone is not confirmed low power.
 
 The existing ReadLease owns the managed handoff exclusion and the single durable
