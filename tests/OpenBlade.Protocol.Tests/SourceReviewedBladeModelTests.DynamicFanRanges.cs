@@ -108,18 +108,34 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.DoesNotContain(session.Commands, command => command.CommandId is 0x81 or 0x83 or 0x01);
     }
 
+    // Issue #1032: from Automatic, the stored 0D/81 registers are not a
+    // restoration baseline and may hold values outside every manual range.
+    // Admitted stored values keep the old order, flags then targets. Values
+    // outside every admitted range take targets-first entry: both targets are
+    // written and confirmed while the flags are Automatic, then the flags.
     [Theory]
-    [InlineData(3400, true)]
-    [InlineData(3800, false)]
-    public async Task Rz090409_BalancedAcFixedEntryUsesFreshRange(int minimum, bool admitted)
+    [InlineData(3400, true, (byte)45)]
+    [InlineData(3400, true, (byte)0)]
+    [InlineData(3400, true, (byte)30)]
+    [InlineData(3800, false, (byte)45)]
+    public async Task Rz090409_BalancedAcFixedEntryUsesFreshRange(int minimum, bool admitted, byte stored)
     {
         const int targetRpm = 3700;
+        bool targetsFirst = stored != 45;
         var session = new Session
         {
             Adapter = [0x0D, 0x0D],
             DynamicFanRange = FanMetadata(minimum, 5200),
+            Fan1 = stored,
+            Fan2 = stored,
         };
-        await using var port = Create(0x0276, session, power: () => PowerSource.PluggedIn);
+        var manualAtTargetSet = new List<byte>();
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x01) { manualAtTargetSet.Add(session.Manual); }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x0276));
+        await using var port = Create(0x0276, session, policy, power: () => PowerSource.PluggedIn);
         var settings = new FanControlSettings(
             FanMode.Fixed, targetRpm, FanControlSettings.Default.ManualCurve);
 
@@ -131,6 +147,8 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.Contains(session.Commands, command => command.ClassId == 0x0D && command.CommandId == 0x83);
             Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
             Assert.Equal(0, session.Manual);
+            Assert.Equal((stored, stored), (session.Fan1, session.Fan2));
+            Assert.True(policy.WritesAllowed);
             return;
         }
 
@@ -140,10 +158,215 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal(1, session.Manual);
         Assert.Equal((targetRpm / 100, targetRpm / 100), ((int)session.Fan1, (int)session.Fan2));
         Assert.Equal(
-            new byte[] { 0x02, 0x02, 0x01, 0x01 },
+            targetsFirst ? new byte[] { 0x01, 0x01, 0x02, 0x02 } : new byte[] { 0x02, 0x02, 0x01, 0x01 },
             session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
                 .Select(command => command.CommandId));
+        Assert.Equal(targetsFirst ? new byte[] { 0, 0 } : new byte[] { 1, 1 }, manualAtTargetSet);
+        Assert.True(policy.WritesAllowed);
+        Assert.Contains(policy.Snapshot().Observations, item => item.Operation == "Fans" && item.Stage == "Baseline"
+            && item.ConfirmedValue!.Contains(targetsFirst
+                ? $"Fan1StoredTargetRpm={stored * 100};Fan2StoredTargetRpm={stored * 100}"
+                : "Fan1TargetRpm=4500;Fan2TargetRpm=4500", StringComparison.Ordinal));
         AssertFreshAdapterBeforeSetters(session);
+    }
+
+    [Theory]
+    [MemberData(nameof(DynamicFanPresetCases))]
+    public async Task DynamicFanAutomaticEntry_WritesTargetsWhileAutomaticWithoutAdmittingStoredZeros(
+        int product, PerformancePreset preset, int minimum, int maximum)
+    {
+        bool battery = preset == PerformancePreset.BatteryBalanced;
+        var session = new Session
+        {
+            Mode = FanPresetWireMode(preset),
+            Fan1 = 0,
+            Fan2 = 0,
+            DynamicFanRange = FanMetadata(minimum, maximum),
+            Adapter = battery ? [0, 0x11] : [0x11, 0x11],
+        };
+        var manualAtTargetSet = new List<byte>();
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x01) { manualAtTargetSet.Add(session.Manual); }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(product));
+        await using var port = Create(product, session, policy,
+            power: () => battery ? PowerSource.Battery : PowerSource.ExternalUnknown);
+
+        await port.SetFanTargetsAsync(maximum, maximum, default);
+
+        Assert.Equal(
+            new byte[] { 0x01, 0x01, 0x02, 0x02 },
+            session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
+                .Select(command => command.CommandId));
+        Assert.Equal(new byte[] { 0, 0 }, manualAtTargetSet);
+        Assert.Equal((byte)1, session.Manual);
+        Assert.Equal(FanPresetWireMode(preset), session.Mode);
+        Assert.Equal((maximum / 100, maximum / 100), ((int)session.Fan1, (int)session.Fan2));
+        Assert.True(policy.WritesAllowed);
+        Assert.Contains(policy.Snapshot().Observations, item => item.Operation == "Fans" && item.Stage == "Baseline"
+            && item.ConfirmedValue!.Contains("Fan1StoredTargetRpm=0;Fan2StoredTargetRpm=0", StringComparison.Ordinal));
+        AssertFreshAdapterBeforeSetters(session);
+    }
+
+    [Theory]
+    [InlineData(0x0245, 3700, 5300)]
+    [InlineData(0x0276, 3400, 5200)]
+    public async Task DynamicFanAutomaticEntry_UntouchedZoneChangeAfterFirstTargetPausesBeforeFlags(
+        int product, int minimum, int maximum)
+    {
+        // Out-of-range stored zeros take targets-first entry.
+        var session = new Session { Fan1 = 0, Fan2 = 0, DynamicFanRange = FanMetadata(minimum, maximum) };
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x81
+                && session.Commands.Any(item => item.ClassId == 0x0D && item.CommandId == 0x01))
+            {
+                session.Fan2 = 40;
+            }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(product));
+        await using var port = Create(product, session, policy, power: () => PowerSource.ExternalUnknown);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(
+            () => port.SetFanTargetsAsync(4600, 4600, default));
+
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.Contains("did not confirm both zones", failure.Message, StringComparison.Ordinal);
+        Assert.Single(session.Commands, command => command.ClassId == 0x0D && command.CommandId == 0x01);
+        Assert.DoesNotContain(session.Commands, command => command.ClassId == 0x0D && command.CommandId == 0x02);
+        Assert.Equal((byte)0, session.Manual);
+        Assert.False(policy.WritesAllowed);
+        session.BeforeSubmission = null;
+        int before = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.Equal(before, session.Commands.Count);
+    }
+
+    // Both entry orders read the stored replies first; a wrong zone byte stops
+    // before either order is chosen.
+    [Theory]
+    [InlineData(0x0245, 3700, 5300)]
+    [InlineData(0x0276, 3400, 5200)]
+    public async Task DynamicFanAutomaticEntry_MalformedStoredTargetZoneBlocksBeforeAnyWrite(
+        int product, int minimum, int maximum)
+    {
+        var session = new Session { TargetZoneOverride = 3, DynamicFanRange = FanMetadata(minimum, maximum) };
+        var policy = new ExperimentalFeaturesPolicy(Model(product));
+        await using var port = Create(product, session, policy, power: () => PowerSource.ExternalUnknown);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(
+            () => port.SetFanTargetsAsync(4600, 4600, default));
+
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+        Assert.Contains(((byte)0x0D, (byte)0x81, FirmwareQueryOutcome.ContentRejected), session.RetainedQueryFailures);
+        Assert.Equal((byte)0, session.Manual);
+        Assert.True(policy.WritesAllowed);
+    }
+
+    [Fact]
+    public async Task DynamicFanAutomaticCurveEntry_WritesFreshMaximumBeforeFlags()
+    {
+        // Out-of-range stored zeros; the fresh range narrows after the
+        // pre-write read, and each target SET uses its own fresh maximum.
+        var session = new Session { Fan1 = 0, Fan2 = 0 };
+        int ranges = 0;
+        var manualAtTargetSet = new List<byte>();
+        session.BeforeSubmission = command =>
+        {
+            if (command.CommandId == 0x83)
+            {
+                session.DynamicFanRange = ++ranges == 1 ? FanMetadata(3700, 5300) : FanMetadata(3700, 5000);
+            }
+            if (command.ClassId == 0x0D && command.CommandId == 0x01) { manualAtTargetSet.Add(session.Manual); }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x0245));
+        await using var port = Create(0x0245, session, policy, power: () => PowerSource.ExternalUnknown);
+
+        await port.SetFanModeAsync(FanMode.ManualCurve, default);
+
+        RazerCommandSpec[] setters = session.Commands
+            .Where(command => command.ClassId == 0x0D && command.CommandId < 0x80).ToArray();
+        Assert.Equal(new byte[] { 0x01, 0x01, 0x02, 0x02 }, setters.Select(command => command.CommandId));
+        Assert.All(setters.Take(2), command => Assert.Equal((byte)50, command.Arguments.Span[2]));
+        Assert.Equal(new byte[] { 0, 0 }, manualAtTargetSet);
+        Assert.Equal((50, 50), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Equal((byte)1, session.Manual);
+        Assert.True(policy.WritesAllowed);
+        AssertFreshAdapterBeforeSetters(session);
+    }
+
+    // Targets-first entry reads the range before the write, before each target
+    // SET (reads 2 and 3), and before each flag SET (reads 4 and 5). A fresh
+    // range that no longer admits the written targets stops before that flag;
+    // the targets were submitted, so writes pause and nothing is replayed.
+    [Theory]
+    [InlineData(4, 0)]
+    [InlineData(5, 1)]
+    public async Task TargetsFirstEntry_RangeNarrowedBeforeFlagStopsWithoutReplay(int narrowAt, int flagSets)
+    {
+        var session = new Session { Fan1 = 0, Fan2 = 0, DynamicFanRange = FanMetadata(3400, 5200) };
+        int ranges = 0;
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x83 && ++ranges == narrowAt)
+            {
+                session.DynamicFanRange = FanMetadata(3400, 4400);
+            }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x0276));
+        await using var port = Create(0x0276, session, policy, power: () => PowerSource.ExternalUnknown);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(
+            () => port.SetFanTargetsAsync(4600, 4600, default));
+
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.Equal(new byte[] { 0x01, 0x01, 0x02 }[..(2 + flagSets)],
+            session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
+                .Select(command => command.CommandId));
+        Assert.Equal((46, 46), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Equal((byte)flagSets, session.Manual);
+        Assert.False(policy.WritesAllowed);
+        session.BeforeSubmission = null;
+        int before = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.Equal(before, session.Commands.Count);
+    }
+
+    // Targets-first curve entry writes each zone at its own fresh maximum. A
+    // range that narrows at the read before the first flag must stop entry; the
+    // written maximum is never re-projected onto the narrower range.
+    [Fact]
+    public async Task TargetsFirstCurveEntry_RangeNarrowedBeforeFlagStopsWithoutReprojection()
+    {
+        var session = new Session { Fan1 = 0, Fan2 = 0, DynamicFanRange = FanMetadata(3700, 5300) };
+        int ranges = 0;
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x83 && ++ranges == 4)
+            {
+                session.DynamicFanRange = FanMetadata(3700, 5000);
+            }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x0245));
+        await using var port = Create(0x0245, session, policy, power: () => PowerSource.ExternalUnknown);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(
+            () => port.SetFanModeAsync(FanMode.ManualCurve, default));
+
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        RazerCommandSpec[] setters = session.Commands
+            .Where(command => command.ClassId == 0x0D && command.CommandId < 0x80).ToArray();
+        Assert.Equal(new byte[] { 0x01, 0x01 }, setters.Select(command => command.CommandId));
+        Assert.All(setters, command => Assert.Equal((byte)53, command.Arguments.Span[2]));
+        Assert.Equal((53, 53), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Equal((byte)0, session.Manual);
+        Assert.False(policy.WritesAllowed);
+        session.BeforeSubmission = null;
+        int before = session.Commands.Count;
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.Equal(before, session.Commands.Count);
     }
 
     [Theory]
@@ -590,10 +813,16 @@ public sealed partial class SourceReviewedBladeModelTests
             command => Assert.Equal((byte)5, command.Arguments.Span[2]));
     }
 
+    // A manual baseline's stored targets are the restoration baseline and keep
+    // the active preset's range admission. From Automatic, stored targets inside
+    // the model's admitted ranges keep flags-then-targets entry; values outside
+    // all of them take targets-first entry (issue #1032).
     [Theory]
-    [InlineData((byte)0, (byte)70)]
-    [InlineData((byte)1, (byte)52)]
-    public async Task DynamicFanRetainedTargets_RejectUnknownModelTargetsAndKeepManualBaselineAdmission(byte manual, byte retained)
+    [InlineData((byte)1, (byte)52, false)]
+    [InlineData((byte)0, (byte)70, true)]
+    [InlineData((byte)0, (byte)52, false)]
+    public async Task DynamicFanRetainedTargets_RejectUnknownManualBaselineTargetsButAdmitAutomaticEntry(
+        byte manual, byte retained, bool targetsFirst)
     {
         var session = new Session
         {
@@ -603,10 +832,27 @@ public sealed partial class SourceReviewedBladeModelTests
             Fan2 = retained,
             DynamicFanRange = FanMetadata(3400, 3800),
         };
-        await using var port = Create(0x02C5, session);
-        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanTargetsAsync(3600, 3600, default));
-        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
-        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+        var policy = new ExperimentalFeaturesPolicy(Model(0x02C5));
+        await using var port = Create(0x02C5, session, policy);
+        if (manual == 1)
+        {
+            BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanTargetsAsync(3600, 3600, default));
+            Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+            Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+            Assert.Contains(((byte)0x0D, (byte)0x81, FirmwareQueryOutcome.ContentRejected), session.RetainedQueryFailures);
+            Assert.Equal((retained, retained), (session.Fan1, session.Fan2));
+            Assert.True(policy.WritesAllowed);
+            return;
+        }
+        await port.SetFanTargetsAsync(3600, 3600, default);
+        Assert.Equal(targetsFirst ? new byte[] { 0x01, 0x01, 0x02, 0x02 } : new byte[] { 0x02, 0x02, 0x01, 0x01 },
+            session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId < 0x80)
+                .Select(command => command.CommandId));
+        Assert.Equal((36, 36), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Equal((byte)5, session.Mode);
+        Assert.Equal((byte)1, session.Manual);
+        Assert.Empty(session.RetainedQueryFailures);
+        Assert.True(policy.WritesAllowed);
     }
 
     [Fact]

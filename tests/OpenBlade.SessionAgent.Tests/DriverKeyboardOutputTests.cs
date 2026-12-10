@@ -227,12 +227,59 @@ public sealed class DriverKeyboardOutputTests
     [InlineData(true, false, false, true, false, 0, false)]
     [InlineData(true, false, false, false, true, 0, false)]
     [InlineData(true, false, false, false, false, 1, false)]
-    public void AForegroundLossPausesOnlyAfterADrainedCertainStop(bool loss, bool failed, bool session, bool snap,
+    public void ADesktopLossPausesOnlyAfterADrainedCertainStop(bool loss, bool failed, bool session, bool snap,
         bool function, int delivered, bool expected)
     {
         DiagnosticFailure failure = new("SnapTapWorker", "Run", "InputLoop", "x", false);
-        Assert.Equal(expected, SnapTapDriverLoop.CanTakeForegroundPause(loss, failed, session ? failure : null,
+        Assert.Equal(expected, SnapTapDriverLoop.CanTakeDesktopPause(loss, failed, session ? failure : null,
             snap ? failure : null, function ? failure : null, delivered));
+    }
+
+    [Fact]
+    public void PassThroughFollowsFocusAndOnlyTheStopRefusesIt()
+    {
+        bool stopRequested = false;
+        DriverOutputDecision adDecision = DriverOutputDecision.TargetChanged; // no focused window
+        var sent = new List<(SnapTapKeyStroke Stroke, bool? FinalCheck)>();
+        DriverKeyboardOutput output = SnapTapDriverLoop.CreateOutput(() => adDecision,
+            () => false, () => stopRequested, (stroke, canSubmit) =>
+            {
+                bool? allowed = canSubmit?.Invoke();
+                if (allowed == false) { throw new KeyboardSubmissionDeferredException(); }
+                sent.Add((stroke, allowed));
+            });
+        var snap = new SnapTapDriverInputProcessor(output.SendBatch, passThrough: output.SendPassThrough);
+
+        // Priority is off: A reaches Windows with no target, checked only against the stop.
+        Assert.True(snap.Handle(ADown));
+        Assert.Equal((ADown, (bool?)true), Assert.Single(sent));
+        Assert.True(output.IsDelivered(0x1E));
+
+        // The stop's release of a passed-through key ignores the missing target too.
+        stopRequested = true;
+        Assert.False(snap.Handle(AUp));
+        Assert.True(output.SnapStopRefused);
+        Assert.False(snap.Failure?.MayHaveSubmitted);
+        stopRequested = false;
+        Assert.True(output.TryReleaseDelivered());
+        Assert.Equal((AUp, (bool?)true), sent[^1]);
+        Assert.Equal(0, output.DeliveredCount);
+    }
+
+    [Fact]
+    public void AKeyReleasesThroughThePathThatLastDeliveredIt()
+    {
+        var rig = new Rig();
+        rig.Snap.Disable();
+        Assert.True(rig.Snap.Handle(ADown)); // passed through
+        Assert.True(rig.Snap.Handle(AUp));
+        Assert.True(rig.Snap.Enable());
+        Assert.True(rig.Snap.Handle(ADown)); // priority output, bound to the target
+        rig.Decision = DriverOutputDecision.TargetChanged;
+        rig.FunctionDecision = DriverOutputDecision.Allowed;
+        // A focus-free release would wrongly reach a window that never got this down.
+        Assert.False(rig.Output.TryReleaseDelivered());
+        Assert.Equal(1, rig.Output.DeliveredCount);
     }
 
     [Theory]
@@ -368,7 +415,7 @@ public sealed class DriverKeyboardOutputTests
             // as the production loop's focus-independent decision does.
             Output = new DriverKeyboardOutput(Decide, submit,
                 () => FunctionDecision is { } function && Submitted.Count < RefuseAfter ? function : Decide(), submit);
-            Snap = new SnapTapDriverInputProcessor(Output.SendBatch);
+            Snap = new SnapTapDriverInputProcessor(Output.SendBatch, passThrough: Output.SendPassThrough);
             Assert.True(Snap.Enable());
             Function = new FunctionRowDriverInputProcessor(Output.SendFunctionRow, _ => { }, () => { });
         }

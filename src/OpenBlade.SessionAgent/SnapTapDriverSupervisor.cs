@@ -412,7 +412,7 @@ internal static class SnapTapDriverSupervisor
                             return 0;
                         }
                         // Keep the original baseline and durable journal across workers.
-                        // A new process must pass fresh admission, focus and all-release gates.
+                        // A new process must pass fresh admission, input-desktop and all-release gates.
                         clean = false;
                         rearming = true;
                         continue;
@@ -484,10 +484,12 @@ internal static class SnapTapDriverSupervisor
         }
     }
 
-    // Two worker pauses are clean: a focus loss in the input loop, and a hook or
-    // subscription enable refused before submission during hook setup. Neither leaves output
-    // uncertain: the focus-loss pause may follow drained function keys, but only after they
-    // were released and nothing the worker delivered is still down (CanTakeForegroundPause).
+    // Two worker pauses are clean: an input-desktop loss in the input loop, as at the lock
+    // screen, and a hook or subscription enable refused before submission during hook setup.
+    // Neither leaves output uncertain: the desktop pause may follow drained function keys,
+    // but only after they were released and nothing the worker delivered is still down
+    // (CanTakeDesktopPause). A focus loss on this desktop does not end the worker; it only
+    // turns SnapTap priority off (SnapTapDriverLoop.ShouldSuspendPriority).
     internal static bool IsCleanPause(
         int exitCode, SnapTapRuntimeStatus? status, int processId, DateTimeOffset startedAt) =>
         exitCode == SnapTapDriverLoop.CleanPauseExitCode
@@ -501,7 +503,7 @@ internal static class SnapTapDriverSupervisor
             Cause: null,
             Related: null,
         }
-        && failure is { Stage: "InputLoop", Reason: "ForegroundUnavailable" }
+        && failure is { Stage: "InputLoop", Reason: "InputDesktopUnavailable" }
             or { Stage: "HookSetup", Reason: "SubscriptionDeferred" };
 
     // The worker's own pause after a function-row context failure with certain output
