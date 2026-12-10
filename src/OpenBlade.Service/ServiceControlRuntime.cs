@@ -712,6 +712,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     private LightingSettings? faultedLightingRecoveryCandidate;
     private readonly HashSet<LightingSuppressionReason> lightingSuppressions = [];
     private bool lightingSuppressionWritePending;
+    private LightingSuppressionReason? lightingSuppressionDeferredByPowerClassification;
     // The last console display state reported by the Windows lifecycle source,
     // kept even when the active profile does not enable the display-off policy.
     // A closed lid or Modern Standby leaves the keyboard dark whether or not
@@ -5195,131 +5196,140 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         await operationGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            bool alreadySet = lightingSuppressions.Contains(reason);
-            if (alreadySet == suppressed && !lightingSuppressionWritePending)
-            {
-                return new ControlOperationResult(
-                    ControlOperationStatus.Stored,
-                    "Lighting power policy state is already current.");
-            }
-
-            if (suppressed && !IsLightingSuppressionConfigured(reason))
-            {
-                return new ControlOperationResult(
-                    ControlOperationStatus.Blocked,
-                    "The requested lighting power policy is not enabled.");
-            }
-
-            if (lowPowerGate.IsActive)
-            {
-                if (alreadySet != suppressed)
-                {
-                    bool wasSuppressedBeforeDeferred = lightingSuppressions.Count > 0;
-                    UpdateLightingSuppressionState(reason, suppressed);
-                    if (wasSuppressedBeforeDeferred != (lightingSuppressions.Count > 0))
-                    {
-                        lightingSuppressionWritePending = true;
-                    }
-                }
-                const string deferred =
-                    "Lighting power policy state was recorded without a firmware write while the low-power gate is active.";
-                history.RecordSummary(ControlOperationStatus.Stored, deferred);
-                return new ControlOperationResult(ControlOperationStatus.Stored, deferred);
-            }
-
-            PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token)
-                .ConfigureAwait(false);
-            await RefreshControllerPresenceAndRelinquishLightingAsync(token)
-                .ConfigureAwait(false);
-            ServiceStatusSnapshot current = GetStatus();
-            if (powerSource == PowerSource.ExternalUnknown
-                && !FreshUnclassifiedExternalControlIsAdmitted(DeviceSubsystem.Lighting))
-            {
-                return PublishScopedUnavailable(
-                    DeviceSubsystem.Lighting,
-                    PowerSourceForStatus(powerSource),
-                    "The external power adapter could not be classified; lighting power policy writes are blocked.",
-                    preserveCurrentAvailability: true);
-            }
-            if (ShouldYieldAutomaticLighting(current))
-            {
-                bool wasSuppressedBeforeDeferred = lightingSuppressions.Count > 0;
-                if (alreadySet != suppressed)
-                {
-                    UpdateLightingSuppressionState(reason, suppressed);
-                }
-                if (wasSuppressedBeforeDeferred != (lightingSuppressions.Count > 0))
-                {
-                    lightingSuppressionWritePending = true;
-                }
-                const string deferred =
-                    "Lighting power policy state was recorded without changing externally controlled lighting.";
-                history.RecordSummary(ControlOperationStatus.Stored, deferred);
-                return new ControlOperationResult(
-                    ControlOperationStatus.Stored,
-                    deferred);
-            }
-
-            if (powerSource != PowerSource.ExternalUnknown && ChangePowerSourceCore(powerSource))
-            {
-                ServiceTransitionApplicationOutcome transition = await ApplyFullTransitionAsync(powerSource, token).ConfigureAwait(false);
-                if (transition.StopFurtherWrites)
-                {
-                    return transition.ToOperationResult();
-                }
-            }
-
-            bool wasSuppressed = lightingSuppressions.Count > 0;
-            if (alreadySet != suppressed)
-            {
-                UpdateLightingSuppressionState(reason, suppressed);
-            }
-            bool isSuppressed = lightingSuppressions.Count > 0;
-
-            LightingSettings suppressionIntent = ResolveAutomationDesired(current.ConfirmedState ?? UnknownConfirmedState).Lighting.Value;
-            if (ControlCoordinator.UsesIndependentLighting(GetStatus().Capabilities, suppressionIntent)
-                && suppressionIntent.IndependentControls?.Brightness is null)
-            {
-                lightingSuppressionWritePending = false;
-                const string unmanaged = "Keyboard brightness is not managed by this profile; its lighting power policy was recorded.";
-                history.RecordSummary(ControlOperationStatus.Stored, unmanaged);
-                PublishScopedStatus(powerSource, current.ConfirmedState, current.Capabilities,
-                    unmanaged, current.DeviceVerified, current.WritesBlocked);
-                return new ControlOperationResult(ControlOperationStatus.Stored, unmanaged);
-            }
-            if (wasSuppressed == isSuppressed && !lightingSuppressionWritePending)
-            {
-                return new ControlOperationResult(
-                    ControlOperationStatus.Stored,
-                    "Lighting power policy state was updated.");
-            }
-
-            ControlOperationResult result = await ApplyScopedIntentAsync(
-                DeviceSubsystem.Lighting,
-                powerSource,
-                (coordinator, desired, cancellationToken) =>
-                    coordinator.ApplyLightingOutcomeAsync(
-                        desired.Lighting.Value,
-                        cancellationToken,
-                        forceWrite: true),
-                token).ConfigureAwait(false);
-            if (result.Status == ControlOperationStatus.Applied)
-            {
-                lightingSuppressionWritePending = false;
-            }
-            return result.Status == ControlOperationStatus.Applied
-                ? result with
-                {
-                    Message = isSuppressed
-                        ? "Keyboard lighting was switched off by the lighting power policy."
-                        : "Keyboard lighting was restored from the current OpenBlade settings.",
-                }
-                : result;
+            return await SetLightingSuppressionCoreAsync(reason, suppressed, token).ConfigureAwait(false);
         }
         finally
         {
             operationGate.Release();
         }
+    }
+
+    private async Task<ControlOperationResult> SetLightingSuppressionCoreAsync(
+        LightingSuppressionReason reason,
+        bool suppressed,
+        CancellationToken token)
+    {
+        bool alreadySet = lightingSuppressions.Contains(reason);
+        if (alreadySet == suppressed && !lightingSuppressionWritePending)
+        {
+            return new ControlOperationResult(
+                ControlOperationStatus.Stored,
+                "Lighting power policy state is already current.");
+        }
+
+        if (suppressed && !IsLightingSuppressionConfigured(reason))
+        {
+            return new ControlOperationResult(
+                ControlOperationStatus.Blocked,
+                "The requested lighting power policy is not enabled.");
+        }
+
+        if (lowPowerGate.IsActive)
+        {
+            if (alreadySet != suppressed)
+            {
+                bool wasSuppressedBeforeDeferred = lightingSuppressions.Count > 0;
+                UpdateLightingSuppressionState(reason, suppressed);
+                if (wasSuppressedBeforeDeferred != (lightingSuppressions.Count > 0))
+                {
+                    lightingSuppressionWritePending = true;
+                }
+            }
+            const string deferred =
+                "Lighting power policy state was recorded without a firmware write while the low-power gate is active.";
+            history.RecordSummary(ControlOperationStatus.Stored, deferred);
+            return new ControlOperationResult(ControlOperationStatus.Stored, deferred);
+        }
+
+        PowerSource powerSource = await ResolveCurrentPowerSourceAsync(token)
+            .ConfigureAwait(false);
+        await RefreshControllerPresenceAndRelinquishLightingAsync(token)
+            .ConfigureAwait(false);
+        ServiceStatusSnapshot current = GetStatus();
+        if (powerSource == PowerSource.ExternalUnknown
+            && !FreshUnclassifiedExternalControlIsAdmitted(DeviceSubsystem.Lighting))
+        {
+            RecordLightingSuppressionBlockedByPowerClassification(reason, suppressed, alreadySet);
+            return PublishScopedUnavailable(
+                DeviceSubsystem.Lighting,
+                PowerSourceForStatus(powerSource),
+                "The external power adapter could not be classified; lighting power policy writes are blocked.",
+                preserveCurrentAvailability: true);
+        }
+        if (ShouldYieldAutomaticLighting(current))
+        {
+            bool wasSuppressedBeforeDeferred = lightingSuppressions.Count > 0;
+            if (alreadySet != suppressed)
+            {
+                UpdateLightingSuppressionState(reason, suppressed);
+            }
+            if (wasSuppressedBeforeDeferred != (lightingSuppressions.Count > 0))
+            {
+                lightingSuppressionWritePending = true;
+            }
+            const string deferred =
+                "Lighting power policy state was recorded without changing externally controlled lighting.";
+            history.RecordSummary(ControlOperationStatus.Stored, deferred);
+            return new ControlOperationResult(
+                ControlOperationStatus.Stored,
+                deferred);
+        }
+
+        if (powerSource != PowerSource.ExternalUnknown && ChangePowerSourceCore(powerSource))
+        {
+            ServiceTransitionApplicationOutcome transition = await ApplyFullTransitionAsync(powerSource, token).ConfigureAwait(false);
+            if (transition.StopFurtherWrites)
+            {
+                return transition.ToOperationResult();
+            }
+        }
+
+        bool wasSuppressed = lightingSuppressions.Count > 0;
+        if (alreadySet != suppressed)
+        {
+            UpdateLightingSuppressionState(reason, suppressed);
+        }
+        bool isSuppressed = lightingSuppressions.Count > 0;
+
+        LightingSettings suppressionIntent = ResolveAutomationDesired(current.ConfirmedState ?? UnknownConfirmedState).Lighting.Value;
+        if (ControlCoordinator.UsesIndependentLighting(GetStatus().Capabilities, suppressionIntent)
+            && suppressionIntent.IndependentControls?.Brightness is null)
+        {
+            lightingSuppressionWritePending = false;
+            const string unmanaged = "Keyboard brightness is not managed by this profile; its lighting power policy was recorded.";
+            history.RecordSummary(ControlOperationStatus.Stored, unmanaged);
+            PublishScopedStatus(powerSource, current.ConfirmedState, current.Capabilities,
+                unmanaged, current.DeviceVerified, current.WritesBlocked);
+            return new ControlOperationResult(ControlOperationStatus.Stored, unmanaged);
+        }
+        if (wasSuppressed == isSuppressed && !lightingSuppressionWritePending)
+        {
+            return new ControlOperationResult(
+                ControlOperationStatus.Stored,
+                "Lighting power policy state was updated.");
+        }
+
+        ControlOperationResult result = await ApplyScopedIntentAsync(
+            DeviceSubsystem.Lighting,
+            powerSource,
+            (coordinator, desired, cancellationToken) =>
+                coordinator.ApplyLightingOutcomeAsync(
+                    desired.Lighting.Value,
+                    cancellationToken,
+                    forceWrite: true),
+            token).ConfigureAwait(false);
+        if (result.Status == ControlOperationStatus.Applied)
+        {
+            lightingSuppressionWritePending = false;
+        }
+        return result.Status == ControlOperationStatus.Applied
+            ? result with
+            {
+                Message = isSuppressed
+                    ? "Keyboard lighting was switched off by the lighting power policy."
+                    : "Keyboard lighting was restored from the current OpenBlade settings.",
+            }
+            : result;
     }
 
     public async Task<ControlOperationResult> PulseReactiveKeyAsync(
@@ -14416,6 +14426,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 return;
             }
 
+            await ApplyLightingSuppressionDeferredByPowerClassificationAsync(cancellationToken)
+                .ConfigureAwait(false);
             _ = await RestoreLightingRendererCoreAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -20480,6 +20492,62 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             LightingSuppressions = CurrentLightingSuppressions(),
         });
+    }
+
+    // An unresolved adapter classification refuses the policy write, but the
+    // display state it reports is still current. Record it as the low-power and
+    // yield branches do; otherwise a display-on that arrives while the first
+    // post-resume classification conflicts leaves DisplayOff latched, and the
+    // keyboard stays off until the service restarts. The refused call submitted
+    // nothing; ApplyLightingSuppressionDeferredByPowerClassificationAsync makes
+    // the first submission once classification recovers.
+    private void RecordLightingSuppressionBlockedByPowerClassification(
+        LightingSuppressionReason reason,
+        bool suppressed,
+        bool alreadySet)
+    {
+        if (alreadySet != suppressed)
+        {
+            bool wasSuppressed = lightingSuppressions.Count > 0;
+            UpdateLightingSuppressionState(reason, suppressed);
+            if (wasSuppressed != (lightingSuppressions.Count > 0))
+            {
+                lightingSuppressionWritePending = true;
+            }
+        }
+        if (lightingSuppressionWritePending)
+        {
+            lightingSuppressionDeferredByPowerClassification = reason;
+        }
+    }
+
+    // Runs with the periodic and lifecycle renderer restoration, so the deferred
+    // policy write follows the first classification that releases the block.
+    // It goes through the same policy path as a live display report, which
+    // classifies power again and applies the current intent with its ordinary
+    // fresh admission and readback. While writes stay blocked it reads nothing.
+    // It makes one attempt per release: only another refusal by classification,
+    // before any submission, defers it again.
+    private async Task ApplyLightingSuppressionDeferredByPowerClassificationAsync(
+        CancellationToken cancellationToken)
+    {
+        if (lightingSuppressionDeferredByPowerClassification is not { } reason)
+        {
+            return;
+        }
+        if (!lightingSuppressionWritePending || IsKeyboardLightingDelegated)
+        {
+            lightingSuppressionDeferredByPowerClassification = null;
+            return;
+        }
+        if (GetStatus().WritesBlocked)
+        {
+            return;
+        }
+
+        lightingSuppressionDeferredByPowerClassification = null;
+        _ = await SetLightingSuppressionCoreAsync(
+            reason, lightingSuppressions.Contains(reason), cancellationToken).ConfigureAwait(false);
     }
 
     private void RemoveDisabledLightingSuppressions()

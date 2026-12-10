@@ -59,7 +59,7 @@ internal interface IWindowsHidKernel
     NativeCallResult CancelIoEx(SafeFileHandle fileHandle, IntPtr overlapped);
 }
 
-internal sealed partial class WindowsHidNative : IHidCandidateNative, IOverlappedFeatureNative
+internal sealed partial class WindowsHidNative : IHidCandidateNative, IOverlappedFeatureNative, IHidDescriptorNative
 {
     private const uint IoctlHidSetFeature = 0x000B0191;
     private const uint IoctlHidGetFeature = 0x000B0192;
@@ -70,6 +70,8 @@ internal sealed partial class WindowsHidNative : IHidCandidateNative, IOverlappe
     private const int ErrorNoMoreItems = 259;
     private const uint Present = 0x00000002;
     private const uint DeviceInterface = 0x00000010;
+    private const int HidPInput = 0;
+    private const int HidPStatusSuccess = 0x00110000;
     private readonly IWindowsHidKernel kernel;
     private readonly MailboxLifetime? lifetime;
     private readonly Func<string, HidOpenParameters, SafeFileHandle>? openForTests;
@@ -194,6 +196,92 @@ internal sealed partial class WindowsHidNative : IHidCandidateNative, IOverlappe
         {
             _ = HidD_FreePreparsedData(preparsedData);
         }
+    }
+
+    public unsafe HidDescriptorRead ReadDescriptor(OpenedCandidateHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        HidAttributes attributes = new() { Size = Marshal.SizeOf<HidAttributes>() };
+        if (!HidD_GetAttributes(handle.FileHandle, ref attributes))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        if (!HidD_GetPreparsedData(handle.FileHandle, out IntPtr preparsedData))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        try
+        {
+            HidCaps caps = default;
+            int status = HidP_GetCaps(preparsedData, ref caps);
+            if (status != HidPStatusSuccess)
+            {
+                throw new HidDescriptorParseException(nameof(HidP_GetCaps), status);
+            }
+
+            (byte[] buttonBuffer, int buttonCount) = ReadInputCaps(
+                preparsedData,
+                caps.NumberInputButtonCaps,
+                buttons: true);
+            (byte[] valueBuffer, int valueCount) = ReadInputCaps(
+                preparsedData,
+                caps.NumberInputValueCaps,
+                buttons: false);
+            return new HidDescriptorRead(
+                attributes.VendorId,
+                attributes.ProductId,
+                caps.UsagePage,
+                caps.Usage,
+                caps.InputReportByteLength,
+                caps.OutputReportByteLength,
+                caps.FeatureReportByteLength,
+                buttonCount,
+                HidDescriptorCapsParser.ParseButtonCaps(
+                    buttonBuffer,
+                    buttonCount,
+                    HidDescriptorDiagnosticsCollector.MaximumCapsPerKind),
+                valueCount,
+                HidDescriptorCapsParser.ParseValueCaps(
+                    valueBuffer,
+                    valueCount,
+                    HidDescriptorDiagnosticsCollector.MaximumCapsPerKind));
+        }
+        finally
+        {
+            _ = HidD_FreePreparsedData(preparsedData);
+        }
+    }
+
+    private static unsafe (byte[] Buffer, int Count) ReadInputCaps(
+        IntPtr preparsedData,
+        ushort expectedCount,
+        bool buttons)
+    {
+        if (expectedCount == 0)
+        {
+            return ([], 0);
+        }
+
+        byte[] buffer = new byte[expectedCount * HidDescriptorCapsParser.CapsStructureSize];
+        ushort length = expectedCount;
+        int status;
+        fixed (byte* pointer = buffer)
+        {
+            status = buttons
+                ? HidP_GetButtonCaps(HidPInput, pointer, ref length, preparsedData)
+                : HidP_GetValueCaps(HidPInput, pointer, ref length, preparsedData);
+        }
+
+        if (status != HidPStatusSuccess)
+        {
+            throw new HidDescriptorParseException(
+                buttons ? nameof(HidP_GetButtonCaps) : nameof(HidP_GetValueCaps),
+                status);
+        }
+
+        return (buffer, Math.Min(length, expectedCount));
     }
 
     public OpenedHidHandle BindSelected(OpenedCandidateHandle handle)
@@ -500,6 +588,20 @@ internal sealed partial class WindowsHidNative : IHidCandidateNative, IOverlappe
 
     [LibraryImport("hid.dll")]
     private static partial int HidP_GetCaps(IntPtr preparsedData, ref HidCaps capabilities);
+
+    [LibraryImport("hid.dll")]
+    private static unsafe partial int HidP_GetButtonCaps(
+        int reportType,
+        byte* buttonCaps,
+        ref ushort buttonCapsLength,
+        IntPtr preparsedData);
+
+    [LibraryImport("hid.dll")]
+    private static unsafe partial int HidP_GetValueCaps(
+        int reportType,
+        byte* valueCaps,
+        ref ushort valueCapsLength,
+        IntPtr preparsedData);
 
     [LibraryImport(
         "setupapi.dll",
