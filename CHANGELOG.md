@@ -8,6 +8,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Fixed
 
 - The cooling pad page no longer shows your saved fan and lighting modes as running after OpenBlade stops controlling the pad, for example when the pad is disconnected or can't be handed back before sleep. The page now shows no mode until you choose one, which applies it, or you release control. ([#1063](https://github.com/OpenBladeProject/openblade-core/pull/1063))
+- Keyboard lighting that turns off with the display now comes back on after waking from sleep, even when OpenBlade cannot identify the power adapter right away. Before, the keyboard could stay off until the OpenBlade service restarted. Reported on the Blade 16 (2026, RZ09-0581). ([#1058](https://github.com/OpenBladeProject/openblade-core/pull/1058))
 
 ## [0.83.0-nightly.121] - 2026-12-06
 
