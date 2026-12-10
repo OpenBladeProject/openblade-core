@@ -44,9 +44,12 @@
 //! Interim divergences, each named by a test:
 //!
 //! - Capabilities admit Off, Static and the streamed effects, with every
-//!   logo mode; Reactive, Ripple and the host-input effects are stored and
-//!   then refused as managed refuses an effect its capability table lacks
-//!   (`deferred_effects_are_refused_by_the_table_divergence`).
+//!   logo mode, and with `service-lighting-effects-v2` the host-rendered
+//!   effects. Without it Reactive, Ripple and the host-input effects are
+//!   stored and then refused as managed refuses an effect its capability
+//!   table lacks (`deferred_effects_are_refused_by_the_table_divergence`);
+//!   an effect the pinned manifest does not list is refused the same way
+//!   (`a_request_for_an_effect_the_manifest_omits_sends_nothing`).
 //! - Clearing the override on a classified adapter stores the clear, applies
 //!   no profile lighting and replies Stored, `CLEARED_UNAPPLIED`: managed
 //!   applies the profile's lighting there (ControlCoordinator.cs
@@ -253,6 +256,10 @@ pub(super) struct Session {
     /// requests (`approved`).
     #[cfg(test)]
     withheld: Cell<bool>,
+    /// A test removes one effect name from the manifest's list
+    /// (`lists`), as a manifest that omitted it would.
+    #[cfg(test)]
+    unlisted: Cell<Option<&'static str>>,
 }
 
 /// An owned renderer, the request whose admission its frames take, and
@@ -286,6 +293,16 @@ impl Session {
             return false;
         }
         lighting_approved()
+    }
+
+    /// Whether the pinned manifest lists `effect` (`lighting_lists`), which
+    /// only a test can narrow.
+    fn lists(&self, effect: &str) -> bool {
+        #[cfg(test)]
+        if self.unlisted.get() == Some(effect) {
+            return false;
+        }
+        lighting_lists(effect)
     }
 
     fn renderer(&self) -> Option<Renderer> {
@@ -750,7 +767,7 @@ fn rejected(error: &io::Error) -> Outcome {
 }
 
 /// What the verified capability table admits of a request: the keyboard
-/// Off, or the Static effect, which the matrix renderer draws.
+/// Off, or a lit effect the matrix renderer draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Request {
     /// The keyboard Off (well-formedness makes it black at zero brightness).
@@ -897,13 +914,19 @@ type RandomSource = Box<dyn Fn() -> Box<dyn Random>>;
 
 /// The request `settings` makes, `None` when the verified capability table
 /// does not admit it or the pinned semantic admission is not `approved`
-/// (`lighting_approved`). The table admits Off, Static and the streamed effects
-/// with every logo mode (managed `CreateEffect`, `effect`). A Static request
+/// (`lighting_approved`). The table admits Off, Static, the streamed effects and, with
+/// `service-lighting-effects-v2`, the host-rendered ones, with every logo mode
+/// (managed `CreateEffect`, `effect`); the pinned manifest must list the
+/// effect (`lists`). A Static request
 /// carries its color in its parameters (managed `CreateEffect`), which
 /// well-formedness makes the settings color; a legacy request without
 /// parameters is refused before any write, where managed refuses it inside
 /// its recipe.
-fn target(settings: &LightingSettings, approved: bool) -> Option<Request> {
+fn target(
+    settings: &LightingSettings,
+    approved: bool,
+    lists: &dyn Fn(&str) -> bool,
+) -> Option<Request> {
     if !approved || settings.independent_controls.is_some() || settings.controls_keyboard_effect {
         return None;
     }
@@ -915,7 +938,7 @@ fn target(settings: &LightingSettings, approved: bool) -> Option<Request> {
         Some(_) => return None,
     };
     if settings.effect == LightingEffect::OFF {
-        if !lighting_lists("off") {
+        if !lists("off") {
             return None;
         }
         return Some(Request::Off(LightingTarget {
@@ -928,7 +951,7 @@ fn target(settings: &LightingSettings, approved: bool) -> Option<Request> {
         None => (effect(settings)?, None),
     };
     // Only an effect the pinned manifest lists is admitted.
-    if !lighting_lists(effect.manifest_name()) {
+    if !lists(effect.manifest_name()) {
         return None;
     }
     let color = match (effect, &settings.parameters) {
@@ -1109,8 +1132,11 @@ impl Runtime {
             Some(value) if suppressed => target(
                 &suppressed_lighting(&value.settings),
                 self.lighting.approved(),
+                &|name| self.lighting.lists(name),
             ),
-            Some(value) => target(&value.settings, self.lighting.approved()),
+            Some(value) => target(&value.settings, self.lighting.approved(), &|name| {
+                self.lighting.lists(name)
+            }),
             None => None,
         };
         let permit = self
@@ -1254,7 +1280,9 @@ impl Runtime {
         } else {
             desired.clone()
         };
-        let request = target(&hardware, self.lighting.approved());
+        let request = target(&hardware, self.lighting.approved(), &|name| {
+            self.lighting.lists(name)
+        });
         let permit = self
             .run_lighting(
                 reader,
@@ -1682,6 +1710,11 @@ impl Runtime {
     pub(in super::super) fn withhold_lighting_approval_for_tests(&self) {
         self.lighting.withheld.set(true);
     }
+
+    /// Removes `effect` from the manifest's list for later lighting requests.
+    pub(in super::super) fn unlist_lighting_effect_for_tests(&self, effect: &'static str) {
+        self.lighting.unlisted.set(Some(effect));
+    }
 }
 
 /// A capture or saved configuration that cannot be read.
@@ -1768,7 +1801,7 @@ mod tests {
     #[test]
     fn the_table_admits_off_static_and_the_streamed_effects_with_every_logo_mode() {
         assert_eq!(
-            target(&off(None), true),
+            target(&off(None), true, &lighting_lists),
             Some(Request::Off(LightingTarget {
                 brightness: 0,
                 logo: None
@@ -1794,12 +1827,12 @@ mod tests {
             (1, LogoMode::Breathing),
             (2, LogoMode::Off),
         ] {
-            let Some(Request::Off(off)) = target(&off(Some(wire)), true) else {
+            let Some(Request::Off(off)) = target(&off(Some(wire)), true, &lighting_lists) else {
                 panic!("an Off request");
             };
             assert_eq!(off.logo, Some(mode));
             assert_eq!(
-                target(&lit(Some(wire)), true),
+                target(&lit(Some(wire)), true, &lighting_lists),
                 Some(Request::Lit {
                     brightness: 0xc5,
                     logo: Some(mode),
@@ -1817,7 +1850,7 @@ mod tests {
         // A legacy Static request without parameters stays refused (L2).
         let mut legacy = lit(None);
         legacy.parameters = None;
-        assert_eq!(target(&legacy, true), None);
+        assert_eq!(target(&legacy, true, &lighting_lists), None);
         // Managed `CreateEffect` for each streamed effect, and its refusals.
         let red = RgbColor {
             red: 200,
@@ -1954,7 +1987,7 @@ mod tests {
             cases
         };
         for (settings, expected) in cases {
-            let request = target(&settings, true);
+            let request = target(&settings, true, &lighting_lists);
             assert_eq!(
                 request,
                 expected.map(|effect| Request::Lit {
@@ -1971,7 +2004,7 @@ mod tests {
         let mut legacy = of(LightingEffect::BREATHING, P::SpectrumCycling);
         legacy.parameters = None;
         assert_eq!(
-            target(&legacy, true),
+            target(&legacy, true, &lighting_lists),
             Some(Request::Lit {
                 brightness: 0x80,
                 logo: None,
@@ -1986,10 +2019,10 @@ mod tests {
         );
         let mut keyboard = off(None);
         keyboard.controls_keyboard_effect = true;
-        assert_eq!(target(&keyboard, true), None);
+        assert_eq!(target(&keyboard, true, &lighting_lists), None);
         // Without the pinned semantic admission the table admits nothing.
-        assert_eq!(target(&off(None), false), None);
-        assert_eq!(target(&lit(Some(0)), false), None);
+        assert_eq!(target(&off(None), false, &lighting_lists), None);
+        assert_eq!(target(&lit(Some(0)), false, &lighting_lists), None);
     }
 
     /// An Off job ends the renderer once it may have changed what the

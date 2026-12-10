@@ -952,7 +952,7 @@ public sealed class WindowsNativeEpochTests
         //
         // A real build also carries the implied service-lighting-v1 and service-profiles-v1, which Inspect refuses
         // by name first with their own messages (their own tests). The list leaves them out on purpose, so this
-        // refusal can only come from the policy feature or marker.
+        // refusal can only come from the effects feature or marker.
         const string marker = "service-lighting-effects-v2";
         const string refusal = "Host-rendered keyboard lighting effects are not admitted for packaging.";
         const string features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";

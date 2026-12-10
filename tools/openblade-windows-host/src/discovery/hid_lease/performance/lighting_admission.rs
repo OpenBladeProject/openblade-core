@@ -8,10 +8,11 @@
 //! compares the sections whose commands it implements (device, control
 //! envelope, the 00/84 query, brightness, logo, the 03/0B matrix with its
 //! source layout pin, regional projection fingerprint and known answer, and
-//! Off and Static among the supported effects) and refuses every lighting
-//! write when any differs or a pin fails. The Driver-mode setters belong to
-//! the keyboard Driver-mode owner's own admission; the animated effects and
-//! refresh rates to the slice that renders them, under the same pin.
+//! the supported effects, each listed by name: `lists` admits an effect only when
+//! the pinned manifest lists it) and refuses every lighting write when any
+//! differs or a pin fails. The Driver-mode setters belong to the keyboard
+//! Driver-mode owner's own admission; every effect the Service renders is a
+//! frame of the 03/0B matrix report compared here, under the same pin.
 //! Managed validates the oracle only in its tests; native requires it in
 //! production too, since no manifest section names 00/86 or 03/0A.
 use super::{DEVICE, MODEL, lighting_layout};
