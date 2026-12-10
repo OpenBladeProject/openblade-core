@@ -217,12 +217,12 @@ pub(super) fn windows_on_battery() -> Option<bool> {
         _ => None,
     }
 }
-/// The power and controller checks every admission ends with: a known AC
-/// line status, then fresh competing-controller absence. Every check before
-/// them is the session's, the origin's or the lifecycle's; only the last one
-/// says another controller may own the device. Detection that failed or ran
-/// too long confirms no absence and is refused the same way, as managed
-/// treats a detection warning as a controller.
+/// The power and controller checks the cleanup admission ends with
+/// (`admit_cleanup`), as every capture's do (`Identity::admits`): a known
+/// AC line status, then fresh competing-controller absence. Detection that
+/// failed or ran too long confirms no absence and is refused the same way,
+/// as managed treats a detection warning as a controller.
+#[cfg(feature = "service-fan-mutation-v2")]
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 fn power_and_controllers(
     controllers: &Mutex<
