@@ -744,7 +744,7 @@ async fn an_activation_reading_automatic_fans_reenters_at_maximum() {
 /// The fail-safe notice copies the latest status after the Driver-mode
 /// confirmation lapsed: it carries the special-key pair as the Service holds
 /// it now, not the stale one the latest publication had
-/// (`ReadSource::project_special_keys`).
+/// (`ReadSource::project_device`).
 #[cfg(feature = "service-special-key-bindings-v1")]
 #[tokio::test]
 async fn a_fail_safe_notice_carries_no_stale_special_key_pair() {

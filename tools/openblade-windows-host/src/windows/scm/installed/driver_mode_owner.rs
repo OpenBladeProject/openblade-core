@@ -442,10 +442,12 @@ impl Runtime {
     /// acquire before Windows reports the system active again. A recovery-only
     /// lease never activates a write, so the step never runs there. A tick
     /// that finds a request holding the mutation gate retries at the next
-    /// tick. Without a fresh exact-device read
-    /// (`ReadSource::driver_mode_verified`) the step writes nothing, resets
-    /// the recovery latch (managed `TryGetVerifiedDevice` false) and stays
-    /// due; the status projects null for that read. The step publishes
+    /// tick. Without a verified device (`ReadSource::driver_mode_verified`)
+    /// the step sends nothing, resets the recovery latch (managed
+    /// `TryGetVerifiedDevice` false) and stays due; the status projects null
+    /// for that read. The verification needs no recent thermal read: each
+    /// job captures a fresh exact-device admission, and the acquire reads
+    /// the mode back (00/84) before it writes. The step publishes
     /// through the read cadence (`ReadSource::record_driver_mode`). Only
     /// fatal admission evidence is an error.
     pub(in super::super) async fn maintain_driver_mode(

@@ -1046,7 +1046,10 @@ async fn an_unverified_device_publishes_null_and_resets_the_latch() {
     tick(&rig).await;
     assert!(owner(&rig).2);
     rig.port.state.lock().unwrap().device_mode_mute = false;
-    rig.reader.expire_for_tests();
+    // Managed's third consecutive presence-probe miss.
+    for _ in 0..3 {
+        rig.reader.probed(false);
+    }
     let (start, sent) = (captures(&rig), keyboard(&rig).len());
     for _ in 0..3 {
         step(&rig).await;
@@ -1059,6 +1062,29 @@ async fn an_unverified_device_publishes_null_and_resets_the_latch() {
     tick(&rig).await;
     assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
     assert_eq!(published(&rig).await, Some(true));
+    rig.stop().await;
+}
+
+/// Every command the port sent outside the keyboard's device-mode class: the
+/// mailbox reads.
+fn mailbox_reads(rig: &Rig) -> usize {
+    let state = rig.port.state.lock().unwrap();
+    state.sent.iter().filter(|(class, ..)| *class != 0).count()
+}
+
+/// The acquire follows the device verification alone, not the age of the
+/// last thermal read: past that read's 5 s retention it still runs, its own
+/// 00/84 read-before-write first, and no mailbox read precedes it.
+#[tokio::test]
+async fn an_acquire_needs_no_recent_thermal_read() {
+    let (rig, _) = owner_rig(NORMAL).await;
+    rig.reader.expire_for_tests();
+    assert!(rig.reader.driver_mode_verified());
+    let (reads, from) = (mailbox_reads(&rig), keyboard(&rig).len());
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
+    assert_eq!(commands(&rig, from)[0], query());
+    assert_eq!(mailbox_reads(&rig), reads);
     rig.stop().await;
 }
 
@@ -3184,7 +3210,7 @@ async fn a_delegated_fan_stop_holds_the_owner() {
 /// The special-key capability follows the confirmed Driver mode on a battery
 /// publication, which does not pass `project_beside_thermal`
 /// (`publish_battery_update` and the battery request's reply): the shared
-/// final step (`ReadSource::project_special_keys`) keeps the pair.
+/// final step (`ReadSource::project_device`) keeps the pair.
 #[cfg(all(
     feature = "service-special-key-bindings-v1",
     feature = "service-battery-policy-v1"
@@ -3254,6 +3280,77 @@ async fn a_keyboard_reset_to_normal_is_rewritten_at_the_interval_not_the_lead() 
     age(&rig, LEAD);
     tick(&rig).await;
     assert_eq!((sets(&rig), mode(&rig)), (2, DRIVER));
+    rig.stop().await;
+}
+
+/// With no client reading, minutes of the origin tick (the owed read, then
+/// the owner's step) and subscription refreshes keep the device verified,
+/// the Driver mode current and the special-key pair published, at managed's
+/// 15 s cadence, with no mailbox read after the first: the verification
+/// does not age, so the source owes none, and the steps read only 00/84.
+/// A keyboard that left Driver mode is rewritten at the next acquire.
+#[cfg(feature = "service-special-key-bindings-v1")]
+#[tokio::test]
+async fn with_no_client_read_the_driver_mode_stays_current_for_minutes() {
+    use crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD as LEAD;
+    let age = |rig: &Rig, by: Duration| {
+        rig.runtime.driver_mode_age_for_tests(by);
+        rig.reader.driver_mode_age_for_tests(by);
+        rig.reader.age_retained_for_tests(by);
+    };
+    // One origin tick: the read the source owes, if any, then the step.
+    async fn origin_tick(rig: &Rig) -> bool {
+        let verify = rig.source.lock().await.verify_device();
+        let owed = verify.is_some();
+        if let Some(verify) = verify {
+            rig.held(HeldClock::CatchUp, verify).await.unwrap();
+        }
+        tick(rig).await;
+        owed
+    }
+    // A subscription refresh: the Driver mode, `deviceVerified` and the
+    // special-key access.
+    async fn current(rig: &Rig) -> (Option<bool>, Value, Value) {
+        let mut source = rig.source.lock().await;
+        source.refresh_publications().await.unwrap();
+        let publications = source.publications().unwrap();
+        let status = serde_json::to_value(&publications.borrow().active).unwrap();
+        (
+            rig.reader.driver_mode_confirmed(),
+            status["deviceVerified"].clone(),
+            status["capabilities"]["specialKeyBindingsAccess"].clone(),
+        )
+    }
+    let (rig, _) = owner_rig(DRIVER).await;
+    // The owner rig's observe made the read under this admission.
+    assert!(!origin_tick(&rig).await);
+    let (_, verified, access) = current(&rig).await;
+    assert_eq!(verified, json!(true));
+    assert!(!access.is_null(), "the pair is published");
+    let reads = mailbox_reads(&rig);
+    // Twenty periods: five minutes.
+    for period in 0..20 {
+        age(&rig, INTERVAL - LEAD);
+        assert!(!origin_tick(&rig).await, "{period}");
+        assert_eq!(
+            current(&rig).await,
+            (Some(true), json!(true), access.clone()),
+            "{period}"
+        );
+        if period == 10 {
+            rig.port.state.lock().unwrap().device_mode = NORMAL;
+        }
+        age(&rig, LEAD);
+        assert!(!origin_tick(&rig).await, "{period}");
+        assert_eq!(
+            current(&rig).await,
+            (Some(true), json!(true), access.clone()),
+            "{period}"
+        );
+    }
+    assert_eq!(sets(&rig), 1);
+    assert_eq!(mode(&rig), DRIVER);
+    assert_eq!(mailbox_reads(&rig), reads);
     rig.stop().await;
 }
 

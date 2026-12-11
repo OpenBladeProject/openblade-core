@@ -75,6 +75,22 @@ enum Power {
     Unknown,
 }
 
+impl Evidence {
+    /// The presence probe's finding (`device_verification`): the matched
+    /// host with one candidate control HID. It enumerates only; managed's
+    /// `TryGetVerifiedDevice` also opens and verifies the device, and every
+    /// native write takes its own fresh exact-device admission.
+    fn present(&self) -> bool {
+        matches!(
+            self.device,
+            DeviceMetadata::MatchedHost {
+                hid: HidMetadata::Candidate,
+                ..
+            }
+        )
+    }
+}
+
 struct Evidence {
     device: DeviceMetadata,
     power: Power,
@@ -145,6 +161,10 @@ struct ObservedStatus {
     /// reader (`fan_stop_startup`).
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_startup: super::fan_stop_startup::Startup,
+    /// The read source each metadata outcome reports to as a presence probe
+    /// (`MailboxSource::probed`).
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    probe: Option<super::mailbox_read::MailboxSource>,
 }
 
 impl ObservedStatus {
@@ -162,6 +182,8 @@ impl ObservedStatus {
             brightness: None,
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_startup: Default::default(),
+            #[cfg(feature = "service-mailbox-observation-v1")]
+            probe: None,
         }
     }
 
@@ -253,7 +275,15 @@ impl ObservedStatus {
     }
 
     /// Publishes the observed metadata; false when it repeats the last one.
+    /// Each completed enumeration is one presence probe. A refresh that
+    /// brought back none (a stalled or still-running observer, which also
+    /// covers power, process inventory and HyperBoost) is no probe, as
+    /// managed's blocked probe delays its observation without failing it.
     fn publish(&mut self, evidence: Option<Evidence>) -> io::Result<bool> {
+        #[cfg(feature = "service-mailbox-observation-v1")]
+        if let (Some(probe), Some(evidence)) = (&self.probe, &evidence) {
+            probe.probed(evidence.present());
+        }
         let message = match evidence.as_ref().map(|current| &current.device) {
             Some(DeviceMetadata::Unsupported) => {
                 "No verified supported device is available.".to_owned()
@@ -524,8 +554,8 @@ pub(super) fn native_status_source(
     #[cfg(feature = "service-thermal-mutation-v1")]
     return Ok(Box::new({
         let runtime = super::thermal_mutation::Runtime::native(origin.clone(), &mailbox);
-        #[cfg_attr(not(feature = "service-brightness-hid-usage-v1"), allow(unused_mut))]
         let mut inner = ObservedStatus::new(read_windows);
+        inner.probe = Some(mailbox.clone());
         // The observer publishes the requests' own lane's resolution.
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         {
@@ -601,6 +631,12 @@ fn compose_guarded_status(
     origin: Arc<dyn StatusOrigin>,
     #[cfg(feature = "service-mailbox-observation-v1")] mailbox: super::mailbox_read::MailboxSource,
 ) -> Box<dyn StatusSource> {
+    #[cfg_attr(not(feature = "service-mailbox-observation-v1"), allow(unused_mut))]
+    let mut inner = inner;
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    {
+        inner.probe = Some(mailbox.clone());
+    }
     Box::new(GuardedStatus {
         inner,
         origin,
@@ -760,11 +796,12 @@ impl GuardedStatus {
 }
 /// The status a battery result publishes: the update, already applied to the latest
 /// publication, with the public facts as they are now
-/// (`ReadSource::project_public`), the derived write block and the special-key
-/// capability (`ReadSource::project_special_keys`), at the next revision. The
-/// battery request's reply and the lifecycle's battery notices both publish
-/// through this one step, so neither can skip a projection. It does not pass
-/// `project_beside_thermal`: the update carries its own saved Battery family.
+/// (`ReadSource::project_public`), the derived write block and the device
+/// verification and special-key capability (`ReadSource::project_device`), at
+/// the next revision. The battery request's reply and the lifecycle's battery
+/// notices both publish through this one step, so neither can skip a
+/// projection. It does not pass `project_beside_thermal`: the update carries
+/// its own saved Battery family.
 #[cfg(feature = "service-thermal-mutation-v1")]
 fn rebased_battery_status(
     publisher: &watch::Sender<Arc<Publication>>,
@@ -778,7 +815,7 @@ fn rebased_battery_status(
         {
             status = reader.derive_writes_blocked(status);
         }
-        status = reader.project_special_keys(status);
+        status = reader.project_device(status);
     }
     status.set_observation_revision(
         publisher
@@ -952,6 +989,28 @@ impl StatusSource for GuardedStatus {
         }
         sources
     }
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    fn verify_device(&mut self) -> Option<super::Reconciling> {
+        let publisher = self.inner.publisher.as_ref()?;
+        let (deadline, observe) = self.mailbox.verification_read(publisher)?;
+        Some(Box::pin(async move {
+            // As the convergence loop's read: bounded by its deadline, and a
+            // failed or late read changes nothing, so the tick goes on. With a
+            // writer only fatal admission evidence ends the Service; without
+            // one the job's only errors are its publication's, which end it
+            // on an ObserveState too.
+            let outcome = timeout_at(deadline, observe).await;
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            if let Ok(Err(error)) = outcome
+                && super::thermal_mutation::is_fatal_admission(&error)
+            {
+                return Err(error);
+            }
+            #[cfg(not(feature = "service-thermal-mutation-v1"))]
+            outcome.unwrap_or(Ok(None))?;
+            Ok(())
+        }))
+    }
     #[cfg(feature = "service-profile-triggers-v1")]
     fn reconcile_lifecycle(&mut self) -> Option<super::Reconciling> {
         let runtime = self.mutation.clone()?;
@@ -1072,9 +1131,10 @@ impl StatusSource for GuardedStatus {
             // projection composes the status message anew each time.
             if let Some(message) = maintained.message {
                 let mut latest = publisher.borrow().active.clone();
-                // The public facts as they are now (`ReadSource::project_public`).
+                // The public and device facts as they are now
+                // (`ReadSource::project_public`, `ReadSource::project_device`).
                 if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                    latest = reader.project_special_keys(reader.project_public(latest));
+                    latest = reader.project_device(reader.project_public(latest));
                 }
                 publish_next(&publisher, latest.with_status_message(message))?;
             }
@@ -1131,7 +1191,7 @@ impl StatusSource for GuardedStatus {
             if let Some(message) = curved.message {
                 let mut latest = publisher.borrow().active.clone();
                 if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                    latest = reader.project_special_keys(reader.project_public(latest));
+                    latest = reader.project_device(reader.project_public(latest));
                 }
                 publish_next(&publisher, latest.with_status_message(message))?;
             }

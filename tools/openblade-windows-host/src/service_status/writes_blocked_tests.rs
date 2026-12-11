@@ -162,3 +162,44 @@ fn a_status_redacted_for_another_caller_or_with_a_private_family_down_blocks() {
         );
     }
 }
+
+/// The device verification every publication ends with
+/// (`with_device_verification`) comes after the fold, so it can only add a
+/// block: verifying keeps the derived flag, and withdrawing blocks.
+#[test]
+fn a_later_verification_never_clears_a_block_and_a_withdrawal_blocks() {
+    // An own fresh read stays verified and open.
+    let open = read(ON_BATTERY, true)
+        .with_derived_writes_blocked(false)
+        .with_device_verification(false);
+    assert!(open.device_verified && !open.writes_blocked);
+    // A retained read verifies a status the fold blocked; it stays blocked.
+    let retained = read(ON_BATTERY, false)
+        .with_derived_writes_blocked(false)
+        .with_device_verification(true);
+    assert!(retained.device_verified && retained.writes_blocked);
+    // A stage's open flag on a status whose read lapsed is withdrawn and
+    // blocked.
+    let mut lapsed = read(ON_BATTERY, false);
+    lapsed.writes_blocked = false;
+    let lapsed = lapsed.with_device_verification(false);
+    assert!(!lapsed.device_verified && lapsed.writes_blocked);
+}
+
+/// A status without its own fresh read, such as a metadata status past the
+/// confirmed state's retention, is verified only by the read source's
+/// retained read, whatever a copy claims, and verifying it never opens
+/// writes.
+#[test]
+fn a_status_without_its_own_read_is_verified_only_by_the_retained_read() {
+    let mut metadata =
+        Snapshot::observed_read_only(0, 0, ON_BATTERY, false, vec![], None, String::new());
+    metadata.device_verified = true;
+    metadata.writes_blocked = false;
+    let claimed = metadata.clone().with_device_verification(false);
+    assert!(!claimed.device_verified && claimed.writes_blocked);
+    metadata.writes_blocked = true;
+    let retained = metadata.with_device_verification(true);
+    assert!(retained.device_verified && retained.writes_blocked);
+    assert!(retained.confirmed_state.is_none());
+}

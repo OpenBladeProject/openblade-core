@@ -1999,15 +1999,17 @@ impl Snapshot {
     }
     /// Publishes the special-key pair while the Service's own confirmed
     /// keyboard Driver mode is active (`driver_mode_confirmed`) and this status
-    /// carries a confirmed state, which only the exact RZ09-0581 Reader
-    /// produces; otherwise the unconfirmed pair (`capability_record::
-    /// set_special_keys`). The mode comes from the read source, not from this
-    /// status's own members, because a subscription refresh or a rebased reply
-    /// is built from a base that never read the device. `ReadSource::
-    /// project_special_keys` applies it to every publication.
+    /// verifies the exact device, which only the exact RZ09-0581 Reader's
+    /// confirmed read does (`with_device_verification`, applied first);
+    /// otherwise the unconfirmed pair (`capability_record::set_special_keys`).
+    /// It does not follow the confirmed state's shorter retention. The mode
+    /// comes from the read source, not from this status's own members,
+    /// because a subscription refresh or a rebased reply is built from a base
+    /// that never read the device. `ReadSource::project_device` applies it
+    /// to every publication.
     #[cfg(feature = "service-special-key-bindings-v1")]
     pub(crate) fn with_special_keys(mut self, driver_mode_confirmed: bool) -> Self {
-        let published = driver_mode_confirmed && self.confirmed_state.is_some();
+        let published = driver_mode_confirmed && self.device_verified;
         if let Some(record) = self.capabilities.as_mut() {
             capability_record::set_special_keys(record, published);
         }
@@ -2104,11 +2106,6 @@ impl Snapshot {
     pub(crate) fn firmware_versions(&self) -> Option<FirmwareVersions> {
         serde_json::from_value(self.feature_fields.get("firmware")?.clone()).ok()
     }
-    /// Whether this status names an exact verified device.
-    #[cfg(all(windows, feature = "service-keyboard-driver-mode-v1"))]
-    pub(crate) fn device_verified(&self) -> bool {
-        self.device_verified
-    }
     /// The v92 power source this status was built with.
     #[cfg(all(windows, feature = "service-live-readings-v1"))]
     pub(crate) fn active_power_source(&self) -> i32 {
@@ -2124,6 +2121,31 @@ impl Snapshot {
             "keyboardDriverModeActive".into(),
             active.map_or(Value::Null, Value::Bool),
         );
+        self
+    }
+    /// Managed `DeviceVerified` for one publication, which the read source
+    /// decides as its final step (`ReadSource::project_device`): verified only
+    /// while either this status's own read is fresh and verified or
+    /// `retained_verified`, the read source's verification, holds. That
+    /// outlasts the read's published confirmed state, as managed's
+    /// verification outlasts its observation. Any other status,
+    /// whatever base it was built from, is unverified.
+    ///
+    /// Verifying never touches `writesBlocked`, which its own derivation
+    /// decides (`with_derived_writes_blocked`), so a verification that comes
+    /// after it cannot clear a block. Withdrawing blocks writes and the
+    /// Driver mode, as managed's unverified status does
+    /// (`PublishObservationUnavailable`).
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    pub(crate) fn with_device_verification(mut self, retained_verified: bool) -> Self {
+        let own_read = self.device_verified && self.has_fresh_mailbox_read();
+        self.device_verified = own_read || retained_verified;
+        if !self.device_verified {
+            self.writes_blocked = true;
+            #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+            self.feature_fields
+                .insert("keyboardDriverModeActive".into(), Value::Null);
+        }
         self
     }
 
@@ -2321,11 +2343,24 @@ impl Snapshot {
         );
         retained
     }
+    /// A status with no confirmed state. Its capability record is the
+    /// identified one when `identified`: the read source still verifies the
+    /// exact device (`ReadSource::retained_verified`), whose record is
+    /// identity-derived, as managed's verified status keeps its record
+    /// between observations.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) fn unavailable_mailbox(&self, revision: i64, reason: &str) -> Self {
+    pub(crate) fn unavailable_mailbox(
+        &self,
+        revision: i64,
+        reason: &str,
+        identified: bool,
+    ) -> Self {
         let mut unavailable = self.clone();
         unavailable.read_confirmation = None;
         unavailable.confirm(None);
+        if identified {
+            unavailable.capabilities = Some(capability_record::compiled(true));
+        }
         unavailable.writes_blocked = true;
         unavailable.revision = revision;
         unavailable.append_public_message(reason);

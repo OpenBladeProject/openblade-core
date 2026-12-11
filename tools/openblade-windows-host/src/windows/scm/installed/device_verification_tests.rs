@@ -1,0 +1,368 @@
+//! Managed `DeviceVerified` on every installed publication
+//! (`ReadSource::project_device`), over the real ReadSource, Worker and
+//! Reader with a fake keyboard behind the Port. A subscription refresh and
+//! `getStatus` publish the metadata projection (`decorate`), which never read
+//! the device: a confirmed read verifies it for as long as reads stay
+//! admitted under the same device proof and the presence probe
+//! (`ReadSource::probed`) has not missed it three times in a row
+//! (`device_verification`). It does not age and a failed read changes
+//! nothing. The source owes itself a read (`ReadSource::verification_read`)
+//! under a new read admission, and while the device is unverified and the
+//! probe finds it, at most once per `RETRY`.
+use super::device_verification::{BUDGET, MISSES, RETRY};
+use super::driver_mode_rig::{DRIVER, Rig, status};
+use super::*;
+use crate::service_status::capability_record;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// Both caller projections of a subscription refresh or `getStatus`, after
+/// the presence probe that metadata observation takes (`present`).
+fn probed(rig: &Rig, present: bool) -> [Value; 2] {
+    rig.source.probed(present);
+    rig.source.decorate(&rig.publisher, None).unwrap();
+    rig.published()
+}
+
+/// A refresh whose probe finds the device.
+fn refreshed(rig: &Rig) -> [Value; 2] {
+    probed(rig, true)
+}
+
+fn verified(statuses: &[Value; 2]) -> [&Value; 2] {
+    statuses.each_ref().map(|status| &status["deviceVerified"])
+}
+
+const VERIFIED: [&Value; 2] = [&Value::Bool(true); 2];
+const UNVERIFIED: [&Value; 2] = [&Value::Bool(false); 2];
+
+/// An event that changes the read admission.
+type Change = fn(&Rig);
+
+fn low_power(rig: &Rig) {
+    rig.custody.live.store(false, Ordering::Release);
+}
+fn reacquired(rig: &Rig) {
+    rig.custody.generation.fetch_add(1, Ordering::AcqRel);
+}
+/// A session, power or suspend notice: a new lifecycle epoch.
+fn notice(rig: &Rig) {
+    rig.custody.lifecycle.fetch_add(1, Ordering::AcqRel);
+}
+
+/// A verified rig: one confirmed read.
+async fn read(rig: &Rig) {
+    rig.reply(DRIVER);
+    let reply = rig.observe().await.unwrap();
+    assert_eq!(reply["deviceVerified"], true);
+}
+
+/// The read the source owes now, run to its end: whether one was owed.
+async fn owed_read(rig: &Rig) -> bool {
+    rig.reply(DRIVER);
+    let Some((deadline, observe)) = rig.source.verification_read(&rig.publisher) else {
+        return false;
+    };
+    assert!(deadline <= Instant::now() + BUDGET);
+    observe.await.unwrap();
+    true
+}
+
+/// The read the source owes now, failing: whether one was owed.
+async fn failed_owed_read(rig: &Rig) -> bool {
+    let next = rig.io.verifies.load(Ordering::Acquire) + 1;
+    rig.io.fail_verify.store(next, Ordering::Release);
+    let owed = match rig.source.verification_read(&rig.publisher) {
+        Some((_, observe)) => {
+            assert!(!matches!(observe.await, Ok(Some(_))));
+            true
+        }
+        None => false,
+    };
+    rig.io.fail_verify.store(0, Ordering::Release);
+    owed
+}
+
+/// A read job whose opened identity fails its next check: no reading.
+async fn failed_read(rig: &Rig) {
+    let next = rig.io.verifies.load(Ordering::Acquire) + 1;
+    rig.io.fail_verify.store(next, Ordering::Release);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let result = rig
+        .source
+        .observe(status(0), deadline, rig.publisher.clone())
+        .await;
+    assert!(!matches!(result, Ok(Some(_))));
+    rig.io.fail_verify.store(0, Ordering::Release);
+}
+
+fn sent(rig: &Rig) -> usize {
+    rig.io.sent.lock().unwrap().len()
+}
+
+#[tokio::test]
+async fn a_confirmed_read_verifies_every_refresh_and_never_opens_writes() {
+    let rig = Rig::new();
+    assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
+    read(&rig).await;
+    // The read's own publication and every refresh after it, in the active
+    // and the inactive view, as managed's verified status is in each.
+    for statuses in [rig.published(), refreshed(&rig), refreshed(&rig)] {
+        for status in &statuses {
+            assert_eq!(status["deviceVerified"], true, "{status}");
+            assert!(!status["confirmedState"].is_null(), "{status}");
+            // A refresh carries no fresh read, so its writes stay blocked.
+            assert_eq!(status["writesBlocked"], true, "{status}");
+        }
+    }
+    rig.assert_reads_only();
+}
+
+/// With no client reading, the verification outlasts the confirmed state's
+/// retention for as long as the probe finds the device: minutes of
+/// subscription refreshes owe no read and send nothing. Past the retention
+/// the status keeps the identified capability record with no confirmed
+/// state and its writes blocked, as managed's verified status keeps its
+/// record between observations.
+#[tokio::test]
+async fn the_verification_holds_for_minutes_with_no_client_read() {
+    let rig = Rig::new();
+    assert!(owed_read(&rig).await);
+    let commands = sent(&rig);
+    // The record the confirmed read published, as this build projects it.
+    let identified = rig.published()[0]["capabilities"].clone();
+    assert_ne!(identified, Value::from(capability_record::compiled(false)));
+    // Ten minutes of 2 s refreshes.
+    for refresh in 0..300 {
+        rig.source.age_retained_for_tests(Duration::from_secs(2));
+        rig.source
+            .age_verification_for_tests(Duration::from_secs(2));
+        assert!(rig.source.verification_read(&rig.publisher).is_none());
+        for status in &refreshed(&rig) {
+            assert_eq!(status["deviceVerified"], true, "{refresh}: {status}");
+            if refresh > 2 {
+                assert!(status["confirmedState"].is_null(), "{refresh}: {status}");
+                assert_eq!(status["capabilities"], identified, "{refresh}: {status}");
+            }
+            assert_eq!(status["writesBlocked"], true, "{refresh}: {status}");
+        }
+    }
+    assert_eq!(sent(&rig), commands);
+}
+
+/// Misses one and two keep the verification, as managed publishes
+/// CheckingConnection and stays verified; the third in a row withdraws it,
+/// to the unidentified record, until a confirmed read.
+#[tokio::test]
+async fn three_probe_misses_withdraw_the_verification_and_two_do_not() {
+    assert_eq!(MISSES, 3);
+    let rig = Rig::new();
+    read(&rig).await;
+    for _ in 1..MISSES {
+        assert_eq!(verified(&probed(&rig, false)), VERIFIED);
+    }
+    for status in &probed(&rig, false) {
+        assert_eq!(status["deviceVerified"], false, "{status}");
+        assert_eq!(status["writesBlocked"], true, "{status}");
+        assert_eq!(status["keyboardDriverModeActive"], Value::Null, "{status}");
+    }
+    rig.source.expire_for_tests();
+    for status in &refreshed(&rig) {
+        assert_eq!(status["deviceVerified"], false, "{status}");
+        // The unidentified record, as this build projects it.
+        assert_eq!(
+            status["capabilities"]["performancePresets"],
+            json!([]),
+            "{status}"
+        );
+        assert_eq!(
+            status["capabilities"]["chargeLimits"],
+            json!([]),
+            "{status}"
+        );
+    }
+    read(&rig).await;
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    rig.assert_reads_only();
+}
+
+/// A probe that finds the device, or a confirmed read, starts the count
+/// again.
+#[tokio::test]
+async fn a_found_device_or_a_read_resets_the_probe_count() {
+    let rig = Rig::new();
+    read(&rig).await;
+    for _ in 0..3 {
+        probed(&rig, false);
+        probed(&rig, false);
+        assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    }
+    probed(&rig, false);
+    probed(&rig, false);
+    read(&rig).await;
+    probed(&rig, false);
+    assert_eq!(verified(&probed(&rig, false)), VERIFIED);
+}
+
+/// A read failure on a present device changes nothing: any number of them
+/// keep the verification and owe no read.
+#[tokio::test]
+async fn read_failures_keep_the_device_verified() {
+    let rig = Rig::new();
+    failed_read(&rig).await;
+    assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
+    read(&rig).await;
+    for _ in 0..(MISSES * 3) {
+        failed_read(&rig).await;
+        assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+        assert!(rig.source.verification_read(&rig.publisher).is_none());
+    }
+    rig.assert_reads_only();
+}
+
+/// Low power admits no read: it withdraws the verification, owes no read
+/// and counts no probe miss. The resume's notice carries the verification
+/// over and owes one read.
+#[tokio::test]
+async fn low_power_withdraws_the_verification_and_counts_no_probe() {
+    let rig = Rig::new();
+    read(&rig).await;
+    probed(&rig, false);
+    probed(&rig, false);
+    low_power(&rig);
+    for _ in 0..(MISSES * 2) {
+        assert!(rig.source.verification_read(&rig.publisher).is_none());
+        assert_eq!(verified(&probed(&rig, false)), UNVERIFIED);
+    }
+    rig.custody.live.store(true, Ordering::Release);
+    notice(&rig);
+    // The two misses before low power still count; the low-power probes
+    // were not counted, so the confirmed read verifies on resume.
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    assert!(owed_read(&rig).await);
+    assert!(!owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    rig.assert_reads_only();
+}
+
+/// A session, power or suspend notice (a new lifecycle epoch) carries the
+/// verification over and owes one prompt read; a re-acquired device (a new
+/// device proof, which only a test custody changes: production's proof is
+/// fixed per process) withdraws it until that read. Either way the source owes
+/// exactly one read.
+#[tokio::test]
+async fn a_new_read_admission_owes_one_prompt_read() {
+    let rig = Rig::new();
+    read(&rig).await;
+    assert!(rig.source.verification_read(&rig.publisher).is_none());
+    let changes: [(&str, Change, [&Value; 2]); 2] = [
+        ("lifecycle notice", notice, VERIFIED),
+        ("re-acquired device", reacquired, UNVERIFIED),
+    ];
+    for (name, change, carried) in changes {
+        change(&rig);
+        assert_eq!(verified(&refreshed(&rig)), carried, "{name}");
+        let commands = sent(&rig);
+        assert!(owed_read(&rig).await, "{name}");
+        assert!(sent(&rig) > commands, "{name}");
+        assert_eq!(verified(&refreshed(&rig)), VERIFIED, "{name}");
+        assert!(!owed_read(&rig).await, "{name}");
+    }
+    rig.assert_reads_only();
+}
+
+/// After the probe withdrew the verification, the probe finding the device
+/// again owes one read once the last read job is `RETRY` old, as it is
+/// after a verified stretch with no read; that read verifies it. A device
+/// that stays missing owes none.
+#[tokio::test]
+async fn a_device_found_again_owes_one_read() {
+    let rig = Rig::new();
+    read(&rig).await;
+    rig.source.age_verification_for_tests(RETRY);
+    for _ in 0..MISSES {
+        probed(&rig, false);
+    }
+    assert!(!owed_read(&rig).await);
+    assert_eq!(verified(&probed(&rig, false)), UNVERIFIED);
+    assert!(!owed_read(&rig).await);
+    // Found, but unverified until the read.
+    assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
+    assert!(owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    assert!(!owed_read(&rig).await);
+    rig.assert_reads_only();
+}
+
+/// While withdrawn reads keep failing on a found device, probe hits owe at
+/// most one read per `RETRY`, not one per hit.
+#[tokio::test]
+async fn failing_reads_on_a_found_device_owe_one_read_per_retry() {
+    let rig = Rig::new();
+    read(&rig).await;
+    rig.source.age_verification_for_tests(RETRY);
+    for _ in 0..MISSES {
+        probed(&rig, false);
+    }
+    // Each read job opens and checks the exact identity.
+    let jobs = || rig.io.verifies.load(Ordering::Acquire);
+    let before = jobs();
+    let mut reads = 0;
+    for _ in 0..10 {
+        refreshed(&rig);
+        reads += usize::from(failed_owed_read(&rig).await);
+    }
+    assert_eq!(reads, 1);
+    let after = jobs();
+    assert!(after > before);
+    for _ in 0..10 {
+        refreshed(&rig);
+        assert!(!failed_owed_read(&rig).await);
+    }
+    assert_eq!(jobs(), after);
+    rig.source.age_verification_for_tests(RETRY);
+    refreshed(&rig);
+    assert!(failed_owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
+    rig.assert_reads_only();
+}
+
+/// A failed startup read is retried within `RETRY` while the probe finds
+/// the device, and the retry verifies it; a device the probe has not found
+/// owes no retry.
+#[tokio::test]
+async fn a_failed_startup_read_is_retried_within_the_retry_interval() {
+    let rig = Rig::new();
+    assert!(failed_owed_read(&rig).await);
+    assert!(!owed_read(&rig).await);
+    rig.source.age_verification_for_tests(RETRY);
+    probed(&rig, false);
+    assert!(!owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
+    assert!(owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    // Verified: no further read, however long.
+    rig.source.age_verification_for_tests(RETRY * 4);
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    assert!(!owed_read(&rig).await);
+    rig.assert_reads_only();
+}
+
+/// A copy of a verified status, taken while the verification held, is
+/// withdrawn once it does not: a publisher that copies the latest status
+/// cannot carry a stale verification.
+#[tokio::test]
+async fn a_copied_verified_status_is_withdrawn_with_the_verification() {
+    let ends: [(&str, Change); 2] = [("low power", low_power), ("re-acquired", reacquired)];
+    for (name, end) in ends {
+        let rig = Rig::new();
+        read(&rig).await;
+        let latest = rig.publisher.borrow().active.clone();
+        let kept = serde_json::to_value(rig.source.project_device(latest.clone())).unwrap();
+        assert_eq!(kept["deviceVerified"], true, "{name}");
+        end(&rig);
+        let withdrawn = serde_json::to_value(rig.source.project_device(latest)).unwrap();
+        assert_eq!(withdrawn["deviceVerified"], false, "{name}");
+        assert_eq!(withdrawn["writesBlocked"], true, "{name}");
+    }
+}

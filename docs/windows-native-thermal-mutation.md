@@ -4879,9 +4879,9 @@ Deviations from managed:
   - Open deviation. Managed's 1 s loop keeps its status verified, so its
     tray offers Stop whatever its refresh setting. Here, with automatic
     Stop off, nothing refreshes the class for a client: a subscription
-    status is read-only for the tray (`deviceVerified` false and
-    `writesBlocked` true while retained, `supportsFanStop` false once
-    expired), so a refresh for a subscriber could not change what it
+    status is read-only for the tray (`writesBlocked` true while retained,
+    `deviceVerified` only while the retained read's admission holds,
+    `supportsFanStop` false once expired), so a refresh for a subscriber could not change what it
     offers. With the tray's refresh at 10 s or Off, it offers Stop only
     after its own observation, and `canStop` ages out with the class 15 s
     after its query. Closing this needs a status-model or tray change

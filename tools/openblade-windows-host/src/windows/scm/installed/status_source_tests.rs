@@ -1144,3 +1144,179 @@ async fn drain_waits_for_a_stalled_observer_only_until_its_deadline() {
 fn capability_record(identified: bool) -> Value {
     Value::from(crate::service_status::capability_record::without_gpu_clock_lane(identified))
 }
+
+/// Each metadata observation is one presence probe of the read source
+/// (`ObservedStatus::publish`, `ReadSource::probed`): only the matched host
+/// with one candidate control HID finds the device. Two misses of any kind
+/// keep the verification and a candidate starts the count again; the third
+/// in a row withdraws it.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[tokio::test]
+async fn each_metadata_observation_is_one_presence_probe() {
+    use super::super::mailbox_read::{MailboxSource, ReadCustody, ReadSource};
+    use crate::discovery::performance::{
+        ReadAdmission,
+        worker_tests::{BlockAt, blocking_worker_with_authority},
+    };
+    use std::sync::atomic::AtomicUsize;
+    struct Custody;
+    impl ReadCustody for Custody {
+        fn authorize(&self) -> Option<ReadAdmission> {
+            Some(ReadAdmission {
+                lifecycle: 1,
+                generation: [7; 32],
+            })
+        }
+        fn revoke(&self) {}
+        fn retire(&self) -> io::Result<()> {
+            Ok(())
+        }
+        fn confirm_drained(&self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut held = None;
+    let reader = ReadSource::compose(Arc::new(Custody), |lease| {
+        let (worker, control) =
+            blocking_worker_with_authority(BlockAt::Verify, None, move || lease.authorize());
+        held = Some(control);
+        worker
+    });
+    let held = held.unwrap();
+    // 0 finds the device; each other value is one kind of miss.
+    let outcome = Arc::new(AtomicUsize::new(0));
+    let observed = outcome.clone();
+    let origin = InjectedStatusOrigin::new();
+    let mut source = compose_guarded_status(
+        ObservedStatus::new(move |_| {
+            let device = match observed.load(Ordering::Acquire) {
+                0 => matched(HidMetadata::Candidate),
+                1 => matched(HidMetadata::NoCandidate),
+                2 => matched(HidMetadata::Ambiguous),
+                3 => matched(HidMetadata::Unavailable),
+                4 => DeviceMetadata::Unavailable,
+                _ => DeviceMetadata::Unsupported,
+            };
+            evidence(device, Power::Battery)
+        }),
+        origin.clone(),
+        MailboxSource::compose(origin, || Ok(reader.clone())).unwrap(),
+    );
+    source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+    held.release.send(()).unwrap();
+    source
+        .observe_performance(SYSTEM, Instant::now() + Duration::from_secs(2))
+        .await
+        .unwrap()
+        .unwrap();
+    async fn probe(
+        source: &mut Box<dyn StatusSource>,
+        outcome: &AtomicUsize,
+        found: usize,
+    ) -> Value {
+        outcome.store(found, Ordering::Release);
+        let status = source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+        to_value(status).unwrap()["deviceVerified"].clone()
+    }
+    for miss in 1..=5 {
+        assert_eq!(probe(&mut source, &outcome, miss).await, true, "{miss}");
+        assert_eq!(probe(&mut source, &outcome, miss).await, true, "{miss}");
+        assert_eq!(probe(&mut source, &outcome, 0).await, true, "{miss}");
+    }
+    for miss in 1..=5 {
+        let other = miss % 5 + 1;
+        assert_eq!(probe(&mut source, &outcome, miss).await, true, "{miss}");
+        assert_eq!(probe(&mut source, &outcome, other).await, true, "{miss}");
+        assert_eq!(probe(&mut source, &outcome, miss).await, false, "{miss}");
+        // Withdrawn until a confirmed read, whatever the probe finds.
+        assert_eq!(probe(&mut source, &outcome, 0).await, false, "{miss}");
+        source
+            .observe_performance(SYSTEM, Instant::now() + Duration::from_secs(2))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(probe(&mut source, &outcome, 0).await, true, "{miss}");
+    }
+}
+
+/// A metadata observation that brought back no enumeration within its
+/// budget (a stalled observer, and every refresh while it still runs) is no
+/// presence probe: a present device whose observer stalls stays verified,
+/// and the misses around the stall still count as consecutive.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[tokio::test]
+async fn a_stalled_metadata_observation_is_no_presence_probe() {
+    use super::super::mailbox_read::{MailboxSource, ReadCustody, ReadSource};
+    use crate::discovery::performance::{
+        ReadAdmission,
+        worker_tests::{BlockAt, blocking_worker_with_authority},
+    };
+    use std::sync::atomic::AtomicUsize;
+    struct Custody;
+    impl ReadCustody for Custody {
+        fn authorize(&self) -> Option<ReadAdmission> {
+            Some(ReadAdmission {
+                lifecycle: 1,
+                generation: [7; 32],
+            })
+        }
+        fn revoke(&self) {}
+        fn retire(&self) -> io::Result<()> {
+            Ok(())
+        }
+        fn confirm_drained(&self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut held = None;
+    let reader = ReadSource::compose(Arc::new(Custody), |lease| {
+        let (worker, control) =
+            blocking_worker_with_authority(BlockAt::Verify, None, move || lease.authorize());
+        held = Some(control);
+        worker
+    });
+    let held = held.unwrap();
+    // 0 finds the device, 1 misses it, 2 stalls past the refresh budget.
+    let outcome = Arc::new(AtomicUsize::new(0));
+    let observed = outcome.clone();
+    let origin = InjectedStatusOrigin::new();
+    let mut source = compose_guarded_status(
+        ObservedStatus::new(move |_| match observed.load(Ordering::Acquire) {
+            0 => evidence(matched(HidMetadata::Candidate), Power::Battery),
+            1 => evidence(matched(HidMetadata::NoCandidate), Power::Battery),
+            _ => {
+                std::thread::sleep(REFRESH_BUDGET + Duration::from_millis(500));
+                evidence(matched(HidMetadata::Candidate), Power::Battery)
+            }
+        }),
+        origin.clone(),
+        MailboxSource::compose(origin, || Ok(reader.clone())).unwrap(),
+    );
+    source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+    held.release.send(()).unwrap();
+    source
+        .observe_performance(SYSTEM, Instant::now() + Duration::from_secs(2))
+        .await
+        .unwrap()
+        .unwrap();
+    async fn probe(
+        source: &mut Box<dyn StatusSource>,
+        outcome: &AtomicUsize,
+        found: usize,
+    ) -> Value {
+        outcome.store(found, Ordering::Release);
+        let status = source.snapshot(SYSTEM, Instant::now()).await.unwrap();
+        to_value(status).unwrap()["deviceVerified"].clone()
+    }
+    // The stalled observer and the refreshes while it still runs.
+    for _ in 0..5 {
+        assert_eq!(probe(&mut source, &outcome, 2).await, true);
+    }
+    // Let the stalled worker finish before the next completed probe.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(probe(&mut source, &outcome, 1).await, true);
+    assert_eq!(probe(&mut source, &outcome, 1).await, true);
+    assert_eq!(probe(&mut source, &outcome, 2).await, true);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(probe(&mut source, &outcome, 1).await, false);
+}

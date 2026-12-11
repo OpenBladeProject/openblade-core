@@ -139,8 +139,8 @@ public sealed partial class ServiceControlRuntimeTests
 
     // Every native frame the Rust tests recorded decodes through the strict
     // v92 codec, and carries the managed record of its composition: the
-    // identified read-only record beside a confirmed state, and managed's
-    // unavailable record without one.
+    // identified read-only record while the device is verified or a confirmed
+    // state is retained, and managed's unavailable record otherwise.
     [Fact]
     public async Task NativeLiveReadingFrames_DecodeThroughTheManagedCodec()
     {
@@ -166,10 +166,11 @@ public sealed partial class ServiceControlRuntimeTests
             ServiceStatusSnapshot status = decoded.Status;
             JsonNode expected = entry["expect"]!;
             Assert.Equal((bool?)expected["hyperBoostActive"], status.ConfirmedState?.HyperBoostActive);
-            string row = status.ConfirmedState is null ? "unidentified" : "read only";
+            bool identified = status.DeviceVerified || status.ConfirmedState is not null;
+            string row = identified ? "read only" : "unidentified";
             Assert.Equal(row, (string)expected["capabilityRow"]!);
             Assert.True(JsonNode.DeepEquals(records[row], JsonNode.Parse(json)!["status"]!["capabilities"]), name);
-            Assert.Equal(status.ConfirmedState is not null, status.Capabilities!.HyperBoostAccess is not null);
+            Assert.Equal(identified, status.Capabilities!.HyperBoostAccess is not null);
             Assert.Equal((int?)expected["fan1Rpm"], status.LiveReadings?.Fan1Rpm);
             Assert.Equal((int?)expected["fan2Rpm"], status.LiveReadings?.Fan2Rpm);
             Assert.Equal(
