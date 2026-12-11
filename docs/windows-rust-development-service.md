@@ -377,11 +377,12 @@ set, while this pair's laptop-control journal row is unsettled (managed
 `FanStopController.BlocksOrdinaryHardware`). In the native Service the fan row
 is the same per-user journal, so the fan check guards a fan job that has not
 joined; the step then does not wait for the lane. Without a verified device
-(`ReadSource::driver_mode_verified`, the published verification's own rule)
+(`ReadSource::driver_mode_verified`, the published verification)
 the step publishes `null`, sends nothing, resets the recovery latch (managed
-`TryGetVerifiedDevice` false) and stays due. Its acquire also waits, due, for
-a read within 5 s (`ReadSource::fresh_device_read`), which the Service's
-periodic verification read supplies within 15 s.
+`TryGetVerifiedDevice` false) and stays due. The verification needs no recent
+thermal read: each job captures a fresh exact-device admission and the acquire
+reads the mode back (00/84) before it writes, so the acquire keeps managed's
+15 s cadence while no other read runs.
 
 Write admission is a deliberate deviation from managed. Each job captures the
 console user's ordinary write admission, the same candidate the lifecycle tick
@@ -1269,29 +1270,33 @@ Known differences from managed:
   (`MainWindow.xaml.cs` restores the authoritative selection when the fan
   command cannot run). This is reachable now that native derives
   `writesBlocked` and reports it false on a healthy read, after a write as well.
-- The record follows the confirmed state, which native retains for 5 seconds
+- The record follows the device verification, as managed keeps its last
+  record on a verified status. The confirmed state is retained for 5 seconds
   after the last completed read (`RETENTION_WINDOW` in `mailbox_read.rs`); a
-  status refresh does not renew it. After that the status returns to the
-  Unavailable record, where managed keeps its last record. Native publishes
-  no `observationReason`, so the tray cannot retain the previous record
-  across the gap. When reads are slower than the window (live readings Off or
-  at 10 seconds, or only the tray popup asking), the record and the controls
-  it admits flicker between reads.
-- The special-key pair follows the Service's confirmed Driver mode over the
-  read source and the retained confirmed state, applied to every publication
-  (`ReadSource::project_device`, including the battery and message publishers). Managed keeps the pair while its
-  lighting port stays open, so after the 5-second retention window above, or
-  when a read finds the mode unconfirmed, native withdraws it where managed
-  keeps it, and the Agent's role passes keys through until the next
+  status refresh does not renew it. After that a verified status keeps the
+  identified record with `confirmedState` null and writes blocked, and the
+  tray shows the "current settings unavailable" message it shows for
+  managed's unknown confirmed state. Only a withdrawn verification returns
+  the Unavailable record.
+- The special-key pair follows the Service's confirmed Driver mode and the
+  device verification, applied to every publication
+  (`ReadSource::project_device`, including the battery and message
+  publishers). Managed keeps the pair while its lighting port stays open, so
+  when a read finds the mode unconfirmed, or after a session, power or
+  suspend notice until the mode is confirmed again, native withdraws it where
+  managed keeps it, and the Agent's role passes keys through until the next
   confirmation.
-- `deviceVerified` follows the retained read on every publication, a
-  subscription refresh and `getStatus` included, while the read admission it
-  was confirmed under holds (`ReadSource::project_device`). The Service owes
-  itself a read-only observation every 15 s while no client reads more often,
-  and at once under a new read admission, and withdraws the verification on
-  the third read in a row that brings back nothing. Managed keeps it across
-  session, power and suspend notices and transient read failures; native
-  withdraws it at those notices until the next read, and in low power. See
+- `deviceVerified` follows the read source's verification on every
+  publication, a subscription refresh and `getStatus` included
+  (`ReadSource::project_device`). A confirmed read verifies the device while
+  reads stay admitted under the same device proof, across session, power and
+  suspend notices and read failures, as managed's does. The metadata HID
+  enumeration at each refresh is the presence probe: its third miss in a row
+  withdraws the verification, as managed's `ObservationFailureThreshold`
+  does. The Service owes itself one read-only observation under each new
+  read admission and when the probe finds the device again, and none in
+  steady state. Native also withdraws it in low power and publishes no
+  `CheckingConnection`. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
 
 #### Diagnostic export (read-only)

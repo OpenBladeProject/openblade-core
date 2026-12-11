@@ -612,10 +612,11 @@ every saved member through the preferences capture
 Managed publishes no ownership for an unverified device
 (ServiceControlRuntime.cs 19952, 20187), which in its steady state is a lost
 one: absent, removed, or arrived again and not yet verified. Native's
-published `deviceVerified` follows the retained read and its admission
-(`ReadSource::project_device`), kept by the Service's periodic verification
-read, so it also lapses at every lifecycle notice until the next read and
-after three reads in a row bring back nothing, and it is not that condition.
+published `deviceVerified` follows the read source's verification
+(`ReadSource::project_device`): it holds across lifecycle notices and read
+failures and lapses after the third presence-probe miss in a row, as
+managed's does, but also in low power and while read custody is lost, so it
+is not that condition.
 Native masks the ownership when the custody refuses the renderer's own
 frames: the custody's sticky revocation when the device's original custody
 is lost, a retained fatal failure, the loaded origin's lifetime, or no
@@ -1159,7 +1160,7 @@ Q4: managed's restore reads no lighting. `ObserveAsync` reads it on status
 requests (ControlRequestHandler.cs 498) and on the periodic loop only when a
 thermal convergence or a pending observation is due, so the native latch
 moves only when a lighting job reads, and no periodic lighting read is added
-(the periodic device-verification read reads no lighting).
+(the read the Service owes under a new read admission reads no lighting).
 
 ### Differences from managed
 

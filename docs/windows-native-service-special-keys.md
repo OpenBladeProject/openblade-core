@@ -34,7 +34,7 @@ Each of those writes behind its own write admission, unchanged.
 | Status | `specialKeyBindingsAccess` | `writableSpecialKeySlots` |
 | --- | --- | --- |
 | Verified exact RZ09-0581 state, and its confirmed Driver mode is active | `ReadWrite` (2) | M1 to M5 (31) |
-| Anything else: Driver mode Normal or unknown, no confirmed state, an unverified status, a lost owner, or a build without the feature | null | `None` (0) |
+| Anything else: Driver mode Normal or unknown, an unverified status, a lost owner, or a build without the feature | null | `None` (0) |
 
 ## Managed source
 
@@ -52,7 +52,7 @@ Each of those writes behind its own write admission, unchanged.
   `M1 | M2 | M3 | M4 | M5` for RZ09-0528, which is the same set as `All`.
 
 The native equivalent of an open port is the Service's own confirmed Driver
-mode on a confirmed exact state. The one final step is
+mode on a verified exact device. The one final step is
 `ReadSource::project_device`, which verifies the device (below) and then calls
 `Snapshot::with_special_keys(driver_mode_confirmed())`. It runs as the last
 step of `project_beside_thermal` (subscription refresh, `getStatus`, read
@@ -62,10 +62,12 @@ the lifecycle's battery notices (one shared `rebased_battery_status`), and the
 Fan Stop and fan-curve messages. A new publisher that projects the public
 facts must end with the same step. The mode is
 `ReadSource::driver_mode_confirmed()`, bound to the current read admission and
-the 15 s validity, and the state is the status's `confirmedState`, which only
-the exact RZ09-0581 Reader produces. No member of the status itself
+the 15 s validity, and the device is the read source's verification, which
+`project_device` decides just before (below) and only the exact RZ09-0581
+Reader's confirmed read establishes. No member the status brought with it
 (`deviceVerified`, `keyboardDriverModeActive`) is read for the pair, because a
 subscription refresh is built from a base that never read the device. The
+pair does not follow `confirmedState`, which keeps its 5 s retention. The
 compiled baseline record carries the unconfirmed pair, and
 `capability_record::set_special_keys` is the only place that publishes the
 managed pair. The native Service identifies exactly one model, so the record is
@@ -85,19 +87,17 @@ time. Other compositions have no lead.
 The pair is withdrawn from the next publication when the admission changes (low
 power, a session change, a new device proof, a revoked reader or the shutdown
 drain), when the owner records the mode as unconfirmed (Indeterminate), when a
-read finds Normal (a competing controller), when the 15 s interval or the 5 s
-status retention expires, and when a read is unavailable. A status is
-republished on a refresh, so a loss is visible from the next one.
+read finds Normal (a competing controller), when the 15 s interval expires,
+and when the device verification is withdrawn. A status is republished on a
+refresh, so a loss is visible from the next one.
 
 ## Deviations from managed
 
 - Managed keeps the pair while its lighting port stays open. Native follows the
-  confirmed Driver mode and the status's confirmed state, which keeps its 5 s
-  retention, so the pair is withdrawn where managed keeps it when a read finds
-  the mode unconfirmed and from 5 s after each read until the next one: with
-  no client observing, for about 10 s of every 15 s periodic read. Without a
-  confirmed state the capability record is the unidentified one too. The
-  Agent passes keys through until the next confirmation.
+  confirmed Driver mode and the device verification, so the pair is withdrawn
+  where managed keeps it when a read finds the mode unconfirmed and after a
+  session, power or suspend notice until the owner confirms the mode under the
+  new admission. The Agent passes keys through until the next confirmation.
 - Native has no separate "lighting port open" signal. The confirmed Driver mode
   is the only retained evidence, and no new read or write was added for it.
 
@@ -105,77 +105,94 @@ republished on a refresh, so a loss is visible from the next one.
 
 Native publishes managed's `DeviceVerified` from the same final step
 (`ReadSource::project_device`, then `Snapshot::with_device_verification`).
-A publication is verified only when either its own read is fresh and admitted
-or the read source's retained read still verifies the device and the read
-admission it was confirmed under still holds. That admission ends on device
-loss or a revoked reader, in low power (no admission), on a new device proof
-and on every SCM session, power or suspend notice (a new lifecycle epoch).
+A publication is verified when either its own read is fresh and admitted or
+the read source's verification holds (`device_verification.rs`,
+`ReadSource::retained_verified`).
 
-### Periodic verification read
+Managed sets `DeviceVerified` from an observation that reads the device and
+keeps it between observations; it has no steady-state observation. It
+withdraws it on the third consecutive observation whose presence probe cannot
+find the device (`ObservationFailureThreshold` = 3, ServiceControlRuntime.cs
+573; `PublishUnavailableDeviceObservation` 18379, `ObserveFastPathAsync`
+18633) or when a transition's admission fails (`PublishFullUnavailable`).
+Misses one and two publish `CheckingConnection` and stay verified, and read
+failures on a present device never withdraw it (18583-18598 publish
+`PublishObservationUnavailable(deviceVerified: true)` after the third).
 
-Managed keeps `DeviceVerified` between observations and withdraws it on the
-third consecutive observation that cannot find the device
-(`ObservationFailureThreshold` = 3, ServiceControlRuntime.cs 573,
-`PublishUnavailableDeviceObservation`) or when a transition's admission fails
-(`PublishFullUnavailable`). Misses one and two publish `CheckingConnection`
-and stay verified.
+Native keeps it the same way:
 
-With the tray closed only the Session Agent subscribes, and a subscription
-refresh never reads, so native owes itself a read
-(`device_verification.rs`, `ReadSource::verification_read`):
-
-- The 500 ms origin tick, as its last step, runs one ordinary read-only
-  observation job (the 0D/82 thermal getters and, when due, the 00/84 query
-  that already rides it) when no read job of any caller has started for 15 s
-  (managed `ServicePeriodicObservationLoop.ObservationInterval`), and at once
-  when the read admission is new: the first tick after a session, power or
-  suspend notice or a re-acquired device re-verifies with one read, as managed
-  observes after its lifecycle and device notices. A tray observation, a
-  convergence read or a Fan Stop maintenance read defers it. It has a 5 s
-  deadline, asks for no live reading or Fan Stop class, and goes through the
-  same custody admission as every read job: none in low power, without read
-  custody or while the Fan Stop guardian blocks ordinary hardware. At
-  shutdown the tick ends with the connections it serves.
-- A confirmed read verifies the device while fewer than three read jobs in a
-  row since it brought back no reading, and for at most 50 s (three
-  intervals and the last read's deadline), so the window withdraws only where
-  those reads could not run. A failed read retains nothing and never
-  verifies. The third miss publishes the withdrawal at once.
+- A confirmed read verifies the device for as long as reads stay admitted
+  under the same device proof. It does not age. Low power and lost custody
+  admit no read, so they withdraw it, and a re-acquired device (a new device
+  proof) withdraws it until a read under the new proof. A session, power or
+  suspend notice (a new lifecycle epoch) alone carries it over, as managed
+  keeps it across those notices, while the probe is clean and reads are
+  admitted; the notice also owes the prompt read below.
+- The presence probe is the status metadata's HID enumeration
+  (`ObservedStatus::publish`, `ReadSource::probed`). It runs at every
+  subscription refresh (2 s) and `getStatus`, so whenever any client
+  subscribes, and the Session Agent always does. Every outcome other than a
+  matched host with one candidate control HID is a miss: no candidate,
+  ambiguous or unavailable HID metadata, unavailable host metadata, an
+  unsupported host, or an enumeration that brought back nothing within its
+  budget. The third miss in a row withdraws the verification until a
+  confirmed read, and a candidate or a confirmed read starts the count again.
+  Probes are not counted while reads are not admitted (low power, lost
+  custody), as `authorize()` returns none there.
+- The probe is an enumeration only. Managed's `TryGetVerifiedDevice` also
+  opens and verifies the device. Neither the probe nor the verification
+  admits a write: every write still takes its own fresh exact-device
+  admission.
+- A read failure counts nothing and never withdraws the verification.
+- The 500 ms origin tick, as its last step, owes one ordinary read-only
+  observation job (`ReadSource::verification_read`) under each new read
+  admission and once when the probe finds the device again after it withdrew
+  the verification, as managed observes after its lifecycle and device
+  notices. A read under that admission by any caller settles it, and none is
+  owed in steady state. It has a 5 s deadline, asks for no live reading or Fan
+  Stop class, and goes through the same custody admission as every read job:
+  none in low power, without read custody or while the Fan Stop guardian
+  blocks ordinary hardware. At shutdown the tick ends with the connections it
+  serves.
 - The verification outlives the read's published `confirmedState`, which
-  keeps its 5 s retention: between reads a verified status carries no
-  confirmed state and stays write-blocked.
-- The Driver-mode owner's read-only steps (requery and resolution) follow the
-  same verification (`ReadSource::driver_mode_verified`), as managed's step
-  follows `TryGetVerifiedDevice`, so the 00/84 result, and with it the
-  special-key pair, stays current between reads. Its acquire, its only
-  writer, still waits, due, for a read within 5 s
-  (`ReadSource::fresh_device_read`); the owed read lands within an interval. So a subscription refresh, `getStatus`,
-the read reply, every mutation and stored reply, the battery and lifecycle
-battery notices and the Fan Stop and fan-curve messages all carry
-`deviceVerified: true`, and with it the verified `firmware.modelNumber`,
-whenever a confirmed read under the current admission backs them. The model
-is the firmware capture's catalog model (the registry SKU, as managed's
-`WindowsFirmwareVersionSource`), never a metadata guess. Both Agents then admit
-a key from a native subscription status. Verifying never clears
-`writesBlocked`, which is derived first: a refresh without its own fresh
-read stays blocked. Withdrawing blocks writes and withholds the Driver mode.
+  keeps its 5 s retention. Past it a verified status carries the identified
+  capability record and the special-key pair with `confirmedState` null and
+  writes blocked, as managed's `PublishObservationUnavailable` keeps the
+  record of a verified status (ServiceControlRuntime.cs 19946-19990). The tray
+  reads that status as managed's verified status with an unknown confirmed
+  state: `MainViewModel` shows the "current settings unavailable" message for
+  `ConfirmedState` null or all-null alike, and every other use is null-safe.
+- The Driver-mode owner follows the same verification
+  (`ReadSource::driver_mode_verified`), as managed's step follows
+  `TryGetVerifiedDevice`. Each of its jobs captures a fresh exact-device
+  admission, and its acquire reads the mode back (00/84) before it writes, so
+  the acquire keeps managed's 15 s cadence with no periodic thermal read.
+
+So a subscription refresh, `getStatus`, the read reply, every mutation and
+stored reply, the battery and lifecycle battery notices and the Fan Stop and
+fan-curve messages all carry `deviceVerified: true`, and with it the verified
+`firmware.modelNumber`, while the verification holds. The model is the
+firmware capture's catalog model (the registry SKU, as managed's
+`WindowsFirmwareVersionSource`), never a metadata guess. Both Agents then
+admit a key from a native subscription status. Verifying never clears
+`writesBlocked`, which is derived first: a refresh without its own fresh read
+stays blocked. Withdrawing blocks writes, withholds the Driver mode and the
+special-key pair, and publishes the unidentified record once the confirmed
+state's retention has passed.
 
 Remaining deviations:
 
-- Managed keeps `DeviceVerified` across session, power and suspend notices.
-  Native withdraws it at the next publication after any notice and in low
-  power, until the read the first tick then owes confirms the device under
-  the new admission.
-- Managed counts only probe misses (device not found) and keeps the
-  verification across any number of read failures on a present device.
-  Native counts every read job that brings back no reading, and device loss
-  ends the read admission at once.
-- Managed's steady state reads nothing between its convergence and pending
-  observations; native's periodic read adds one read-only job every 15 s
-  while no client reads more often.
-- A status withdrawn while its retained read is still in the window keeps
-  its `confirmedState`; managed's unavailable status carries none. Every
-  consumer gates on `deviceVerified` first.
+- Native publishes no `CheckingConnection` (`observationReason` 1) on probe
+  misses one and two, or `RefreshingControls` (2) on read failures: it sets
+  no observation reason anywhere. The status stays verified and unchanged
+  instead.
+- Native's probe is an enumeration, and it counts each metadata observation,
+  so several clients' `getStatus` calls can reach three misses sooner than
+  managed's observations would.
+- Native withdraws the verification in low power and while read custody is
+  lost, where it admits no read.
+- Managed's verified unavailable status keeps its `confirmedState`; native's
+  keeps its 5 s retention. Every consumer gates on `deviceVerified` first.
 - `keyboardDriverModeActive` is published only on a status with its own fresh
   read, so a refresh carries null where managed publishes the mode on every
   status.
@@ -194,18 +211,27 @@ and unavailable read). Regenerate the vectors with
 directory.
 
 The verification is pinned by `device_verification_tests.rs` (a confirmed read
-verifies every refresh and keeps it blocked; device loss, a new device proof,
-a lifecycle notice and a stale read withdraw it; the owed read alone keeps it
-verified over several intervals; two misses keep it and the third withdraws
-it; a new admission owes a read at once; low power owes none) and by
+verifies every refresh and keeps it blocked; ten minutes of refreshes with no
+client read keep it, with the identified record past the confirmed state's
+retention, and owe and send nothing; two probe misses keep it and the third
+withdraws it; a candidate or a read resets the count; read failures keep it;
+low power withdraws it and counts no probe; a lifecycle notice carries it over
+and a new device proof withdraws it, each owing one read; a device found again
+owes one read), by `status_source_tests`
+(`each_metadata_observation_is_one_presence_probe`: every metadata outcome
+reaches the probe), by the Driver-mode owner tests (the acquire needs no recent
+thermal read; five minutes with no client read keep the mode and the pair
+current at the 15 s cadence with no mailbox read) and by
 `writes_blocked_tests.rs` (verifying never clears a block). The Rust test
 `native_subscription_frames_match_the_recorded_managed_agent_input` records a
-verified subscription refresh after a Driver-mode read and its withdrawal after
-a session notice into
+verified subscription refresh after a Driver-mode read, the still verified
+refresh after a session notice that withholds the pair, and the refresh after
+three probe misses that withdraws the verification into
 `tools/openblade-windows-host/tests/data/special-key-native-subscription-frames.json`
 (regenerate with `OPENBLADE_REGENERATE_NATIVE_SPECIAL_KEY_FRAMES`), and
 `ServiceReactiveLightingLoopTests.NativeSubscriptionFramesControlSpecialKeyInputAdmission`
 decodes them through the managed codec into the real loop: the managed Agent
-admits M1 to M5 for RZ09-0581 from the first and none from the second. The
+admits M1 to M5 for RZ09-0581 from the first and none from the others, and
+keeps the verified RZ09-0581 device kind until the third. The
 native Agent's decode reads the same frames
 (`the_native_service_s_recorded_subscription_frames_admit_as_managed_does`).
