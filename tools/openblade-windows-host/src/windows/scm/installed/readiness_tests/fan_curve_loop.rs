@@ -277,7 +277,9 @@ async fn a_competing_controller_or_an_external_fan_change_stops_the_curve() {
 
 /// Battery has no native fan recipe: the loop writes nothing there and the
 /// fans keep their last targets (a documented deviation). Back on AC the
-/// lifecycle re-enters the curve at maximum and the loop steps again.
+/// power-source reconciliation finds the curve still running over the
+/// owner's manual fans and writes nothing; the loop, reset while it was not
+/// admitted, then steps again.
 #[tokio::test]
 async fn battery_writes_nothing_and_external_power_resumes_the_curve() {
     let (rig, script) = entered().await;
@@ -292,9 +294,14 @@ async fn battery_writes_nothing_and_external_power_resumes_the_curve() {
     // Not admitted: nothing is sampled, as managed computes nothing then.
     assert_eq!((writes(&rig), script.samples()), (written, samples));
     assert_eq!(saved_fan_control(&rig), curve());
+    let sent = targets(&rig).len();
     replug(&rig, ac);
     tick(&rig).await;
     observe(&rig, 3).await;
+    assert_eq!(
+        (targets(&rig).len(), last_pair(&rig)),
+        (sent, Some([37, 30]))
+    );
     step(&rig, &script, Some(80), Some(70)).await;
     assert_eq!(last_pair(&rig), Some([48, 36]));
     rig.stop().await;
@@ -528,15 +535,33 @@ async fn an_expired_publication_keeps_the_curve_stepping() {
 }
 
 /// A fail-safe maximum the fans already run writes nothing again, but its
-/// notice is still published.
+/// notice is still published. The loop's first admitted run writes its
+/// targets even when they equal the entry's, as managed's first run after
+/// a curve entry does.
 #[tokio::test]
 async fn a_fail_safe_at_the_current_maximum_still_publishes_its_notice() {
     let (rig, script) = entered().await;
     assert_ne!(message(&rig).await, FAN_CURVE_CPU_UNAVAILABLE);
     let written = writes(&rig);
     step(&rig, &script, None, Some(50)).await;
-    assert_eq!(writes(&rig), written);
+    assert!(writes(&rig) > written);
+    assert_eq!(last_pair(&rig), Some([54, 54]));
     assert_eq!(message(&rig).await, FAN_CURVE_CPU_UNAVAILABLE);
+    let source = rig.source.lock().await;
+    let active = source.publications().unwrap().borrow().active.clone();
+    drop(source);
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    let written = writes(&rig);
+    let curved = rig
+        .held(
+            HeldClock::Keep,
+            rig.runtime.maintain_fan_curve(&mailbox, || active.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(writes(&rig), written);
+    assert!(curved.snapshot.is_none());
+    assert_eq!(curved.message, Some(FAN_CURVE_CPU_UNAVAILABLE));
     rig.stop().await;
 }
 
@@ -610,5 +635,108 @@ async fn an_explicit_request_over_a_running_curve_reenters_at_maximum() {
     let reply = rig.request(fan_override(102, Some(2), curve())).await;
     assert_eq!(reply["result"]["status"], 1, "{reply}");
     assert_eq!(last_pair(&rig), Some([54, 54]));
+    rig.stop().await;
+}
+
+/// Fans moved to Automatic and back to manual outside OpenBlade, both
+/// observed, are not OpenBlade's: a rule report does not match them as the
+/// running curve, although its own reading shows the saved manual mode. It
+/// enters the curve again at maximum, and the loop then steps from there
+/// (managed `ExactFanControlOwnership.ObserveTopology`).
+#[tokio::test]
+async fn a_rule_report_over_an_observed_external_fan_change_reenters_at_maximum() {
+    let (rig, script) = entered().await;
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    moved(&rig, 0, 0);
+    observe(&rig, 2).await;
+    moved(&rig, 0, 1);
+    observe(&rig, 3).await;
+    // Not admitted while the fans are not OpenBlade's own.
+    let (written, samples) = (writes(&rig), script.samples());
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!((writes(&rig), script.samples()), (written, samples));
+    let sent = targets(&rig).len();
+    report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!(targets(&rig)[sent..], [[1, 54], [2, 54]]);
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1, 1]);
+    observe(&rig, 4).await;
+    // The same sample steps again from the entry's maximum.
+    skip(4).await;
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    // A fail-safe writes the maximum the fans no longer run.
+    let written = writes(&rig);
+    step(&rig, &script, None, Some(50)).await;
+    assert!(writes(&rig) > written);
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    assert_eq!(message(&rig).await, FAN_CURVE_CPU_UNAVAILABLE);
+    rig.stop().await;
+}
+
+/// After a run that was not admitted the record's targets are not trusted,
+/// as managed's `ClearLastFanCurveTargets`: a fail-safe maximum equal to them
+/// is written again before its notice stands.
+#[tokio::test]
+async fn a_fail_safe_after_a_run_not_admitted_writes_the_maximum_again() {
+    let (rig, script) = entered().await;
+    step(&rig, &script, None, Some(50)).await;
+    let written = writes(&rig);
+    step(&rig, &script, None, Some(50)).await;
+    assert_eq!(writes(&rig), written);
+    suspend(&rig);
+    step(&rig, &script, None, Some(50)).await;
+    assert_eq!(writes(&rig), written);
+    resume(&rig);
+    tick(&rig).await;
+    observe(&rig, 2).await;
+    let written = writes(&rig);
+    step(&rig, &script, None, Some(50)).await;
+    assert!(writes(&rig) > written);
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    assert_eq!(message(&rig).await, FAN_CURVE_CPU_UNAVAILABLE);
+    rig.stop().await;
+}
+
+/// Firmware observed back in Automatic while another console user is
+/// active: activating the owner's user again applies over drift, and the
+/// running-curve match does not hold over Automatic fans, so it enters the
+/// curve again at maximum.
+#[tokio::test]
+async fn an_activation_over_observed_automatic_fans_reenters_at_maximum() {
+    const OTHER: &str = "S-1-5-21-111-222-333-1002";
+    let (rig, _script) = entered().await;
+    *rig.custody.current_sid.lock().unwrap() = OTHER.to_owned();
+    rig.custody.lifecycle.ingress(SESSION_CHANGE, 5);
+    tick(&rig).await;
+    moved(&rig, 0, 0);
+    observe(&rig, 2).await;
+    let sent = targets(&rig).len();
+    *rig.custody.current_sid.lock().unwrap() = SID.to_owned();
+    rig.custody.lifecycle.ingress(SESSION_CHANGE, 5);
+    tick(&rig).await;
+    assert_eq!(targets(&rig)[sent..], [[1, 54], [2, 54]]);
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1, 1]);
+    assert_eq!(owed(&rig), None);
+    rig.stop().await;
+}
+
+/// As above, with Automatic first shown by the activation's own reading:
+/// the drift tracker still owned the manual fans before it, so only the
+/// reading's Automatic fans keep the match from holding.
+#[tokio::test]
+async fn an_activation_reading_automatic_fans_reenters_at_maximum() {
+    const OTHER: &str = "S-1-5-21-111-222-333-1002";
+    let (rig, _script) = entered().await;
+    *rig.custody.current_sid.lock().unwrap() = OTHER.to_owned();
+    rig.custody.lifecycle.ingress(SESSION_CHANGE, 5);
+    tick(&rig).await;
+    moved(&rig, 0, 0);
+    let sent = targets(&rig).len();
+    *rig.custody.current_sid.lock().unwrap() = SID.to_owned();
+    rig.custody.lifecycle.ingress(SESSION_CHANGE, 5);
+    tick(&rig).await;
+    assert_eq!(targets(&rig)[sent..], [[1, 54], [2, 54]]);
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1, 1]);
     rig.stop().await;
 }

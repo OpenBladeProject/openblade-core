@@ -652,6 +652,10 @@ pub(super) struct Transition {
     resume: bool,
     now: Instant,
     decided: Mutex<Option<Option<Exclusion>>>,
+    /// Whether the tracker owned the manual fans before this decision read
+    /// them (`owned_manual_fans`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    owned_fans: std::sync::atomic::AtomicBool,
     #[cfg(any(
         feature = "service-thermal-convergence-v1",
         feature = "service-fan-curve-v1"
@@ -671,6 +675,8 @@ impl Transition {
             resume,
             now,
             decided: Mutex::new(None),
+            #[cfg(feature = "service-fan-curve-v1")]
+            owned_fans: std::sync::atomic::AtomicBool::new(false),
             #[cfg(any(
                 feature = "service-thermal-convergence-v1",
                 feature = "service-fan-curve-v1"
@@ -742,11 +748,18 @@ impl Transition {
         if let Some(decision) = *decided {
             return Ok(decision);
         }
-        let mut decision = self
-            .tracker
-            .lock()
-            .map_err(|_| std::io::ErrorKind::Other)?
-            .decide(reading, next, self.mode, self.resume, self.now);
+        let mut decision = {
+            let mut tracker = self.tracker.lock().map_err(|_| std::io::ErrorKind::Other)?;
+            // Taken before the reading is judged: `Tracker::decide` makes
+            // fans that show the saved mode OpenBlade's own again, which
+            // clears a change seen outside OpenBlade.
+            #[cfg(feature = "service-fan-curve-v1")]
+            self.owned_fans.store(
+                tracker.owns_manual_fans(),
+                std::sync::atomic::Ordering::Release,
+            );
+            tracker.decide(reading, next, self.mode, self.resume, self.now)
+        };
         // The observation takes no tracker lock, but this decision's own
         // guard is held across it on purpose: a second step of the
         // reconciliation then waits for this verdict, as it would wait for
@@ -771,6 +784,14 @@ impl Transition {
         }
         *decided = Some(decision);
         Ok(decision)
+    }
+    /// Whether the tracker owned the manual fans, with no fan change seen
+    /// outside OpenBlade, before this reconciliation's decision: managed
+    /// `ExactFanControlOwnership` as it stood when the reconciliation read
+    /// the fans. False before any step decided.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn owned_manual_fans(&self) -> bool {
+        self.owned_fans.load(std::sync::atomic::Ordering::Acquire)
     }
     /// The exclusion a step decided, `None` before any step decided.
     pub(super) fn exclusion(&self) -> Option<Exclusion> {

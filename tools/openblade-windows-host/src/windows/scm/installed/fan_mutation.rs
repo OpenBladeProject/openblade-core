@@ -489,31 +489,82 @@ const FAN_HANDBACK_OWED: &str = "Fan intent was not stored: OpenBlade still owns
 impl FanPermit {
     /// Whether a reconciliation of the saved ManualCurve `settings` finds a
     /// running curve over the manual fans of `baseline`: this user's fan
-    /// owner, not handed back, wrote exactly those settings, so its record is
-    /// that curve's. The class is not compared: the loop steps on every
-    /// external class. A curve entry from any other state, a changed curve and
-    /// an explicit request are not matched. A loop step never asks: it
-    /// resolves its own targets first.
+    /// owner exactly owns a curve (`exactly_owned_curve`) and wrote exactly
+    /// those settings, so its record is that curve's. The fans count as
+    /// OpenBlade's own as the tracker stood before this reconciliation's
+    /// reading was judged (`Transition::owned_manual_fans`): that judgment
+    /// makes fans showing the saved mode OpenBlade's own again, which would
+    /// adopt a fan change made outside OpenBlade. The class is not compared:
+    /// the loop steps on every external class. A curve entry from any other
+    /// state, a changed curve and an explicit request are not matched. A loop
+    /// step never asks: it resolves its own targets first.
     #[cfg(feature = "service-fan-curve-v1")]
-    fn curve_running(&self, settings: &Value, baseline: ObservedPerformance) -> bool {
+    fn curve_running(&self, settings: &Value, baseline: ObservedPerformance) -> io::Result<bool> {
         if self.reconcile.is_none() || baseline.projection().1 == 0 {
-            return false;
+            return Ok(false);
         }
-        let Ok(prior) = self.prior.lock() else {
-            return false;
+        let fans_owned = self
+            .transition
+            .as_ref()
+            .is_some_and(|transition| transition.owned_manual_fans());
+        let prior = self.prior.lock().map_err(|_| io::ErrorKind::Other)?;
+        let Some(owner) = prior.as_ref() else {
+            return Ok(false);
         };
-        prior.as_ref().is_some_and(|owner| {
-            owner.owned.load(Ordering::Acquire)
-                && !owner.release.load(Ordering::Acquire)
-                && owner.sid == self.sid
-                && owner.session == self.session
-                && owner.selected.lock().is_ok_and(|selected| {
-                    selected
-                        .as_ref()
-                        .is_some_and(|(_, saved)| saved == settings)
-                })
-        })
+        Ok(
+            exactly_owned_curve(owner, fans_owned)?.is_some_and(|curve| {
+                curve.sid == self.sid
+                    && curve.session == self.session
+                    && curve.settings == *settings
+            }),
+        )
     }
+    /// The curve this permit holds as the fan owner: its v4 record names the
+    /// curve with its targets, it has not been handed back, and its store
+    /// still owes the handback.
+    #[cfg(feature = "service-fan-curve-v1")]
+    fn held_curve(&self) -> io::Result<Option<CurveOwner>> {
+        if !self.owned.load(Ordering::Acquire)
+            || self.release.load(Ordering::Acquire)
+            || !self.storage.outstanding_fan()
+        {
+            return Ok(None);
+        }
+        let record = self.record.lock().map_err(|_| io::ErrorKind::Other)?;
+        let Some(record) = record.as_ref().filter(|record| record.intent.curve()) else {
+            return Ok(None);
+        };
+        let Some(targets) = record.targets else {
+            return Ok(None);
+        };
+        let selected = self.selected.lock().map_err(|_| io::ErrorKind::Other)?;
+        let Some((_, settings)) = selected.as_ref() else {
+            return Ok(None);
+        };
+        Ok(Some(CurveOwner {
+            sid: self.sid.clone(),
+            session: self.session,
+            request: self.request.clone(),
+            settings: settings.clone(),
+            targets,
+            storage: self.storage.clone(),
+        }))
+    }
+}
+/// Managed `IsExactFanIntentOwned` for a running ManualCurve, the one rule
+/// the loop's admission (`Runtime::owned_curve`) and a reconciliation's
+/// running-curve match (`FanPermit::curve_running`) share: `owner` holds a
+/// curve (`FanPermit::held_curve`), and a reading confirmed its manual fans
+/// as OpenBlade's own with no fan change outside OpenBlade since
+/// (`fans_owned`, `Tracker::owns_manual_fans`). Managed clears the curve's
+/// targets whenever it observes unowned fans; without this the loop would
+/// trust targets the fans no longer run.
+#[cfg(feature = "service-fan-curve-v1")]
+fn exactly_owned_curve(owner: &FanPermit, fans_owned: bool) -> io::Result<Option<CurveOwner>> {
+    if !fans_owned {
+        return Ok(None);
+    }
+    owner.held_curve()
 }
 impl Permit for FanPermit {
     fn thermal_fenced(&self, budget: std::time::Duration) -> bool {
@@ -790,7 +841,7 @@ impl Permit for FanPermit {
                 .curve_targets
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)? = Some(targets.pair);
-        } else if intent.is_some_and(FanIntent::curve) && self.curve_running(&settings, baseline) {
+        } else if intent.is_some_and(FanIntent::curve) && self.curve_running(&settings, baseline)? {
             // Managed `FanModeMatches` (`InitiallyMatching`): the fans already
             // run this curve, so the reconciliation writes nothing to them
             // and the loop keeps stepping.
@@ -1369,34 +1420,21 @@ impl Runtime {
     }
 }
 impl Runtime {
-    /// The live fan owner when it is a ManualCurve entry or step that still
-    /// owns its manual fans: its v4 record names the curve, it has not been
-    /// handed back, and its store still owes the handback. Only such an
-    /// owner's fans are the curve's to step (managed `IsExactFanIntentOwned`
-    /// with `ManualCurve`); the loop also requires the drift tracker's own
-    /// manual fans.
+    /// The live fan owner's curve (`FanPermit::held_curve`): a ManualCurve
+    /// entry or step not yet handed back. A poisoned owner lock reads as none.
     #[cfg(feature = "service-fan-curve-v1")]
     pub(super) fn curve_owner(&self) -> Option<CurveOwner> {
         let owner = self.fan_owner.borrow().clone()?;
-        if !owner.owned.load(Ordering::Acquire)
-            || owner.release.load(Ordering::Acquire)
-            || !owner.storage.outstanding_fan()
-        {
-            return None;
-        }
-        let record = owner.record.lock().ok()?.clone()?;
-        if !record.intent.curve() {
-            return None;
-        }
-        let (_, settings) = owner.selected.lock().ok()?.clone()?;
-        Some(CurveOwner {
-            sid: owner.sid.clone(),
-            session: owner.session,
-            request: owner.request.clone(),
-            settings,
-            targets: record.targets?,
-            storage: owner.storage.clone(),
-        })
+        owner.held_curve().ok().flatten()
+    }
+    /// The curve the loop may step: the live owner's, exactly owned now
+    /// (`exactly_owned_curve` with the drift tracker as it stands). A
+    /// poisoned lock reads as none, which the loop does not admit.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn owned_curve(&self) -> Option<CurveOwner> {
+        let owner = self.fan_owner.borrow().clone()?;
+        let fans_owned = self.drift.lock().ok()?.owns_manual_fans();
+        exactly_owned_curve(&owner, fans_owned).ok().flatten()
     }
 }
 impl Runtime {

@@ -11,7 +11,9 @@
 //! outside the operation gate (`ReadSource::fan_curve_temperatures`),
 //! filters them once (`fan_curve::Filter`) and computes the targets the
 //! owner's saved curve gives. Targets equal to the owner's are not
-//! rewritten. Otherwise, under the gate, the step is an ordinary fan write
+//! rewritten unless the loop reset since its last applied step (managed
+//! `ClearLastFanCurveTargets`), so a run admitted again writes once even
+//! where its targets equal the record's. Otherwise, under the gate, the step is an ordinary fan write
 //! (`Runtime::apply_fan_locked`): a reconciliation of saved intent at the
 //! external classes, with every per-write admission, readback and
 //! stop-on-ambiguity path, a drift decision that preserves external changes,
@@ -33,9 +35,8 @@
 //!   vendor battery path writes Balanced DC (`06/00`), a state pair native's
 //!   codec does not admit (docs/fan-power-source-policy.md). So on battery
 //!   the loop writes nothing, the fans keep their last curve targets, and
-//!   neither an explicit Automatic request, Stop nor a low-power boundary
-//!   hands them back: Stop keeps the owner's evidence and reports the
-//!   hand-back unconfirmed. External power resumes the curve, and a hand-back
+//!   neither an explicit Automatic request nor Stop hands them back: Stop
+//!   keeps the owner's evidence and reports the hand-back unconfirmed. External power resumes the curve, and a hand-back
 //!   then succeeds. The power gate is not widened.
 //! - A run that gets no sample within [`SAMPLE_BUDGET`] writes nothing; once
 //!   no sample has arrived for [`STALE_SAMPLE`] the run treats the CPU
@@ -45,10 +46,15 @@
 //! - Unclassified external power writes nothing: a native reconciliation
 //!   applies saved intent only on a classified class, where managed admits
 //!   the curve with fresh AC presence.
-//! - The halt after an uncertain step ends at any fresh non-curve owner, a
-//!   reconciliation's curve entry included, where managed names an
-//!   explicit fan action. Either write passes the full admission and needs
-//!   the store's fence settled first.
+//! - The halt after an uncertain step ends at any fresh owner this loop
+//!   did not make, where managed names an explicit fan action. Besides an
+//!   explicit request, that is a reconciliation's curve entry, which happens
+//!   only where no running curve matches (`FanPermit::curve_running`): the
+//!   saved curve changed, the fans read Automatic, the owner is gone, was
+//!   handed back or is another user's, or the drift tracker did not own the
+//!   manual fans before the reconciliation's reading, as after a fan change
+//!   outside OpenBlade. Either write passes the full admission and needs the
+//!   store's fence settled first.
 use super::super::fan::{CurveOwner, CurveSample, curve_targets};
 use super::*;
 use crate::installed::readiness::mailbox_read::ReadSource;
@@ -120,6 +126,11 @@ pub(in super::super) struct Loop {
     /// submitted without confirmation: nothing is written until another fan
     /// write establishes an owner that is neither.
     halted: RefCell<Option<[String; 2]>>,
+    /// Whether the owner's record targets are not known to run: set at the
+    /// start and at every reset, cleared by an applied step. While it holds a
+    /// run writes even targets equal to the record's, the fail-safe maximum
+    /// included, as managed writes after `ClearLastFanCurveTargets`.
+    stale: Cell<bool>,
 }
 
 impl Loop {
@@ -131,6 +142,7 @@ impl Loop {
             filter: RefCell::new(Filter::new()),
             sampled: Cell::new(None),
             halted: RefCell::new(None),
+            stale: Cell::new(true),
         }
     }
     /// The reader's workers.
@@ -139,10 +151,11 @@ impl Loop {
         Self::new(Box::new(Workers))
     }
     /// Managed `ClearLastFanCurveTargets`: the next admitted run seeds the
-    /// filter again.
+    /// filter again and writes its targets even when they equal the record's.
     fn reset(&self) {
         self.filter.borrow_mut().reset();
         self.sampled.set(None);
+        self.stale.set(true);
     }
     /// Whether the halt still holds for the owner `request`: it ends at a
     /// fresh owner that no step of this loop made. No step runs while it
@@ -246,7 +259,8 @@ impl Runtime {
     /// Managed's preconditions for the curve owner, read without the device:
     /// the gate clear and no lifecycle cause owed, Fan Stop holding nothing,
     /// a live curve owner whose pair has settled its startup and debts, its
-    /// store unfenced, its manual fans OpenBlade's own and confirmed, HyperBoost
+    /// store unfenced, its manual fans exactly owned (`Runtime::owned_curve`,
+    /// the rule a reconciliation's running-curve match shares) and confirmed, HyperBoost
     /// confirmed inactive, no potential competing controller and no battery.
     /// `None` resets the loop.
     ///
@@ -270,16 +284,12 @@ impl Runtime {
         if self.fan_stop_holds_fans() {
             return None;
         }
-        let owner = self.curve_owner()?;
+        let owner = self.owned_curve()?;
         let key = (owner.sid.clone(), owner.session);
         let admitted = !loop_.halted_for(&owner.request)
             && !self.starting(&owner.sid)
             && self.debt(&key) == Debt::Settled
             && !owner.storage.pending()
-            && self
-                .drift
-                .lock()
-                .is_ok_and(|tracker| tracker.owns_manual_fans())
             && reader.confirmed_manual_fans()
             && reader.confirmed_hyper_boost() == Some(false)
             && !status.names_potential_controllers()
@@ -344,7 +354,9 @@ impl Runtime {
         };
         // Managed: targets equal to the last applied ones are not rewritten.
         // A fail-safe maximum already applied still publishes its notice.
-        if targets.pair == owner.targets {
+        // After a reset the record's targets are not trusted: the fans may
+        // have left them while the curve was not admitted.
+        if !loop_.stale.get() && targets.pair == owner.targets {
             return Ok(Curved {
                 snapshot: None,
                 message: targets.fail_safe.then(|| fail_safe_message(&raw)),
@@ -426,6 +438,7 @@ impl Runtime {
                 .curve_owner()
                 .is_some_and(|owner| owner.request == request);
         if applied {
+            loop_.stale.set(false);
             return Ok(Curved {
                 snapshot: stepped.and_then(|stepped| stepped.snapshot),
                 message: targets.fail_safe.then(|| fail_safe_message(&raw)),

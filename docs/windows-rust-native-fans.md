@@ -250,18 +250,24 @@ restart). Entry writes both fans at 5400 RPM, the state pair first over
 Automatic fans, as managed's explicit request and restart recovery do.
 Saved performance under a manual fan intent is stored for the return to
 Automatic, as under Fixed. A reconciliation over a running curve, such as a
-later rule report, whose saved curve equals the one the live curve owner
-wrote finds the fans matching, as managed `FanModeMatches` does: it
-writes no fan setter, and the loop keeps stepping.
+later rule report, finds the fans matching, as managed `FanModeMatches`
+does, when its reading shows manual fans, the live curve owner of the same
+user wrote the same saved curve, and the drift tracker owned those manual
+fans before this reading was judged. It then writes no fan setter, and the
+loop keeps stepping. Fans changed outside OpenBlade are not adopted: after
+an observed change, even one back to manual, the reconciliation enters the
+curve again at 5400 RPM. The loop's admission uses the same ownership rule
+(`exactly_owned_curve`, managed `IsExactFanIntentOwned`).
 
 The readiness serve loop starts one run every second
 (`fan_curve_loop.rs`, managed `ServiceFanCurveLoop`). A run writes only
 while all of these hold: the low-power gate is clear and no lifecycle
 transition is pending; Fan Stop holds no fans; the in-process fan owner is
 a v4 curve record with its targets, owned and not released; the session's
-startup is settled and its store is not pending; the drift tracker owns the
-manual fans and the reader's last thermal observation confirms them and
-confirms HyperBoost inactive; no potential controller is named; and the
+startup is settled and its store is not pending; the curve is exactly owned
+(the matching rule above: the tracker owns the manual fans), and the
+reader's last thermal observation confirms them and confirms HyperBoost
+inactive; no potential controller is named; and the
 power source is not battery. The confirmed fans and HyperBoost come from
 that retained observation, as managed's retained confirmed state does, not
 from the publication, which drops them 5 s after its read while a client
@@ -272,7 +278,10 @@ reading without power-down evidence, CPU at or above 95 C or GPU at or
 above 87 C forces both fans to 5400 RPM with managed's fail-safe message. Otherwise the filtered sample (5 s smoothing, 3 C falling
 deadband) selects the targets the saved curve gives, resolved afresh from
 saved settings. Targets equal to the owner's are not rewritten; a fail-safe
-maximum the fans already run still publishes its message.
+maximum the fans already run still publishes its message. As managed's
+`ClearLastFanCurveTargets`, the loop trusts the owner's targets only after
+a step it applied: its first admitted run, and the first after any run
+that was not admitted, writes even targets equal to them.
 
 A step is an ordinary fan write (`Runtime::apply_fan_locked`): a
 reconciliation of saved intent at the external classes, under the gate
@@ -286,11 +295,12 @@ or at its first refusal. A step is bounded by the reconciliation budget.
 A step that may have been submitted without confirmation halts the loop.
 Nothing is replayed, the store's fence is reconciled read-only as for every
 writer, and Stop refuses while it stands. The halt ends only when another
-fan write establishes an owner the loop did not make. Stop and a confirmed
-low-power boundary hand an owned curve back to Automatic through the owned
-cleanup, at the record's own targets and selector, and leave the saved
-ManualCurve intent unchanged. That cleanup is admitted as every owner's is;
-the closed step scope does not refuse it.
+fan write establishes an owner the loop did not make. Stop hands an owned
+curve back to Automatic through the owned cleanup, at the record's own
+targets and selector, and leaves the saved ManualCurve intent unchanged.
+That cleanup is admitted as every owner's is; the closed step scope does
+not refuse it. A confirmed low-power boundary leaves owned manual fans as
+they are and reports nothing.
 
 Deviations from managed:
 
@@ -300,17 +310,21 @@ Deviations from managed:
   native does not admit ([fan power-source policy](fan-power-source-policy.md)).
   On battery the loop therefore writes nothing and the fans keep their last
   curve targets. An explicit Automatic request stores its intent and writes
-  nothing, and Stop and a low-power boundary keep the owner's evidence and
-  report the hand-back unconfirmed. External power resumes the curve, and a
-  hand-back then succeeds. Admitting a battery hand-back needs its own
-  evidence review.
+  nothing, and Stop keeps the owner's evidence and reports the hand-back
+  unconfirmed. External power resumes the curve, and a hand-back then
+  succeeds. Admitting a battery hand-back needs its own evidence review.
 - A run that gets no sample within 2 s writes nothing. Once no sample has
   arrived for 10 s, the run treats the CPU as unavailable and writes the
   fail-safe maximum. Managed's source always answers.
 - Unclassified external power writes nothing, as for every native
   reconciliation of saved intent.
-- The halt ends at any fresh owner the loop did not make, a reconciliation's
-  curve entry included, where managed names an explicit fan action.
+- The halt ends at any fresh owner the loop did not make, where managed
+  names an explicit fan action. Besides an explicit request, that is a
+  reconciliation's curve entry, which happens only where no running curve
+  matches: the saved curve changed, the fans read Automatic, the owner is
+  gone, was handed back or is another user's, or the drift tracker did not
+  own the manual fans before the reconciliation's reading, as after a fan
+  change outside OpenBlade.
 - A step stopped between its two setters, by Stop for example, leaves one
   channel at the new target and its journal row unsettled. The loop halts,
   and Stop refuses to hand the fans back ("Fan submission remains
