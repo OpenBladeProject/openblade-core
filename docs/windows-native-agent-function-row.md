@@ -29,7 +29,7 @@ through.
 | `session_native/function_row/host.rs` | The hook and worker threads, their retirement and the proof required before installing again. |
 | `session_native/function_row/effects.rs` | The action effects of this stage. |
 | `session_native/function_row/display_brightness.rs` | The display brightness keys and the Tray brightness OSD. |
-| `session_native/display_query/brightness_port.rs` | The Display endpoint's route to its manual brightness write. |
+| `session_native/display_query/brightness_port.rs` | The Display endpoint's route to its brightness write. |
 | `openblade-platform-windows::tray_message` | One registered Tray window message and its broadcast post. |
 | `openblade_windows_host::session_events` | The managed Tray message names and the performance notification encoding. |
 | `session_native/function_row.rs` | The role lifetime and the admission renewal. |
@@ -184,18 +184,40 @@ never submitted and every press and repeat takes the WMI route:
   managed `WmiDisplayBrightnessController.SelectAdjacentLevel` does
   (`brightness::select_level`). At either end of the range nothing is
   submitted and nothing is shown.
-- The step is the Display endpoint's manual brightness operation, not a second
-  WMI writer: the same `BrightnessOwner` worker, write gate, recovery
-  checkpoint, fresh power and fence admission, confirming readback and reply
-  query as `setBrightness`. A key names no power source, so any trusted manual
-  power context admits it.
+- The step uses the Display endpoint's brightness write, not a second WMI
+  writer: the same `BrightnessOwner` worker, write gate, recovery checkpoint,
+  fresh power and fence admission, confirming readback and reply query as
+  `setBrightness`.
+- The step is not a manual operation. Managed steps outside
+  `DisplayAutomationCoordinator`, so native records no manual hold, keeps
+  automation's baseline, ownership, last source and pause, cancels no
+  transition and waits for a running one at the gate. The next transition
+  applies its own target over the step, as managed does. While the step may
+  submit, the checkpoint also records `AutomaticWritesPaused` and
+  `UncertainBrightness`, so a restart after a crash mid-step loads paused
+  with brightness unresolved, as after a manual write.
+- With no power source on record, a confirmed source becomes the record's
+  source, as managed observation of that status records it. Under manual
+  external power with no source on record, a record without a hold is not
+  admitted, so the key is refused and nothing changes.
 - The Display endpoint publishes its writer to the role through
-  `BrightnessPort` after it claims the Display pipe and withdraws it before
-  draining the worker. Without a published route a key reports `Unsupported`.
-- A step that may have been submitted without confirmation pauses every
-  brightness write, the keys included, until an explicit read, exactly as an
-  unconfirmed `setBrightness` does. The action reports `PossiblySubmitted`,
-  so the hook run retires uncleanly.
+  `BrightnessPort` after it claims the Display pipe, and withdraws it before
+  draining the worker (`display_query::lifetime`). Without a published route
+  a key reports `Unsupported`. The endpoint sets its stop on every serving
+  exit before the drain, so a step that copied the route just before the
+  withdrawal is refused by `Writer::stopping` or the write fence.
+
+Two choices are stricter than managed, which checks neither:
+
+- A key needs a trusted manual power context, as `setBrightness` does.
+- A step that may have been submitted without confirmation pauses automatic
+  writes and every brightness write, the keys included, until an explicit
+  read, as an unconfirmed `setBrightness` does, but without a manual hold.
+  The action reports `PossiblySubmitted`, so the hook run retires
+  uncleanly.
+
+The rest follow managed:
+
 - A failed step ends that press's repeats, as managed drops its route when the
   controller throws. The next press steps again.
 - Only a confirmed change shows the OSD, with the readback level. Failures are
@@ -270,7 +292,8 @@ data directory and run the managed test.
 
 ## Not matched yet
 
-- Fn observation, so no press is admitted.
+- Fn observation, so no press is admitted and the display brightness keys
+  stay unreachable in the installed role. Porting it is the next slice.
 - A native Service status feed that carries Driver mode. Only a Service built
   with the unadmitted read feature reads the mode, and only into the status of
   its fresh read job (see
@@ -282,9 +305,6 @@ data directory and run the managed test.
 - Every effect except the display brightness keys, including the Service
   commands. The display keys always take the WMI route because the Service
   display-brightness usage is not admitted.
-- Managed's Fn WMI fallback leaves display automation alone. The native step is
-  a manual brightness operation, so a key press sets the manual hold that a
-  `setBrightness` sets.
 - The performance shortcut notification, which needs Fn+P.
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior. The recorded default profile does not exercise it.
