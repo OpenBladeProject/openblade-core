@@ -67,7 +67,8 @@ pub(super) enum Fans {
     Automatic,
     /// Manual fans native has a recipe for.
     Manual,
-    /// Manual fans without a native recipe: ManualCurve, Stop, a battery
+    /// Manual fans without a native recipe: ManualCurve without
+    /// `service-fan-curve-v1`, Stop, a battery
     /// class, or a destination other than Balanced or Performance
     /// (`fan_recipe::Plan::select`). Managed
     /// `ResolveExperimentalFanHardwareDesired` projects unsupported fan intent
@@ -81,7 +82,9 @@ impl Fans {
     pub(super) fn of(mode: FanMode, power: i32, destination: Option<Destination>) -> Self {
         if mode == FanMode::AUTOMATIC {
             Self::Automatic
-        } else if (mode == FanMode::FIXED || mode == FanMode::MAXIMUM)
+        } else if (mode == FanMode::FIXED
+            || mode == FanMode::MAXIMUM
+            || cfg!(feature = "service-fan-curve-v1") && mode == FanMode::MANUAL_CURVE)
             && matches!(power, 0 | 2 | UNCLASSIFIED_EXTERNAL)
             && matches!(destination.map(Destination::selector), Some(0 | 2))
         {
@@ -624,7 +627,10 @@ impl Tracker {
 /// A convergence attempt's write scope (`convergence_loop::Guard`): which
 /// subsystems it declared and whether its reservation still admits a write.
 /// A reconciliation without one is unscoped.
-#[cfg(feature = "service-thermal-convergence-v1")]
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    feature = "service-fan-curve-v1"
+))]
 pub(super) trait Scope: Send + Sync {
     /// Whether the subsystem's step runs at all.
     fn declares(&self, fans: bool) -> bool;
@@ -646,7 +652,14 @@ pub(super) struct Transition {
     resume: bool,
     now: Instant,
     decided: Mutex<Option<Option<Exclusion>>>,
-    #[cfg(feature = "service-thermal-convergence-v1")]
+    /// Whether the tracker owned the manual fans before this decision read
+    /// them (`owned_manual_fans`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    owned_fans: std::sync::atomic::AtomicBool,
+    #[cfg(any(
+        feature = "service-thermal-convergence-v1",
+        feature = "service-fan-curve-v1"
+    ))]
     scope: Option<Arc<dyn Scope>>,
 }
 impl Transition {
@@ -662,19 +675,30 @@ impl Transition {
             resume,
             now,
             decided: Mutex::new(None),
-            #[cfg(feature = "service-thermal-convergence-v1")]
+            #[cfg(feature = "service-fan-curve-v1")]
+            owned_fans: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(any(
+                feature = "service-thermal-convergence-v1",
+                feature = "service-fan-curve-v1"
+            ))]
             scope: None,
         }
     }
     /// The same reconciliation, limited to a convergence attempt's scope.
-    #[cfg(feature = "service-thermal-convergence-v1")]
+    #[cfg(any(
+        feature = "service-thermal-convergence-v1",
+        feature = "service-fan-curve-v1"
+    ))]
     pub(super) fn scoped(mut self, scope: Option<Arc<dyn Scope>>) -> Self {
         self.scope = scope;
         self
     }
     /// Whether the performance (or, with `fans`, the fan) step runs.
     pub(super) fn declares(&self, fans: bool) -> bool {
-        #[cfg(feature = "service-thermal-convergence-v1")]
+        #[cfg(any(
+            feature = "service-thermal-convergence-v1",
+            feature = "service-fan-curve-v1"
+        ))]
         if let Some(scope) = &self.scope {
             return scope.declares(fans);
         }
@@ -683,7 +707,10 @@ impl Transition {
     }
     /// Whether a step's authorization is still open (`Scope::open`).
     pub(super) fn open(&self) -> bool {
-        #[cfg(feature = "service-thermal-convergence-v1")]
+        #[cfg(any(
+            feature = "service-thermal-convergence-v1",
+            feature = "service-fan-curve-v1"
+        ))]
         if let Some(scope) = &self.scope {
             return scope.open();
         }
@@ -691,7 +718,10 @@ impl Transition {
     }
     /// Whether a setter's journaled intent is admitted (`Scope::admits`).
     pub(super) fn admits(&self, fans: bool) -> bool {
-        #[cfg(feature = "service-thermal-convergence-v1")]
+        #[cfg(any(
+            feature = "service-thermal-convergence-v1",
+            feature = "service-fan-curve-v1"
+        ))]
         if let Some(scope) = &self.scope {
             return scope.admits(fans);
         }
@@ -718,11 +748,18 @@ impl Transition {
         if let Some(decision) = *decided {
             return Ok(decision);
         }
-        let mut decision = self
-            .tracker
-            .lock()
-            .map_err(|_| std::io::ErrorKind::Other)?
-            .decide(reading, next, self.mode, self.resume, self.now);
+        let mut decision = {
+            let mut tracker = self.tracker.lock().map_err(|_| std::io::ErrorKind::Other)?;
+            // Taken before the reading is judged: `Tracker::decide` makes
+            // fans that show the saved mode OpenBlade's own again, which
+            // clears a change seen outside OpenBlade.
+            #[cfg(feature = "service-fan-curve-v1")]
+            self.owned_fans.store(
+                tracker.owns_manual_fans(),
+                std::sync::atomic::Ordering::Release,
+            );
+            tracker.decide(reading, next, self.mode, self.resume, self.now)
+        };
         // The observation takes no tracker lock, but this decision's own
         // guard is held across it on purpose: a second step of the
         // reconciliation then waits for this verdict, as it would wait for
@@ -747,6 +784,14 @@ impl Transition {
         }
         *decided = Some(decision);
         Ok(decision)
+    }
+    /// Whether the tracker owned the manual fans, with no fan change seen
+    /// outside OpenBlade, before this reconciliation's decision: managed
+    /// `ExactFanControlOwnership` as it stood when the reconciliation read
+    /// the fans. False before any step decided.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn owned_manual_fans(&self) -> bool {
+        self.owned_fans.load(std::sync::atomic::Ordering::Acquire)
     }
     /// The exclusion a step decided, `None` before any step decided.
     pub(super) fn exclusion(&self) -> Option<Exclusion> {
@@ -971,12 +1016,30 @@ mod tests {
             Fans::of(FanMode::FIXED, UNCLASSIFIED_EXTERNAL, performance),
             Fans::Manual
         );
+        // ManualCurve has a native recipe with the curve loop (`service-fan-curve-v1`),
+        // on the same power classes and destinations as Fixed.
+        let curve = if cfg!(feature = "service-fan-curve-v1") {
+            Fans::Manual
+        } else {
+            Fans::Unplanned
+        };
+        assert_eq!(Fans::of(FanMode::MANUAL_CURVE, 0, balanced), curve);
+        assert_eq!(Fans::of(FanMode::MANUAL_CURVE, 2, performance), curve);
+        assert_eq!(
+            Fans::of(FanMode::MANUAL_CURVE, UNCLASSIFIED_EXTERNAL, balanced),
+            curve
+        );
         let custom = Some(Destination::Custom(CustomPerformanceLevels {
             cpu: Low,
             gpu: Low,
         }));
         for (mode, power, destination) in [
-            (FanMode::MANUAL_CURVE, 0, balanced),
+            (FanMode::MANUAL_CURVE, 1, balanced),
+            (
+                FanMode::MANUAL_CURVE,
+                0,
+                Some(Destination::Preset(Preset::Silent)),
+            ),
             (FanMode::STOP, 0, balanced),
             (FanMode::FIXED, 1, balanced),
             (FanMode::FIXED, 0, Some(Destination::Preset(Preset::Silent))),

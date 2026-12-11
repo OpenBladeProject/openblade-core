@@ -136,8 +136,12 @@ fn the_record_admits_what_this_composition_serves() {
             "{effect}"
         );
     }
-    // Managed's ManualCurve stays out of the fan modes.
-    assert!(!record["fanModes"].as_array().unwrap().contains(&json!(2)));
+    // Managed's ManualCurve is a fan mode exactly where the curve loop
+    // serves it (`service-fan-curve-v1`).
+    assert_eq!(
+        record["fanModes"].as_array().unwrap().contains(&json!(2)),
+        cfg!(feature = "service-fan-curve-v1")
+    );
 }
 
 /// Manual fans are ranged exactly for the presets native's fan recipes plan

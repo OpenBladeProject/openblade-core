@@ -2768,8 +2768,8 @@ A step that saved intent alone refuses at every class fresh Windows power
 admits reads no firmware and reserves no transaction pair
 (`refused_by_saved_intent`): a performance policy with a GPU clock effect and no
 composed GPU lane ([GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)),
-or no eligible destination, and fan intent with no native plan (ManualCurve, or
-manual fans on battery). It replies the refusal the step would reach after
+or no eligible destination, and fan intent with no native plan (ManualCurve
+without `service-fan-curve-v1`, or manual fans on battery). It replies the refusal the step would reach after
 its reading. Each class is read in its own `Storage::unexpired` scope, as a
 save's comparison is: a read at one class expires a temporary override kept
 for another, so a temporary saved on the limited adapter is still selected
@@ -2989,7 +2989,7 @@ destination, such as a GPU clock effect, writes no preset and owns the one
 it leaves in place, so a later intent compares with it. Saved intent that
 native cannot apply is not OpenBlade's own. A fan intent with no native recipe (Fixed or
 a curve on battery or under Silent, battery selectors or Custom, and every
-ManualCurve) is projected onto the fans firmware reports, as managed
+ManualCurve without `service-fan-curve-v1`) is projected onto the fans firmware reports, as managed
 `ResolveExperimentalFanHardwareDesired` does
 (`ServiceControlRuntime.cs:19616-19636`): Automatic fans read as that
 intent, and manual fans still mark the change. A setter whose step was
@@ -3403,10 +3403,10 @@ Native differs from managed in these ways:
   90-105, and native reads no offsets for it, so the loop could neither detect
   a GPU contradiction nor judge its own write; a reconciliation applies the
   tuning instead) or an owned fan change still to hand back; for fans, fan
-  intent native has no recipe for (ManualCurve, Stop, or Fixed and Maximum on
-  battery or under a destination other than Balanced or Performance) or an
-  owned fan row no live owner holds; for either, no saved fan intent. Before
-  reserving, a fan contradiction over an owned fan row also needs the
+  intent native has no recipe for (ManualCurve without the curve loop, Stop, or
+  Fixed and Maximum on battery or under a destination other than Balanced or
+  Performance) or an owned fan row no live owner holds; for either, no saved
+  fan intent. Before reserving, a fan contradiction over an owned fan row also needs the
   continuity the fan step itself checks (`Runtime::holds_fan_continuity`:
   the live owner, its proof generation, custody and authentication), so the
   attempt is never reserved only for its fan step to refuse it. Managed

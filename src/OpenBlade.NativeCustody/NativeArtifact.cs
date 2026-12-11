@@ -160,6 +160,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // feature and its capability marker by name (docs/windows-rust-development-service.md).
         if (features.Contains("service-hyperboost-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-hyperboost-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Owned HyperBoost is not admitted for packaging."); }
+        // The manual fan curve loop writes per-channel fan targets from host temperature samples every second,
+        // under the v4 fan journal record no packaged reader has been reviewed with. Admitting it is a separate
+        // packaging decision. Refuse the feature and its capability marker by name (docs/windows-rust-native-fans.md).
+        if (features.Contains("service-fan-curve-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-fan-curve-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The manual fan curve is not admitted for packaging."); }
         // Keyboard lighting writes the 03/03, 03/00 and 03/02 setters, which no admitted composition sends,
         // and its attended RZ09-0581 validation is outstanding. Admitting it is a separate packaging decision.
         // Refuse the feature and its capability marker by name (docs/windows-native-lighting.md).

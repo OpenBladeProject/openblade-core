@@ -2164,6 +2164,12 @@ impl Snapshot {
     pub(crate) fn names_potential_controllers(&self) -> bool {
         !self.potential_controllers.is_empty()
     }
+    /// This status naming `controllers` as potential competing controllers.
+    #[cfg(all(test, feature = "service-fan-curve-v1"))]
+    pub(crate) fn with_potential_controllers_for_tests(mut self, controllers: &[&str]) -> Self {
+        self.potential_controllers = controllers.iter().map(|&name| name.into()).collect();
+        self
+    }
     /// The confirmed thermal members managed `ThermalConvergenceClassifier`
     /// reads: performance, fans, Custom levels and HyperBoost. A missing,
     /// null or mistyped member is unknown.
@@ -2912,6 +2918,14 @@ impl Snapshot {
     }
     pub(crate) fn thermal_power_source(&self) -> i32 {
         self.active_power_source
+    }
+    /// This status with `message` as its message (managed `current with
+    /// { Message = ... }`): a Fan Stop pass's message, or a ManualCurve
+    /// step's fail-safe message.
+    #[cfg(any(feature = "service-fan-stop-v1", feature = "service-fan-curve-v1"))]
+    pub(crate) fn with_status_message(mut self, message: &str) -> Self {
+        self.message = message.into();
+        self
     }
     /// Only this operation's independent result may attach a new witness.
     pub(crate) fn without_thermal_observation(mut self) -> Self {

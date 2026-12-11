@@ -104,5 +104,8 @@
   },
   "oneShot": {
     "oneShotLaptopControls": [0,1,2,3]
+  },
+  "fanCurve": {
+    "fanModes": [0,3,1,2]
   }
 }

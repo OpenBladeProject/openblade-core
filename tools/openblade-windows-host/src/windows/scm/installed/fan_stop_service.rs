@@ -814,6 +814,18 @@ impl Runtime {
             .is_some_and(|service| service.hold.blocks())
     }
 
+    /// Managed `MaintainFanCurveAsync`'s Fan Stop precondition: no curve
+    /// step runs while Fan Stop owns the fans, holds them Automatic, blocks
+    /// ordinary thermal writes or needs recovery. A step's own fan write
+    /// would release an owned Stop first (`release_fan_stop_for_write`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(in super::super) fn fan_stop_holds_fans(&self) -> bool {
+        self.fan_stop_service().is_some_and(|service| {
+            let view = service.guardian.observe();
+            view.requires_recovery || view.holds_automatic || view.blocks_ordinary_thermal_writes()
+        })
+    }
+
     /// The guardian controller, when this composition has one.
     pub(in super::super::super) fn fan_stop_service(&self) -> Option<&Rc<Service>> {
         self.fan_stop_guardian.get()

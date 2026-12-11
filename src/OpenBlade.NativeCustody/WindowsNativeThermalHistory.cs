@@ -126,7 +126,7 @@ internal sealed class WindowsNativeThermalHistory
             using var document = JsonDocument.Parse(fan);
             // Release preparation and release setters target firmware Automatic.
             int mode = row.Progress is 31 or (>= 40 and <= 43) ? 0 : document.RootElement.GetProperty("intent").GetProperty("mode").GetInt32();
-            return new(row.Request, "fan", row.Progress, row.Sid, null, mode switch { 0 => "Automatic", 1 => "Fixed", 3 => "Maximum", _ => throw Denied() }, null);
+            return new(row.Request, "fan", row.Progress, row.Sid, null, mode switch { 0 => "Automatic", 1 => "Fixed", 2 => "ManualCurve", 3 => "Maximum", _ => throw Denied() }, null);
         }
         // Owned HyperBoost's enable pair: its target is HyperBoost with Automatic fans.
         if (row.Destination == HyperBoost) { return new(row.Request, "hyperBoost", row.Progress, row.Sid, null, null, null); }
@@ -189,7 +189,7 @@ internal sealed class WindowsNativeThermalHistory
                 if (ownedFan is not null)
                 {
                     using var ownerDoc = JsonDocument.Parse(ownedFan.Fan ?? throw Denied()); var ownerFan = ownerDoc.RootElement;
-                    coupled = ownerFan.GetProperty("contract").GetString() == WindowsNativeFanHistory.CoexistenceContract;
+                    coupled = WindowsNativeFanHistory.Coexists(ownerFan.GetProperty("contract").GetString());
                     expected = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.BatteryFanOwner.v1", ownedFan.Request, ownedFan.Owner, ownedFan.Sid, ownedFan.Pid.ToString(CultureInfo.InvariantCulture), ownedFan.Session.ToString(CultureInfo.InvariantCulture), NativeCanonical.Digest(WindowsNativeFanHistory.Canonical(ownerFan))));
                     var ids = family.GetProperty("ids").EnumerateArray().Select(v => v.GetByte()).ToHashSet();
                     if (temporary is not null && t.GetProperty("cancel_ids").ValueKind != JsonValueKind.Null) { ids.UnionWith(t.GetProperty("cancel_ids").EnumerateArray().Select(v => v.GetByte())); }
@@ -215,7 +215,7 @@ internal sealed class WindowsNativeThermalHistory
             if (fan is null && battery is null && temporary is null && row.Progress is >= 80 and <= 83) { hyperBoostExitGenerations.Add(key); }
             // Owned HyperBoost's enable rows (thermal_mutation.rs HYPERBOOST).
             if (fan is null && battery is null && temporary is null && row.Destination == HyperBoost) { hyperBoostGenerations.Add(key); }
-            if (battery is not null || fan is not null && f.GetProperty("contract").GetString() == WindowsNativeFanHistory.CoexistenceContract) { batteryGenerations.Add(key); }
+            if (battery is not null || fan is not null && WindowsNativeFanHistory.Coexists(f.GetProperty("contract").GetString())) { batteryGenerations.Add(key); }
             string prior = generations.GetValueOrDefault(key) ?? Empty(original.Installation, original.Epoch, original.Service);
             generations[key] = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalGenerationRow.v1", prior, NativeCanonical.Digest(raw), original.Active));
             if (temporary is not null && row.Progress is 72 or 73) { temporaryOwner = t.GetProperty("desired").GetProperty("temporary").GetBoolean() ? row : null; replacedBy = null; }

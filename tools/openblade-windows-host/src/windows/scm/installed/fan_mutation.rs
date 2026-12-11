@@ -17,6 +17,12 @@ pub(in super::super) struct FanRequest {
     pub(in super::super) settings: Option<Value>,
     pub(in super::super) deadline: Instant,
     pub(in super::super) status: Snapshot,
+    // A ManualCurve step's sample, from the curve loop (`curve_loop`): the
+    // step computes its per-channel targets from the saved curve it resolves
+    // and writes them only over manual fans, under every admission of a
+    // reconciliation step. `None` everywhere else.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(in super::super) curve: Option<CurveSample>,
     // A reconciliation's drift decision, shared by its steps; `None` for
     // an explicit request.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -50,6 +56,12 @@ pub(super) struct FanPermit {
     // A reconciliation of saved intent (`Runtime::apply_fan_locked`): the
     // classes it applies at (`Classes`). It stores nothing.
     reconcile: Option<Classes>,
+    // The curve loop's step (`FanRequest::curve`), and the targets it
+    // computed from the saved curve it resolved (`resolve_fan`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    curve: Option<CurveSample>,
+    #[cfg(feature = "service-fan-curve-v1")]
+    curve_targets: Mutex<Option<[u16; 2]>>,
     // A reconciliation's own adapter reading found a classified class
     // outside its classes: nothing was accepted or written.
     unchanged: AtomicBool,
@@ -361,6 +373,77 @@ impl Runtime {
         Ok(deferred_fan(cleared, returning))
     }
 }
+/// The fan intent saved `settings` name. With `service-fan-curve-v1`,
+/// ManualCurve is the curve's (`FanIntent::CURVE`), which only the curve
+/// plan writes; without it, ManualCurve has no native recipe.
+fn saved_intent(settings: &Value) -> Option<FanIntent> {
+    let mode = settings["mode"].as_u64().unwrap_or(255) as u8;
+    let rpm = settings["fixedSpeedRpm"].as_u64().unwrap_or(0) as u16;
+    if cfg!(feature = "service-fan-curve-v1") {
+        FanIntent::requested(mode, rpm)
+    } else {
+        FanIntent::checked(mode, rpm)
+    }
+}
+/// One curve-loop sample (`FanRequest::curve`): the raw readings, which
+/// alone decide a fail-safe maximum, and the filtered readings an ordinary
+/// target follows (`fan_curve::targets`).
+#[cfg(feature = "service-fan-curve-v1")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in super::super) struct CurveSample {
+    pub(in super::super) raw: openblade_domain::fan_curve::Temperatures,
+    pub(in super::super) filtered: openblade_domain::fan_curve::Temperatures,
+}
+/// A curve step's per-channel targets, fan 1 (CPU) then fan 2 (GPU), and
+/// whether they are the fail-safe maximum.
+#[cfg(feature = "service-fan-curve-v1")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CurveTargets {
+    pub(super) pair: [u16; 2],
+    pub(super) fail_safe: bool,
+}
+/// The targets saved ManualCurve `settings` give `sample`, managed
+/// `CalculateManualFanCurveTargets` over the 0581's standard range
+/// (2,000 to 5,400 RPM in 100 RPM steps, every preset). `None` for a curve
+/// managed's validation refuses.
+#[cfg(feature = "service-fan-curve-v1")]
+pub(super) fn curve_targets(settings: &Value, sample: CurveSample) -> Option<CurveTargets> {
+    use openblade_domain::fan_curve::{self, Curve, CurvePoint, SpeedRange};
+    let curve = &settings["manualCurve"];
+    let points = |key: &str| -> Option<Vec<CurvePoint>> {
+        curve[key]
+            .as_array()?
+            .iter()
+            .map(|point| {
+                Some(CurvePoint {
+                    temperature_celsius: i32::try_from(point["temperatureCelsius"].as_i64()?)
+                        .ok()?,
+                    speed_rpm: i32::try_from(point["speedRpm"].as_i64()?).ok()?,
+                })
+            })
+            .collect()
+    };
+    let (cpu, gpu) = (points("cpu")?, points("gpu")?);
+    let curve = Curve::new(&cpu, &gpu, curve["useHigherTemperatureForBoth"].as_bool()?)?;
+    let targets = fan_curve::targets(&curve, sample.raw, sample.filtered, SpeedRange::STANDARD)?;
+    let rpm = |value: i32| u16::try_from(value).ok();
+    Some(CurveTargets {
+        pair: [rpm(targets.fan1_rpm)?, rpm(targets.fan2_rpm)?],
+        fail_safe: targets.fail_safe,
+    })
+}
+/// The fan owner the curve loop steps for (`Runtime::curve_owner`): its
+/// pair, its journal id, the saved settings it wrote at its class and the
+/// per-channel targets its v4 record holds.
+#[cfg(feature = "service-fan-curve-v1")]
+pub(super) struct CurveOwner {
+    pub(super) sid: String,
+    pub(super) session: u32,
+    pub(super) request: String,
+    pub(super) settings: Value,
+    pub(super) targets: [u16; 2],
+    pub(super) storage: Arc<Storage>,
+}
 /// Whether fan `settings` decode to an Automatic intent.
 #[cfg(feature = "service-profile-triggers-v1")]
 fn automatic(settings: &Value) -> bool {
@@ -403,6 +486,86 @@ const FAN_NOT_ACCEPTED: &str =
 /// handback to firmware Automatic (`Runtime::store_fan_deferred`).
 #[cfg(feature = "service-profile-triggers-v1")]
 const FAN_HANDBACK_OWED: &str = "Fan intent was not stored: OpenBlade still owns a fan change that has not been handed back to firmware Automatic, and the laptop is in a low-power transition.";
+impl FanPermit {
+    /// Whether a reconciliation of the saved ManualCurve `settings` finds a
+    /// running curve over the manual fans of `baseline`: this user's fan
+    /// owner exactly owns a curve (`exactly_owned_curve`) and wrote exactly
+    /// those settings, so its record is that curve's. The fans count as
+    /// OpenBlade's own as the tracker stood before this reconciliation's
+    /// reading was judged (`Transition::owned_manual_fans`): that judgment
+    /// makes fans showing the saved mode OpenBlade's own again, which would
+    /// adopt a fan change made outside OpenBlade. The class is not compared:
+    /// the loop steps on every external class. A curve entry from any other
+    /// state, a changed curve and an explicit request are not matched. A loop
+    /// step never asks: it resolves its own targets first.
+    #[cfg(feature = "service-fan-curve-v1")]
+    fn curve_running(&self, settings: &Value, baseline: ObservedPerformance) -> io::Result<bool> {
+        if self.reconcile.is_none() || baseline.projection().1 == 0 {
+            return Ok(false);
+        }
+        let fans_owned = self
+            .transition
+            .as_ref()
+            .is_some_and(|transition| transition.owned_manual_fans());
+        let prior = self.prior.lock().map_err(|_| io::ErrorKind::Other)?;
+        let Some(owner) = prior.as_ref() else {
+            return Ok(false);
+        };
+        Ok(
+            exactly_owned_curve(owner, fans_owned)?.is_some_and(|curve| {
+                curve.sid == self.sid
+                    && curve.session == self.session
+                    && curve.settings == *settings
+            }),
+        )
+    }
+    /// The curve this permit holds as the fan owner: its v4 record names the
+    /// curve with its targets, it has not been handed back, and its store
+    /// still owes the handback.
+    #[cfg(feature = "service-fan-curve-v1")]
+    fn held_curve(&self) -> io::Result<Option<CurveOwner>> {
+        if !self.owned.load(Ordering::Acquire)
+            || self.release.load(Ordering::Acquire)
+            || !self.storage.outstanding_fan()
+        {
+            return Ok(None);
+        }
+        let record = self.record.lock().map_err(|_| io::ErrorKind::Other)?;
+        let Some(record) = record.as_ref().filter(|record| record.intent.curve()) else {
+            return Ok(None);
+        };
+        let Some(targets) = record.targets else {
+            return Ok(None);
+        };
+        let selected = self.selected.lock().map_err(|_| io::ErrorKind::Other)?;
+        let Some((_, settings)) = selected.as_ref() else {
+            return Ok(None);
+        };
+        Ok(Some(CurveOwner {
+            sid: self.sid.clone(),
+            session: self.session,
+            request: self.request.clone(),
+            settings: settings.clone(),
+            targets,
+            storage: self.storage.clone(),
+        }))
+    }
+}
+/// Managed `IsExactFanIntentOwned` for a running ManualCurve, the one rule
+/// the loop's admission (`Runtime::owned_curve`) and a reconciliation's
+/// running-curve match (`FanPermit::curve_running`) share: `owner` holds a
+/// curve (`FanPermit::held_curve`), and a reading confirmed its manual fans
+/// as OpenBlade's own with no fan change outside OpenBlade since
+/// (`fans_owned`, `Tracker::owns_manual_fans`). Managed clears the curve's
+/// targets whenever it observes unowned fans; without this the loop would
+/// trust targets the fans no longer run.
+#[cfg(feature = "service-fan-curve-v1")]
+fn exactly_owned_curve(owner: &FanPermit, fans_owned: bool) -> io::Result<Option<CurveOwner>> {
+    if !fans_owned {
+        return Ok(None);
+    }
+    owner.held_curve()
+}
 impl Permit for FanPermit {
     fn thermal_fenced(&self, budget: std::time::Duration) -> bool {
         self.gpu_fence.as_ref().is_some_and(|fenced| fenced(budget))
@@ -537,10 +700,12 @@ impl Permit for FanPermit {
                 *self.verified.lock().ok()? = Some(inputs);
             }
         }
-        // A convergence attempt's scope closes at Stop or at a refusal
-        // (`thermal_drift::Scope::open`).
+        // A convergence attempt's or curve step's scope closes at Stop or at
+        // a refusal (`thermal_drift::Scope::open`). It admits that step's own
+        // writes: owned Stop's handback of the owner the step made is
+        // admitted above, as every owner's is.
         #[cfg(feature = "service-profile-triggers-v1")]
-        if self.transition.as_ref().is_some_and(|t| !t.open()) {
+        if !self.cleanup() && self.transition.as_ref().is_some_and(|t| !t.open()) {
             return None;
         }
         proof
@@ -658,10 +823,31 @@ impl Permit for FanPermit {
         let Some(settings) = settings else {
             return Ok(None);
         };
-        let intent = FanIntent::checked(
-            settings["mode"].as_u64().unwrap_or(255) as u8,
-            settings["fixedSpeedRpm"].as_u64().unwrap_or(0) as u16,
-        );
+        let intent = saved_intent(&settings);
+        // A curve step applies only while the saved intent is still the curve:
+        // a profile switch away from it leaves the step nothing to write, and
+        // the new intent applies through its own reconciliation.
+        #[cfg(feature = "service-fan-curve-v1")]
+        if let Some(sample) = self.curve {
+            if !intent.is_some_and(FanIntent::curve) {
+                return Ok(None);
+            }
+            // The step's targets follow the curve saved now, never one the
+            // loop read earlier; a curve that cannot be read writes nothing.
+            let Some(targets) = curve_targets(&settings, sample) else {
+                return Ok(None);
+            };
+            *self
+                .curve_targets
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)? = Some(targets.pair);
+        } else if intent.is_some_and(FanIntent::curve) && self.curve_running(&settings, baseline)? {
+            // Managed `FanModeMatches` (`InitiallyMatching`): the fans already
+            // run this curve, so the reconciliation writes nothing to them
+            // and the loop keeps stepping.
+            self.unchanged.store(true, Ordering::Release);
+            return Ok(None);
+        }
         let returning = leaving_manual && intent.is_some_and(|i| !i.manual());
         self.returning.store(returning, Ordering::Release);
         let performance = if returning {
@@ -717,10 +903,7 @@ impl Permit for FanPermit {
             // the owner's exact record, including its recorded source.
             if !owner.owned.load(Ordering::Acquire)
                 || owner.release.load(Ordering::Acquire)
-                || !matches!(
-                    record.contract.as_str(),
-                    CONTRACT | openblade_domain::fan_history::PREVIOUS_CONTRACT
-                )
+                || !openblade_domain::fan_history::closes_observed(&record.contract)
                 || !automatic_handback(baseline)
                 || self.storage.pending()
             {
@@ -754,8 +937,13 @@ impl Permit for FanPermit {
                 ids: Vec::new(),
                 cleanup: Vec::new(),
                 custom: None,
+                targets: None,
             })
         })
+    }
+    #[cfg(feature = "service-fan-curve-v1")]
+    fn curve_step(&self) -> Option<[u16; 2]> {
+        *self.curve_targets.lock().ok()?
     }
     fn prepare_fan(&self, record: FanRecord) -> io::Result<()> {
         if self.cleanup() || self.prepared.load(Ordering::Acquire) {
@@ -947,10 +1135,8 @@ impl Permit for FanSettlePermit {
             .fan_record()
             .ok_or(io::ErrorKind::PermissionDenied)?
             .contract;
-        if !matches!(
-            contract.as_str(),
-            CONTRACT | openblade_domain::fan_history::PREVIOUS_CONTRACT
-        ) || self.owner.storage.pending()
+        if !openblade_domain::fan_history::closes_observed(&contract)
+            || self.owner.storage.pending()
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -1112,10 +1298,8 @@ impl Permit for FanHandbackPermit {
             .fan_record()
             .ok_or(io::ErrorKind::PermissionDenied)?
             .contract;
-        if !matches!(
-            contract.as_str(),
-            CONTRACT | openblade_domain::fan_history::PREVIOUS_CONTRACT
-        ) || (progress == 51 && self.owner.storage.pending())
+        if !openblade_domain::fan_history::closes_observed(&contract)
+            || (progress == 51 && self.owner.storage.pending())
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -1233,6 +1417,24 @@ impl Runtime {
                 && Arc::ptr_eq(&owner.custody, custody)
                 && owner.authentication == authentication
         })
+    }
+}
+impl Runtime {
+    /// The live fan owner's curve (`FanPermit::held_curve`): a ManualCurve
+    /// entry or step not yet handed back. A poisoned owner lock reads as none.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn curve_owner(&self) -> Option<CurveOwner> {
+        let owner = self.fan_owner.borrow().clone()?;
+        owner.held_curve().ok().flatten()
+    }
+    /// The curve the loop may step: the live owner's, exactly owned now
+    /// (`exactly_owned_curve` with the drift tracker as it stands). A
+    /// poisoned lock reads as none, which the loop does not admit.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn owned_curve(&self) -> Option<CurveOwner> {
+        let owner = self.fan_owner.borrow().clone()?;
+        let fans_owned = self.drift.lock().ok()?.owns_manual_fans();
+        exactly_owned_curve(&owner, fans_owned).ok().flatten()
     }
 }
 impl Runtime {
@@ -1476,6 +1678,8 @@ impl Runtime {
             settings,
             deadline,
             status: status_snapshot,
+            #[cfg(feature = "service-fan-curve-v1")]
+            curve,
             #[cfg(feature = "service-profile-triggers-v1")]
             transition,
         } = fan;
@@ -1625,6 +1829,10 @@ impl Runtime {
             value,
             settings,
             reconcile,
+            #[cfg(feature = "service-fan-curve-v1")]
+            curve,
+            #[cfg(feature = "service-fan-curve-v1")]
+            curve_targets: Mutex::new(None),
             unchanged: AtomicBool::new(false),
             class: Mutex::new(None),
             #[cfg(feature = "service-profile-triggers-v1")]
@@ -2284,12 +2492,9 @@ fn refused_by_saved_intent(
             // expires a temporary kept for another (`Storage::unexpired`).
             let intent = storage.unexpired(|| {
                 let profile = layer.at(class)?;
-                Ok(storage.desired_fan(class, profile.as_ref())?.and_then(|s| {
-                    FanIntent::checked(
-                        s["mode"].as_u64().unwrap_or(255) as u8,
-                        s["fixedSpeedRpm"].as_u64().unwrap_or(0) as u16,
-                    )
-                }))
+                Ok(storage
+                    .desired_fan(class, profile.as_ref())?
+                    .and_then(|s| saved_intent(&s)))
             })?;
             if intent.is_some_and(|intent| !intent.manual() || class != 1) {
                 return Ok(false);

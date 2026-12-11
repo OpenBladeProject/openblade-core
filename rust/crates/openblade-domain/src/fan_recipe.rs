@@ -12,6 +12,25 @@ pub struct FanIntent {
     pub rpm: u16,
 }
 impl FanIntent {
+    /// ManualCurve (mode 2), journaled only by the v4 fan contract
+    /// (`fan_history::CURVE_CONTRACT`). Like Maximum it names the range
+    /// maximum: managed enters a curve with both fans there
+    /// (`ProductionBatteryPort.SetFanControlAsync`). Each step's per-channel
+    /// targets live in the plan and the record, never in this intent, and
+    /// `checked` keeps refusing mode 2, so no Fixed or Maximum path reaches it.
+    pub const CURVE: Self = Self { mode: 2, rpm: 5400 };
+    pub fn curve(self) -> bool {
+        self.mode == 2
+    }
+    /// The intent a saved or requested fan `mode` names: `checked` for
+    /// Automatic, Fixed and Maximum, [`Self::CURVE`] for ManualCurve.
+    pub fn requested(mode: u8, rpm: u16) -> Option<Self> {
+        if mode == 2 {
+            Some(Self::CURVE)
+        } else {
+            Self::checked(mode, rpm)
+        }
+    }
     pub fn checked(mode: u8, rpm: u16) -> Option<Self> {
         if !matches!(mode, 0 | 1 | 3) || !(2000..=5400).contains(&rpm) || !rpm.is_multiple_of(100) {
             return None;
@@ -54,6 +73,9 @@ pub struct Plan {
     pub unchanged: bool,
     /// The saved destination a return to Automatic writes, if any.
     pub destination: Option<Destination>,
+    /// A curve's per-channel targets, fan 1 (CPU) then fan 2 (GPU); `None`
+    /// for Fixed and Maximum, which write `intent.rpm` on both channels.
+    pub targets: Option<[u16; 2]>,
 }
 impl Plan {
     pub fn select(baseline: O, intent: FanIntent, source: i32) -> Option<Self> {
@@ -81,6 +103,7 @@ impl Plan {
             source,
             unchanged: !intent.manual() && !manual,
             destination: None,
+            targets: None,
         })
     }
     /// A return to Automatic that also applies the saved destination. Managed
@@ -136,6 +159,47 @@ impl Plan {
             plan.destination = Some(destination);
         }
         Some(plan)
+    }
+    /// A ManualCurve plan over `baseline`, on `select`'s selectors and
+    /// sources. Without `step` it is managed's curve entry: both fans at the
+    /// range maximum, the state pair first over Automatic fans. A `step`
+    /// writes its per-channel targets as one target pair, over manual fans
+    /// only: a curve step never enters manual mode.
+    pub fn curve(baseline: O, step: Option<[u16; 2]>, source: i32) -> Option<Self> {
+        let maximum = Self::select(baseline, FanIntent::checked(3, 5400)?, source)?;
+        let targets = match step {
+            None => [5400, 5400],
+            Some(_) if maximum.entry => return None,
+            Some(targets) => {
+                for rpm in targets {
+                    FanIntent::checked(1, rpm)?;
+                }
+                targets
+            }
+        };
+        Some(Self {
+            intent: FanIntent::CURVE,
+            targets: Some(targets),
+            ..maximum
+        })
+    }
+    /// The recorded owner's plan over `baseline`, for its handback: a
+    /// curve's at its recorded targets, or `select`'s.
+    pub fn owned(
+        baseline: O,
+        intent: FanIntent,
+        targets: Option<[u16; 2]>,
+        source: i32,
+    ) -> Option<Self> {
+        if intent.curve() {
+            Self::curve(baseline, targets, source)
+        } else {
+            Self::select(baseline, intent, source)
+        }
+    }
+    /// The target pair's channel values.
+    pub fn target_pair(self) -> [u16; 2] {
+        self.targets.unwrap_or([self.intent.rpm; 2])
     }
     /// Custom's two level setters follow its pair.
     pub fn setters(self) -> usize {
@@ -438,6 +502,60 @@ mod tests {
         );
         assert!(
             Plan::select_toward(O::FixedMaximum, auto, 1, Some(Preset::Balanced.into())).is_none()
+        );
+    }
+    #[test]
+    fn a_curve_enters_at_maximum_and_steps_only_over_manual_fans() {
+        assert_eq!(FanIntent::requested(2, 2000), Some(FanIntent::CURVE));
+        assert_eq!(FanIntent::checked(2, 5400), None);
+        assert!(FanIntent::CURVE.manual() && FanIntent::CURVE.curve());
+        assert!(!FanIntent::checked(3, 5400).unwrap().curve());
+        assert_eq!(FanIntent::requested(1, 3100), FanIntent::checked(1, 3100));
+        for source in [0, 2, 3] {
+            // Entry from Automatic: the state pair, then both fans at maximum,
+            // whatever step was asked for.
+            for (baseline, selector, pairs) in [
+                (O::BalancedAutomatic, 0, 5),
+                (O::PerformanceAutomatic, 2, 6),
+            ] {
+                let p = Plan::curve(baseline, None, source).unwrap();
+                assert_eq!((p.selector, p.entry, p.pairs()), (selector, true, pairs));
+                assert_eq!(
+                    (p.intent, p.target_pair()),
+                    (FanIntent::CURVE, [5400, 5400])
+                );
+                // A step never enters manual mode.
+                assert!(Plan::curve(baseline, Some([2300, 3100]), source).is_none());
+            }
+            for (baseline, selector) in [(O::FixedMaximum, 0), (O::PerformanceManual, 2)] {
+                let p = Plan::curve(baseline, Some([2300, 3100]), source).unwrap();
+                assert_eq!(
+                    (p.selector, p.entry, p.setters(), p.pairs()),
+                    (selector, false, 2, 3)
+                );
+                assert_eq!(p.target_pair(), [2300, 3100]);
+                assert!(p.confirms(baseline));
+                for bad in [[1900, 3000], [3000, 5500], [3050, 3000]] {
+                    assert!(
+                        Plan::curve(baseline, Some(bad), source).is_none(),
+                        "{bad:?}"
+                    );
+                }
+                assert_eq!(
+                    Plan::owned(baseline, FanIntent::CURVE, Some([2300, 3100]), source),
+                    Some(p)
+                );
+            }
+        }
+        // Battery and selectors without a native pair have no curve plan.
+        assert!(Plan::curve(O::FixedMaximum, Some([3000, 3000]), 1).is_none());
+        assert!(Plan::curve(O::SilentManual, Some([3000, 3000]), 0).is_none());
+        // Fixed and Maximum write equal targets.
+        let fixed = Plan::select(O::FixedMaximum, FanIntent::checked(1, 3100).unwrap(), 0).unwrap();
+        assert_eq!((fixed.targets, fixed.target_pair()), (None, [3100, 3100]));
+        assert_eq!(
+            Plan::owned(O::FixedMaximum, fixed.intent, None, 0),
+            Some(fixed)
         );
     }
 }

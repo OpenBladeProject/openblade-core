@@ -326,8 +326,11 @@ fn battery_mappings_match_the_managed_vectors() {
 /// HyperBoost access), and an expired read managed's unavailable record.
 #[tokio::test]
 async fn a_confirmed_read_carries_the_identified_capability_record() {
-    use crate::service_status::capability_record::compiled;
-    let identified = Value::from(compiled(true));
+    use crate::service_status::capability_record::{compiled, without_gpu_clock_lane};
+    // This rig composes no GPU clock lane, so a build with GPU clock tuning
+    // (the WIDE lane with the manual fan curve, which implies the live
+    // readings) publishes a null `gpuOverclock` (`Snapshot::with_gpu_clock_lane`).
+    let identified = Value::from(without_gpu_clock_lane(true));
     let unidentified = Value::from(compiled(false));
     let rig = Rig::new();
     let observed = rig.observe(0).await.unwrap();

@@ -866,6 +866,15 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     if has(HYPERBOOST) || value.split(',').any(|capability| capability == HYPERBOOST) {
         return Err(deny());
     }
+    // The manual fan curve loop writes per-channel fan targets from host
+    // temperature samples every second, under the v4 fan journal record no
+    // packaged reader has been reviewed with. Admitting it is a separate
+    // packaging decision. Refuse the feature and its marker by name
+    // (docs/windows-rust-native-fans.md).
+    const FAN_CURVE: &str = "service-fan-curve-v1";
+    if has(FAN_CURVE) || value.split(',').any(|capability| capability == FAN_CURVE) {
+        return Err(deny());
+    }
     // Keyboard lighting writes the 03/03, 03/00 and 03/02 setters, which no
     // admitted composition sends, and its attended RZ09-0581 validation is
     // outstanding. Admitting it is a separate packaging decision. Refuse the

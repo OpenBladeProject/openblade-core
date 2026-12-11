@@ -1729,6 +1729,41 @@ impl ReadSource {
             })
         })
     }
+    /// Managed `ReadForFanCurveAsync` for the manual fan curve loop: one CPU
+    /// sample and one `Reader::FAN_CURVE` GPU sample on this source's own
+    /// temperature workers, side by side and both bounded by `until`. It
+    /// sends no HID traffic and never stops the reader.
+    ///
+    /// None, with nothing queued on either worker, when a worker is busy,
+    /// has no source or has stopped, or when the bound has passed; the loop
+    /// then has no sample this tick. A sample that answered carries what
+    /// each worker read, a missing value included, which the curve's safety
+    /// rules judge (`fan_curve::targets`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn fan_curve_temperatures(
+        &self,
+        until: Instant,
+    ) -> Option<impl Future<Output = Option<openblade_domain::fan_curve::Temperatures>> + use<>>
+    {
+        let cpu = self.cpu.reserve_until(until)?;
+        let gpu = self
+            .gpu
+            .request_for(crate::gpu_sampler::Reader::FAN_CURVE, until)?;
+        let cpu = cpu.request();
+        Some(async move {
+            let (cpu, gpu) = tokio::join!(cpu.answer(), gpu.answer());
+            let (cpu, gpu) = (cpu?, gpu?);
+            if Instant::now() >= until {
+                return None;
+            }
+            Some(openblade_domain::fan_curve::Temperatures {
+                cpu,
+                gpu: gpu.celsius,
+                gpu_inactive: gpu.inactive,
+                gpu_powered_down: gpu.powered_down,
+            })
+        })
+    }
     /// A request's confirmed lighting members, retained for the read cadence
     /// and projected on the status it publishes.
     #[cfg(feature = "service-lighting-policy-v1")]
@@ -1855,6 +1890,16 @@ impl ReadSource {
             .borrow()
             .as_ref()
             .is_some_and(|(thermal, _)| thermal.confirmed_manual_fans())
+    }
+    /// The last thermal observation's confirmed HyperBoost state, retained
+    /// past the publication's window as `confirmed_manual_fans` is: the
+    /// ManualCurve loop admits a step only while it reads inactive.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn confirmed_hyper_boost(&self) -> Option<bool> {
+        self.last
+            .borrow()
+            .as_ref()
+            .and_then(|(thermal, _)| thermal.confirmed_thermal().hyper_boost)
     }
     #[cfg(test)]
     pub(super) fn last_completed_for_tests(&self) -> Option<Instant> {

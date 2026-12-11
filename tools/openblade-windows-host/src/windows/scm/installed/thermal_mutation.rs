@@ -200,6 +200,13 @@ mod battery;
 pub(super) use battery::BatteryUpdate;
 #[cfg(feature = "service-thermal-convergence-v1")]
 pub(super) use triggers::convergence_loop::OBSERVE_BUDGET as CONVERGENCE_OBSERVE_BUDGET;
+#[cfg(feature = "service-fan-curve-v1")]
+pub(super) use triggers::curve_loop::INTERVAL as FAN_CURVE_INTERVAL;
+#[cfg(all(test, feature = "service-fan-curve-v1"))]
+pub(super) use triggers::curve_loop::{
+    CPU_UNAVAILABLE as FAN_CURVE_CPU_UNAVAILABLE, Sampled as FanCurveSampled,
+    Sampler as FanCurveSampler, THERMAL_SAFETY as FAN_CURVE_THERMAL_SAFETY,
+};
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness_mutation.rs"]
 mod brightness;
@@ -764,6 +771,10 @@ pub(super) struct Runtime {
     // status publishes what it did before the loop existed.
     #[cfg(feature = "service-thermal-convergence-v1")]
     convergence_loop: Rc<std::cell::OnceCell<triggers::convergence_loop::Loop>>,
+    // The ManualCurve loop (`triggers::curve_loop`): set by the native
+    // composition, and by tests that run it. Unset steps no curve.
+    #[cfg(feature = "service-fan-curve-v1")]
+    fan_curve: Rc<std::cell::OnceCell<triggers::curve_loop::Loop>>,
     // Owned HyperBoost's read-only probes (`hyperboost::Probes`): set by
     // the native composition and by tests. Unset refuses every HyperBoost
     // request before any read or write.
@@ -1155,6 +1166,8 @@ impl Runtime {
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
             convergence_loop: Rc::default(),
+            #[cfg(feature = "service-fan-curve-v1")]
+            fan_curve: Rc::default(),
             #[cfg(feature = "service-hyperboost-v1")]
             hyperboost: Rc::default(),
             fan_owner: Rc::default(),
@@ -1544,6 +1557,10 @@ impl Runtime {
             #[cfg(feature = "service-thermal-convergence-v1")]
             convergence_loop: Rc::new(std::cell::OnceCell::from(
                 triggers::convergence_loop::Loop::new(Arc::new(hyperboost_journal::read)),
+            )),
+            #[cfg(feature = "service-fan-curve-v1")]
+            fan_curve: Rc::new(std::cell::OnceCell::from(
+                triggers::curve_loop::Loop::workers(),
             )),
             // Owned HyperBoost leaves at the battery boundary only through
             // the lifecycle triggers (`hyperboost::Exit`).

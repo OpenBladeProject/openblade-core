@@ -231,6 +231,20 @@ service-temporary-charge-v1 = ["service-battery-policy-v1"]
 service-performance-shortcut-v1 = ["service-fan-mutation-v2"]
 service-battery-policy-v1 = ["service-fan-mutation-v2"]
 service-fan-mutation-v2 = ["service-thermal-mutation-v1"]
+# Manual fan curve (slice S9): managed's host-rendered ManualCurve on exact
+# RZ09-0581. An explicit or reconciled ManualCurve enters manual fans at the
+# range maximum, and a one-second loop samples the CPU and GPU temperatures
+# and writes each channel's curve target through the journaled fan writer
+# (fan history v4), with every per-write admission of a reconciliation step.
+# It needs the temperature workers (live readings) and the reconciliation
+# path (profile triggers). No packaged composition implies it, and both
+# package readers refuse it by name.
+service-fan-curve-v1 = [
+    "service-fan-mutation-v2",
+    "service-live-readings-v1",
+    "service-profile-triggers-v1",
+    "openblade-domain/fan-curve",
+]
 # Leaving HyperBoost for a battery preset on exact RZ09-0581: managed's
 # restore pair (the Balanced bytes), an independent read that must confirm
 # Balanced with Automatic fans, then the battery pair, journaled as 0, 80-83,

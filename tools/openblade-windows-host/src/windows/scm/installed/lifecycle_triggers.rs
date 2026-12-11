@@ -621,8 +621,11 @@ impl Runtime {
     }
 
     /// Whether a lifecycle cause still owes an attempt, which runs before
-    /// any convergence (`convergence_loop`).
-    #[cfg(feature = "service-thermal-convergence-v1")]
+    /// any convergence (`convergence_loop`) or curve step (`curve_loop`).
+    #[cfg(any(
+        feature = "service-thermal-convergence-v1",
+        feature = "service-fan-curve-v1"
+    ))]
     pub(super) fn lifecycle_pending(&self) -> bool {
         self.lifecycle
             .borrow()

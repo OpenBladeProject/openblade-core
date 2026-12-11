@@ -117,6 +117,11 @@ pub(crate) trait Permit: Send + Sync {
     ) -> io::Result<Option<(openblade_domain::fan_recipe::FanIntent, Option<Destination>)>> {
         Ok(None)
     }
+    /// A ManualCurve step's per-channel targets (the curve loop's), written
+    /// only over manual fans. `None` is the curve's entry at maximum.
+    fn curve_step(&self) -> Option<[u16; 2]> {
+        None
+    }
     fn confirm_fan_noop(&self, _source: i32, _baseline: ObservedPerformance) -> io::Result<()> {
         Ok(())
     }

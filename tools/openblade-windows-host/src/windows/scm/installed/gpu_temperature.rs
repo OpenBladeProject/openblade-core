@@ -227,7 +227,10 @@ impl<T> Pending<T> {
     /// The whole answer, for the automatic Fan Stop sample: waited for
     /// until the request's own time, or None when the worker answered
     /// nothing by then. Dropping the reply cancels the sample.
-    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    #[cfg(any(
+        feature = "service-fan-stop-guardian-client-v1",
+        feature = "service-fan-curve-v1"
+    ))]
     pub(super) async fn answer(self) -> Option<T> {
         tokio::time::timeout_at(self.until, self.reply)
             .await

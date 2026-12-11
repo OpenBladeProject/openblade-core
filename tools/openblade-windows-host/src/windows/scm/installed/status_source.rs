@@ -1085,6 +1085,30 @@ impl StatusSource for GuardedStatus {
             Ok(())
         }))
     }
+    #[cfg(feature = "service-fan-curve-v1")]
+    fn maintain_fan_curve(&mut self) -> Option<super::Reconciling> {
+        let runtime = self.mutation.clone()?;
+        let publisher = self.inner.publisher.clone()?;
+        let mailbox = self.mailbox.clone();
+        Some(Box::pin(async move {
+            // Each judgement reads the latest publication.
+            let status = || publisher.borrow().active.clone();
+            let curved = runtime.maintain_fan_curve(&mailbox, status).await?;
+            if let Some(status) = curved.snapshot {
+                publish_reconciled(&publisher, &mailbox, status)?;
+            }
+            // Managed publishes only the fail-safe messages: one
+            // publication's, as a Fan Stop pass's message is.
+            if let Some(message) = curved.message {
+                let mut latest = publisher.borrow().active.clone();
+                if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                    latest = reader.project_public(latest);
+                }
+                publish_next(&publisher, latest.with_status_message(message))?;
+            }
+            Ok(())
+        }))
+    }
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     fn release_fan_stop(&mut self) -> Option<super::Reconciling> {
         let runtime = self.mutation.clone()?;
@@ -1345,6 +1369,8 @@ impl StatusSource for GuardedStatus {
                                 settings,
                                 deadline,
                                 status,
+                                #[cfg(feature = "service-fan-curve-v1")]
+                                curve: None,
                                 #[cfg(feature = "service-profile-triggers-v1")]
                                 transition: None,
                             },
@@ -2042,6 +2068,11 @@ impl StatusSource for GuardedStatus {
             #[cfg(feature = "service-thermal-convergence-v1")]
             if let Some(runtime) = &self.mutation {
                 runtime.stop_convergence();
+            }
+            // Nor any curve step.
+            #[cfg(feature = "service-fan-curve-v1")]
+            if let Some(runtime) = &self.mutation {
+                runtime.stop_fan_curve();
             }
             // The observer is told to stop here and awaited last
             // (`retire_observer`). It holds no device handle or gate, so the

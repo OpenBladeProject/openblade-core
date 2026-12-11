@@ -240,7 +240,7 @@ impl Store {
             || entry
                 .fan
                 .as_ref()
-                .is_some_and(|f| f.contract == openblade_domain::fan_history::CONTRACT)
+                .is_some_and(|f| openblade_domain::fan_history::coexists(&f.contract))
         {
             let original = self.active_records.get(&entry.owner).ok_or_else(deny)?;
             #[cfg(test)]

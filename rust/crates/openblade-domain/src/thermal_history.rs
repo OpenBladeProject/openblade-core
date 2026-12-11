@@ -387,7 +387,7 @@ fn rows_from(
                         && owner
                             .fan
                             .as_ref()
-                            .is_some_and(|f| f.contract == crate::fan_history::CONTRACT))
+                            .is_some_and(|f| crate::fan_history::coexists(&f.contract)))
         }) {
             return Err(deny());
         }
@@ -492,7 +492,7 @@ fn rows_from(
                             && (entry.fan.is_none()
                                 && !((entry.battery.is_some() || entry.tfc.is_some())
                                     && p.fan.as_ref().is_some_and(|f| {
-                                        f.contract == crate::fan_history::CONTRACT
+                                        crate::fan_history::coexists(&f.contract)
                                     }))
                                 || entry.owner != p.owner
                                 || entry.user_sid != p.user_sid

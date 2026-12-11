@@ -5649,14 +5649,13 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_noop_observation_and_pending_modes_never_mint_owner() {
-    for (selector, manual, mode) in [
-        (0, 0, 0),
-        (4, 0, 1),
-        (5, 0, 1),
-        (3, 0, 1),
-        (7, 0, 1),
-        (0, 1, 2),
-    ] {
+    let mut cases = vec![(0, 0, 0), (4, 0, 1), (5, 0, 1), (3, 0, 1), (7, 0, 1)];
+    // ManualCurve has no native recipe without the curve loop; with it, the
+    // request enters the curve (`readiness_tests/fan_curve_loop.rs`).
+    if !cfg!(feature = "service-fan-curve-v1") {
+        cases.push((0, 1, 2));
+    }
+    for (selector, manual, mode) in cases {
         let r = fan_rig(selector, manual);
         // Admitted Custom levels: High/High (the fixture default) has no
         // explicit baseline at all, so nothing would be accepted or saved.
@@ -8186,7 +8185,15 @@ async fn fan_correction_cancelled_positive_worker_then_refusal_releases_latest_e
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_correction_saved_pending_profile_edit_and_temporary_expiry_keep_cleanup_provenance() {
-    for kind in 0..3 {
+    // Kind 0 saves a ManualCurve request that has no native recipe; with the
+    // curve loop that request applies, and kinds 1 and 2 keep the saved-change
+    // paths.
+    let first = if cfg!(feature = "service-fan-curve-v1") {
+        1
+    } else {
+        0
+    };
+    for kind in first..3 {
         let r = fan_rig(0, 0);
         let profile = |rpm: u16| {
             let mut p = r.files.document("profiles.json");
