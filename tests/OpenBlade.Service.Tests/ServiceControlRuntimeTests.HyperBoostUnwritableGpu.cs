@@ -14,7 +14,7 @@ public sealed partial class ServiceControlRuntimeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task PadlessHyperBoost_UnadmittedGpuTuningStillRestoresThePerformanceIntent(
+    public async Task PadlessHyperBoost_UnwritableGpuTuningStillRestoresThePerformanceIntent(
         bool tuningEnabled)
     {
         var journal = new RecordingHyperBoostOwnershipJournalStore();
@@ -83,7 +83,7 @@ public sealed partial class ServiceControlRuntimeTests
     [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(false, true)]
-    public async Task RecoverHyperBoostRestore_UnadmittedGpuTuningRestoresTheSavedPerformance(
+    public async Task RecoverHyperBoostRestore_UnwritableGpuTuningRestoresTheSavedPerformance(
         bool withBaseline,
         bool tuningEnabled)
     {

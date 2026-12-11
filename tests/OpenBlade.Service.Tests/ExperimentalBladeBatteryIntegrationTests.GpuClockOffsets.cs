@@ -268,7 +268,6 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
             managed.GpuClockOffsetManagementState));
     }
 
-
     private static async Task PauseExperimentalWritesAsync(int productId, GpuOffsetHarness harness, IBladeDevice device)
     {
         if (productId == 0x02C5)

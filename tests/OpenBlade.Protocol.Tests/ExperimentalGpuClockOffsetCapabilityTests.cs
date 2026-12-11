@@ -46,12 +46,10 @@ public sealed class ExperimentalGpuClockOffsetCapabilityTests
         {
             Assert.False(ExperimentalBladePort.SupportsExperimentalGpuClockOffsets(model), model.ModelNumber);
             Assert.Null(ExperimentalBladePort.CreateCapabilities(model, enabled: true).GpuOverclock);
-
             Assert.DoesNotContain(new ExperimentalFeaturesPolicy(model).Snapshot().FeatureEvidence,
                 feature => feature.Feature == "GpuClockOffsets");
         }
     }
-
 
     [Theory]
     [InlineData((ushort)0x02C7)]

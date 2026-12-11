@@ -142,7 +142,7 @@ internal static class ServiceComposition
                 ? UnavailableExperimentalFanRpmFactory.Instance
                 : BatteryValidationFactory.CreateWindowsFanRpmForService(
                     provider.GetRequiredService<FirmwareCompatibilityPolicy>()));
-        services.AddSingleton<IGpuClockOffsetController>(provider =>
+        services.AddSingleton<IGpuClockOffsetController>(_ =>
             new NvidiaGpuClockOffsetController(NvidiaNvmlClockOffsetApi.Instance));
         services.AddSingleton<IVerifiedBladeDeviceProvider>(provider =>
         {
@@ -229,7 +229,6 @@ internal static class ServiceComposition
             return CreateProductionBatteryFactory(createAdmitted, createReadOnly);
         }
     }
-
 
     internal static IProductionLightingPortFactory CreateProductionLightingFactory() =>
         CreateProductionLightingFactory(
