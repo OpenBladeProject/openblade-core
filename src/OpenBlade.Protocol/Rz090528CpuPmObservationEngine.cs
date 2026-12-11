@@ -26,10 +26,12 @@ internal interface ICpuPmObservationSessionAdmission
 }
 internal static class CpuPmSessionIdentity
 {
+    // Model-scoped host admission: SKU is diagnostic provenance and never rejects
+    // a configuration variant of the admitted product. Processor, package, USB,
+    // backend and PM firmware contracts stay exact and are checked separately.
     internal static bool HostMatches(CpuLiveCurveContract contract, HostIdentityReadResult host) =>
         host.Failure is null && host.Evidence is { Manufacturer: "Razer" } evidence
-        && evidence.ProductName == contract.ProductName
-        && (contract != CpuLiveCurveContract.Rz090528 || evidence.Sku == "RZ09-05289EN4");
+        && evidence.ProductName == contract.ProductName;
 
     internal static bool ProcessorMatches(CpuLiveCurveContract contract, CpuQueryProcessorIdentity processor) =>
         contract == CpuLiveCurveContract.Rz090528 ? processor is { Vendor: "AuthenticAMD", Family: 0x1A, Model: 0x24, Stepping: 0 }
