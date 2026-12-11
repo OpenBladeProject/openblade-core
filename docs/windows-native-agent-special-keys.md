@@ -50,8 +50,9 @@ Native paths:
   `IsSpecialKeyInputAdmitted`). The native Service publishes `null` and `0`
   today, so no key is admitted and every key passes through, which is the
   managed rule's own answer for that status. An unreadable, unverified or stale
-  status withdraws the admission. A reconnect keeps it and forgets the queued
-  presses.
+  status withdraws the admission; the role reads each status first in the
+  Agent's chain, so another role's error cannot skip that. A reconnect keeps
+  the admission and forgets the queued presses.
 - **Presses.** `Feed::press(slot)` is what a hook calls: a short lock, a bounded
   queue of 16, no wait on the executor. A press of a key the status does not
   admit is refused and the key passes through. A full queue refuses the press and
@@ -75,6 +76,10 @@ Native paths:
   for them are in the domain crate with managed vectors, but nothing queues a
   press. The native function row has no Fn observation either, so the input
   stage needs that design first.
+  It must also force the M4 override on RZ09-0528 when M4 keeps its default
+  action (managed `WindowsReactiveKeyboardSource.ShouldOverrideSpecialKey`,
+  applied on both the Raw Input and the Raw HID path); `Bound::overrides`
+  returns only the configured driver-mode slots.
 - **Local actions.** Every action that is not a Service request is a known gap
   and fails with a fixed notice, with no effect, as a managed effect that throws
   does: typed shortcuts and text, mouse, media keys, launching an application
@@ -102,6 +107,9 @@ Native paths:
 - A press of a key that a later status no longer admits is dropped when that
   status arrives. Managed runs a queued action regardless. A press whose action
   has already started finishes.
+- A reconnect empties the press queue without a notice. Managed keeps queued
+  presses across a reconnect and runs them afterwards; this role never runs a
+  press from before the reconnect.
 - Gaming mode is read with `getStatus` over the same channel rules as the other
   roles' Service reads; managed uses its client's `GetStatusAsync`.
 

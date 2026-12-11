@@ -4,8 +4,9 @@
 //! One lock holds both, so a press can only be queued while the admission that
 //! allows it stands, and a status that withdraws or narrows the admission
 //! drops the presses it no longer allows in the same step. A reconnect empties
-//! the queue, as managed's loop clears its pumps when its subscription drops:
-//! a key pressed before the reconnect is never run after it.
+//! the queue, so a key pressed before the reconnect is never run after it.
+//! Managed keeps its queued presses across a reconnect; this is a deliberate,
+//! documented deviation that fails towards no action.
 //!
 //! `press` is what a key hook calls, so it never waits on the executor and
 //! never blocks beyond the short lock: a press that does not fit is refused

@@ -148,6 +148,7 @@ fn raw_rows_match_managed() {
         let mut pressed = [false; SLOT_COUNT];
         let steps = row["steps"].as_array().unwrap();
         let expect = row["expect"].as_array().unwrap();
+        assert_eq!(steps.len(), expect.len(), "{name}");
         for (index, (step, want)) in steps.iter().zip(expect).enumerate() {
             let got = raw_keyboard_trigger(
                 device,
@@ -172,6 +173,7 @@ fn hid_rows_match_managed() {
         let mut pressed = [false; SLOT_COUNT];
         let reports = row["reports"].as_array().unwrap();
         let expect = row["expect"].as_array().unwrap();
+        assert_eq!(reports.len(), expect.len(), "{name}");
         for (index, (report, want)) in reports.iter().zip(expect).enumerate() {
             let got = fn_layer_trigger(device, &hex(text(report)), &mut fn_pressed, &mut pressed);
             assert_eq!(got, slot_or_none(&want["trigger"]), "{name} report {index}");
@@ -193,6 +195,7 @@ fn default_key_rows_match_managed() {
         let (mut gaming, mut microphone) = (false, false);
         let reports = row["reports"].as_array().unwrap();
         let expect = row["expect"].as_array().unwrap();
+        assert_eq!(reports.len(), expect.len(), "{name}");
         for (index, (report, want)) in reports.iter().zip(expect).enumerate() {
             let got = default_laptop_trigger(&hex(text(report)), &mut gaming, &mut microphone);
             assert_eq!(got, slot_or_none(want), "{name} report {index}");

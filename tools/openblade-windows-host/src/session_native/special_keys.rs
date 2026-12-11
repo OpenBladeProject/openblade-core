@@ -65,9 +65,9 @@ const PREFERENCES: &str = "preferences.json";
 /// that the disk has not answered: it releases itself when it returns.
 const RETIRE: Duration = Duration::from_secs(2);
 
-/// Hand a verified, fresh status to the feed, as managed hands every
-/// connected status to its loop and every reconnect to `Reconnecting`. A
-/// reconnect keeps the admission and forgets the queued presses. A status that
+/// Hand a verified, fresh status to the feed. A reconnect keeps the admission
+/// and forgets the queued presses (managed keeps them; see the deviation list
+/// in docs/windows-native-agent-special-keys.md). A status that
 /// fails verification withdraws the admission and then ends the watcher with
 /// its error.
 pub(crate) fn publish_status(

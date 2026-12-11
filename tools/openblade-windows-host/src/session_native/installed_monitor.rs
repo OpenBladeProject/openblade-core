@@ -136,6 +136,14 @@ pub(super) fn run(
             Some(&authority),
             std::future::pending::<()>(),
             |update| {
+                // Special keys first: it is the role that can still start a Service
+                // request for a press the previous status admitted, so an unverified
+                // status must withdraw its admission before an earlier role's error
+                // ends the chain.
+                #[cfg(feature = "agent-special-keys-v1")]
+                super::special_keys::publish_status(&special_keys, &update, || {
+                    super::verify_origin(&origin)
+                })?;
                 #[cfg(feature = "agent-application-reporter-v1")]
                 super::application::publish_status(&profiles, &update, || {
                     super::verify_origin(&origin)
@@ -162,10 +170,6 @@ pub(super) fn run(
                 })?;
                 #[cfg(feature = "agent-microphone-mute-v1")]
                 super::lighting::microphone::publish_status(&microphone_mute, &update, || {
-                    super::verify_origin(&origin)
-                })?;
-                #[cfg(feature = "agent-special-keys-v1")]
-                super::special_keys::publish_status(&special_keys, &update, || {
                     super::verify_origin(&origin)
                 })?;
                 #[cfg(openblade_display_write)]
