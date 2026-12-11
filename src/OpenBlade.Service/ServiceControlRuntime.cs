@@ -12687,7 +12687,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                         ? UnclassifiedExternalPowerMessage
                         : TransientExternalPowerMessage,
                 }, powerOnlyWriteBlock: !retainedNonPowerWriteBlock
-                    && (!IsUnclassifiedExternalContext || !HasFreshExternalPowerPresence || !current.DeviceVerified));
+                    && (!IsUnclassifiedExternalContext || !HasFreshExternalPowerPresence || !current.DeviceVerified
+                        // As in PublishCompletedUnresolvedPowerClassification:
+                        // a block added only for a transient read label is ours.
+                        || current.ObservationReason is DeviceObservationReason.CheckingConnection or DeviceObservationReason.RefreshingControls));
                 return;
             }
 
@@ -12725,7 +12728,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     ObservationReason = current.ObservationReason == DeviceObservationReason.RetainedPowerSource
                         ? DeviceObservationReason.None
                         : current.ObservationReason,
-                    WritesBlocked = NonPowerClassificationWriteBlock(current),
+                    // A device-unverified block needs a fresh verified read,
+                    // as in HoldsOnlyPowerWriteBlock.
+                    WritesBlocked = NonPowerClassificationWriteBlock(current) || !current.DeviceVerified,
                     Message = "Power adapter classification recovered.",
                     DesiredState = ResolveAutomationDesired(
                         current.ConfirmedState ?? UnknownConfirmedState),
@@ -17518,7 +17523,16 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             using (cpuDiagnostic?.BeginStage("power verified device probe"))
             {
                 if (!deviceProvider.TryGetVerifiedDevice(out device))
-                { return PowerSource.ExternalUnknown; }
+                {
+                    // No sample was read, so this is not a completed
+                    // unavailable classification; record it so the block that
+                    // follows is visible in diagnostics (#1052).
+                    RecordAdapterPowerClassificationDiagnostic(
+                        AdapterPowerClassificationDiagnosticKind.DeviceUnavailable,
+                        ControlOperationStatus.Blocked,
+                        "Power adapter classification could not run because the laptop control device is not verified.");
+                    return PowerSource.ExternalUnknown;
+                }
             }
 
             AdapterPowerState classified = AdapterPowerState.Unknown;
@@ -17604,20 +17618,6 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 return PowerSource.ExternalUnknown;
             }
 
-            if (accessFailures > 0 || unknownSamples > 0)
-            {
-                RecordAdapterPowerClassificationDiagnostic(
-                    AdapterPowerClassificationDiagnosticKind.Recovered,
-                    ControlOperationStatus.Stored,
-                    $"Power adapter classification recovered after {attempts + 1} "
-                    + $"read-only samples ({accessFailures} device-access failures, "
-                    + $"{unknownSamples} unknown replies).");
-            }
-            else
-            {
-                lastAdapterPowerClassificationDiagnosticKind = null;
-            }
-
             PowerSource result = classified switch
             {
                 AdapterPowerState.FullPower280W => PowerSource.PluggedIn,
@@ -17637,16 +17637,43 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             Volatile.Write(ref externalClassificationUnavailable, 0);
             if (result == PowerSource.ExternalUnknown)
             {
+                // Recorded once per run of such replies. Unlike a mapped reply,
+                // this exit does not reset the deduplication key; a Windows
+                // Battery report or another diagnostic kind still does.
+                RecordAdapterPowerClassificationDiagnostic(
+                    AdapterPowerClassificationDiagnosticKind.UnmappedKnownReply,
+                    ControlOperationStatus.Blocked,
+                    $"Power adapter classification read {classified} while Windows reports external power; control writes remain blocked.");
                 PublishCompletedUnresolvedPowerClassification(cancellationToken);
+                return result;
             }
+
+            if (accessFailures > 0 || unknownSamples > 0)
+            {
+                RecordAdapterPowerClassificationDiagnostic(
+                    AdapterPowerClassificationDiagnosticKind.Recovered,
+                    ControlOperationStatus.Stored,
+                    $"Power adapter classification recovered after {attempts + 1} "
+                    + $"read-only samples ({accessFailures} device-access failures, "
+                    + $"{unknownSamples} unknown replies).");
+            }
+            else
+            {
+                lastAdapterPowerClassificationDiagnosticKind = null;
+            }
+
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
+            RecordAdapterPowerClassificationDiagnostic(
+                AdapterPowerClassificationDiagnosticKind.UnexpectedFailure,
+                ControlOperationStatus.Blocked,
+                $"Power adapter classification failed unexpectedly ({exception.GetType().Name}).");
             return PowerSource.ExternalUnknown;
         }
     }
@@ -17671,6 +17698,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         DeviceAccessFailures,
         UnknownReplies,
         Recovered,
+        DeviceUnavailable,
+        UnmappedKnownReply,
+        UnexpectedFailure,
     }
 
     private async Task ObserveCoreAsync(
