@@ -73,8 +73,9 @@ fn admitted(slots: u8) -> Admission {
 
 /// The native Service's own subscription refreshes, as recorded for the
 /// managed Agent (`native_subscription_frames_match_the_recorded_managed_agent_input`):
-/// a verified refresh after a Driver-mode read admits every slot, and its
-/// withdrawal after a session notice admits none.
+/// a verified refresh after a Driver-mode read admits every slot; a refresh
+/// after a session notice, still verified but withholding the access until
+/// the mode is confirmed again, and an unverified one admit none.
 #[test]
 fn the_native_service_s_recorded_subscription_frames_admit_as_managed_does() {
     let recorded: Value = serde_json::from_str(include_str!(
@@ -82,7 +83,7 @@ fn the_native_service_s_recorded_subscription_frames_admit_as_managed_does() {
     ))
     .unwrap();
     let frames = recorded["frames"].as_array().unwrap();
-    assert_eq!(frames.len(), 2);
+    assert_eq!(frames.len(), 3);
     for row in frames {
         let name = row["name"].as_str().unwrap();
         let mut frame: Value = serde_json::from_str(row["frame"].as_str().unwrap()).unwrap();

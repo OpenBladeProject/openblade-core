@@ -445,8 +445,9 @@ impl Runtime {
     /// tick. Without a verified device (`ReadSource::driver_mode_verified`)
     /// the step sends nothing, resets the recovery latch (managed
     /// `TryGetVerifiedDevice` false) and stays due; the status projects null
-    /// for that read. An acquire, the step's only writer, also waits, still
-    /// due, for a fresh exact-device read (`ReadSource::fresh_device_read`). The step publishes
+    /// for that read. The verification needs no recent thermal read: each
+    /// job captures a fresh exact-device admission, and the acquire reads
+    /// the mode back (00/84) before it writes. The step publishes
     /// through the read cadence (`ReadSource::record_driver_mode`). Only
     /// fatal admission evidence is an error.
     pub(in super::super) async fn maintain_driver_mode(
@@ -537,13 +538,6 @@ impl Runtime {
                 return self.refresh_driver_mode(reader, now).await;
             }
         } else {
-            // The verification outlives the read that made it; a write does
-            // not. The acquire stays due until a fresh read, which the source
-            // owes itself every `device_verification::INTERVAL`, so it lands
-            // within one. A resolution only reads.
-            if !resolve && !reader.fresh_device_read() {
-                return Ok(());
-            }
             keyboard.acquire_due.set(Some(now + INTERVAL));
             keyboard.due.set(Some(now + INTERVAL - REQUERY_LEAD));
         }

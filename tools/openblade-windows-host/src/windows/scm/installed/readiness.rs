@@ -443,9 +443,10 @@ trait StatusSource {
     fn reconcile_paused_laptop_controls(&mut self) -> Option<Reconciling> {
         None
     }
-    // The origin tick's read that keeps the device verified with no client
-    // observing (`ReadSource::verification_read`), taken under the source
-    // lock and awaited after it is released.
+    // The origin tick's read that verifies the device under a new read
+    // admission or after the presence probe finds it again
+    // (`ReadSource::verification_read`), taken under the source lock and
+    // awaited after it is released.
     #[cfg(feature = "service-mailbox-observation-v1")]
     fn verify_device(&mut self) -> Option<Reconciling> {
         None
@@ -921,10 +922,11 @@ impl Ports {
                         reconcile.await?;
                     }
                 }
-                // Last, so a read the steps above made defers it: managed's
-                // periodic observation keeps `DeviceVerified`, and this read
-                // is native's, owed at managed's interval and at once under a
-                // new read admission. It reads nothing in low power.
+                // Last, so a read the steps above made under the same
+                // admission settles it: one read under each new read
+                // admission and one when the presence probe finds the device
+                // again, as managed observes after its lifecycle and device
+                // notices. None in steady state, and none in low power.
                 #[cfg(feature = "service-mailbox-observation-v1")]
                 {
                     #[cfg(any(

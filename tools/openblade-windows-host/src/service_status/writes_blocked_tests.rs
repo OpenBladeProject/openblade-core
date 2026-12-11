@@ -202,7 +202,4 @@ fn a_status_without_its_own_read_is_verified_only_by_the_retained_read() {
     let retained = metadata.with_device_verification(true);
     assert!(retained.device_verified && retained.writes_blocked);
     assert!(retained.confirmed_state.is_none());
-    // A read whose admission no longer holds is not still admitted.
-    assert!(read(ON_BATTERY, true).read_still_admitted());
-    assert!(!read(ON_BATTERY, false).read_still_admitted());
 }

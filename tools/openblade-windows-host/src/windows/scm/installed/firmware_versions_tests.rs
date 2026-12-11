@@ -1274,8 +1274,10 @@ async fn stopping_the_source_does_not_wait_for_a_held_capture() {
 /// The model the Agents admit by (`firmware.modelNumber` beside
 /// `deviceVerified`, managed `ServiceReactiveLightingLoop`): the captured
 /// record is published from the first metadata status, and a subscription
-/// refresh or `getStatus` verifies it only while a confirmed read's admission
-/// holds. The model is the record's own catalog model, never the metadata's.
+/// refresh or `getStatus` verifies it only while the read source's
+/// verification holds: a session, power or suspend notice carries it over,
+/// and a re-acquired device withdraws it. The model is the record's own
+/// catalog model, never the metadata's.
 #[tokio::test]
 async fn every_refresh_carries_the_model_verified_only_with_an_admitted_read() {
     let rig = Rig::new(Some(Arc::new(Fake::healthy())));
@@ -1289,15 +1291,20 @@ async fn every_refresh_carries_the_model_verified_only_with_an_admitted_read() {
         assert_eq!(status["firmware"]["modelNumber"], "RZ09-0581");
         assert_eq!(status["deviceVerified"], true);
     }
-    // A session, power or suspend notice ends the read's admission.
-    rig.custody
-        .lifecycle
-        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    rig.metadata();
-    for status in rig.published() {
-        assert_eq!(status["firmware"]["modelNumber"], "RZ09-0581");
-        assert_eq!(status["deviceVerified"], false);
-    }
+    let verified = |expected: bool| {
+        rig.metadata();
+        for status in rig.published() {
+            assert_eq!(status["firmware"]["modelNumber"], "RZ09-0581");
+            assert_eq!(status["deviceVerified"], expected);
+        }
+    };
+    use std::sync::atomic::Ordering::AcqRel;
+    // A session, power or suspend notice carries it over.
+    rig.custody.lifecycle.fetch_add(1, AcqRel);
+    verified(true);
+    // A re-acquired device withdraws it.
+    rig.custody.generation.fetch_add(1, AcqRel);
+    verified(false);
 }
 
 const FRAMES: &str = "firmware-version-native-frames.json";

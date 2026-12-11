@@ -1,88 +1,100 @@
-//! How long a confirmed read verifies the exact device, and when the read
-//! source owes the read that keeps it verified.
+//! When a confirmed read verifies the exact device, what withdraws it, and
+//! when the read source owes the read that verifies it.
 //!
 //! Managed sets `DeviceVerified` when an observation reads the device and
-//! keeps it between observations (`ServiceControlRuntime.GetStatus`). It
-//! withdraws it on the third consecutive observation that cannot find the
-//! device (`ObservationFailureThreshold`, ServiceControlRuntime.cs 573;
-//! `PublishUnavailableDeviceObservation`) or when a transition's admission
-//! fails (`PublishFullUnavailable`); misses one and two publish
-//! `CheckingConnection` and stay verified.
+//! keeps it between observations (`ServiceControlRuntime.GetStatus`); it has
+//! no steady-state observation. It withdraws it on the third consecutive
+//! observation whose presence probe cannot find the device
+//! (`ObservationFailureThreshold`, ServiceControlRuntime.cs 573;
+//! `PublishUnavailableDeviceObservation` 18379, `ObserveFastPathAsync`
+//! 18633) and when a transition's admission fails (`PublishFullUnavailable`).
+//! Misses one and two publish `CheckingConnection` and stay verified, and a
+//! read failure on a present device never withdraws it (18584).
 //!
-//! Native verifies only from a confirmed read whose admission still holds
-//! (`ReadSource::retained_verified`), so with no client polling, no read
-//! would keep it. The origin tick therefore owes one read-only observation
-//! at managed's periodic observation interval
-//! (`ServicePeriodicObservationLoop.ObservationInterval`, [`INTERVAL`]),
-//! measured from the start of the last read job of any caller, so a client
-//! that observes more often defers it. A new read admission (a session,
-//! power or suspend notice, or a re-acquired device) makes it owed at once,
-//! as managed observes after its lifecycle notices. A job that brings back
-//! no reading is a miss; [`MISSES`] in a row withdraw the verification. A
-//! confirmed read is retained as verification for [`WINDOW`], the time the
-//! third consecutive owed read has to settle, so the window withdraws only
-//! where those reads could not run.
+//! Native keeps it the same way. A confirmed read verifies the device for as
+//! long as reads stay admitted under the same device proof: low power and
+//! lost custody admit none, so they withdraw it, and so does a new device
+//! proof. A new lifecycle epoch alone (a session, power or suspend notice)
+//! carries it over, as managed keeps it across those notices. Native's
+//! presence probe is the status metadata's HID enumeration
+//! (`ObservedStatus::publish`), which runs at every subscription refresh and
+//! `getStatus`: each outcome other than a matched host with one candidate
+//! control HID is a miss, and [`MISSES`] in a row withdraw the verification
+//! until a confirmed read. Probes are not counted while reads are not
+//! admitted. A read failure counts nothing.
+//!
+//! The read source owes the origin tick one read under each new read
+//! admission, and one when the probe finds the device again after it
+//! withdrew the verification, as managed observes after its lifecycle and
+//! device notices. It owes none in steady state.
 use crate::discovery::performance::ReadAdmission;
 use std::{cell::Cell, time::Duration};
-use tokio::time::Instant;
 
-/// Managed `ServicePeriodicObservationLoop.ObservationInterval`.
-pub(super) const INTERVAL: Duration = Duration::from_secs(15);
-/// Managed `ObservationFailureThreshold`: the miss that withdraws.
+/// Managed `ObservationFailureThreshold`: the probe miss that withdraws.
 pub(super) const MISSES: u8 = 3;
 /// The owed read's deadline, the convergence loop's (`OBSERVE_BUDGET`).
 pub(super) const BUDGET: Duration = Duration::from_secs(5);
-/// How long a confirmed read verifies the device: [`MISSES`] intervals and
-/// the last owed read's [`BUDGET`].
-pub(super) const WINDOW: Duration =
-    Duration::from_secs(INTERVAL.as_secs() * MISSES as u64 + BUDGET.as_secs());
 
-/// The read source's verification cadence: when the last read job started,
-/// under which admission, and how many jobs in a row brought back nothing.
+/// The read source's device verification.
 #[derive(Default)]
 pub(super) struct Cadence {
-    started: Cell<Option<(ReadAdmission, Instant)>>,
+    /// The admission of the last confirmed read.
+    confirmed: Cell<Option<ReadAdmission>>,
+    /// The admission of the last read job that reached the worker.
+    started: Cell<Option<ReadAdmission>>,
+    /// Consecutive presence probes that did not find the device.
     misses: Cell<u8>,
+    /// The probe withdrew the verification; only a confirmed read restores it.
+    withdrawn: Cell<bool>,
+    /// The probe found the device again after withdrawing it, and no read
+    /// job has started since.
+    returned: Cell<bool>,
 }
 
 impl Cadence {
-    /// A read job reached the worker at `at` under `admission`.
-    pub(super) fn started(&self, admission: ReadAdmission, at: Instant) {
-        self.started.set(Some((admission, at)));
+    /// A read job reached the worker under `admission`.
+    pub(super) fn started(&self, admission: ReadAdmission) {
+        self.started.set(Some(admission));
+        self.returned.set(false);
     }
 
-    /// A job's reading was retained.
-    pub(super) fn confirmed(&self) {
+    /// A read confirmed under `admission` was retained.
+    pub(super) fn confirmed(&self, admission: ReadAdmission) {
+        self.confirmed.set(Some(admission));
         self.misses.set(0);
+        self.withdrawn.set(false);
     }
 
-    /// A job brought back no reading. True for the miss that withdraws the
-    /// verification, which is published at once.
-    pub(super) fn missed(&self) -> bool {
+    /// One presence probe, taken while reads are admitted.
+    pub(super) fn probed(&self, present: bool) {
+        if present {
+            self.misses.set(0);
+            if self.withdrawn.get() {
+                self.returned.set(true);
+            }
+            return;
+        }
         let misses = self.misses.get().saturating_add(1);
         self.misses.set(misses);
-        misses == MISSES
-    }
-
-    /// Whether a read that completed at `completed` still verifies the
-    /// device at `now`. Its own admission is checked by the caller.
-    pub(super) fn holds(&self, completed: Instant, now: Instant) -> bool {
-        self.misses.get() < MISSES && now.saturating_duration_since(completed) < WINDOW
-    }
-
-    /// Whether the read source owes its own read under `admission` at
-    /// `now`: none has started under it, or none for [`INTERVAL`].
-    pub(super) fn due(&self, admission: ReadAdmission, now: Instant) -> bool {
-        self.started.get().is_none_or(|(last, at)| {
-            last != admission || now.saturating_duration_since(at) >= INTERVAL
-        })
-    }
-
-    /// Moves the last job's start `by` into the past.
-    #[cfg(test)]
-    pub(super) fn age(&self, by: Duration) {
-        if let Some((admission, at)) = self.started.get() {
-            self.started.set(Some((admission, at - by)));
+        if misses >= MISSES {
+            self.withdrawn.set(true);
         }
+    }
+
+    /// Whether a confirmed read verifies the device while reads are
+    /// admitted under `current`: one under the same device proof, not
+    /// withdrawn by the probe.
+    pub(super) fn holds(&self, current: ReadAdmission) -> bool {
+        !self.withdrawn.get()
+            && self
+                .confirmed
+                .get()
+                .is_some_and(|confirmed| confirmed.generation == current.generation)
+    }
+
+    /// Whether the read source owes its own read under `admission`: none
+    /// has started under it, or the probe found the device again.
+    pub(super) fn due(&self, admission: ReadAdmission) -> bool {
+        self.returned.get() || self.started.get() != Some(admission)
     }
 }

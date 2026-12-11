@@ -544,22 +544,26 @@ mod special_keys {
     /// (`NativeSubscriptionFramesControlSpecialKeyInputAdmission`): after a
     /// Driver-mode read the refresh is verified, carries the record's model
     /// and the open capability, and the managed Agent admits a key; after a
-    /// session notice the same refresh is withdrawn, and it admits none.
+    /// session notice the refresh stays verified but withholds the capability
+    /// until the owner confirms the mode again, so it admits none; after the
+    /// presence probe's third miss it is withdrawn too.
     #[tokio::test]
     async fn native_subscription_frames_match_the_recorded_managed_agent_input() {
         let rig = Rig::new().with_firmware(Arc::new(Sku));
         rig.reply(DRIVER);
         rig.observe().await.unwrap();
         let mut frames = Vec::new();
-        let mut record = |name: &str, admitted: bool| {
+        let mut record = |name: &str, verified: bool, admitted: bool| {
             let status = rig.publisher.borrow().active.clone();
             let value = serde_json::to_value(&status).unwrap();
-            assert_eq!(value["deviceVerified"], admitted, "{name}");
+            assert_eq!(value["deviceVerified"], verified, "{name}");
+            assert_eq!(pair(&value) == published(), admitted, "{name}");
             assert_eq!(value["firmware"]["modelNumber"], "RZ09-0581", "{name}");
             let frame = crate::service_status::encode_status_event(&status).unwrap();
             frames.push(serde_json::json!({
                 "name": name,
                 "frame": String::from_utf8(frame).unwrap(),
+                "verified": verified,
                 "admitted": admitted,
             }));
         };
@@ -573,10 +577,19 @@ mod special_keys {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(pair(&rig.published()[0]), published());
-        record("verified subscription after a Driver-mode read", true);
+        record("verified subscription after a Driver-mode read", true, true);
         rig.custody.lifecycle.fetch_add(1, Ordering::AcqRel);
         rig.source.decorate(&rig.publisher, None).unwrap();
-        record("subscription after a session notice", false);
+        record("subscription after a session notice", true, false);
+        for _ in 0..3 {
+            rig.source.probed(false);
+        }
+        rig.source.decorate(&rig.publisher, None).unwrap();
+        record(
+            "subscription after three presence-probe misses",
+            false,
+            false,
+        );
 
         let mut text = String::from("{\"frames\":[\n");
         text.push_str(

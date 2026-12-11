@@ -344,14 +344,15 @@ mod projections {
     }
 
     /// `Snapshot::with_special_keys` publishes the pair from the Service's
-    /// confirmed Driver mode and a confirmed state, and from no member of the
-    /// status itself: production bases (`base()` of the metadata, a retained
-    /// copy, a rebase) carry no mode of their own. Without the mode, or
-    /// without a confirmed state, it withdraws the pair, whatever the status
-    /// carried before.
+    /// confirmed Driver mode and the status's device verification, which the
+    /// read source decides first (`ReadSource::project_device`), and from no
+    /// member of the status itself: production bases (`base()` of the
+    /// metadata, a retained copy, a rebase) carry no mode of their own.
+    /// Without the mode, or unverified, it withdraws the pair, whatever the
+    /// status carried before. It does not follow the confirmed state.
     #[cfg(feature = "service-special-key-bindings-v1")]
     #[test]
-    fn the_special_key_pair_follows_the_services_confirmed_mode_and_state() {
+    fn the_special_key_pair_follows_the_services_confirmed_mode_and_verification() {
         let pair = |status: &Snapshot| {
             let record = capabilities(status).unwrap();
             (
@@ -365,7 +366,7 @@ mod projections {
         assert_eq!(pair(&observed()), withheld);
         assert_eq!(pair(&observed().with_special_keys(true)), published);
         assert_eq!(pair(&observed().with_special_keys(false)), withheld);
-        // No confirmed state: the model is not established.
+        // Unverified: the model is not established.
         assert_eq!(pair(&base().with_special_keys(true)), withheld);
         // A withdrawal follows a publication.
         assert_eq!(
@@ -373,14 +374,35 @@ mod projections {
             withheld
         );
         // The production base: a metadata status that never read the device,
-        // retained over the last thermal read, carries the pair with the
-        // Service's mode.
-        let retained = base().retained_mailbox(&observed(), 8);
+        // retained over the last thermal read and verified by the read
+        // source, carries the pair with the Service's mode.
+        let retained = base()
+            .retained_mailbox(&observed(), 8)
+            .with_device_verification(true);
         assert_eq!(pair(&retained), withheld);
         assert_eq!(pair(&retained.clone().with_special_keys(true)), published);
-        // An unavailable read withdraws it even while the mode is confirmed.
-        let unavailable = base().unavailable_mailbox(9, "Lost.");
-        assert_eq!(pair(&unavailable.with_special_keys(true)), withheld);
+        // Past the confirmed state's retention, a verified status keeps the
+        // identified record and the pair; an unverified one withdraws it even
+        // while the mode is confirmed.
+        let unavailable = base().unavailable_mailbox(9, "Lost.", true);
+        assert!(unavailable.confirmed_state.is_none());
+        assert_eq!(
+            pair(
+                &unavailable
+                    .clone()
+                    .with_device_verification(true)
+                    .with_special_keys(true)
+            ),
+            published
+        );
+        assert_eq!(
+            pair(
+                &unavailable
+                    .with_device_verification(false)
+                    .with_special_keys(true)
+            ),
+            withheld
+        );
         let encoded: Value = serde_json::from_slice(
             &crate::service_status::encode_status_event(&observed().with_special_keys(true))
                 .unwrap(),
@@ -461,7 +483,7 @@ mod projections {
                 capabilities(&base().retained_mailbox(&observed, 2)),
                 Some(&identified())
             );
-            let gone = observed.unavailable_mailbox(3, " Gone.");
+            let gone = observed.unavailable_mailbox(3, " Gone.", false);
             assert_eq!(capabilities(&gone), Some(&unidentified()));
             // Retaining an unavailable read keeps no identity.
             assert_eq!(
@@ -478,7 +500,7 @@ mod projections {
     #[test]
     fn a_rebased_mutation_carries_the_record_of_the_state_it_publishes() {
         let previous = read(ObservedPerformance::HyperBoostObserved, true);
-        let unavailable = previous.unavailable_mailbox(2, " Gone.");
+        let unavailable = previous.unavailable_mailbox(2, " Gone.", false);
         for latest in [&previous, &unavailable] {
             let rebased =
                 read(ObservedPerformance::BalancedAutomatic, true).rebase_thermal_mutation(latest);

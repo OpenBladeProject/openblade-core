@@ -9610,7 +9610,7 @@ async fn battery_publication_contribution_replaces_only_battery_reason() {
         "Unrelated source, fan cleanup and unresolved ownership reason.".into(),
     );
     let old = base
-        .unavailable_mailbox(1, " Thermal observation expired.")
+        .unavailable_mailbox(1, " Thermal observation expired.", false)
         .battery_projection(
             None,
             Some((0xd0, Some(false))),

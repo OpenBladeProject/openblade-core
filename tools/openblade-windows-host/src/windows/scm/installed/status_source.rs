@@ -75,6 +75,22 @@ enum Power {
     Unknown,
 }
 
+impl Evidence {
+    /// The presence probe's finding (`device_verification`): the matched
+    /// host with one candidate control HID. It enumerates only; managed's
+    /// `TryGetVerifiedDevice` also opens and verifies the device, and every
+    /// native write takes its own fresh exact-device admission.
+    fn present(&self) -> bool {
+        matches!(
+            self.device,
+            DeviceMetadata::MatchedHost {
+                hid: HidMetadata::Candidate,
+                ..
+            }
+        )
+    }
+}
+
 struct Evidence {
     device: DeviceMetadata,
     power: Power,
@@ -145,6 +161,10 @@ struct ObservedStatus {
     /// reader (`fan_stop_startup`).
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_startup: super::fan_stop_startup::Startup,
+    /// The read source each metadata outcome reports to as a presence probe
+    /// (`MailboxSource::probed`).
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    probe: Option<super::mailbox_read::MailboxSource>,
 }
 
 impl ObservedStatus {
@@ -162,6 +182,8 @@ impl ObservedStatus {
             brightness: None,
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_startup: Default::default(),
+            #[cfg(feature = "service-mailbox-observation-v1")]
+            probe: None,
         }
     }
 
@@ -253,7 +275,12 @@ impl ObservedStatus {
     }
 
     /// Publishes the observed metadata; false when it repeats the last one.
+    /// Each outcome, none included, is one presence probe.
     fn publish(&mut self, evidence: Option<Evidence>) -> io::Result<bool> {
+        #[cfg(feature = "service-mailbox-observation-v1")]
+        if let Some(probe) = &self.probe {
+            probe.probed(evidence.as_ref().is_some_and(Evidence::present));
+        }
         let message = match evidence.as_ref().map(|current| &current.device) {
             Some(DeviceMetadata::Unsupported) => {
                 "No verified supported device is available.".to_owned()
@@ -524,8 +551,8 @@ pub(super) fn native_status_source(
     #[cfg(feature = "service-thermal-mutation-v1")]
     return Ok(Box::new({
         let runtime = super::thermal_mutation::Runtime::native(origin.clone(), &mailbox);
-        #[cfg_attr(not(feature = "service-brightness-hid-usage-v1"), allow(unused_mut))]
         let mut inner = ObservedStatus::new(read_windows);
+        inner.probe = Some(mailbox.clone());
         // The observer publishes the requests' own lane's resolution.
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         {
@@ -601,6 +628,12 @@ fn compose_guarded_status(
     origin: Arc<dyn StatusOrigin>,
     #[cfg(feature = "service-mailbox-observation-v1")] mailbox: super::mailbox_read::MailboxSource,
 ) -> Box<dyn StatusSource> {
+    #[cfg_attr(not(feature = "service-mailbox-observation-v1"), allow(unused_mut))]
+    let mut inner = inner;
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    {
+        inner.probe = Some(mailbox.clone());
+    }
     Box::new(GuardedStatus {
         inner,
         origin,
@@ -959,7 +992,7 @@ impl StatusSource for GuardedStatus {
         let (deadline, observe) = self.mailbox.verification_read(publisher)?;
         Some(Box::pin(async move {
             // As the convergence loop's read: bounded by its deadline, and a
-            // failed or late read is a miss, so the tick goes on. With a
+            // failed or late read changes nothing, so the tick goes on. With a
             // writer only fatal admission evidence ends the Service; without
             // one the job's only errors are its publication's, which end it
             // on an ObserveState too.

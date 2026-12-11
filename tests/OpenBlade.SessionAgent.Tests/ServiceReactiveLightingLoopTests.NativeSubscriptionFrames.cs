@@ -9,7 +9,8 @@ namespace OpenBlade.SessionAgent.Tests;
 
 // The native Service's subscription refreshes decide whether the managed Agent
 // admits a special key: it admits one only from a verified status that names
-// the exact model and opens the slot. The Rust test
+// the exact model and opens the slot. A verified status that withholds the
+// slot keeps the verified model and admits no key. The Rust test
 // native_subscription_frames_match_the_recorded_managed_agent_input records
 // the refreshes as v92 status events; regenerate them with
 // OPENBLADE_REGENERATE_NATIVE_SPECIAL_KEY_FRAMES. Each is decoded here through
@@ -26,8 +27,10 @@ public sealed partial class ServiceReactiveLightingLoopTests
     {
         string path = Path.Combine(AppContext.BaseDirectory, NativeSpecialKeyFrames);
         JsonArray rows = JsonNode.Parse(File.ReadAllText(path))!["frames"]!.AsArray();
-        // Admission first, then its withdrawal: each row changes the answer.
-        Assert.Equal([true, false], rows.Select(row => (bool)row!["admitted"]!).ToArray());
+        // Admission first, then its withdrawal while still verified, then the
+        // verification's withdrawal: each row changes an answer.
+        Assert.Equal([true, false, false], rows.Select(row => (bool)row!["admitted"]!).ToArray());
+        Assert.Equal([true, true, false], rows.Select(row => (bool)row!["verified"]!).ToArray());
 
         var client = new WatchClient();
         var factory = new RecordingSourceFactory();
@@ -41,16 +44,19 @@ public sealed partial class ServiceReactiveLightingLoopTests
         {
             string name = (string)entry!["name"]!;
             bool admitted = (bool)entry["admitted"]!;
+            bool verified = (bool)entry["verified"]!;
             ServiceStatusSnapshot status = await DecodeNativeStatusAsync((string)entry["frame"]!);
-            Assert.Equal(admitted, status.DeviceVerified);
+            Assert.Equal(verified, status.DeviceVerified);
+            RazerBladeInputDeviceKind kind =
+                verified ? RazerBladeInputDeviceKind.Rz09_0581 : RazerBladeInputDeviceKind.Unsupported;
             client.Publish(status);
-            await WaitUntilAsync(() => factory.Last.IsSpecialKeyInputAdmitted(SpecialKeySlot.M1) == admitted);
+            await WaitUntilAsync(() =>
+                factory.Last.IsSpecialKeyInputAdmitted(SpecialKeySlot.M1) == admitted
+                && factory.Last.ReadVerifiedInputDeviceKind() == kind);
             Assert.All(
                 NativeSpecialKeySlots,
                 slot => Assert.Equal(admitted, factory.Last.IsSpecialKeyInputAdmitted(slot)));
-            Assert.Equal(
-                admitted ? RazerBladeInputDeviceKind.Rz09_0581 : RazerBladeInputDeviceKind.Unsupported,
-                factory.Last.ReadVerifiedInputDeviceKind());
+            Assert.Equal(kind, factory.Last.ReadVerifiedInputDeviceKind());
             Assert.True(admitted || status.Capabilities?.SpecialKeyBindingsAccess is null, name);
         }
 

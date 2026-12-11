@@ -1322,12 +1322,16 @@ impl MailboxSource {
                 let reason =
                     " Thermal reader unavailable before native I/O; diagnostic status only.";
                 let mut next = Publication {
-                    active: metadata
-                        .active
-                        .unavailable_mailbox(current.active.revision(), reason),
-                    inactive: metadata
-                        .inactive
-                        .unavailable_mailbox(current.active.revision(), reason),
+                    active: metadata.active.unavailable_mailbox(
+                        current.active.revision(),
+                        reason,
+                        false,
+                    ),
+                    inactive: metadata.inactive.unavailable_mailbox(
+                        current.active.revision(),
+                        reason,
+                        false,
+                    ),
                 };
                 if serde_json::to_vec(&next.active)? != serde_json::to_vec(&current.active)?
                     || serde_json::to_vec(&next.inactive)? != serde_json::to_vec(&current.inactive)?
@@ -1358,8 +1362,15 @@ impl MailboxSource {
             Self::NoReader { .. } => Box::pin(async { Ok(None) }),
         }
     }
-    /// The read the source owes to keep the device verified
-    /// (`ReadSource::verification_read`); none without a reader.
+    /// One presence probe outcome (`ReadSource::probed`); nothing without a
+    /// reader.
+    pub(super) fn probed(&self, present: bool) {
+        if let Self::Reader(reader) = self {
+            reader.probed(present);
+        }
+    }
+    /// The read the source owes (`ReadSource::verification_read`); none
+    /// without a reader.
     pub(super) fn verification_read(
         &self,
         publisher: &watch::Sender<Arc<Publication>>,
@@ -1551,8 +1562,8 @@ pub(super) struct ReadSource {
     /// order while one waits for its GPU sample, so a reading from an
     /// earlier job is never stored over it.
     newest_job: Rc<std::cell::Cell<Option<Instant>>>,
-    /// When the next read is owed and how many jobs in a row brought back
-    /// nothing (`device_verification`).
+    /// The device verification: the last confirmed read's admission, the
+    /// presence probe's misses and the read owed (`device_verification`).
     verification: Rc<device_verification::Cadence>,
     // Confirmed thermal drift (`thermal_drift`), shared with the runtime's
     // permits, which decide on the worker thread.
@@ -1870,6 +1881,10 @@ impl ReadSource {
         let thermal = last
             .as_ref()
             .filter(|(_, completed)| retained(*completed, now));
+        // Past the confirmed state's retention, the capability record stays
+        // identified while the device is verified, as managed's verified
+        // status keeps its record between observations.
+        let identified = self.retained_verified();
         let project = |base: &Snapshot| match thermal {
             Some((thermal, _)) => {
                 let retained = base.retained_mailbox(thermal, current.active.revision());
@@ -1888,6 +1903,7 @@ impl ReadSource {
                 } else {
                     " No fresh thermal read is confirmed."
                 },
+                identified,
             ),
         };
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1932,43 +1948,48 @@ impl ReadSource {
     /// source decides now.
     ///
     /// - `deviceVerified` (`Snapshot::with_device_verification`): the
-    ///   status's own fresh verified read, or the retained one
+    ///   status's own fresh verified read, or the source's verification
     ///   (`retained_verified`). A metadata base never read the device, so
     ///   only this step can verify it, and a status that was verified when
-    ///   another publisher copied it is withdrawn once its read is not.
-    /// - The special-key capability, which follows the Service's confirmed
-    ///   Driver mode (`Snapshot::with_special_keys`).
+    ///   another publisher copied it is withdrawn once the source's is not.
+    /// - The special-key capability, which follows that verification and the
+    ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
     ///
     /// A publication that derives `writesBlocked` derives it before this
     /// step, which can only add a block.
     pub(super) fn project_device(&self, value: Snapshot) -> Snapshot {
-        let value = value.with_device_verification(self.retained_verified(Instant::now()));
+        let value = value.with_device_verification(self.retained_verified());
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
         value
     }
-    /// Whether the retained read verifies the exact device at `now`: a
-    /// verified observation whose verification still holds
-    /// (`device_verification::Cadence::holds`: within its window, with fewer
-    /// than managed's threshold of jobs in a row that brought back nothing)
-    /// and whose read admission still holds. Device loss or revocation, low
-    /// power and every session, power or suspend notice end that admission
-    /// (`Snapshot::read_still_admitted`). A failed read retains nothing.
-    fn retained_verified(&self, now: Instant) -> bool {
-        self.last
-            .borrow()
-            .as_ref()
-            .is_some_and(|(read, completed)| {
-                self.verification.holds(*completed, now) && read.read_still_admitted()
-            })
+    /// Whether this source's confirmed read verifies the exact device now
+    /// (`device_verification`): reads are admitted, under the device proof
+    /// that read was confirmed under, and the presence probe has not
+    /// withdrawn it. Low power and lost custody admit no read; a session,
+    /// power or suspend notice alone carries it over. It does not age, and
+    /// a failed read changes nothing.
+    fn retained_verified(&self) -> bool {
+        self.lease
+            .authorize()
+            .is_some_and(|current| self.verification.holds(current))
     }
-    /// The read this source owes the origin tick to keep the device
-    /// verified (`device_verification`), with its deadline: none in low
-    /// power or without read custody (no admission), while the Fan Stop
-    /// guardian blocks ordinary hardware, or while a read job started under
-    /// the current admission within the interval. It is an ordinary
-    /// observation job outside any ObserveState, so it asks for no live
-    /// reading and no Fan Stop supply class.
+    /// One outcome of the status metadata's presence probe (`ObservedStatus::
+    /// publish`): whether it found the matched host with one candidate
+    /// control HID. Uncounted while reads are not admitted (low power, lost
+    /// custody).
+    pub(super) fn probed(&self, present: bool) {
+        if self.lease.authorize().is_some() {
+            self.verification.probed(present);
+        }
+    }
+    /// The read this source owes the origin tick (`device_verification`),
+    /// with its deadline: one under each new read admission and one when the
+    /// presence probe finds the device again after withdrawing it. None in
+    /// low power or without read custody (no admission), or while the Fan
+    /// Stop guardian blocks ordinary hardware. It is an ordinary observation
+    /// job outside any ObserveState, so it asks for no live reading and no
+    /// Fan Stop supply class.
     pub(super) fn verification_read(
         &self,
         publisher: &watch::Sender<Arc<Publication>>,
@@ -1979,20 +2000,12 @@ impl ReadSource {
         if self.fan_stop_startup.blocks() {
             return None;
         }
-        if !self.verification.due(admission, now) {
+        if !self.verification.due(admission) {
             return None;
         }
         let deadline = now + device_verification::BUDGET;
         let current = publisher.borrow().active.clone();
         Some((deadline, self.observe(current, deadline, publisher.clone())))
-    }
-    /// A read job that brought back no reading: a miss of the device
-    /// verification. The miss that withdraws it publishes at once.
-    fn missed(&self, publisher: &watch::Sender<Arc<Publication>>) -> io::Result<Option<Snapshot>> {
-        if self.verification.missed() {
-            self.decorate(publisher, None)?;
-        }
-        Ok(None)
     }
     #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
     pub(super) fn idle_for_tests(&self) -> bool {
@@ -2031,18 +2044,6 @@ impl ReadSource {
             *at -= by;
         }
     }
-    /// Moves the retained read and the last read job's start `by` into the
-    /// past, as if no job had run since.
-    #[cfg(test)]
-    pub(super) fn age_verification_for_tests(&self, by: std::time::Duration) {
-        self.age_retained_for_tests(by);
-        self.verification.age(by);
-    }
-    /// Ages the retained read out of its verification window.
-    #[cfg(test)]
-    pub(super) fn expire_verification_for_tests(&self) {
-        self.age_verification_for_tests(device_verification::WINDOW);
-    }
     #[cfg(test)]
     pub(super) fn expire_for_tests(&self) {
         if let Some((_, at)) = self.last.borrow_mut().as_mut() {
@@ -2056,14 +2057,6 @@ impl ReadSource {
             .as_ref()
             .map(|(_, at)| *at + RETENTION_WINDOW)
             .filter(|due| *due > Instant::now());
-        // The verification's own window ends later; its withdrawal is
-        // published then, too.
-        let verification = self
-            .last
-            .borrow()
-            .as_ref()
-            .map(|(_, at)| *at + device_verification::WINDOW)
-            .filter(|due| *due > Instant::now());
         #[cfg(feature = "service-thermal-mutation-v1")]
         let battery = self
             .battery_expiry
@@ -2072,7 +2065,7 @@ impl ReadSource {
             .and_then(|expiry| expiry());
         #[cfg(not(feature = "service-thermal-mutation-v1"))]
         let battery: Option<Instant> = None;
-        thermal.into_iter().chain(verification).chain(battery).min()
+        thermal.into_iter().chain(battery).min()
     }
     #[cfg(not(feature = "service-keyboard-driver-mode-read-v1"))]
     pub(super) fn observe(
@@ -2211,9 +2204,10 @@ impl ReadSource {
             };
             // The worker runs one job at a time, so this orders the readings.
             let started = Instant::now();
-            // Any caller's job defers the read the source owes itself.
+            // Any caller's job under this admission settles the read the source
+            // owes under it.
             if let Some(admission) = source.lease.authorize() {
-                source.verification.started(admission, started);
+                source.verification.started(admission);
             }
             #[cfg(not(any(
                 feature = "service-keyboard-driver-mode-read-v1",
@@ -2312,7 +2306,7 @@ impl ReadSource {
                 }
             };
             let Some(reading) = reading else {
-                return source.missed(&publisher);
+                return Ok(None);
             };
             // The samples are waited for together, each at most
             // `gpu_temperature::AFTER_READING` and never past `RESERVE`
@@ -2337,7 +2331,7 @@ impl ReadSource {
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;
             if admission != Some(reading.admission) || Instant::now() >= deadline {
-                return source.missed(&publisher);
+                return Ok(None);
             }
             // A later job finished first while this one waited for its GPU
             // sample: this reading is older than the one already published.
@@ -2450,7 +2444,10 @@ impl ReadSource {
     fn retain(&self, snapshot: &Snapshot, job: Instant) {
         self.newest_job.set(Some(job));
         *self.last.borrow_mut() = Some((snapshot.clone(), Instant::now()));
-        self.verification.confirmed();
+        // Every caller checked that the reading's admission is current.
+        if let Some(admission) = self.lease.authorize() {
+            self.verification.confirmed(admission);
+        }
     }
     /// Whether a job started after `job` already stored its reading.
     fn superseded(&self, job: Instant) -> bool {
@@ -2559,32 +2556,12 @@ impl ReadSource {
     pub(super) fn driver_mode_age_for_tests(&self, by: std::time::Duration) {
         self.driver_mode.age(by);
     }
-    /// Whether the retained read still verifies the exact device
-    /// (`device_verification::Cadence::holds`): managed
-    /// `TryGetVerifiedDevice` for the Driver-mode owner's read-only steps.
-    /// Unlike the published `deviceVerified` (`retained_verified`), it does
-    /// not ask whether the read's admission still holds: each owner job
-    /// captures and checks a fresh admission of its own.
+    /// The published verification (`retained_verified`): managed
+    /// `TryGetVerifiedDevice` for the Driver-mode owner. Each owner job
+    /// still captures a fresh exact-device admission of its own, and its
+    /// acquire reads the mode back before it writes.
     pub(super) fn driver_mode_verified(&self) -> bool {
-        let now = Instant::now();
-        self.last
-            .borrow()
-            .as_ref()
-            .is_some_and(|(snapshot, completed)| {
-                self.verification.holds(*completed, now) && snapshot.device_verified()
-            })
-    }
-    /// Whether the retained read is a fresh exact-device observation, as the
-    /// published status projects its confirmed state (`decorate_at`). The
-    /// owner's acquire, its only writer, needs one, as it did before the
-    /// verification outlived that window.
-    pub(super) fn fresh_device_read(&self) -> bool {
-        self.last
-            .borrow()
-            .as_ref()
-            .is_some_and(|(snapshot, completed)| {
-                retained(*completed, Instant::now()) && snapshot.device_verified()
-            })
+        self.retained_verified()
     }
 }
 

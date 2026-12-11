@@ -323,7 +323,8 @@ fn battery_mappings_match_the_managed_vectors() {
 /// Every confirmed read carries this composition's identified capability
 /// record, as do its publications, whatever HyperBoost state it observed
 /// (the managed codec refuses a confirmed active HyperBoost without a
-/// HyperBoost access), and an expired read managed's unavailable record.
+/// HyperBoost access), while the device stays verified; a withdrawn
+/// verification publishes managed's unavailable record.
 #[tokio::test]
 async fn a_confirmed_read_carries_the_identified_capability_record() {
     use crate::service_status::capability_record::{compiled, without_gpu_clock_lane};
@@ -344,10 +345,22 @@ async fn a_confirmed_read_carries_the_identified_capability_record() {
         assert_eq!(published["confirmedState"]["hyperBoostActive"], true);
         assert_eq!(published["capabilities"], identified);
     }
+    // Past the read's retention the verified status keeps the identified
+    // record without a confirmed state; the presence probe's third miss
+    // withdraws both.
     rig.source.expire_for_tests();
     rig.metadata(false);
     for published in rig.published() {
+        assert_eq!(published["deviceVerified"], true);
         assert_eq!(published["confirmedState"], Value::Null);
+        assert_eq!(published["capabilities"], identified);
+    }
+    for _ in 0..3 {
+        rig.source.probed(false);
+    }
+    rig.metadata(false);
+    for published in rig.published() {
+        assert_eq!(published["deviceVerified"], false);
         assert_eq!(published["capabilities"], unidentified);
     }
 }
@@ -1061,8 +1074,25 @@ async fn native_frames_match_the_recorded_managed_codec_input() {
             "designCapacityMilliwattHours": null, "fullChargeCapacityMilliwattHours": null,
         }),
     );
-    // Past the read's verification window too.
-    rig.source.expire_verification_for_tests();
+    // Past the read's retention, still verified: the identified record
+    // without a confirmed state.
+    rig.source.expire_for_tests();
+    rig.metadata(false);
+    let published = rig.publisher.borrow().clone();
+    record(
+        "verified subscription past retention",
+        &published.active,
+        json!({
+            "hyperBoostActive": null, "capabilityRow": "read only",
+            "fan1Rpm": null, "fan2Rpm": null, "batteryPowerFlowMilliwatts": null,
+            "cpuTemperatureCelsius": null, "gpuTemperatureCelsius": null,
+            "designCapacityMilliwattHours": null, "fullChargeCapacityMilliwattHours": null,
+        }),
+    );
+    // Withdrawn by the presence probe's third miss.
+    for _ in 0..3 {
+        rig.source.probed(false);
+    }
     rig.metadata(false);
     let published = rig.publisher.borrow().clone();
     record(
