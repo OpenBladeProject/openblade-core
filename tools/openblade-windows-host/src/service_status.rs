@@ -2922,7 +2922,10 @@ impl Snapshot {
     /// This status with `message` as its message (managed `current with
     /// { Message = ... }`): a Fan Stop pass's message, or a ManualCurve
     /// step's fail-safe message.
-    #[cfg(any(feature = "service-fan-stop-v1", feature = "service-fan-curve-v1"))]
+    #[cfg(any(
+        feature = "service-fan-stop-guardian-client-v1",
+        feature = "service-fan-curve-v1"
+    ))]
     pub(crate) fn with_status_message(mut self, message: &str) -> Self {
         self.message = message.into();
         self
