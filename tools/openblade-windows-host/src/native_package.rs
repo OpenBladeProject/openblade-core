@@ -940,6 +940,20 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(paths::denied(LIGHTING_RESTORE_REFUSAL));
     }
+    // The special-key binding capability only publishes managed's ReadWrite
+    // and slot set with the lighting composition, which packaging has not
+    // admitted, and the Agent role that reads it is refused too. Refuse the
+    // feature and its marker by name (docs/windows-native-service-special-keys.md).
+    const SPECIAL_KEY_BINDINGS: &str = "service-special-key-bindings-v1";
+    const SPECIAL_KEY_BINDINGS_REFUSAL: &str =
+        "the special-key binding capability is not admitted for packaging";
+    if has(SPECIAL_KEY_BINDINGS)
+        || value
+            .split(',')
+            .any(|capability| capability == SPECIAL_KEY_BINDINGS)
+    {
+        return Err(paths::denied(SPECIAL_KEY_BINDINGS_REFUSAL));
+    }
     // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04
     // setters, which no admitted composition sends, and their attended
     // RZ09-0581 validation is outstanding. Their pending record has no

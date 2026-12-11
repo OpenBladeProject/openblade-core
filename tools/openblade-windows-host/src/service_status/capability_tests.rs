@@ -27,7 +27,6 @@ fn identity_selects_the_record() {
     assert!(identified["hyperBoostAccess"].as_i64().unwrap() >= 1);
     // Nothing native does not serve is claimed, whatever the composition.
     assert_eq!(identified["hostManagedLaptopControls"], json!([]));
-    assert_eq!(identified["specialKeyBindingsAccess"], Value::Null);
     assert_eq!(
         identified["supportsPlaybackMuteIndicator"],
         StatusRequest::serves("setPlaybackMuteIndicator")
@@ -35,6 +34,32 @@ fn identity_selects_the_record() {
     assert_eq!(identified["supportsFanStop"], false);
     assert_eq!(identified["cpuPowerLimit"], Value::Null);
     assert_eq!(identified["cpuVoltageOptimizer"], Value::Null);
+}
+
+/// The special-key binding capability is managed's `CreateCapabilities`
+/// pair (`ReadWrite` and `SpecialKeySlotSet.All`, M1 to M5 = 31) for the
+/// exact RZ09-0581 beside its lighting port, only where the Service feature is
+/// compiled; every other build, and an unidentified status, publishes the
+/// null access and no slot. It admits Agent-side key handling only and adds no
+/// served request.
+#[test]
+fn special_keys_follow_their_feature_beside_lighting() {
+    let published = cfg!(all(
+        feature = "service-lighting-v1",
+        feature = "service-special-key-bindings-v1"
+    ));
+    let identified = Value::from(identified());
+    assert_eq!(
+        identified["specialKeyBindingsAccess"],
+        if published { json!(2) } else { Value::Null }
+    );
+    assert_eq!(
+        identified["writableSpecialKeySlots"],
+        json!(if published { 31 } else { 0 })
+    );
+    let unidentified = Value::from(unidentified());
+    assert_eq!(unidentified["specialKeyBindingsAccess"], Value::Null);
+    assert_eq!(unidentified["writableSpecialKeySlots"], json!(0));
 }
 
 /// The premises of native's typed refusal of `clearLocalDimming`,
