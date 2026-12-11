@@ -203,19 +203,13 @@ public sealed class NvidiaGpuClockOffsetControllerTests
             api.Writes);
     }
 
+    // With no NVIDIA GPU or several, there is no single tuning target.
     [Theory]
-    [InlineData(0, "NVIDIA GeForce RTX 5090 Laptop GPU")]
-    [InlineData(2, "NVIDIA GeForce RTX 5090 Laptop GPU")]
-    [InlineData(1, "NVIDIA GeForce RTX 5080 Laptop GPU")]
-    public void UnadmittedGpu_QueryIsUnavailableAndSetRejectsWithoutWrites(
-        int count,
-        string name)
+    [InlineData(0)]
+    [InlineData(2)]
+    public void NoSingleGpu_QueryIsUnavailableAndSetRejectsWithoutWrites(int count)
     {
-        var api = new FakeNvmlApi
-        {
-            DeviceCount = checked((uint)count),
-            DeviceName = name,
-        };
+        var api = new FakeNvmlApi { DeviceCount = checked((uint)count) };
         var controller = new NvidiaGpuClockOffsetController(api);
 
         Assert.Null(controller.Query());
@@ -228,15 +222,15 @@ public sealed class NvidiaGpuClockOffsetControllerTests
     }
 
     [Theory]
-    [InlineData(2, "NVIDIA GeForce RTX 5090 Laptop GPU")]
-    [InlineData(1, "NVIDIA GeForce RTX 5080 Laptop GPU")]
-    public void Set_RechecksGpuTargetAfterSuccessfulQuery(int count, string name)
+    [InlineData(2, 0)]
+    [InlineData(1, 3)]
+    public void Set_RechecksGpuTargetAfterSuccessfulQuery(int count, int clockOffsetStatus)
     {
         var api = new FakeNvmlApi();
         var controller = new NvidiaGpuClockOffsetController(api);
         Assert.NotNull(controller.Query());
         api.DeviceCount = checked((uint)count);
-        api.DeviceName = name;
+        api.GetClockOffsetsStatus = clockOffsetStatus;
 
         BladeWriteException error = Assert.Throws<BladeWriteException>(() =>
             controller.Set(new GpuClockOffsetSettings(5, 5)));
@@ -244,36 +238,37 @@ public sealed class NvidiaGpuClockOffsetControllerTests
         Assert.Equal(WriteSubmissionState.KnownNotApplied, error.SubmissionState);
         Assert.Empty(api.Writes);
         Assert.Equal(2, api.ShutdownCalls);
+        Assert.True(controller.ReadInstalledGpuClockOffsetSupport());
     }
 
+    // Issue #1069: the GPU model is not an admission input. Any single NVIDIA
+    // GPU whose driver reports offset ranges is queried and written, laptop or
+    // not; the driver's ranges bound the write.
     [Theory]
     [InlineData("NVIDIA GeForce RTX 5060 Laptop GPU")]
-    [InlineData("NVIDIA GeForce RTX 5070 Laptop GPU")]
     [InlineData("NVIDIA GeForce RTX 5070 Ti Laptop GPU")]
     [InlineData("NVIDIA GeForce RTX 5080 Laptop GPU")]
     [InlineData("NVIDIA GeForce RTX 5090 Laptop GPU")]
-    public void LaptopGpuForm_AdmitsQueryAndWrite(string name)
+    [InlineData("NVIDIA GeForce RTX 4090 Laptop GPU")]
+    [InlineData("NVIDIA GeForce RTX 5090")]
+    public void AnySingleNvidiaGpu_AdmitsQueryAndWrite(string name)
     {
         var api = new FakeNvmlApi { DeviceName = name };
-        var controller = new NvidiaGpuClockOffsetController(api, admitNvidiaLaptopGpuForm: true);
+        var controller = new NvidiaGpuClockOffsetController(api);
 
         Assert.Equal(name, controller.Query()?.DeviceName);
         Assert.Equal(new GpuClockOffsetSettings(25, 100), controller.Set(new GpuClockOffsetSettings(25, 100)).Current);
+        Assert.True(controller.ReadInstalledGpuClockOffsetSupport());
     }
 
+    // NVML's own "not supported" answers refuse the GPU; nothing is written.
     [Theory]
-    [InlineData(1, "NVIDIA GeForce RTX 5090")]
-    [InlineData(1, "NVIDIA GeForce RTX 5090 Ti")]
-    [InlineData(1, "AMD Radeon RX 7900 Laptop GPU")]
-    [InlineData(1, "Intel Arc A770 Laptop GPU")]
-    [InlineData(1, "NVIDIA GeForce RTX  Laptop GPU")]
-    [InlineData(1, "NVIDIA GeForce RTX 5070 Laptop GPU extra")]
-    [InlineData(1, "")]
-    [InlineData(2, "NVIDIA GeForce RTX 5070 Laptop GPU")]
-    public void LaptopGpuForm_RefusesOtherNamesAndMultipleGpusWithoutWrites(int count, string name)
+    [InlineData(3)]
+    [InlineData(13)]
+    public void UnsupportedClockOffsets_QueryIsUnavailableAndSetRejectsWithoutWrites(int status)
     {
-        var api = new FakeNvmlApi { DeviceCount = checked((uint)count), DeviceName = name };
-        var controller = new NvidiaGpuClockOffsetController(api, admitNvidiaLaptopGpuForm: true);
+        var api = new FakeNvmlApi { GetClockOffsetsStatus = status };
+        var controller = new NvidiaGpuClockOffsetController(api);
 
         Assert.Null(controller.Query());
         BladeWriteException error = Assert.Throws<BladeWriteException>(() =>
@@ -281,60 +276,114 @@ public sealed class NvidiaGpuClockOffsetControllerTests
 
         Assert.Equal(WriteSubmissionState.KnownNotApplied, error.SubmissionState);
         Assert.Empty(api.Writes);
+        Assert.False(controller.ReadInstalledGpuClockOffsetSupport());
     }
 
-    [Fact]
-    public void LaptopGpuForm_RechecksNameAfterSuccessfulQuery()
+    // The probe reads the driver's ranges once, never writes, and the service
+    // withdraws writable tuning only on NVML's "not supported" answer.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(3, false)]
+    [InlineData(13, false)]
+    public void ReadInstalledGpuClockOffsetSupport_ReportsTheDriverVerdictOnce(
+        int clockOffsetStatus,
+        bool expected)
     {
-        var api = new FakeNvmlApi { DeviceName = "NVIDIA GeForce RTX 5070 Laptop GPU" };
-        var controller = new NvidiaGpuClockOffsetController(api, admitNvidiaLaptopGpuForm: true);
-        Assert.NotNull(controller.Query());
-        api.DeviceName = "NVIDIA GeForce RTX 5090";
+        var api = new FakeNvmlApi
+        {
+            DeviceName = "NVIDIA GeForce RTX 5080 Laptop GPU",
+            GetClockOffsetsStatus = clockOffsetStatus,
+        };
+        var controller = new NvidiaGpuClockOffsetController(api);
 
-        Assert.Throws<BladeWriteException>(() => controller.Set(new GpuClockOffsetSettings(5, 5)));
+        Assert.Equal(expected, controller.ReadInstalledGpuClockOffsetSupport());
+        Assert.Equal(expected, controller.ReadInstalledGpuClockOffsetSupport());
+
+        Assert.Equal(1, api.InitializeCalls);
+        Assert.Equal(1, api.ShutdownCalls);
         Assert.Empty(api.Writes);
     }
 
-    // The form is an ordinal, whole-string match of ASCII words separated by
-    // single spaces. Older RTX laptop names also match, which the single-GPU,
-    // exact-laptop admission bounds.
+    // No GPU, a second GPU, an NVML failure or any other offset-read failure
+    // is not a verdict, and the probe is not repeated on its own.
     [Theory]
-    [InlineData("NVIDIA GeForce RTX 5090 Laptop GPU", true)]
-    [InlineData("NVIDIA GeForce RTX 5070 Ti Laptop GPU", true)]
-    [InlineData("NVIDIA GeForce RTX 4090 Laptop GPU", true)]
-    [InlineData("NVIDIA GeForce RTX 3080 Ti Laptop GPU", true)]
-    [InlineData("NVIDIA GeForce RTX Laptop GPU Laptop GPU", true)]
-    [InlineData("NVIDIA GeForce RTX 5090 Laptop GPU\n", false)]
-    [InlineData("NVIDIA GeForce RTX 5090 Laptop GPU ", false)]
-    [InlineData(" NVIDIA GeForce RTX 5090 Laptop GPU", false)]
-    [InlineData("NVIDIA GeForce RTX Laptop GPU", false)]
-    [InlineData("NVIDIA GeForce RTX 5070\tTi Laptop GPU", false)]
-    [InlineData("NVIDIA GeForce RTX 5070  Ti Laptop GPU", false)]
-    [InlineData("nvidia geforce rtx 5070 laptop gpu", false)]
-    [InlineData("NVIDIA GeForce RTX ５０７０ Laptop GPU", false)]
-    [InlineData("NVIDIA GeForce GTX 1650 Laptop GPU", false)]
-    [InlineData("NVIDIA RTX 5000 Ada Generation Laptop GPU", false)]
-    [InlineData("NVIDIA GeForce RTX 5090", false)]
-    [InlineData("NVIDIA GeForce RTX 5070 Laptop GPU\0", false)]
-    [InlineData("X NVIDIA GeForce RTX 5070 Laptop GPU", false)]
-    [InlineData("NVIDIA GeForce RTX 5070-Ti Laptop GPU", false)]
-    public void LaptopGpuForm_NamePredicateIsExact(string name, bool expected)
+    [InlineData(0, 0, 0)]
+    [InlineData(2, 0, 0)]
+    [InlineData(1, 3, 0)]
+    [InlineData(1, 0, 999)]
+    public void ReadInstalledGpuClockOffsetSupport_StaysUnknownWithoutADriverVerdict(
+        int count,
+        int initializeStatus,
+        int clockOffsetStatus)
     {
-        Assert.Equal(expected, NvidiaGpuClockOffsetController.IsAdmittedDeviceName(name, admitNvidiaLaptopGpuForm: true));
-        Assert.Equal(
-            name == "NVIDIA GeForce RTX 5090 Laptop GPU",
-            NvidiaGpuClockOffsetController.IsAdmittedDeviceName(name, admitNvidiaLaptopGpuForm: false));
+        var api = new FakeNvmlApi
+        {
+            DeviceCount = checked((uint)count),
+            InitializeStatus = initializeStatus,
+            GetClockOffsetsStatus = clockOffsetStatus,
+        };
+        var controller = new NvidiaGpuClockOffsetController(api);
+
+        Assert.Null(controller.ReadInstalledGpuClockOffsetSupport());
+        Assert.Null(controller.ReadInstalledGpuClockOffsetSupport());
+
+        Assert.Equal(1, api.InitializeCalls);
+        Assert.Empty(api.Writes);
     }
 
-    [Theory]
-    [InlineData("NVIDIA GeForce RTX 5070 Ti Laptop GPU")]
-    [InlineData("NVIDIA GeForce RTX 5080 Laptop GPU")]
-    public void DefaultController_StillAdmitsOnlyTheValidatedRtx5090LaptopGpu(string name)
+    // Query and Set read the ranges anyway, so they settle the verdict without a
+    // separate probe, and a later probe reuses it.
+    [Fact]
+    public void ReadInstalledGpuClockOffsetSupport_ReusesTheVerdictOfAnEarlierQuery()
     {
-        var api = new FakeNvmlApi { DeviceName = name };
+        var api = new FakeNvmlApi { GetClockOffsetsStatus = 3 };
+        var controller = new NvidiaGpuClockOffsetController(api);
 
-        Assert.Null(new NvidiaGpuClockOffsetController(api).Query());
-        Assert.Null(new NvidiaGpuClockOffsetController(api, admitNvidiaLaptopGpuForm: false).Query());
+        Assert.Null(controller.Query());
+        Assert.False(controller.ReadInstalledGpuClockOffsetSupport());
+
+        Assert.Equal(1, api.InitializeCalls);
+    }
+
+    // After the driver reported ranges, a refused read during a later query or
+    // write is not proof, so writable tuning is not withdrawn.
+    [Fact]
+    public void ReadInstalledGpuClockOffsetSupport_ConfirmedSupportSurvivesALaterRefusal()
+    {
+        var api = new FakeNvmlApi();
+        var controller = new NvidiaGpuClockOffsetController(api);
+        Assert.NotNull(controller.Query());
+        api.GetClockOffsetsStatus = 3;
+
+        Assert.Null(controller.Query());
+        Assert.Throws<BladeWriteException>(() => controller.Set(new GpuClockOffsetSettings(5, 5)));
+
+        Assert.True(controller.ReadInstalledGpuClockOffsetSupport());
+        Assert.Empty(api.Writes);
+    }
+
+    [Fact]
+    public void ReadInstalledGpuClockOffsetSupport_ALaterRangeReadClearsARefusal()
+    {
+        var api = new FakeNvmlApi { GetClockOffsetsStatus = 13 };
+        var controller = new NvidiaGpuClockOffsetController(api);
+        Assert.False(controller.ReadInstalledGpuClockOffsetSupport());
+        api.GetClockOffsetsStatus = 0;
+
+        Assert.NotNull(controller.Query());
+        Assert.True(controller.ReadInstalledGpuClockOffsetSupport());
+    }
+
+    // An nvml.dll without the offset entry points is the same answer as status 13.
+    [Fact]
+    public void ReadInstalledGpuClockOffsetSupport_MissingOffsetEntryPointIsARefusal()
+    {
+        var api = new FakeNvmlApi { MissingClockOffsetEntryPoint = true };
+        var controller = new NvidiaGpuClockOffsetController(api);
+
+        Assert.False(controller.ReadInstalledGpuClockOffsetSupport());
+        Assert.Null(controller.Query());
+        Assert.Throws<BladeWriteException>(() => controller.Set(new GpuClockOffsetSettings(5, 5)));
         Assert.Empty(api.Writes);
     }
 
@@ -365,6 +414,12 @@ public sealed class NvidiaGpuClockOffsetControllerTests
         public bool RefuseCoreRestore { get; init; }
 
         public List<(NvmlClockType Type, int Offset)> Writes { get; } = [];
+
+        public int ClockOffsetReads { get; private set; }
+
+        public int GetClockOffsetsStatus { get; set; }
+
+        public bool MissingClockOffsetEntryPoint { get; init; }
 
         public int Initialize()
         {
@@ -398,6 +453,17 @@ public sealed class NvidiaGpuClockOffsetControllerTests
 
         public int GetClockOffsets(nint device, ref NvmlClockOffset info)
         {
+            ClockOffsetReads++;
+            if (MissingClockOffsetEntryPoint)
+            {
+                throw new EntryPointNotFoundException("nvmlDeviceGetClockOffsets");
+            }
+
+            if (GetClockOffsetsStatus != 0)
+            {
+                return GetClockOffsetsStatus;
+            }
+
             if (info.Type == NvmlClockType.Graphics)
             {
                 info.MinimumMegahertz = -1000;
