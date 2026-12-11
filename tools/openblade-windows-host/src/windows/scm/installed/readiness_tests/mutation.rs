@@ -1603,6 +1603,7 @@ impl Rig {
     }
     /// `restarted` over a replace stage an interrupted rollover left behind,
     /// which the rig's own store opens before.
+    #[cfg(feature = "service-battery-policy-v1")]
     fn restarted_with_stage(files: MemoryFiles) -> Self {
         Self::start_staged(files, Some(Vec::new()), true)
     }

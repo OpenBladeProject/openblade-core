@@ -17,7 +17,7 @@ public sealed class NativeThermalMutationResponseTests
         Assert.True(Path.IsPathFullyQualified(path));
         using JsonDocument document = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
         var seen = new HashSet<ControlOperationStatus>();
-        bool sawConfirmedPreset = false;
+        bool sawConfirmedPreset = false, sawUnblockedRead = false;
         bool sawPartialCustom = false;
         bool sawManualDeferral = false, sawGpuIncomplete = false, sawCapacityRefusal = false, sawPowerChanged = false, sawCleared = false;
         bool sawUnsupported = false;
@@ -87,8 +87,17 @@ public sealed class NativeThermalMutationResponseTests
                     Assert.Contains(preset, status.Capabilities.PerformancePresets);
                     // A later metadata projection keeps confirmed presentation,
                     // but cannot renew the mutation's independent read authority.
-                    Assert.True(status.WritesBlocked);
-                    sawConfirmedPreset = true;
+                    // Only a fresh settled read of a verified device clears the
+                    // flag, as managed derives it; the flag is never authority.
+                    if (status.WritesBlocked)
+                    {
+                        sawConfirmedPreset = true;
+                    }
+                    else
+                    {
+                        Assert.True(status.DeviceVerified);
+                        sawUnblockedRead = true;
+                    }
                 }
                 continue;
             }
@@ -137,6 +146,7 @@ public sealed class NativeThermalMutationResponseTests
         using var requestedFrame = FrameJson("""{"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{"value":5,"lifetime":1,"customPerformance":null,"gpuClockTuning":null}}""");
         await Assert.ThrowsAsync<InvalidDataException>(() => IpcMessageCodec.ReadRequestAsync(requestedFrame, CancellationToken.None));
         Assert.True(sawConfirmedPreset, "Actual status retains confirmed hardware separately from the result-only reply without renewing write authority.");
+        Assert.True(sawUnblockedRead, "A fresh settled read of the verified device clears writesBlocked, as managed reports it.");
         Assert.Contains(ControlOperationStatus.Stored, seen);
         Assert.Contains(ControlOperationStatus.Applied, seen);
         Assert.Contains(ControlOperationStatus.Blocked, seen);

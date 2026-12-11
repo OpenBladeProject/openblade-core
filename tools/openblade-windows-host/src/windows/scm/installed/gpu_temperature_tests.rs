@@ -341,7 +341,8 @@ async fn a_lease_that_runs_out_during_a_held_workload_read_ends_before_nvml() {
     entries.recv_timeout(Duration::from_secs(5)).unwrap();
     thread::sleep(lease + Duration::from_millis(100));
     drop(release);
-    worker.wait_for("init", 2);
+    // The new session's init lands before its read: wait for the read.
+    worker.wait_for(READ[1], 2);
     assert_eq!(
         worker.nvml.calls(),
         calls(&[&["init"], &READ, &["shutdown", "init"], &READ])
