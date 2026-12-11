@@ -17585,20 +17585,6 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 return PowerSource.ExternalUnknown;
             }
 
-            if (accessFailures > 0 || unknownSamples > 0)
-            {
-                RecordAdapterPowerClassificationDiagnostic(
-                    AdapterPowerClassificationDiagnosticKind.Recovered,
-                    ControlOperationStatus.Stored,
-                    $"Power adapter classification recovered after {attempts + 1} "
-                    + $"read-only samples ({accessFailures} device-access failures, "
-                    + $"{unknownSamples} unknown replies).");
-            }
-            else
-            {
-                lastAdapterPowerClassificationDiagnosticKind = null;
-            }
-
             PowerSource result = classified switch
             {
                 AdapterPowerState.FullPower280W => PowerSource.PluggedIn,
@@ -17618,12 +17604,30 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             Volatile.Write(ref externalClassificationUnavailable, 0);
             if (result == PowerSource.ExternalUnknown)
             {
+                // Recorded once per run of such replies: the deduplication key
+                // is reset only by a reply that maps to a known source.
                 RecordAdapterPowerClassificationDiagnostic(
                     AdapterPowerClassificationDiagnosticKind.UnmappedKnownReply,
                     ControlOperationStatus.Blocked,
                     $"Power adapter classification read {classified} while Windows reports external power; control writes remain blocked.");
                 PublishCompletedUnresolvedPowerClassification(cancellationToken);
+                return result;
             }
+
+            if (accessFailures > 0 || unknownSamples > 0)
+            {
+                RecordAdapterPowerClassificationDiagnostic(
+                    AdapterPowerClassificationDiagnosticKind.Recovered,
+                    ControlOperationStatus.Stored,
+                    $"Power adapter classification recovered after {attempts + 1} "
+                    + $"read-only samples ({accessFailures} device-access failures, "
+                    + $"{unknownSamples} unknown replies).");
+            }
+            else
+            {
+                lastAdapterPowerClassificationDiagnosticKind = null;
+            }
+
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

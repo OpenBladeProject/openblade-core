@@ -187,10 +187,14 @@ public sealed partial class ServiceControlRuntime
         // unresolved made RefreshAsync fence Fan Stop for the service lifetime,
         // and that fence then kept the power boundary from ever classifying
         // again, so the block outlived the adapter uncertainty until restart
-        // (#1052). It still refuses entry, through PowerKnown. During
-        // delegation the owner keeps its own power admission, unchanged.
-        bool powerOnlyBlock = !delegated && current.WritesBlocked
-            && !NonPowerClassificationWriteBlock(current);
+        // (#1052). It still refuses entry, through PowerKnown. The block is
+        // read after this admission's own classification, which may have
+        // republished it: judging the earlier snapshot against the moved
+        // power-only tracker would mistake it for another owner's block.
+        // During delegation the owner keeps its own power admission, unchanged.
+        (bool writesBlocked, bool powerOnlyBlock) = delegated
+            ? (current.WritesBlocked, false)
+            : CapturePublishedWriteBlockOwnership();
         return new(exact, !FanControllerAdmissionUnsafe(current),
             delegated || source != PowerSource.ExternalUnknown && !powerOnlyBlock,
             activeUserStillControlsSession?.Invoke() != false, delegated ? FanStopOwnedContinuationAdmitted() : FanStopEntryAdmitted(), profile,
@@ -198,7 +202,7 @@ public sealed partial class ServiceControlRuntime
             OwnershipConfirmed: delegated && !fanStopController.RequiresRecovery,
             TransactionResolved: !fanStopController.RequiresRecovery
                 && !pendingWriteConfirmations.HasPending && !laptopControlExecutor.RequiresReconciliation
-                && !hyperBoostJournalSafetyBlock && (!current.WritesBlocked || powerOnlyBlock))
+                && !hyperBoostJournalSafetyBlock && (!writesBlocked || powerOnlyBlock))
         { ObservedPowerSource = source };
     }
 

@@ -209,6 +209,19 @@ public sealed partial class ServiceControlRuntime
         }, powerOnlyWriteBlock: powerBlock && !nonPowerBlock);
     }
 
+    // Reads the published block and the power-only tracker under the publish
+    // lock, so a concurrent publish cannot pair one snapshot with another
+    // snapshot's tracker and turn a power-only block into an untracked one.
+    private (bool WritesBlocked, bool PowerOnly) CapturePublishedWriteBlockOwnership()
+    {
+        lock (statusPublishGate)
+        {
+            ServiceStatusSnapshot current = GetStatus();
+            return (current.WritesBlocked,
+                current.WritesBlocked && !NonPowerClassificationWriteBlock(current));
+        }
+    }
+
     // Only a published block with no non-power owner qualifies: pending
     // confirmations, HyperBoost recovery, write pauses, laptop-control
     // reconciliation and untracked blocks all keep theirs.

@@ -6,16 +6,16 @@ namespace OpenBlade.Service.Tests;
 
 public sealed partial class ServiceControlRuntimeTests
 {
-    // Issue #1052, cold-boot variant: after a plug-in, an unresolved adapter
-    // classification publishes a power-only write block. Fan Stop maintenance
-    // used to read that block as an unresolved Guardian transaction and fence
-    // Fan Stop for the service lifetime. The fence then made the power boundary
-    // return before classifying, so no later pass could end the block and
-    // writes stayed blocked until the service restarted.
+    // Issue #1052, plug-in variant: an unresolved adapter classification
+    // publishes a power-only write block. Fan Stop maintenance used to read that
+    // block as an unresolved Guardian transaction and fence Fan Stop for the
+    // service lifetime. The fence then made the power boundary return before
+    // classifying, so no later pass could end the block and writes stayed
+    // blocked until the service restarted.
     [Fact]
     public async Task GuardianPowerOnlyClassificationBlock_DoesNotFenceFanStopAndClearsOnNextClassification()
     {
-        TestContext context = await CreateGuardianPowerClassificationContextAsync();
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.PluggedIn);
         EnqueueConflictingAdapterReplies(context);
         await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
         Assert.True(context.Runtime.GetStatus().WritesBlocked);
@@ -26,12 +26,105 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.NotEqual(FanStopState.RecoveryRequired, maintained.FanStopStatus.State);
         Assert.False(maintained.FanStopStatus.CanStop);
 
-        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        await AssertCleanClassificationReleasesBlockAsync(context);
+    }
 
-        ServiceStatusSnapshot status = context.Runtime.GetStatus();
-        Assert.False(status.WritesBlocked);
-        Assert.Equal(PowerSource.PluggedIn, status.ActivePowerSource);
-        Assert.NotEqual(FanStopState.RecoveryRequired, status.FanStopStatus.State);
+    // The reported path: plug in from battery, and the adapter is still
+    // unresolved when the admission classifies again at the next Fan Stop
+    // tick. That classification republishes the block, so admission must judge
+    // the block it leaves behind, not the snapshot taken before it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GuardianBatteryReplug_UnresolvedAtMaintenance_DoesNotFenceFanStop(bool batteryReply)
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.Battery);
+        context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+        if (batteryReply)
+        {
+            context.Device.AdapterPowerState = AdapterPowerState.Battery;
+        }
+        else
+        {
+            context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+            EnqueueConflictingAdapterReplies(context);
+        }
+        await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+
+        if (!batteryReply)
+        {
+            EnqueueConflictingAdapterReplies(context);
+        }
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+
+        context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+        await AssertCleanClassificationReleasesBlockAsync(context);
+    }
+
+    // A full observation published the block last, with its own message, so
+    // the admission's republish is not equivalent and moves the revision.
+    [Fact]
+    public async Task GuardianBatteryReplug_ObservationPublishedLast_DoesNotFenceFanStop()
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.Battery);
+        context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+        context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+        EnqueueConflictingAdapterReplies(context);
+        await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
+        EnqueueConflictingAdapterReplies(context);
+        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        EnqueueConflictingAdapterReplies(context);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+
+        EnqueueConflictingAdapterReplies(context);
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+
+        await AssertCleanClassificationReleasesBlockAsync(context);
+    }
+
+    // Under a power-only block the admission is not an unresolved transaction,
+    // but it still refuses entry, even when the adapter now reads as USB-C.
+    [Fact]
+    public async Task GuardianPowerOnlyClassificationBlock_AdmissionRefusesEntryWithoutFencing()
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.Battery);
+        context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+        context.Device.AdapterPowerState = AdapterPowerState.UsbCPower100W;
+        EnqueueConflictingAdapterReplies(context);
+        await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+
+        FanStopAdmission admission = await context.Runtime.ReadFanStopServiceAdmissionAsync(CancellationToken.None);
+
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+        Assert.Equal(PowerSource.UsbC, admission.ObservedPowerSource);
+        Assert.False(admission.PowerKnown);
+        Assert.False(admission.CanStop);
+        Assert.True(admission.TransactionResolved);
+    }
+
+    [Fact]
+    public async Task GuardianPowerOnlyClassificationBlock_RefusesExplicitStop()
+    {
+        var client = new GuardianFanStopBackendTests.Client();
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.Battery, client);
+        context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+        context.Device.AdapterPowerState = AdapterPowerState.UsbCPower100W;
+        EnqueueConflictingAdapterReplies(context);
+        await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+
+        ControlOperationResult result = await context.Runtime.SetFanStopModeAsync(
+            FanStopMode.Stop, () => true, CancellationToken.None);
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Blocked, result.Status);
+        Assert.Equal(0, client.StartCalls);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
     }
 
     // Only the power-only block is exempt. A block another owner holds is still
@@ -39,7 +132,7 @@ public sealed partial class ServiceControlRuntimeTests
     [Fact]
     public async Task GuardianNonPowerWriteBlock_StillFencesFanStop()
     {
-        TestContext context = await CreateGuardianPowerClassificationContextAsync();
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.PluggedIn);
         EnqueueConflictingAdapterReplies(context);
         await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
         context.Provider.IsExperimentalWritesPaused = true;
@@ -70,14 +163,17 @@ public sealed partial class ServiceControlRuntimeTests
     }
 
     [Fact]
-    public async Task ExternalPower_KnownBatteryReplyRecordsClassificationDiagnostic()
+    public async Task ExternalPower_KnownBatteryReplyRecordsClassificationDiagnosticOnce()
     {
         TestContext context = CreateContext(
             providerAvailable: true,
             initialPowerSource: PowerSource.ExternalUnknown);
         context.Device.AdapterPowerState = AdapterPowerState.Battery;
 
-        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        for (int pass = 0; pass < 3; pass++)
+        {
+            await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        }
 
         ServiceStatusSnapshot status = context.Runtime.GetStatus();
         Assert.True(status.WritesBlocked);
@@ -90,21 +186,35 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal("Blocked", diagnostic.Status);
     }
 
-    private async Task<TestContext> CreateGuardianPowerClassificationContextAsync()
+    private async Task<TestContext> CreateGuardianPowerClassificationContextAsync(
+        PowerSource initial,
+        GuardianFanStopBackendTests.Client? client = null)
     {
-        var client = new GuardianFanStopBackendTests.Client();
+        client ??= new GuardianFanStopBackendTests.Client();
         TestContext context = CreateContext(true,
+            initialPowerSource: initial,
             fanStopBackend: new GuardianFanStopBackend(client));
         client.AdmissionSource = context.Runtime.ReadFanStopServiceAdmissionAsync;
         context.Device.Capabilities = DeviceCapabilities.SafeTargetDefaults() with { HasFanStopTrialEvidence = true };
         context.Device.ConfirmedState = context.Device.ConfirmedState with { Performance = PerformancePreset.Balanced };
-        context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+        context.Telemetry.Current = CreateTelemetry(
+            initial == PowerSource.Battery ? PowerSource.Battery : PowerSource.ExternalUnknown);
         context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
         await context.Runtime.ObserveAsync(CancellationToken.None);
         ServiceStatusSnapshot ready = context.Runtime.GetStatus();
-        Assert.Equal(PowerSource.PluggedIn, ready.ActivePowerSource);
+        Assert.Equal(initial, ready.ActivePowerSource);
         Assert.False(ready.WritesBlocked);
         Assert.NotEqual(FanStopState.RecoveryRequired, ready.FanStopStatus.State);
         return context;
+    }
+
+    private static async Task AssertCleanClassificationReleasesBlockAsync(TestContext context)
+    {
+        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+
+        ServiceStatusSnapshot status = context.Runtime.GetStatus();
+        Assert.False(status.WritesBlocked);
+        Assert.Equal(PowerSource.PluggedIn, status.ActivePowerSource);
+        Assert.NotEqual(FanStopState.RecoveryRequired, status.FanStopStatus.State);
     }
 }
