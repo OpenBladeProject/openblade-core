@@ -72,4 +72,67 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.False(status.WritesBlocked);
         Assert.Empty(status.UnconfirmedWrites);
     }
+
+    // The restore waiting in the reporter's journal. With or without a recorded
+    // recovery baseline, the retry matches the HyperBoost landing without the GPU
+    // offsets this GPU never reports, restores the saved performance and retires
+    // the journal. Before, a journal without a baseline stayed blocked.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task RecoverHyperBoostRestore_UnadmittedGpuTuningRestoresTheSavedPerformance(
+        bool withBaseline,
+        bool tuningEnabled)
+    {
+        var journal = new RecordingHyperBoostOwnershipJournalStore
+        {
+            Journal = CreateRestorePendingJournal(
+                FanControlSettings.Default,
+                withBaseline
+                    ? new HyperBoostRecoveryBaseline(
+                        PerformancePreset.Balanced,
+                        FanMode.Automatic,
+                        HyperBoostActive: false)
+                    : null) with
+            {
+                RestorePowerSource = PowerSource.PluggedIn,
+                RestoreIntent = new HyperBoostRestoreIntent(
+                    PerformancePreset.Performance,
+                    CustomPerformance: null,
+                    new GpuClockTuningSettings(
+                        tuningEnabled,
+                        new GpuClockOffsetSettings(100, 200)),
+                    FanControlSettings.Default),
+            },
+            AllowsExplicitRecoveryBaselineCapture = !withBaseline,
+        };
+        TestContext context = CreateContext(
+            true,
+            initialPowerSource: PowerSource.PluggedIn,
+            hyperBoostPadDiscoverySource: new FixedCoolingPadDiscoverySource(
+                CoolingPadConnectionState.Absent),
+            hyperBoostOwnershipJournalStore: journal);
+        ConfigurePadlessHyperBoost(context);
+        context.Device.Capabilities = context.Device.Capabilities with
+        {
+            GpuOverclock = StepLessGpuCapabilities().GpuOverclock! with
+            {
+                Access = DeviceFeatureAccess.ObservedOnly,
+            },
+        };
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        int gpuWrites = context.Device.GpuClockSetCalls;
+
+        ControlOperationResult result = await context.Runtime.RecoverHyperBoostRestoreAsync(
+            CancellationToken.None);
+
+        Assert.True(result.Status == ControlOperationStatus.Applied, result.Message);
+        Assert.Equal(PerformancePreset.Performance, context.Device.ConfirmedState.Performance);
+        Assert.Equal(FanMode.Automatic, context.Device.ConfirmedState.Fans);
+        Assert.Equal(gpuWrites, context.Device.GpuClockSetCalls);
+        Assert.Null(journal.Journal);
+        Assert.False(context.Runtime.GetStatus().WritesBlocked);
+    }
 }
