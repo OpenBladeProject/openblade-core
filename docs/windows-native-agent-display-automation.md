@@ -123,11 +123,11 @@ cancels the active transition and waits for it.
 | `MarkUnavailableCore` | `Recovery::mark_unavailable` (`:325-342`). |
 | `BeginManualOperation` | A manual mutation calls `preempt` (`automatic.rs:226-228`) through `manual_turn` (`display_query/write.rs:158-200`) before it waits for the gate: it is pending from there, and the active transition is canceled. Under the gate, `Recovery::begin` (`display_query/recovery.rs:293-319`) with `begin_manual` (`automatic.rs:195-198`) records the rest. The turn ends with `end_manual_turn` (`automatic.rs:232-234`). |
 | `CompleteManualOperation` | `Recovery::complete_with` (`recovery.rs:335-371`) with `complete_manual` (`automatic.rs:203-208`). |
-| `ResumeAfterSuccessfulExplicitRead` | `Recovery::explicit_read` (`recovery.rs:377-399`) with `resume_latest` (`automatic.rs:212-217`) and `resume_gated` (`:240-244`), called from `Writer::query` (`write.rs:281-290`). |
+| `ResumeAfterSuccessfulExplicitRead` | `Recovery::explicit_read_from` (`recovery.rs:377-399`) with `resume_latest` (`automatic.rs:212-217`) and `resume_gated` (`:240-244`), called from `Writer::query` (`write.rs:281-290`). |
 | `ScheduleTransition` and `CancelActiveTransition` | `schedule` (`automatic.rs:596-615`) fills one slot and wakes the runner; `cancel_active` (`:586-591`). |
 | `RunTransitionAsync` | `run_transition` (`automation.rs:235-307`) with `plan` (`:322-380`), `transition_unavailable` / `transition_baseline` (`automatic.rs:355-372`), `admit_transition` (`:380-415`), `complete_transition` (`:419-476`), `cancel_transition` (`:479-489`) and `fail_transition` (`:493-514`). |
 | `ApplyProfileForTransitionAsync` | `ProfileApplier` (`automation.rs:63-90`) runs `profile_apply::transition` (`display_query/profile_apply.rs:503-539`) under the display operation gate. |
-| Applier operation gate | `Gate` (`write.rs:145-151`) serializes every manual query and write with the transition. |
+| Applier operation gate | `Gate` (`write.rs`) serializes every manual query and write and every function-row step with the transition, with or without automation. |
 | Task scheduling and disposal | `serve` (`automation.rs:186-231`) runs one transition at a time on a blocking thread and waits only for the slot or stop. Stop cancels the running transition and joins it. `run_automated` (`display_query.rs:543-601`) runs it beside the display endpoint as one lifetime. |
 | Retry delay | `Cancel::sleep` (`automatic.rs:69-106`), a condition-variable wait that a cancel ends at once. |
 | Durable record | `Recovery::persist` (`recovery.rs:415-446`), the same members and file. |
@@ -186,6 +186,12 @@ blocking threads.
   transition records as under a begun manual operation: it neither unpauses
   nor resumes, and the pause and checkpoint end as in managed. A mutation
   refused before its begin clears the pending mark when its turn ends.
+- Monotonic recovery. Recovery counts every pause, hold, uncertain or
+  unresolved field it adds (`Epoch`). A manual completion that something
+  was added after its begin keeps the pause and every uncertain field, and an
+  explicit read taken before an addition resolves nothing. The gate already
+  serializes every operation, so this only backs it up; managed has no such
+  counter.
 - The active-console fence. Each native profile step also requires the Agent's
   session to be the attached, active console, so a disconnected or
   switched-away session is refused before any submission (Blocked) and

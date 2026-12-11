@@ -187,7 +187,9 @@ never submitted and every press and repeat takes the WMI route:
 - The step uses the Display endpoint's brightness write, not a second WMI
   writer: the same `BrightnessOwner` worker, write gate, recovery checkpoint,
   fresh power and fence admission, confirming readback and reply query as
-  `setBrightness`.
+  `setBrightness`. It holds the display operation gate (`write::step`), as
+  every endpoint query and write does with or without display automation, so
+  a step never overlaps another display operation.
 - The step is not a manual operation. Managed steps outside
   `DisplayAutomationCoordinator`, so native records no manual hold, keeps
   automation's baseline, ownership, last source and pause, cancels no
@@ -196,6 +198,9 @@ never submitted and every press and repeat takes the WMI route:
   submit, the checkpoint also records `AutomaticWritesPaused` and
   `UncertainBrightness`, so a restart after a crash mid-step loads paused
   with brightness unresolved, as after a manual write.
+- A confirmed step stays confirmed when the power context moves after its
+  admission, as managed's step checks none. A source the step recorded but
+  no longer matches is dropped where a record without a source is admitted.
 - With no power source on record, a confirmed source becomes the record's
   source, as managed observation of that status records it. Under manual
   external power with no source on record, a record without a hold is not
@@ -204,8 +209,9 @@ never submitted and every press and repeat takes the WMI route:
   `BrightnessPort` after it claims the Display pipe, and withdraws it before
   draining the worker (`display_query::lifetime`). Without a published route
   a key reports `Unsupported`. The endpoint sets its stop on every serving
-  exit before the drain, so a step that copied the route just before the
-  withdrawal is refused by `Writer::stopping` or the write fence.
+  exit before the withdrawal, so a step that copied the route just before it
+  is refused by the write fence, and the withdrawal waits up to eight seconds
+  for such a step before the drain.
 
 Two choices are stricter than managed, which checks neither:
 
@@ -213,13 +219,26 @@ Two choices are stricter than managed, which checks neither:
 - A step that may have been submitted without confirmation pauses automatic
   writes and every brightness write, the keys included, until an explicit
   read, as an unconfirmed `setBrightness` does, but without a manual hold.
-  The action reports `PossiblySubmitted`, so the hook run retires
-  uncleanly.
+  The read that resolves it restores what the step found: a manual hold stays
+  and nothing is scheduled, and without one automation resumes. (After a
+  restart the record no longer shows which pause was the step's, so that read
+  resumes as after a manual write.) The action reports `PossiblySubmitted`,
+  so the hook run retires uncleanly. A poisoned recovery or gate lock fails
+  the step the same way.
 
 The rest follow managed:
 
 - A failed step ends that press's repeats, as managed drops its route when the
-  controller throws. The next press steps again.
+  controller throws. The next press steps again. A step refused before any
+  submission (paused, no trusted power, an unsaved record, a stale fence)
+  reports `Unsupported`, so the hook run goes on as managed's pump does after
+  the error. A step refused before its record reads no reply and writes no
+  checkpoint.
+- Typematic repeats are coalesced into the running action of the same key
+  (`function_row_hook`), so a held key never fills the 32-slot queue while a
+  step runs. The next repeat after the step queues the next step; managed's
+  16-slot pump queues repeats behind it and drops them when full, so the
+  native rate is the same up to one typematic interval per step.
 - Only a confirmed change shows the OSD, with the readback level. Failures are
   recorded once per run of repeated failures.
 
