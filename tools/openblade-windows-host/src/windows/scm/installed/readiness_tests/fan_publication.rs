@@ -76,6 +76,8 @@ async fn an_accepted_fan_request_publishes_what_the_next_status_read_carries() {
     rig.stop().await;
 }
 
+// Temporary full charge is served only with its own feature.
+#[cfg(feature = "service-temporary-charge-v1")]
 #[tokio::test]
 async fn an_active_temporary_full_charge_survives_a_fan_request_publication() {
     let rig = fan_rig_with(0, 0, 2);
