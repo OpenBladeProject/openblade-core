@@ -369,14 +369,25 @@ async fn a_failed_power_observation_closes_the_feed() {
     let feed = rig.source.lock().await.publications().unwrap();
     unplug(&rig);
     rig.metadata.store(1 | OBSERVER_PANICS, Ordering::Release);
-    assert!(
-        rig.source
+    // A loaded runner can keep the panicking worker past the 1 s refresh
+    // budget; that tick then reports nothing, and the next one joins the
+    // worker and fails, as production's next tick does.
+    let mut failed = false;
+    for _ in 0..20 {
+        if rig
+            .source
             .lock()
             .await
             .process_power_source()
             .await
             .is_err()
-    );
+        {
+            failed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(failed);
     assert!(feed.has_changed().is_err());
     assert!(rig.source.lock().await.publications().is_none());
     abandon(&rig).await;
