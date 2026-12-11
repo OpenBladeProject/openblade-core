@@ -250,6 +250,14 @@ microphone mute indicator request, as managed
 feature and the marker. See
 [Native Agent microphone mute indicator](../docs/windows-native-agent-microphone-mute.md).
 
+The `agent-special-keys-v1` build (marker `session-special-keys-v1`) reads the
+per-user special-key binding file and runs a bound key's action as the typed
+Service requests the Service already serves, as managed
+`SpecialKeyBindingSource` and `SpecialKeyActionExecutor` do. It has no keyboard
+input stage yet and the native Service admits no key, so it acts on nothing.
+Both package readers refuse the feature and the marker. See
+[Native Agent special keys](../docs/windows-native-agent-special-keys.md).
+
 Current HDR output mode, complete snapshot parity, and native display behavior
 need separate evidence before replacement. Live refresh still needs authorized
 validation of the exact packet on the active console, fresh power/session and

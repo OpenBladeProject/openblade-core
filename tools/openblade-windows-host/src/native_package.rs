@@ -1083,6 +1083,20 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The special keys read the per-user binding file and run a bound key's
+    // action as typed Service requests the Service already serves. Their input
+    // stage is unfinished and the native Service admits no key, so no stage
+    // selects them: they are refused by feature and marker
+    // (docs/windows-native-agent-special-keys.md).
+    const AGENT_SPECIAL_KEYS: &str = "agent-special-keys-v1";
+    const AGENT_SPECIAL_KEYS_MARKER: &str = "session-special-keys-v1";
+    if has(AGENT_SPECIAL_KEYS)
+        || value.split(',').any(|capability| {
+            capability == AGENT_SPECIAL_KEYS || capability == AGENT_SPECIAL_KEYS_MARKER
+        })
+    {
+        return Err(deny());
+    }
     if (agent_write || agent_hdr || agent_refresh || agent_color) && !agent_display {
         return Err(deny());
     }
