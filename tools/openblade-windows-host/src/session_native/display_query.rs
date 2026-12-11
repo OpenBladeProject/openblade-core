@@ -585,12 +585,19 @@ pub(super) async fn run(
 /// claim the managed Display pipe, build the supplier, publish the function
 /// row's brightness route, serve, withdraw the route, drain the brightness
 /// owner (closing and joining persistent WMI ownership), and only then
-/// release the claim. A route therefore exists only while this Agent holds
-/// the pipe that a managed Agent's startup also claims, so the two cannot both
-/// post the brightness OSD, and no key starts on an owner being drained.
+/// release the claim. The withdrawal waits, bounded, for a step that copied
+/// the route before it (`Publication::withdraw`). A route therefore exists
+/// only while this Agent holds the pipe that a managed Agent's startup also
+/// claims, so the two cannot both post the brightness OSD, and no key starts
+/// on an owner being drained.
 /// The drain runs after every serving exit, and a serving error is kept over
 /// a drain error.
-async fn lifetime<C, S: Supplier, A, #[cfg(openblade_function_row_brightness)] R>(
+async fn lifetime<
+    C,
+    S: Supplier,
+    A,
+    #[cfg(openblade_function_row_brightness)] R: Send + 'static,
+>(
     claim: impl FnOnce() -> io::Result<C>,
     build: impl AsyncFnOnce() -> io::Result<(S, A)>,
     #[cfg(openblade_function_row_brightness)] publish: impl FnOnce(
@@ -605,7 +612,7 @@ async fn lifetime<C, S: Supplier, A, #[cfg(openblade_function_row_brightness)] R
     let published = publish(&supplier);
     let result = serve(&mut supplier, serving).await;
     #[cfg(openblade_function_row_brightness)]
-    drop(published);
+    published.withdraw().await;
     let drained = supplier.drain().await;
     result.and(drained)
 }

@@ -13,7 +13,9 @@
 //! leaves display automation as it was (`Recovery::begin_step`).
 //! Only a confirmed change shows the OSD; managed shows none when WMI has no
 //! level to move to or the step fails. A failed step ends that press's
-//! repeats, as managed drops its route when the controller throws.
+//! repeats, as managed drops its route when the controller throws. A refused
+//! one submitted nothing, so it reports `Unsupported` and the hook runs on,
+//! as managed's pump does after the error.
 use crate::session_native::display_query::{BrightnessPort, StepOutcome};
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
@@ -162,7 +164,7 @@ impl KeyEffects {
                 Some(FunctionRowNotice::DisplayBrightnessUnavailable),
             ),
             StepOutcome::Refused => (
-                EffectOutcome::NotSubmitted,
+                EffectOutcome::Unsupported,
                 Some(FunctionRowNotice::DisplayBrightnessNotApplied {
                     possibly_submitted: false,
                 }),
@@ -174,10 +176,7 @@ impl KeyEffects {
                 }),
             ),
         };
-        if matches!(
-            effect,
-            EffectOutcome::NotSubmitted | EffectOutcome::PossiblySubmitted
-        ) {
+        if matches!(outcome, StepOutcome::Refused | StepOutcome::Uncertain) {
             self.halted[direction as usize] = true;
         }
         if let Some(notice) = notice.filter(|notice| self.last != Some(*notice)) {

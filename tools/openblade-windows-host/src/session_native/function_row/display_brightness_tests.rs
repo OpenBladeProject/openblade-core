@@ -220,13 +220,15 @@ fn an_unserved_display_endpoint_is_unsupported_and_recorded_once() {
 }
 
 #[test]
-fn a_refused_step_fails_the_action_and_ends_that_press() {
+fn a_refused_step_is_unsupported_and_ends_that_press() {
     let mut rig = Rig::new([
         StepOutcome::Refused,
         StepOutcome::Changed(40),
         StepOutcome::Changed(50),
     ]);
-    assert_eq!(rig.press(Increase), EffectOutcome::NotSubmitted);
+    // Nothing was submitted. Unsupported keeps the hook run going, as
+    // managed's pump goes on after the controller's error.
+    assert_eq!(rig.press(Increase), EffectOutcome::Unsupported);
     assert_eq!(
         events(),
         [notice(FunctionRowNotice::DisplayBrightnessNotApplied {
@@ -262,7 +264,7 @@ fn an_uncertain_step_is_possibly_submitted_and_shows_nothing() {
 fn a_stopped_run_steps_with_its_cancellation() {
     let mut rig = Rig::new([StepOutcome::Refused]);
     rig.canceled.store(true, Ordering::Release);
-    assert_eq!(rig.press(Increase), EffectOutcome::NotSubmitted);
+    assert_eq!(rig.press(Increase), EffectOutcome::Unsupported);
     assert_eq!(rig.script.steps(), [(Increase, true)]);
 }
 

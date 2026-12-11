@@ -410,6 +410,7 @@ impl<F: CheckpointFile> Recovery<F> {
         if owns {
             self.automatic.in_flight = true;
             self.uncertain = fields;
+            self.add();
         }
         if !self.persist() {
             self.automatic.in_flight = false;
@@ -438,6 +439,9 @@ impl<F: CheckpointFile> Recovery<F> {
         if owns {
             self.automatic.in_flight = false;
             self.unresolved = self.unresolved.include(unresolved);
+            if unresolved != Fields::default() {
+                self.add();
+            }
         }
         self.automatic.pending = None;
         self.record(transition, status, error);
@@ -449,6 +453,7 @@ impl<F: CheckpointFile> Recovery<F> {
         }
         if self.automatic.manual_pending {
             self.paused = true;
+            self.add();
             self.automatic.cancellation_hold = false;
             let _ = self.persist();
             return;

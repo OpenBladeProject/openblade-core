@@ -12,16 +12,41 @@ use super::{
 use openblade_platform_windows::function_row_hook::executor::Direction;
 use std::{
     io,
-    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
+    time::Duration,
 };
+
+/// How long a withdrawal waits for a running step before the drain: one
+/// admitted write's three two-second WMI calls and its reply read, with room
+/// for the gate. A step still running after it meets a draining owner, which
+/// makes it `Uncertain` through the checkpoint like any other lost worker.
+const STEP_LIMIT: Duration = Duration::from_secs(8);
 
 /// Shared by the installed monitor between the two roles. Tests publish
 /// another route type to check the endpoint's publication order.
-pub(in crate::session_native) struct BrightnessPort<R = Route>(Mutex<Option<R>>);
+///
+/// The slot holds only the route and a count of running steps, both whole
+/// after any panic, so a poisoned lock is used as is: a withdrawal must
+/// still withdraw, and a step still finds no route after it.
+pub(in crate::session_native) struct BrightnessPort<R = Route> {
+    slot: Mutex<Slot<R>>,
+    idle: Condvar,
+}
+
+struct Slot<R> {
+    route: Option<R>,
+    running: usize,
+}
 
 impl<R> Default for BrightnessPort<R> {
     fn default() -> Self {
-        Self(Mutex::new(None))
+        Self {
+            slot: Mutex::new(Slot {
+                route: None,
+                running: 0,
+            }),
+            idle: Condvar::new(),
+        }
     }
 }
 
@@ -47,29 +72,76 @@ pub(in crate::session_native) enum StepOutcome {
     Unavailable,
 }
 
-/// Withdraws the route when dropped.
+/// Withdraws the route when dropped; `withdraw` also waits for running steps.
 pub(super) struct Publication<R = Route>(Arc<BrightnessPort<R>>);
 
 impl<R> Drop for Publication<R> {
     fn drop(&mut self) {
-        // A poisoned slot still withdraws: a key must not reach a drained owner.
-        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        // A key must not reach a drained owner.
+        self.0.slot().route = None;
+    }
+}
+
+impl<R: Send + 'static> Publication<R> {
+    /// Withdraw the route, then wait up to `STEP_LIMIT` for a step that
+    /// copied it before the withdrawal. Returns whether none still runs.
+    pub(super) async fn withdraw(self) -> bool {
+        let port = Arc::clone(&self.0);
+        drop(self);
+        tokio::task::spawn_blocking(move || port.wait_idle(STEP_LIMIT))
+            .await
+            .unwrap_or(false)
+    }
+}
+
+/// One running step; ending it may let a withdrawal proceed.
+struct Running<'a, R>(&'a BrightnessPort<R>);
+
+impl<R> Drop for Running<'_, R> {
+    fn drop(&mut self) {
+        let mut slot = self.0.slot();
+        slot.running -= 1;
+        if slot.running == 0 {
+            self.0.idle.notify_all();
+        }
     }
 }
 
 impl<R> BrightnessPort<R> {
+    fn slot(&self) -> MutexGuard<'_, Slot<R>> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(super) fn publish(self: &Arc<Self>, route: R) -> Publication<R> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(route);
+        self.slot().route = Some(route);
         Publication(Arc::clone(self))
     }
 
     /// Whether a route is published.
     #[cfg(test)]
     pub(super) fn published(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+        self.slot().route.is_some()
+    }
+
+    /// A copy of the published route, counted as running until the guard
+    /// drops. The slot is held only to copy the route, never across a step.
+    fn enter(&self) -> Option<(R, Running<'_, R>)>
+    where
+        R: Clone,
+    {
+        let mut slot = self.slot();
+        let route = slot.route.clone()?;
+        slot.running += 1;
+        Some((route, Running(self)))
+    }
+
+    /// Whether no step runs, waiting at most `limit` for one to end.
+    fn wait_idle(&self, limit: Duration) -> bool {
+        let (slot, _) = self
+            .idle
+            .wait_timeout_while(self.slot(), limit, |slot| slot.running > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        slot.running == 0
     }
 }
 
@@ -82,37 +154,33 @@ impl BrightnessPort {
         self.publish(Route { writer, brightness })
     }
 
-    /// Blocking: one step through the published route. The slot is held only
-    /// to copy the route, never across the operation.
+    /// Blocking: one step through the published route.
     ///
-    /// A step that copied the route just before the endpoint withdrew it may
-    /// still run while the owner drains. It is bounded there: the endpoint
-    /// sets its stop before the drain, which `stopping` and the write fence
-    /// both observe, so the step is refused before any submission; one that
+    /// A step that copied the route just before the endpoint withdrew it
+    /// still runs, and the withdrawal waits for it before the drain. The
+    /// endpoint sets its stop before withdrawing, which the write fence
+    /// observes, so such a step is refused before any submission; one that
     /// passed the fence first is recorded through the checkpoint like any
-    /// other, and a worker lost to the drain makes it `Uncertain`.
+    /// other.
     pub(in crate::session_native) fn step(
         &self,
         direction: Direction,
         canceled: &AtomicBool,
     ) -> StepOutcome {
-        let route = match self.0.lock() {
-            Ok(route) => route.clone(),
-            Err(_) => None,
+        let Some((route, _running)) = self.enter() else {
+            return StepOutcome::Unavailable;
         };
-        match route {
-            Some(route) if !route.writer.stopping() => classify(route.writer.step_brightness(
-                &route.brightness,
-                direction,
-                canceled,
-            )),
-            _ => StepOutcome::Unavailable,
-        }
+        classify(
+            route
+                .writer
+                .step_brightness(&route.brightness, direction, canceled),
+        )
     }
 }
 
 /// The step's outcome from the recorded operation. A fatal error may follow
-/// a submission, so it is uncertain.
+/// a submission, so it is uncertain; that includes a poisoned recovery or
+/// gate lock, which fails the operation after any admission it had.
 fn classify(result: io::Result<(WriteOutcome, Option<u8>)>) -> StepOutcome {
     match result {
         Ok((_, Some(level))) => StepOutcome::Changed(level),
@@ -159,6 +227,55 @@ mod tests {
             classify(Err(io::Error::other("worker lost"))),
             StepOutcome::Uncertain
         );
+    }
+
+    /// A step that copied the route before the withdrawal holds the drain
+    /// back until it ends; no step starts after the withdrawal.
+    #[tokio::test]
+    async fn a_withdrawal_waits_for_a_running_step_before_the_drain() {
+        use std::sync::{atomic::Ordering::SeqCst, mpsc};
+        let port = Arc::new(BrightnessPort::<u8>::default());
+        let published = port.publish(1);
+        let (entered, on_entered) = mpsc::channel();
+        let (finish, on_finish) = mpsc::channel::<()>();
+        let ended = Arc::new(AtomicBool::new(false));
+        let step = {
+            let port = port.clone();
+            let ended = ended.clone();
+            std::thread::spawn(move || {
+                let (route, running) = port.enter().unwrap();
+                entered.send(route).unwrap();
+                on_finish.recv().unwrap();
+                ended.store(true, SeqCst);
+                drop(running);
+            })
+        };
+        assert_eq!(on_entered.recv().unwrap(), 1);
+        let withdrawal = tokio::spawn(published.withdraw());
+        while port.published() {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            port.enter().is_none(),
+            "a step started after the withdrawal"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!withdrawal.is_finished(), "the drain did not wait");
+        finish.send(()).unwrap();
+        assert!(withdrawal.await.unwrap());
+        assert!(ended.load(SeqCst));
+        step.join().unwrap();
+    }
+
+    #[test]
+    fn the_wait_for_a_running_step_is_bounded() {
+        let port = Arc::new(BrightnessPort::<u8>::default());
+        let published = port.publish(1);
+        let (_, running) = port.enter().unwrap();
+        drop(published);
+        assert!(!port.wait_idle(Duration::from_millis(20)));
+        drop(running);
+        assert!(port.wait_idle(Duration::from_millis(20)));
     }
 
     #[test]

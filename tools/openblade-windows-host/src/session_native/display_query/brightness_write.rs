@@ -9,8 +9,10 @@
 //!
 //! The function row's display brightness keys (`step_brightness`) run the
 //! same operation with a step in place of a level, so the panel has one WMI
-//! writer, one write gate and one recovery checkpoint. A step keeps its own
-//! record in that checkpoint (`Recovery::begin_step`): no manual hold.
+//! writer and one recovery checkpoint, and every step and Display endpoint
+//! operation holds the one display operation gate (`write::Gate`). A step
+//! keeps its own record in that checkpoint (`Recovery::begin_step`): no
+//! manual hold.
 #[cfg(openblade_function_row_brightness)]
 use super::write::begin_step;
 #[cfg(test)]
@@ -101,6 +103,12 @@ pub(super) fn set_brightness<F: CheckpointFile>(
 /// power source, as managed checks none, so any trusted manual context
 /// admits it. Returns the reply and the level the
 /// panel was confirmed at when this step changed it.
+///
+/// A step refused before its record (paused, no trusted power, or an unsaved
+/// record) reads no reply: its state is unavailable. A confirmed step stays
+/// confirmed when the power context moves after admission, as managed's
+/// step checks none; only the source it recorded is dropped
+/// (`Recovery::complete_step`).
 #[cfg(openblade_function_row_brightness)]
 pub(super) fn step_brightness<F: CheckpointFile>(
     host: &mut impl WriteHost,
@@ -140,14 +148,21 @@ fn operate<F: CheckpointFile>(
     canceled: &AtomicBool,
 ) -> io::Result<(WriteOutcome, Option<u8>)> {
     let power = host.power();
-    let query = || host.query(brightness, canceled);
     let (refused, expected) = match journal {
         Journal::Manual(expected) => (
-            begin(recovery, Fields::BRIGHTNESS, PAUSED, power, query)?,
+            begin(recovery, Fields::BRIGHTNESS, PAUSED, power, || {
+                host.query(brightness, canceled)
+            })?,
             Some(expected),
         ),
         #[cfg(openblade_function_row_brightness)]
-        Journal::Step => (begin_step(recovery, PAUSED, power, query)?, None),
+        Journal::Step => {
+            let refused = begin_step(recovery, PAUSED, power)?.map(|error| super::write::Refused {
+                error,
+                state: Snapshot::unavailable(error),
+            });
+            (refused, None)
+        }
     };
     if let Some(refused) = refused {
         return Ok((
@@ -182,31 +197,29 @@ fn operate<F: CheckpointFile>(
             Err(error) => (Snapshot::unavailable(UNREFRESHED), Some(error)),
         },
     };
-    let (status, error) = match confirmed {
+    let (mut status, mut error) = match confirmed {
         // Managed applier: success must still show the selected level.
         Some(percent) if state.brightness() != Some(percent) => {
             (Status::Indeterminate, Some(UNCONFIRMED))
         }
         _ => (status, error),
     };
-    // Managed ExecuteSetterAsync.EnsureCurrent after a successful setter. A
-    // no-op returns before the setter in managed SetBrightnessAsync, unchecked.
-    // (Managed still checks a controller-level no-op after its fresh read; native
-    // skips that too. Nothing is submitted on either path, so it is not uncertain.)
-    let (status, error) = match power {
-        Some(admitted)
-            if status == Status::Succeeded
-                && confirmed.is_some()
-                && host.power() != Some(admitted) =>
-        {
-            (Status::Indeterminate, Some(STALE_AFTER))
-        }
-        _ => (status, error),
-    };
     match journal {
-        Journal::Manual(_) => lock(recovery)?.complete(status, &state),
+        Journal::Manual(_) => {
+            // Managed ExecuteSetterAsync.EnsureCurrent after a successful setter. A
+            // no-op returns before the setter in managed SetBrightnessAsync, unchecked.
+            // (Managed still checks a controller-level no-op after its fresh read; native
+            // skips that too. Nothing is submitted on either path, so it is not uncertain.)
+            if status == Status::Succeeded && confirmed.is_some() && host.power() != power {
+                (status, error) = (Status::Indeterminate, Some(STALE_AFTER));
+            }
+            lock(recovery)?.complete(status, &state);
+        }
         #[cfg(openblade_function_row_brightness)]
-        Journal::Step => lock(recovery)?.complete_step(status),
+        Journal::Step => {
+            let source = host.power().map(|power| power.source);
+            lock(recovery)?.complete_step(status, source);
+        }
     }
     match fatal {
         Some(error) => Err(error),
@@ -329,4 +342,4 @@ impl WriteHost for WindowsHost {
 
 #[cfg(test)]
 #[path = "brightness_write_tests.rs"]
-mod tests;
+pub(super) mod tests;

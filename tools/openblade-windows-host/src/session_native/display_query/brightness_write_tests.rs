@@ -46,7 +46,7 @@ fn instance() -> String {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(in crate::session_native::display_query) enum Mode {
     /// Acknowledge and change the level.
     Apply,
     /// Acknowledge without changing the level (readback mismatch).
@@ -171,15 +171,15 @@ impl SubmissionFence for TestFence {
     }
 }
 
-struct Host {
-    power: Option<PowerContext>,
+pub(in crate::session_native::display_query) struct Host {
+    pub(in crate::session_native::display_query) power: Option<PowerContext>,
     changed: bool,
     admit: bool,
     fence_checks: Arc<AtomicUsize>,
     queries: usize,
 }
 impl Host {
-    fn admitted(source: u8) -> Self {
+    pub(in crate::session_native::display_query) fn admitted(source: u8) -> Self {
         Self {
             power: Some(PowerContext {
                 source,
@@ -224,14 +224,18 @@ impl WriteHost for Host {
     }
 }
 
-struct Rig {
+pub(in crate::session_native::display_query) struct Rig {
     wmi: Arc<Wmi>,
-    owner: SharedBrightness,
+    pub(in crate::session_native::display_query) owner: SharedBrightness,
     file: Memory,
     recovery: Mutex<Recovery<Memory>>,
 }
 impl Rig {
-    fn new(percent: u8, mode: Mode, file: Memory) -> Self {
+    pub(in crate::session_native::display_query) fn new(
+        percent: u8,
+        mode: Mode,
+        file: Memory,
+    ) -> Self {
         let wmi = Wmi::new(percent, mode);
         let native = wmi.clone();
         let starts = wmi.clone();
@@ -268,8 +272,11 @@ impl Rig {
             canceled,
         )
     }
-    fn submitted(&self) -> usize {
+    pub(in crate::session_native::display_query) fn submitted(&self) -> usize {
         self.wmi.submitted.load(Ordering::SeqCst)
+    }
+    fn epoch(&self) -> super::super::recovery::Epoch {
+        self.recovery.lock().unwrap().epoch()
     }
     fn setters(&self) -> usize {
         self.wmi.setters.load(Ordering::SeqCst)
@@ -548,14 +555,14 @@ fn same_process_explicit_read_replaces_the_paused_worker_without_replay() {
             .store(rig.wmi.reads.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
         let missed = fixture_query_owned(rig.owner.clone(), &none).unwrap();
         assert_eq!(missed.brightness(), None);
-        explicit_read(&rig.owner, &rig.recovery, &missed).unwrap();
+        explicit_read(&rig.owner, &rig.recovery, &missed, rig.epoch()).unwrap();
         assert_eq!(rig.set(&mut host, 2, 50).unwrap().error, Some(PAUSED));
         assert_eq!(rig.submitted(), 1);
 
         // An explicit read through the same worker joins and replaces it.
         let read = fixture_query_owned(rig.owner.clone(), &none).unwrap();
         assert_eq!(read.brightness(), Some(25));
-        explicit_read(&rig.owner, &rig.recovery, &read).unwrap();
+        explicit_read(&rig.owner, &rig.recovery, &read, rig.epoch()).unwrap();
         assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
         let next = rig.set(&mut host, 2, 50).unwrap();
         assert_eq!((next.status, next.error), (Status::Succeeded, None));
@@ -661,7 +668,7 @@ fn explicit_read_without_an_unresolved_write_keeps_the_worker() {
     assert_eq!(rig.set(&mut host, 1, 75).unwrap().status, Status::Succeeded);
     let read = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
     assert_eq!(read.brightness(), Some(75));
-    explicit_read(&rig.owner, &rig.recovery, &read).unwrap();
+    explicit_read(&rig.owner, &rig.recovery, &read, rig.epoch()).unwrap();
     assert_eq!(rig.set(&mut host, 1, 50).unwrap().status, Status::Succeeded);
     assert_eq!(
         rig.wmi.starts.load(Ordering::SeqCst),
@@ -1042,7 +1049,7 @@ mod step {
 
             // An explicit read through the same worker reopens it.
             let read = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
-            explicit_read(&rig.owner, &rig.recovery, &read).unwrap();
+            explicit_read(&rig.owner, &rig.recovery, &read, rig.epoch()).unwrap();
             let (outcome, changed) = rig.step(&mut host, Increase);
             assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
             assert_eq!(rig.submitted(), 2, "one new step, never a replay");
@@ -1080,5 +1087,274 @@ mod step {
         .expect("worker loss is fatal");
         assert_eq!(error.to_string(), "brightness worker disconnected");
         assert!(rig.recovery.lock().unwrap().unresolved().brightness);
+    }
+
+    /// A host whose trusted power context moves once the step was admitted
+    /// (a power generation advanced by automation or the status watcher).
+    struct Moving {
+        inner: Host,
+        after: Option<PowerContext>,
+        calls: AtomicUsize,
+    }
+    impl WriteHost for Moving {
+        fn power(&self) -> Option<PowerContext> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.inner.power
+            } else {
+                self.after
+            }
+        }
+        fn fence(&self, admitted: PowerContext) -> Arc<dyn SubmissionFence> {
+            self.inner.fence(admitted)
+        }
+        fn target(&mut self) -> Result<BrightnessTarget, BrightnessError> {
+            self.inner.target()
+        }
+        fn query(
+            &mut self,
+            brightness: &SharedBrightness,
+            canceled: &AtomicBool,
+        ) -> io::Result<Snapshot> {
+            self.inner.query(brightness, canceled)
+        }
+    }
+
+    fn moving(source: u8, after: Option<PowerContext>) -> Moving {
+        Moving {
+            inner: Host::admitted(source),
+            after,
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    /// Review probe C: managed's step checks no power context after its
+    /// write, so a confirmed step is not made uncertain by a moved one.
+    #[test]
+    fn a_confirmed_step_stays_confirmed_when_the_power_context_moves() {
+        let rig = Rig::new(25, Mode::Apply, Memory::legacy(1));
+        let next = PowerContext {
+            source: 1,
+            generation: 8,
+        };
+        let (outcome, changed) = step_brightness(
+            &mut moving(1, Some(next)),
+            &rig.owner,
+            &rig.recovery,
+            Increase,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(
+            (outcome.status, outcome.error, changed),
+            (Status::Succeeded, None, Some(50))
+        );
+        let record = rig.file.record();
+        assert!(!flag(&record, "AutomaticWritesPaused"));
+        assert!(!flag(&record, "UncertainBrightness"));
+        assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
+        // The next key is not paused.
+        let (outcome, changed) = rig.step(&mut Host::admitted(1), Increase);
+        assert_eq!((outcome.status, changed), (Status::Succeeded, Some(75)));
+    }
+
+    #[test]
+    fn a_step_keeps_no_source_it_can_no_longer_vouch_for() {
+        // A held record that owns nothing needs no source.
+        let held = json!({
+            "SchemaVersion": 4,
+            "LastReconciledPowerSource": 3,
+            "ApplicationProfileId": null,
+            "Baseline": null,
+            "OwnedRefreshRate": false,
+            "OwnedHdr": false,
+            "OwnedColorProfile": false,
+            "OwnedBrightness": false,
+            "ManualHold": true,
+            "AutomaticWritesPaused": false,
+            "UncertainRefreshRate": false,
+            "UncertainHdr": false,
+            "UncertainColorProfile": false,
+            "UncertainBrightness": false,
+        })
+        .to_string();
+        let moved = PowerContext {
+            source: 2,
+            generation: 8,
+        };
+        for (after, kept) in [(Some(moved), 3), (None, 3), (Host::admitted(1).power, 1)] {
+            let rig = Rig::new(25, Mode::Apply, Memory::with(&held));
+            let (outcome, _) = step_brightness(
+                &mut moving(1, after),
+                &rig.owner,
+                &rig.recovery,
+                Increase,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert_eq!(outcome.status, Status::Succeeded);
+            let record = rig.file.record();
+            assert_eq!(record["LastReconciledPowerSource"], kept, "{after:?}");
+            assert!(flag(&record, "ManualHold"));
+        }
+        // Without a hold a record needs a source, so it keeps the admitted one.
+        let rig = Rig::new(25, Mode::Apply, Memory::default());
+        step_brightness(
+            &mut moving(1, Some(moved)),
+            &rig.owner,
+            &rig.recovery,
+            Increase,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(rig.file.record()["LastReconciledPowerSource"], 1);
+    }
+
+    /// The reply read shows another level than the worker confirmed, so the
+    /// step reports no level (and the role shows no OSD).
+    #[test]
+    fn a_step_its_reply_does_not_confirm_reports_no_level() {
+        struct Drifting {
+            inner: Host,
+            wmi: Arc<Wmi>,
+        }
+        impl WriteHost for Drifting {
+            fn power(&self) -> Option<PowerContext> {
+                self.inner.power()
+            }
+            fn fence(&self, admitted: PowerContext) -> Arc<dyn SubmissionFence> {
+                self.inner.fence(admitted)
+            }
+            fn target(&mut self) -> Result<BrightnessTarget, BrightnessError> {
+                self.inner.target()
+            }
+            fn query(
+                &mut self,
+                brightness: &SharedBrightness,
+                canceled: &AtomicBool,
+            ) -> io::Result<Snapshot> {
+                *self.wmi.percent.lock().unwrap() = 25;
+                self.inner.query(brightness, canceled)
+            }
+        }
+        let rig = Rig::new(25, Mode::Apply, Memory::legacy(1));
+        let mut host = Drifting {
+            inner: Host::admitted(1),
+            wmi: rig.wmi.clone(),
+        };
+        let (outcome, changed) = step_brightness(
+            &mut host,
+            &rig.owner,
+            &rig.recovery,
+            Increase,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(rig.submitted(), 1);
+        assert_eq!(
+            (outcome.status, outcome.error, changed),
+            (Status::Indeterminate, Some(UNCONFIRMED), None)
+        );
+        assert!(rig.recovery.lock().unwrap().unresolved().brightness);
+    }
+
+    #[test]
+    fn a_step_refused_before_its_record_reads_and_records_nothing() {
+        // No trusted power context.
+        let rig = Rig::new(25, Mode::Apply, Memory::legacy(1));
+        let mut host = Host::admitted(1);
+        host.power = None;
+        let (outcome, _) = rig.step(&mut host, Increase);
+        assert_eq!(outcome.error, Some(UNCONFIRMED_POWER));
+        assert_eq!(outcome.state.brightness(), None);
+        assert_eq!(host.queries, 0);
+        assert_eq!(rig.file.writes.load(Ordering::SeqCst), 0);
+        // Paused by an unresolved brightness write.
+        let rig = Rig::new(25, Mode::Ignore, Memory::legacy(1));
+        let mut host = Host::admitted(1);
+        rig.step(&mut host, Increase);
+        let (queries, writes) = (host.queries, rig.file.writes.load(Ordering::SeqCst));
+        let (outcome, _) = rig.step(&mut host, Increase);
+        assert_eq!(outcome.error, Some(PAUSED));
+        assert_eq!(host.queries, queries);
+        assert_eq!(rig.file.writes.load(Ordering::SeqCst), writes);
+        // The record could not be saved.
+        let file = Memory::legacy(1);
+        file.allow.store(0, Ordering::SeqCst);
+        let rig = Rig::new(25, Mode::Apply, file);
+        let mut host = Host::admitted(1);
+        let (outcome, _) = rig.step(&mut host, Increase);
+        assert_eq!(outcome.error, Some(CHECKPOINT));
+        assert_eq!(host.queries, 0);
+    }
+
+    /// Review probe B: a manual write that began before an unconfirmed step
+    /// completes after it. Its completion neither restores nor confirms over
+    /// the step's pause and uncertainty, in memory or across a restart.
+    #[test]
+    fn a_completion_overtaken_by_an_unconfirmed_step_keeps_it_unresolved() {
+        for (status, level) in [(Status::Failed, 25), (Status::Succeeded, 75)] {
+            let file = Memory::legacy(1);
+            let mut recovery = Recovery::load(file.clone());
+            assert!(recovery.begin(Fields::BRIGHTNESS, Some(1)));
+            assert!(recovery.begin_step(Some(1)));
+            recovery.complete_step(Status::Indeterminate, Some(1));
+            let rig = Rig::new(level, Mode::Apply, Memory::default());
+            let state = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
+            recovery.complete(status, &state);
+            assert!(recovery.unresolved().brightness, "{status:?}");
+            let (_, paused, uncertain) = recovery.flags();
+            assert!(paused && uncertain.brightness, "{status:?}");
+            let record = file.record();
+            assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
+            drop(recovery);
+            assert!(Recovery::load(file).unresolved().brightness);
+        }
+    }
+
+    /// The stale-snapshot variant: a read taken before an unconfirmed step
+    /// resolves nothing, and a read taken after it does.
+    #[test]
+    fn a_read_taken_before_an_unconfirmed_step_resolves_nothing() {
+        let rig = Rig::new(25, Mode::Ignore, Memory::legacy(1));
+        let taken = rig.epoch();
+        let stale = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
+        let (outcome, _) = rig.step(&mut Host::admitted(1), Increase);
+        assert_eq!(outcome.status, Status::Indeterminate);
+        explicit_read(&rig.owner, &rig.recovery, &stale, taken).unwrap();
+        assert!(rig.recovery.lock().unwrap().unresolved().brightness);
+        assert!(rig.recovery.lock().unwrap().flags().1);
+        let fresh = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
+        explicit_read(&rig.owner, &rig.recovery, &fresh, rig.epoch()).unwrap();
+        assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
+        assert!(!rig.recovery.lock().unwrap().flags().1);
+    }
+
+    /// Review probe B at the gate: a step waits for an endpoint operation's
+    /// turn, with or without display automation, so the two never overlap.
+    #[test]
+    fn a_step_waits_for_the_display_operation_gate() {
+        use crate::session_native::display_query::write::{Gate, operation_turn, step};
+        let rig = Rig::new(25, Mode::Apply, Memory::legacy(1));
+        let gate = Gate::default();
+        let turn = operation_turn(&rig.recovery, &gate, true).unwrap();
+        std::thread::scope(|scope| {
+            let stepping = scope.spawn(|| {
+                step(
+                    &rig.recovery,
+                    &gate,
+                    &mut Host::admitted(1),
+                    &rig.owner,
+                    Increase,
+                    &AtomicBool::new(false),
+                )
+                .unwrap()
+            });
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(!stepping.is_finished(), "the step did not wait");
+            assert_eq!(rig.file.writes.load(Ordering::SeqCst), 0);
+            drop(turn);
+            let (outcome, changed) = stepping.join().unwrap();
+            assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+        });
     }
 }

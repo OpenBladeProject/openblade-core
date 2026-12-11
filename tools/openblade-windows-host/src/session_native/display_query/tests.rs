@@ -2920,9 +2920,9 @@ mod publication_order {
     }
 }
 
-/// The drain-race bound: `until_stopped` sets the local stop, which
-/// `Writer::stopping` and every write fence observe, on every serving exit,
-/// and on a Stop before serving has ended.
+/// The drain-race bound: `until_stopped` sets the local stop, which every
+/// write fence observes, on every serving exit, and on a Stop before serving
+/// has ended.
 #[tokio::test]
 async fn every_serving_exit_sets_the_local_stop_before_the_drain() {
     let (_stop, stop) = watch::channel(false);
