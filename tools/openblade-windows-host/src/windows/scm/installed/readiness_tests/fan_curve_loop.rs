@@ -740,3 +740,50 @@ async fn an_activation_reading_automatic_fans_reenters_at_maximum() {
     assert_eq!(rig.port.state.lock().unwrap().fans, [1, 1]);
     rig.stop().await;
 }
+
+/// The fail-safe notice copies the latest status after the Driver-mode
+/// confirmation lapsed: it carries the special-key pair as the Service holds
+/// it now, not the stale one the latest publication had
+/// (`ReadSource::project_special_keys`).
+#[cfg(feature = "service-special-key-bindings-v1")]
+#[tokio::test]
+async fn a_fail_safe_notice_carries_no_stale_special_key_pair() {
+    let pair = |status: &Value| {
+        (
+            status["capabilities"]["specialKeyBindingsAccess"].clone(),
+            status["capabilities"]["writableSpecialKeySlots"].clone(),
+        )
+    };
+    let (rig, script) = entered().await;
+    // At the fail-safe maximum already, so the next step writes nothing and
+    // publishes only its notice, copied from the latest status.
+    step(&rig, &script, None, Some(50)).await;
+    let admission = ReadCustody::authorize(&*rig.custody).unwrap();
+    rig.reader.record_driver_mode(
+        admission,
+        crate::discovery::performance::DeviceModeRead::Confirmed(
+            openblade_protocol::device_mode::DeviceMode::Driver,
+        ),
+        Instant::now(),
+    );
+    let got = rig.get().await;
+    assert_eq!(pair(&got["status"]), (json!(2), json!(31)), "{got}");
+    // The feed's latest publication holds the pair the notice copies.
+    let latest = {
+        let source = rig.source.lock().await;
+        let active = source.publications().unwrap().borrow().active.clone();
+        serde_json::to_value(active).unwrap()
+    };
+    assert_eq!(pair(&latest), (json!(2), json!(31)), "{latest}");
+    // The confirmation lapses; the notice is published from the latest.
+    rig.reader
+        .driver_mode_age_for_tests(std::time::Duration::from_secs(15));
+    step(&rig, &script, None, Some(50)).await;
+    let source = rig.source.lock().await;
+    let active = source.publications().unwrap().borrow().active.clone();
+    drop(source);
+    let published = serde_json::to_value(active).unwrap();
+    assert_eq!(published["message"], FAN_CURVE_CPU_UNAVAILABLE);
+    assert_eq!(pair(&published), (Value::Null, json!(0)), "{published}");
+    rig.stop().await;
+}

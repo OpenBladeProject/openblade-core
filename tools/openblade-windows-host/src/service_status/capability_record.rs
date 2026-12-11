@@ -37,6 +37,7 @@ pub(crate) struct Composition {
     pub(crate) lighting: bool,
     pub(crate) lighting_effects: bool,
     pub(crate) lighting_input: bool,
+    pub(crate) special_keys: bool,
     pub(crate) hyper_boost: bool,
     pub(crate) gpu_clock_tuning: bool,
     pub(crate) fan_stop: bool,
@@ -60,6 +61,10 @@ impl Composition {
         // The host lighting input: the playback mute indicator is published
         // only where `setPlaybackMuteIndicator` is served (L4d).
         lighting_input: cfg!(feature = "service-lighting-input-v1"),
+        // The special-key binding capability the Session Agent's role admits
+        // keys from: published, with the exact model's lighting port, as
+        // managed's `ProductionLightingPort.CreateCapabilities` does.
+        special_keys: cfg!(feature = "service-special-key-bindings-v1"),
         // HyperBoost writes need the probes the native composition sets only
         // beside the lifecycle triggers (`thermal_mutation`, which asserts
         // this at compile time); without them every HyperBoost request is
@@ -87,7 +92,7 @@ impl Composition {
     /// takes it. Keyboard brightness and refresh rates are served only by
     /// `stepKeyboardBrightness` and `setLightingRefreshRate`, which need
     /// profiles beside lighting (`StatusRequest::serves`).
-    fn fragments(self) -> [(&'static str, bool); 13] {
+    fn fragments(self) -> [(&'static str, bool); 14] {
         [
             ("thermal", self.thermal),
             ("fans", self.fans),
@@ -97,6 +102,7 @@ impl Composition {
             ("lightingEffects", self.lighting && self.lighting_effects),
             ("lightingWithProfiles", self.lighting && self.profiles),
             ("lightingInput", self.lighting && self.lighting_input),
+            ("specialKeys", self.lighting && self.special_keys),
             ("hyperBoost", self.hyper_boost),
             ("gpuClockTuning", self.gpu_clock_tuning),
             ("fanStop", self.fan_stop),
@@ -154,14 +160,46 @@ pub(crate) fn serialize_confirmed_state<S: serde::Serializer>(
     serde::Serialize::serialize(state, serializer)
 }
 
-/// This build's record (`Composition::COMPILED`): built once for each
-/// identity and cloned into every publication.
+/// This build's record (`Composition::COMPILED`) while no Driver mode is
+/// confirmed: built once for each identity and cloned into every
+/// publication. Its special-key pair is the unconfirmed one (null and 0); a
+/// status takes the published pair from `set_special_keys` once its Driver
+/// mode is confirmed.
 pub(crate) fn compiled(identified: bool) -> FeatureRecord {
     static RECORDS: OnceLock<[FeatureRecord; 2]> = OnceLock::new();
-    RECORDS
-        .get_or_init(|| [false, true].map(|identified| record(Composition::COMPILED, identified)))
-        [usize::from(identified)]
+    RECORDS.get_or_init(|| {
+        [false, true].map(|identified| {
+            let composition = Composition {
+                special_keys: false,
+                ..Composition::COMPILED
+            };
+            record(composition, identified)
+        })
+    })[usize::from(identified)]
     .clone()
+}
+
+/// Sets the special-key members of a published capability record.
+///
+/// Managed publishes ReadWrite and every slot only from an open
+/// `ProductionLightingPort` (`CreateCapabilities(admitted: true)`): its
+/// factory returns that port after `EnsureDriverModeAsync` read Driver mode
+/// back, and any open failure leaves null and none. The native equivalent is the
+/// Service's own confirmed Driver mode (the read source's, not a status's) on a
+/// confirmed exact state (`Snapshot::with_special_keys`).
+/// `published` is that condition; anything else publishes the unconfirmed
+/// pair, and so does a build without the group.
+#[cfg(feature = "service-special-key-bindings-v1")]
+pub(crate) fn set_special_keys(record: &mut FeatureRecord, published: bool) {
+    let composition = Composition::COMPILED;
+    let source = if published && composition.lighting && composition.special_keys {
+        fragment("specialKeys")
+    } else {
+        fragment("unidentified")
+    };
+    for member in ["specialKeyBindingsAccess", "writableSpecialKeySlots"] {
+        record.insert(member.into(), source[member].clone());
+    }
 }
 
 /// The record a status publishes without a composed GPU clock lane
@@ -199,6 +237,7 @@ mod tests {
                 "lighting" => &mut composition.lighting,
                 "lightingEffects" => &mut composition.lighting_effects,
                 "lightingInput" => &mut composition.lighting_input,
+                "specialKeys" => &mut composition.special_keys,
                 "hyperBoost" => &mut composition.hyper_boost,
                 "gpuClockTuning" => &mut composition.gpu_clock_tuning,
                 "fanStop" => &mut composition.fan_stop,
@@ -315,17 +354,23 @@ mod tests {
         assert!(!c.lighting || c.thermal);
         assert!(!c.lighting_effects || c.lighting);
         assert!(!c.lighting_input || c.lighting_effects);
+        assert!(!c.special_keys || c.lighting);
         // HyperBoost's probes need the lifecycle triggers, which need profiles.
         assert!(!c.hyper_boost || c.profiles);
         assert!(!c.gpu_clock_tuning || c.profiles);
         assert!(!c.fan_stop || c.profiles);
         assert!(!c.one_shot || c.thermal);
         assert!(!c.fan_curve || c.fans && c.profiles);
-        // The cached publication is the record of this composition.
+        // The cached publication is this composition's record with the
+        // special-key pair unconfirmed (`set_special_keys` publishes it).
+        let baseline = Composition {
+            special_keys: false,
+            ..c
+        };
         for identity in [false, true] {
             assert_eq!(
                 Value::from(compiled(identity)),
-                Value::from(record(c, identity))
+                Value::from(record(baseline, identity))
             );
         }
         let identified = Value::from(record(c, true));

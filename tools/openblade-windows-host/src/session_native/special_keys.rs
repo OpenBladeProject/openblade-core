@@ -9,8 +9,9 @@
 //! The parts of managed's special keys:
 //! - `bindings` and `source`: the per-user binding file and its reader.
 //! - `status`: which keys the Service lets the Agent bind (managed
-//!   `IsSpecialKeyInputAdmitted`). The native Service publishes no slot yet,
-//!   so every key is passed through.
+//!   `IsSpecialKeyInputAdmitted`). The native Service publishes a slot only
+//!   when built with `service-special-key-bindings-v1` and while its Driver
+//!   mode is confirmed; otherwise every key is passed through.
 //! - `feed`: the press queue the input stage fills, bounded and cleared on a
 //!   reconnect.
 //! - `plan`: the effect a press selects. Cycling the power mode and toggling

@@ -27,7 +27,6 @@ fn identity_selects_the_record() {
     assert!(identified["hyperBoostAccess"].as_i64().unwrap() >= 1);
     // Nothing native does not serve is claimed, whatever the composition.
     assert_eq!(identified["hostManagedLaptopControls"], json!([]));
-    assert_eq!(identified["specialKeyBindingsAccess"], Value::Null);
     assert_eq!(
         identified["supportsPlaybackMuteIndicator"],
         StatusRequest::serves("setPlaybackMuteIndicator")
@@ -36,6 +35,55 @@ fn identity_selects_the_record() {
     assert_eq!(identified["cpuPowerLimit"], Value::Null);
     assert_eq!(identified["cpuVoltageOptimizer"], Value::Null);
 }
+
+/// The special-key binding capability is managed's `CreateCapabilities` pair
+/// (`ReadWrite` and `SpecialKeySlotSet.All`, M1 to M5 = 31), which managed
+/// publishes only from an open lighting port: Driver mode read back. The
+/// compiled baseline record always keeps the unconfirmed pair, and
+/// `set_special_keys` publishes the managed pair only where asked.
+#[test]
+fn special_keys_are_unconfirmed_in_the_baseline_and_published_only_on_request() {
+    for identified in [false, true] {
+        let record = Value::from(compiled(identified));
+        assert_eq!(record["specialKeyBindingsAccess"], Value::Null);
+        assert_eq!(record["writableSpecialKeySlots"], json!(0));
+    }
+    #[cfg(feature = "service-special-key-bindings-v1")]
+    {
+        use super::capability_record::set_special_keys;
+        let mut record = compiled(true);
+        set_special_keys(&mut record, true);
+        let record = Value::from(record);
+        assert_eq!(record["specialKeyBindingsAccess"], json!(2));
+        assert_eq!(record["writableSpecialKeySlots"], json!(31));
+        let mut record = compiled(true);
+        set_special_keys(&mut record, false);
+        let record = Value::from(record);
+        assert_eq!(record["specialKeyBindingsAccess"], Value::Null);
+        assert_eq!(record["writableSpecialKeySlots"], json!(0));
+    }
+}
+
+/// What a bound special key needs from the Service is implied by the
+/// feature that publishes the capability: the Driver-mode owner whose
+/// confirmation gates it, the two operations the Agent's bound keys send, and
+/// the verified model number its decode reads. A composition that publishes the
+/// capability without serving them would swallow a key.
+#[test]
+fn the_special_key_capability_implies_what_a_bound_key_needs() {
+    if cfg!(feature = "service-special-key-bindings-v1") {
+        assert!(StatusRequest::serves("cyclePerformanceShortcut"));
+        assert!(StatusRequest::serves("applyOneShotLaptopControl"));
+    }
+}
+
+// The implied features, checked at compile time.
+#[cfg(feature = "service-special-key-bindings-v1")]
+const _: () = {
+    assert!(cfg!(feature = "service-keyboard-driver-mode-v1"));
+    assert!(cfg!(feature = "service-live-readings-v1"));
+    assert!(cfg!(feature = "service-lighting-v1"));
+};
 
 /// The premises of native's typed refusal of `clearLocalDimming`,
 /// `observeCpuTuning`, `setCpuTuning` and `restoreCpuTuning` on RZ09-0581
@@ -293,6 +341,55 @@ mod projections {
         let unread = base().with_gpu_clock_lane(true, Some(offsets));
         assert!(unread.confirmed_state.is_none());
         assert!(capabilities(&unread).unwrap()["gpuOverclock"].is_null());
+    }
+
+    /// `Snapshot::with_special_keys` publishes the pair from the Service's
+    /// confirmed Driver mode and a confirmed state, and from no member of the
+    /// status itself: production bases (`base()` of the metadata, a retained
+    /// copy, a rebase) carry no mode of their own. Without the mode, or
+    /// without a confirmed state, it withdraws the pair, whatever the status
+    /// carried before.
+    #[cfg(feature = "service-special-key-bindings-v1")]
+    #[test]
+    fn the_special_key_pair_follows_the_services_confirmed_mode_and_state() {
+        let pair = |status: &Snapshot| {
+            let record = capabilities(status).unwrap();
+            (
+                record["specialKeyBindingsAccess"].clone(),
+                record["writableSpecialKeySlots"].clone(),
+            )
+        };
+        let published = (json!(2), json!(31));
+        let withheld = (Value::Null, json!(0));
+        let observed = || read(ObservedPerformance::BalancedAutomatic, true);
+        assert_eq!(pair(&observed()), withheld);
+        assert_eq!(pair(&observed().with_special_keys(true)), published);
+        assert_eq!(pair(&observed().with_special_keys(false)), withheld);
+        // No confirmed state: the model is not established.
+        assert_eq!(pair(&base().with_special_keys(true)), withheld);
+        // A withdrawal follows a publication.
+        assert_eq!(
+            pair(&observed().with_special_keys(true).with_special_keys(false)),
+            withheld
+        );
+        // The production base: a metadata status that never read the device,
+        // retained over the last thermal read, carries the pair with the
+        // Service's mode.
+        let retained = base().retained_mailbox(&observed(), 8);
+        assert_eq!(pair(&retained), withheld);
+        assert_eq!(pair(&retained.clone().with_special_keys(true)), published);
+        // An unavailable read withdraws it even while the mode is confirmed.
+        let unavailable = base().unavailable_mailbox(9, "Lost.");
+        assert_eq!(pair(&unavailable.with_special_keys(true)), withheld);
+        let encoded: Value = serde_json::from_slice(
+            &crate::service_status::encode_status_event(&observed().with_special_keys(true))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            encoded["status"]["capabilities"]["writableSpecialKeySlots"],
+            json!(31)
+        );
     }
 
     /// The identified record is exact RZ09-0581 data and a confirmed state

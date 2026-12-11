@@ -192,6 +192,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // marker by name (docs/windows-native-lighting.md).
         if (features.Contains("service-lighting-restore-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-lighting-restore-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Keyboard lighting ownership and restore is not admitted for packaging."); }
+        // The special-key binding capability publishes managed's ReadWrite access and slot set with the lighting
+        // composition, which packaging has not admitted, and the Agent role that reads it is refused too. Refuse the
+        // feature and its capability marker by name (docs/windows-native-service-special-keys.md).
+        if (features.Contains("service-special-key-bindings-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-special-key-bindings-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The special-key binding capability is not admitted for packaging."); }
         // The one-shot laptop controls write the 0F/18, 02/06, 00/08 and 18/04 setters, which no admitted
         // composition sends, and their attended RZ09-0581 validation is outstanding. Their pending record has no
         // handback family (WindowsNativeHandback), and managed reads only its own record, so a pending entry would

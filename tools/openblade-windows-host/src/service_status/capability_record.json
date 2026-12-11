@@ -86,6 +86,10 @@
   "lightingInput": {
     "supportsPlaybackMuteIndicator": true
   },
+  "specialKeys": {
+    "specialKeyBindingsAccess": 2,
+    "writableSpecialKeySlots": 31
+  },
   "lightingWithProfiles": {
     "supportsKeyboardBrightness": true,
     "supportedLightingRefreshRates": [0,1]

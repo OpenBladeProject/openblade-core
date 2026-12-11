@@ -1,0 +1,133 @@
+# Native Service special-key binding capability
+
+The managed Service tells the Session Agent which special keys (M1 to M5) it may
+bind: `capabilities.specialKeyBindingsAccess` and
+`capabilities.writableSpecialKeySlots`. The native Service candidate publishes
+the same pair when it is built with `service-special-key-bindings-v1`, so the
+native Agent's special-keys role (`agent-special-keys-v1`) can admit a key. The
+feature is off by default. Its build records the marker
+`service-special-key-bindings-v1`, and both package readers
+(`native_package::capabilities` and `NativeArtifact.Inspect`) refuse an image
+that carries the feature or the marker by name until a packaging stage admits
+it (the `WindowsNativeEpochTests` row covers the managed reader). No stage
+selects it yet.
+
+The feature adds no request, no hardware command and no write of its own. It
+changes only the capability record the status publishes. It implies what a bound
+key needs from the Service:
+
+- `service-lighting-v1`, the lighting composition managed's port belongs to;
+- `service-keyboard-driver-mode-v1`, the owner whose confirmed Driver mode gates
+  the pair;
+- `service-performance-shortcut-v1` and `service-one-shot-laptop-controls-v1`,
+  which serve `cyclePerformanceShortcut` and `applyOneShotLaptopControl`, the two
+  requests a bound key sends
+  ([Native Agent special keys](windows-native-agent-special-keys.md)); without
+  them a bound key would be swallowed and its action refused;
+- `service-live-readings-v1`, which publishes the verified `firmware.modelNumber`
+  the Agent's decode reads.
+
+Each of those writes behind its own write admission, unchanged.
+
+## What is published
+
+| Status | `specialKeyBindingsAccess` | `writableSpecialKeySlots` |
+| --- | --- | --- |
+| Verified exact RZ09-0581 state, and its confirmed Driver mode is active | `ReadWrite` (2) | M1 to M5 (31) |
+| Anything else: Driver mode Normal or unknown, no confirmed state, an unverified status, a lost owner, or a build without the feature | null | `None` (0) |
+
+## Managed source
+
+- `ProductionLightingPort.CreateCapabilities`
+  (`src/OpenBlade.Protocol/ProductionLightingPort.cs:121-126`):
+  `ReadWrite` and `SpecialKeySlotSet.All` for an admitted port, otherwise null
+  and `None`.
+- The factory returns an admitted port only after `EnsureDriverModeAsync` reads
+  Driver mode back (`ProductionLightingFactory.cs:231-245`; Driver mode enables
+  the M1 to M5 reports, `ProductionLightingPort.cs:869-870`). Any open failure
+  leaves null (`ProductionLightingSession.cs:961-990`).
+- `WindowsVerifiedBladeDeviceProvider.cs:667-673` copies both members from the
+  port's capabilities into the status.
+- `Rz090528BrightnessLightingFactory.cs:228` publishes `ReadWrite` with
+  `M1 | M2 | M3 | M4 | M5` for RZ09-0528, which is the same set as `All`.
+
+The native equivalent of an open port is the Service's own confirmed Driver
+mode on a confirmed exact state. The one final step is
+`ReadSource::project_special_keys`, which calls
+`Snapshot::with_special_keys(driver_mode_confirmed())`. It runs as the last
+step of `project_beside_thermal` (subscription refresh, `getStatus`, read
+reply, mutation, stored replies and export) and of each publisher that does not
+pass it and projects the public facts itself: the battery request's reply and
+the lifecycle's battery notices (one shared `rebased_battery_status`), and the
+Fan Stop and fan-curve messages. A new publisher that projects the public
+facts must end with the same step. The mode is
+`ReadSource::driver_mode_confirmed()`, bound to the current read admission and
+the 15 s validity, and the state is the status's `confirmedState`, which only
+the exact RZ09-0581 Reader produces. No member of the status itself
+(`deviceVerified`, `keyboardDriverModeActive`) is read, because a subscription
+refresh is built from a base that never read the device. The compiled baseline
+record carries the unconfirmed pair, and
+`capability_record::set_special_keys` is the only place that publishes the
+managed pair. The native Service identifies exactly one model, so the record is
+published for that model and no other, and RZ09-0528 has no native status.
+
+A steady Driver mode stays published across the 15 s validity. With the
+capability composed, the owner step `REQUERY_LEAD` (5 s) before the acquire is
+due only refreshes the held result with a read-only 00/84 job, and the read
+job's own cadence queries from the same age, so the read is sent about every
+10 s instead of 15 s. The acquire, the only step that writes 00/04, stays due
+every 15 s as managed's is: a keyboard that goes back to Normal is rewritten at
+15 s, not 10 s. Validity is unchanged, so an admission change, a Normal or
+failed read and a real lapse still withdraw at once. The lead exceeds the 2 s
+status refresh, the 500 ms origin tick that runs the step and a read job's own
+time. Other compositions have no lead.
+
+The pair is withdrawn from the next publication when the admission changes (low
+power, a session change, a new device proof, a revoked reader or the shutdown
+drain), when the owner records the mode as unconfirmed (Indeterminate), when a
+read finds Normal (a competing controller), when the 15 s interval or the 5 s
+status retention expires, and when a read is unavailable. A status is
+republished on a refresh, so a loss is visible from the next one.
+
+## Deviations from managed
+
+- Managed keeps the pair while its lighting port stays open. Native follows the
+  confirmed Driver mode and the retained confirmed state, so the pair is
+  withdrawn where managed keeps it when the 5 s retention window passes or a
+  read finds the mode unconfirmed. The Agent passes keys through until the next
+  confirmation.
+- Native has no separate "lighting port open" signal. The confirmed Driver mode
+  is the only retained evidence, and no new read or write was added for it.
+
+## Known limitation: `deviceVerified` on subscription statuses
+
+Both Agents gate key admission on a verified device. Managed's
+`ServiceReactiveLightingLoop` clears the model and the writable slots unless
+`status.DeviceVerified`; the native role decodes `Snapshot::special_keys()`,
+whose model comes from `verified_model_number()` and is absent unless the
+status's own `deviceVerified` is true. Native publishes `deviceVerified: true`
+only on a device-reading reply (a read or a mutation's own publication). Every
+subscription refresh and `getStatus` carries `false`
+(`driver_mode_tests.rs`: "the subscription feed ... is never verified"). So
+today neither Agent admits a key from a native subscription status, whatever
+the capability pair says. This predates S11 and is not fixed here.
+
+The minimal parity fix is to publish `deviceVerified: true` (and so the
+verified `firmware.modelNumber`) from the same publication-time projection when
+the read source holds a current admission and a confirmed state, as managed's
+status is verified while its device identity is. It changes a member other
+roles read (lighting ownership, the lighting input and the tray's controls note
+the same difference), so it needs its own review of those consumers.
+
+## Verification
+
+`capability_record.json` holds the `specialKeys` fragment. The managed vectors
+`tests/data/capability-record-vectors.json` record it from the real
+`ProductionLightingPort.CreateCapabilities` through the v92 codec
+(`ServiceControlRuntimeTests.NativeCapabilityRecordVectors`: the `special keys`,
+`special keys without lighting` and `every group` rows, which are managed's
+open-port record), and the Rust tests replay every row. The Driver-mode gate is
+pinned by `capability_tests` (confirmed, Normal, unknown, unverified, lost owner
+and unavailable read). Regenerate the vectors with
+`OPENBLADE_REGENERATE_NATIVE_CAPABILITY_RECORD_VECTORS` set to the vectors
+directory.

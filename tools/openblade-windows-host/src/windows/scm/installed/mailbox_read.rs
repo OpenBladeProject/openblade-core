@@ -30,7 +30,9 @@ use windows_sys::{
 #[path = "driver_mode.rs"]
 mod driver_mode;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
-pub(super) use driver_mode::INTERVAL as DRIVER_MODE_INTERVAL;
+pub(super) use driver_mode::{
+    INTERVAL as DRIVER_MODE_INTERVAL, REQUERY_LEAD as DRIVER_MODE_REQUERY_LEAD,
+};
 #[cfg(feature = "service-live-readings-v1")]
 #[path = "cpu_temperature.rs"]
 mod cpu_temperature;
@@ -2400,6 +2402,13 @@ impl ReadSource {
     ) {
         self.driver_mode.record(admission, read, at);
     }
+    /// Whether the held Driver-mode result should be requeried now: none held
+    /// under the current admission, or one in its last `REQUERY_LEAD`.
+    pub(super) fn driver_mode_requery_due(&self) -> bool {
+        self.lease
+            .authorize()
+            .is_none_or(|admission| self.driver_mode.due(admission, Instant::now()))
+    }
     /// The mode a read job confirmed under the current read admission within
     /// the interval, `None` when unknown or stale (`driver_mode::Cadence`).
     pub(super) fn driver_mode_confirmed(&self) -> Option<bool> {
@@ -2552,6 +2561,15 @@ impl ReadSource {
     /// them, as does a publication that rebases another family's result on
     /// the latest status without projecting it again: the battery update and
     /// the Fan Stop maintenance message.
+    /// The final step of every publisher that projects the public facts
+    /// itself: the special-key capability follows the Service's confirmed
+    /// Driver mode (`Snapshot::with_special_keys`), so no publication can skip
+    /// or carry a stale pair. A build without the capability changes nothing.
+    pub(super) fn project_special_keys(&self, value: Snapshot) -> Snapshot {
+        #[cfg(feature = "service-special-key-bindings-v1")]
+        let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        value
+    }
     pub(super) fn project_public(&self, value: Snapshot) -> Snapshot {
         #[cfg(feature = "service-lighting-policy-v1")]
         if let Some(public) = self.public.get() {
@@ -2919,7 +2937,11 @@ impl ReadSource {
         // `WritesBlocked` over every other projection.
         #[cfg(feature = "service-fan-stop-v1")]
         let value = value.with_fan_stop_writes_blocked(self.fan_stop_startup.fenced());
-        Ok(value)
+        // The special-key capability follows the Service's confirmed Driver
+        // mode over this read source and the confirmed state, applied here so
+        // every publication, whatever base it was built from, carries it or
+        // withdraws it together (`Snapshot::with_special_keys`).
+        Ok(self.project_special_keys(value))
     }
     /// Managed `SetPerformanceShortcutPreviewAsync` over the held preview:
     /// a clear removes only the session's own generation, and a preview

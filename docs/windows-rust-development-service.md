@@ -1229,6 +1229,14 @@ same record for the same state.
   (`capability_record::serialize_confirmed_state`), and `capability_tests`
   asserts that `setGpuClockTuning` is served exactly where the record is
   published.
+- The special-key binding capability (`service-special-key-bindings-v1`)
+  publishes `specialKeyBindingsAccess` ReadWrite and `writableSpecialKeySlots`
+  31 (M1 to M5) only while the status's confirmed keyboard Driver mode is
+  active on a verified state, the native equivalent of managed's open
+  `ProductionLightingPort`; otherwise null and 0
+  (`capability_record::set_special_keys`, applied by
+  `Snapshot::with_special_keys`, applied last by every publisher through `ReadSource::project_special_keys`). It adds no request; see
+  [Native Service special-key binding capability](windows-native-service-special-keys.md).
 
 `ServiceControlRuntimeTests.NativeCapabilityRecordVectors` records the
 record managed produces for each group set through the v92 codec into
@@ -1267,6 +1275,15 @@ Known differences from managed:
   across the gap. When reads are slower than the window (live readings Off or
   at 10 seconds, or only the tray popup asking), the record and the controls
   it admits flicker between reads.
+- The special-key pair follows the Service's confirmed Driver mode over the
+  read source and the retained confirmed state, applied to every publication
+  (`ReadSource::project_special_keys`, including the battery and message publishers). Managed keeps the pair while its
+  lighting port stays open, so after the 5-second retention window above, or
+  when a read finds the mode unconfirmed, native withdraws it where managed
+  keeps it, and the Agent's role passes keys through until the next
+  confirmation. Neither Agent admits a key from a native subscription status
+  yet, because those carry `deviceVerified: false`; see the known limitation in
+  [Native Service special-key binding capability](windows-native-service-special-keys.md).
 
 #### Diagnostic export (read-only)
 

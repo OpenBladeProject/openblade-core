@@ -1997,6 +1997,22 @@ impl Snapshot {
         self.capabilities = Some(capability_record::compiled(state.is_some()));
         self.confirmed_state = state;
     }
+    /// Publishes the special-key pair while the Service's own confirmed
+    /// keyboard Driver mode is active (`driver_mode_confirmed`) and this status
+    /// carries a confirmed state, which only the exact RZ09-0581 Reader
+    /// produces; otherwise the unconfirmed pair (`capability_record::
+    /// set_special_keys`). The mode comes from the read source, not from this
+    /// status's own members, because a subscription refresh or a rebased reply
+    /// is built from a base that never read the device. `ReadSource::
+    /// project_special_keys` applies it to every publication.
+    #[cfg(feature = "service-special-key-bindings-v1")]
+    pub(crate) fn with_special_keys(mut self, driver_mode_confirmed: bool) -> Self {
+        let published = driver_mode_confirmed && self.confirmed_state.is_some();
+        if let Some(record) = self.capabilities.as_mut() {
+            capability_record::set_special_keys(record, published);
+        }
+        self
+    }
     #[cfg(all(windows, feature = "service-mailbox-observation-v1"))]
     pub(crate) fn with_mailbox_read(
         mut self,

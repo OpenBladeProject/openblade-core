@@ -65,7 +65,8 @@
 //!   confirming it leaves its `ReleaseIntent`, which ends every later
 //!   release and acquire write until a later read resolves it. In low power
 //!   the step reads and writes nothing until Windows reports the system
-//!   active again, so the 15 s cadence reacquires then.
+//!   active again, so the 15 s cadence reacquires then. With the special-key
+//!   capability a step `REQUERY_LEAD` earlier only refreshes the held read.
 use super::super::mailbox_read::ReadSource;
 use super::*;
 use crate::discovery::performance::{DeviceModeJob, DeviceModeRead, DeviceModeStep};
@@ -80,6 +81,7 @@ mod ledger;
 /// Managed `ServicePeriodicObservationLoop.ObservationInterval`, the read
 /// job's own 00/84 cadence.
 pub(in super::super) use super::super::mailbox_read::DRIVER_MODE_INTERVAL as INTERVAL;
+use super::super::mailbox_read::DRIVER_MODE_REQUERY_LEAD as REQUERY_LEAD;
 /// One acquire job from its start: three exchanges with their settles and
 /// checkpoints.
 const JOB_BUDGET: Duration = Duration::from_secs(2);
@@ -214,6 +216,10 @@ pub(super) struct Keyboard {
     started: Cell<bool>,
     /// When the next step is due; `None` until the first eligible tick.
     due: Cell<Option<Instant>>,
+    /// When the next acquire is due, managed's `INTERVAL` after the last. A step
+    /// before it, in the `REQUERY_LEAD` window, only refreshes the held read
+    /// (`refresh_driver_mode`) and never writes. `None` until the first step.
+    acquire_due: Cell<Option<Instant>>,
     /// The shutdown release job started.
     shut_down: Cell<bool>,
     /// The suspend generation whose release job last started.
@@ -430,7 +436,9 @@ impl Runtime {
 
     /// One maintenance step on the origin tick, after the power check. It is
     /// due at the first eligible tick and then `INTERVAL` after the last,
-    /// managed's 15 s. In low power it reads, writes and publishes nothing: no
+    /// managed's 15 s, the only step that writes. With the requery lead a step
+    /// `REQUERY_LEAD` before it only refreshes the held read
+    /// (`refresh_driver_mode`), so the write cadence is managed's. In low power it reads, writes and publishes nothing: no
     /// acquire before Windows reports the system active again. A recovery-only
     /// lease never activates a write, so the step never runs there. A tick
     /// that finds a request holding the mutation gate retries at the next
@@ -519,7 +527,18 @@ impl Runtime {
             keyboard.recovered.set(false);
             return Ok(());
         }
-        keyboard.due.set(Some(now + INTERVAL));
+        // Inside the requery lead window (`REQUERY_LEAD` before the acquire is
+        // due) the step only refreshes the held read, so the write cadence
+        // stays managed's `INTERVAL`. A lead of zero never takes this path.
+        if keyboard.acquire_due.get().is_some_and(|due| now < due) {
+            keyboard.due.set(keyboard.acquire_due.get());
+            if !resolve {
+                return self.refresh_driver_mode(reader, now).await;
+            }
+        } else {
+            keyboard.acquire_due.set(Some(now + INTERVAL));
+            keyboard.due.set(Some(now + INTERVAL - REQUERY_LEAD));
+        }
         // A step that resolves an intent only reads.
         if resolve {
             return self.resolve_indeterminate(reader, &ledger, now).await;
@@ -602,7 +621,18 @@ impl Runtime {
         // the cadence needs no job (managed reads 00/84 and finds Driver).
         // Subscription refreshes do not run the read job, so otherwise each
         // due step on a verified device runs one.
-        if keyboard.started.get() && reader.driver_mode_confirmed() == Some(true) {
+        // With the requery lead the early refresh keeps the held read current
+        // through the acquire's due time, so only a read from the last 2 s (a
+        // client's job) stands in for the step's own, and the acquire is
+        // checked every `INTERVAL` as managed's is.
+        let current = if REQUERY_LEAD.is_zero() {
+            reader.driver_mode_confirmed() == Some(true)
+        } else {
+            Instant::now()
+                .checked_sub(Duration::from_secs(2))
+                .is_some_and(|since| reader.driver_mode_confirmed_since(since) == Some(true))
+        };
+        if keyboard.started.get() && current {
             return Ok(Some(Acquired::Current));
         }
         if self.console_held(reader, &storage)? {
@@ -694,12 +724,43 @@ impl Runtime {
                     keyboard.uncertain_since.set(None);
                     if to == Settled::Clear {
                         keyboard.due.set(None);
+                        keyboard.acquire_due.set(None);
                     }
                 }
                 keyboard.recovered.set(false);
                 DeviceModeRead::Confirmed(mode)
             }
             // A job that writes nothing reaches no later step.
+            _ => DeviceModeRead::Unconfirmed,
+        };
+        if let Some(admission) = admission {
+            reader.record_driver_mode(admission, read, step);
+        }
+        Ok(())
+    }
+
+    /// The early step in the requery lead window: one read-only 00/84 job
+    /// under a fresh capture, with the acquire's skip conditions, that
+    /// records what it read through the cadence. It claims nothing, settles
+    /// no record and never writes 00/04: a Normal reply withdraws the held
+    /// mode and leaves the acquire to its own due time. Without it the held
+    /// result lapses `INTERVAL` after its read, before the acquire's next step.
+    async fn refresh_driver_mode(&self, reader: &ReadSource, step: Instant) -> io::Result<()> {
+        if !self.keyboard.started.get() || !reader.driver_mode_requery_due() {
+            return Ok(());
+        }
+        let Some((storage, fresh)) = self.capture_console(reader)? else {
+            return Ok(());
+        };
+        if self.console_held(reader, &storage)? {
+            return Ok(());
+        }
+        let admission = fresh.authorize();
+        let permit = Arc::new(DriverModePermit::observe(fresh, &self.fatal));
+        run_console_job(reader, &permit).await?;
+        let read = match permit.job.step() {
+            DeviceModeStep::Pending => return Ok(()),
+            DeviceModeStep::Observed(mode) => DeviceModeRead::Confirmed(mode),
             _ => DeviceModeRead::Unconfirmed,
         };
         if let Some(admission) = admission {
@@ -1025,6 +1086,7 @@ impl Runtime {
     /// Makes the next tick's step due now.
     pub(in super::super) fn driver_mode_due_for_tests(&self) {
         self.keyboard.due.set(None);
+        self.keyboard.acquire_due.set(None);
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         self.neutralize_age_for_tests(None);
     }
@@ -1033,6 +1095,8 @@ impl Runtime {
     pub(in super::super) fn driver_mode_age_for_tests(&self, by: Duration) {
         let due = self.keyboard.due.get();
         self.keyboard.due.set(due.map(|due| due - by));
+        let acquire = self.keyboard.acquire_due.get();
+        self.keyboard.acquire_due.set(acquire.map(|due| due - by));
         #[cfg(feature = "service-brightness-hid-usage-v1")]
         self.neutralize_age_for_tests(Some(by));
     }

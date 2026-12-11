@@ -333,7 +333,12 @@ async fn acquire_from_normal_writes_driver_and_confirms_by_independent_readback(
     assert_eq!(mode(&rig), DRIVER);
     assert_eq!(owner(&rig), (true, false, false));
     assert_eq!(published(&rig).await, Some(true));
-    assert_eq!(revision(&rig).await, feed);
+    // The confirmed mode publishes no revision of its own; with the special-key
+    // capability it changes the published record once (the pair appears).
+    assert_eq!(
+        revision(&rig).await,
+        feed + i64::from(cfg!(feature = "service-special-key-bindings-v1"))
+    );
     rig.stop().await;
 }
 
@@ -1067,7 +1072,9 @@ async fn the_step_runs_at_the_first_tick_then_every_interval_without_republishin
     assert_eq!(published(&rig).await, Some(true));
     let first = revision(&rig).await;
     tick(&rig).await;
-    let early = INTERVAL - Duration::from_secs(2);
+    let early = INTERVAL
+        - crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD
+        - Duration::from_secs(2);
     rig.runtime.driver_mode_age_for_tests(early);
     rig.reader.driver_mode_age_for_tests(early);
     tick(&rig).await;
@@ -3172,4 +3179,110 @@ async fn a_delegated_fan_stop_holds_the_owner() {
     assert_eq!(release(&rig).await, Some(Release::Unsettled));
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
     drop(lease);
+}
+
+/// The special-key capability follows the confirmed Driver mode on a battery
+/// publication, which does not pass `project_beside_thermal`
+/// (`publish_battery_update` and the battery request's reply): the shared
+/// final step (`ReadSource::project_special_keys`) keeps the pair.
+#[cfg(all(
+    feature = "service-special-key-bindings-v1",
+    feature = "service-battery-policy-v1"
+))]
+#[tokio::test]
+async fn a_battery_publication_keeps_the_special_key_pair_while_driver_mode_is_confirmed() {
+    let pair = |status: &Value| {
+        (
+            status["capabilities"]["specialKeyBindingsAccess"].clone(),
+            status["capabilities"]["writableSpecialKeySlots"].clone(),
+        )
+    };
+    // The subscription feed's own publication, which no later read of the
+    // status re-projects.
+    let feed = |rig: &Rig| {
+        let rig_source = rig.source.clone();
+        async move {
+            let publications = rig_source.lock().await.publications().unwrap();
+            serde_json::to_value(&publications.borrow().active).unwrap()
+        }
+    };
+    let published = (json!(2), json!(31));
+    let (rig, _) = owner_rig(DRIVER).await;
+    // The owner step reads Driver mode, which confirms it.
+    tick(&rig).await;
+    let before = rig.get().await;
+    assert_eq!(pair(&before["status"]), published, "{before}");
+    let reply = rig
+        .request(battery_request(
+            1,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent":70}),
+        ))
+        .await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let publication = feed(&rig).await;
+    assert_eq!(
+        publication["revision"],
+        before["status"]["revision"].as_i64().unwrap() + 1
+    );
+    assert_eq!(pair(&publication), published, "published: {publication}");
+    rig.stop().await;
+}
+
+/// With the requery lead the acquire keeps managed's cadence: a step inside
+/// the lead window only reads, so a keyboard that went back to Normal is not
+/// rewritten before `INTERVAL` and is rewritten at it.
+#[cfg(feature = "service-special-key-bindings-v1")]
+#[tokio::test]
+async fn a_keyboard_reset_to_normal_is_rewritten_at_the_interval_not_the_lead() {
+    use crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD as LEAD;
+    let age = |rig: &Rig, by: Duration| {
+        rig.runtime.driver_mode_age_for_tests(by);
+        rig.reader.driver_mode_age_for_tests(by);
+    };
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
+    rig.port.state.lock().unwrap().device_mode = NORMAL;
+    // Inside the lead window: the early step reads and writes nothing.
+    age(&rig, INTERVAL - LEAD + Duration::from_millis(500));
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (1, NORMAL));
+    tick(&rig).await;
+    assert_eq!(sets(&rig), 1);
+    // At the interval the acquire rewrites.
+    age(&rig, LEAD);
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (2, DRIVER));
+    rig.stop().await;
+}
+
+/// A keyboard that stays in Driver mode sees no setter across several
+/// periods, and its confirmation never lapses between the steps.
+#[cfg(feature = "service-special-key-bindings-v1")]
+#[tokio::test]
+async fn a_steady_driver_keyboard_sees_no_setter_and_no_withdrawal() {
+    use crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD as LEAD;
+    let age = |rig: &Rig, by: Duration| {
+        rig.runtime.driver_mode_age_for_tests(by);
+        rig.reader.driver_mode_age_for_tests(by);
+    };
+    let (rig, _) = owner_rig(DRIVER).await;
+    tick(&rig).await;
+    assert_eq!(rig.reader.driver_mode_confirmed(), Some(true));
+    for period in 0..6 {
+        // The early step: the held read is inside its validity.
+        age(&rig, INTERVAL - LEAD);
+        assert_eq!(rig.reader.driver_mode_confirmed(), Some(true), "{period}");
+        tick(&rig).await;
+        assert_eq!(rig.reader.driver_mode_confirmed(), Some(true), "{period}");
+        // The acquire step, `LEAD` later, still inside the refreshed read.
+        age(&rig, LEAD);
+        assert_eq!(rig.reader.driver_mode_confirmed(), Some(true), "{period}");
+        tick(&rig).await;
+        assert_eq!(rig.reader.driver_mode_confirmed(), Some(true), "{period}");
+        assert_eq!(sets(&rig), 0, "{period}");
+    }
+    assert_eq!(published(&rig).await, Some(true));
+    rig.stop().await;
 }
