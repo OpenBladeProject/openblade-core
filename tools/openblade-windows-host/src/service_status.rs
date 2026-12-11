@@ -476,6 +476,12 @@ pub(crate) struct HyperBoostStatus {
     /// no source-aware classification, so consumers apply the name policy
     /// (`RazerThermalControllerPolicy.GetBlockingControllers`).
     pub(crate) blockers: Option<Vec<String>>,
+    /// Managed `hyperBoostJournalSafetyBlock` as native can establish it
+    /// from the one journal it reads (`journal_safe`): the journal is not
+    /// absent or Relinquished, so a restore is pending or managed left a
+    /// document native cannot clear. `None` when the journal could not be
+    /// read. It decides `writesBlocked` only and is never published.
+    pub(crate) journal_blocked: Option<bool>,
 }
 #[cfg(feature = "service-hyperboost-v1")]
 impl HyperBoostStatus {
@@ -487,18 +493,28 @@ impl HyperBoostStatus {
         pad: 0,
         restore_pending: None,
         blockers: None,
+        journal_blocked: None,
     };
 
-    /// The status to publish after `prior`, the pending restore the last
-    /// published status reported. A journal that could not be read keeps
+    /// The status to publish after `prior`, the answers the last published
+    /// status reported (the pending restore and the journal block). A journal that could not be read keeps
     /// that answer, as managed preserves its presentation when its durable
     /// state cannot be read (`ServiceControlRuntime.cs` 10133-10152), so one
     /// failed read neither hides a pending restore nor invents one. With no
     /// earlier answer it reports the restore pending, as managed's recovery
     /// does for a journal it cannot inspect (4057-4069) and as every native
     /// HyperBoost request treats that journal (`JOURNAL_PENDING`).
-    pub(crate) fn resolved(mut self, prior: Option<bool>) -> Self {
-        self.restore_pending = self.restore_pending.or(prior).or(Some(true));
+    pub(crate) fn resolved(mut self, prior: &Self) -> Self {
+        self.restore_pending = self
+            .restore_pending
+            .or(prior.restore_pending)
+            .or(Some(true));
+        // The same rule for the block the journal decides: an unreadable
+        // journal is not a safe one.
+        self.journal_blocked = self
+            .journal_blocked
+            .or(prior.journal_blocked)
+            .or(Some(true));
         self
     }
 
@@ -1611,6 +1627,13 @@ pub(crate) struct Snapshot {
     private_user_sid: Option<String>,
     #[serde(skip)]
     diagnostics: Diagnostics,
+    // Local evidence that decides `writes_blocked` (`with_derived_writes_blocked`),
+    // never wire JSON: Windows reports AC online, and managed's HyperBoost
+    // journal is not safe to write beside.
+    #[serde(skip)]
+    external_power_present: bool,
+    #[serde(skip)]
+    hyperboost_journal_blocked: bool,
     revision: i64,
     device_verified: bool,
     writes_blocked: bool,
@@ -1795,6 +1818,8 @@ impl Snapshot {
                 public: message.clone(),
                 ..Diagnostics::default()
             },
+            external_power_present: false,
+            hyperboost_journal_blocked: false,
             revision,
             device_verified: false,
             writes_blocked: true,
@@ -1852,6 +1877,10 @@ impl Snapshot {
         ] {
             self.feature_fields.insert(member.into(), value);
         }
+        // A pending restore is a block too (managed `WritesBlocked =
+        // hyperBoostJournalSafetyBlock || restorePending`).
+        self.hyperboost_journal_blocked =
+            status.journal_blocked == Some(true) || status.restore_pending == Some(true);
         self
     }
     /// Managed `displayBrightnessHidAvailability`: its
@@ -1970,7 +1999,6 @@ impl Snapshot {
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
         self.feature_fields
             .insert("keyboardDriverModeActive".into(), Value::Null);
-        self.writes_blocked = true;
         self.set_public_message("Thermal settings read.");
         self.read_confirmation = Some(confirmation);
         self
@@ -2636,7 +2664,6 @@ impl Snapshot {
             });
             self.render_message();
         }
-        self.writes_blocked = true;
         if incompatible {
             self.private_policy_unavailable(PrivatePolicyFamily::Battery)
         } else {
