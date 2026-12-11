@@ -15,12 +15,18 @@ use std::{
     sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
 };
 
-/// Shared by the installed monitor between the two roles.
-#[derive(Default)]
-pub(in crate::session_native) struct BrightnessPort(Mutex<Option<Route>>);
+/// Shared by the installed monitor between the two roles. Tests publish
+/// another route type to check the endpoint's publication order.
+pub(in crate::session_native) struct BrightnessPort<R = Route>(Mutex<Option<R>>);
+
+impl<R> Default for BrightnessPort<R> {
+    fn default() -> Self {
+        Self(Mutex::new(None))
+    }
+}
 
 #[derive(Clone)]
-struct Route {
+pub(in crate::session_native) struct Route {
     writer: Writer,
     brightness: SharedBrightness,
 }
@@ -42,27 +48,49 @@ pub(in crate::session_native) enum StepOutcome {
 }
 
 /// Withdraws the route when dropped.
-pub(super) struct Publication(Arc<BrightnessPort>);
+pub(super) struct Publication<R = Route>(Arc<BrightnessPort<R>>);
 
-impl Drop for Publication {
+impl<R> Drop for Publication<R> {
     fn drop(&mut self) {
         // A poisoned slot still withdraws: a key must not reach a drained owner.
         *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
+impl<R> BrightnessPort<R> {
+    pub(super) fn publish(self: &Arc<Self>, route: R) -> Publication<R> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(route);
+        Publication(Arc::clone(self))
+    }
+
+    /// Whether a route is published.
+    #[cfg(test)]
+    pub(super) fn published(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+}
+
 impl BrightnessPort {
-    pub(super) fn publish(
+    pub(super) fn publish_route(
         self: &Arc<Self>,
         writer: Writer,
         brightness: SharedBrightness,
     ) -> Publication {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Route { writer, brightness });
-        Publication(Arc::clone(self))
+        self.publish(Route { writer, brightness })
     }
 
     /// Blocking: one step through the published route. The slot is held only
     /// to copy the route, never across the operation.
+    ///
+    /// A step that copied the route just before the endpoint withdrew it may
+    /// still run while the owner drains. It is bounded there: the endpoint
+    /// sets its stop before the drain, which `stopping` and the write fence
+    /// both observe, so the step is refused before any submission; one that
+    /// passed the fence first is recorded through the checkpoint like any
+    /// other, and a worker lost to the drain makes it `Uncertain`.
     pub(in crate::session_native) fn step(
         &self,
         direction: Direction,
