@@ -318,6 +318,11 @@ Deviations from managed:
   fail-safe maximum. Managed's source always answers.
 - Unclassified external power writes nothing, as for every native
   reconciliation of saved intent.
+- A change between external power classes (AC and USB-C) while the loop
+  stays admitted does not make the next step rewrite equal targets. Managed
+  clears its last curve targets on every classified power-source change and
+  rewrites once. Whether firmware changes manual targets when the adapter
+  changes is not established.
 - The halt ends at any fresh owner the loop did not make, where managed
   names an explicit fan action. Besides an explicit request, that is a
   reconciliation's curve entry, which happens only where no running curve
