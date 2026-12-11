@@ -12659,7 +12659,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                         ? UnclassifiedExternalPowerMessage
                         : TransientExternalPowerMessage,
                 }, powerOnlyWriteBlock: !retainedNonPowerWriteBlock
-                    && (!IsUnclassifiedExternalContext || !HasFreshExternalPowerPresence || !current.DeviceVerified));
+                    && (!IsUnclassifiedExternalContext || !HasFreshExternalPowerPresence || !current.DeviceVerified
+                        // As in PublishCompletedUnresolvedPowerClassification:
+                        // a block added only for a transient read label is ours.
+                        || current.ObservationReason is DeviceObservationReason.CheckingConnection or DeviceObservationReason.RefreshingControls));
                 return;
             }
 
@@ -17604,8 +17607,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             Volatile.Write(ref externalClassificationUnavailable, 0);
             if (result == PowerSource.ExternalUnknown)
             {
-                // Recorded once per run of such replies: the deduplication key
-                // is reset only by a reply that maps to a known source.
+                // Recorded once per run of such replies. Unlike a mapped reply,
+                // this exit does not reset the deduplication key; a Windows
+                // Battery report or another diagnostic kind still does.
                 RecordAdapterPowerClassificationDiagnostic(
                     AdapterPowerClassificationDiagnosticKind.UnmappedKnownReply,
                     ControlOperationStatus.Blocked,

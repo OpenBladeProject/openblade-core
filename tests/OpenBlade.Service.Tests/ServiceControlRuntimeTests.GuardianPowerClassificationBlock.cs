@@ -86,6 +86,101 @@ public sealed partial class ServiceControlRuntimeTests
         await AssertCleanClassificationReleasesBlockAsync(context);
     }
 
+    // A failed read relabels the power-only block, then the admission's own
+    // classification completes unavailable. That classification adds a block
+    // only because the read label is transient, so it must stay tracked as
+    // power-only rather than read as another owner's block.
+    [Fact]
+    public async Task GuardianTransientReadLabel_ThenUnavailableClassification_DoesNotFenceFanStop()
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.PluggedIn);
+        EnqueueConflictingAdapterReplies(context);
+        await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
+        context.Device.ReadStateFailure = new IOException("Injected transient read failure.");
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        context.Device.ReadStateFailure = null;
+        ServiceStatusSnapshot relabeled = context.Runtime.GetStatus();
+        Assert.True(relabeled.WritesBlocked);
+        Assert.Equal(DeviceObservationReason.RefreshingControls, relabeled.ObservationReason);
+
+        context.Device.AdapterPowerState = AdapterPowerState.Unknown;
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+
+        context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        ServiceStatusSnapshot status = context.Runtime.GetStatus();
+        Assert.False(status.WritesBlocked);
+        Assert.Equal(PowerSource.PluggedIn, status.ActivePowerSource);
+        Assert.NotEqual(FanStopState.RecoveryRequired, status.FanStopStatus.State);
+    }
+
+    // The same from an unblocked state: the transient label alone blocks
+    // nothing until the admission's unavailable classification adds a block.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GuardianTransientReadLabelOnUnblockedState_UnavailableClassification_DoesNotFenceFanStop(
+        bool observeBetween)
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.PluggedIn);
+        context.Device.ReadStateFailure = new IOException("Injected transient read failure.");
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        context.Device.ReadStateFailure = null;
+        ServiceStatusSnapshot labeled = context.Runtime.GetStatus();
+        Assert.False(labeled.WritesBlocked);
+        Assert.Equal(DeviceObservationReason.RefreshingControls, labeled.ObservationReason);
+
+        context.Device.AdapterPowerState = AdapterPowerState.Unknown;
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        if (observeBetween)
+        {
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+        }
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+    }
+
+    // Service start on AC before any successful classification.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GuardianNeverClassifiedStartOnAc_DoesNotFenceFanStop(bool batteryReply)
+    {
+        var client = new GuardianFanStopBackendTests.Client();
+        TestContext context = CreateContext(true,
+            initialPowerSource: PowerSource.ExternalUnknown,
+            fanStopBackend: new GuardianFanStopBackend(client));
+        client.AdmissionSource = context.Runtime.ReadFanStopServiceAdmissionAsync;
+        context.Device.Capabilities = DeviceCapabilities.SafeTargetDefaults() with { HasFanStopTrialEvidence = true };
+        context.Device.ConfirmedState = context.Device.ConfirmedState with { Performance = PerformancePreset.Balanced };
+        context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+        if (batteryReply)
+        {
+            context.Device.AdapterPowerState = AdapterPowerState.Battery;
+        }
+        else
+        {
+            context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+            EnqueueConflictingAdapterReplies(context);
+        }
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+        Assert.Equal(PowerSource.ExternalUnknown, context.Runtime.GetStatus().ActivePowerSource);
+
+        if (!batteryReply)
+        {
+            EnqueueConflictingAdapterReplies(context);
+        }
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+
+        context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+        await AssertCleanClassificationReleasesBlockAsync(context);
+    }
+
     // Under a power-only block the admission is not an unresolved transaction,
     // but it still refuses entry, even when the adapter now reads as USB-C.
     [Fact]
