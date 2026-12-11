@@ -144,7 +144,7 @@ public sealed partial class RustSessionAgentTests
         await host.WaitForReadyAsync(token);
         var client = new SessionDisplaySettingsAdapter(PipeName(id));
         var pending = client.SetColorProfileAsync(PowerSource.PluggedIn, NativeProfile, cancelled.Token);
-        await host.WaitForSignalAsync("ICC CONFIRMED", token);
+        await host.WaitForSignalBeforeReplyAsync("ICC CONFIRMED", pending, token);
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
 

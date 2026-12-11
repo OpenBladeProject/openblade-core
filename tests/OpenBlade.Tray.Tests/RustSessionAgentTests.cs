@@ -417,6 +417,24 @@ public sealed partial class RustSessionAgentTests
             Assert.True(line == signal, line ?? await standardError.WaitAsync(token));
         }
 
+        // A stalled fixture signals only once its write is confirmed. When the
+        // request is answered first, the signal never comes: report that answer
+        // rather than wait out the test timeout.
+        internal async Task WaitForSignalBeforeReplyAsync<T>(string signal, Task<T> pending, CancellationToken token)
+        {
+            Task<string?> line = process.StandardOutput.ReadLineAsync(token).AsTask();
+            if (await Task.WhenAny(line, pending) == pending && !line.IsCompleted)
+            {
+                string reply = pending.IsCompletedSuccessfully
+                    ? pending.Result?.ToString() ?? "null"
+                    : pending.Exception?.ToString() ?? "canceled";
+                Assert.Fail($"The request was answered before {signal}: {reply}");
+            }
+
+            string? read = await line;
+            Assert.True(read == signal, read ?? await standardError.WaitAsync(token));
+        }
+
         internal async Task AssertRejectedAsync(CancellationToken token)
         {
             await process.WaitForExitAsync(token);
