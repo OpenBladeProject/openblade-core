@@ -123,22 +123,26 @@ Native keeps it the same way:
 
 - A confirmed read verifies the device for as long as reads stay admitted
   under the same device proof. It does not age. Low power and lost custody
-  admit no read, so they withdraw it, and a re-acquired device (a new device
-  proof) withdraws it until a read under the new proof. A session, power or
-  suspend notice (a new lifecycle epoch) alone carries it over, as managed
-  keeps it across those notices, while the probe is clean and reads are
-  admitted; the notice also owes the prompt read below.
+  admit no read, so they withdraw it. A session, power or suspend notice (a
+  new lifecycle epoch) carries it over, as managed keeps it across those
+  notices, while the probe is clean and reads are admitted; the notice also
+  owes the prompt read below. The device proof is the custody's lease
+  generation, fixed for the life of the Service process, so in production
+  only the lifecycle epoch changes; the tests also exercise a new proof,
+  which withdraws the verification until a read under it.
 - The presence probe is the status metadata's HID enumeration
   (`ObservedStatus::publish`, `ReadSource::probed`). It runs at every
   subscription refresh (2 s) and `getStatus`, so whenever any client
-  subscribes, and the Session Agent always does. Every outcome other than a
-  matched host with one candidate control HID is a miss: no candidate,
-  ambiguous or unavailable HID metadata, unavailable host metadata, an
-  unsupported host, or an enumeration that brought back nothing within its
-  budget. The third miss in a row withdraws the verification until a
-  confirmed read, and a candidate or a confirmed read starts the count again.
-  Probes are not counted while reads are not admitted (low power, lost
-  custody), as `authorize()` returns none there.
+  subscribes, and the Session Agent always does. Every completed enumeration
+  other than a matched host with one candidate control HID is a miss: no
+  candidate, ambiguous or unavailable HID metadata, unavailable host
+  metadata, or an unsupported host. The third miss in a row withdraws the
+  verification until a confirmed read, and a candidate or a confirmed read
+  starts the count again. A refresh that brought back no enumeration within
+  its 1 s budget, or found the stalled observer still running, is no probe:
+  managed's blocked probe delays its observation without failing it. Probes
+  are not counted while reads are not admitted (low power, lost custody), as
+  `authorize()` returns none there.
 - The probe is an enumeration only. Managed's `TryGetVerifiedDevice` also
   opens and verifies the device. Neither the probe nor the verification
   admits a write: every write still takes its own fresh exact-device
@@ -146,16 +150,23 @@ Native keeps it the same way:
 - A read failure counts nothing and never withdraws the verification.
 - The 500 ms origin tick, as its last step, owes one ordinary read-only
   observation job (`ReadSource::verification_read`) under each new read
-  admission and once when the probe finds the device again after it withdrew
-  the verification, as managed observes after its lifecycle and device
-  notices. A read under that admission by any caller settles it, and none is
-  owed in steady state. It has a 5 s deadline, asks for no live reading or Fan
+  admission, as managed observes after its lifecycle notices; a read under
+  that admission by any caller settles it. While the device is unverified
+  (never verified, or withdrawn) and the last probe found it, it owes one
+  again once 15 s have passed since the last read job of any caller
+  started, as managed's Driver-mode maintenance asks `TryGetVerifiedDevice`
+  every 15 s (ServiceControlRuntime.cs 13040). So a failed startup read is
+  retried within 15 s, a device the probe finds again is read at once after
+  a verified stretch without reads, and failing reads repeat no more often
+  than every 15 s. A verified device owes none in steady state. It has a 5 s
+  deadline, asks for no live reading or Fan
   Stop class, and goes through the same custody admission as every read job:
   none in low power, without read custody or while the Fan Stop guardian
   blocks ordinary hardware. At shutdown the tick ends with the connections it
   serves.
 - The verification outlives the read's published `confirmedState`, which
-  keeps its 5 s retention. Past it a verified status carries the identified
+  keeps its 5 s retention. The capability record is the identified one while
+  either holds. Past the retention a verified status carries the identified
   capability record and the special-key pair with `confirmedState` null and
   writes blocked, as managed's `PublishObservationUnavailable` keeps the
   record of a verified status (ServiceControlRuntime.cs 19946-19990). The tray
@@ -178,7 +189,9 @@ admit a key from a native subscription status. Verifying never clears
 `writesBlocked`, which is derived first: a refresh without its own fresh read
 stays blocked. Withdrawing blocks writes, withholds the Driver mode and the
 special-key pair, and publishes the unidentified record once the confirmed
-state's retention has passed.
+state's retention has passed. Within the retention an unverified status keeps
+its confirmed state and identified record, as managed's unverified
+unavailable status keeps them.
 
 Remaining deviations:
 
@@ -186,9 +199,9 @@ Remaining deviations:
   misses one and two, or `RefreshingControls` (2) on read failures: it sets
   no observation reason anywhere. The status stays verified and unchanged
   instead.
-- Native's probe is an enumeration, and it counts each metadata observation,
-  so several clients' `getStatus` calls can reach three misses sooner than
-  managed's observations would.
+- Native's probe is an enumeration, and it counts each completed metadata
+  observation, so several clients' `getStatus` calls can reach three misses
+  sooner than managed's observations would.
 - Native withdraws the verification in low power and while read custody is
   lost, where it admits no read.
 - Managed's verified unavailable status keeps its `confirmedState`; native's
@@ -217,9 +230,10 @@ retention, and owe and send nothing; two probe misses keep it and the third
 withdraws it; a candidate or a read resets the count; read failures keep it;
 low power withdraws it and counts no probe; a lifecycle notice carries it over
 and a new device proof withdraws it, each owing one read; a device found again
-owes one read), by `status_source_tests`
-(`each_metadata_observation_is_one_presence_probe`: every metadata outcome
-reaches the probe), by the Driver-mode owner tests (the acquire needs no recent
+owes one read; failing reads on a found device owe one read per 15 s; a
+failed startup read is retried within 15 s and verifies), by `status_source_tests`
+(`each_metadata_observation_is_one_presence_probe`: every completed metadata
+outcome reaches the probe; `a_stalled_metadata_observation_is_no_presence_probe`), by the Driver-mode owner tests (the acquire needs no recent
 thermal read; five minutes with no client read keep the mode and the pair
 current at the 15 s cadence with no mailbox read) and by
 `writes_blocked_tests.rs` (verifying never clears a block). The Rust test

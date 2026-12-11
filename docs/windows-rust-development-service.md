@@ -1270,8 +1270,8 @@ Known differences from managed:
   (`MainWindow.xaml.cs` restores the authoritative selection when the fan
   command cannot run). This is reachable now that native derives
   `writesBlocked` and reports it false on a healthy read, after a write as well.
-- The record follows the device verification, as managed keeps its last
-  record on a verified status. The confirmed state is retained for 5 seconds
+- The record stays identified while the device is verified or a confirmed
+  state is retained, as managed keeps its last record. The confirmed state is retained for 5 seconds
   after the last completed read (`RETENTION_WINDOW` in `mailbox_read.rs`); a
   status refresh does not renew it. After that a verified status keeps the
   identified record with `confirmedState` null and writes blocked, and the
@@ -1293,8 +1293,9 @@ Known differences from managed:
   suspend notices and read failures, as managed's does. The metadata HID
   enumeration at each refresh is the presence probe: its third miss in a row
   withdraws the verification, as managed's `ObservationFailureThreshold`
-  does. The Service owes itself one read-only observation under each new
-  read admission and when the probe finds the device again, and none in
+  does; a stalled enumeration is no probe. The Service owes itself one
+  read-only observation under each new read admission, and while the device
+  is unverified and the probe finds it, at most one every 15 s; none in
   steady state. Native also withdraws it in low power and publishes no
   `CheckingConnection`. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
