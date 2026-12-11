@@ -92,10 +92,12 @@ republished on a refresh, so a loss is visible from the next one.
 ## Deviations from managed
 
 - Managed keeps the pair while its lighting port stays open. Native follows the
-  confirmed Driver mode and the device verification, so the pair is withdrawn
-  where managed keeps it when a read finds the mode unconfirmed, at a lifecycle
-  notice until the next read, and when the verification is withdrawn (below).
-  The Agent passes keys through until the next confirmation.
+  confirmed Driver mode and the status's confirmed state, which keeps its 5 s
+  retention, so the pair is withdrawn where managed keeps it when a read finds
+  the mode unconfirmed and from 5 s after each read until the next one: with
+  no client observing, for about 10 s of every 15 s periodic read. Without a
+  confirmed state the capability record is the unidentified one too. The
+  Agent passes keys through until the next confirmation.
 - Native has no separate "lighting port open" signal. The confirmed Driver mode
   is the only retained evidence, and no new read or write was added for it.
 
