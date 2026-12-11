@@ -113,8 +113,9 @@ The product 711 VBIOS update list (RTX 5070, 5080, 5090, matched by substring;
 corroborates the RZ09-0529 configurations; product 709 lists no GPU. The same
 applies to every GPU variant of RZ09-0581 and RZ09-0528. If the driver reports
 that offsets are not supported, they are unavailable, and performance changes
-and HyperBoost restores apply without them.
-This support is source-reviewed; physical validation is pending.
+and HyperBoost restores apply without them. Physical validation on RZ09-0581
+and RZ09-0528 covers only their RTX 5090 Laptop GPU. The other GPUs, and
+RZ09-0529 and RZ09-0530, are source-reviewed; physical validation is pending.
 
 ### Additional 2021/2022 models
 
