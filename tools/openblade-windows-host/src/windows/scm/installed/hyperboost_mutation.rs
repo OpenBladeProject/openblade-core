@@ -184,11 +184,16 @@ impl Probes {
     /// does (`ServiceControlRuntime.cs` 10505-10518). `None` when the
     /// journal could not be read: that establishes neither answer, and the
     /// status keeps what it last established (`ObservedStatus::publish`).
-    pub(in super::super) fn restore_pending(&self) -> Option<bool> {
+    /// The second answer is managed's journal safety block: the journal is not
+    /// absent or Relinquished (`journal_safe`), which a pending restore never is.
+    pub(in super::super) fn journal(&self) -> Option<(bool, bool)> {
         let bytes = (self.journal)().ok()?;
-        Some(bytes.is_some_and(|bytes| {
-            hyperboost_journal::state(&bytes) == Some(hyperboost_journal::RESTORE_PENDING)
-        }))
+        let pending = bytes.as_deref().is_some_and(|bytes| {
+            hyperboost_journal::state(bytes) == Some(hyperboost_journal::RESTORE_PENDING)
+        });
+        // Managed blocks writes on an invalid document too (`hyperBoostJournalSafetyBlock`,
+        // ServiceControlRuntime.cs 4098, 10116), which reports no pending restore.
+        Some((pending, !hyperboost_journal::journal_safe(bytes.as_deref())))
     }
 }
 /// The present HID interfaces' hardware IDs, read without opening any

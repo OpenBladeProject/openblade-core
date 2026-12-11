@@ -497,8 +497,8 @@ impl HyperBoostStatus {
     };
 
     /// The status to publish after `prior`, the answers the last published
-    /// status reported (the pending restore and the journal block). A journal that could not be read keeps
-    /// that answer, as managed preserves its presentation when its durable
+    /// status reported (the pending restore and the journal block). A
+    /// journal that could not be read keeps that answer, as managed preserves its presentation when its durable
     /// state cannot be read (`ServiceControlRuntime.cs` 10133-10152), so one
     /// failed read neither hides a pending restore nor invents one. With no
     /// earlier answer it reports the restore pending, as managed's recovery
@@ -1999,6 +1999,11 @@ impl Snapshot {
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
         self.feature_fields
             .insert("keyboardDriverModeActive".into(), Value::Null);
+        // The read itself blocks nothing. Every other block (an unsettled
+        // record, a HyperBoost journal, unconfirmed power, a pending one-shot,
+        // Fan Stop recovery) is folded in once, when the status is projected
+        // (`with_derived_writes_blocked`); the flag is never write authority.
+        self.writes_blocked = false;
         self.set_public_message("Thermal settings read.");
         self.read_confirmation = Some(confirmation);
         self
@@ -2924,6 +2929,41 @@ impl Snapshot {
         if let Some(source) = source {
             self.desired_state.performance.source = source;
         }
+        self
+    }
+    /// Managed folds every `WritesBlocked` owner in one publish step
+    /// (`PublishStatusUpdateWithPowerBlock`, ServiceControlRuntime.cs
+    /// 22597-22610, and the periodic observe, 18513). The native fold is this
+    /// method, applied by `ReadSource::project_beside_thermal` to every status.
+    /// It only adds blocks. The flag is a presentation fact for the Tray and
+    /// the Agents: no native write admission reads it, and each write keeps
+    /// its own fresh exact-device, read, lease, power and journal checks.
+    ///
+    /// Blocked when any of these holds:
+    /// - the device is not verified;
+    /// - the read is retained or unavailable (no fresh read witness);
+    /// - a mutation record is Fenced or unsettled (`unsettled`; managed
+    ///   `pendingWriteConfirmations`, `HasWriteUncertaintyOwner`);
+    /// - managed's HyperBoost journal is unsafe or a restore is pending
+    ///   (`hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending`);
+    /// - the power source is unconfirmed (`activePowerSource` 3) and Windows
+    ///   reports no AC (18513, `PublishCompletedUnresolvedPowerClassification`).
+    ///
+    /// A pending one-shot and Fan Stop recovery add their own blocks beside it.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn with_derived_writes_blocked(mut self, unsettled: bool) -> Self {
+        const EXTERNAL_UNKNOWN: i32 = 3;
+        self.writes_blocked |= !self.device_verified
+            || !self.has_fresh_mailbox_read()
+            || unsettled
+            || self.hyperboost_journal_blocked
+            || (self.active_power_source == EXTERNAL_UNKNOWN && !self.external_power_present);
+        self
+    }
+    /// Windows AC-online evidence (managed `HasFreshExternalPowerPresence`),
+    /// which lets an unclassified external source stay unblocked.
+    pub(crate) fn with_external_power_presence(mut self, present: bool) -> Self {
+        self.external_power_present = present;
         self
     }
     pub(crate) fn thermal_write_admission(mut self, applied: bool) -> Self {

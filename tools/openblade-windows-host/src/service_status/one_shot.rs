@@ -131,10 +131,10 @@ impl super::Snapshot {
     /// reduced to the control in the published `oneShotLaptopControls`: the
     /// identified record only an exact confirmed read publishes. Native's
     /// `deviceVerified` holds only while a read is fresh, and its
-    /// `writesBlocked` on every status but the one an applied thermal
-    /// mutation returns (`thermal_write_admission`), so neither is this
-    /// gate's. The fresh exact-device write capture and admission that
-    /// follow, and the checkpoint before the setter, stand for managed's
+    /// `writesBlocked` folds blocks the gate does not judge
+    /// (`with_derived_writes_blocked`), so neither is this gate's. The
+    /// fresh exact-device write capture and admission that follow, and the
+    /// checkpoint before the setter, stand for managed's
     /// verified device, unblocked writes and fresh direct-control power
     /// context.
     pub(crate) fn one_shot_admitted(&self, setting: Setting) -> bool {

@@ -2198,7 +2198,7 @@ async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_pu
         assert!(port.sent.iter().any(|request| request.1 == 0x87));
     }
     assert_eq!(rig.custody.activations.load(Ordering::Acquire), 0);
-    assert_eq!(initial["status"]["writesBlocked"], true);
+    assert_eq!(initial["status"]["writesBlocked"], false);
     let result = rig.set(1, value(1, 1)).await;
     let status = rig.get().await;
     assert_eq!(status["status"]["writesBlocked"], true);

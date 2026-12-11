@@ -1257,8 +1257,8 @@ Known differences from managed:
 - Under Silent, Custom or a battery preset the dashboard still lists Fixed
   and Maximum, and choosing one reverts without a message
   (`MainWindow.xaml.cs` restores the authoritative selection when the fan
-  command cannot run). This is latent while native publishes
-  `writesBlocked: true`.
+  command cannot run). This is reachable now that native derives
+  `writesBlocked` and reports it false on a healthy read.
 - The record follows the confirmed state, which native retains for 5 seconds
   after the last completed read (`RETENTION_WINDOW` in `mailbox_read.rs`); a
   status refresh does not renew it. After that the status returns to the

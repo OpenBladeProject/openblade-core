@@ -1264,6 +1264,43 @@ Native differs from managed here in these ways:
 - Managed also admits lighting and battery controls on unclassified power;
   those are not native thermal setters and are unchanged.
 
+#### Writes blocked
+
+Managed folds every block owner into `WritesBlocked` in one publish step
+(`PublishStatusUpdateWithPowerBlock`, `ServiceControlRuntime.cs` 22597-22610,
+and the periodic observe, 18513; the owners that stand for a write that may
+have been submitted are `HasWriteUncertaintyOwner` in
+`ServiceControlRuntime.UnclassifiedExternalPower.cs`). Native folds them in
+`Snapshot::with_derived_writes_blocked`, which `ReadSource::project_beside_thermal`
+applies to every status beside the Fan Stop and one-shot blocks. The flag is a
+presentation fact for the Tray and the Agents. No native write admission reads
+it: every write keeps its own fresh exact-device, read, lease, power and
+journal checks, and a test refuses a stale read, a stale lease and an
+unverified device with the flag false.
+
+The flag is true when any of these holds:
+
+| Managed owner | Native condition |
+|---|---|
+| Device not verified (`DeviceVerified`) | `deviceVerified` false |
+| Read retained or failed | no fresh read witness (`has_fresh_mailbox_read`); `retained_mailbox` and `unavailable_mailbox` also force it |
+| Pending write confirmations (`pendingWriteConfirmations`) | a mutation record is Fenced or its permit is unsettled (`ReadSource::settled`). The durable journal row pause (`Storage::pending`) is not folded in: it refuses every write with its own reason and native publishes no `unconfirmedWrites` |
+| `hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending` | managed's journal is not absent or Relinquished, or cannot be read (`HyperBoostStatus::journal_blocked`, `restore_pending`); an unreadable journal keeps the last answer, or blocks with none |
+| `laptopControlExecutor.RequiresReconciliation` | a pending one-shot record (`with_one_shot`) |
+| Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`with_fan_stop_writes_blocked`) |
+| Unconfirmed power, unless unclassified external with fresh presence (18513) | `activePowerSource` 3 without Windows AC online (`with_external_power_presence`). Windows AC online is native's only presence evidence, so an external source stays unblocked on AC and blocked when Windows power is unknown |
+
+Still forced true: the initial and unavailable statuses, a retained read, a
+status stripped of its read witness, the private-policy redaction and an
+inactive session's mutation reply.
+
+Deviations: native has no experimental write pause, so there is nothing to map.
+It has no transient-read label (`CheckingConnection`, `RefreshingControls`):
+its metadata refresh publishes no observation reason, so a read that failed
+reads as retained or unavailable, which is blocked. Windows AC presence changes
+the published `writesBlocked`, so unknown versus unclassified external power is
+a new status revision (it was not before).
+
 #### Power change after conflicting adapter classes
 
 Managed latches a power-only write block when a reading's adapter classes
@@ -1302,8 +1339,8 @@ debt's retry pace has passed.
 managed transitions, and `readiness_tests/power_only_release.rs` replays them.
 Differences from managed:
 
-- `writesBlocked` stays true: native publications never report thermal write
-  authority open, where managed reports false after the release.
+- `writesBlocked` is the derived fold in [Writes blocked](#writes-blocked), so a
+  healthy read reports false after the release, as managed does.
 - The refused step publishes nothing, so during the conflict status shows the
   Windows source (3), where managed retains PluggedIn (0).
 - Native has no transient-read label, so both managed release cases replay

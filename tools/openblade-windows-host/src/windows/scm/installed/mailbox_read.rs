@@ -2640,7 +2640,6 @@ impl ReadSource {
     /// Whether no mutation's settlement is retained unresolved and no
     /// activation is in doubt: part of managed `TransactionResolved` for a
     /// Fan Stop admission.
-    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     pub(super) fn settled(&self) -> bool {
         self.phase.get() != MutationPhase::Fenced && self.unsettled.borrow().is_none()
     }
@@ -2791,6 +2790,9 @@ impl ReadSource {
                     .map_or(Ok(base.clone()), |policy| policy(base))
             },
         )?;
+        // The one fold of every block native derives, before the later
+        // projections that add their own (one-shot, Fan Stop).
+        let value = value.with_derived_writes_blocked(!self.settled());
         #[cfg(feature = "service-profile-triggers-v1")]
         let value = self.with_drift(value)?;
         #[cfg(feature = "service-performance-shortcut-v1")]
@@ -3232,7 +3234,13 @@ mod tests {
         assert_eq!(json["confirmedState"]["performance"], 2);
         assert_eq!(json["confirmedState"]["fans"], 0);
         assert_eq!(json["activePowerSource"], 1);
-        assert_eq!(json["writesBlocked"], true);
+        // A healthy battery read blocks nothing, except that a composition with
+        // one-shot controls and no pending-record store pauses them
+        // (`with_one_shot`).
+        assert_eq!(
+            json["writesBlocked"],
+            cfg!(feature = "service-one-shot-laptop-controls-v1")
+        );
         assert_eq!(
             json["capabilities"],
             serde_json::Value::from(
