@@ -1,0 +1,653 @@
+//! The special keys' role over a scripted Service and the paused clock. No test
+//! reaches a hook, Raw Input, a pipe or the user's preferences.
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    future::Future,
+    io,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
+
+use openblade_domain::{
+    function_row::Device,
+    special_keys::{ActionKind, Slot},
+};
+use openblade_platform_windows::agent_diagnostics::{ActionFailure, SpecialKeysNotice as Notice};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+
+use super::{
+    Bound, Feed, Service, drain,
+    feed::{CAPACITY, Refused},
+    publish_status,
+    status::{self, Admission},
+    wire,
+};
+use crate::{
+    service_status::Snapshot,
+    session_native::service_client::{StatusUpdate, tests::fixture_initial},
+};
+
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
+
+async fn settle() {
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The managed v92 fixture status with the verified model, the special-key
+/// capabilities and Gaming mode replaced.
+fn snapshot(model: Option<&str>, access: Value, slots: Value) -> Snapshot {
+    let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;
+    let mut frame: Value = serde_json::from_slice(&FRAMES[4 + request + 4..]).unwrap();
+    let status = &mut frame["status"];
+    status["deviceVerified"] = json!(model.is_some());
+    status["firmware"] = json!({ "modelNumber": model });
+    status["capabilities"]["specialKeyBindingsAccess"] = access;
+    status["capabilities"]["writableSpecialKeySlots"] = slots;
+    serde_json::from_value(frame["status"].take()).unwrap()
+}
+
+fn admission(model: Option<&str>, access: Value, slots: Value) -> Option<Admission> {
+    status::decode(&snapshot(model, access, slots).special_keys())
+}
+
+fn event(snapshot: Snapshot) -> StatusUpdate {
+    let mut observation = fixture_initial().unwrap().1.into_observation();
+    observation.snapshot = snapshot;
+    StatusUpdate::Event(observation)
+}
+
+fn admitted(slots: u8) -> Admission {
+    Admission {
+        device: Device::Rz09_0581,
+        slots,
+    }
+}
+
+// Admission. Managed `IsSpecialKeyInputAdmitted`: the device is verified, the
+// special-key access is ReadWrite and the slot is writable.
+
+#[test]
+fn a_slot_is_admitted_only_for_a_verified_model_with_read_write_access_to_it() {
+    let all = json!(0b1_1111);
+    assert_eq!(
+        admission(Some("RZ09-0581"), json!(2), all.clone()),
+        Some(Admission {
+            device: Device::Rz09_0581,
+            slots: 0b1_1111
+        })
+    );
+    assert_eq!(
+        admission(Some("RZ09-0528"), json!(2), json!(0b0_0101)),
+        Some(Admission {
+            device: Device::Rz09_0528,
+            slots: 0b0_0101
+        })
+    );
+    for (model, access, slots) in [
+        // The models the keys are read on are exactly these two.
+        (Some("RZ09-0484"), json!(2), all.clone()),
+        (Some("RZ09-0530"), json!(2), all.clone()),
+        (Some("rz09-0581"), json!(2), all.clone()),
+        (None, json!(2), all.clone()),
+        // Access must be ReadWrite.
+        (Some("RZ09-0581"), json!(1), all.clone()),
+        (Some("RZ09-0581"), json!(0), all.clone()),
+        (Some("RZ09-0581"), json!(3), all.clone()),
+        (Some("RZ09-0581"), json!("2"), all.clone()),
+        (Some("RZ09-0581"), json!(null), all.clone()),
+        // And a slot must be writable.
+        (Some("RZ09-0581"), json!(2), json!(0)),
+        (Some("RZ09-0581"), json!(2), json!(0b10_0000)),
+        (Some("RZ09-0581"), json!(2), json!(null)),
+        (Some("RZ09-0581"), json!(2), json!("31")),
+    ] {
+        assert_eq!(
+            admission(model, access.clone(), slots.clone()),
+            None,
+            "{model:?} {access} {slots}"
+        );
+    }
+}
+
+#[test]
+fn the_native_service_status_admits_no_key_so_every_key_passes_through() {
+    // The status as the native Service publishes it: no special-key access
+    // and no writable slot.
+    let published = snapshot(Some("RZ09-0581"), json!(null), json!(0));
+    assert_eq!(status::decode(&published.special_keys()), None);
+    let feed = Feed::default();
+    publish_status(&feed, &event(published), || Ok(())).unwrap();
+    for slot in Slot::ALL {
+        assert!(!feed.admits(slot));
+        assert_eq!(feed.press(slot), Err(Refused::NotAdmitted));
+    }
+    assert_eq!(feed.device(), None);
+}
+
+#[test]
+fn only_a_boolean_gaming_mode_is_read() {
+    for (value, expected) in [
+        (json!(true), Some(true)),
+        (json!(false), Some(false)),
+        (json!(null), None),
+        (json!(1), None),
+        (json!("true"), None),
+    ] {
+        let snapshot = snapshot(Some("RZ09-0581"), json!(2), json!(31));
+        let mut raw = serde_json::to_value(&snapshot).unwrap();
+        raw["gamingModeEnabled"] = value.clone();
+        let snapshot: Snapshot = serde_json::from_value(raw).unwrap();
+        assert_eq!(
+            status::gaming_mode(&snapshot.special_keys()),
+            expected,
+            "{value}"
+        );
+    }
+}
+
+// The feed. A status admits keys; a press queues only while it does.
+
+#[test]
+fn a_published_status_admits_keys_and_a_reconnect_or_a_bad_status_withdraws_them() {
+    let feed = Feed::default();
+    let verify = || Ok(());
+    assert_eq!(
+        feed.press(Slot::M1),
+        Err(Refused::NotAdmitted),
+        "nothing is known yet"
+    );
+
+    let eligible = snapshot(Some("RZ09-0581"), json!(2), json!(0b0_0110));
+    publish_status(&feed, &event(eligible), verify).unwrap();
+    assert!(feed.admits(Slot::M2) && feed.admits(Slot::M3));
+    assert!(!feed.admits(Slot::M1));
+    assert_eq!(feed.device(), Some(Device::Rz09_0581));
+    assert_eq!(feed.press(Slot::M1), Err(Refused::NotAdmitted));
+    assert_eq!(feed.press(Slot::M2), Ok(()));
+    assert_eq!(feed.pending(), 1);
+
+    // A reconnect forgets the queued press and keeps the admission, so a key
+    // pressed before the reconnect never runs after it.
+    publish_status(&feed, &StatusUpdate::Reconnecting, verify).unwrap();
+    assert_eq!(feed.pending(), 0);
+    assert!(feed.admits(Slot::M2));
+
+    // A status that narrows the admission drops the presses it no longer allows.
+    assert_eq!(feed.press(Slot::M2), Ok(()));
+    assert_eq!(feed.press(Slot::M3), Ok(()));
+    let narrowed = snapshot(Some("RZ09-0581"), json!(2), json!(0b0_0100));
+    publish_status(&feed, &event(narrowed), verify).unwrap();
+    assert_eq!(feed.pending(), 1);
+    assert_eq!(feed.next(), Some(Slot::M3));
+
+    // A status that no longer admits anything passes every key.
+    assert_eq!(feed.press(Slot::M3), Ok(()));
+    let withdrawn = snapshot(Some("RZ09-0581"), json!(null), json!(0));
+    publish_status(&feed, &event(withdrawn), verify).unwrap();
+    assert_eq!(feed.pending(), 0);
+    assert!(!feed.admits(Slot::M3));
+    assert_eq!(feed.device(), None);
+
+    // A status that fails verification withdraws the admission and ends the
+    // watcher with the failure.
+    let eligible = snapshot(Some("RZ09-0581"), json!(2), json!(31));
+    publish_status(&feed, &event(eligible), verify).unwrap();
+    assert!(feed.admits(Slot::M5));
+    let denied = || Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    let refused = snapshot(Some("RZ09-0581"), json!(2), json!(31));
+    let error = publish_status(&feed, &event(refused), denied).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(!feed.admits(Slot::M5));
+    assert_eq!(feed.press(Slot::M5), Err(Refused::NotAdmitted));
+}
+
+#[test]
+fn an_unverified_status_withdraws_the_admission() {
+    let feed = Feed::default();
+    feed.connected(Some(admitted(0b1_1111)));
+    assert!(feed.admits(Slot::M1));
+    let (_pipes, initial) = fixture_initial().unwrap();
+    // The fixture's own status is not verified, so nothing is admitted.
+    publish_status(&feed, &StatusUpdate::Opened(initial), || Ok(())).unwrap();
+    assert!(!feed.admits(Slot::M1));
+}
+
+#[test]
+fn the_queue_is_bounded_and_a_full_queue_refuses_at_once() {
+    let feed = Feed::default();
+    feed.connected(Some(admitted(0b1_1111)));
+    for _ in 0..CAPACITY {
+        assert_eq!(feed.press(Slot::M4), Ok(()));
+    }
+    assert_eq!(feed.press(Slot::M4), Err(Refused::Full));
+    assert_eq!(feed.press(Slot::M1), Err(Refused::Full));
+    assert_eq!(feed.pending(), CAPACITY);
+    assert!(feed.take_dropped());
+    assert!(!feed.take_dropped(), "asked once");
+    // Presses leave in the order they arrived.
+    let feed = Feed::default();
+    feed.connected(Some(admitted(0b1_1111)));
+    for slot in [Slot::M4, Slot::M1, Slot::M5] {
+        feed.press(slot).unwrap();
+    }
+    let mut order = Vec::new();
+    while let Some(slot) = feed.next() {
+        order.push(slot);
+    }
+    assert_eq!(order, [Slot::M4, Slot::M1, Slot::M5]);
+}
+
+// The executor. A scripted Service stands in for the pipe.
+
+#[derive(Default)]
+struct Script {
+    calls: RefCell<Vec<String>>,
+    cycles: RefCell<VecDeque<io::Result<u8>>>,
+    gaming: RefCell<VecDeque<io::Result<Option<bool>>>>,
+    writes: RefCell<VecDeque<io::Result<u8>>>,
+    /// A cycle request that never completes until this is notified.
+    stuck: Option<Rc<Notify>>,
+    started: Cell<u32>,
+}
+
+impl Script {
+    fn call(&self, name: String) {
+        self.calls.borrow_mut().push(name);
+    }
+}
+
+impl Service for &Script {
+    async fn cycle_performance(&mut self) -> io::Result<u8> {
+        self.call("cycle".into());
+        self.started.set(self.started.get() + 1);
+        if let Some(stuck) = &self.stuck {
+            stuck.notified().await;
+        }
+        self.cycles.borrow_mut().pop_front().unwrap_or(Ok(1))
+    }
+
+    async fn gaming_mode(&mut self) -> io::Result<Option<bool>> {
+        self.call("read".into());
+        self.gaming
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(Ok(Some(false)))
+    }
+
+    async fn set_gaming_mode(&mut self, enabled: bool) -> io::Result<u8> {
+        self.call(format!("write:{enabled}"));
+        self.writes.borrow_mut().pop_front().unwrap_or(Ok(1))
+    }
+}
+
+struct Rig {
+    feed: Arc<Feed>,
+    bound: Arc<Bound>,
+    script: Rc<Script>,
+    notices: Rc<RefCell<Vec<Notice>>>,
+}
+
+impl Rig {
+    fn new(script: Script) -> Self {
+        let feed = Arc::<Feed>::default();
+        feed.connected(Some(admitted(0b1_1111)));
+        Self {
+            feed,
+            bound: Arc::default(),
+            script: Rc::new(script),
+            notices: Rc::default(),
+        }
+    }
+
+    fn bind(&self, file: &str) {
+        self.bound
+            .replace(super::bindings::parse(Some(file.as_bytes())).unwrap());
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.script.calls.borrow().clone()
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        self.notices.borrow().clone()
+    }
+
+    /// Run the executor beside `driver`, which ends the test.
+    async fn run<T>(&self, driver: impl Future<Output = T>) -> T {
+        let mut service = &*self.script;
+        let notices = Rc::clone(&self.notices);
+        let working = drain(
+            &self.feed,
+            &self.bound,
+            &mut service,
+            &|| Ok(()),
+            move |notice| notices.borrow_mut().push(notice),
+        );
+        tokio::select! {
+            biased;
+            value = driver => value,
+            ended = working => panic!("the executor ended: {ended:?}"),
+        }
+    }
+}
+
+const M4_TYPE_TEXT: &str = r#"{"specialKeyBindings":[{"slot":"M4","action":{"kind":"TypeText"}}]}"#;
+
+#[tokio::test(start_paused = true)]
+async fn each_press_runs_its_bound_action_in_order() {
+    let rig = Rig::new(Script::default());
+    rig.run(async {
+        // The defaults: M4 cycles the power mode, M3 toggles Gaming mode.
+        for slot in [Slot::M4, Slot::M3, Slot::M4] {
+            rig.feed.press(slot).unwrap();
+        }
+        settle().await;
+    })
+    .await;
+    // Gaming mode was off, so the toggle writes it on, after a fresh read.
+    assert_eq!(rig.calls(), ["cycle", "read", "write:true", "cycle"]);
+    assert!(rig.notices().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disabled_slot_and_a_bound_cycle_do_what_the_file_says() {
+    let rig = Rig::new(Script::default());
+    rig.bind(
+        r#"{"specialKeyBindings":[
+            {"slot":"M4","action":{"kind":"Disabled"}},
+            {"slot":"M1","action":{"kind":"CyclePowerMode"}},
+            {"slot":"M2","action":{"kind":"ToggleGamingMode"}}]}"#,
+    );
+    rig.script.gaming.borrow_mut().push_back(Ok(Some(true)));
+    rig.run(async {
+        for slot in [Slot::M4, Slot::M1, Slot::M2] {
+            rig.feed.press(slot).unwrap();
+        }
+        settle().await;
+    })
+    .await;
+    assert_eq!(rig.calls(), ["cycle", "read", "write:false"]);
+    assert!(rig.notices().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_refusal_is_reported_once_and_does_not_stop_the_next_press() {
+    let script = Script::default();
+    // Blocked, then Failed, then Applied.
+    script
+        .cycles
+        .borrow_mut()
+        .extend([Ok(wire::BLOCKED), Ok(3), Ok(1)]);
+    let rig = Rig::new(script);
+    rig.run(async {
+        for _ in 0..3 {
+            rig.feed.press(Slot::M4).unwrap();
+            settle().await;
+        }
+        // The same failure again after a success is a new report.
+        rig.script.cycles.borrow_mut().push_back(Ok(2));
+        rig.feed.press(Slot::M4).unwrap();
+        settle().await;
+    })
+    .await;
+    assert_eq!(rig.calls().len(), 4);
+    assert_eq!(
+        rig.notices(),
+        [
+            Notice::ActionFailed(Slot::M4, ActionFailure::NotAccepted(2)),
+            Notice::ActionFailed(Slot::M4, ActionFailure::NotAccepted(3)),
+            Notice::ActionFailed(Slot::M4, ActionFailure::NotAccepted(2)),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_failure_repeated_is_reported_once() {
+    let script = Script::default();
+    script
+        .cycles
+        .borrow_mut()
+        .extend([Ok(wire::BLOCKED), Ok(wire::BLOCKED), Ok(wire::BLOCKED)]);
+    let rig = Rig::new(script);
+    rig.run(async {
+        for _ in 0..3 {
+            rig.feed.press(Slot::M4).unwrap();
+            settle().await;
+        }
+    })
+    .await;
+    assert_eq!(rig.calls().len(), 3);
+    assert_eq!(
+        rig.notices(),
+        [Notice::ActionFailed(
+            Slot::M4,
+            ActionFailure::NotAccepted(2)
+        )]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_service_fails_that_press_and_the_next_one_reaches_the_service_again() {
+    let script = Script::default();
+    script
+        .cycles
+        .borrow_mut()
+        .extend([Err(io::Error::from(io::ErrorKind::BrokenPipe)), Ok(1)]);
+    let rig = Rig::new(script);
+    rig.run(async {
+        rig.feed.press(Slot::M4).unwrap();
+        settle().await;
+        // The Service reconnects: a reconnect forgets what was queued but not
+        // what is pressed after it.
+        rig.feed.reconnecting();
+        rig.feed.press(Slot::M4).unwrap();
+        settle().await;
+    })
+    .await;
+    assert_eq!(rig.calls(), ["cycle", "cycle"]);
+    assert_eq!(
+        rig.notices(),
+        [Notice::ActionFailed(
+            Slot::M4,
+            ActionFailure::RequestFailed(io::ErrorKind::BrokenPipe)
+        )]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn presses_queued_before_a_reconnect_never_run_after_it() {
+    let rig = Rig::new(Script::default());
+    // Queue before the executor runs, then reconnect, then let it run.
+    rig.feed.press(Slot::M4).unwrap();
+    rig.feed.press(Slot::M3).unwrap();
+    rig.feed.reconnecting();
+    rig.run(settle()).await;
+    assert!(rig.calls().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn gaming_mode_that_is_not_reported_or_cannot_be_read_writes_nothing() {
+    let script = Script::default();
+    script
+        .gaming
+        .borrow_mut()
+        .extend([Ok(None), Err(io::Error::from(io::ErrorKind::TimedOut))]);
+    let rig = Rig::new(script);
+    rig.run(async {
+        rig.feed.press(Slot::M3).unwrap();
+        settle().await;
+        rig.feed.press(Slot::M3).unwrap();
+        settle().await;
+    })
+    .await;
+    assert_eq!(rig.calls(), ["read", "read"]);
+    assert_eq!(
+        rig.notices(),
+        [
+            Notice::ActionFailed(Slot::M3, ActionFailure::GamingModeUnavailable),
+            Notice::ActionFailed(
+                Slot::M3,
+                ActionFailure::RequestFailed(io::ErrorKind::TimedOut)
+            ),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_gaming_mode_write_is_reported() {
+    let script = Script::default();
+    script.writes.borrow_mut().push_back(Ok(wire::BLOCKED));
+    let rig = Rig::new(script);
+    rig.run(async {
+        rig.feed.press(Slot::M3).unwrap();
+        settle().await;
+    })
+    .await;
+    assert_eq!(rig.calls(), ["read", "write:true"]);
+    assert_eq!(
+        rig.notices(),
+        [Notice::ActionFailed(
+            Slot::M3,
+            ActionFailure::NotAccepted(2)
+        )]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_actions_the_native_agent_does_not_run_yet_fail_with_a_fixed_notice() {
+    let rig = Rig::new(Script::default());
+    rig.bind(M4_TYPE_TEXT);
+    rig.run(async {
+        // M4 TypeText with no value, and the default M5 microphone key.
+        rig.feed.press(Slot::M4).unwrap();
+        settle().await;
+        rig.feed.press(Slot::M5).unwrap();
+        settle().await;
+    })
+    .await;
+    assert!(rig.calls().is_empty(), "no Service request, no effect");
+    assert_eq!(
+        rig.notices(),
+        [
+            Notice::ActionFailed(Slot::M4, ActionFailure::ValueRequired),
+            Notice::ActionFailed(
+                Slot::M5,
+                ActionFailure::Unserved(ActionKind::MicrophoneMute)
+            ),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stuck_request_does_not_block_the_input_and_overflow_is_reported_afterwards() {
+    let stuck = Rc::new(Notify::new());
+    let rig = Rig::new(Script {
+        stuck: Some(Rc::clone(&stuck)),
+        ..Script::default()
+    });
+    rig.run(async {
+        let started = tokio::time::Instant::now();
+        rig.feed.press(Slot::M4).unwrap();
+        settle().await;
+        assert_eq!(
+            rig.script.started.get(),
+            1,
+            "the action is running and stuck"
+        );
+        // The hook's side: every press returns at once, queued or refused.
+        for _ in 0..CAPACITY {
+            assert_eq!(rig.feed.press(Slot::M4), Ok(()));
+        }
+        assert_eq!(rig.feed.press(Slot::M4), Err(Refused::Full));
+        assert_eq!(rig.feed.press(Slot::M1), Err(Refused::Full));
+        assert!(rig.feed.admits(Slot::M4));
+        assert_eq!(started.elapsed(), Duration::ZERO, "no press waited");
+        assert_eq!(rig.script.started.get(), 1);
+        // The Service answers; the queue then drains and the overflow is noted.
+        for _ in 0..=CAPACITY {
+            stuck.notify_one();
+            settle().await;
+        }
+    })
+    .await;
+    assert_eq!(rig.script.started.get(), 1 + CAPACITY as u32);
+    assert_eq!(rig.notices(), [Notice::Overflowed]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn losing_the_origin_ends_the_executor_before_a_press_runs() {
+    let rig = Rig::new(Script::default());
+    rig.feed.press(Slot::M4).unwrap();
+    let mut service = &*rig.script;
+    let ended = tokio::time::timeout(
+        Duration::from_secs(10),
+        drain(
+            &rig.feed,
+            &rig.bound,
+            &mut service,
+            &|| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            |_| (),
+        ),
+    )
+    .await
+    .expect("the executor ended");
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert!(rig.calls().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn withdrawing_the_admission_stops_queued_presses_from_running() {
+    let rig = Rig::new(Script::default());
+    rig.feed.press(Slot::M4).unwrap();
+    rig.feed.press(Slot::M3).unwrap();
+    rig.feed.withdrawn();
+    rig.run(settle()).await;
+    assert!(rig.calls().is_empty());
+    assert_eq!(rig.feed.press(Slot::M4), Err(Refused::NotAdmitted));
+}
+
+// A press the executor is running is not interrupted by a status that
+// withdraws the admission, as managed lets a started action finish.
+#[tokio::test(start_paused = true)]
+async fn a_running_action_finishes_when_the_admission_is_withdrawn() {
+    let stuck = Rc::new(Notify::new());
+    let rig = Rig::new(Script {
+        stuck: Some(Rc::clone(&stuck)),
+        ..Script::default()
+    });
+    rig.run(async {
+        rig.feed.press(Slot::M4).unwrap();
+        settle().await;
+        rig.feed.withdrawn();
+        stuck.notify_one();
+        settle().await;
+    })
+    .await;
+    assert_eq!(rig.calls(), ["cycle"]);
+    assert!(rig.notices().is_empty());
+}
+
+#[test]
+fn the_requests_are_the_ones_managed_sends() {
+    let (id, payload) = wire::cycle_performance([7; 16]).unwrap();
+    let value: Value = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(value["operation"], "cyclePerformanceShortcut");
+    assert_eq!(value["source"], 0);
+    assert_eq!(value["requestId"], id);
+    for enabled in [true, false] {
+        let (id, payload) = wire::gaming_mode([7; 16], enabled).unwrap();
+        let value: Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(value["operation"], "applyOneShotLaptopControl");
+        assert_eq!(value["value"]["control"], 2);
+        assert_eq!(value["value"]["enabled"], enabled);
+        assert_eq!(value["value"]["functionKeyMode"], Value::Null);
+        assert_eq!(value["requestId"], id);
+    }
+    assert!(wire::cycle_performance([0; 16]).is_err());
+    assert!(wire::gaming_mode([0; 16], true).is_err());
+}

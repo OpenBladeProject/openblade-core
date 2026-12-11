@@ -105,6 +105,11 @@ pub(super) fn run(
         // indicator.
         #[cfg(feature = "agent-microphone-mute-v1")]
         let microphone_mute = Arc::new(super::lighting::microphone::Feed::default());
+        // The special-keys role reads the same statuses: it admits a key only
+        // while the status lets the Agent bind it, and forgets its queued
+        // presses on a reconnect.
+        #[cfg(feature = "agent-special-keys-v1")]
+        let special_keys = Arc::new(super::special_keys::Feed::default());
         let canceled = async {
             let result = async {
                 loop {
@@ -131,6 +136,14 @@ pub(super) fn run(
             Some(&authority),
             std::future::pending::<()>(),
             |update| {
+                // Special keys first: it is the role that can still start a Service
+                // request for a press the previous status admitted, so an unverified
+                // status must withdraw its admission before an earlier role's error
+                // ends the chain.
+                #[cfg(feature = "agent-special-keys-v1")]
+                super::special_keys::publish_status(&special_keys, &update, || {
+                    super::verify_origin(&origin)
+                })?;
                 #[cfg(feature = "agent-application-reporter-v1")]
                 super::application::publish_status(&profiles, &update, || {
                     super::verify_origin(&origin)
@@ -310,6 +323,10 @@ pub(super) fn run(
                     feature_stop,
                     microphone_mute.clone(),
                 )
+            }));
+            #[cfg(feature = "agent-special-keys-v1")]
+            features.push(feature(|feature_stop| {
+                super::special_keys::run(origin.clone(), feature_stop, special_keys.clone())
             }));
             run_all(canceled, watch, features).await
         }

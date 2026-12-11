@@ -1,0 +1,308 @@
+//! Selected installed special-keys role: managed `SpecialKeyBindingSource`
+//! and `SpecialKeyActionExecutor`. The signed-in user's session owns the
+//! current-user preference file and, in a later stage, the keyboard input that
+//! names a pressed key; this Agent role keeps the bindings current and runs
+//! the bound action of a press as the typed Service requests the Service
+//! already serves (AGENTS.md architecture rules 1 and 2). It touches no
+//! hardware.
+//!
+//! This stage is the part of managed's special keys that needs no input hook:
+//! - `bindings` and `source`: the per-user binding file and its reader.
+//! - `status`: which keys the Service lets the Agent bind (managed
+//!   `IsSpecialKeyInputAdmitted`). The native Service publishes no slot yet,
+//!   so every key is passed through.
+//! - `feed`: the press queue the input stage fills, bounded and cleared on a
+//!   reconnect.
+//! - `plan`: the effect a press selects. Cycling the power mode and toggling
+//!   Gaming mode are served; every other action is an `Unserved` gap that
+//!   fails with a fixed notice, as a managed effect that throws does.
+//! - this module: the role. Its Service transport runs on its own thread, as
+//!   the other reporting roles', and the binding file is read on a thread of
+//!   its own, so neither a slow Service nor a slow disk holds up the other, and
+//!   neither holds up a press.
+//!
+//! The input stage (the keyboard hook, Raw Input and the Fn-layer reports that
+//! name a press) is not part of this stage; nothing queues a press yet.
+use std::{io, sync::Arc, time::Duration};
+
+use openblade_platform_windows::agent_diagnostics::{
+    ActionFailure, Event, SpecialKeysNotice as Notice, record,
+};
+use openblade_windows_host::reporter_pipe::Response;
+use tokio::{
+    sync::{oneshot, watch},
+    time::{Instant, timeout},
+};
+
+use super::{
+    feature_lifetime::stopped,
+    lighting::{status_of, verified},
+    origin_error,
+    scm_peer::WindowsInstalledServiceAuthority,
+    service_client::{self, REPORT_REPLY_BUDGET, ReportChannel, StatusUpdate},
+    transport_thread, verify_origin,
+};
+use crate::service_status::random_guid;
+use plan::{Plan, plan};
+use source::{Bound, DiskFile, File, Outcome, Poller};
+
+mod bindings;
+mod feed;
+mod plan;
+mod source;
+mod status;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+pub(crate) use feed::Feed;
+
+/// Managed `UiPreferenceStore.DefaultPath`.
+const DIRECTORY: &str = "OpenBlade";
+const PREFERENCES: &str = "preferences.json";
+
+/// How long a stop waits for the binding reader, which may be inside a read
+/// that the disk has not answered: it releases itself when it returns.
+const RETIRE: Duration = Duration::from_secs(2);
+
+/// Hand a verified, fresh status to the feed. A reconnect keeps the admission
+/// and forgets the queued presses (managed keeps them; see the deviation list
+/// in docs/windows-native-agent-special-keys.md). A status that
+/// fails verification withdraws the admission and then ends the watcher with
+/// its error.
+pub(crate) fn publish_status(
+    feed: &Feed,
+    update: &StatusUpdate,
+    verify: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    let snapshot = verified(update, verify);
+    match &snapshot {
+        Ok(Some(snapshot)) => feed.connected(status::decode(&snapshot.special_keys())),
+        Ok(None) => feed.reconnecting(),
+        Err(_) => feed.withdrawn(),
+    }
+    snapshot.map(drop)
+}
+
+/// The installed role.
+pub(in crate::session_native) async fn run(
+    origin: Arc<crate::loaded_origin::Origin>,
+    stop: watch::Receiver<bool>,
+    feed: Arc<Feed>,
+) -> io::Result<()> {
+    verify_origin(&origin)?;
+    let path = super::user_environment::local_app_data()?
+        .join(DIRECTORY)
+        .join(PREFERENCES);
+    let bound = Arc::new(Bound::default());
+    // The reader ends with the transport as well as with the Agent: a role
+    // that ended on its own must not leave a thread polling.
+    let (retire, retired) = watch::channel(false);
+    let reader = read_bindings(
+        Poller::new(DiskFile(path), Arc::clone(&bound)),
+        stop.clone(),
+        retired,
+        |notice| record(Event::SpecialKeys(notice)),
+        RETIRE,
+    );
+    let transport = async {
+        let result = transport_thread::host("OpenBlade special keys", move || {
+            transport(origin, stop, feed, bound)
+        })
+        .await;
+        let _ = retire.send(true);
+        result
+    };
+    let (transport, reader) = tokio::join!(transport, reader);
+    transport.and(reader)
+}
+
+async fn transport(
+    origin: Arc<crate::loaded_origin::Origin>,
+    mut stop: watch::Receiver<bool>,
+    feed: Arc<Feed>,
+    bound: Arc<Bound>,
+) -> io::Result<()> {
+    let authority =
+        WindowsInstalledServiceAuthority::from_agent(Arc::clone(&origin)).map_err(origin_error)?;
+    let mut channel = ReportChannel::new(Some(&authority));
+    // A Service that is not running yet is acquired again by the first request.
+    let _ = channel.prime();
+    let verify = || verify_origin(&origin);
+    let mut service = Installed {
+        channel: &mut channel,
+        authority: &authority,
+        stop: stop.clone(),
+    };
+    let work = drain(&feed, &bound, &mut service, &verify, |notice| {
+        record(Event::SpecialKeys(notice));
+    });
+    tokio::select! {
+        biased;
+        () = stopped(&mut stop) => Ok(()),
+        result = work => result,
+    }
+}
+
+/// The Service requests a press can need, behind a port. Production is
+/// `Installed`; tests script it and never reach a pipe.
+trait Service {
+    /// `cyclePerformanceShortcut`: the `ControlOperationStatus`.
+    async fn cycle_performance(&mut self) -> io::Result<u8>;
+    /// Managed `GetStatusAsync().GamingModeEnabled`, read fresh.
+    async fn gaming_mode(&mut self) -> io::Result<Option<bool>>;
+    /// `applyOneShotLaptopControl` for Gaming mode: the `ControlOperationStatus`.
+    async fn set_gaming_mode(&mut self, enabled: bool) -> io::Result<u8>;
+}
+
+struct Installed<'a, 'b> {
+    channel: &'a mut ReportChannel<'b>,
+    authority: &'b WindowsInstalledServiceAuthority,
+    stop: watch::Receiver<bool>,
+}
+
+impl Installed<'_, '_> {
+    /// One request over the held generation: the Service's status for it; a
+    /// refusal is an error.
+    async fn send(&mut self, (request_id, payload): (String, Vec<u8>)) -> io::Result<u8> {
+        let reply = self
+            .channel
+            .exchange_on(
+                &payload,
+                || Ok(Instant::now() + REPORT_REPLY_BUDGET),
+                service_client::connect_installed,
+                service_client::installed_peer,
+            )
+            .await?;
+        status_of(Response::decode(&reply, &request_id)?)
+    }
+}
+
+impl Service for Installed<'_, '_> {
+    async fn cycle_performance(&mut self) -> io::Result<u8> {
+        self.send(wire::cycle_performance(random_guid()?)?).await
+    }
+
+    async fn gaming_mode(&mut self) -> io::Result<Option<bool>> {
+        let observed =
+            service_client::get_status(Some(self.authority), stopped(&mut self.stop)).await?;
+        Ok(status::gaming_mode(&observed.snapshot.special_keys()))
+    }
+
+    async fn set_gaming_mode(&mut self, enabled: bool) -> io::Result<u8> {
+        self.send(wire::gaming_mode(random_guid()?, enabled)?).await
+    }
+}
+
+/// Run each queued press in order, one at a time, as managed's pump does. A
+/// press whose action fails is reported and the next one runs: the failure is
+/// of that press alone. Origin loss (`verify`) ends the role; every other
+/// failure is reported once while it repeats.
+async fn drain(
+    feed: &Feed,
+    bound: &Bound,
+    service: &mut impl Service,
+    verify: &impl Fn() -> io::Result<()>,
+    mut report: impl FnMut(Notice),
+) -> io::Result<()> {
+    let mut changes = feed.subscribe();
+    let mut last = None;
+    let mut note = |notice: Notice, last: &mut Option<Notice>| {
+        if last.replace(notice) != Some(notice) {
+            report(notice);
+        }
+    };
+    loop {
+        // Everything the loop is about to read is at least as new as this.
+        changes.borrow_and_update();
+        verify()?;
+        if feed.take_dropped() {
+            note(Notice::Overflowed, &mut last);
+        }
+        let Some(slot) = feed.next() else {
+            if changes.changed().await.is_err() {
+                return Ok(());
+            }
+            continue;
+        };
+        let action = bound.current();
+        match execute(plan(slot, action.action(slot)), service).await {
+            Ok(()) => last = None,
+            Err(failure) => note(Notice::ActionFailed(slot, failure), &mut last),
+        }
+    }
+}
+
+/// Managed `ExecuteAsync`'s effect for a plan, and `EnsureAccepted` for the
+/// Service's answer.
+async fn execute(plan: Plan, service: &mut impl Service) -> Result<(), ActionFailure> {
+    fn accepted(result: io::Result<u8>) -> Result<(), ActionFailure> {
+        match result {
+            Err(error) => Err(ActionFailure::RequestFailed(error.kind())),
+            Ok(status) if status >= wire::BLOCKED => Err(ActionFailure::NotAccepted(status)),
+            Ok(_) => Ok(()),
+        }
+    }
+    match plan {
+        Plan::Nothing => Ok(()),
+        Plan::ValueRequired => Err(ActionFailure::ValueRequired),
+        Plan::Unserved(kind) => Err(ActionFailure::Unserved(kind)),
+        Plan::CyclePowerMode => accepted(service.cycle_performance().await),
+        Plan::ToggleGamingMode => {
+            let enabled = service
+                .gaming_mode()
+                .await
+                .map_err(|error| ActionFailure::RequestFailed(error.kind()))?
+                .ok_or(ActionFailure::GamingModeUnavailable)?;
+            accepted(service.set_gaming_mode(!enabled).await)
+        }
+    }
+}
+
+/// Keep the bindings current until `stop` or `retired`: poll the file on a
+/// thread of its own and join it, waiting at most `retire` for a thread that
+/// is inside a read. A thread that does not return in time finishes alone and
+/// holds nothing but the shared bindings.
+async fn read_bindings<F: File + Send + 'static>(
+    mut poller: Poller<F>,
+    mut stop: watch::Receiver<bool>,
+    mut retired: watch::Receiver<bool>,
+    report: impl Fn(Notice) + Send + 'static,
+    retire: Duration,
+) -> io::Result<()> {
+    let (halt, halted) = std::sync::mpsc::channel::<()>();
+    let (done_tx, done) = oneshot::channel();
+    let thread = std::thread::Builder::new()
+        .name("OpenBlade special-key bindings".into())
+        .spawn(move || {
+            loop {
+                let now = std::time::Instant::now();
+                if poller.poll(now) == Outcome::Failed {
+                    report(Notice::BindingsUnreadable);
+                }
+                // A message or a closed channel is the stop.
+                if !matches!(
+                    halted.recv_timeout(poller.wait(std::time::Instant::now())),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    break;
+                }
+            }
+            let _ = done_tx.send(());
+        })?;
+    tokio::select! {
+        () = stopped(&mut stop) => (),
+        () = stopped(&mut retired) => (),
+    }
+    drop(halt);
+    match timeout(retire, done).await {
+        Ok(_) => thread
+            .join()
+            .map_err(|_| io::Error::other("special-key binding reader panicked")),
+        // The thread releases itself when its read returns.
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "special-key binding reader did not retire",
+        )),
+    }
+}

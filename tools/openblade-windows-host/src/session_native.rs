@@ -58,6 +58,10 @@ mod restart;
 #[allow(dead_code)]
 mod scm_peer;
 pub(crate) mod service_client;
+#[cfg(feature = "agent-special-keys-v1")]
+#[cfg_attr(test, allow(dead_code, unused_imports))]
+// The production transport is built only by the non-test installed monitor.
+mod special_keys;
 mod token;
 #[cfg(any(
     feature = "agent-application-reporter-v1",
@@ -67,8 +71,20 @@ mod token;
 #[cfg_attr(test, allow(dead_code))]
 // The roles host their transports only in the non-test installed monitor.
 mod transport_thread;
-#[cfg(any(openblade_display_write, feature = "agent-function-row-v1"))]
-#[cfg_attr(test, allow(dead_code))]
+#[cfg(any(
+    openblade_display_write,
+    feature = "agent-function-row-v1",
+    feature = "agent-special-keys-v1"
+))]
+#[cfg_attr(
+    any(
+        test,
+        not(any(openblade_display_write, feature = "agent-function-row-v1"))
+    ),
+    allow(dead_code)
+)]
+// The special keys read only the known folder; the session queries serve the
+// display writes and the function row.
 // Only the non-test installed monitor resolves the user environment.
 mod user_environment;
 
