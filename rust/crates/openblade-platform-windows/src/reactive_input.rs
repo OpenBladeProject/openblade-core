@@ -1,6 +1,6 @@
-//! The current-user keyboard input sink of the native Session Agent's
-//! key-triggered lighting role: managed `WindowsReactiveKeyboardSource`
-//! without its function-row hook.
+//! The current-user keyboard input sink of the native Session Agent: managed
+//! `WindowsReactiveKeyboardSource` without its hooks, serving every Agent role
+//! that needs Raw Input.
 //!
 //! A worker thread owns a message-only window registered for keyboard Raw
 //! Input with `RIDEV_INPUTSINK`, so it sees every key whatever window has the
@@ -9,34 +9,48 @@
 //! the sink shares nothing with a low-level keyboard hook. The window, the
 //! registration and their release all belong to the worker thread.
 //!
-//! The sink names no key. Each packet comes from a device handle, which the
-//! worker resolves to its device name once and hands to the caller's `classify`;
-//! a packet of a device the caller does not name never leaves the worker, and a
-//! packet that carries no device (`SendInput`) is never resolved at all. The
-//! decision is kept per handle and forgotten when Windows reports that device
-//! arriving or leaving, because a handle can be replaced across sleep, a
-//! reconnect or a driver restart. A failed name query is not kept: it is no
-//! evidence that the device is foreign, so the next packet asks again. Keys
-//! carry a `QueryPerformanceCounter` timestamp taken as the packet is handled.
+//! # One sink, several subscribers
 //!
-//! `publish` runs on the worker thread and must not block.
+//! Windows keeps one Raw Input registration per process and usage, and
+//! `RIDEV_REMOVE` removes it for the whole process, so the process has one sink
+//! and every role subscribes to it. The first subscriber starts the sink, a
+//! later one joins it, and the registration is removed only after the last
+//! subscriber has left. A subscriber that needs Raw HID reports
+//! ([`Interest::KEYS_AND_HID`]) adds managed's two page-only registrations,
+//! Generic Desktop and Consumer, to the same window. That only adds: nothing is
+//! removed while any subscriber remains, and the page-only entries stay until
+//! the sink ends. HID packets are not even read while nobody wants them.
 //!
-//! Stopping asks the worker to close its window, which ends the loop, and
-//! waits up to [`STOP_WAIT`] for it. A worker that is stuck, in the loop or in
-//! the Win32 setup, is left to finish alone: it releases the registration and
-//! the window itself, on its own thread, the moment it returns, and a worker
-//! that was asked to stop before its setup finished never starts the loop.
-//! Nothing the worker owns is released from another thread. A panic in the
-//! worker or in a callback is caught; it ends the watch, which reports
+//! Each subscriber names its own devices. A packet comes from a device handle,
+//! which the worker resolves to its device name once for all subscribers and
+//! hands to each subscriber's `classify`; a packet of a device a subscriber does
+//! not name never reaches it, and a packet that carries no device (`SendInput`)
+//! is never resolved at all. The name is kept per handle and forgotten when
+//! Windows reports that device arriving or leaving, because a handle can be
+//! replaced across sleep, a reconnect or a driver restart. A failed name query
+//! is not kept: it is no evidence that the device is foreign, so the next packet
+//! asks again. Keys carry a `QueryPerformanceCounter` timestamp taken as the
+//! packet is handled.
+//!
+//! Callbacks run on the worker thread, one subscriber after another, and must
+//! not block or drop their own [`Watch`]. A panic in one ends that subscriber
+//! alone, with [`Event::Ended`]; the others go on.
+//!
+//! Dropping the last [`Watch`] asks the worker to close its window, which ends
+//! the loop, and waits up to [`STOP_WAIT`] for it. A worker that is stuck, in
+//! the loop or in the Win32 setup, is left to finish alone: it releases the
+//! registration and the window itself, on its own thread, the moment it
+//! returns, and a worker that was asked to stop before its setup finished never
+//! starts the loop. Nothing the worker owns is released from another thread. A
+//! panic in the worker is caught; it ends every subscriber, which each report
 //! [`Event::Ended`].
 use std::{
     collections::HashMap,
-    io,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, sync_channel},
+        mpsc::{Receiver, SyncSender, sync_channel},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -62,10 +76,13 @@ const BUSY: Code = 170;
 /// successor that wants it fails with [`BUSY`] and is retried, instead of
 /// registering under a worker that will then remove the successor's entry.
 /// Any other component of the Agent that registers keyboard 1/6 must go
-/// through this owner.
+/// through this owner, which in practice means subscribing to the sink.
 type Owner = &'static AtomicBool;
 
 static KEYBOARD_INPUT: AtomicBool = AtomicBool::new(false);
+
+/// The one sink of the process.
+static HUB: Hub = Hub::new();
 
 /// Managed `ShutdownTimeout`.
 pub const STOP_WAIT: Duration = Duration::from_secs(5);
@@ -76,6 +93,49 @@ const OUT_OF_MEMORY: u32 = 0x8007_000E;
 /// A Raw Input device handle. Zero is no device: a packet from `SendInput`.
 type Device = usize;
 
+/// The most bytes of one Raw HID report an event carries. The Fn-layer
+/// decoders read the first three; managed inspects no more.
+pub const REPORT_BYTES: usize = 16;
+
+/// The first bytes of one Raw HID report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Report {
+    bytes: [u8; REPORT_BYTES],
+    len: u8,
+}
+
+impl Report {
+    /// The first [`REPORT_BYTES`] bytes of `report`.
+    pub fn new(report: &[u8]) -> Self {
+        let len = report.len().min(REPORT_BYTES);
+        let mut bytes = [0; REPORT_BYTES];
+        bytes[..len].copy_from_slice(&report[..len]);
+        Self {
+            bytes,
+            len: len as u8,
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+}
+
+/// What a subscriber wants to hear.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Interest {
+    /// Raw HID reports, with the resets that make the caller's knowledge of
+    /// them doubtful: a failed packet and a device that arrived or left.
+    pub hid: bool,
+}
+
+impl Interest {
+    /// Keyboard packets only.
+    pub const KEYS: Self = Self { hid: false };
+    /// Keyboard packets, Raw HID reports and resets.
+    pub const KEYS_AND_HID: Self = Self { hid: true };
+}
+
 /// One key packet of a device the caller named.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Key<D> {
@@ -85,19 +145,47 @@ pub struct Key<D> {
     pub make_code: u16,
     /// `RAWKEYBOARD.Flags`.
     pub flags: u16,
+    /// `RAWKEYBOARD.VKey`.
+    pub virtual_key: u16,
+    /// `GetMessageTime` of the packet, which a low-level hook's `time` for the
+    /// same edge equals.
+    pub message_time: u32,
     /// `QueryPerformanceCounter` as the packet was handled.
     pub observed: i64,
+}
+
+/// One Raw HID report of a device the caller named.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Hid<D> {
+    pub device: D,
+    pub report: Report,
+}
+
+/// Why what a caller learned from the reports may no longer hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reset {
+    /// A packet could not be read or was malformed, so a transition may have
+    /// been missed.
+    PacketFailed,
+    /// A device arrived or left, so device handles and held keys may no longer
+    /// mean what they did.
+    DeviceChanged,
 }
 
 /// What the watch reports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event<D> {
     Key(Key<D>),
-    /// The worker ended without being asked to stop, or failed.
+    /// Only for [`Interest::KEYS_AND_HID`].
+    Hid(Hid<D>),
+    /// Only for [`Interest::KEYS_AND_HID`].
+    Reset(Reset),
+    /// The worker ended without being asked to stop, or failed, or this
+    /// subscriber's callback panicked.
     Ended,
 }
 
-/// What a message loop delivers to the router.
+/// What a message loop delivers to the dispatcher.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Input {
     /// A keyboard packet: `WM_INPUT` of type `RIM_TYPEKEYBOARD`.
@@ -105,7 +193,14 @@ enum Input {
         device: Device,
         make_code: u16,
         flags: u16,
+        virtual_key: u16,
+        time: u32,
     },
+    /// One report of a `RIM_TYPEHID` packet.
+    Hid { device: Device, report: Report },
+    /// A packet that could not be read or was malformed. Device zero is a
+    /// packet whose header could not be read at all.
+    Lost { device: Device },
     /// `WM_INPUT_DEVICE_CHANGE`: this device arrived or left.
     DeviceChange(Device),
 }
@@ -116,9 +211,12 @@ type Waker = Box<dyn Fn() + Send + Sync>;
 /// Posts the close request to a window, from any thread.
 type Poster = Arc<dyn Fn(isize) + Send + Sync>;
 
+/// Adds the page-only HID registrations for a window, from any thread.
+type Registrar = Arc<dyn Fn(isize) -> Result<(), Code> + Send + Sync>;
+
 /// The Win32 calls of one sink, one step each, so the lifecycle runs against a
-/// script. Every method except `poster` runs on the worker thread that owns
-/// the window, in the order `Window` calls them.
+/// script. Every method except `poster` and `hid_registrar` runs on the worker
+/// thread that owns the window, in the order `Window` calls them.
 trait Win32 {
     /// Register the window class.
     fn register_class(&mut self) -> Result<(), Code>;
@@ -129,14 +227,18 @@ trait Win32 {
     /// Run the message loop until it is asked to end, handing every input to
     /// `on`. An error is a loop that failed, or one whose callback panicked.
     fn pump(&mut self, on: &mut dyn FnMut(Input)) -> Result<(), Code>;
-    /// Remove the Raw Input registration.
-    fn remove_input(&mut self);
+    /// Remove the Raw Input registration, the page-only HID entries too when
+    /// `hid` says they were added.
+    fn remove_input(&mut self, hid: bool);
     /// Destroy the window.
     fn destroy_window(&mut self, window: isize);
     /// Remove the window class.
     fn unregister_class(&mut self);
     /// How another thread asks a window's loop to end.
     fn poster(&self) -> Poster;
+    /// How another thread adds the page-only HID registrations to a window.
+    /// Registering never removes anything.
+    fn hid_registrar(&self) -> Registrar;
 }
 
 /// One sink window. It remembers what it holds, so that `close` releases
@@ -151,6 +253,9 @@ struct Window<A: Win32> {
     /// This window holds the process-wide registration owner.
     owned: bool,
     registered: bool,
+    /// The page-only HID entries were added, by this worker or by a subscriber
+    /// that joined later. Read only once the sink no longer takes subscribers.
+    hid: Arc<AtomicBool>,
     owner: Owner,
 }
 
@@ -162,11 +267,12 @@ impl<A: Win32> Window<A> {
             class: false,
             owned: false,
             registered: false,
+            hid: Arc::new(AtomicBool::new(false)),
             owner,
         }
     }
 
-    fn handle(&self) -> std::sync::MutexGuard<'_, Option<isize>> {
+    fn handle(&self) -> MutexGuard<'_, Option<isize>> {
         self.handle.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -218,7 +324,8 @@ impl<A: Win32> Window<A> {
         // No later stop may post to the window that is about to go.
         let window = self.handle().take();
         if std::mem::take(&mut self.registered) {
-            self.api.remove_input();
+            self.api
+                .remove_input(self.hid.swap(false, Ordering::AcqRel));
         }
         // Given back only after this window's own removal.
         if std::mem::take(&mut self.owned) {
@@ -234,49 +341,71 @@ impl<A: Win32> Window<A> {
 }
 
 /// Releases the window on the thread that owns it, on every way out of the
-/// worker, a panic included.
-struct Closing<A: Win32>(Window<A>);
+/// worker, a panic included. The sink stops taking subscribers first, so none
+/// can add a registration that the removal would then miss.
+struct Closing<A: Win32>(Window<A>, Arc<Shared>);
 
 impl<A: Win32> Drop for Closing<A> {
     fn drop(&mut self) {
+        self.1.close_to_subscribers();
         self.0.close();
     }
 }
 
-/// Turns inputs into keys of the devices the caller named.
-struct Router<'a, D> {
-    classify: &'a dyn Fn(&str) -> Option<D>,
+/// The device names the worker has resolved, shared by every subscriber.
+struct Names<'a> {
     resolve: &'a mut dyn FnMut(Device) -> Result<Option<String>, Code>,
-    publish: &'a dyn Fn(Event<D>),
-    clock: fn() -> i64,
-    /// The decision per device handle: `None` is a device the caller did not name.
+    known: &'a mut HashMap<Device, Option<Arc<str>>>,
+}
+
+/// What a device handle is called.
+enum Name {
+    /// The query failed: no evidence about the device, ask again next time.
+    Unreadable,
+    /// No name, or one too long: no keyboard of ours.
+    Foreign,
+    Path(Arc<str>),
+}
+
+impl Names<'_> {
+    fn name(&mut self, device: Device) -> Name {
+        if let Some(known) = self.known.get(&device) {
+            return known
+                .as_ref()
+                .map_or(Name::Foreign, |path| Name::Path(Arc::clone(path)));
+        }
+        let Ok(resolved) = (self.resolve)(device) else {
+            return Name::Unreadable;
+        };
+        let path = resolved.map(Arc::<str>::from);
+        self.known.insert(device, path.clone());
+        path.map_or(Name::Foreign, Name::Path)
+    }
+}
+
+/// One subscriber, as the worker drives it.
+trait Listener: Send {
+    fn input(&mut self, input: Input, names: &mut Names<'_>, clock: fn() -> i64);
+    fn ended(&mut self);
+}
+
+/// A subscriber's naming of a device, from its name.
+type Classify<D> = Box<dyn Fn(&str) -> Option<D> + Send>;
+
+/// A subscriber's callback.
+type Publish<D> = Box<dyn Fn(Event<D>) + Send>;
+
+/// Turns inputs into events of the devices one subscriber named.
+struct Typed<D> {
+    interest: Interest,
+    classify: Classify<D>,
+    publish: Publish<D>,
+    /// The decision per device handle: `None` is a device not named.
     known: HashMap<Device, Option<D>>,
 }
 
-impl<D: Copy> Router<'_, D> {
-    fn on(&mut self, input: Input) {
-        match input {
-            Input::DeviceChange(device) => {
-                self.known.remove(&device);
-            }
-            Input::Key {
-                device,
-                make_code,
-                flags,
-            } => {
-                if let Some(device) = self.decide(device) {
-                    (self.publish)(Event::Key(Key {
-                        device,
-                        make_code,
-                        flags,
-                        observed: (self.clock)(),
-                    }));
-                }
-            }
-        }
-    }
-
-    fn decide(&mut self, device: Device) -> Option<D> {
+impl<D: Copy> Typed<D> {
+    fn decide(&mut self, device: Device, names: &mut Names<'_>) -> Option<D> {
         // `SendInput` packets carry no device: nothing real pressed them.
         if device == 0 {
             return None;
@@ -285,12 +414,292 @@ impl<D: Copy> Router<'_, D> {
             return *known;
         }
         // A failed query is retried with the next packet.
-        let decision = match (self.resolve)(device).ok()? {
-            Some(path) => (self.classify)(&path),
-            None => None,
+        let decision = match names.name(device) {
+            Name::Unreadable => return None,
+            Name::Foreign => None,
+            Name::Path(path) => (self.classify)(&path),
         };
         self.known.insert(device, decision);
         decision
+    }
+}
+
+impl<D: Copy + Send> Listener for Typed<D> {
+    fn input(&mut self, input: Input, names: &mut Names<'_>, clock: fn() -> i64) {
+        match input {
+            Input::DeviceChange(device) => {
+                self.known.remove(&device);
+                if self.interest.hid {
+                    (self.publish)(Event::Reset(Reset::DeviceChanged));
+                }
+            }
+            Input::Key {
+                device,
+                make_code,
+                flags,
+                virtual_key,
+                time,
+            } => {
+                if let Some(device) = self.decide(device, names) {
+                    (self.publish)(Event::Key(Key {
+                        device,
+                        make_code,
+                        flags,
+                        virtual_key,
+                        message_time: time,
+                        observed: clock(),
+                    }));
+                }
+            }
+            Input::Hid { device, report } if self.interest.hid => {
+                if let Some(device) = self.decide(device, names) {
+                    (self.publish)(Event::Hid(Hid { device, report }));
+                }
+            }
+            Input::Lost { device } if self.interest.hid => {
+                if device == 0 || self.decide(device, names).is_some() {
+                    (self.publish)(Event::Reset(Reset::PacketFailed));
+                }
+            }
+            Input::Hid { .. } | Input::Lost { .. } => {}
+        }
+    }
+
+    fn ended(&mut self) {
+        (self.publish)(Event::Ended);
+    }
+}
+
+/// One subscriber of the sink.
+struct Entry {
+    id: u64,
+    interest: Interest,
+    listener: Mutex<Box<dyn Listener>>,
+}
+
+impl Entry {
+    fn listener(&self) -> MutexGuard<'_, Box<dyn Listener>> {
+        self.listener.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// How a subscriber learns the sink's setup.
+type Opened = Box<dyn FnOnce(Result<(), Code>) + Send>;
+
+/// A subscriber that joined before the setup finished. It is answered even if
+/// it left meanwhile, as a watch that is stopped during its setup is.
+struct Pending {
+    id: u64,
+    hid: bool,
+    opened: Opened,
+}
+
+/// What the answer to a joining subscriber is, and when.
+type Answer = Option<(Opened, Result<(), Code>)>;
+
+/// Where the sink's setup stands.
+enum Setup {
+    Pending,
+    /// The window exists and the keyboard registration is in place.
+    Open {
+        window: isize,
+        registrar: Registrar,
+    },
+}
+
+struct State {
+    entries: Arc<Vec<Arc<Entry>>>,
+    pending: Vec<Pending>,
+    setup: Setup,
+    /// The sink takes no more subscribers: the last one left, the setup
+    /// failed, or the worker is ending.
+    closing: bool,
+    next_id: u64,
+}
+
+/// What the worker and its subscribers share.
+struct Shared {
+    state: Mutex<State>,
+    control: Control,
+    /// Whether the page-only HID entries are registered.
+    hid_registered: Arc<AtomicBool>,
+    /// Some subscriber wants Raw HID reports, so the loop reads them.
+    hid_wanted: Arc<AtomicBool>,
+    /// The worker, for the last subscriber's stop.
+    worker: Mutex<Option<Worker>>,
+}
+
+struct Worker {
+    finished: Receiver<()>,
+    thread: JoinHandle<()>,
+}
+
+impl Shared {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(State {
+                entries: Arc::new(Vec::new()),
+                pending: Vec::new(),
+                setup: Setup::Pending,
+                closing: false,
+                next_id: 0,
+            }),
+            control: Control {
+                stop: AtomicBool::new(false),
+                waker: Mutex::new(None),
+            },
+            hid_registered: Arc::new(AtomicBool::new(false)),
+            hid_wanted: Arc::new(AtomicBool::new(false)),
+            worker: Mutex::new(None),
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn entries(&self) -> Arc<Vec<Arc<Entry>>> {
+        Arc::clone(&self.state().entries)
+    }
+
+    /// Whether this sink can still take a subscriber.
+    fn joinable(&self) -> bool {
+        !self.state().closing
+    }
+
+    fn set_entries(&self, state: &mut State, entries: Vec<Arc<Entry>>) {
+        self.hid_wanted.store(
+            entries.iter().any(|entry| entry.interest.hid),
+            Ordering::Release,
+        );
+        state.entries = Arc::new(entries);
+    }
+
+    fn remove(&self, state: &mut State, id: u64) {
+        let kept = state
+            .entries
+            .iter()
+            .filter(|entry| entry.id != id)
+            .cloned()
+            .collect();
+        self.set_entries(state, kept);
+    }
+
+    /// Add the page-only HID entries to the window, once. Called under the
+    /// state lock, so it cannot interleave with the removal.
+    fn register_hid(&self, window: isize, registrar: &Registrar) -> Result<(), Code> {
+        if self.hid_registered.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        registrar(window)?;
+        self.hid_registered.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Add a subscriber. A sink that no longer takes subscribers hands the
+    /// listener back. Otherwise the answer is how the subscriber's `opened`
+    /// is to be called once the caller has released every lock: at once, for
+    /// a sink that is open, or by the worker, when the setup finishes.
+    fn join(
+        &self,
+        interest: Interest,
+        listener: Box<dyn Listener>,
+        opened: Opened,
+    ) -> Result<(u64, Answer), (Box<dyn Listener>, Opened)> {
+        let mut state = self.state();
+        if state.closing {
+            return Err((listener, opened));
+        }
+        let id = state.next_id;
+        state.next_id += 1;
+        let answer = match &state.setup {
+            Setup::Pending => {
+                state.pending.push(Pending {
+                    id,
+                    hid: interest.hid,
+                    opened,
+                });
+                None
+            }
+            Setup::Open { window, registrar } => {
+                let registered = if interest.hid {
+                    self.register_hid(*window, registrar)
+                } else {
+                    Ok(())
+                };
+                if registered.is_err() {
+                    // Nothing was added for it; the sink goes on without it.
+                    return Ok((id, Some((opened, registered))));
+                }
+                Some((opened, Ok(())))
+            }
+        };
+        let mut entries = state.entries.as_ref().clone();
+        entries.push(Arc::new(Entry {
+            id,
+            interest,
+            listener: Mutex::new(listener),
+        }));
+        self.set_entries(&mut state, entries);
+        Ok((id, answer))
+    }
+
+    /// The sink takes no more subscribers. Called by the worker before it
+    /// removes anything, so no registration can be added behind the removal.
+    fn close_to_subscribers(&self) {
+        let mut state = self.state();
+        state.closing = true;
+        state.setup = Setup::Pending;
+    }
+
+    /// Whether this removal left the sink with nobody, which closes it.
+    fn close_if_empty(state: &mut State) -> bool {
+        let last = state.entries.is_empty() && !state.closing;
+        if last {
+            state.closing = true;
+        }
+        last
+    }
+
+    /// A subscriber ends, by its own drop. The last one stops the sink and
+    /// waits for it.
+    fn leave(&self, id: u64, stop_wait: Duration) {
+        let last = {
+            let mut state = self.state();
+            self.remove(&mut state, id);
+            Self::close_if_empty(&mut state)
+        };
+        if !last {
+            return;
+        }
+        self.control.request_stop();
+        let Some(worker) = self
+            .worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            return;
+        };
+        // Wait for the worker as long as managed does; one still inside Win32
+        // finishes on its own and releases its own window.
+        if worker.finished.recv_timeout(stop_wait).is_ok() {
+            let _ = worker.thread.join();
+        }
+    }
+
+    /// A subscriber whose callback panicked ends alone. If it was the last,
+    /// so does the sink.
+    fn fail(&self, entry: &Entry) {
+        let last = {
+            let mut state = self.state();
+            self.remove(&mut state, entry.id);
+            Self::close_if_empty(&mut state)
+        };
+        let _ = catch_unwind(AssertUnwindSafe(|| entry.listener().ended()));
+        if last {
+            self.control.request_stop();
+        }
     }
 }
 
@@ -305,7 +714,7 @@ impl Control {
         self.stop.load(Ordering::SeqCst)
     }
 
-    fn waker(&self) -> std::sync::MutexGuard<'_, Option<Waker>> {
+    fn waker(&self) -> MutexGuard<'_, Option<Waker>> {
         self.waker.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -329,30 +738,78 @@ impl Control {
     }
 }
 
-/// A running keyboard sink. Dropping it stops the worker.
+/// Hands each input to every subscriber.
+struct Dispatcher<'a> {
+    shared: &'a Shared,
+    resolve: &'a mut dyn FnMut(Device) -> Result<Option<String>, Code>,
+    clock: fn() -> i64,
+    names: HashMap<Device, Option<Arc<str>>>,
+}
+
+impl Dispatcher<'_> {
+    fn on(&mut self, input: Input) {
+        if let Input::DeviceChange(device) = input {
+            self.names.remove(&device);
+        }
+        for entry in self.shared.entries().iter() {
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                entry.listener().input(
+                    input,
+                    &mut Names {
+                        resolve: &mut *self.resolve,
+                        known: &mut self.names,
+                    },
+                    self.clock,
+                );
+            }));
+            if outcome.is_err() {
+                self.shared.fail(entry);
+            }
+        }
+    }
+}
+
+/// A subscription to the sink. Dropping it leaves the sink; dropping the last
+/// one stops it.
 #[must_use]
 pub struct Watch {
-    control: Arc<Control>,
-    finished: Receiver<()>,
-    thread: Option<JoinHandle<()>>,
+    shared: Arc<Shared>,
+    id: u64,
     stop_wait: Duration,
 }
 
-/// Start the sink on a worker thread. `classify` names a keyboard from its
-/// device name, or returns `None` for every device that is not wanted; it and
-/// `publish` run on the worker and must not block. `opened` is called once on
-/// the worker when the window and the registration are in place, or with the
-/// Win32 error of the step that failed (the watch then ends without an
-/// [`Event::Ended`]); it is not called when the setup panics. Returning before
-/// the setup finishes lets the caller wait for it without blocking, so a
-/// Win32 that never answers cannot hold up its stop. Fails with the Win32
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.shared.leave(self.id, self.stop_wait);
+    }
+}
+
+/// Subscribe to keyboard packets. `classify` names a keyboard from its device
+/// name, or returns `None` for every device that is not wanted; it and
+/// `publish` run on the sink's worker and must not block. `opened` is called
+/// once when the window and the registration are in place, or with the Win32
+/// error of the step that failed (the watch then ends without an
+/// [`Event::Ended`]); it is not called when the setup panics. It runs on the
+/// worker, or on the caller's thread when the sink is already open. Returning
+/// before the setup finishes lets the caller wait for it without blocking, so
+/// a Win32 that never answers cannot hold up its stop. Fails with the Win32
 /// error of the thread's creation.
 pub fn watch_keyboards<D: Copy + Send + 'static>(
     classify: impl Fn(&str) -> Option<D> + Send + 'static,
     publish: impl Fn(Event<D>) + Send + 'static,
     opened: impl FnOnce(Result<(), Code>) + Send + 'static,
 ) -> Result<Watch, Code> {
-    spawn(
+    watch_input(Interest::KEYS, classify, publish, opened)
+}
+
+/// [`watch_keyboards`] for a subscriber with an [`Interest`].
+pub fn watch_input<D: Copy + Send + 'static>(
+    interest: Interest,
+    classify: impl Fn(&str) -> Option<D> + Send + 'static,
+    publish: impl Fn(Event<D>) + Send + 'static,
+    opened: impl FnOnce(Result<(), Code>) + Send + 'static,
+) -> Result<Watch, Code> {
+    HUB.subscribe(
         Environment {
             owner: &KEYBOARD_INPUT,
             clock: win32::observed_now,
@@ -360,6 +817,7 @@ pub fn watch_keyboards<D: Copy + Send + 'static>(
         },
         win32::Native::new,
         win32::device_path,
+        interest,
         classify,
         publish,
         opened,
@@ -376,84 +834,192 @@ struct Environment {
     stop_wait: Duration,
 }
 
-/// The watch over any Win32 surface. `make` builds it on the worker thread, as
-/// it must live on the thread that uses it.
-fn spawn<A: Win32, D: Copy + Send + 'static>(
-    environment: Environment,
-    make: impl FnOnce() -> A + Send + 'static,
-    mut resolve: impl FnMut(Device) -> Result<Option<String>, Code> + Send + 'static,
-    classify: impl Fn(&str) -> Option<D> + Send + 'static,
-    publish: impl Fn(Event<D>) + Send + 'static,
-    opened: impl FnOnce(Result<(), Code>) + Send + 'static,
-) -> Result<Watch, Code> {
-    let Environment {
-        owner,
-        clock,
-        stop_wait,
-    } = environment;
-    let control = Arc::new(Control {
-        stop: AtomicBool::new(false),
-        waker: Mutex::new(None),
-    });
-    let (done, finished) = sync_channel(1);
-    let worker_control = Arc::clone(&control);
-    let thread = thread::Builder::new()
-        .name("OpenBlade reactive input".into())
-        .spawn(move || {
-            let outcome = catch_unwind(AssertUnwindSafe(|| {
-                let mut window = Closing(Window::new(make(), owner));
-                match window.0.open() {
-                    Ok(waker) => {
-                        worker_control.attach(waker);
-                        opened(Ok(()));
-                        // A stop that came during the setup ends the watch before it listens.
-                        if !worker_control.stopped() {
-                            let mut router = Router {
-                                classify: &classify,
-                                resolve: &mut resolve,
-                                publish: &publish,
-                                clock,
-                                known: HashMap::new(),
-                            };
-                            let _ = window.0.pump(&mut |input| router.on(input));
-                        }
-                        true
-                    }
-                    Err(code) => {
-                        opened(Err(code));
-                        false
-                    }
-                }
-            }));
-            // A worker that panicked or ended on its own is reported.
-            if !matches!(outcome, Ok(false)) && !worker_control.stopped() {
-                let _ = catch_unwind(AssertUnwindSafe(|| publish(Event::Ended)));
-            }
-            let _ = done.send(());
-        })
-        .map_err(|error: io::Error| {
-            error
-                .raw_os_error()
-                .map_or(OUT_OF_MEMORY, |code| code as u32)
-        })?;
-    Ok(Watch {
-        control,
-        finished,
-        thread: Some(thread),
-        stop_wait,
-    })
+/// The sink of one process: the worker that currently serves subscribers.
+struct Hub {
+    current: Mutex<Option<Arc<Shared>>>,
 }
 
-impl Drop for Watch {
-    fn drop(&mut self) {
-        self.control.request_stop();
-        let Some(thread) = self.thread.take() else {
+impl Hub {
+    const fn new() -> Self {
+        Self {
+            current: Mutex::new(None),
+        }
+    }
+
+    /// Join the sink, starting it first when there is none. `make` builds the
+    /// Win32 surface on the worker thread, as it must live on the thread that
+    /// uses it, and `resolve` is how the worker names a device; a subscriber
+    /// that joins a running sink uses neither.
+    #[allow(clippy::too_many_arguments)]
+    fn subscribe<A: Win32, D: Copy + Send + 'static>(
+        &self,
+        environment: Environment,
+        make: impl FnOnce(Arc<AtomicBool>) -> A + Send + 'static,
+        resolve: impl FnMut(Device) -> Result<Option<String>, Code> + Send + 'static,
+        interest: Interest,
+        classify: impl Fn(&str) -> Option<D> + Send + 'static,
+        publish: impl Fn(Event<D>) + Send + 'static,
+        opened: impl FnOnce(Result<(), Code>) + Send + 'static,
+    ) -> Result<Watch, Code> {
+        let stop_wait = environment.stop_wait;
+        let mut listener: Box<dyn Listener> = Box::new(Typed {
+            interest,
+            classify: Box::new(classify),
+            publish: Box::new(publish),
+            known: HashMap::new(),
+        });
+        let mut opened: Opened = Box::new(opened);
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(shared) = current.as_ref().filter(|shared| shared.joinable()) {
+            match shared.join(interest, listener, opened) {
+                Ok((id, answer)) => {
+                    let watch = Watch {
+                        shared: Arc::clone(shared),
+                        id,
+                        stop_wait,
+                    };
+                    drop(current);
+                    if let Some((opened, result)) = answer {
+                        opened(result);
+                    }
+                    return Ok(watch);
+                }
+                Err((given_back, returned)) => (listener, opened) = (given_back, returned),
+            }
+        }
+        let shared = Shared::new();
+        // The first subscriber is in before the worker starts, so the sink is
+        // never empty while it sets up.
+        let Ok((id, _)) = shared.join(interest, listener, opened) else {
+            unreachable!("a new sink takes its first subscriber");
+        };
+        start_worker(&shared, environment, make, resolve)?;
+        *current = Some(Arc::clone(&shared));
+        Ok(Watch {
+            shared,
+            id,
+            stop_wait,
+        })
+    }
+}
+
+/// Start the worker of a sink. A thread that cannot be created leaves the sink
+/// closed, with nobody waiting on it.
+fn start_worker<A: Win32>(
+    shared: &Arc<Shared>,
+    environment: Environment,
+    make: impl FnOnce(Arc<AtomicBool>) -> A + Send + 'static,
+    resolve: impl FnMut(Device) -> Result<Option<String>, Code> + Send + 'static,
+) -> Result<(), Code> {
+    let (done, finished) = sync_channel(1);
+    let worker_shared = Arc::clone(shared);
+    let spawned = thread::Builder::new()
+        .name("OpenBlade reactive input".into())
+        .spawn(move || run(&worker_shared, &environment, make, resolve, &done));
+    match spawned {
+        Ok(thread) => {
+            *shared.worker.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Worker { finished, thread });
+            Ok(())
+        }
+        Err(error) => {
+            shared.state().closing = true;
+            Err(error
+                .raw_os_error()
+                .map_or(OUT_OF_MEMORY, |code| code as u32))
+        }
+    }
+}
+
+/// The worker: set up, serve, release.
+fn run<A: Win32>(
+    shared: &Arc<Shared>,
+    environment: &Environment,
+    make: impl FnOnce(Arc<AtomicBool>) -> A,
+    mut resolve: impl FnMut(Device) -> Result<Option<String>, Code>,
+    done: &SyncSender<()>,
+) {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let mut window = Window::new(make(Arc::clone(&shared.hid_wanted)), environment.owner);
+        window.hid = Arc::clone(&shared.hid_registered);
+        let mut window = Closing(window, Arc::clone(shared));
+        match window.0.open() {
+            Ok(waker) => {
+                shared.control.attach(waker);
+                resolve_setup(shared, &window.0, Ok(()));
+                // A stop that came during the setup ends the watch before it listens.
+                if !shared.control.stopped() {
+                    let mut dispatcher = Dispatcher {
+                        shared,
+                        resolve: &mut resolve,
+                        clock: environment.clock,
+                        names: HashMap::new(),
+                    };
+                    let _ = window.0.pump(&mut |input| dispatcher.on(input));
+                }
+                true
+            }
+            Err(code) => {
+                shared.close_to_subscribers();
+                resolve_setup(shared, &window.0, Err(code));
+                false
+            }
+        }
+    }));
+    // A worker that panicked or ended on its own is reported to everyone left,
+    // after its registration is released.
+    shared.close_to_subscribers();
+    if !matches!(outcome, Ok(false)) && !shared.control.stopped() {
+        for entry in shared.entries().iter() {
+            let _ = catch_unwind(AssertUnwindSafe(|| entry.listener().ended()));
+        }
+    }
+    let _ = done.send(());
+}
+
+/// Tell every subscriber that joined during the setup how it went, and add
+/// the HID entries for those that need them and are still there. Runs on the
+/// worker; the answers are given outside every lock.
+fn resolve_setup<A: Win32>(shared: &Shared, window: &Window<A>, result: Result<(), Code>) {
+    let handle = *window.handle();
+    let answers = {
+        let mut state = shared.state();
+        let pending = std::mem::take(&mut state.pending);
+        let Some(handle) = handle.filter(|_| result.is_ok()) else {
+            let answers: Vec<_> = pending
+                .into_iter()
+                .map(|pending| (pending.opened, result))
+                .collect();
+            drop(state);
+            for (opened, answer) in answers {
+                opened(answer);
+            }
             return;
         };
-        // Wait for the worker as long as managed does; one still inside Win32
-        // finishes on its own and releases its own window.
-        if self.finished.recv_timeout(self.stop_wait).is_ok() {
-            let _ = thread.join();
+        let registrar = window.api.hid_registrar();
+        state.setup = Setup::Open {
+            window: handle,
+            registrar: Arc::clone(&registrar),
+        };
+        let mut answers = Vec::with_capacity(pending.len());
+        for Pending { id, hid, opened } in pending {
+            let present = state.entries.iter().any(|entry| entry.id == id);
+            let answer = if hid && present {
+                shared.register_hid(handle, &registrar)
+            } else {
+                Ok(())
+            };
+            if answer.is_err() {
+                shared.remove(&mut state, id);
+            }
+            answers.push((opened, answer));
         }
+        if Shared::close_if_empty(&mut state) {
+            shared.control.request_stop();
+        }
+        answers
+    };
+    for (opened, answer) in answers {
+        opened(answer);
     }
 }

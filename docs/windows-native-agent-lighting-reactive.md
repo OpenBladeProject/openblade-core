@@ -35,7 +35,10 @@ sink) and `tools/openblade-windows-host/src/session_native/lighting/reactive/`
   `RIDEV_INPUTSINK`, so keys are seen whatever window has the focus, and with
   `RIDEV_DEVNOTIFY`, so keyboards arriving and leaving are heard. Raw Input
   cannot delay, change or consume a key. The role shares nothing with the
-  function-row `WH_KEYBOARD_LL` hook, so neither can hold up the other.
+  function-row `WH_KEYBOARD_LL` hook, so neither can hold up the other. The
+  sink is the process's one Raw Input sink, which the role subscribes to
+  (`watch_keyboards`) beside any other Agent role that needs Raw Input, such as
+  the special keys (see "One sink, several subscribers" below).
 - **Exact internal keyboard.** A packet's device handle is resolved once to its
   device name and classified by `KeyboardModel::from_device_path`, the port of
   managed's `ClassifyPath` (the `&MI_01` collection and the model's own VID and
@@ -79,8 +82,17 @@ sink) and `tools/openblade-windows-host/src/session_native/lighting/reactive/`
   is still stuck, it still holds the token, so a new sink fails with
   `ERROR_BUSY` (reported as `WatchFailed`) and is retried, instead of
   registering under a worker that would then remove the new entry. Any other
-  component of the Agent that registers keyboard 1/6, such as a future native
-  SnapTap delivery monitor, must go through the same owner.
+  component of the Agent that registers keyboard 1/6 must go through the same
+  owner, which means subscribing to the sink.
+- **One sink, several subscribers.** The role is one subscriber of the sink in
+  `reactive_input`. The first subscriber starts the worker and registers, later
+  ones join the running sink, and the registration is removed once, after the
+  last subscriber has left (never while one remains, because `RIDEV_REMOVE` is
+  process-wide). Each subscriber names its own devices with its own `classify`;
+  the worker resolves each device name once for all of them. This role's
+  behaviour is unchanged by it: it subscribes to keyboard packets only, hears no
+  HID report and no reset, and its callback and `opened` contract are as
+  before. A panic in another subscriber's callback ends that subscriber alone.
 - **Stop.** The supervisor starts the sink and returns before the Win32 setup
   finishes, then waits for the setup result beside the stop, so a message loop
   that hangs cannot block the Agent's stop. Stopping asks the worker to close

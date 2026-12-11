@@ -240,6 +240,8 @@ async fn supervise<W>(
                 Event::Key(key) => {
                     feed.press(epoch, key.device, key.make_code, key.flags, key.observed);
                 }
+                // A subscriber of keys alone is told nothing else.
+                Event::Hid(_) | Event::Reset(_) => (),
                 Event::Ended => signals.ended.notify_one(),
             })
         };

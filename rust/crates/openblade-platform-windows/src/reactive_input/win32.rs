@@ -3,20 +3,20 @@
 //! thread that created the window, which owns it until `Window::close`.
 //!
 //! The window procedure only reads: a `WM_INPUT` packet is copied out and
-//! handed to the router, the system's own handling still runs for it
+//! handed to the dispatcher, the system's own handling still runs for it
 //! (`DefWindowProcW`), and no key is ever consumed. It never unwinds into
-//! Windows. A panic in the router is caught there and ends the loop.
+//! Windows. A panic in the dispatcher is caught there and ends the loop.
 #![allow(unsafe_code)]
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::c_void,
     mem::size_of,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr::{null, null_mut},
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
 
@@ -28,24 +28,32 @@ use windows_sys::Win32::{
     },
     UI::{
         Input::{
-            GetRawInputData, GetRawInputDeviceInfoW, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
+            GetRawInputData, GetRawInputDeviceInfoW, HRAWINPUT, RAWHID, RAWINPUT, RAWINPUTDEVICE,
             RAWINPUTHEADER, RAWKEYBOARD, RID_HEADER, RID_INPUT, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK,
-            RIDEV_REMOVE, RIDI_DEVICENAME, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
+            RIDEV_PAGEONLY, RIDEV_REMOVE, RIDI_DEVICENAME, RIM_TYPEHID, RIM_TYPEKEYBOARD,
+            RegisterRawInputDevices,
         },
         WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-            HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, TranslateMessage,
-            UnregisterClassW, WM_CLOSE, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WNDCLASSEXW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageTime,
+            GetMessageW, HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
+            TranslateMessage, UnregisterClassW, WM_CLOSE, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
+            WNDCLASSEXW,
         },
     },
 };
 
-use super::{Code, Device, Input, Poster, Win32};
+use super::{Code, Device, Input, Poster, Registrar, Report, Win32};
 
 /// `HID_USAGE_PAGE_GENERIC` and `HID_USAGE_GENERIC_KEYBOARD`: only keyboards
 /// are registered, not the whole generic desktop page.
 const USAGE_PAGE: u16 = 0x01;
 const USAGE_KEYBOARD: u16 = 0x06;
+/// `HID_USAGE_PAGE_CONSUMER`. With the generic desktop page, registered whole,
+/// it carries the Razer Fn-layer collections (managed registers the same two
+/// pages).
+const USAGE_PAGE_CONSUMER: u16 = 0x0C;
+/// Managed `MaximumRawInputBytes`: no packet is read beyond it.
+const MAX_PACKET_BYTES: u32 = 64 * 1024;
 /// Managed refuses a device name longer than this.
 const MAX_NAME_CHARACTERS: u32 = 4096;
 /// `ERROR_INTERNAL_ERROR`, for a loop that ended because a callback panicked.
@@ -63,6 +71,12 @@ thread_local! {
     static ROUTE: Cell<*mut c_void> = const { Cell::new(null_mut()) };
     /// A callback panicked: the loop must end.
     static FAULTED: Cell<bool> = const { Cell::new(false) };
+    /// Whether any subscriber wants Raw HID packets, for the loop that is
+    /// pumping on this thread. Unset, no packet is read as HID.
+    static HID_WANTED: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+    /// The bytes of the HID packet being read, kept between packets. Eight-byte
+    /// words, so the packet is aligned as `RAWINPUT` is.
+    static PACKET: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The user32 calls of one sink window.
@@ -70,13 +84,15 @@ pub(super) struct Native {
     module: HANDLE,
     /// The class name, which the window class and the window refer to.
     class: Vec<u16>,
+    hid_wanted: Arc<AtomicBool>,
 }
 
 impl Native {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(hid_wanted: Arc<AtomicBool>) -> Self {
         Self {
             module: null_mut(),
             class: Vec::new(),
+            hid_wanted,
         }
     }
 }
@@ -157,6 +173,7 @@ impl Win32 for Native {
         // it dispatches the messages that were sent to this thread's window
         // (WM_INPUT_DEVICE_CHANGE arrives that way) from inside the call.
         ROUTE.set((&raw mut route).cast::<c_void>());
+        HID_WANTED.replace(Some(Arc::clone(&self.hid_wanted)));
         let _unrouted = Unrouted;
         loop {
             let mut message = MSG::default();
@@ -178,17 +195,31 @@ impl Win32 for Native {
         }
     }
 
-    fn remove_input(&mut self) {
+    fn remove_input(&mut self, hid: bool) {
         // A registration is removed with no target window.
-        let device = RAWINPUTDEVICE {
+        let keyboard = RAWINPUTDEVICE {
             usUsagePage: USAGE_PAGE,
             usUsage: USAGE_KEYBOARD,
             dwFlags: RIDEV_REMOVE,
             hwndTarget: null_mut(),
         };
-        // SAFETY: one live descriptor of the stated size. A failure leaves
+        let pages = [USAGE_PAGE, USAGE_PAGE_CONSUMER].map(|page| RAWINPUTDEVICE {
+            usUsagePage: page,
+            usUsage: 0,
+            dwFlags: RIDEV_REMOVE | RIDEV_PAGEONLY,
+            hwndTarget: null_mut(),
+        });
+        let devices = [keyboard, pages[0], pages[1]];
+        let count = if hid { devices.len() } else { 1 };
+        // SAFETY: live descriptors of the stated size. A failure leaves
         // nothing to retry: the registration dies with the window.
-        unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) };
+        unsafe {
+            RegisterRawInputDevices(
+                devices.as_ptr(),
+                count as u32,
+                size_of::<RAWINPUTDEVICE>() as u32,
+            )
+        };
     }
 
     fn destroy_window(&mut self, window: isize) {
@@ -208,6 +239,34 @@ impl Win32 for Native {
             unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
         })
     }
+
+    fn hid_registrar(&self) -> Registrar {
+        Arc::new(|window| {
+            // Managed's two page-only registrations, to the same window as the
+            // keyboard. They add entries and replace none.
+            let devices = [USAGE_PAGE, USAGE_PAGE_CONSUMER].map(|page| RAWINPUTDEVICE {
+                usUsagePage: page,
+                usUsage: 0,
+                dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY | RIDEV_PAGEONLY,
+                hwndTarget: window as HWND,
+            });
+            // SAFETY: live descriptors of the stated size; the window exists
+            // while its sink takes subscribers, which is the only time this is
+            // called.
+            let registered = unsafe {
+                RegisterRawInputDevices(
+                    devices.as_ptr(),
+                    devices.len() as u32,
+                    size_of::<RAWINPUTDEVICE>() as u32,
+                )
+            };
+            if registered == 0 {
+                // SAFETY: reads this thread's error of the call above.
+                return Err(unsafe { GetLastError() });
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Takes the callback out of reach when the pump ends, on every way out.
@@ -216,6 +275,7 @@ struct Unrouted;
 impl Drop for Unrouted {
     fn drop(&mut self) {
         ROUTE.set(null_mut());
+        HID_WANTED.replace(None);
     }
 }
 
@@ -241,9 +301,14 @@ unsafe extern "system" fn window_procedure(
 ) -> LRESULT {
     let handled = catch_unwind(AssertUnwindSafe(|| match message {
         WM_INPUT => {
-            if let Some(input) = read_key(lparam as HRAWINPUT) {
-                deliver(input);
-            }
+            let hid_wanted = HID_WANTED.with_borrow(|wanted| {
+                wanted
+                    .as_ref()
+                    .is_some_and(|wanted| wanted.load(Ordering::Acquire))
+            });
+            // SAFETY: reads the time of the message being handled.
+            let time = unsafe { GetMessageTime() } as u32;
+            read_packet(lparam as HRAWINPUT, hid_wanted, time, deliver);
             false
         }
         WM_INPUT_DEVICE_CHANGE => {
@@ -270,9 +335,12 @@ unsafe extern "system" fn window_procedure(
     }
 }
 
-/// The keyboard packet of a `WM_INPUT`, or `None` for any other packet or one
-/// that cannot be read.
-fn read_key(packet: HRAWINPUT) -> Option<Input> {
+/// What one `WM_INPUT` packet delivers: its keyboard key, or each report of
+/// its HID packet when somebody wants them. A packet that cannot be read, or
+/// is malformed, is a `Lost` for anyone who tracks HID state, because it may
+/// have hidden a transition. Mouse packets, and HID packets nobody wants, are
+/// not read beyond their header.
+fn read_packet(packet: HRAWINPUT, hid_wanted: bool, time: u32, mut emit: impl FnMut(Input)) {
     let header_size = size_of::<RAWINPUTHEADER>() as u32;
     let mut header = RAWINPUTHEADER::default();
     let mut size = header_size;
@@ -287,9 +355,33 @@ fn read_key(packet: HRAWINPUT) -> Option<Input> {
         )
     };
     // `read` is the number of bytes copied; `size` is the in/out buffer size.
-    if read == u32::MAX || read < header_size || header.dwType != RIM_TYPEKEYBOARD {
-        return None;
+    if read == u32::MAX || read < header_size {
+        if hid_wanted {
+            emit(Input::Lost { device: 0 });
+        }
+        return;
     }
+    let device = header.hDevice as Device;
+    let failed = match header.dwType {
+        RIM_TYPEKEYBOARD => match read_key(packet, &header, time) {
+            Some(key) => {
+                emit(key);
+                false
+            }
+            None => true,
+        },
+        RIM_TYPEHID => hid_wanted && !read_hid(packet, &header, &mut emit),
+        _ => false,
+    };
+    if failed && hid_wanted {
+        emit(Input::Lost { device });
+    }
+}
+
+/// The keyboard packet of a `WM_INPUT` whose header was read, or `None` for a
+/// packet that cannot be read.
+fn read_key(packet: HRAWINPUT, header: &RAWINPUTHEADER, time: u32) -> Option<Input> {
+    let header_size = size_of::<RAWINPUTHEADER>() as u32;
     let mut raw = RAWINPUT::default();
     let mut size = size_of::<RAWINPUT>() as u32;
     // SAFETY: the system fills at most `size` bytes of `raw`.
@@ -313,6 +405,72 @@ fn read_key(packet: HRAWINPUT) -> Option<Input> {
         device: header.hDevice as Device,
         make_code: keyboard.MakeCode,
         flags: keyboard.Flags,
+        virtual_key: keyboard.VKey,
+        time,
+    })
+}
+
+/// Emit each report of a HID packet whose header was read. Managed's checks:
+/// a packet larger than [`MAX_PACKET_BYTES`], one with no report or an empty
+/// one, or one shorter than its own sizes say, is malformed (`false`).
+fn read_hid(packet: HRAWINPUT, header: &RAWINPUTHEADER, emit: &mut impl FnMut(Input)) -> bool {
+    let header_size = size_of::<RAWINPUTHEADER>();
+    let hid_header = size_of::<u32>() * 2;
+    let total = header.dwSize as usize;
+    if total < header_size + hid_header || total > MAX_PACKET_BYTES as usize {
+        return false;
+    }
+    PACKET.with_borrow_mut(|words| {
+        words.resize(total.div_ceil(size_of::<u64>()), 0);
+        let mut size = total as u32;
+        // SAFETY: the buffer holds at least `size` bytes, aligned for a
+        // `RAWINPUT`; the system fills at most `size` of them.
+        let read = unsafe {
+            GetRawInputData(
+                packet,
+                RID_INPUT,
+                words.as_mut_ptr().cast(),
+                &mut size,
+                header_size as u32,
+            )
+        };
+        if read == u32::MAX || (read as usize) < header_size + hid_header {
+            return false;
+        }
+        // SAFETY: at least a `RAWINPUTHEADER` and a `RAWHID` header were
+        // copied (checked above), into a buffer aligned for both.
+        let (report_size, count) = unsafe {
+            let hid = words
+                .as_ptr()
+                .cast::<u8>()
+                .add(header_size)
+                .cast::<RAWHID>();
+            ((*hid).dwSizeHid as usize, (*hid).dwCount as usize)
+        };
+        let Some(bytes) = report_size.checked_mul(count) else {
+            return false;
+        };
+        if report_size == 0
+            || count == 0
+            || bytes > MAX_PACKET_BYTES as usize
+            || header_size + hid_header + bytes > read as usize
+        {
+            return false;
+        }
+        // SAFETY: `read` bytes were copied and the reports lie within them.
+        let reports = unsafe {
+            std::slice::from_raw_parts(
+                words.as_ptr().cast::<u8>().add(header_size + hid_header),
+                bytes,
+            )
+        };
+        for report in reports.chunks_exact(report_size) {
+            emit(Input::Hid {
+                device: header.hDevice as Device,
+                report: Report::new(report),
+            });
+        }
+        true
     })
 }
 

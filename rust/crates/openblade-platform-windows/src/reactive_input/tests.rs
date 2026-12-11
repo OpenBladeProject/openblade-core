@@ -11,8 +11,8 @@ use std::{
 };
 
 use super::{
-    BUSY, Code, Device, Environment, Event, Input, Key, Owner, Poster, Router, Watch, Win32,
-    Window, spawn,
+    BUSY, Code, Device, Dispatcher, Environment, Event, Hid, Hub, Input, Interest, Key, Listener,
+    Names, Owner, Poster, Registrar, Report, Reset, Shared, Typed, Watch, Win32, Window,
 };
 
 /// A registration owner of this test alone, as the process has one.
@@ -101,6 +101,9 @@ struct Fake {
     held_at_removal: Option<Owner>,
     /// The class registration waits for this, like a Win32 that never answers.
     hold_setup: Option<Receiver<()>>,
+    /// The loop waits for this before it delivers its inputs, so a test can add
+    /// subscribers first.
+    gate: Option<Receiver<()>>,
 }
 
 impl Fake {
@@ -111,6 +114,7 @@ impl Fake {
             inputs: Vec::new(),
             pump: Pump::UntilClosed,
             hold_setup: None,
+            gate: None,
             held_at_removal: None,
         }
     }
@@ -144,6 +148,9 @@ impl Win32 for Fake {
 
     fn pump(&mut self, on: &mut dyn FnMut(Input)) -> Result<(), Code> {
         self.log.push("pump");
+        if let Some(gate) = self.gate.take() {
+            let _ = gate.recv_timeout(WAIT);
+        }
         for input in self.inputs.drain(..) {
             on(input);
         }
@@ -161,14 +168,18 @@ impl Win32 for Fake {
         }
     }
 
-    fn remove_input(&mut self) {
+    fn remove_input(&mut self, hid: bool) {
         if let Some(owner) = self.held_at_removal {
             assert!(
                 owner.load(Ordering::SeqCst),
                 "the owner was given back early"
             );
         }
-        self.log.push("remove_input");
+        self.log.push(if hid {
+            "remove_input_and_hid"
+        } else {
+            "remove_input"
+        });
     }
 
     fn destroy_window(&mut self, window: isize) {
@@ -187,6 +198,16 @@ impl Win32 for Fake {
             log.post();
         })
     }
+
+    fn hid_registrar(&self) -> Registrar {
+        let log = Arc::clone(&self.log);
+        let fail = self.fail == Some("register_hid");
+        Arc::new(move |window| {
+            assert_eq!(window, WINDOW);
+            log.push("register_hid");
+            if fail { Err(9) } else { Ok(()) }
+        })
+    }
 }
 
 fn key(device: Device) -> Input {
@@ -194,6 +215,16 @@ fn key(device: Device) -> Input {
         device,
         make_code: 0x1E,
         flags: 0,
+        virtual_key: 0x41,
+        time: 77,
+    }
+}
+
+/// An Fn-layer report of the wanted keyboard.
+fn hid(device: Device) -> Input {
+    Input::Hid {
+        device,
+        report: Report::new(&[0x04, 0x0A, 0xD3]),
     }
 }
 
@@ -294,14 +325,14 @@ fn the_waker_posts_to_the_window_until_it_is_closed() {
 // The router.
 
 struct Routed {
-    events: Mutex<Vec<Event<u8>>>,
+    events: Arc<Mutex<Vec<Event<u8>>>>,
     resolved: Mutex<Vec<Device>>,
 }
 
 impl Routed {
     fn new() -> Self {
         Self {
-            events: Mutex::default(),
+            events: Arc::default(),
             resolved: Mutex::default(),
         }
     }
@@ -309,23 +340,44 @@ impl Routed {
     fn run(
         &self,
         inputs: &[Input],
+        resolve: impl FnMut(Device) -> Result<Option<String>, Code>,
+        classify: impl Fn(&str) -> Option<u8> + Send + 'static,
+    ) {
+        self.run_as(Interest::KEYS, inputs, resolve, classify);
+    }
+
+    fn run_as(
+        &self,
+        interest: Interest,
+        inputs: &[Input],
         mut resolve: impl FnMut(Device) -> Result<Option<String>, Code>,
-        classify: impl Fn(&str) -> Option<u8>,
+        classify: impl Fn(&str) -> Option<u8> + Send + 'static,
     ) {
         let mut recorded = |device| {
             self.resolved.lock().unwrap().push(device);
             resolve(device)
         };
-        let publish = |event| self.events.lock().unwrap().push(event);
-        let mut router = Router {
-            classify: &classify,
-            resolve: &mut recorded,
-            publish: &publish,
-            clock,
+        let events = Arc::clone(&self.events);
+        let mut typed = Typed {
+            interest,
+            classify: Box::new(classify),
+            publish: Box::new(move |event| events.lock().unwrap().push(event)),
             known: std::collections::HashMap::new(),
         };
+        let mut names = std::collections::HashMap::new();
         for input in inputs {
-            router.on(*input);
+            // The dispatcher forgets a changed device's name before any subscriber hears.
+            if let Input::DeviceChange(device) = input {
+                names.remove(device);
+            }
+            typed.input(
+                *input,
+                &mut Names {
+                    resolve: &mut recorded,
+                    known: &mut names,
+                },
+                clock,
+            );
         }
     }
 
@@ -346,6 +398,8 @@ fn a_key_of_a_named_device_is_published_with_its_scan_code_flags_and_timestamp()
             device: KEYBOARD,
             make_code: 0x1E,
             flags: 2,
+            virtual_key: 0x41,
+            time: 77,
         }],
         resolve,
         classify,
@@ -356,6 +410,8 @@ fn a_key_of_a_named_device_is_published_with_its_scan_code_flags_and_timestamp()
             device: WANTED,
             make_code: 0x1E,
             flags: 2,
+            virtual_key: 0x41,
+            message_time: 77,
             observed: 42,
         })]
     );
@@ -477,26 +533,47 @@ fn start_with(
     owner: Owner,
     on_event: impl Fn(&Event<u8>) + Send + 'static,
 ) -> Started {
+    start_in(
+        &Hub::new(),
+        Interest::KEYS,
+        fake,
+        stop_wait,
+        owner,
+        on_event,
+    )
+}
+
+/// A subscriber of `hub`; the first one starts the sink with `fake`.
+fn start_in(
+    hub: &Hub,
+    interest: Interest,
+    fake: Fake,
+    stop_wait: Duration,
+    owner: Owner,
+    on_event: impl Fn(&Event<u8>) + Send + 'static,
+) -> Started {
     let (events_tx, events) = channel();
     let (opened_tx, opened) = channel();
-    let watch = spawn(
-        Environment {
-            owner,
-            clock,
-            stop_wait,
-        },
-        move || fake,
-        resolve,
-        classify,
-        move |event| {
-            on_event(&event);
-            let _ = events_tx.send(event);
-        },
-        move |result| {
-            let _ = opened_tx.send(result);
-        },
-    )
-    .unwrap();
+    let watch = hub
+        .subscribe(
+            Environment {
+                owner,
+                clock,
+                stop_wait,
+            },
+            move |_| fake,
+            resolve,
+            interest,
+            classify,
+            move |event| {
+                on_event(&event);
+                let _ = events_tx.send(event);
+            },
+            move |result| {
+                let _ = opened_tx.send(result);
+            },
+        )
+        .unwrap();
     Started {
         watch,
         events,
@@ -526,6 +603,8 @@ fn a_stop_ends_the_loop_unregisters_and_reports_no_end() {
             device: WANTED,
             make_code: 0x1E,
             flags: 0,
+            virtual_key: 0x41,
+            message_time: 77,
             observed: 42,
         }))
     );
@@ -788,4 +867,554 @@ fn a_new_sink_cannot_register_while_a_detached_one_still_holds_the_entry() {
         "{:?}",
         third_log.calls()
     );
+}
+
+// Several subscribers, one sink.
+
+/// Everything a subscriber was told, in order, from a channel.
+fn heard(events: &Receiver<Event<u8>>, count: usize) -> Vec<Event<u8>> {
+    (0..count)
+        .map(|_| events.recv_timeout(WAIT).expect("an event"))
+        .collect()
+}
+
+fn named_key() -> Event<u8> {
+    Event::Key(Key {
+        device: WANTED,
+        make_code: 0x1E,
+        flags: 0,
+        virtual_key: 0x41,
+        message_time: 77,
+        observed: 42,
+    })
+}
+
+#[test]
+fn two_subscribers_each_hear_the_keys_and_one_leaving_leaves_the_other_registered() {
+    let hub = Hub::new();
+    let owner = owner();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let first = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            inputs: vec![key(KEYBOARD)],
+            gate: Some(gate),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner,
+        |_| (),
+    );
+    assert_eq!(first.opened.recv_timeout(WAIT), Ok(Ok(())));
+    // The second joins the running sink: its own Win32 surface is never used,
+    // and it is told at once that the sink is open.
+    let spare = Arc::new(Log::default());
+    let second = start_in(&hub, Interest::KEYS, Fake::new(&spare), WAIT, owner, |_| ());
+    assert_eq!(second.opened.recv_timeout(WAIT), Ok(Ok(())));
+    assert!(spare.calls().is_empty());
+    open.send(()).unwrap();
+    assert_eq!(heard(&first.events, 1), [named_key()]);
+    assert_eq!(heard(&second.events, 1), [named_key()]);
+
+    drop(first.watch);
+    // The other subscriber still has its registration and the owner.
+    assert!(!log.calls().contains(&"remove_input"), "{:?}", log.calls());
+    assert!(owner.load(Ordering::SeqCst));
+    drop(second.watch);
+    assert_eq!(
+        log.calls(),
+        [
+            "register_class",
+            "create_window",
+            "register_input",
+            "pump",
+            "post",
+            "remove_input",
+            "destroy_window",
+            "unregister_class",
+        ]
+    );
+    assert!(!owner.load(Ordering::SeqCst));
+}
+
+#[test]
+fn the_registration_is_removed_once_after_the_last_subscriber_whichever_leaves_last() {
+    for first_leaves_first in [true, false] {
+        let hub = Hub::new();
+        let log = Arc::new(Log::default());
+        let first = start_in(&hub, Interest::KEYS, Fake::new(&log), WAIT, owner(), |_| ());
+        let second = start_in(&hub, Interest::KEYS, Fake::new(&log), WAIT, owner(), |_| ());
+        assert_eq!(first.opened.recv_timeout(WAIT), Ok(Ok(())));
+        assert_eq!(second.opened.recv_timeout(WAIT), Ok(Ok(())));
+        let (earlier, later) = if first_leaves_first {
+            (first.watch, second.watch)
+        } else {
+            (second.watch, first.watch)
+        };
+        drop(earlier);
+        assert!(!log.calls().contains(&"remove_input"));
+        drop(later);
+        let calls = log.calls();
+        assert_eq!(
+            calls.iter().filter(|call| **call == "remove_input").count(),
+            1
+        );
+        assert_eq!(calls.iter().filter(|call| **call == "post").count(), 1);
+    }
+}
+
+#[test]
+fn a_subscriber_that_joins_during_the_setup_is_answered_with_the_first() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (release, hold) = channel();
+    let first = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            hold_setup: Some(hold),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    let second = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert!(second.opened.try_recv().is_err());
+    release.send(()).unwrap();
+    assert_eq!(first.opened.recv_timeout(WAIT), Ok(Ok(())));
+    assert_eq!(second.opened.recv_timeout(WAIT), Ok(Ok(())));
+    assert_eq!(
+        log.calls()
+            .iter()
+            .filter(|call| **call == "register_input")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_failed_setup_is_reported_to_every_subscriber_that_waited_for_it() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (release, hold) = channel();
+    let first = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            fail: Some("register_input"),
+            hold_setup: Some(hold),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    let second = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    release.send(()).unwrap();
+    assert_eq!(first.opened.recv_timeout(WAIT), Ok(Err(7)));
+    assert_eq!(second.opened.recv_timeout(WAIT), Ok(Err(7)));
+    assert!(!log.calls().contains(&"register_hid"));
+    no_more(&first.events);
+    no_more(&second.events);
+}
+
+#[test]
+fn a_subscriber_after_a_failed_setup_starts_a_sink_of_its_own() {
+    let hub = Hub::new();
+    let owner = owner();
+    let failed_log = Arc::new(Log::default());
+    let failed = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            fail: Some("create_window"),
+            ..Fake::new(&failed_log)
+        },
+        WAIT,
+        owner,
+        |_| (),
+    );
+    assert_eq!(failed.opened.recv_timeout(WAIT), Ok(Err(7)));
+    failed_log.until("unregister_class");
+    let log = Arc::new(Log::default());
+    let next = start_in(&hub, Interest::KEYS, Fake::new(&log), WAIT, owner, |_| ());
+    assert_eq!(next.opened.recv_timeout(WAIT), Ok(Ok(())));
+    assert!(log.calls().contains(&"register_input"));
+}
+
+#[test]
+fn a_sink_that_is_closing_takes_no_subscriber_and_its_successor_waits_for_the_owner() {
+    let hub = Hub::new();
+    let owner = owner();
+    let first_log = Arc::new(Log::default());
+    let (release, busy) = channel();
+    let first = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            pump: Pump::Busy(busy),
+            ..Fake::new(&first_log)
+        },
+        Duration::from_millis(50),
+        owner,
+        |_| (),
+    );
+    assert_eq!(first.opened.recv_timeout(WAIT), Ok(Ok(())));
+    first_log.until("pump");
+    drop(first.watch);
+    // The old worker is detached and still holds the entry. A new subscriber
+    // must not join it: it starts its own sink, which is refused as busy.
+    let second_log = Arc::new(Log::default());
+    let second = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake::new(&second_log),
+        WAIT,
+        owner,
+        |_| (),
+    );
+    assert_eq!(second.opened.recv_timeout(WAIT), Ok(Err(BUSY)));
+    drop(second.watch);
+    release.send(()).unwrap();
+    first_log.until("unregister_class");
+}
+
+#[test]
+fn hid_subscribers_add_the_page_only_entries_once_and_they_go_with_the_sink() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let keys = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            inputs: vec![
+                key(KEYBOARD),
+                hid(KEYBOARD),
+                hid(OTHER),
+                Input::Lost { device: KEYBOARD },
+                Input::Lost { device: OTHER },
+                Input::Lost { device: 0 },
+                Input::DeviceChange(OTHER),
+            ],
+            gate: Some(gate),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    // Nobody wants HID yet: the keyboard registration alone.
+    assert!(!log.calls().contains(&"register_hid"));
+    let spare = Arc::new(Log::default());
+    let first = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&spare),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(first.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let second = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&spare),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(second.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let registered = |calls: Vec<&str>| calls.iter().filter(|c| **c == "register_hid").count();
+    assert_eq!(registered(log.calls()), 1);
+    open.send(()).unwrap();
+
+    assert_eq!(heard(&first.events, 5), layers_heard());
+    assert_eq!(heard(&second.events, 5), layers_heard());
+    // A subscriber of keys alone hears no HID report and no reset.
+    assert_eq!(heard(&keys.events, 1), [named_key()]);
+    no_more(&keys.events);
+
+    // The entries stay while anyone remains, and go with the last.
+    drop(first.watch);
+    drop(second.watch);
+    assert!(!log.calls().contains(&"remove_input_and_hid"));
+    drop(keys.watch);
+    let calls = log.calls();
+    assert_eq!(
+        calls[calls.len() - 3..],
+        ["remove_input_and_hid", "destroy_window", "unregister_class"]
+    );
+}
+
+/// What a subscriber of keys and HID hears of the inputs of the HID test.
+fn layers_heard() -> Vec<Event<u8>> {
+    vec![
+        named_key(),
+        Event::Hid(Hid {
+            device: WANTED,
+            report: Report::new(&[0x04, 0x0A, 0xD3]),
+        }),
+        Event::Reset(Reset::PacketFailed),
+        Event::Reset(Reset::PacketFailed),
+        Event::Reset(Reset::DeviceChanged),
+    ]
+}
+
+#[test]
+fn a_hid_subscriber_that_joins_during_the_setup_adds_the_entries_after_it() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (release, hold) = channel();
+    let keys = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            hold_setup: Some(hold),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    let layers = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert!(layers.opened.try_recv().is_err());
+    release.send(()).unwrap();
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    assert_eq!(layers.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let calls = log.calls();
+    let at = |name| calls.iter().position(|call| *call == name).unwrap();
+    assert!(at("register_input") < at("register_hid"));
+    assert_eq!(
+        calls.iter().filter(|call| **call == "register_hid").count(),
+        1
+    );
+}
+
+#[test]
+fn a_hid_registration_that_fails_fails_only_the_subscriber_that_needed_it() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let keys = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            fail: Some("register_hid"),
+            inputs: vec![key(KEYBOARD)],
+            gate: Some(gate),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let layers = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(layers.opened.recv_timeout(WAIT), Ok(Err(9)));
+    open.send(()).unwrap();
+    // The sink and its other subscriber go on, with no HID entries to remove.
+    assert_eq!(heard(&keys.events, 1), [named_key()]);
+    no_more(&layers.events);
+    drop(layers.watch);
+    drop(keys.watch);
+    assert!(log.calls().contains(&"remove_input"));
+    assert!(!log.calls().contains(&"remove_input_and_hid"));
+}
+
+#[test]
+fn a_subscriber_whose_callback_panics_ends_alone_and_the_others_go_on() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let panicking = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            inputs: vec![key(KEYBOARD), key(KEYBOARD)],
+            gate: Some(gate),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |event| assert!(matches!(event, Event::Ended), "the callback panics"),
+    );
+    let steady = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    open.send(()).unwrap();
+    assert_eq!(panicking.events.recv_timeout(WAIT), Ok(Event::Ended));
+    // Both keys reach the subscriber that did not panic, and the sink stays up.
+    assert_eq!(heard(&steady.events, 2), [named_key(), named_key()]);
+    // The one that panicked is gone from the sink: it hears nothing more.
+    no_more(&panicking.events);
+    assert!(!log.calls().contains(&"post"));
+    drop(panicking.watch);
+    assert!(!log.calls().contains(&"remove_input"));
+    drop(steady.watch);
+    assert!(log.calls().contains(&"remove_input"));
+}
+
+#[test]
+fn a_loop_that_ends_alone_ends_every_subscriber() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let first = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            pump: Pump::EndsAlone,
+            gate: Some(gate),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    let second = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    open.send(()).unwrap();
+    assert_eq!(first.events.recv_timeout(WAIT), Ok(Event::Ended));
+    assert_eq!(second.events.recv_timeout(WAIT), Ok(Event::Ended));
+    // Ended after the registration is released, so a restart can register.
+    let calls = log.until("unregister_class");
+    assert!(calls.contains(&"remove_input_and_hid"));
+}
+
+#[test]
+fn the_names_are_resolved_once_for_all_subscribers() {
+    let shared = Shared::new();
+    let events: Vec<Arc<Mutex<Vec<Event<u8>>>>> = (0..2).map(|_| Arc::default()).collect();
+    for sink in &events {
+        let sink = Arc::clone(sink);
+        let listener = Typed {
+            interest: Interest::KEYS,
+            classify: Box::new(classify),
+            publish: Box::new(move |event| sink.lock().unwrap().push(event)),
+            known: std::collections::HashMap::new(),
+        };
+        assert!(
+            shared
+                .join(Interest::KEYS, Box::new(listener), Box::new(|_| ()))
+                .is_ok()
+        );
+    }
+    let resolved = Mutex::new(Vec::new());
+    let mut recorded = |device| {
+        resolved.lock().unwrap().push(device);
+        resolve(device)
+    };
+    let mut dispatcher = Dispatcher {
+        shared: &shared,
+        resolve: &mut recorded,
+        clock,
+        names: std::collections::HashMap::new(),
+    };
+    for input in [key(KEYBOARD), key(KEYBOARD), key(OTHER)] {
+        dispatcher.on(input);
+    }
+    for sink in &events {
+        assert_eq!(sink.lock().unwrap().len(), 2);
+    }
+    assert_eq!(*resolved.lock().unwrap(), [KEYBOARD, OTHER]);
+}
+
+#[test]
+fn a_report_keeps_its_first_bytes_only() {
+    let long: Vec<u8> = (0..40).collect();
+    assert_eq!(Report::new(&long).bytes(), &long[..super::REPORT_BYTES]);
+    assert_eq!(Report::new(&[4, 10]).bytes(), [4, 10]);
+    assert!(Report::new(&[]).bytes().is_empty());
+}
+
+#[test]
+fn a_closing_sink_hands_a_joining_listener_back() {
+    let shared = Shared::new();
+    shared.close_to_subscribers();
+    let listener = Typed {
+        interest: Interest::KEYS,
+        classify: Box::new(classify),
+        publish: Box::new(|_: Event<u8>| ()),
+        known: std::collections::HashMap::new(),
+    };
+    assert!(
+        shared
+            .join(Interest::KEYS, Box::new(listener), Box::new(|_| ()))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_device_that_changes_is_named_again_by_every_subscriber() {
+    let shared = Shared::new();
+    let events: Arc<Mutex<Vec<Event<u8>>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    let listener = Typed {
+        interest: Interest::KEYS,
+        classify: Box::new(classify),
+        publish: Box::new(move |event| sink.lock().unwrap().push(event)),
+        known: std::collections::HashMap::new(),
+    };
+    assert!(
+        shared
+            .join(Interest::KEYS, Box::new(listener), Box::new(|_| ()))
+            .is_ok()
+    );
+    // The handle first names the wanted keyboard, then another device.
+    let mut names = ["keyboard", "other"].into_iter();
+    let mut resolve = move |_| Ok(names.next().map(str::to_owned));
+    let mut dispatcher = Dispatcher {
+        shared: &shared,
+        resolve: &mut resolve,
+        clock,
+        names: std::collections::HashMap::new(),
+    };
+    for input in [key(KEYBOARD), Input::DeviceChange(KEYBOARD), key(KEYBOARD)] {
+        dispatcher.on(input);
+    }
+    assert_eq!(events.lock().unwrap().len(), 1);
 }
