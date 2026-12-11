@@ -135,4 +135,54 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Null(journal.Journal);
         Assert.False(context.Runtime.GetStatus().WritesBlocked);
     }
+
+    // Only a GPU the device publishes as non-writable drops the saved tuning
+    // from the state match. With writable tuning, or with tuning withdrawn (an
+    // experimental pause), the landing has none of the saved offsets, so the
+    // baseline-less retry stays blocked and keeps its journal, as before.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecoverHyperBoostRestore_WritableOrWithdrawnGpuTuningStillNeedsItsOffsets(
+        bool writable)
+    {
+        HyperBoostOwnershipJournal pending = CreateRestorePendingJournal(
+            FanControlSettings.Default,
+            recoveryBaseline: null) with
+        {
+            RestorePowerSource = PowerSource.PluggedIn,
+            RestoreIntent = new HyperBoostRestoreIntent(
+                PerformancePreset.Performance,
+                CustomPerformance: null,
+                new GpuClockTuningSettings(true, new GpuClockOffsetSettings(100, 200)),
+                FanControlSettings.Default),
+        };
+        var journal = new RecordingHyperBoostOwnershipJournalStore
+        {
+            Journal = pending,
+            AllowsExplicitRecoveryBaselineCapture = true,
+        };
+        TestContext context = CreateContext(
+            true,
+            initialPowerSource: PowerSource.PluggedIn,
+            hyperBoostPadDiscoverySource: new FixedCoolingPadDiscoverySource(
+                CoolingPadConnectionState.Absent),
+            hyperBoostOwnershipJournalStore: journal);
+        ConfigurePadlessHyperBoost(context);
+        context.Device.Capabilities = context.Device.Capabilities with
+        {
+            GpuOverclock = writable ? StepLessGpuCapabilities().GpuOverclock : null,
+        };
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        int gpuWrites = context.Device.GpuClockSetCalls;
+        int performanceWrites = context.Device.PerformanceWrites.Count;
+
+        ControlOperationResult result = await context.Runtime.RecoverHyperBoostRestoreAsync(
+            CancellationToken.None);
+
+        Assert.True(result.Status == ControlOperationStatus.Blocked, result.Message);
+        Assert.Equal(performanceWrites, context.Device.PerformanceWrites.Count);
+        Assert.Equal(gpuWrites, context.Device.GpuClockSetCalls);
+        Assert.Equal(pending, journal.Journal);
+    }
 }
