@@ -182,13 +182,28 @@ public sealed partial class ServiceControlRuntime
         }
         PowerSource source = delegated ? powerStateProvider.CapturePowerSource()
             : await ResolveCurrentPowerSourceAsync(token).ConfigureAwait(false);
-        return new(exact, !FanControllerAdmissionUnsafe(current), delegated || source != PowerSource.ExternalUnknown,
+        // Only a block that stands for a write that may be unresolved is an
+        // unresolved transaction. Any other block, such as an unclassified
+        // adapter, a failed read or a lost device, refuses writes through
+        // WritesOpen instead. Reporting those as unresolved made RefreshAsync
+        // fence Fan Stop for the service lifetime, and the fence then kept
+        // classification and observation from ever ending the block, so
+        // writes stayed blocked until restart (#1052). The block is read
+        // after this admission's own classification, which may have
+        // republished it. During delegation the owner keeps its own
+        // admission, unchanged.
+        (bool writesBlocked, bool writeUncertain) = delegated
+            ? (current.WritesBlocked, current.WritesBlocked)
+            : CapturePublishedWriteBlockOwnership();
+        return new(exact, !FanControllerAdmissionUnsafe(current),
+            delegated || source != PowerSource.ExternalUnknown,
             activeUserStillControlsSession?.Invoke() != false, delegated ? FanStopOwnedContinuationAdmitted() : FanStopEntryAdmitted(), profile,
             delegated || source == PowerSource.UsbC, TemperatureSafe: true,
             OwnershipConfirmed: delegated && !fanStopController.RequiresRecovery,
             TransactionResolved: !fanStopController.RequiresRecovery
                 && !pendingWriteConfirmations.HasPending && !laptopControlExecutor.RequiresReconciliation
-                && !hyperBoostJournalSafetyBlock && !current.WritesBlocked)
+                && !hyperBoostJournalSafetyBlock && !writeUncertain,
+            WritesOpen: !writesBlocked)
         { ObservedPowerSource = source };
     }
 
