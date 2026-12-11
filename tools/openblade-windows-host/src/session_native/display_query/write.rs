@@ -8,7 +8,7 @@
 //! attempt and reply predicate. `profile_apply` composes those attempts.
 use super::{
     observation::{SharedBrightness, Snapshot},
-    recovery::{CheckpointFile, Fields, Recovery, WindowsCheckpointFile},
+    recovery::{CheckpointFile, Epoch, Fields, Recovery, WindowsCheckpointFile},
 };
 use crate::{
     loaded_origin::Origin,
@@ -88,23 +88,52 @@ pub(super) fn begin<F: CheckpointFile>(
     power: Option<PowerContext>,
     query: impl FnOnce() -> io::Result<Snapshot>,
 ) -> io::Result<Option<Refused>> {
-    let refused = {
-        let mut recovery = lock(recovery)?;
-        if recovery.unresolved().overlaps(fields) {
-            Some(paused)
-        } else if !recovery.begin(fields, power.map(|power| power.source)) {
-            Some(CHECKPOINT)
-        } else {
-            None
-        }
-    };
-    let Some(error) = refused else {
+    let source = power.map(|power| power.source);
+    let Some(error) = start(recovery, fields, paused, |recovery| {
+        recovery.begin(fields, source)
+    })?
+    else {
         return Ok(None);
     };
     Ok(Some(Refused {
         error,
         state: refreshed(query())?,
     }))
+}
+
+/// `begin` for a function-row display brightness step: the same write gate,
+/// but the step's own record (`Recovery::begin_step`), and a step without a
+/// trusted power context is refused before it. A refusal is the error alone:
+/// the key reads no reply.
+#[cfg(openblade_function_row_brightness)]
+pub(super) fn begin_step<F: CheckpointFile>(
+    recovery: &Mutex<Recovery<F>>,
+    paused: &'static str,
+    power: Option<PowerContext>,
+) -> io::Result<Option<&'static str>> {
+    let Some(power) = power else {
+        return Ok(Some(UNCONFIRMED_POWER));
+    };
+    start(recovery, Fields::BRIGHTNESS, paused, |recovery| {
+        recovery.begin_step(Some(power.source))
+    })
+}
+
+/// The write gate and then the operation's record; the refusal, if any.
+fn start<F: CheckpointFile>(
+    recovery: &Mutex<Recovery<F>>,
+    fields: Fields,
+    paused: &'static str,
+    record: impl FnOnce(&mut Recovery<F>) -> bool,
+) -> io::Result<Option<&'static str>> {
+    let mut recovery = lock(recovery)?;
+    Ok(if recovery.unresolved().overlaps(fields) {
+        Some(paused)
+    } else if !record(&mut recovery) {
+        Some(CHECKPOINT)
+    } else {
+        None
+    })
 }
 
 /// Managed `ResumeAfterSuccessfulExplicitRead`, plus the native write gates.
@@ -118,14 +147,19 @@ pub(super) fn begin<F: CheckpointFile>(
 /// next write starts a fresh one: the same boundary an Agent restart provides.
 /// A failed join keeps the gate closed and stops the feature. HDR,
 /// refresh-rate and color-profile submissions are synchronous, so the read
-/// itself is the only reopening condition.
+/// itself is the only reopening condition. `taken` is the recovery epoch
+/// from before the read (`Recovery::explicit_read_from`).
 pub(super) fn explicit_read<F: CheckpointFile>(
     brightness: &SharedBrightness,
     recovery: &Mutex<Recovery<F>>,
     state: &Snapshot,
+    taken: Epoch,
 ) -> io::Result<()> {
     #[cfg(feature = "agent-display-brightness-write-v1")]
-    if lock(recovery)?.unresolved().brightness && state.brightness().is_some() {
+    if state.brightness().is_some() && {
+        let recovery = lock(recovery)?;
+        recovery.unresolved().brightness && recovery.epoch() == taken
+    } {
         brightness
             .lock()
             .map_err(|_| io::Error::other("brightness owner state failed"))?
@@ -133,18 +167,17 @@ pub(super) fn explicit_read<F: CheckpointFile>(
     }
     #[cfg(not(feature = "agent-display-brightness-write-v1"))]
     let _ = brightness;
-    lock(recovery)?.explicit_read(state);
+    lock(recovery)?.explicit_read_from(state, taken);
     Ok(())
 }
 
-/// Managed `DisplayProfileApplier.operationGate`: with display automation,
-/// manual queries and writes and automatic transitions each hold it for one
-/// complete operation. Without automation the endpoint serves one request at
-/// a time, so there is nothing else to serialize with.
-#[cfg(feature = "agent-display-automation-v1")]
+/// Managed `DisplayProfileApplier.operationGate`: manual queries and writes,
+/// function-row steps and automatic transitions each hold it for one
+/// complete operation. The endpoint serves one request at a time, but a step
+/// runs on the function row's action worker and a transition on the
+/// automation runner, so every operation takes the gate.
 pub(super) type Gate = Arc<Mutex<()>>;
 
-#[cfg(feature = "agent-display-automation-v1")]
 pub(super) fn turn(gate: &Gate) -> io::Result<MutexGuard<'_, ()>> {
     gate.lock()
         .map_err(|_| io::Error::other("display operation gate failed"))
@@ -199,17 +232,44 @@ pub(super) fn manual_turn<'a, F: CheckpointFile>(
     }
 }
 
-/// Without display automation the endpoint serves one request at a time, so
-/// a manual operation has no gate to hold.
-#[cfg(not(feature = "agent-display-automation-v1"))]
-struct NoGate;
+/// The display operation gate for one operation: `manual_turn` with display
+/// automation, else the gate alone, as there is no transition to preempt.
+pub(super) fn operation_turn<'a, F: CheckpointFile + 'a>(
+    recovery: &'a Mutex<Recovery<F>>,
+    gate: &'a Gate,
+    mutation: bool,
+) -> io::Result<impl Sized + 'a> {
+    #[cfg(feature = "agent-display-automation-v1")]
+    return manual_turn(recovery, gate, mutation);
+    #[cfg(not(feature = "agent-display-automation-v1"))]
+    {
+        let _ = (recovery, mutation);
+        turn(gate)
+    }
+}
+
+/// Blocking: one function-row display brightness step under the display
+/// operation gate, so it never overlaps a query, a write or a transition. It
+/// takes the gate as a query does: managed's Fn step bypasses the
+/// coordinator, so it preempts no transition and waits for a running one.
+#[cfg(openblade_function_row_brightness)]
+pub(super) fn step<F: CheckpointFile>(
+    recovery: &Mutex<Recovery<F>>,
+    gate: &Gate,
+    host: &mut impl super::brightness_write::WriteHost,
+    brightness: &SharedBrightness,
+    direction: openblade_platform_windows::function_row_hook::executor::Direction,
+    canceled: &std::sync::atomic::AtomicBool,
+) -> io::Result<(super::brightness_write::WriteOutcome, Option<u8>)> {
+    let _turn = operation_turn(recovery, gate, false)?;
+    super::brightness_write::step_brightness(host, brightness, recovery, direction, canceled)
+}
 
 /// Production state shared by queries and writes on this Display endpoint.
 #[derive(Clone)]
 pub(super) struct Writer {
     recovery: Arc<Mutex<Recovery<WindowsCheckpointFile>>>,
     host: WindowsHost,
-    #[cfg(feature = "agent-display-automation-v1")]
     gate: Gate,
 }
 
@@ -230,6 +290,7 @@ impl Writer {
                 power,
                 stop,
             },
+            gate: Gate::default(),
         }
     }
 
@@ -265,15 +326,9 @@ impl Writer {
         }
     }
 
-    /// `manual_turn` on this endpoint's checkpoint and gate.
-    #[cfg(feature = "agent-display-automation-v1")]
-    fn turn(&self, mutation: bool) -> io::Result<ManualTurn<'_, WindowsCheckpointFile>> {
-        manual_turn(&self.recovery, &self.gate, mutation)
-    }
-
-    #[cfg(not(feature = "agent-display-automation-v1"))]
-    fn turn(&self, _mutation: bool) -> io::Result<NoGate> {
-        Ok(NoGate)
+    /// `operation_turn` on this endpoint's checkpoint and gate.
+    fn turn(&self, mutation: bool) -> io::Result<impl Sized + '_> {
+        operation_turn(&self.recovery, &self.gate, mutation)
     }
 
     /// Blocking: one explicit query; a completed one may resume paused
@@ -284,8 +339,9 @@ impl Writer {
         canceled: &std::sync::atomic::AtomicBool,
     ) -> io::Result<Snapshot> {
         let _turn = self.turn(false)?;
+        let taken = lock(&self.recovery)?.epoch();
         let snapshot = self.host.query(brightness, canceled)?;
-        explicit_read(brightness, &self.recovery, &snapshot)?;
+        explicit_read(brightness, &self.recovery, &snapshot, taken)?;
         Ok(snapshot)
     }
 
@@ -303,6 +359,25 @@ impl Writer {
             brightness,
             &self.recovery,
             request,
+            canceled,
+        )
+    }
+
+    /// Blocking: `step` on the same gate, checkpoint and brightness owner as
+    /// `set_brightness`.
+    #[cfg(openblade_function_row_brightness)]
+    pub(super) fn step_brightness(
+        &self,
+        brightness: &SharedBrightness,
+        direction: openblade_platform_windows::function_row_hook::executor::Direction,
+        canceled: &std::sync::atomic::AtomicBool,
+    ) -> io::Result<(super::brightness_write::WriteOutcome, Option<u8>)> {
+        step(
+            &self.recovery,
+            &self.gate,
+            &mut self.host.clone(),
+            brightness,
+            direction,
             canceled,
         )
     }

@@ -49,9 +49,7 @@ const GPU_PREFIX: &str = "OpenBlade.Session.Gpu.v2";
 /// Managed `SessionAgentPipeEndpoint.Create`: the prefix, then the upper-case
 /// hex of the first 16 bytes of SHA-256 over `"{sid}|{session}"`.
 fn session_pipe_path(prefix: &str, sid: &str, session: u32, suffix: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(format!("{sid}|{session}").as_bytes());
-    let hash: String = hash[..16].iter().map(|b| format!("{b:02X}")).collect();
+    let hash = crate::session_events::session_suffix(sid, session);
     format!(r"\\.\pipe\{prefix}.{hash}{suffix}")
 }
 

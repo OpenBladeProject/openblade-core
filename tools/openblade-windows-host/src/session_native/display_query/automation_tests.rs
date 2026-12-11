@@ -1632,3 +1632,292 @@ impl Applier for HostApplier {
 mod status;
 #[path = "automation_vectors.rs"]
 mod vectors;
+
+/// A confirmed manual write beside a transition that only latched a pause or
+/// hold for it: as in managed, the write resumes, keeps its hold and
+/// schedules nothing, and a read changes nothing.
+fn assert_confirmed_manual_write_holds(rig: &Rig) {
+    assert_eq!(
+        rig.flags(),
+        (
+            (true, false, Fields::default()),
+            (false, false, false, None)
+        )
+    );
+    assert_eq!(rig.file.record()["AutomaticWritesPaused"], false);
+    assert!(!rig.recovery().explicit_read(&Panel::default().snapshot()));
+    assert_eq!(rig.file.record()["ManualHold"], true);
+    assert!(rig.recovery().scheduled().is_none());
+    let mut follow = Scripted::default();
+    assert!(rig.run(&mut follow).is_none());
+    assert!(follow.applied.is_empty());
+}
+
+/// Review probe F: a mutation begins while the transition waits out its
+/// retry delay, when the gate is free; the transition's cancellation latches
+/// after that begin.
+#[test]
+fn a_manual_write_during_the_retry_delay_is_not_overtaken_by_its_cancellation() {
+    let rig = Rig::new();
+    rig.observe(target(1, None));
+    rig.observe(target(0, None));
+    let transition = rig.recovery().take_transition().unwrap();
+    let mut applier = Scripted::default();
+    applier
+        .results
+        .push_back((Status::Failed, Some("first"), Fields::default()));
+    let recovery = rig.automation.recovery();
+    run_transition(&recovery, &mut applier, &transition, |cancel, _| {
+        let mut manual = recovery.lock().unwrap();
+        manual.preempt();
+        assert!(manual.begin(Fields::HDR, Some(0)));
+        !cancel.canceled()
+    })
+    .unwrap();
+    rig.recovery()
+        .complete(Status::Succeeded, &Panel::default().snapshot());
+    assert_confirmed_manual_write_holds(&rig);
+}
+
+/// Review probe E: the transition records after the gate is released, while
+/// the mutation is pending, before or after its begin.
+#[test]
+fn a_manual_write_beside_a_late_transition_record_is_not_overtaken() {
+    for begin_first in [false, true] {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(0, None));
+        let recovery = rig.automation.recovery();
+        let mut applier = Scripted {
+            during: Some(Box::new(move |_| {
+                let mut recovery = recovery.lock().unwrap();
+                recovery.preempt();
+                if begin_first {
+                    assert!(recovery.begin(Fields::HDR, Some(0)));
+                }
+            })),
+            ..Scripted::default()
+        };
+        rig.run(&mut applier).unwrap().0.unwrap();
+        if !begin_first {
+            assert!(rig.recovery().begin(Fields::HDR, Some(0)));
+        }
+        rig.recovery()
+            .complete(Status::Succeeded, &Panel::default().snapshot());
+        assert_confirmed_manual_write_holds(&rig);
+    }
+}
+
+/// A function-row display brightness step beside automation. Managed steps
+/// through `WmiDisplayBrightnessController` outside
+/// `DisplayAutomationCoordinator`, so automation neither pauses nor holds for
+/// it, and its next transition applies its own target over the step.
+#[cfg(openblade_function_row_brightness)]
+mod function_row_step {
+    use super::*;
+    use crate::session_native::display_query::{
+        brightness_write::{WriteHost, WriteOutcome, tests as bw},
+        observation::SharedBrightness,
+        write::{Gate, step},
+    };
+    use openblade_platform_windows::{
+        brightness::{BrightnessError, BrightnessTarget, SubmissionFence},
+        function_row_hook::executor::Direction::Increase,
+    };
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    /// An application owns brightness; the transition that restores it is
+    /// scheduled.
+    fn owned_brightness() -> Rig {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(1, Some(settings(None, None, None, Some(80)))));
+        rig.run(&mut Scripted::default()).unwrap().0.unwrap();
+        assert_eq!(rig.file.record()["OwnedBrightness"], true);
+        rig
+    }
+
+    #[test]
+    fn a_confirmed_step_leaves_automation_as_it_was() {
+        let rig = owned_brightness();
+        let before = (rig.flags(), rig.file.record());
+        assert_eq!(before.0, IDLE);
+        assert!(rig.recovery().begin_step(Some(1)));
+        rig.recovery().complete_step(Status::Succeeded, Some(1));
+        assert_eq!((rig.flags(), rig.file.record()), before);
+
+        // The application exits: automation restores its baseline over the
+        // step, as managed's next transition does.
+        assert_eq!(
+            rig.observe(target(1, None)),
+            Observation::TransitionScheduled
+        );
+        let mut applier = Scripted::default();
+        rig.run(&mut applier).unwrap().0.unwrap();
+        assert_eq!(applier.applied[0].0.brightness_percent, Some(50));
+    }
+
+    /// The step's host on the automation rig's power admission. Its reply
+    /// read, after the submission, first notes automation's state and then
+    /// lets the watcher observe `during`.
+    struct Observing<'a> {
+        rig: &'a Rig,
+        inner: bw::Host,
+        during: Option<Target>,
+        /// Flags, the record and whether the scheduled transition was
+        /// canceled, mid-step; then the observation.
+        mid: Option<(Flags, serde_json::Value, Option<bool>, Observation)>,
+    }
+    impl WriteHost for Observing<'_> {
+        fn power(&self) -> Option<PowerContext> {
+            self.rig.power.capture_manual()
+        }
+        fn fence(&self, admitted: PowerContext) -> Arc<dyn SubmissionFence> {
+            self.inner.fence(admitted)
+        }
+        fn target(&mut self) -> Result<BrightnessTarget, BrightnessError> {
+            self.inner.target()
+        }
+        fn query(
+            &mut self,
+            brightness: &SharedBrightness,
+            canceled: &AtomicBool,
+        ) -> io::Result<Snapshot> {
+            if let Some(target) = self.during.take() {
+                let canceled = self
+                    .rig
+                    .recovery()
+                    .scheduled()
+                    .map(|transition| transition.cancel.canceled());
+                let (flags, record) = (self.rig.flags(), self.rig.file.record());
+                let observed = self.rig.observe(target);
+                self.mid = Some((flags, record, canceled, observed));
+            }
+            self.inner.query(brightness, canceled)
+        }
+    }
+
+    /// One production step (`write::step`) beside the automation rig.
+    fn step_beside<'a>(
+        rig: &'a Rig,
+        during: Option<Target>,
+    ) -> ((WriteOutcome, Option<u8>), Observing<'a>) {
+        let panel = bw::Rig::new(25, bw::Mode::Apply, Memory::default());
+        let mut inner = bw::Host::admitted(0);
+        inner.power = rig.power.capture_manual();
+        let mut host = Observing {
+            rig,
+            inner,
+            during,
+            mid: None,
+        };
+        let stepped = step(
+            &rig.automation.recovery,
+            &Gate::default(),
+            &mut host,
+            &panel.owner,
+            Increase,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        (stepped, host)
+    }
+
+    /// Review probe D through the production step: a trigger mid-step still
+    /// schedules, and the step neither preempts automation nor turns
+    /// uncertain when that observation moves its power context.
+    #[test]
+    fn a_step_cancels_no_transition_and_hides_no_trigger() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(0, None));
+        assert!(rig.recovery().scheduled().is_some());
+        let ((outcome, changed), host) = step_beside(&rig, Some(target(2, None)));
+        let (flags, record, canceled, observed) = host.mid.unwrap();
+        // While it may submit: no manual operation is pending, the scheduled
+        // transition was not canceled, and the record carries the step.
+        assert_eq!(flags, (IDLE.0, (false, false, false, Some(0))));
+        assert_eq!(canceled, Some(false), "a manual turn would cancel it");
+        assert_eq!(record["AutomaticWritesPaused"], true);
+        assert_eq!(record["UncertainBrightness"], true);
+        assert_eq!(record["ManualHold"], false);
+        // A source change while the step may submit still schedules.
+        assert_eq!(observed, Observation::TransitionScheduled);
+        // The moved context leaves the confirmed step confirmed.
+        assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+        assert_eq!(rig.flags().0, IDLE.0);
+        let record = rig.file.record();
+        assert_eq!(record["AutomaticWritesPaused"], false);
+        assert_eq!(record["UncertainBrightness"], false);
+        rig.run(&mut Scripted::default()).unwrap().0.unwrap();
+        assert_eq!(rig.last(), (Status::Succeeded, None));
+    }
+
+    /// A manual write left unresolved after an unconfirmed step makes the
+    /// pause no longer the step's alone: the read resolves it as a manual
+    /// write's, ending the hold and resuming.
+    #[test]
+    fn an_unresolved_manual_write_after_a_step_resolves_as_a_manual_write() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.run(&mut Scripted::default());
+        assert!(rig.recovery().begin_step(Some(1)));
+        rig.recovery().complete_step(Status::Indeterminate, Some(1));
+        assert!(rig.recovery().begin(Fields::HDR, Some(1)));
+        rig.recovery()
+            .complete(Status::Indeterminate, &Panel::default().snapshot());
+        assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
+        assert_eq!(rig.flags().0, (false, false, Fields::default()));
+        assert_eq!(rig.file.record()["ManualHold"], false);
+    }
+
+    /// Review probe A: managed's step leaves a manual hold alone, so the read
+    /// that resolves an unconfirmed step keeps it and schedules nothing.
+    #[test]
+    fn an_unconfirmed_step_keeps_a_manual_hold_through_the_resolving_read() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.run(&mut Scripted::default());
+        assert!(rig.recovery().begin(Fields::BRIGHTNESS, Some(1)));
+        rig.recovery()
+            .complete(Status::Succeeded, &Panel::default().snapshot());
+        let held = rig.flags();
+        assert_eq!(held.0, (true, false, Fields::default()));
+        assert!(rig.recovery().begin_step(Some(1)));
+        rig.recovery().complete_step(Status::Indeterminate, Some(1));
+        assert!(rig.paused());
+        assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
+        assert_eq!(rig.flags(), held);
+        assert!(!rig.recovery().unresolved().brightness);
+        assert!(rig.recovery().scheduled().is_none());
+        let record = rig.file.record();
+        assert_eq!(record["ManualHold"], true);
+        assert_eq!(record["AutomaticWritesPaused"], false);
+        assert_eq!(record["UncertainBrightness"], false);
+    }
+
+    #[test]
+    fn an_unconfirmed_step_pauses_automation_until_an_explicit_read() {
+        let rig = owned_brightness();
+        rig.observe(target(1, None));
+        assert!(rig.recovery().scheduled().is_some());
+        assert!(rig.recovery().begin_step(Some(1)));
+        rig.recovery().complete_step(Status::Indeterminate, Some(1));
+        // Paused with brightness unresolved, without a hold; the pending
+        // transition is canceled and no trigger schedules another.
+        assert_eq!(rig.flags().0, (false, true, Fields::BRIGHTNESS));
+        assert!(rig.recovery().unresolved().brightness);
+        assert!(rig.recovery().scheduled().is_none());
+        assert_eq!(rig.observe(target(0, None)), Observation::SameSource);
+        assert!(rig.recovery().scheduled().is_none());
+        let record = rig.file.record();
+        assert_eq!(record["ManualHold"], false);
+        assert_eq!(record["AutomaticWritesPaused"], true);
+        assert_eq!(record["UncertainBrightness"], true);
+
+        // A complete explicit read resumes the latest target.
+        assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
+        assert!(!rig.recovery().unresolved().brightness);
+        assert_eq!(rig.recovery().scheduled().unwrap().target.source, 0);
+    }
+}

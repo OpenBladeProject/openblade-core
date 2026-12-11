@@ -69,6 +69,11 @@ pub(super) fn run(
         // reconnect, and the role's stop then passes every key through.
         #[cfg(feature = "agent-function-row-v1")]
         let function_row = Arc::new(super::function_row::Admission::default());
+        // The function row's display brightness keys step the panel through
+        // the Display endpoint's manual write, which publishes it here only
+        // while it holds the Display pipe.
+        #[cfg(openblade_function_row_brightness)]
+        let brightness = Arc::new(super::display_query::BrightnessPort::default());
         // Display automation observes the same verified statuses, in order
         // (managed ServiceDisplayAutomationLoop). It resolves each status's
         // display members first and only then lets power admission take it,
@@ -241,8 +246,15 @@ pub(super) fn run(
         #[cfg(all(feature = "agent-display-query-v1", not(openblade_display_write)))]
         let display = |feature_stop| super::display_query::run(origin.clone(), feature_stop);
         #[cfg(all(openblade_display_write, not(feature = "agent-display-automation-v1")))]
-        let display =
-            |feature_stop| super::display_query::run(origin.clone(), feature_stop, power.clone());
+        let display = |feature_stop| {
+            super::display_query::run(
+                origin.clone(),
+                feature_stop,
+                power.clone(),
+                #[cfg(openblade_function_row_brightness)]
+                brightness.clone(),
+            )
+        };
         #[cfg(feature = "agent-display-automation-v1")]
         let display = |feature_stop| {
             super::display_query::run(
@@ -250,6 +262,8 @@ pub(super) fn run(
                 feature_stop,
                 power.clone(),
                 automation.clone(),
+                #[cfg(openblade_function_row_brightness)]
+                brightness.clone(),
             )
         };
         #[cfg(not(openblade_agent_endpoint))]
@@ -278,7 +292,13 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-function-row-v1")]
             features.push(feature(|feature_stop| {
-                super::function_row::run(origin.clone(), feature_stop, function_row.clone())
+                super::function_row::run(
+                    origin.clone(),
+                    feature_stop,
+                    function_row.clone(),
+                    #[cfg(openblade_function_row_brightness)]
+                    brightness.clone(),
+                )
             }));
             #[cfg(feature = "agent-power-mode-automation-v1")]
             features.push(feature(|feature_stop| {

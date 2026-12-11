@@ -14,10 +14,7 @@ use openblade_domain::function_row::{
 };
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
-    function_row_hook::{
-        HookError, StartupAdmission,
-        executor::{ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect},
-    },
+    function_row_hook::{HookError, StartupAdmission},
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -25,7 +22,6 @@ use tokio::sync::watch;
 use super::{
     Retire, Signals, Timing,
     admission::{Admission, DriverMode, LEASE, Projection, Sink, publish_status},
-    effects::StageEffects,
     host::{Hooks, RETRY, Retirement, Running, Supervisor},
     ownership::{Guard, Journal, JournalGuard},
     preference::{FilePreference, Preference, Unreadable, parse},
@@ -1107,8 +1103,15 @@ fn any_driver_journal_refuses_the_windows_hook() {
     let _ = std::fs::remove_dir_all(directory);
 }
 
+// With the manual brightness write the display keys step the panel
+// (`display_brightness`).
+#[cfg(not(openblade_function_row_brightness))]
 #[test]
 fn stage_effects_execute_nothing_and_record_each_action_once() {
+    use super::effects::StageEffects;
+    use openblade_platform_windows::function_row_hook::executor::{
+        ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect,
+    };
     events();
     let mut effects = StageEffects::new(record);
     for _ in 0..2 {

@@ -1,0 +1,197 @@
+//! The display brightness keys: managed `FunctionRowActionExecutor`'s WMI
+//! route (`AdjustDisplayBrightnessAsync` over
+//! `WmiDisplayBrightnessController`) and the Tray brightness OSD
+//! (`WindowsTrayBrightnessOsdNotifier`).
+//!
+//! Managed first holds the display-brightness HID usage through a Service
+//! command and steps through WMI only when the Service refuses it
+//! (`Blocked`). The native Agent sends no Service command, so the usage is
+//! never submitted (`NotSubmitted`) and every press takes the WMI route: one
+//! step per press and per repeat, through the Display endpoint's brightness
+//! write and its checkpoint (`display_query::BrightnessPort`). As in managed,
+//! the step is not a manual display operation: it sets no manual hold and
+//! leaves display automation as it was (`Recovery::begin_step`).
+//! Only a confirmed change shows the OSD; managed shows none when WMI has no
+//! level to move to or the step fails. A failed step ends that press's
+//! repeats, as managed drops its route when the controller throws. A refused
+//! one submitted nothing, so it reports `Unsupported` and the hook runs on,
+//! as managed's pump does after the error.
+use crate::session_native::display_query::{BrightnessPort, StepOutcome};
+use openblade_platform_windows::{
+    agent_diagnostics::{Event, FunctionRowNotice},
+    function_row_hook::executor::{Direction, DisplayBrightnessUsage, EffectOutcome},
+    tray_message::TrayMessage,
+};
+use openblade_windows_host::session_events::EventEndpoint;
+use std::sync::{Arc, atomic::AtomicBool};
+
+/// One blocking step of the panel's brightness.
+pub(crate) trait Stepper: Send + Sync {
+    fn step(&self, direction: Direction, canceled: &AtomicBool) -> StepOutcome;
+}
+
+impl Stepper for BrightnessPort {
+    fn step(&self, direction: Direction, canceled: &AtomicBool) -> StepOutcome {
+        BrightnessPort::step(self, direction, canceled)
+    }
+}
+
+/// One registered Tray message.
+pub(crate) trait Broadcast: Send + Sync {
+    /// Post `value` as `wParam`; the error is the Win32 error code.
+    fn post(&self, value: usize) -> Result<(), u32>;
+}
+
+impl Broadcast for TrayMessage {
+    fn post(&self, value: usize) -> Result<(), u32> {
+        TrayMessage::post(self, value)
+    }
+}
+
+/// Managed `IDisplayBrightnessOsd` from `CreateBestEffort`: the registered
+/// Tray message, or the null OSD when it could not be registered.
+pub(crate) struct Osd {
+    message: Option<Box<dyn Broadcast>>,
+    record: fn(Event),
+}
+
+impl Osd {
+    /// Managed `CreateBestEffort`: a failed registration is recorded and
+    /// leaves the null OSD; the role runs on without it.
+    pub(crate) fn best_effort(created: Result<Box<dyn Broadcast>, u32>, record: fn(Event)) -> Self {
+        let message = created
+            .inspect_err(|&error| {
+                record(Event::FunctionRow(
+                    FunctionRowNotice::BrightnessOsdUnavailable(error),
+                ));
+            })
+            .ok();
+        Self { message, record }
+    }
+
+    /// The current user's `DisplayBrightnessChangedMessageName`, from this
+    /// process's token user and session as managed `Program` derives it.
+    pub(crate) fn current_user(record: fn(Event)) -> Self {
+        use crate::windows_token::{Identity, process_token};
+        let created = process_token()
+            .and_then(|token| Identity::read(&token))
+            .map_err(|error| error.raw_os_error().map_or(0, |code| code as u32))
+            .and_then(|identity| {
+                let name =
+                    EventEndpoint::new(&identity.sid, identity.session).display_brightness_changed;
+                TrayMessage::register(&name).map(|message| Box::new(message) as Box<dyn Broadcast>)
+            });
+        Self::best_effort(created, record)
+    }
+
+    /// Managed `Show`: a level above 100 is never posted, and a failed post
+    /// is recorded without failing the action.
+    fn show(&self, level: u8) {
+        let Some(message) = &self.message else {
+            return;
+        };
+        if level > 100 {
+            return;
+        }
+        if let Err(error) = message.post(usize::from(level)) {
+            (self.record)(Event::FunctionRow(
+                FunctionRowNotice::BrightnessOsdNotDelivered(error),
+            ));
+        }
+    }
+}
+
+/// The role's route and OSD, shared by every hook run.
+#[derive(Clone)]
+pub(crate) struct DisplayBrightness {
+    stepper: Arc<dyn Stepper>,
+    osd: Arc<Osd>,
+}
+
+impl DisplayBrightness {
+    pub(crate) fn new(stepper: Arc<dyn Stepper>, osd: Arc<Osd>) -> Self {
+        Self { stepper, osd }
+    }
+
+    /// One hook run's effects, which `canceled` ends before submission.
+    pub(crate) fn effects(&self, canceled: Arc<AtomicBool>, record: fn(Event)) -> KeyEffects {
+        KeyEffects {
+            shared: self.clone(),
+            canceled,
+            record,
+            halted: [false; 2],
+            last: None,
+        }
+    }
+}
+
+/// One hook run's display brightness effects, on its action worker.
+pub(crate) struct KeyEffects {
+    shared: DisplayBrightness,
+    canceled: Arc<AtomicBool>,
+    record: fn(Event),
+    /// Per direction: a step of the current press failed, so its repeats
+    /// change nothing until the next press.
+    halted: [bool; 2],
+    /// The last notice recorded, so a held key records a repeated failure once.
+    last: Option<FunctionRowNotice>,
+}
+
+impl KeyEffects {
+    /// The Service usage is never submitted, which selects the WMI route; a
+    /// press starts afresh.
+    pub(crate) fn usage(&mut self, usage: DisplayBrightnessUsage) -> EffectOutcome<()> {
+        match usage {
+            DisplayBrightnessUsage::Held(direction) => {
+                self.halted[direction as usize] = false;
+                EffectOutcome::NotSubmitted
+            }
+            // Nothing was ever held, so there is nothing to release.
+            DisplayBrightnessUsage::Released => EffectOutcome::NoOp,
+        }
+    }
+
+    pub(crate) fn adjust(&mut self, direction: Direction) -> EffectOutcome<u8> {
+        if self.halted[direction as usize] {
+            return EffectOutcome::Unsupported;
+        }
+        let outcome = self.shared.stepper.step(direction, &self.canceled);
+        let (effect, notice) = match outcome {
+            StepOutcome::Changed(level) => (EffectOutcome::Confirmed(level), None),
+            StepOutcome::Unchanged => (EffectOutcome::NoOp, None),
+            StepOutcome::Unavailable => (
+                EffectOutcome::Unsupported,
+                Some(FunctionRowNotice::DisplayBrightnessUnavailable),
+            ),
+            StepOutcome::Refused => (
+                EffectOutcome::Unsupported,
+                Some(FunctionRowNotice::DisplayBrightnessNotApplied {
+                    possibly_submitted: false,
+                }),
+            ),
+            StepOutcome::Uncertain => (
+                EffectOutcome::PossiblySubmitted,
+                Some(FunctionRowNotice::DisplayBrightnessNotApplied {
+                    possibly_submitted: true,
+                }),
+            ),
+        };
+        if matches!(outcome, StepOutcome::Refused | StepOutcome::Uncertain) {
+            self.halted[direction as usize] = true;
+        }
+        if let Some(notice) = notice.filter(|notice| self.last != Some(*notice)) {
+            (self.record)(Event::FunctionRow(notice));
+        }
+        self.last = notice;
+        effect
+    }
+
+    /// Only the executor's confirmed level reaches here.
+    pub(crate) fn show(&self, level: u8) {
+        self.shared.osd.show(level);
+    }
+}
+
+#[cfg(test)]
+#[path = "display_brightness_tests.rs"]
+mod tests;

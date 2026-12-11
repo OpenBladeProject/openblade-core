@@ -2803,3 +2803,141 @@ mod profile_applies {
         }
     }
 }
+
+/// `lifetime` over a fake claim and supplier: the function row's brightness
+/// route is published only under the claim and only while serving, and is
+/// withdrawn before the owner drains, on every exit.
+#[cfg(openblade_function_row_brightness)]
+mod publication_order {
+    use super::{brightness_port::BrightnessPort, *};
+
+    type Events = Arc<Mutex<Vec<&'static str>>>;
+
+    fn push(events: &Events, event: &'static str) {
+        events.lock().unwrap().push(event);
+    }
+
+    struct Claim(Events);
+    impl Drop for Claim {
+        fn drop(&mut self) {
+            push(&self.0, "release");
+        }
+    }
+
+    struct Ordered {
+        events: Events,
+        port: Arc<BrightnessPort<u8>>,
+    }
+    impl Supplier for Ordered {
+        async fn acquire(&mut self, _: Arc<AtomicBool>) -> io::Result<Snapshot> {
+            unscripted("query")
+        }
+        unscripted_writes!(
+            set_brightness,
+            set_hdr,
+            set_refresh_rate,
+            set_color_profile,
+            apply_profile
+        );
+        async fn drain(&mut self) -> io::Result<()> {
+            let event = if self.port.published() {
+                "drain while published"
+            } else {
+                "drain"
+            };
+            push(&self.events, event);
+            Ok(())
+        }
+    }
+
+    async fn run(
+        claim: io::Result<()>,
+        build: io::Result<()>,
+        served: io::Result<()>,
+    ) -> (io::Result<()>, Vec<&'static str>) {
+        let events = Events::default();
+        let port = Arc::new(BrightnessPort::<u8>::default());
+        let result = lifetime(
+            || {
+                claim?;
+                push(&events, "claim");
+                Ok(Claim(events.clone()))
+            },
+            async || {
+                build?;
+                push(&events, "build");
+                Ok((
+                    Ordered {
+                        events: events.clone(),
+                        port: port.clone(),
+                    },
+                    7,
+                ))
+            },
+            |supplier| {
+                push(&supplier.events, "publish");
+                supplier.port.publish(1)
+            },
+            async |supplier, serving| {
+                assert_eq!(serving, 7);
+                assert!(supplier.port.published(), "served unpublished");
+                push(&events, "serve");
+                served
+            },
+        )
+        .await;
+        assert!(!port.published(), "a route outlived the lifetime");
+        let events = events.lock().unwrap().clone();
+        (result, events)
+    }
+
+    #[tokio::test]
+    async fn the_route_is_published_under_the_claim_and_withdrawn_before_the_drain() {
+        let (result, events) = run(Ok(()), Ok(()), Ok(())).await;
+        result.unwrap();
+        assert_eq!(
+            events,
+            ["claim", "build", "publish", "serve", "drain", "release"]
+        );
+        // A serving failure still withdraws, drains and keeps its error.
+        let (result, events) = run(Ok(()), Ok(()), Err(io::Error::other("served"))).await;
+        assert_eq!(result.unwrap_err().to_string(), "served");
+        assert_eq!(
+            events,
+            ["claim", "build", "publish", "serve", "drain", "release"]
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_published_without_the_claim_or_a_supplier() {
+        // A managed Agent holds the Display pipe.
+        let (result, events) = run(Err(io::Error::other("claimed")), Ok(()), Ok(())).await;
+        assert_eq!(result.unwrap_err().to_string(), "claimed");
+        assert!(events.is_empty());
+        let (result, events) = run(Ok(()), Err(io::Error::other("load")), Ok(())).await;
+        assert_eq!(result.unwrap_err().to_string(), "load");
+        assert_eq!(events, ["claim", "release"]);
+    }
+}
+
+/// The drain-race bound: `until_stopped` sets the local stop, which every
+/// write fence observes, on every serving exit, and on a Stop before serving
+/// has ended.
+#[tokio::test]
+async fn every_serving_exit_sets_the_local_stop_before_the_drain() {
+    let (_stop, stop) = watch::channel(false);
+    let (local, observed) = watch::channel(false);
+    until_stopped(stop, &local, async { Ok(()) }).await.unwrap();
+    assert!(*observed.borrow());
+
+    // A Stop sets it first; serving ends only once it sees the local stop.
+    let (stopping, stop) = watch::channel(false);
+    let (local, mut observed) = watch::channel(false);
+    let work = async move {
+        observed.wait_for(|stopped| *stopped).await.unwrap();
+        Err(io::Error::other("served"))
+    };
+    stopping.send(true).unwrap();
+    let result = until_stopped(stop, &local, work).await;
+    assert_eq!(result.unwrap_err().to_string(), "served");
+}

@@ -12,7 +12,9 @@
 //!   `SpecialKeyBindingSource.FunctionRowBackend`).
 //! - `ownership` refuses installation while a Razer-driver journal may still
 //!   own the function row (managed `WindowsFunctionRowOwnershipGuard`).
-//! - `effects` maps every admitted action to a no-op with a diagnostic.
+//! - `effects` maps every admitted action to a no-op with a diagnostic, except
+//!   the display brightness keys in a build that also selects the manual
+//!   brightness write (`display_brightness`).
 //! - `host` owns the hook and worker threads and their retirement.
 //!
 //! The renewal tick runs on the Agent's shared runtime, beside the status
@@ -37,6 +39,8 @@ use tokio::{
 };
 
 mod admission;
+#[cfg(openblade_function_row_brightness)]
+mod display_brightness;
 mod effects;
 mod host;
 mod ownership;
@@ -78,12 +82,22 @@ pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
     admission: Arc<Admission>,
+    #[cfg(openblade_function_row_brightness)] brightness: Arc<super::display_query::BrightnessPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     let directory = super::user_environment::local_app_data()?.join(DIRECTORY);
     let session = origin.session;
+    #[cfg(openblade_function_row_brightness)]
+    let display = display_brightness::DisplayBrightness::new(
+        brightness,
+        Arc::new(display_brightness::Osd::current_user(record)),
+    );
     let supervisor = Supervisor::new(
-        WindowsHooks::new(record),
+        WindowsHooks::new(
+            record,
+            #[cfg(openblade_function_row_brightness)]
+            display,
+        ),
         FilePreference::new(directory.join(PREFERENCES), record),
         JournalGuard::new(directory),
         move || super::user_environment::active_console(session),
