@@ -192,6 +192,23 @@ public sealed class Rz090528CpuLivePowerNativeTransportTests
     }
 
     [Theory]
+    [InlineData("RZ09-05288EN4", null, true)]
+    [InlineData(null, null, true)]
+    [InlineData("RZ09-05288EN4", "product", false)]
+    public void CombinedCurveHostCheckIgnoresOnlySku(string? sku, string? fault, bool admitted)
+    {
+        var platform = new Platform { Capability = 6, Sku = sku, Fault = fault };
+        var request = CurveRequest(platform, CpuLiveCurveCommandPurpose.Forward);
+        var result = WindowsRz090528CpuNativeSession.ForPlatform(platform).ExecuteCurve(request, new CurveProof(request), () => Exact);
+        Assert.Equal(admitted, result.Verified);
+        if (!admitted)
+        {
+            Assert.Equal(CpuLiveCurveNativeDisposition.NotSubmitted, result.Disposition);
+            Assert.Equal(0, platform.Opens); Assert.Equal(0, platform.Setters);
+        }
+    }
+
+    [Theory]
     [InlineData("drift")]
     [InlineData("copy-length")]
     [InlineData("peer-authority")]
@@ -343,12 +360,13 @@ public sealed class Rz090528CpuLivePowerNativeTransportTests
         internal int Copies, Setters, Opens, Releases, BackendReads;
         internal bool Held, Pinned, SetterPrepared;
         internal string? Fault;
+        internal string? Sku = "RZ09-05289EN4";
         internal Action? AtSetter, AtFirstCopy, AtCoreRead;
         internal int PollsPerCommand;
         private int pendingPolls;
         private uint selected, argument, command;
         private bool deviceOpen;
-        public HostIdentityReadResult ReadHost() => new(new("Razer", Fault == "acquire-cleanup-cancel" && Pinned ? "other" : "Blade 16 - RZ09-0528", "RZ09-05289EN4", "2.02"), null);
+        public HostIdentityReadResult ReadHost() => new(new("Razer", Fault == "acquire-cleanup-cancel" && Pinned || Fault == "product" ? "other" : "Blade 16 - RZ09-0528", Sku, "2.02"), null);
         public CpuQueryProcessorIdentity ReadProcessor() => new("AuthenticAMD", 0x1A, 0x24, 0);
         public CpuPmProcessorPackage ReadPackage() => new(0x80000001, 1);
         public DeviceIdentity ReadUsb() => Exact;
