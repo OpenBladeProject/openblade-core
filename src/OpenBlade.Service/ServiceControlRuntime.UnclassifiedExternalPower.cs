@@ -174,16 +174,21 @@ public sealed partial class ServiceControlRuntime
     private static bool IsTransientObservationReason(DeviceObservationReason reason) =>
         reason is DeviceObservationReason.CheckingConnection or DeviceObservationReason.RefreshingControls;
 
+    // Owned HyperBoost keeps a block from counting as power-only, because its
+    // handback still needs a fresh read. It is not write uncertainty: that
+    // has its own journal, restore and intent owners below.
     private bool HasNonPowerWriteBlockOwner(ServiceStatusSnapshot current) =>
-        retainedNonPowerWriteBlock || HasWriteUncertaintyOwner(current);
+        retainedNonPowerWriteBlock
+        || ownsHyperBoost && (current.WritesBlocked || IsUnclassifiedExternalContext)
+        || HasWriteUncertaintyOwner(current);
 
-    // Owners whose block stands for a write that may have been submitted, or
-    // for owned state that still needs its handback. A failed read, a lost
-    // device and an unclassified adapter are not among them: they block
-    // writes until a fresh read or classification, but no write is pending.
+    // Owners whose block stands for a write that may have been submitted. A
+    // failed read, a lost device, an unclassified adapter and owned HyperBoost
+    // are not among them: they block writes until a fresh read or
+    // classification, but no write is pending. Fencing on owned HyperBoost
+    // also blocked the HyperBoost exit until restart (#1052).
     private bool HasWriteUncertaintyOwner(ServiceStatusSnapshot current) =>
-        ownsHyperBoost && (current.WritesBlocked || IsUnclassifiedExternalContext)
-        || hyperBoostJournalSafetyBlock || hyperBoostRestorePending
+        hyperBoostJournalSafetyBlock || hyperBoostRestorePending
         || pendingIndeterminateHyperBoostEntryIntent is not null || pendingIndeterminateHyperBoostExitIntent is not null
         || deviceProvider.IsExperimentalWritesPaused || pendingWriteConfirmations.HasPending
         || laptopControlExecutor.RequiresReconciliation

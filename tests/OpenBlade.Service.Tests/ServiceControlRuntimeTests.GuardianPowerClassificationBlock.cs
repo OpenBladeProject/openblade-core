@@ -309,6 +309,73 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.NotEqual(FanStopState.RecoveryRequired, status.FanStopStatus.State);
     }
 
+    // Owned HyperBoost is not write uncertainty. Failed reads while it is
+    // owned must not fence, or the HyperBoost exit stays blocked too.
+    [Fact]
+    public async Task GuardianFailedReadsWhileHyperBoostOwned_DoNotFenceAndExitApplies()
+    {
+        var client = new GuardianFanStopBackendTests.Client();
+        TestContext context = CreateContext(true,
+            initialPowerSource: PowerSource.PluggedIn,
+            fanStopBackend: new GuardianFanStopBackend(client),
+            hyperBoostPadDiscoverySource: new FixedCoolingPadDiscoverySource(CoolingPadConnectionState.Absent),
+            hyperBoostOwnershipJournalStore: new RecordingHyperBoostOwnershipJournalStore());
+        client.AdmissionSource = context.Runtime.ReadFanStopServiceAdmissionAsync;
+        ConfigurePadlessHyperBoost(context);
+        context.Device.Capabilities = context.Device.Capabilities with { HasFanStopTrialEvidence = true };
+        context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+        context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        Assert.Equal(ControlOperationStatus.Applied,
+            (await context.Runtime.SetHyperBoostAsync(true, CancellationToken.None)).Status);
+
+        context.Device.ReadStateFailure = new IOException("Injected read failure.");
+        for (int i = 0; i < 3; i++)
+        {
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+        }
+        context.Device.ReadStateFailure = null;
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+
+        FanStopAdmission admission = await context.Runtime.ReadFanStopServiceAdmissionAsync(CancellationToken.None);
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        Assert.True(admission.TransactionResolved);
+        Assert.False(admission.WritesOpen);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        Assert.False(context.Runtime.GetStatus().WritesBlocked);
+        Assert.Equal(ControlOperationStatus.Applied,
+            (await context.Runtime.SetHyperBoostAsync(false, CancellationToken.None)).Status);
+    }
+
+    // A failed write leaves the device unverified. A clean classification on
+    // the unchanged source must keep the block until a verified read.
+    [Fact]
+    public async Task GuardianFailedWrite_CleanClassificationKeepsBlockUntilVerifiedRead()
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.PluggedIn);
+        context.Device.PerformanceFailures.Enqueue(new IOException("Injected write failure."));
+        await context.Runtime.SetPerformanceOverrideAsync(
+            new ManualOverride<PerformancePreset>(PerformancePreset.Silent, OverrideLifetime.Persistent),
+            CancellationToken.None);
+        Assert.False(context.Runtime.GetStatus().DeviceVerified);
+        EnqueueConflictingAdapterReplies(context);
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+
+        context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        ServiceStatusSnapshot classified = context.Runtime.GetStatus();
+        Assert.False(classified.DeviceVerified);
+        Assert.True(classified.WritesBlocked);
+
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        ServiceStatusSnapshot observed = context.Runtime.GetStatus();
+        Assert.True(observed.DeviceVerified);
+        Assert.False(observed.WritesBlocked);
+        Assert.NotEqual(FanStopState.RecoveryRequired, observed.FanStopStatus.State);
+    }
+
     // The laptop control device disappears, a maintenance tick runs, then the
     // device returns: it is verified again and writes reopen.
     [Theory]
