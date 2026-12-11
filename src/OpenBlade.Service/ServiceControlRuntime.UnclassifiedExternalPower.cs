@@ -174,10 +174,21 @@ public sealed partial class ServiceControlRuntime
     private static bool IsTransientObservationReason(DeviceObservationReason reason) =>
         reason is DeviceObservationReason.CheckingConnection or DeviceObservationReason.RefreshingControls;
 
+    // Owned HyperBoost keeps a block from counting as power-only, because its
+    // handback still needs a fresh read. It is not write uncertainty: that
+    // has its own journal, restore and intent owners below.
     private bool HasNonPowerWriteBlockOwner(ServiceStatusSnapshot current) =>
         retainedNonPowerWriteBlock
         || ownsHyperBoost && (current.WritesBlocked || IsUnclassifiedExternalContext)
-        || hyperBoostJournalSafetyBlock || hyperBoostRestorePending
+        || HasWriteUncertaintyOwner(current);
+
+    // Owners whose block stands for a write that may have been submitted. A
+    // failed read, a lost device, an unclassified adapter and owned HyperBoost
+    // are not among them: they block writes until a fresh read or
+    // classification, but no write is pending. Fencing on owned HyperBoost
+    // also blocked the HyperBoost exit until restart (#1052).
+    private bool HasWriteUncertaintyOwner(ServiceStatusSnapshot current) =>
+        hyperBoostJournalSafetyBlock || hyperBoostRestorePending
         || pendingIndeterminateHyperBoostEntryIntent is not null || pendingIndeterminateHyperBoostExitIntent is not null
         || deviceProvider.IsExperimentalWritesPaused || pendingWriteConfirmations.HasPending
         || laptopControlExecutor.RequiresReconciliation
@@ -206,7 +217,27 @@ public sealed partial class ServiceControlRuntime
             WritesBlocked = nonPowerBlock || powerBlock || IsTransientObservationReason(current.ObservationReason),
             Message = nonPowerBlock ? current.Message
                 : presentation == PowerSource.ExternalUnknown ? UnclassifiedExternalPowerMessage : TransientExternalPowerMessage,
-        }, powerOnlyWriteBlock: powerBlock && !nonPowerBlock);
+            // A block this classification adds only because a read label is
+            // transient is still its own: track it as power-only, so Fan Stop
+            // admission does not mistake it for another owner's block (#1052).
+            // The next successful observation ends it, as do a classified
+            // source change and a clean pass whose presentation differs. A
+            // block that existed before, tracked or not, is judged by
+            // nonPowerBlock.
+        }, powerOnlyWriteBlock: !nonPowerBlock
+            && (powerBlock || IsTransientObservationReason(current.ObservationReason)));
+    }
+
+    // Reads the published block and its owners under the publish lock, so a
+    // concurrent publish cannot pair one snapshot with another's owners.
+    private (bool WritesBlocked, bool WriteUncertain) CapturePublishedWriteBlockOwnership()
+    {
+        lock (statusPublishGate)
+        {
+            ServiceStatusSnapshot current = GetStatus();
+            return (current.WritesBlocked,
+                HasWriteUncertaintyOwner(current) || current.UnconfirmedWrites.Count > 0);
+        }
     }
 
     // Only a published block with no non-power owner qualifies: pending
