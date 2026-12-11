@@ -1271,6 +1271,35 @@ async fn stopping_the_source_does_not_wait_for_a_held_capture() {
     assert_eq!(fake.reads(), [4, 1, 0, 0]);
 }
 
+/// The model the Agents admit by (`firmware.modelNumber` beside
+/// `deviceVerified`, managed `ServiceReactiveLightingLoop`): the captured
+/// record is published from the first metadata status, and a subscription
+/// refresh or `getStatus` verifies it only while a confirmed read's admission
+/// holds. The model is the record's own catalog model, never the metadata's.
+#[tokio::test]
+async fn every_refresh_carries_the_model_verified_only_with_an_admitted_read() {
+    let rig = Rig::new(Some(Arc::new(Fake::healthy())));
+    for status in rig.await_firmware() {
+        assert_eq!(status["firmware"]["modelNumber"], "RZ09-0581");
+        assert_eq!(status["deviceVerified"], false);
+    }
+    rig.snapshot(0).await.unwrap();
+    rig.metadata();
+    for status in rig.published() {
+        assert_eq!(status["firmware"]["modelNumber"], "RZ09-0581");
+        assert_eq!(status["deviceVerified"], true);
+    }
+    // A session, power or suspend notice ends the read's admission.
+    rig.custody
+        .lifecycle
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    rig.metadata();
+    for status in rig.published() {
+        assert_eq!(status["firmware"]["modelNumber"], "RZ09-0581");
+        assert_eq!(status["deviceVerified"], false);
+    }
+}
+
 const FRAMES: &str = "firmware-version-native-frames.json";
 const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_FIRMWARE_FRAMES";
 

@@ -612,8 +612,9 @@ every saved member through the preferences capture
 Managed publishes no ownership for an unverified device
 (ServiceControlRuntime.cs 19952, 20187), which in its steady state is a lost
 one: absent, removed, or arrived again and not yet verified. Native's
-published `deviceVerified` holds only on a device-reading mutation's own
-publication, until the next metadata refresh, so it is not that condition.
+published `deviceVerified` follows the retained read and its admission
+(`ReadSource::project_device`), so it also lapses between reads and at every
+lifecycle notice, and it is not that condition.
 Native masks the ownership when the custody refuses the renderer's own
 frames: the custody's sticky revocation when the device's original custody
 is lost, a retained fatal failure, the loaded origin's lifetime, or no
@@ -668,11 +669,11 @@ replayed by `service_status/lighting_ops_tests.rs` and
   native mutation is (`advisory/lost-session`).
 - The uniform ladder reads the delegation and the controls from the latest
   published status, as managed reads its cached status. Native publishes
-  `deviceVerified` only with the status a device-reading mutation publishes,
-  until the next metadata refresh, and every native status is write-blocked
-  between fresh reads, since each write takes fresh admission. A uniform
-  frame therefore stops at the controls step ("blocked while laptop controls
-  are unavailable") where managed's unblocked cache reaches the capability
+  `deviceVerified` while a retained read and its admission hold, and every
+  native status is write-blocked between fresh reads, since each write takes
+  fresh admission. A uniform frame therefore stops at the controls step
+  ("blocked while laptop controls are unavailable") where managed's unblocked
+  cache reaches the capability
   (`uniform/color` in the verified scenario); both are Blocked before any
   device. Native publishes the saved mode only in the owner's private
   projection, so a delegated keyboard without one is refused as unavailable

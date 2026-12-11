@@ -71,6 +71,27 @@ fn admitted(slots: u8) -> Admission {
 // Admission. Managed `IsSpecialKeyInputAdmitted`: the device is verified, the
 // special-key access is ReadWrite and the slot is writable.
 
+/// The native Service's own subscription refreshes, as recorded for the
+/// managed Agent (`native_subscription_frames_match_the_recorded_managed_agent_input`):
+/// a verified refresh after a Driver-mode read admits every slot, and its
+/// withdrawal after a session notice admits none.
+#[test]
+fn the_native_service_s_recorded_subscription_frames_admit_as_managed_does() {
+    let recorded: Value = serde_json::from_str(include_str!(
+        "../../../tests/data/special-key-native-subscription-frames.json"
+    ))
+    .unwrap();
+    let frames = recorded["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 2);
+    for row in frames {
+        let name = row["name"].as_str().unwrap();
+        let mut frame: Value = serde_json::from_str(row["frame"].as_str().unwrap()).unwrap();
+        let snapshot: Snapshot = serde_json::from_value(frame["status"].take()).unwrap();
+        let expected = row["admitted"].as_bool().unwrap().then(|| admitted(31));
+        assert_eq!(status::decode(&snapshot.special_keys()), expected, "{name}");
+    }
+}
+
 #[test]
 fn a_slot_is_admitted_only_for_a_verified_model_with_read_write_access_to_it() {
     let all = json!(0b1_1111);

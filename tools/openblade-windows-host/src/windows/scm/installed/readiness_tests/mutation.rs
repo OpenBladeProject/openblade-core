@@ -3252,7 +3252,11 @@ async fn correction_fresh_metadata_expires_temporary_policy_without_promoting_pr
     assert_eq!(status["status"]["writesBlocked"], true);
     rig.metadata.store(3, Ordering::Release);
     let status = rig.get().await;
-    assert_eq!(status["status"]["deviceVerified"], false);
+    // Only the reader's retained read verifies the device: unavailable
+    // metadata neither verifies it nor proves it lost (architecture rule 4),
+    // and the retained status stays blocked.
+    assert_eq!(status["status"]["deviceVerified"], true);
+    assert_eq!(status["status"]["writesBlocked"], true);
     assert_eq!(rig.port.state.lock().unwrap().writes, 2);
     rig.stop().await;
 }

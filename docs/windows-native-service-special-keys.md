@@ -53,7 +53,7 @@ Each of those writes behind its own write admission, unchanged.
 
 The native equivalent of an open port is the Service's own confirmed Driver
 mode on a confirmed exact state. The one final step is
-`ReadSource::project_special_keys`, which calls
+`ReadSource::project_device`, which verifies the device (below) and then calls
 `Snapshot::with_special_keys(driver_mode_confirmed())`. It runs as the last
 step of `project_beside_thermal` (subscription refresh, `getStatus`, read
 reply, mutation, stored replies and export) and of each publisher that does not
@@ -64,9 +64,9 @@ facts must end with the same step. The mode is
 `ReadSource::driver_mode_confirmed()`, bound to the current read admission and
 the 15 s validity, and the state is the status's `confirmedState`, which only
 the exact RZ09-0581 Reader produces. No member of the status itself
-(`deviceVerified`, `keyboardDriverModeActive`) is read, because a subscription
-refresh is built from a base that never read the device. The compiled baseline
-record carries the unconfirmed pair, and
+(`deviceVerified`, `keyboardDriverModeActive`) is read for the pair, because a
+subscription refresh is built from a base that never read the device. The
+compiled baseline record carries the unconfirmed pair, and
 `capability_record::set_special_keys` is the only place that publishes the
 managed pair. The native Service identifies exactly one model, so the record is
 published for that model and no other, and RZ09-0528 has no native status.
@@ -99,25 +99,43 @@ republished on a refresh, so a loss is visible from the next one.
 - Native has no separate "lighting port open" signal. The confirmed Driver mode
   is the only retained evidence, and no new read or write was added for it.
 
-## Known limitation: `deviceVerified` on subscription statuses
+## Device verification on every publication
 
-Both Agents gate key admission on a verified device. Managed's
-`ServiceReactiveLightingLoop` clears the model and the writable slots unless
-`status.DeviceVerified`; the native role decodes `Snapshot::special_keys()`,
-whose model comes from `verified_model_number()` and is absent unless the
-status's own `deviceVerified` is true. Native publishes `deviceVerified: true`
-only on a device-reading reply (a read or a mutation's own publication). Every
-subscription refresh and `getStatus` carries `false`
-(`driver_mode_tests.rs`: "the subscription feed ... is never verified"). So
-today neither Agent admits a key from a native subscription status, whatever
-the capability pair says. This predates S11 and is not fixed here.
+Native publishes managed's `DeviceVerified` from the same final step
+(`ReadSource::project_device`, then `Snapshot::with_device_verification`).
+A publication is verified only when it carries a confirmed state and either
+its own read is fresh and admitted or the read source's retained read is
+within the 5 s retention window and the read admission it was confirmed under
+still holds. That admission ends on device loss or a revoked reader, in low
+power (no admission), on a new device proof and on every SCM session, power or
+suspend notice (a new lifecycle epoch). So a subscription refresh, `getStatus`,
+the read reply, every mutation and stored reply, the battery and lifecycle
+battery notices and the Fan Stop and fan-curve messages all carry
+`deviceVerified: true`, and with it the verified `firmware.modelNumber`,
+whenever a confirmed read under the current admission backs them. The model
+is the firmware capture's catalog model (the registry SKU, as managed's
+`WindowsFirmwareVersionSource`), never a metadata guess. Both Agents then admit
+a key from a native subscription status. Verifying never clears
+`writesBlocked`, which is derived first: a refresh without its own fresh
+read stays blocked. Withdrawing blocks writes and withholds the Driver mode.
 
-The minimal parity fix is to publish `deviceVerified: true` (and so the
-verified `firmware.modelNumber`) from the same publication-time projection when
-the read source holds a current admission and a confirmed state, as managed's
-status is verified while its device identity is. It changes a member other
-roles read (lighting ownership, the lighting input and the tray's controls note
-the same difference), so it needs its own review of those consumers.
+Remaining deviations:
+
+- Managed keeps `DeviceVerified` across session, power and suspend notices
+  and across a transient read failure on a present device; it withdraws only
+  after repeated probe misses or an admission failure. Native withdraws at the
+  next publication after any notice, in low power, and when the retained read
+  ages out of its 5 s window, until a read under the new admission.
+- Native has no periodic read of its own. Without tray observations or a
+  convergence read (every 15 s under Maintain), a subscription status is
+  verified for 5 s after each read, then not until the next one. Closing this needs a read cadence, which adds reads and is outside
+  this change.
+- A status withdrawn while its retained read is still in the window keeps
+  its `confirmedState`; managed's unavailable status carries none. Every
+  consumer gates on `deviceVerified` first.
+- `keyboardDriverModeActive` is published only on a status with its own fresh
+  read, so a refresh carries null where managed publishes the mode on every
+  status.
 
 ## Verification
 
@@ -131,3 +149,18 @@ pinned by `capability_tests` (confirmed, Normal, unknown, unverified, lost owner
 and unavailable read). Regenerate the vectors with
 `OPENBLADE_REGENERATE_NATIVE_CAPABILITY_RECORD_VECTORS` set to the vectors
 directory.
+
+The verification is pinned by `device_verification_tests.rs` (a confirmed read
+verifies every refresh and keeps it blocked; device loss, a new device proof,
+a lifecycle notice and a stale read withdraw it) and by
+`writes_blocked_tests.rs` (verifying never clears a block). The Rust test
+`native_subscription_frames_match_the_recorded_managed_agent_input` records a
+verified subscription refresh after a Driver-mode read and its withdrawal after
+a session notice into
+`tools/openblade-windows-host/tests/data/special-key-native-subscription-frames.json`
+(regenerate with `OPENBLADE_REGENERATE_NATIVE_SPECIAL_KEY_FRAMES`), and
+`ServiceReactiveLightingLoopTests.NativeSubscriptionFramesControlSpecialKeyInputAdmission`
+decodes them through the managed codec into the real loop: the managed Agent
+admits M1 to M5 for RZ09-0581 from the first and none from the second. The
+native Agent's decode reads the same frames
+(`the_native_service_s_recorded_subscription_frames_admit_as_managed_does`).

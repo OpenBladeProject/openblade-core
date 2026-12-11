@@ -3184,7 +3184,7 @@ async fn a_delegated_fan_stop_holds_the_owner() {
 /// The special-key capability follows the confirmed Driver mode on a battery
 /// publication, which does not pass `project_beside_thermal`
 /// (`publish_battery_update` and the battery request's reply): the shared
-/// final step (`ReadSource::project_special_keys`) keeps the pair.
+/// final step (`ReadSource::project_device`) keeps the pair.
 #[cfg(all(
     feature = "service-special-key-bindings-v1",
     feature = "service-battery-policy-v1"

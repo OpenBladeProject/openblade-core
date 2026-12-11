@@ -36,6 +36,9 @@ pub(super) use driver_mode::{
 #[cfg(feature = "service-live-readings-v1")]
 #[path = "cpu_temperature.rs"]
 mod cpu_temperature;
+#[cfg(test)]
+#[path = "device_verification_tests.rs"]
+mod device_verification_tests;
 #[cfg(all(test, not(feature = "service-keyboard-driver-mode-read-v1")))]
 #[path = "driver_mode_absent_tests.rs"]
 mod driver_mode_absent_tests;
@@ -1388,6 +1391,11 @@ impl std::error::Error for UnresolvedSettlement {}
 // Last getter completion owns this monotonic age; status refresh never renews it.
 pub(super) const RETENTION_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Whether a read that completed at `completed` is still retained at `now`.
+fn retained(completed: Instant, now: Instant) -> bool {
+    now.checked_duration_since(completed).unwrap_or_default() < RETENTION_WINDOW
+}
+
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum MutationPhase {
@@ -1842,9 +1850,9 @@ impl ReadSource {
         #[cfg(feature = "service-thermal-mutation-v1")]
         self.lease.verify_integrity()?;
         let last = self.last.borrow();
-        let thermal = last.as_ref().filter(|(_, completed)| {
-            now.checked_duration_since(*completed).unwrap_or_default() < RETENTION_WINDOW
-        });
+        let thermal = last
+            .as_ref()
+            .filter(|(_, completed)| retained(*completed, now));
         let project = |base: &Snapshot| match thermal {
             Some((thermal, _)) => {
                 let retained = base.retained_mailbox(thermal, current.active.revision());
@@ -1867,8 +1875,10 @@ impl ReadSource {
         };
         #[cfg(feature = "service-thermal-mutation-v1")]
         let project = |base: &Snapshot| self.current_policy(project(base));
+        // A composition without a writer has no policy projection, so its
+        // final step is the device projection alone.
         #[cfg(not(feature = "service-thermal-mutation-v1"))]
-        let project = |base: &Snapshot| Ok::<_, io::Error>(project(base));
+        let project = |base: &Snapshot| Ok::<_, io::Error>(self.project_device(project(base)));
         let mut next = Publication {
             active: project(&metadata.active)?,
             inactive: project(&metadata.inactive)?,
@@ -1898,6 +1908,42 @@ impl ReadSource {
         next.inactive.set_observation_revision(revision);
         publisher.send_replace(Arc::new(next));
         Ok(())
+    }
+    /// The final step of every publication, whatever base it was built from
+    /// (a subscription refresh, `getStatus`, a read or mutation reply, a
+    /// battery update or a maintenance message): the device facts this
+    /// source decides now.
+    ///
+    /// - `deviceVerified` (`Snapshot::with_device_verification`): the
+    ///   status's own fresh verified read, or the retained one
+    ///   (`retained_verified`). A metadata base never read the device, so
+    ///   only this step can verify it, and a status that was verified when
+    ///   another publisher copied it is withdrawn once its read is not.
+    /// - The special-key capability, which follows the Service's confirmed
+    ///   Driver mode (`Snapshot::with_special_keys`).
+    ///
+    /// A publication that derives `writesBlocked` derives it before this
+    /// step, which can only add a block.
+    pub(super) fn project_device(&self, value: Snapshot) -> Snapshot {
+        let value = value.with_device_verification(self.retained_verified(Instant::now()));
+        #[cfg(feature = "service-special-key-bindings-v1")]
+        let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        value
+    }
+    /// Whether the retained read verifies the exact device at `now`: a
+    /// verified observation still within the retention window, the window
+    /// its confirmed state is published for (`decorate_at`), whose read
+    /// admission still holds. Device loss or revocation, low power and every
+    /// session, power or suspend notice end that admission
+    /// (`Snapshot::read_still_admitted`); a failed read retains nothing, so
+    /// the last one ages out.
+    fn retained_verified(&self, now: Instant) -> bool {
+        self.last
+            .borrow()
+            .as_ref()
+            .is_some_and(|(read, completed)| {
+                retained(*completed, now) && read.read_still_admitted()
+            })
     }
     #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
     pub(super) fn idle_for_tests(&self) -> bool {
@@ -2440,18 +2486,17 @@ impl ReadSource {
         self.driver_mode.age(by);
     }
     /// Whether the retained read is a fresh exact-device observation, as the
-    /// published status projects it (`decorate_at`): managed
-    /// `TryGetVerifiedDevice` for the Driver-mode owner.
+    /// published status projects its confirmed state (`decorate_at`): managed
+    /// `TryGetVerifiedDevice` for the Driver-mode owner. Unlike the published
+    /// `deviceVerified` (`retained_verified`), it does not ask whether the
+    /// read's admission still holds: each owner job captures and checks a
+    /// fresh admission of its own.
     pub(super) fn driver_mode_verified(&self) -> bool {
         self.last
             .borrow()
             .as_ref()
             .is_some_and(|(snapshot, completed)| {
-                Instant::now()
-                    .checked_duration_since(*completed)
-                    .unwrap_or_default()
-                    < RETENTION_WINDOW
-                    && snapshot.device_verified()
+                retained(*completed, Instant::now()) && snapshot.device_verified()
             })
     }
 }
@@ -2560,16 +2605,8 @@ impl ReadSource {
     /// status `current_policy` or `project_beside_thermal` projects carries
     /// them, as does a publication that rebases another family's result on
     /// the latest status without projecting it again: the battery update and
-    /// the Fan Stop maintenance message.
-    /// The final step of every publisher that projects the public facts
-    /// itself: the special-key capability follows the Service's confirmed
-    /// Driver mode (`Snapshot::with_special_keys`), so no publication can skip
-    /// or carry a stale pair. A build without the capability changes nothing.
-    pub(super) fn project_special_keys(&self, value: Snapshot) -> Snapshot {
-        #[cfg(feature = "service-special-key-bindings-v1")]
-        let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
-        value
-    }
+    /// the Fan Stop maintenance message. Each of those publishers then ends
+    /// with the device projection (`project_device`).
     pub(super) fn project_public(&self, value: Snapshot) -> Snapshot {
         #[cfg(feature = "service-lighting-policy-v1")]
         if let Some(public) = self.public.get() {
@@ -2896,11 +2933,11 @@ impl ReadSource {
     }
     /// Every projection `current_policy` applies after the thermal one: the
     /// public facts, the saved Battery family, the drift, the shortcut
-    /// preview, the laptop-control status, the GPU clock lane and Fan Stop's
-    /// write fence. A publisher that rebases a step's snapshot onto the
-    /// latest status and has projected the thermal family itself (the fan
-    /// request) applies this one, so no family can be dropped from its
-    /// publication.
+    /// preview, the laptop-control status, the GPU clock lane, Fan Stop's
+    /// write fence and the device facts (`project_device`). A publisher that
+    /// rebases a step's snapshot onto the latest status and has projected the
+    /// thermal family itself (the fan request) applies this one, so no family
+    /// can be dropped from its publication.
     pub(super) fn project_beside_thermal(&self, value: Snapshot) -> io::Result<Snapshot> {
         // After the thermal family, so neither a retained policy nor its
         // recoverable failure decides a public fact.
@@ -2937,11 +2974,11 @@ impl ReadSource {
         // `WritesBlocked` over every other projection.
         #[cfg(feature = "service-fan-stop-v1")]
         let value = value.with_fan_stop_writes_blocked(self.fan_stop_startup.fenced());
-        // The special-key capability follows the Service's confirmed Driver
-        // mode over this read source and the confirmed state, applied here so
-        // every publication, whatever base it was built from, carries it or
-        // withdraws it together (`Snapshot::with_special_keys`).
-        Ok(self.project_special_keys(value))
+        // The device facts last, after every `writesBlocked` owner: the
+        // verification and the special-key capability this read source
+        // decides now, whatever base the status was built from
+        // (`project_device`).
+        Ok(self.project_device(value))
     }
     /// Managed `SetPerformanceShortcutPreviewAsync` over the held preview:
     /// a clear removes only the session's own generation, and a preview

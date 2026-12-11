@@ -99,6 +99,15 @@ impl Rig {
         }
     }
 
+    /// The rig with the firmware-version capture `capture`.
+    #[cfg(feature = "service-live-readings-v1")]
+    pub(super) fn with_firmware(self, capture: Arc<dyn firmware_versions::Capture>) -> Self {
+        Self {
+            source: self.source.with_firmware_capture_for_tests(capture),
+            ..self
+        }
+    }
+
     pub(super) fn reply(&self, (status, payload): (u8, [u8; 2])) {
         *self.io.mode.lock().unwrap() = Some((status, payload.to_vec()));
     }

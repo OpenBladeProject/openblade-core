@@ -390,8 +390,8 @@ async fn assert_views(rig: &Rig, own: &Value, name: &str) {
 
 /// The members managed publishes, in the owner's view and in the views of a
 /// foreign user and of the inactive publication, unverified and verified.
-/// The members do not follow the verification, so the refresh after the
-/// verifying mutation publishes the same ones.
+/// The refresh after the verifying mutation is verified by its retained read,
+/// as managed's steady state is, and publishes the same members.
 #[tokio::test]
 async fn status_members_match_managed_in_every_view() {
     let rig = Rig::new(files_with(0, false, 0));
@@ -401,7 +401,7 @@ async fn status_members_match_managed_in_every_view() {
     let own = verify(&rig).await;
     assert_views(&rig, &own, "verified").await;
     let refreshed = rig.get().await["status"].clone();
-    assert_eq!(refreshed["deviceVerified"], false);
+    assert_eq!(refreshed["deviceVerified"], true);
     assert_views(&rig, &refreshed, "verified").await;
     rig.stop().await;
 }
@@ -419,6 +419,10 @@ async fn standby_status_members_match_managed_in_every_view() {
         .read_low_power(move || custody.lifecycle.low_power());
     rig.custody.lifecycle.ingress(POWER, SUSPEND);
     let own = rig.get().await["status"].clone();
+    // Low power withholds the read admission, so native withdraws the
+    // verification its last read gave until a read after the resume; managed
+    // keeps its last verified status (a known native difference).
+    assert_eq!(own["deviceVerified"], false);
     assert_views(&rig, &own, "standby").await;
     rig.stop().await;
 }
@@ -439,7 +443,7 @@ async fn saved_preferences_show_only_in_the_owners_view() {
     assert_views(&rig, &own, "seeded").await;
     // The retained status a refresh publishes keeps the owner's projection.
     let refreshed = rig.get().await["status"].clone();
-    assert_eq!(refreshed["deviceVerified"], false);
+    assert_eq!(refreshed["deviceVerified"], true);
     assert_views(&rig, &refreshed, "seeded").await;
 
     let vectors: Value = serde_json::from_str(VECTORS).unwrap();
@@ -478,9 +482,10 @@ async fn saved_preferences_show_only_in_the_owners_view() {
 }
 
 /// The Static renderer's ownership is a public fact every view carries, on
-/// the setter's own publication and on every refresh after it, which
-/// publishes an unverified status (managed's owned scenario). Only a lost
-/// custody, which managed reads as an unverified device, masks it.
+/// the setter's own publication and on every refresh after it, unverified
+/// until a read verifies the device and then verified, as managed's owned
+/// scenario is. Only a lost custody, which managed reads as an unverified
+/// device, masks it.
 #[tokio::test]
 async fn the_renderer_ownership_survives_a_status_refresh() {
     let rig = Rig::new(files_with(0, false, 0));
@@ -492,6 +497,10 @@ async fn the_renderer_ownership_survives_a_status_refresh() {
         assert_eq!(refreshed["deviceVerified"], false);
         assert_views(&rig, &refreshed, "owned").await;
     }
+    verify(&rig).await;
+    let refreshed = rig.get().await["status"].clone();
+    assert_eq!(refreshed["deviceVerified"], true);
+    assert_views(&rig, &refreshed, "owned").await;
 
     rig.custody.live.store(false, Ordering::Release);
     let lost = rig.get().await["status"].clone();

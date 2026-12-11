@@ -1699,7 +1699,14 @@ impl ReadConfirmation {
         }
     }
     fn valid(&self) -> bool {
-        tokio::time::Instant::now() < self.deadline && (self.guard)()
+        tokio::time::Instant::now() < self.deadline && self.admitted()
+    }
+    /// Whether the read admission the read was confirmed under still holds,
+    /// whatever its deadline: the exact device's custody, the loaded origin
+    /// and the lifecycle epoch, which every session, power and suspend notice
+    /// advances and low power withholds.
+    fn admitted(&self) -> bool {
+        (self.guard)()
     }
 }
 
@@ -2004,7 +2011,7 @@ impl Snapshot {
     /// set_special_keys`). The mode comes from the read source, not from this
     /// status's own members, because a subscription refresh or a rebased reply
     /// is built from a base that never read the device. `ReadSource::
-    /// project_special_keys` applies it to every publication.
+    /// project_device` applies it to every publication.
     #[cfg(feature = "service-special-key-bindings-v1")]
     pub(crate) fn with_special_keys(mut self, driver_mode_confirmed: bool) -> Self {
         let published = driver_mode_confirmed && self.confirmed_state.is_some();
@@ -2124,6 +2131,42 @@ impl Snapshot {
             "keyboardDriverModeActive".into(),
             active.map_or(Value::Null, Value::Bool),
         );
+        self
+    }
+    /// Whether this status's own read is an exact-device observation whose
+    /// read admission still holds (`ReadConfirmation::admitted`), however long
+    /// ago it completed: the read source bounds the age of the read it retains
+    /// (`ReadSource::project_device`).
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    pub(crate) fn read_still_admitted(&self) -> bool {
+        self.device_verified
+            && self
+                .read_confirmation
+                .as_ref()
+                .is_some_and(ReadConfirmation::admitted)
+    }
+    /// Managed `DeviceVerified` for one publication, which the read source
+    /// decides as its final step (`ReadSource::project_device`): verified only
+    /// while this status carries a confirmed state and either its own read is
+    /// fresh and verified or `retained_verified`, the read source's retained
+    /// read, is. Any other status, whatever base it was built from, is
+    /// unverified.
+    ///
+    /// Verifying never touches `writesBlocked`, which its own derivation
+    /// decides (`with_derived_writes_blocked`), so a verification that comes
+    /// after it cannot clear a block. Withdrawing blocks writes and the
+    /// Driver mode, as managed's unverified status does
+    /// (`PublishObservationUnavailable`).
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    pub(crate) fn with_device_verification(mut self, retained_verified: bool) -> Self {
+        let own_read = self.device_verified && self.has_fresh_mailbox_read();
+        self.device_verified = self.confirmed_state.is_some() && (own_read || retained_verified);
+        if !self.device_verified {
+            self.writes_blocked = true;
+            #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
+            self.feature_fields
+                .insert("keyboardDriverModeActive".into(), Value::Null);
+        }
         self
     }
 

@@ -760,11 +760,12 @@ impl GuardedStatus {
 }
 /// The status a battery result publishes: the update, already applied to the latest
 /// publication, with the public facts as they are now
-/// (`ReadSource::project_public`), the derived write block and the special-key
-/// capability (`ReadSource::project_special_keys`), at the next revision. The
-/// battery request's reply and the lifecycle's battery notices both publish
-/// through this one step, so neither can skip a projection. It does not pass
-/// `project_beside_thermal`: the update carries its own saved Battery family.
+/// (`ReadSource::project_public`), the derived write block and the device
+/// verification and special-key capability (`ReadSource::project_device`), at
+/// the next revision. The battery request's reply and the lifecycle's battery
+/// notices both publish through this one step, so neither can skip a
+/// projection. It does not pass `project_beside_thermal`: the update carries
+/// its own saved Battery family.
 #[cfg(feature = "service-thermal-mutation-v1")]
 fn rebased_battery_status(
     publisher: &watch::Sender<Arc<Publication>>,
@@ -778,7 +779,7 @@ fn rebased_battery_status(
         {
             status = reader.derive_writes_blocked(status);
         }
-        status = reader.project_special_keys(status);
+        status = reader.project_device(status);
     }
     status.set_observation_revision(
         publisher
@@ -1072,9 +1073,10 @@ impl StatusSource for GuardedStatus {
             // projection composes the status message anew each time.
             if let Some(message) = maintained.message {
                 let mut latest = publisher.borrow().active.clone();
-                // The public facts as they are now (`ReadSource::project_public`).
+                // The public and device facts as they are now
+                // (`ReadSource::project_public`, `ReadSource::project_device`).
                 if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                    latest = reader.project_special_keys(reader.project_public(latest));
+                    latest = reader.project_device(reader.project_public(latest));
                 }
                 publish_next(&publisher, latest.with_status_message(message))?;
             }
@@ -1131,7 +1133,7 @@ impl StatusSource for GuardedStatus {
             if let Some(message) = curved.message {
                 let mut latest = publisher.borrow().active.clone();
                 if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                    latest = reader.project_special_keys(reader.project_public(latest));
+                    latest = reader.project_device(reader.project_public(latest));
                 }
                 publish_next(&publisher, latest.with_status_message(message))?;
             }
