@@ -21,7 +21,10 @@ saved edit or a live restore.
 ## Live command contract
 
 The reviewed backend binds its signed AMD stack, retained files and device
-handle to the exact host, USB identity, CPU topology and native ABI. The enabled
+handle to the exact model, USB identity, CPU topology and native ABI. The host
+check is model-scoped: Razer manufacturer and product name. SKU is diagnostic,
+so every RZ09-0528 configuration passes it. The exact CPU family, model and
+stepping, package, PM firmware and backend checks still apply. The enabled
 physical-core mask is `0xFF55` (twelve cores), PM version `0x005D000B` and PM
 table length `0xD50`. The per-core setter is `0x53`; independent measured-offset
 readback uses `0x5E`. Capability `0x82` and power-peer observations have separate
