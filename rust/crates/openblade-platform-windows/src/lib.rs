@@ -25,3 +25,5 @@ pub mod reactive_input;
 pub mod snap_tap;
 #[cfg(feature = "special-key-hook")]
 pub mod special_key_hook;
+#[cfg(feature = "tray-message")]
+pub mod tray_message;
