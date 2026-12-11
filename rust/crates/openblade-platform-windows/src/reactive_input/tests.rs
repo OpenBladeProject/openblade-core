@@ -11,8 +11,9 @@ use std::{
 };
 
 use super::{
-    BUSY, Code, Device, Dispatcher, Environment, Event, Hid, Hub, Input, Interest, Key, Listener,
-    Names, Owner, Poster, Registrar, Report, Reset, Shared, Typed, Watch, Win32, Window,
+    ABORTED, BUSY, Code, Device, Dispatcher, Environment, Event, Hid, Hub, Input, Interest, Key,
+    Listener, Names, Owner, Post, Poster, Registrar, Report, Reset, Shared, Typed, Watch, Win32,
+    Window,
 };
 
 /// A registration owner of this test alone, as the process has one.
@@ -34,6 +35,8 @@ const WANTED: u8 = 7;
 struct Log {
     calls: Mutex<Vec<&'static str>>,
     posted: Mutex<bool>,
+    /// Registration requests posted and not yet served by the loop.
+    nudges: Mutex<usize>,
     wake: Condvar,
 }
 
@@ -70,13 +73,29 @@ impl Log {
         self.wake.notify_all();
     }
 
-    /// Block until a close request was posted, as a message loop does.
-    fn wait_for_post(&self) {
+    fn nudge(&self) {
+        self.push("post_registrations");
+        *self.nudges.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.wake.notify_all();
+    }
+
+    /// Block until a close request or a registration request was posted, as a
+    /// message loop does; the number of registration requests to serve and
+    /// whether the loop is to end.
+    fn wait_for_post(&self) -> (usize, bool) {
         let held = self.posted.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = self
-            .wake
-            .wait_timeout_while(held, WAIT, |posted| !*posted)
-            .unwrap_or_else(PoisonError::into_inner);
+        let pending = *self.nudges.lock().unwrap_or_else(PoisonError::into_inner) > 0;
+        let held = if pending || *held {
+            held
+        } else {
+            self.wake
+                .wait_timeout(held, Duration::from_millis(5))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0
+        };
+        let nudges =
+            std::mem::take(&mut *self.nudges.lock().unwrap_or_else(PoisonError::into_inner));
+        (nudges, *held)
     }
 }
 
@@ -104,6 +123,8 @@ struct Fake {
     /// The loop waits for this before it delivers its inputs, so a test can add
     /// subscribers first.
     gate: Option<Receiver<()>>,
+    /// Inputs delivered, once the loop is running, when the receiver fires.
+    late: Option<(Receiver<()>, Vec<Input>)>,
 }
 
 impl Fake {
@@ -115,6 +136,7 @@ impl Fake {
             pump: Pump::UntilClosed,
             hold_setup: None,
             gate: None,
+            late: None,
             held_at_removal: None,
         }
     }
@@ -155,10 +177,22 @@ impl Win32 for Fake {
             on(input);
         }
         match &self.pump {
-            Pump::UntilClosed => {
-                self.log.wait_for_post();
-                Ok(())
-            }
+            Pump::UntilClosed => loop {
+                if let Some((release, _)) = &self.late
+                    && release.try_recv().is_ok()
+                {
+                    for input in self.late.take().into_iter().flat_map(|(_, inputs)| inputs) {
+                        on(input);
+                    }
+                }
+                let (nudges, closed) = self.log.wait_for_post();
+                for _ in 0..nudges {
+                    on(Input::Registrations);
+                }
+                if closed {
+                    return Ok(());
+                }
+            },
             Pump::EndsAlone => Err(1),
             Pump::Panics => panic!("the loop"),
             Pump::Busy(release) => {
@@ -193,19 +227,22 @@ impl Win32 for Fake {
 
     fn poster(&self) -> Poster {
         let log = Arc::clone(&self.log);
-        Arc::new(move |window| {
+        Arc::new(move |window, post| {
             assert_eq!(window, WINDOW);
-            log.post();
+            match post {
+                Post::Close => log.post(),
+                Post::Registrations => log.nudge(),
+            }
         })
     }
 
     fn hid_registrar(&self) -> Registrar {
         let log = Arc::clone(&self.log);
         let fail = self.fail == Some("register_hid");
-        Arc::new(move |window| {
+        Arc::new(move |window, on| {
             assert_eq!(window, WINDOW);
-            log.push("register_hid");
-            if fail { Err(9) } else { Ok(()) }
+            log.push(if on { "register_hid" } else { "remove_hid" });
+            if fail && on { Err(9) } else { Ok(()) }
         })
     }
 }
@@ -228,7 +265,19 @@ fn hid(device: Device) -> Input {
     }
 }
 
+/// A keyboard that leaves: its name resolves once and never again, as a device
+/// Windows has already removed does not.
+const LEAVER: Device = 3;
+static LEAVER_ASKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn resolve(device: Device) -> Result<Option<String>, Code> {
+    if device == LEAVER {
+        return if LEAVER_ASKS.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(Some("keyboard".to_owned()))
+        } else {
+            Err(2)
+        };
+    }
     Ok(Some(
         if device == KEYBOARD {
             "keyboard"
@@ -1105,16 +1154,19 @@ fn hid_subscribers_add_the_page_only_entries_once_and_they_go_with_the_sink() {
         &hub,
         Interest::KEYS,
         Fake {
-            inputs: vec![
-                key(KEYBOARD),
-                hid(KEYBOARD),
-                hid(OTHER),
-                Input::Lost { device: KEYBOARD },
-                Input::Lost { device: OTHER },
-                Input::Lost { device: 0 },
-                Input::DeviceChange(OTHER),
-            ],
-            gate: Some(gate),
+            late: Some((
+                gate,
+                vec![
+                    key(KEYBOARD),
+                    hid(KEYBOARD),
+                    hid(OTHER),
+                    Input::Lost { device: KEYBOARD },
+                    Input::Lost { device: OTHER },
+                    Input::Lost { device: 0 },
+                    Input::DeviceChange(OTHER),
+                    Input::DeviceChange(KEYBOARD),
+                ],
+            )),
             ..Fake::new(&log)
         },
         WAIT,
@@ -1153,16 +1205,21 @@ fn hid_subscribers_add_the_page_only_entries_once_and_they_go_with_the_sink() {
     assert_eq!(heard(&keys.events, 1), [named_key()]);
     no_more(&keys.events);
 
-    // The entries stay while anyone remains, and go with the last.
+    // The page entries stay while a HID subscriber remains, and go with the
+    // last of them, while the keyboard registration stays for the subscriber
+    // of keys.
     drop(first.watch);
+    assert_eq!(registered(log.calls()), 1);
     drop(second.watch);
-    assert!(!log.calls().contains(&"remove_input_and_hid"));
+    let calls = log.until("remove_hid");
+    assert!(!calls.contains(&"remove_input"), "{calls:?}");
     drop(keys.watch);
     let calls = log.calls();
     assert_eq!(
         calls[calls.len() - 3..],
-        ["remove_input_and_hid", "destroy_window", "unregister_class"]
+        ["remove_input", "destroy_window", "unregister_class"]
     );
+    assert!(!calls.contains(&"remove_input_and_hid"));
 }
 
 /// What a subscriber of keys and HID hears of the inputs of the HID test.
@@ -1226,8 +1283,7 @@ fn a_hid_registration_that_fails_fails_only_the_subscriber_that_needed_it() {
         Interest::KEYS,
         Fake {
             fail: Some("register_hid"),
-            inputs: vec![key(KEYBOARD)],
-            gate: Some(gate),
+            late: Some((gate, vec![key(KEYBOARD)])),
             ..Fake::new(&log)
         },
         WAIT,
@@ -1417,4 +1473,219 @@ fn a_device_that_changes_is_named_again_by_every_subscriber() {
         dispatcher.on(input);
     }
     assert_eq!(events.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_session_change_resets_the_hid_subscribers_and_no_one_else() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let keys = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            late: Some((gate, vec![Input::Session, key(KEYBOARD)])),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let layers = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(layers.opened.recv_timeout(WAIT), Ok(Ok(())));
+    open.send(()).unwrap();
+    assert_eq!(
+        heard(&layers.events, 2),
+        [Event::Reset(Reset::Session), named_key()]
+    );
+    assert_eq!(heard(&keys.events, 1), [named_key()]);
+    no_more(&keys.events);
+}
+
+#[test]
+fn a_device_change_resets_only_for_a_device_the_subscriber_names() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let layers = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake {
+            late: Some((
+                gate,
+                vec![
+                    // A mouse, never seen: not the keyboard.
+                    Input::DeviceChange(OTHER),
+                    // The keyboard arriving, never seen before.
+                    Input::DeviceChange(KEYBOARD),
+                    key(KEYBOARD),
+                    // The keyboard leaving, which was known.
+                    Input::DeviceChange(KEYBOARD),
+                    // A foreign device that was known leaving.
+                    key(OTHER),
+                    Input::DeviceChange(OTHER),
+                ],
+            )),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(layers.opened.recv_timeout(WAIT), Ok(Ok(())));
+    open.send(()).unwrap();
+    assert_eq!(
+        heard(&layers.events, 3),
+        [
+            Event::Reset(Reset::DeviceChanged),
+            named_key(),
+            Event::Reset(Reset::DeviceChanged),
+        ]
+    );
+    no_more(&layers.events);
+}
+
+#[test]
+fn the_page_entries_are_added_for_a_later_hid_subscriber_and_removed_with_the_last() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let keys = start_in(&hub, Interest::KEYS, Fake::new(&log), WAIT, owner(), |_| ());
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let count = |name: &str| log.calls().iter().filter(|call| **call == name).count();
+    for round in 1..=2 {
+        let layers = start_in(
+            &hub,
+            Interest::KEYS_AND_HID,
+            Fake::new(&Arc::default()),
+            WAIT,
+            owner(),
+            |_| (),
+        );
+        // The worker makes the registration and answers.
+        assert_eq!(layers.opened.recv_timeout(WAIT), Ok(Ok(())));
+        assert_eq!(count("register_hid"), round);
+        drop(layers.watch);
+        log.until("remove_hid");
+        let end = Instant::now() + WAIT;
+        while count("remove_hid") < round && Instant::now() < end {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(count("remove_hid"), round);
+        // The keyboard registration is never touched while the keys remain.
+        assert!(!log.calls().contains(&"remove_input"));
+    }
+    drop(keys.watch);
+    assert!(log.calls().contains(&"remove_input"));
+}
+
+#[test]
+fn a_hid_request_the_ending_worker_never_served_is_answered_with_an_error() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let keys = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            pump: Pump::EndsAlone,
+            gate: Some(gate),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let layers = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    // The worker is busy: the request waits, and nothing has been registered.
+    assert!(layers.opened.try_recv().is_err());
+    assert!(!log.calls().contains(&"register_hid"));
+    open.send(()).unwrap();
+    // The loop ends without serving it, and the subscriber is not left waiting.
+    assert_eq!(layers.opened.recv_timeout(WAIT), Ok(Err(ABORTED)));
+}
+
+#[test]
+fn a_named_keyboard_that_leaves_resets_even_when_its_name_no_longer_resolves() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let layers = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake {
+            late: Some((gate, vec![key(LEAVER), Input::DeviceChange(LEAVER)])),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(layers.opened.recv_timeout(WAIT), Ok(Ok(())));
+    open.send(()).unwrap();
+    assert_eq!(
+        heard(&layers.events, 2),
+        [named_key(), Event::Reset(Reset::DeviceChanged)]
+    );
+}
+
+#[test]
+fn registrations_requested_while_the_worker_is_busy_are_made_once() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (open, gate) = channel();
+    let keys = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            gate: Some(gate),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let first = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    let second = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    // Two requests wait for the busy worker, each with its own wake.
+    assert!(first.opened.try_recv().is_err());
+    assert!(second.opened.try_recv().is_err());
+    open.send(()).unwrap();
+    assert_eq!(first.opened.recv_timeout(WAIT), Ok(Ok(())));
+    assert_eq!(second.opened.recv_timeout(WAIT), Ok(Ok(())));
+    // Let the second wake be served too before looking.
+    thread::sleep(Duration::from_millis(50));
+    let calls = log.calls();
+    assert_eq!(calls.iter().filter(|c| **c == "register_hid").count(), 1);
+    assert!(!calls.contains(&"remove_hid"));
 }

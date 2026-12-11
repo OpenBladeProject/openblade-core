@@ -81,25 +81,43 @@ overrides. Nothing else queues a press.
   registration (see the reactive lighting guide). The special keys subscribe
   with `Interest::KEYS_AND_HID`, which adds managed's page-only Generic Desktop
   and Consumer registrations, so Raw HID reports reach the role, and the sink
-  also carries each key's virtual key and message time. The registration is
-  removed once, after the last subscriber has left. The role classifies a
+  also carries each key's virtual key and message time. The sink's worker adds
+  those two registrations when the first such subscriber joins and removes them
+  when the last leaves, on a posted message and with no lock held, so no
+  subscriber calls Raw Input registration itself; the keyboard registration is
+  removed once, after the last subscriber of any kind has left. The role classifies a
   device with `KeyboardModel::from_device_path` (the `&MI_01` collection and the
   PID), which maps 02E0 to RZ09-0581 and 02C6 to RZ09-0528, as managed's
   `ClassifyPath` does for those two models. A report or a key of another model
   than the one the status admitted is dropped.
 - **Fn.** The keyboard's function report (`04 0A ..` pressed, `04 00 ..`
   released) tracks Fn. A fresh sink starts with Fn released. A report shorter
-  than three bytes, a packet that failed to read or a device that arrived or
-  left makes Fn unknown, and Fn stays unknown until the next function report; a
-  keyboard report never changes it. A device change also forgets the held keys.
-  While Fn is unknown nothing is swallowed and no key is named. Dropping the
-  sink makes Fn unknown, so the hook cannot act on a state nobody reports.
+  than three bytes, a packet that failed to read, a session change (lock,
+  unlock, console or remote connect or disconnect) or a resume from sleep, or a
+  device that arrived or left makes Fn unknown, and Fn stays unknown until the
+  next function report; a keyboard report never changes it. A device change is
+  reported only when the device is one the role names (the internal keyboard
+  collections), not for every mouse or headset. A failed packet and a device
+  change keep the held keys, as managed does; a session change and the end of
+  the sink forget them and the swallow latches, because a key can go up on
+  another desktop or while the machine sleeps. The sink's window registers for
+  session and resume notifications on a best-effort basis (`WTSRegisterSessionNotification`,
+  `RegisterSuspendResumeNotification`), and a refusal leaves the sink as it
+  was; delivery to the message-only window needs attended validation. While Fn
+  is unknown nothing is swallowed and no key is named. Dropping the sink makes
+  Fn unknown, so the hook cannot act on a state nobody reports.
 - **Raw HID.** `fn_layer_trigger` names M3, M4 and M5 from function reports and
   M1 and M2 from keyboard reports while Fn is held. These keys cannot be
   swallowed, so they are observe-only: the key still reaches Windows.
 - **The hook.** Fn+Page Up (M1) and Fn+Page Down (M2) are swallowed by a
   `WH_KEYBOARD_LL` hook, with managed's suppression latch (`Suppression::edge`:
-  the first key-down decision holds until the key-up). The hook swallows an edge
+  the first key-down decision holds until the key-up). The latches belong to the
+  input stage, not to a hook generation, so a replaced hook inherits a press in
+  progress. A latch ends at the hook's own key-up, at a Raw Input key-up the
+  hook did not see, at the end of the sink, at a session change, or when the
+  key shows no hook edge for more than 1.1 s (the longest typematic delay with
+  a margin; `KBDLLHOOKSTRUCT.time`), so a key-up Windows never delivered cannot
+  decide a later press. The hook swallows an edge
   only when Fn is known pressed, the status admits exactly RZ09-0581 or
   RZ09-0528, the status admits the slot and the slot is overridden. An edge that
   Windows marks as injected is never shown to it. The first press queues the
@@ -119,9 +137,10 @@ overrides. Nothing else queues a press.
   is one more idle thread, which sleeps in `MsgWaitForMultipleObjectsEx`. No
   affinity, priority or power setting is applied to it. The callback reads
   atomics (Fn, the admission, the bindings' driver slots, the held keys) and,
-  for a swallowed press, takes the feed's mutex through `Feed::press`; every
-  other holder of that mutex runs a short assignment sequence under it and none
-  waits, allocates, does I/O or sends IPC with it. A panicking decision ends the
+  for a swallowed press, calls `Feed::press`. That takes the feed's mutex,
+  does not allocate (the queue is created at its bound) and wakes the executor
+  with a `watch` send; every other holder of the mutex runs a short assignment
+  sequence under it and none waits, does I/O or sends IPC with it. A panicking decision ends the
   hook and passes its edge through.
 - **Health check.** Managed's `LowLevelKeyboardHookHealthTracker` is ported as a
   lock-free ring of 64 hook observations (scan code, direction, message time).
@@ -129,7 +148,11 @@ overrides. Nothing else queues a press.
   Input packet of the same edge consumes it. A packet with no matching
   observation, while the hook is installed, means Windows removed the hook, and
   the sink asks its thread to replace it (`ReinstallKeyboardHook`). The thread
-  removes the old hook before it installs the new one, between two pump steps.
+  installs the new hook before it removes the old one, between two pump steps,
+  so a failed install keeps its Win32 error for the diagnostics notice
+  (`HookFailed`), and an unhook error that says Windows already removed the old
+  hook counts as done. Both hooks live on that one thread, so they never decide
+  one edge concurrently.
   A request within a second of the last is ignored, and the ring is cleared
   after each.
 - **Supervision.** The sink runs while some admitted key is overridden. The hook
@@ -177,15 +200,21 @@ overrides. Nothing else queues a press.
 - The hook and the Raw Input sink do not share a window or a lock with the
   function-row hook. Managed runs one hook for all of its roles.
 - Fn is tracked from the Raw HID function report only, and becomes unknown on a
-  failed packet or a device change until the next function report. Managed
-  invalidates it for a report shorter than three bytes only.
+  failed packet, a device change, a session change or a resume until the next
+  function report. Managed's special-key Fn ignores a report shorter than three
+  bytes and is never invalidated (`SpecialKeyRawInput`); the short-report
+  invalidation belongs to its function-row observation. This role applies it to
+  its own Fn on purpose, since a short report cannot be read.
 - The hook is installed only while a key it could swallow is admitted and
   overridden. Managed keeps its hook for the life of its source.
 - The hook health check ignores a miss within a second of the last
-  replacement. Managed replaces for every miss.
+  replacement. Managed replaces for every miss. Managed also never replaces
+  the hook for a Page Up or Page Down miss, only for a function-row or
+  Blade 18 miss (`WindowsReactiveKeyboardSource`); this role replaces it for a
+  page-key miss, because those two keys are the ones it swallows.
 - A press that Raw Input and the hook both see is queued once through the held
-  keys, as in managed; a device change forgets the held keys, where managed
-  keeps them.
+  keys, as in managed; a session change forgets the held keys and the
+  swallow latches, which managed has no notion of.
 - Gaming mode is read with `getStatus` over the same channel rules as the other
   roles' Service reads; managed uses its client's `GetStatusAsync`.
 

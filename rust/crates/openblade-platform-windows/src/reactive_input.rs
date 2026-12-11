@@ -17,9 +17,11 @@
 //! later one joins it, and the registration is removed only after the last
 //! subscriber has left. A subscriber that needs Raw HID reports
 //! ([`Interest::KEYS_AND_HID`]) adds managed's two page-only registrations,
-//! Generic Desktop and Consumer, to the same window. That only adds: nothing is
-//! removed while any subscriber remains, and the page-only entries stay until
-//! the sink ends. HID packets are not even read while nobody wants them.
+//! Generic Desktop and Consumer, to the same window, and they are removed again
+//! when the last such subscriber leaves, while the keyboard registration stays
+//! for whoever remains. Both changes are made by the worker thread, on a posted
+//! message, so no subscriber calls Raw Input registration and no lock is held
+//! across it. HID packets are not even read while nobody wants them.
 //!
 //! Each subscriber names its own devices. A packet comes from a device handle,
 //! which the worker resolves to its device name once for all subscribers and
@@ -89,6 +91,9 @@ pub const STOP_WAIT: Duration = Duration::from_secs(5);
 
 /// `E_OUTOFMEMORY`, for a worker that cannot be created.
 const OUT_OF_MEMORY: u32 = 0x8007_000E;
+
+/// `ERROR_OPERATION_ABORTED`, for a request the ending worker could not serve.
+const ABORTED: Code = 995;
 
 /// A Raw Input device handle. Zero is no device: a packet from `SendInput`.
 type Device = usize;
@@ -170,6 +175,9 @@ pub enum Reset {
     /// A device arrived or left, so device handles and held keys may no longer
     /// mean what they did.
     DeviceChanged,
+    /// The session was locked, unlocked, connected or disconnected, or the
+    /// system resumed, so no key state from before can be trusted.
+    Session,
 }
 
 /// What the watch reports.
@@ -203,19 +211,34 @@ enum Input {
     Lost { device: Device },
     /// `WM_INPUT_DEVICE_CHANGE`: this device arrived or left.
     DeviceChange(Device),
+    /// The session or the power state changed: `WM_WTSSESSION_CHANGE` or a
+    /// resume.
+    Session,
+    /// A subscriber asked the worker to change the HID registrations.
+    Registrations,
 }
 
 /// How the message loop of one sink is reached from another thread.
 type Waker = Box<dyn Fn() + Send + Sync>;
 
-/// Posts the close request to a window, from any thread.
-type Poster = Arc<dyn Fn(isize) + Send + Sync>;
+/// What a message to the window asks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Post {
+    /// End the loop.
+    Close,
+    /// Look at the HID registrations.
+    Registrations,
+}
 
-/// Adds the page-only HID registrations for a window, from any thread.
-type Registrar = Arc<dyn Fn(isize) -> Result<(), Code> + Send + Sync>;
+/// Posts a message to a window, from any thread.
+type Poster = Arc<dyn Fn(isize, Post) + Send + Sync>;
+
+/// Adds (`true`) or removes (`false`) the page-only HID registrations for a
+/// window. Called on the worker thread only.
+type Registrar = Arc<dyn Fn(isize, bool) -> Result<(), Code> + Send + Sync>;
 
 /// The Win32 calls of one sink, one step each, so the lifecycle runs against a
-/// script. Every method except `poster` and `hid_registrar` runs on the worker
+/// script. Every method except `poster` runs on the worker
 /// thread that owns the window, in the order `Window` calls them.
 trait Win32 {
     /// Register the window class.
@@ -236,8 +259,8 @@ trait Win32 {
     fn unregister_class(&mut self);
     /// How another thread asks a window's loop to end.
     fn poster(&self) -> Poster;
-    /// How another thread adds the page-only HID registrations to a window.
-    /// Registering never removes anything.
+    /// How the worker adds or removes the page-only HID registrations of a
+    /// window. Adding replaces nothing and removing leaves the keyboard alone.
     fn hid_registrar(&self) -> Registrar;
 }
 
@@ -289,7 +312,7 @@ impl<A: Win32> Window<A> {
         Ok(Box::new(move || {
             let held = handle.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(window) = *held {
-                poster(window);
+                poster(window, Post::Close);
             }
         }))
     }
@@ -428,11 +451,17 @@ impl<D: Copy + Send> Listener for Typed<D> {
     fn input(&mut self, input: Input, names: &mut Names<'_>, clock: fn() -> i64) {
         match input {
             Input::DeviceChange(device) => {
-                self.known.remove(&device);
-                if self.interest.hid {
+                // Only a device this subscriber names is its concern: a mouse or
+                // a headset arriving says nothing about its keyboard. One that
+                // left was known; one that arrived is named now.
+                let was = self.known.remove(&device).flatten().is_some();
+                let is = self.interest.hid && self.decide(device, names).is_some();
+                if self.interest.hid && (was || is) {
                     (self.publish)(Event::Reset(Reset::DeviceChanged));
                 }
             }
+            Input::Session if self.interest.hid => (self.publish)(Event::Reset(Reset::Session)),
+            Input::Session | Input::Registrations => {}
             Input::Key {
                 device,
                 make_code,
@@ -504,12 +533,21 @@ enum Setup {
     Open {
         window: isize,
         registrar: Registrar,
+        poster: Poster,
     },
+}
+
+/// A subscriber that joined an open sink and needs the HID registrations, which
+/// the worker makes.
+struct HidRequest {
+    id: u64,
+    opened: Opened,
 }
 
 struct State {
     entries: Arc<Vec<Arc<Entry>>>,
     pending: Vec<Pending>,
+    hid_requests: Vec<HidRequest>,
     setup: Setup,
     /// The sink takes no more subscribers: the last one left, the setup
     /// failed, or the worker is ending.
@@ -540,6 +578,7 @@ impl Shared {
             state: Mutex::new(State {
                 entries: Arc::new(Vec::new()),
                 pending: Vec::new(),
+                hid_requests: Vec::new(),
                 setup: Setup::Pending,
                 closing: false,
                 next_id: 0,
@@ -585,17 +624,6 @@ impl Shared {
         self.set_entries(state, kept);
     }
 
-    /// Add the page-only HID entries to the window, once. Called under the
-    /// state lock, so it cannot interleave with the removal.
-    fn register_hid(&self, window: isize, registrar: &Registrar) -> Result<(), Code> {
-        if self.hid_registered.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        registrar(window)?;
-        self.hid_registered.store(true, Ordering::Release);
-        Ok(())
-    }
-
     /// Add a subscriber. A sink that no longer takes subscribers hands the
     /// listener back. Otherwise the answer is how the subscriber's `opened`
     /// is to be called once the caller has released every lock: at once, for
@@ -612,8 +640,13 @@ impl Shared {
         }
         let id = state.next_id;
         state.next_id += 1;
-        let answer = match &state.setup {
-            Setup::Pending => {
+        let mut nudge = None;
+        let open = match &state.setup {
+            Setup::Open { window, poster, .. } => Some((*window, Arc::clone(poster))),
+            Setup::Pending => None,
+        };
+        let answer = match open {
+            None => {
                 state.pending.push(Pending {
                     id,
                     hid: interest.hid,
@@ -621,17 +654,15 @@ impl Shared {
                 });
                 None
             }
-            Setup::Open { window, registrar } => {
-                let registered = if interest.hid {
-                    self.register_hid(*window, registrar)
+            Some((window, poster)) => {
+                if !interest.hid || self.hid_registered.load(Ordering::Acquire) {
+                    Some((opened, Ok(())))
                 } else {
-                    Ok(())
-                };
-                if registered.is_err() {
-                    // Nothing was added for it; the sink goes on without it.
-                    return Ok((id, Some((opened, registered))));
+                    // The worker adds the registrations and answers.
+                    state.hid_requests.push(HidRequest { id, opened });
+                    nudge = Some((window, poster));
+                    None
                 }
-                Some((opened, Ok(())))
             }
         };
         let mut entries = state.entries.as_ref().clone();
@@ -641,6 +672,10 @@ impl Shared {
             listener: Mutex::new(listener),
         }));
         self.set_entries(&mut state, entries);
+        drop(state);
+        if let Some((window, poster)) = nudge {
+            poster(window, Post::Registrations);
+        }
         Ok((id, answer))
     }
 
@@ -664,12 +699,16 @@ impl Shared {
     /// A subscriber ends, by its own drop. The last one stops the sink and
     /// waits for it.
     fn leave(&self, id: u64, stop_wait: Duration) {
-        let last = {
+        let (last, release) = {
             let mut state = self.state();
             self.remove(&mut state, id);
-            Self::close_if_empty(&mut state)
+            let release = self.hid_unwanted(&state);
+            (Self::close_if_empty(&mut state), release)
         };
         if !last {
+            if release {
+                self.nudge();
+            }
             return;
         }
         self.control.request_stop();
@@ -691,14 +730,91 @@ impl Shared {
     /// A subscriber whose callback panicked ends alone. If it was the last,
     /// so does the sink.
     fn fail(&self, entry: &Entry) {
-        let last = {
+        let (last, release) = {
             let mut state = self.state();
             self.remove(&mut state, entry.id);
-            Self::close_if_empty(&mut state)
+            let release = self.hid_unwanted(&state);
+            (Self::close_if_empty(&mut state), release)
         };
         let _ = catch_unwind(AssertUnwindSafe(|| entry.listener().ended()));
         if last {
             self.control.request_stop();
+        } else if release {
+            self.nudge();
+        }
+    }
+
+    /// The page-only entries are registered and nobody wants them any more.
+    fn hid_unwanted(&self, state: &State) -> bool {
+        self.hid_registered.load(Ordering::Acquire)
+            && !state.entries.iter().any(|entry| entry.interest.hid)
+    }
+
+    /// Ask the worker to look at the HID registrations.
+    fn nudge(&self) {
+        let target = match &self.state().setup {
+            Setup::Open { window, poster, .. } => Some((*window, Arc::clone(poster))),
+            Setup::Pending => None,
+        };
+        if let Some((window, poster)) = target {
+            poster(window, Post::Registrations);
+        }
+    }
+
+    /// Make the HID registrations match what the subscribers want, on the worker
+    /// thread and with no lock held across the call, and answer the
+    /// subscribers that waited for it.
+    fn service_registrations(&self) {
+        let (action, requests, window, registrar) = {
+            let mut state = self.state();
+            let Setup::Open {
+                window, registrar, ..
+            } = &state.setup
+            else {
+                return;
+            };
+            let (window, registrar) = (*window, Arc::clone(registrar));
+            let requests = std::mem::take(&mut state.hid_requests);
+            let wanted = state.entries.iter().any(|entry| entry.interest.hid);
+            let registered = self.hid_registered.load(Ordering::Acquire);
+            let action = if wanted && !registered {
+                Some(true)
+            } else if !wanted && registered {
+                // A subscriber that joins from here on asks again.
+                self.hid_registered.store(false, Ordering::Release);
+                Some(false)
+            } else {
+                None
+            };
+            (action, requests, window, registrar)
+        };
+        let result = action.map_or(Ok(()), |on| registrar(window, on));
+        if action == Some(true) {
+            if result.is_ok() {
+                self.hid_registered.store(true, Ordering::Release);
+            } else {
+                let mut state = self.state();
+                for request in &requests {
+                    self.remove(&mut state, request.id);
+                }
+            }
+        }
+        // A failed removal leaves nothing to answer: nobody waits for it.
+        let answer = if action == Some(false) {
+            Ok(())
+        } else {
+            result
+        };
+        for request in requests {
+            (request.opened)(answer);
+        }
+    }
+
+    /// The worker ended: whoever still waits for the registrations is told so.
+    fn abort_requests(&self) {
+        let requests = std::mem::take(&mut self.state().hid_requests);
+        for request in requests {
+            (request.opened)(Err(ABORTED));
         }
     }
 }
@@ -748,6 +864,10 @@ struct Dispatcher<'a> {
 
 impl Dispatcher<'_> {
     fn on(&mut self, input: Input) {
+        if input == Input::Registrations {
+            self.shared.service_registrations();
+            return;
+        }
         if let Input::DeviceChange(device) = input {
             self.names.remove(&device);
         }
@@ -969,6 +1089,7 @@ fn run<A: Win32>(
     // A worker that panicked or ended on its own is reported to everyone left,
     // after its registration is released.
     shared.close_to_subscribers();
+    shared.abort_requests();
     if !matches!(outcome, Ok(false)) && !shared.control.stopped() {
         for entry in shared.entries().iter() {
             let _ = catch_unwind(AssertUnwindSafe(|| entry.listener().ended()));
@@ -1000,15 +1121,27 @@ fn resolve_setup<A: Win32>(shared: &Shared, window: &Window<A>, result: Result<(
         state.setup = Setup::Open {
             window: handle,
             registrar: Arc::clone(&registrar),
+            poster: window.api.poster(),
         };
+        let wanted = pending
+            .iter()
+            .any(|pending| pending.hid && state.entries.iter().any(|entry| entry.id == pending.id));
+        drop(state);
+        // The registration is made with no lock held. A subscriber that joins
+        // meanwhile asks the worker, which serves it after this.
+        let registered = if wanted {
+            registrar(handle, true)
+        } else {
+            Ok(())
+        };
+        let mut state = shared.state();
+        if wanted && registered.is_ok() {
+            shared.hid_registered.store(true, Ordering::Release);
+        }
         let mut answers = Vec::with_capacity(pending.len());
         for Pending { id, hid, opened } in pending {
             let present = state.entries.iter().any(|entry| entry.id == id);
-            let answer = if hid && present {
-                shared.register_hid(handle, &registrar)
-            } else {
-                Ok(())
-            };
+            let answer = if hid && present { registered } else { Ok(()) };
             if answer.is_err() {
                 shared.remove(&mut state, id);
             }

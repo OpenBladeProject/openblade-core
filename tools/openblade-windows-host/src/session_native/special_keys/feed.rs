@@ -38,12 +38,23 @@ pub(crate) enum Refused {
     Full,
 }
 
-#[derive(Default)]
 struct State {
     admission: Option<Admission>,
     queue: VecDeque<Slot>,
     /// A press was refused for lack of room since this was last asked.
     dropped: bool,
+}
+
+/// The queue is created at its bound, so a press never grows it: `Feed::press`
+/// also runs inside the low-level hook's callback.
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            admission: None,
+            queue: VecDeque::with_capacity(CAPACITY),
+            dropped: false,
+        }
+    }
 }
 
 pub(crate) struct Feed {

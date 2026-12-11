@@ -14,7 +14,7 @@ use std::{
 
 use openblade_domain::{
     function_row::Device,
-    special_keys::{Slot, Suppression, VK_PAGE_DOWN, VK_PAGE_UP},
+    special_keys::{Slot, VK_PAGE_DOWN, VK_PAGE_UP},
 };
 use openblade_platform_windows::{
     agent_diagnostics::SpecialKeysNotice as Notice,
@@ -24,8 +24,8 @@ use openblade_platform_windows::{
 use tokio::sync::watch;
 
 use super::{
-    PRESSED, RELEASED, RETRY, Reinstall, Shared, Starter, UNKNOWN, Wanted, hook_edge, overrides,
-    sink_event, supervise, wanted,
+    NO_LATCH, PRESSED, RELEASED, RETRY, Reinstall, SWALLOWED, Shared, Starter, UNKNOWN, Wanted,
+    hook_edge, overrides, sink_event, supervise, wanted,
 };
 use crate::session_native::special_keys::{Bound, Feed, bindings::parse, status::Admission};
 
@@ -83,12 +83,16 @@ impl Rig {
     }
 
     fn key(&self, device: Device, virtual_key: u32, down: bool) {
+        self.key_at(device, virtual_key, down, 7);
+    }
+
+    fn key_at(&self, device: Device, virtual_key: u32, down: bool, time: u32) {
         self.event(Event::Key(Key {
             device,
             make_code: 0x49,
             flags: u16::from(!down),
             virtual_key: virtual_key as u16,
-            message_time: 7,
+            message_time: time,
             observed: 0,
         }));
     }
@@ -107,15 +111,22 @@ fn edge(virtual_key: u32, key_down: bool) -> Edge {
     }
 }
 
-/// A hook of the rig: its own suppression latch, as the supervisor makes one.
+fn edge_at(virtual_key: u32, key_down: bool, time: u32) -> Edge {
+    Edge {
+        time,
+        ..edge(virtual_key, key_down)
+    }
+}
+
+/// A hook of the rig. The swallow latches are the rig's, not the hook's, as
+/// the supervisor's hooks share them.
 fn hook_of(rig: &Rig) -> impl FnMut(Edge) -> bool + use<> {
     let (shared, feed, bound) = (
         Arc::clone(&rig.shared),
         Arc::clone(&rig.feed),
         Arc::clone(&rig.bound),
     );
-    let mut suppression = Suppression::default();
-    move |edge| hook_edge(&shared, &feed, &bound, &mut suppression, edge)
+    move |edge| hook_edge(&shared, &feed, &bound, edge)
 }
 
 // The hook. Managed `SpecialKeyKeyboardSuppressionState`: a press is swallowed
@@ -167,6 +178,7 @@ fn each_condition_alone_lets_the_key_through() {
         |rig: &Rig| rig.shared.sink_gone(),
         |rig: &Rig| rig.event(Event::Reset(Reset::PacketFailed)),
         |rig: &Rig| rig.event(Event::Reset(Reset::DeviceChanged)),
+        |rig: &Rig| rig.event(Event::Reset(Reset::Session)),
     ] {
         let rig = Rig::new(Device::Rz09_0581, ALL);
         rig.bind(BIND_M1);
@@ -410,7 +422,7 @@ fn a_short_report_a_failed_packet_or_a_device_change_makes_fn_unknown_until_a_fu
 }
 
 #[test]
-fn only_a_device_change_forgets_the_pressed_keys() {
+fn only_a_session_change_forgets_the_pressed_keys() {
     let held = |reset: Reset| {
         let rig = Rig::new(Device::Rz09_0581, ALL);
         rig.report(Device::Rz09_0581, &FN_DOWN);
@@ -421,10 +433,13 @@ fn only_a_device_change_forgets_the_pressed_keys() {
         rig.report(Device::Rz09_0581, &FN_M3);
         rig.drained()
     };
-    assert_eq!(held(Reset::DeviceChanged), [Slot::M3]);
-    // A failed packet may have missed a release, and a press is not repeated
-    // on a guess.
+    // A session change forgets the keys: they may have gone up on another
+    // desktop or while the machine slept.
+    assert_eq!(held(Reset::Session), [Slot::M3]);
+    // A failed packet and a device change keep them, as managed does, and a
+    // press is not repeated on a guess.
     assert!(held(Reset::PacketFailed).is_empty());
+    assert!(held(Reset::DeviceChanged).is_empty());
 }
 
 // The hook's health check. Managed `LowLevelKeyboardHookHealthTracker`.
@@ -623,7 +638,7 @@ struct InputRun {
 struct HookRun {
     decide: Decide,
     opened: Option<Opened>,
-    ended: Option<Box<dyn FnOnce() + Send>>,
+    ended: Option<Box<dyn FnOnce(Option<u32>) + Send>>,
 }
 
 #[derive(Default)]
@@ -683,7 +698,7 @@ impl Starter for Fake {
         &mut self,
         decide: Decide,
         opened: Box<dyn FnOnce(Result<(), u32>) + Send>,
-        ended: Box<dyn FnOnce() + Send>,
+        ended: Box<dyn FnOnce(Option<u32>) + Send>,
     ) -> Result<(Handle, Reinstall), u32> {
         let failure = self.0.hook_failure.load(SeqCst);
         if failure != 0 {
@@ -724,8 +739,12 @@ impl Script {
     }
 
     fn end_hook(&self, index: usize) {
+        self.end_hook_with(index, None);
+    }
+
+    fn end_hook_with(&self, index: usize, code: Option<u32>) {
         let ended = self.hooks.lock().unwrap()[index].ended.take().unwrap();
-        ended();
+        ended(code);
     }
 
     fn starts(&self) -> (usize, usize) {
@@ -968,4 +987,194 @@ async fn a_failing_part_does_not_hold_up_the_other() {
         assert_eq!(*notices.lock().unwrap(), [Notice::HookFailed(3)]);
     })
     .await;
+}
+
+// The swallow latches. A press whose release the hook never saw must not decide
+// the next press of the key, and a replaced hook inherits a press in progress.
+
+fn latch_of(rig: &Rig, slot: Slot) -> u8 {
+    rig.shared.latches[slot.index()].load(SeqCst)
+}
+
+#[test]
+fn a_release_the_hook_missed_does_not_swallow_the_next_plain_press() {
+    // The reviewer's probe: Fn+Page Up is swallowed, Fn is let go, and Windows
+    // drops the hook before the release. The Raw Input release finds the hook
+    // blind and asks for a new one.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    let reinstalls = counting_reinstall(&rig);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut old = hook_of(&rig);
+    assert!(old(edge(VK_PAGE_UP, true)));
+    rig.report(Device::Rz09_0581, &FN_UP);
+    rig.key(Device::Rz09_0581, VK_PAGE_UP, false);
+    assert_eq!(reinstalls.load(Relaxed), 1);
+    assert_eq!(latch_of(&rig, Slot::M1), NO_LATCH);
+    // A new hook, and a plain press with its repeat and release.
+    let mut new = hook_of(&rig);
+    assert!(!new(edge(VK_PAGE_UP, true)));
+    assert!(!new(edge(VK_PAGE_UP, true)));
+    assert!(!new(edge(VK_PAGE_UP, false)));
+    assert_eq!(rig.drained(), [Slot::M1]);
+}
+
+#[test]
+fn a_raw_release_clears_the_latch_even_while_no_hook_is_installed() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut hook = hook_of(&rig);
+    assert!(hook(edge(VK_PAGE_UP, true)));
+    assert_eq!(latch_of(&rig, Slot::M1), SWALLOWED);
+    assert!(!rig.shared.hook_active.load(SeqCst));
+    rig.report(Device::Rz09_0581, &FN_UP);
+    // The hook did not see the release (its ring holds no such edge).
+    rig.key(Device::Rz09_0581, VK_PAGE_UP, false);
+    assert_eq!(latch_of(&rig, Slot::M1), NO_LATCH);
+    assert!(!hook(edge(VK_PAGE_UP, true)));
+}
+
+#[test]
+fn a_raw_release_the_hook_did_see_leaves_the_latch_of_the_next_press() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut hook = hook_of(&rig);
+    assert!(hook(edge(VK_PAGE_UP, true)));
+    assert!(hook(edge(VK_PAGE_UP, false)));
+    // The next press starts before the first release's packet is handled.
+    assert!(hook(edge(VK_PAGE_UP, true)));
+    rig.key(Device::Rz09_0581, VK_PAGE_UP, false);
+    assert_eq!(latch_of(&rig, Slot::M1), SWALLOWED);
+    // Page Down's latch is not Page Up's.
+    rig.key(Device::Rz09_0581, VK_PAGE_DOWN, false);
+    assert_eq!(latch_of(&rig, Slot::M1), SWALLOWED);
+}
+
+#[test]
+fn a_latch_with_no_hook_edge_for_longer_than_a_typematic_delay_expires() {
+    let press = |gap: u32, expect: bool| {
+        let rig = Rig::new(Device::Rz09_0581, ALL);
+        rig.bind(BIND_M1);
+        rig.report(Device::Rz09_0581, &FN_DOWN);
+        let mut hook = hook_of(&rig);
+        assert!(hook(edge_at(VK_PAGE_UP, true, 1000)));
+        rig.report(Device::Rz09_0581, &FN_UP);
+        // Neither the hook nor the sink saw the release.
+        assert_eq!(hook(edge_at(VK_PAGE_UP, true, 1000 + gap)), expect, "{gap}");
+    };
+    // A held key repeats inside the limit, and a plain repeat of a swallowed
+    // press is still swallowed.
+    press(1100, true);
+    press(1101, false);
+    // The tick counter wraps.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut hook = hook_of(&rig);
+    assert!(hook(edge_at(VK_PAGE_UP, true, u32::MAX - 5)));
+    assert!(hook(edge_at(VK_PAGE_UP, true, 20)));
+    // And across the sign boundary, where a plain signed difference overflows.
+    assert!(hook(edge_at(VK_PAGE_UP, true, 0x7FFF_FFF0)));
+    assert!(hook(edge_at(VK_PAGE_UP, true, 0x8000_0010)));
+}
+
+#[test]
+fn a_release_is_never_decided_by_the_expiry() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut hook = hook_of(&rig);
+    assert!(hook(edge_at(VK_PAGE_UP, true, 1000)));
+    // A key held a long time without a repeat still has its release matched.
+    assert!(hook(edge_at(VK_PAGE_UP, false, 9000)));
+}
+
+#[test]
+fn a_replaced_hook_inherits_the_press_in_progress() {
+    // A plain Page Up is held and passed, the hook is replaced, then Fn is
+    // pressed: the repeat and the release pass with the key-down.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_UP);
+    let mut first = hook_of(&rig);
+    assert!(!first(edge(VK_PAGE_UP, true)));
+    let mut second = hook_of(&rig);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    assert!(!second(edge(VK_PAGE_UP, true)));
+    assert!(!second(edge(VK_PAGE_UP, false)));
+    assert!(rig.drained().is_empty());
+    // The same for a swallowed press, which must stay swallowed to its end.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut first = hook_of(&rig);
+    assert!(first(edge(VK_PAGE_UP, true)));
+    let mut second = hook_of(&rig);
+    rig.report(Device::Rz09_0581, &FN_UP);
+    assert!(second(edge(VK_PAGE_UP, false)));
+}
+
+#[test]
+fn the_end_of_the_sink_and_a_session_change_clear_the_latches_and_the_held_keys() {
+    for end in [
+        (|rig: &Rig| rig.shared.sink_gone()) as fn(&Rig),
+        |rig: &Rig| rig.event(Event::Reset(Reset::Session)),
+    ] {
+        let rig = Rig::new(Device::Rz09_0581, ALL);
+        rig.bind(BIND_M1);
+        rig.report(Device::Rz09_0581, &FN_DOWN);
+        let mut hook = hook_of(&rig);
+        assert!(hook(edge(VK_PAGE_UP, true)));
+        rig.report(Device::Rz09_0581, &FN_M3);
+        end(&rig);
+        assert_eq!(latch_of(&rig, Slot::M1), NO_LATCH);
+        assert_eq!(rig.shared.pressed.load(SeqCst), 0);
+        assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_retired_part_says_late_is_ignored() {
+    let (rig, script, notices) = fresh(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    run(&rig, &script, &notices, async {
+        settle().await;
+        assert_eq!(script.starts(), (1, 1));
+        // Page Up is let go before the hook finished its setup.
+        rig.bind(BIND_M4);
+        settle().await;
+        assert_eq!(script.live(), (1, 0));
+        script.open_hook(0, Err(7));
+        script.end_hook_with(0, Some(5));
+        settle().await;
+        tokio::time::advance(RETRY).await;
+        settle().await;
+        assert_eq!(script.starts(), (1, 1));
+        assert!(notices.lock().unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hook_that_ends_with_a_win32_error_reports_it() {
+    let (rig, script, notices) = fresh(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    run(&rig, &script, &notices, async {
+        settle().await;
+        script.open_hook(0, Ok(()));
+        script.end_hook_with(0, Some(1400));
+        settle().await;
+        tokio::time::advance(RETRY).await;
+        settle().await;
+        script.open_hook(1, Ok(()));
+        script.end_hook_with(1, None);
+        settle().await;
+    })
+    .await;
+    assert_eq!(
+        *notices.lock().unwrap(),
+        [Notice::HookFailed(1400), Notice::HookEnded]
+    );
 }

@@ -96,6 +96,10 @@ enum Pump {
 struct Fake {
     log: Arc<Log>,
     install_fails: Option<Code>,
+    /// The install after the first one fails with this.
+    reinstall_fails: Option<Code>,
+    /// The first removal fails with this.
+    uninstall_fails: Option<Code>,
     /// Shown to the decision at the first pump.
     edges: Vec<Edge>,
     verdicts: Arc<Mutex<Vec<bool>>>,
@@ -110,6 +114,8 @@ impl Fake {
         Self {
             log: Arc::clone(log),
             install_fails: None,
+            reinstall_fails: None,
+            uninstall_fails: None,
             edges: Vec::new(),
             verdicts: Arc::default(),
             pump: Pump::UntilWoken,
@@ -130,7 +136,13 @@ impl Surface for Fake {
         if let Some(code) = self.install_fails {
             return Err(code);
         }
-        Ok(self.installed.fetch_add(1, Ordering::SeqCst) + 1)
+        let made = self.installed.fetch_add(1, Ordering::SeqCst) + 1;
+        if made > 1
+            && let Some(code) = self.reinstall_fails
+        {
+            return Err(code);
+        }
+        Ok(made)
     }
 
     fn pump(&mut self, decide: &mut dyn FnMut(Edge) -> bool) -> Result<bool, Code> {
@@ -156,7 +168,10 @@ impl Surface for Fake {
     fn uninstall(&mut self, handle: usize) -> Result<(), Code> {
         assert!(handle > 0);
         self.log.push("uninstall");
-        Ok(())
+        match self.uninstall_fails.take() {
+            Some(code) => Err(code),
+            None => Ok(()),
+        }
     }
 
     fn waker(&self) -> Waker {
@@ -168,7 +183,7 @@ impl Surface for Fake {
 struct Started {
     hook: Hook,
     opened: Receiver<Result<(), Code>>,
-    ended: Receiver<()>,
+    ended: Receiver<Option<Code>>,
 }
 
 fn start(fake: Fake, owner: Owner, stop_wait: Duration, decide: Decide) -> Started {
@@ -182,8 +197,8 @@ fn start(fake: Fake, owner: Owner, stop_wait: Duration, decide: Decide) -> Start
         move |result| {
             let _ = opened_tx.send(result);
         },
-        move || {
-            let _ = ended_tx.send(());
+        move |code| {
+            let _ = ended_tx.send(code);
         },
     )
     .unwrap();
@@ -260,7 +275,7 @@ fn a_failed_install_is_reported_and_gives_the_owner_back() {
 }
 
 #[test]
-fn a_reinstall_removes_the_old_hook_before_it_installs_the_new_one() {
+fn a_reinstall_installs_the_new_hook_before_it_removes_the_old_one() {
     let owner = owner();
     let log = Arc::new(Log::default());
     let started = start(Fake::new(&log), owner, WAIT, swallow_page_up());
@@ -274,7 +289,7 @@ fn a_reinstall_removes_the_old_hook_before_it_installs_the_new_one() {
         .filter(|(_, call)| matches!(**call, "install" | "uninstall"))
         .map(|(_, call)| *call)
         .collect();
-    assert_eq!(installs, ["install", "uninstall", "install"]);
+    assert_eq!(installs, ["install", "install", "uninstall"]);
     // The setup is reported once, however often the hook is replaced.
     assert!(started.opened.try_recv().is_err());
     drop(started.hook);
@@ -290,8 +305,77 @@ fn a_reinstall_removes_the_old_hook_before_it_installs_the_new_one() {
 }
 
 #[test]
+fn a_reinstall_that_cannot_install_reports_the_error_and_removes_the_old_hook() {
+    let owner = owner();
+    let log = Arc::new(Log::default());
+    let started = start(
+        Fake {
+            reinstall_fails: Some(31),
+            ..Fake::new(&log)
+        },
+        owner,
+        WAIT,
+        swallow_page_up(),
+    );
+    assert_eq!(started.opened.recv_timeout(WAIT), Ok(Ok(())));
+    log.until("pump", 1);
+    started.hook.reinstall();
+    assert_eq!(started.ended.recv_timeout(WAIT), Ok(Some(31)));
+    let calls = log.until("uninstall", 1);
+    assert_eq!(calls, ["install", "pump", "install", "uninstall"]);
+    drop(started.hook);
+    assert!(!owner.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_reinstall_whose_old_hook_windows_already_removed_goes_on() {
+    let owner = owner();
+    let log = Arc::new(Log::default());
+    let started = start(
+        Fake {
+            uninstall_fails: Some(1404),
+            ..Fake::new(&log)
+        },
+        owner,
+        WAIT,
+        swallow_page_up(),
+    );
+    assert_eq!(started.opened.recv_timeout(WAIT), Ok(Ok(())));
+    log.until("pump", 1);
+    started.hook.reinstall();
+    log.until("pump", 2);
+    assert!(started.ended.try_recv().is_err());
+    drop(started.hook);
+    assert!(!owner.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_reinstall_whose_old_hook_cannot_be_removed_ends_with_that_error() {
+    let owner = owner();
+    let log = Arc::new(Log::default());
+    let started = start(
+        Fake {
+            uninstall_fails: Some(5),
+            ..Fake::new(&log)
+        },
+        owner,
+        WAIT,
+        swallow_page_up(),
+    );
+    assert_eq!(started.opened.recv_timeout(WAIT), Ok(Ok(())));
+    log.until("pump", 1);
+    started.hook.reinstall();
+    assert_eq!(started.ended.recv_timeout(WAIT), Ok(Some(5)));
+    // The new hook is taken down too, so one hook never outlives the report.
+    let calls = log.until("uninstall", 2);
+    assert_eq!(calls.iter().filter(|c| **c == "uninstall").count(), 2);
+    drop(started.hook);
+    assert!(!owner.load(Ordering::SeqCst));
+}
+
+#[test]
 fn a_loop_that_fails_or_quits_is_reported_ended_and_still_released() {
-    for pump in [Pump::Fails(9), Pump::Quits] {
+    for (pump, code) in [(Pump::Fails(9), Some(9)), (Pump::Quits, None)] {
         let owner = owner();
         let log = Arc::new(Log::default());
         let started = start(
@@ -303,7 +387,7 @@ fn a_loop_that_fails_or_quits_is_reported_ended_and_still_released() {
             WAIT,
             swallow_page_up(),
         );
-        assert_eq!(started.ended.recv_timeout(WAIT), Ok(()));
+        assert_eq!(started.ended.recv_timeout(WAIT), Ok(code));
         let calls = log.until("uninstall", 1);
         assert_eq!(calls, ["install", "pump", "uninstall"]);
         drop(started.hook);
@@ -324,7 +408,7 @@ fn a_panic_in_the_thread_is_reported_ended_and_gives_the_owner_back() {
         WAIT,
         swallow_page_up(),
     );
-    assert_eq!(started.ended.recv_timeout(WAIT), Ok(()));
+    assert_eq!(started.ended.recv_timeout(WAIT), Ok(None));
     drop(started.hook);
     assert!(!owner.load(Ordering::SeqCst));
 }

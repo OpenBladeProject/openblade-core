@@ -8,8 +8,10 @@
 //! the SnapTap hook can hold it up, and a stall in one can never make Windows
 //! drop another: Windows removes a low-level hook whose callback exceeds
 //! `LowLevelHooksTimeout`, silently, and counts each hook's callback alone.
-//! The decision function therefore runs inside that budget: it must be
-//! lock-free, allocate nothing, do no I/O and wait for nothing.
+//! The decision function therefore runs inside that budget: it must
+//! never block, wait for another thread or do I/O. It may take a short,
+//! uncontended lock or make a small bounded allocation, as the Agent role's does
+//! when it hands a swallowed press to its feed.
 //!
 //! An edge Windows marks as injected is never shown to the decision function.
 //! A decision function that panics ends the hook, and the edge it was deciding
@@ -45,6 +47,9 @@ const BUSY: Code = 170;
 
 /// `E_OUTOFMEMORY`, for a thread that cannot be created.
 const OUT_OF_MEMORY: u32 = 0x8007_000E;
+
+/// `ERROR_INVALID_HOOK_HANDLE`: Windows already removed the hook.
+const INVALID_HOOK_HANDLE: Code = 1404;
 
 /// Who owns this hook. One hook of this kind per process, so a hook that a stop
 /// detached while it was stuck still holds it, and a successor is refused with
@@ -170,13 +175,14 @@ impl Reinstaller {
 /// Start the hook on a thread of its own. `opened` is called once on that
 /// thread when the hook is installed, or with the Win32 error of the step that
 /// failed; it is not called when the thread panics. `ended` is called once when
-/// the thread ends without being asked to stop, or fails. Returning before the
+/// the thread ends without being asked to stop, or fails, with the Win32 error
+/// of the step that failed when there is one. Returning before the
 /// setup finishes lets the caller wait for it without blocking. Fails with the
 /// Win32 error of the thread's creation.
 pub fn start(
     decide: Decide,
     opened: impl FnOnce(Result<(), Code>) + Send + 'static,
-    ended: impl FnOnce() + Send + 'static,
+    ended: impl FnOnce(Option<Code>) + Send + 'static,
 ) -> Result<Hook, Code> {
     spawn(
         &OWNER,
@@ -195,7 +201,7 @@ fn spawn<S: Surface>(
     make: impl FnOnce() -> S + Send + 'static,
     mut decide: Decide,
     opened: impl FnOnce(Result<(), Code>) + Send + 'static,
-    ended: impl FnOnce() + Send + 'static,
+    ended: impl FnOnce(Option<Code>) + Send + 'static,
 ) -> Result<Hook, Code> {
     let control = Arc::new(Control::default());
     let (done, finished) = sync_channel(1);
@@ -210,7 +216,11 @@ fn spawn<S: Surface>(
             if !matches!(outcome, Ok(Stop::Asked | Stop::NotStarted))
                 && !worker.stop.load(Ordering::SeqCst)
             {
-                let _ = catch_unwind(AssertUnwindSafe(ended));
+                let code = match outcome {
+                    Ok(Stop::Failed(code)) => code,
+                    _ => None,
+                };
+                let _ = catch_unwind(AssertUnwindSafe(|| ended(code)));
             }
             let _ = done.send(());
         })
@@ -233,8 +243,9 @@ enum Stop {
     Asked,
     /// The setup failed, and was reported to `opened`.
     NotStarted,
-    /// The loop failed or quit by itself.
-    Failed,
+    /// The loop failed or quit by itself, with the Win32 error when there is
+    /// one.
+    Failed(Option<Code>),
 }
 
 fn run<S: Surface>(
@@ -266,20 +277,35 @@ fn run<S: Surface>(
             break Stop::Asked;
         }
         if control.reinstall.swap(false, Ordering::SeqCst) {
-            // The old hook is gone before the new one is made, so the two can
-            // never both decide one edge.
-            if surface.uninstall(handle).is_err() {
-                // Not confirmed removed: the hook may still run, so end.
-                return Stop::Failed;
-            }
-            handle = match surface.install() {
-                Ok(handle) => handle,
-                Err(_) => return Stop::Failed,
+            // The new hook is made first, so a failed install leaves the old one
+            // in place for the caller to retire and the error reaches the
+            // report. Both run on this thread, one edge after the other, until
+            // the old one is removed a moment later.
+            let new = match surface.install() {
+                Ok(new) => new,
+                Err(code) => {
+                    let _ = surface.uninstall(handle);
+                    return Stop::Failed(Some(code));
+                }
             };
+            // Windows may have removed the old hook already, which is the end
+            // state wanted.
+            match surface.uninstall(handle) {
+                Ok(()) => {}
+                Err(INVALID_HOOK_HANDLE) => {}
+                Err(code) => {
+                    // Not confirmed removed, so the old hook may still run: end,
+                    // and take the new one down with the thread.
+                    let _ = surface.uninstall(new);
+                    return Stop::Failed(Some(code));
+                }
+            }
+            handle = new;
         }
         match surface.pump(&mut |edge| decide(edge)) {
             Ok(true) => (),
-            Ok(false) | Err(_) => break Stop::Failed,
+            Ok(false) => break Stop::Failed(None),
+            Err(code) => break Stop::Failed(Some(code)),
         }
     };
     // A failed removal leaves nothing to retry: the hook dies with its thread.

@@ -218,3 +218,15 @@ fn override_rows_match_managed() {
         assert_eq!(got, row["expect"].as_bool().unwrap(), "{name}");
     }
 }
+
+#[test]
+fn latches_round_trip_and_carry_the_decision_of_a_press_in_progress() {
+    let mut latches = [None; SLOT_COUNT];
+    latches[Slot::M1.index()] = Some(true);
+    let mut state = Suppression::from_latches(latches);
+    assert_eq!(state.latches(), latches);
+    // The release of a swallowed press is swallowed, whoever made the state.
+    let release = state.edge(0x21, false, false, None, |_| false, |_| false);
+    assert!(release.suppress);
+    assert_eq!(state.latches(), [None; SLOT_COUNT]);
+}

@@ -23,7 +23,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM},
     System::{
-        LibraryLoader::GetModuleHandleW, Performance::QueryPerformanceCounter,
+        LibraryLoader::GetModuleHandleW,
+        Performance::QueryPerformanceCounter,
+        Power::{RegisterSuspendResumeNotification, UnregisterSuspendResumeNotification},
+        RemoteDesktop::{WTSRegisterSessionNotification, WTSUnRegisterSessionNotification},
         Threading::GetCurrentProcessId,
     },
     UI::{
@@ -36,13 +39,13 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageTime,
             GetMessageW, HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
-            TranslateMessage, UnregisterClassW, WM_CLOSE, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
-            WNDCLASSEXW,
+            TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
+            WM_POWERBROADCAST, WNDCLASSEXW,
         },
     },
 };
 
-use super::{Code, Device, Input, Poster, Registrar, Report, Win32};
+use super::{Code, Device, Input, Post, Poster, Registrar, Report, Win32};
 
 /// `HID_USAGE_PAGE_GENERIC` and `HID_USAGE_GENERIC_KEYBOARD`: only keyboards
 /// are registered, not the whole generic desktop page.
@@ -60,6 +63,23 @@ const MAX_NAME_CHARACTERS: u32 = 4096;
 const PANICKED: u32 = 1359;
 /// `ERROR_INVALID_DATA`, for a name query that answered nothing usable.
 const INVALID_DATA: u32 = 13;
+/// `WM_WTSSESSION_CHANGE`.
+const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+/// `NOTIFY_FOR_THIS_SESSION` and `DEVICE_NOTIFY_WINDOW_HANDLE`.
+const NOTIFY_FOR_THIS_SESSION: u32 = 0;
+const DEVICE_NOTIFY_WINDOW_HANDLE: u32 = 0;
+
+/// A session change that moves the keyboard to or from another desktop:
+/// console connect and disconnect, remote connect and disconnect, lock and
+/// unlock.
+fn session_change(code: WPARAM) -> bool {
+    matches!(code, 1..=4 | 7 | 8)
+}
+
+/// `PBT_APMRESUMEAUTOMATIC` and `PBT_APMRESUMESUSPEND`.
+fn resumed(code: WPARAM) -> bool {
+    matches!(code, 0x12 | 7)
+}
 
 /// Makes each window class name its own.
 static SEQUENCE: AtomicU32 = AtomicU32::new(0);
@@ -85,6 +105,10 @@ pub(super) struct Native {
     /// The class name, which the window class and the window refer to.
     class: Vec<u16>,
     hid_wanted: Arc<AtomicBool>,
+    /// The resume notification of the window, when Windows gave one.
+    power: Option<isize>,
+    /// The window is registered for session notifications.
+    session: bool,
 }
 
 impl Native {
@@ -93,6 +117,8 @@ impl Native {
             module: null_mut(),
             class: Vec::new(),
             hid_wanted,
+            power: None,
+            session: false,
         }
     }
 }
@@ -148,6 +174,15 @@ impl Win32 for Native {
         if window.is_null() {
             // SAFETY: reads this thread's error of the call above.
             return Err(unsafe { GetLastError() });
+        }
+        // A lock, an unlock, a console switch and a resume lose key state, so
+        // the window asks to hear them. They are an improvement, not a need:
+        // a refusal leaves the sink as it was.
+        // SAFETY: the window was just created by this thread.
+        unsafe {
+            self.session = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) != 0;
+            let power = RegisterSuspendResumeNotification(window, DEVICE_NOTIFY_WINDOW_HANDLE);
+            self.power = (power != 0).then_some(power);
         }
         Ok(window as isize)
     }
@@ -223,6 +258,15 @@ impl Win32 for Native {
     }
 
     fn destroy_window(&mut self, window: isize) {
+        // SAFETY: the registrations were made for this window by this thread.
+        unsafe {
+            if let Some(power) = self.power.take() {
+                UnregisterSuspendResumeNotification(power);
+            }
+            if std::mem::take(&mut self.session) {
+                WTSUnRegisterSessionNotification(window as HWND);
+            }
+        }
         // SAFETY: on the thread that created the window, once.
         unsafe { DestroyWindow(window as HWND) };
     }
@@ -233,22 +277,32 @@ impl Win32 for Native {
     }
 
     fn poster(&self) -> Poster {
-        Arc::new(|window| {
+        Arc::new(|window, post| {
+            let message = match post {
+                Post::Close => WM_CLOSE,
+                Post::Registrations => WM_APP,
+            };
             // SAFETY: `Window` posts only while the window exists: it empties
             // its handle before it destroys the window.
-            unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
+            unsafe { PostMessageW(window as HWND, message, 0, 0) };
         })
     }
 
     fn hid_registrar(&self) -> Registrar {
-        Arc::new(|window| {
+        Arc::new(|window, add| {
             // Managed's two page-only registrations, to the same window as the
-            // keyboard. They add entries and replace none.
+            // keyboard. Adding replaces nothing; removing touches the two page
+            // entries and never the keyboard registration, which other
+            // subscribers still use.
             let devices = [USAGE_PAGE, USAGE_PAGE_CONSUMER].map(|page| RAWINPUTDEVICE {
                 usUsagePage: page,
                 usUsage: 0,
-                dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY | RIDEV_PAGEONLY,
-                hwndTarget: window as HWND,
+                dwFlags: if add {
+                    RIDEV_INPUTSINK | RIDEV_DEVNOTIFY | RIDEV_PAGEONLY
+                } else {
+                    RIDEV_REMOVE | RIDEV_PAGEONLY
+                },
+                hwndTarget: if add { window as HWND } else { null_mut() },
             });
             // SAFETY: live descriptors of the stated size; the window exists
             // while its sink takes subscribers, which is the only time this is
@@ -313,6 +367,18 @@ unsafe extern "system" fn window_procedure(
         }
         WM_INPUT_DEVICE_CHANGE => {
             deliver(Input::DeviceChange(lparam as Device));
+            false
+        }
+        WM_APP => {
+            deliver(Input::Registrations);
+            true
+        }
+        WM_WTSSESSION_CHANGE if session_change(wparam) => {
+            deliver(Input::Session);
+            false
+        }
+        WM_POWERBROADCAST if resumed(wparam) => {
+            deliver(Input::Session);
             false
         }
         WM_CLOSE => {

@@ -856,7 +856,6 @@ jobs:
               # The special keys' own tests, and the shared pieces they ride on: the
               # status stream, both package readers and the feature lifetime.
               ($agentSpecialKeys + 'session_native::special_keys'),
-              ($agentSpecialKeys + 'special_keys::input'),
               ($agentSpecialKeys + 'service_client::tests::stream'),
               ($agentSpecialKeys + 'native_package'),
               ($agentSpecialKeys + 'feature_lifetime'),

@@ -357,6 +357,21 @@ pub struct Suppression {
 }
 
 impl Suppression {
+    /// A suppression state from latches kept elsewhere, one per slot: `None`
+    /// for no press in progress, otherwise whether it is swallowed. The Agent
+    /// keeps them in atomics so that a hook replaced mid-press, or a release the
+    /// hook never saw, does not lose or strand a decision.
+    #[must_use]
+    pub const fn from_latches(latched: [Option<bool>; SLOT_COUNT]) -> Self {
+        Self { latched }
+    }
+
+    /// The latches, as [`Self::from_latches`] takes them.
+    #[must_use]
+    pub const fn latches(&self) -> [Option<bool>; SLOT_COUNT] {
+        self.latched
+    }
+
     /// One hook edge. `admitted` and `overrides` are asked only for a new
     /// press that reaches them, as managed's short-circuit asks them, and the
     /// caller must answer from state that is already known: the hook may not

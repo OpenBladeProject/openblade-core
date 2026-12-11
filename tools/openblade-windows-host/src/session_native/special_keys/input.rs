@@ -18,18 +18,30 @@
 //! put the decisions of two roles inside one budget, so the hook is separate
 //! and no CPU affinity or priority is set on it.
 //!
-//! The hook callback reads atomics only. The one lock it can take is the
-//! feed's, in `Feed::press`, which every other holder keeps for a short
-//! assignment sequence and never across an await, a wait or I/O. The
+//! The hook callback reads atomics, then, for an edge it swallows, calls
+//! `Feed::press`. That takes the feed's lock, which every other holder keeps for
+//! a short assignment sequence and never across an await, a wait or I/O, may
+//! allocate (the queue is created at its bound, so it does not grow), and wakes
+//! the executor through a `watch` send. All of that is bounded and never waits
+//! for another thread's work. The
 //! supervisor keeps both running exactly while the status and the bindings
 //! give them something to do: the sink while any admitted key is overridden,
 //! the hook while Page Up or Page Down is.
+//!
+//! The hook's swallow decision of a Page Up or Page Down press is kept until its
+//! release, in latches that belong to the whole input stage, not to one hook
+//! generation, so replacing the hook in the middle of a press loses nothing. A
+//! latch ends at the hook's own release edge, at a Raw Input release the hook
+//! did not see, at the end of the sink, at a session change, or when the key
+//! shows no hook edge for longer than [`LATCH_EXPIRY_MS`] (a held key repeats
+//! well inside it), so a release Windows never delivered cannot swallow or pass
+//! a later press of the key.
 use std::{
     io,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{
-            AtomicBool, AtomicU8, AtomicU64, AtomicUsize,
+            AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize,
             Ordering::{AcqRel, Acquire, Relaxed, Release},
         },
     },
@@ -65,6 +77,10 @@ const RING: usize = 64;
 /// The least time between two hook replacements, so a hook that cannot be
 /// made to see an edge is not replaced for every key.
 const REINSTALL_SPACING: Duration = Duration::from_secs(1);
+/// The longest a key can be held without a hook edge: the longest typematic
+/// delay (1 s) with a margin. A latch that old belongs to a press whose release
+/// was lost.
+const LATCH_EXPIRY_MS: i32 = 1100;
 /// `RI_KEY_BREAK`.
 const KEY_BREAK: u16 = 0x01;
 /// The function report of the Fn layer, whose second byte carries Fn.
@@ -74,14 +90,22 @@ const RELEASED: u8 = 0;
 const PRESSED: u8 = 1;
 const UNKNOWN: u8 = 2;
 
+const NO_LATCH: u8 = 0;
+const PASSED: u8 = 1;
+const SWALLOWED: u8 = 2;
+
 /// Managed `ShouldOverrideSpecialKey(deviceKind, slot, configured)`: a bound
 /// driver-mode key, and M4 of the RZ09-0528 whatever the binding says.
 pub(super) fn overrides(device: Option<Device>, slot: Slot, bound: &Bound) -> bool {
     should_override(device, slot, bound.overrides(slot))
 }
 
-const fn is_page_key(virtual_key: u32) -> bool {
-    virtual_key == VK_PAGE_UP || virtual_key == VK_PAGE_DOWN
+const fn page_slot(virtual_key: u32) -> Option<Slot> {
+    match virtual_key {
+        VK_PAGE_UP => Some(Slot::M1),
+        VK_PAGE_DOWN => Some(Slot::M2),
+        _ => None,
+    }
 }
 
 fn device_of(model: KeyboardModel) -> Device {
@@ -161,6 +185,12 @@ pub(super) struct Shared {
     /// Managed `specialKeyPressed`, one bit per slot.
     pressed: AtomicU8,
     ring: Ring,
+    /// The swallow decision of each slot's press in progress: `NO_LATCH`,
+    /// `PASSED` or `SWALLOWED`. Kept here, not in a hook generation, so that a
+    /// replaced hook inherits it.
+    latches: [AtomicU8; SLOT_COUNT],
+    /// The `time` of the last hook edge of each slot.
+    latch_times: [AtomicU32; SLOT_COUNT],
     /// The hook is installed and decides edges.
     hook_active: AtomicBool,
     reinstall: Mutex<Option<Reinstall>>,
@@ -173,6 +203,8 @@ impl Default for Shared {
             fn_state: AtomicU8::new(UNKNOWN),
             pressed: AtomicU8::new(0),
             ring: Ring::new(),
+            latches: std::array::from_fn(|_| AtomicU8::new(NO_LATCH)),
+            latch_times: std::array::from_fn(|_| AtomicU32::new(0)),
             hook_active: AtomicBool::new(false),
             reinstall: Mutex::new(None),
             reinstalled: Mutex::new(None),
@@ -219,6 +251,54 @@ impl Shared {
     fn sink_gone(&self) {
         self.set_fn(UNKNOWN);
         self.pressed.store(0, Release);
+        self.clear_latches();
+    }
+
+    /// Nothing known before a session change, a console switch or a resume holds:
+    /// keys went up or down while another desktop or the sleeping machine had
+    /// the keyboard.
+    fn session_changed(&self) {
+        self.set_fn(UNKNOWN);
+        self.pressed.store(0, Release);
+        self.clear_latches();
+    }
+
+    fn clear_latches(&self) {
+        for latch in &self.latches {
+            latch.store(NO_LATCH, Release);
+        }
+    }
+
+    fn suppression(&self) -> Suppression {
+        Suppression::from_latches(std::array::from_fn(|index| {
+            match self.latches[index].load(Acquire) {
+                PASSED => Some(false),
+                SWALLOWED => Some(true),
+                _ => None,
+            }
+        }))
+    }
+
+    /// Keep a latch this thread's hook decided, and note when.
+    fn keep_latch(&self, index: usize, latch: Option<bool>, time: u32) {
+        self.latches[index].store(
+            match latch {
+                None => NO_LATCH,
+                Some(false) => PASSED,
+                Some(true) => SWALLOWED,
+            },
+            Release,
+        );
+        self.latch_times[index].store(time, Release);
+    }
+
+    /// A press whose release the hook never saw leaves its latch behind; the
+    /// next press of the key must not inherit it.
+    fn expire_latch(&self, index: usize, time: u32) {
+        let last = self.latch_times[index].load(Acquire);
+        if (time.wrapping_sub(last) as i32) > LATCH_EXPIRY_MS {
+            self.latches[index].store(NO_LATCH, Release);
+        }
     }
 
     fn hook_installed(&self, reinstall: Reinstall) {
@@ -240,9 +320,13 @@ impl Shared {
     /// The Raw Input packet of a Page Up or Page Down edge: the hook must have
     /// seen it first. One it did not see means Windows removed the hook, so a
     /// fresh one is asked for (managed `ReinstallKeyboardHook`).
-    fn check_hook(&self, scan_code: u16, key_down: bool, time: u32) {
-        if !self.hook_active.load(Acquire) || self.ring.consume(scan_code, key_down, time) {
-            return;
+    /// Whether the hook saw the edge.
+    fn check_hook(&self, scan_code: u16, key_down: bool, time: u32) -> bool {
+        if self.ring.consume(scan_code, key_down, time) {
+            return true;
+        }
+        if !self.hook_active.load(Acquire) {
+            return false;
         }
         {
             let mut last = self
@@ -251,7 +335,7 @@ impl Shared {
                 .unwrap_or_else(PoisonError::into_inner);
             let now = std::time::Instant::now();
             if last.is_some_and(|last| now.duration_since(last) < REINSTALL_SPACING) {
-                return;
+                return false;
             }
             *last = Some(now);
         }
@@ -264,6 +348,7 @@ impl Shared {
             self.ring.clear();
             reinstall();
         }
+        false
     }
 }
 
@@ -279,19 +364,18 @@ fn publish(feed: &Feed, bound: &Bound, device: Device, slot: Slot) {
 
 /// One edge in the low-level hook: `true` swallows it. It reads atomics, shows
 /// the edge to the ring, and queues a press for an edge it swallows.
-pub(super) fn hook_edge(
-    shared: &Shared,
-    feed: &Feed,
-    bound: &Bound,
-    suppression: &mut Suppression,
-    edge: Edge,
-) -> bool {
-    if !is_page_key(edge.virtual_key) {
+pub(super) fn hook_edge(shared: &Shared, feed: &Feed, bound: &Bound, edge: Edge) -> bool {
+    let Some(slot) = page_slot(edge.virtual_key) else {
         return false;
-    }
+    };
+    let index = slot.index();
     shared
         .ring
         .record(edge.scan_code as u16, edge.key_down, edge.time);
+    if edge.key_down {
+        shared.expire_latch(index, edge.time);
+    }
+    let mut suppression = shared.suppression();
     let device = feed.device();
     let decision = suppression.edge(
         edge.virtual_key,
@@ -301,6 +385,7 @@ pub(super) fn hook_edge(
         |slot| feed.admits(slot),
         |slot| overrides(device, slot, bound),
     );
+    shared.keep_latch(index, suppression.latches()[index], edge.time);
     if let Some(slot) = decision.trigger {
         // The Raw Input packet of this press must not trigger it a second time.
         shared.update(|pressed| pressed[slot.index()] = true);
@@ -314,11 +399,16 @@ pub(super) fn sink_event(shared: &Shared, feed: &Feed, bound: &Bound, event: Eve
     match event {
         Event::Key(key) => {
             let virtual_key = u32::from(key.virtual_key);
-            if !is_page_key(virtual_key) {
+            let Some(page) = page_slot(virtual_key) else {
                 return;
-            }
+            };
             let key_down = key.flags & KEY_BREAK == 0;
-            shared.check_hook(key.make_code, key_down, key.message_time);
+            let seen = shared.check_hook(key.make_code, key_down, key.message_time);
+            if !key_down && !seen {
+                // The release reached Windows but not the hook: whatever the hook
+                // decided for this press ended with it.
+                shared.latches[page.index()].store(NO_LATCH, Release);
+            }
             let fn_pressed = shared.fn_pressed();
             let trigger = shared.update(|pressed| {
                 raw_keyboard_trigger(Some(key.device), virtual_key, key_down, fn_pressed, pressed)
@@ -345,12 +435,11 @@ pub(super) fn sink_event(shared: &Shared, feed: &Feed, bound: &Bound, event: Eve
                 publish(feed, bound, hid.device, slot);
             }
         }
-        Event::Reset(reset) => {
-            shared.set_fn(UNKNOWN);
-            if reset == Reset::DeviceChanged {
-                shared.update(|pressed| *pressed = [false; SLOT_COUNT]);
-            }
-        }
+        Event::Reset(Reset::Session) => shared.session_changed(),
+        // Managed keeps the held keys across a failed packet and a device change:
+        // a press is not repeated on a guess, and a release that was missed is
+        // the session change's concern, which forgets them.
+        Event::Reset(Reset::PacketFailed | Reset::DeviceChanged) => shared.set_fn(UNKNOWN),
         Event::Ended => (),
     }
 }
@@ -370,7 +459,7 @@ pub(super) trait Starter {
         &mut self,
         decide: Decide,
         opened: Box<dyn FnOnce(Result<(), u32>) + Send>,
-        ended: Box<dyn FnOnce() + Send>,
+        ended: Box<dyn FnOnce(Option<u32>) + Send>,
     ) -> Result<(Self::Hook, Reinstall), u32>;
 }
 
@@ -398,7 +487,7 @@ impl Starter for Windows {
         &mut self,
         decide: Decide,
         opened: Box<dyn FnOnce(Result<(), u32>) + Send>,
-        ended: Box<dyn FnOnce() + Send>,
+        ended: Box<dyn FnOnce(Option<u32>) + Send>,
     ) -> Result<(special_key_hook::Hook, Reinstall), u32> {
         let hook = special_key_hook::start(decide, opened, ended)?;
         let reinstaller = hook.reinstaller();
@@ -414,7 +503,8 @@ enum Which {
 
 enum Signal {
     Opened(Result<(), u32>),
-    Ended,
+    /// The part ended; a hook says with which Win32 error, when it has one.
+    Ended(Option<u32>),
 }
 
 /// One part the supervisor keeps running.
@@ -443,6 +533,8 @@ impl<H> Part<H> {
 
     /// The part is not wanted: stop it, and forget its failures.
     fn retire(&mut self) {
+        // A late signal of the part just stopped no longer matches.
+        self.generation += 1;
         self.handle = None;
         self.retry = None;
         self.last = None;
@@ -508,7 +600,7 @@ pub(super) async fn supervise<S: Starter>(
                 );
                 Box::new(move |event: Event<Device>| match event {
                     Event::Ended => {
-                        let _ = signals.send((Which::Input, generation, Signal::Ended));
+                        let _ = signals.send((Which::Input, generation, Signal::Ended(None)));
                     }
                     other => sink_event(&shared, &feed, &bound, other),
                 })
@@ -533,8 +625,7 @@ pub(super) async fn supervise<S: Starter>(
             let decide: Decide = {
                 let (shared, feed, bound) =
                     (Arc::clone(shared), Arc::clone(feed), Arc::clone(bound));
-                let mut suppression = Suppression::default();
-                Box::new(move |edge| hook_edge(&shared, &feed, &bound, &mut suppression, edge))
+                Box::new(move |edge| hook_edge(&shared, &feed, &bound, edge))
             };
             let opened = {
                 let signals = signals.clone();
@@ -544,8 +635,8 @@ pub(super) async fn supervise<S: Starter>(
             };
             let ended = {
                 let signals = signals.clone();
-                Box::new(move || {
-                    let _ = signals.send((Which::Hook, generation, Signal::Ended));
+                Box::new(move |code| {
+                    let _ = signals.send((Which::Hook, generation, Signal::Ended(code)));
                 })
             };
             match starter.hook(decide, opened, ended) {
@@ -586,7 +677,7 @@ pub(super) async fn supervise<S: Starter>(
                             shared.sink_gone();
                             input.lost(Notice::InputFailed(code), now, &mut report);
                         }
-                        Signal::Ended => {
+                        Signal::Ended(_) => {
                             shared.sink_gone();
                             input.lost(Notice::InputEnded, now, &mut report);
                         }
@@ -600,9 +691,10 @@ pub(super) async fn supervise<S: Starter>(
                             shared.hook_gone();
                             hook.lost(Notice::HookFailed(code), now, &mut report);
                         }
-                        Signal::Ended => {
+                        Signal::Ended(code) => {
                             shared.hook_gone();
-                            hook.lost(Notice::HookEnded, now, &mut report);
+                            let notice = code.map_or(Notice::HookEnded, Notice::HookFailed);
+                            hook.lost(notice, now, &mut report);
                         }
                     },
                     // A part that was replaced has nothing more to say.

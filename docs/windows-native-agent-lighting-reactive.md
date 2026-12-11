@@ -86,9 +86,10 @@ sink) and `tools/openblade-windows-host/src/session_native/lighting/reactive/`
   owner, which means subscribing to the sink.
 - **One sink, several subscribers.** The role is one subscriber of the sink in
   `reactive_input`. The first subscriber starts the worker and registers, later
-  ones join the running sink, and the registration is removed once, after the
-  last subscriber has left (never while one remains, because `RIDEV_REMOVE` is
-  process-wide). Each subscriber names its own devices with its own `classify`;
+  ones join the running sink, and the keyboard registration is removed once, after
+  the last subscriber has left (never while one remains, because `RIDEV_REMOVE`
+  is process-wide). A subscriber of HID reports adds the page-only entries, and
+  the worker removes just those when the last such subscriber leaves. Each subscriber names its own devices with its own `classify`;
   the worker resolves each device name once for all of them. This role's
   behaviour is unchanged by it: it subscribes to keyboard packets only, hears no
   HID report and no reset, and its callback and `opened` contract are as
