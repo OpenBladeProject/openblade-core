@@ -2206,13 +2206,26 @@ impl Snapshot {
     }
     /// Managed's GPU clock tuning members. Without a composed GPU clock lane
     /// the record's `gpuOverclock` is null, as managed publishes it without
-    /// its backend, and no offsets are confirmed. With one, a confirmed
-    /// state's `gpuClockOffsets` is `confirmed`, the managed offsets the lane
-    /// last confirmed, or null when none are.
+    /// its backend, and no offsets are confirmed. With one, the record keeps
+    /// the model's envelope, `ObservedOnly` unless the installed GPU is
+    /// `writable` (managed `WithInstalledGpuClockOffsetSupport`: a GPU whose
+    /// driver refused clock offsets), and a confirmed state's
+    /// `gpuClockOffsets` is `confirmed`, the managed offsets the lane last
+    /// confirmed, or null when none are.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
-    pub(crate) fn with_gpu_clock_lane(mut self, composed: bool, confirmed: Option<Value>) -> Self {
-        if !composed && let Some(record) = self.capabilities.as_mut() {
-            record.insert("gpuOverclock".into(), Value::Null);
+    pub(crate) fn with_gpu_clock_lane(
+        mut self,
+        composed: bool,
+        writable: bool,
+        confirmed: Option<Value>,
+    ) -> Self {
+        if let Some(record) = self.capabilities.as_mut() {
+            if !composed {
+                record.insert("gpuOverclock".into(), Value::Null);
+            } else if !writable && let Some(Value::Object(gpu)) = record.get_mut("gpuOverclock") {
+                // Managed `DeviceFeatureAccess.ObservedOnly`.
+                gpu.insert("access".into(), Value::from(0));
+            }
         }
         if let Some(state) = self.confirmed_state.as_mut() {
             let confirmed = confirmed.filter(|_| composed).unwrap_or(Value::Null);

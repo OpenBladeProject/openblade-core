@@ -2623,9 +2623,10 @@ struct RequestPermit {
 pub(super) type GpuFence = Option<Arc<dyn Fn(std::time::Duration) -> bool + Send + Sync>>;
 impl Runtime {
     /// Whether the GPU clock lane is composed, which publishes managed's
-    /// `GpuOverclock` ReadWrite record: a saved GPU clock effect is then
-    /// restorable intent (managed `IsSupportedHyperBoostRestoreIntent`), and
-    /// every step but a HyperBoost entry applies it.
+    /// `GpuOverclock` record: a saved GPU clock effect is then restorable
+    /// intent, and every step but a HyperBoost entry applies it, or drops it
+    /// on a GPU whose driver refused clock offsets (`thermal_gpu::prepare`).
+    /// Without the lane native treats it as incomplete (`Cause::Gpu`).
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn gpu_lane_composed(&self) -> bool {
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -3033,6 +3034,7 @@ impl RequestPermit {
                     .lock()
                     .map_err(|_| io::ErrorKind::Other)?
                     .take(),
+                thermal_gpu::Subject::Performance,
                 self.gpu_budget(),
             ) {
                 thermal_gpu::Prepared::Proceed(half) => {

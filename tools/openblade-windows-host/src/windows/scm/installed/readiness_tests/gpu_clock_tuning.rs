@@ -155,10 +155,12 @@ async fn no_tuning_relinquishes_and_writes_no_offsets() {
         message(&reply),
         "Bounded thermal preset confirmed by independent paired readback."
     );
-    // The driver keeps what it holds: nothing restores it.
+    // The driver keeps what it holds: nothing restores it. The lane's first
+    // call opened NVML only for managed's one support probe, which reads the
+    // ranges (`Management::installed_support`).
     assert_eq!(
-        (fake.sets(), fake.inits(), fake.current()),
-        (0, 0, (50, 50))
+        (fake.sets(), fake.inits(), fake.queries(), fake.current()),
+        (0, 1, 2, (50, 50))
     );
     rig.stop().await;
 }
@@ -541,7 +543,14 @@ async fn an_uncertain_gpu_submission_fences_a_trigger_reconciliation() {
         power: Some(1),
         source: None,
     };
-    lane.prepare(seen, None, true, None, CALL_BUDGET);
+    lane.prepare(
+        seen,
+        None,
+        true,
+        None,
+        crate::installed::readiness::thermal_gpu::Subject::Performance,
+        CALL_BUDGET,
+    );
     leave_uncertain(&rig, &lane, &fake);
     let refused = report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
     assert!(

@@ -6,10 +6,11 @@
 //! Three layers, each owning one concern:
 //!
 //! - [`Controller`] is managed `NvidiaGpuClockOffsetController`: one NVML
-//!   session per query or write, the exact one-GPU name admission, the P0
-//!   range query, the core-then-memory write with its readback, and the
-//!   independent restore judged by a fresh readback. `controller_vectors`
-//!   in the tests replays the managed-recorded `gpu-clock-offset-vectors.json`.
+//!   session per query or write, the one-GPU target, the P0 range query, the
+//!   core-then-memory write with its readback, the independent restore judged
+//!   by a fresh readback, and whether the installed GPU supports offsets at
+//!   all ([`Controller::installed_support`]). `controller_vectors` in the
+//!   tests replays the managed-recorded `gpu-clock-offset-vectors.json`.
 //! - [`Management`] is the provider's management state machine
 //!   (`GpuClockOffsetManagementState`): what OpenBlade confirmed it owns, the
 //!   policy clip of what it publishes, and the read-only resolution of an
@@ -62,8 +63,12 @@ const PSTATE_ZERO: i32 = 0;
 /// NVML exposes GDDR memory offsets at twice the editable P-state delta that
 /// NVAPI reports and tuning applications display.
 const MEMORY_MULTIPLIER: i32 = 2;
-/// The one GPU name managed admits on the exact RZ09-0581.
-pub(super) const ADMITTED_NAME: &str = "NVIDIA GeForce RTX 5090 Laptop GPU";
+/// `NVML_ERROR_NOT_SUPPORTED`: the driver's answer that this GPU has no
+/// clock offsets.
+pub(super) const NOT_SUPPORTED: i32 = 3;
+/// `NVML_ERROR_FUNCTION_NOT_FOUND`: an nvml.dll without the offset API
+/// (`gpu_clock_offsets_windows` reports a missing export so).
+pub(super) const FUNCTION_NOT_FOUND: i32 = 13;
 /// Managed's `StringBuilder(128)` for `nvmlDeviceGetName`.
 pub(super) const NAME_CAPACITY: usize = 128;
 /// Managed `GpuClockOffsetSettings` contract bounds.
@@ -177,7 +182,7 @@ impl Range {
     }
 }
 
-/// Managed `GpuClockOffsetCapabilities`: the admitted GPU, its ranges and its
+/// Managed `GpuClockOffsetCapabilities`: the GPU's name, its ranges and its
 /// current offsets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Capabilities {
@@ -201,9 +206,9 @@ impl Capabilities {
             && (self.memory.minimum..=self.memory.maximum).contains(&offsets.memory_megahertz)
     }
 
-    /// Managed `GpuClockOffsetCapabilities.IsWellFormed`, which the status
-    /// codec requires of a published confirmation.
-    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    /// Managed `GpuClockOffsetCapabilities.IsWellFormed`, which every driver
+    /// reading must pass and the status codec requires of a published
+    /// confirmation.
     pub(super) fn is_well_formed(&self) -> bool {
         !self.name.trim().is_empty()
             && self.name.encode_utf16().count() <= NAME_CAPACITY
@@ -345,12 +350,34 @@ struct Progress {
     memory: bool,
 }
 
-/// Managed `NvidiaGpuClockOffsetController` over one [`Nvml`].
+/// Whether the installed GPU supports clock offsets (managed
+/// `installedGpuSupport`): fixed by the GPU and its driver, so it is learned
+/// from the driver's own answers, never from the GPU's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Support {
+    /// Neither answer is known: no range read succeeded and none was refused
+    /// as unsupported.
+    Unknown,
+    /// A range read succeeded. One later refusal does not withdraw it.
+    Confirmed,
+    /// The driver answered [`NOT_SUPPORTED`] or [`FUNCTION_NOT_FOUND`]
+    /// before any range read succeeded. A later range read clears it.
+    Refused,
+}
+
+/// Managed `NvidiaGpuClockOffsetController` over one [`Nvml`]. Any single
+/// NVIDIA GPU whose driver reports clock-offset ranges is tuned; the GPU model
+/// is not an admission input (managed PR #1070). The driver's range and the
+/// model's policy envelope bound every write.
 pub(super) struct Controller<N> {
     nvml: N,
     /// Whether an `nvmlInit_v2` has not been shut down yet: only after a
     /// panic unwound out of a query or write.
     session: bool,
+    support: Support,
+    /// Whether [`installed_support`](Self::installed_support) has run its
+    /// one probe.
+    probed: bool,
 }
 
 impl<N: Nvml> Controller<N> {
@@ -358,11 +385,37 @@ impl<N: Nvml> Controller<N> {
         Self {
             nvml,
             session: false,
+            support: Support::Unknown,
+            probed: false,
         }
     }
 
-    /// Managed `Query`: the admitted GPU's capabilities, or None for any
-    /// failure. The session is shut down only when it started.
+    /// Managed `ReadInstalledGpuClockOffsetSupport`: whether the one installed
+    /// NVIDIA GPU supports clock offsets. True once NVML reported its ranges,
+    /// false once it refused them before any succeeded, None while neither is
+    /// known. It probes with one read-only query at most once in the
+    /// controller's life, since a repeated NVML session could wake an idle
+    /// dGPU; every query and write refreshes the answer when it reads the
+    /// ranges. It never writes offsets.
+    pub(super) fn installed_support(&mut self) -> Option<bool> {
+        if self.support == Support::Unknown && !std::mem::replace(&mut self.probed, true) {
+            let _ = self.query();
+        }
+        self.known_support()
+    }
+
+    /// The answer [`installed_support`](Self::installed_support) last had,
+    /// without probing.
+    pub(super) fn known_support(&self) -> Option<bool> {
+        match self.support {
+            Support::Unknown => None,
+            Support::Confirmed => Some(true),
+            Support::Refused => Some(false),
+        }
+    }
+
+    /// Managed `Query`: the GPU's capabilities, or None for any failure.
+    /// The session is shut down only when it started.
     pub(super) fn query(&mut self) -> Option<Capabilities> {
         if self.init() != SUCCESS {
             return None;
@@ -372,7 +425,7 @@ impl<N: Nvml> Controller<N> {
         capabilities.ok()
     }
 
-    /// Managed `Set`: the driver range of the admitted GPU must contain the
+    /// Managed `Set`: the driver range of the one GPU must contain the
     /// offsets, then core and memory are written and read back. A failure
     /// after either write restores both channels it touched, each attempted
     /// whatever the other did, and judges the result from a fresh readback.
@@ -484,7 +537,8 @@ impl<N: Nvml> Controller<N> {
             .is_ok_and(|restored| restored.current() == prior)
     }
 
-    /// Managed `OpenAdmittedDevice`: exactly one NVIDIA GPU, at index 0.
+    /// Managed `OpenSingleDevice`: exactly one NVIDIA GPU, at index 0. With
+    /// none or several, which GPU to tune is unknown, so there is no target.
     fn open(&mut self) -> Result<usize, Step> {
         let count = self
             .nvml
@@ -500,8 +554,9 @@ impl<N: Nvml> Controller<N> {
             .map_err(|status| fault(status, "open NVIDIA GPU 0"))
     }
 
-    /// Managed `QueryCapabilities`: the name is rechecked for every query and
-    /// write, so an earlier success admits no GPU selected later.
+    /// Managed `QueryCapabilities`: the GPU's name and both ranges, read
+    /// afresh for every query and write. The name is reported, not admitted.
+    /// A well-formed reading confirms that the GPU supports offsets.
     fn capabilities(&mut self, device: usize) -> Result<Capabilities, Step> {
         let mut name = [0u8; NAME_CAPACITY];
         ensure(
@@ -512,25 +567,38 @@ impl<N: Nvml> Controller<N> {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(NAME_CAPACITY);
-        if &name[..end] != ADMITTED_NAME.as_bytes() {
-            return Err(Step::Fault(
-                "GPU clock tuning is unavailable for this NVIDIA GPU.".into(),
-            ));
-        }
-        Ok(Capabilities {
-            name: ADMITTED_NAME.into(),
+        // NVIDIA names are ASCII; managed decodes the bytes in the ANSI code
+        // page, which agrees on ASCII.
+        let capabilities = Capabilities {
+            name: String::from_utf8_lossy(&name[..end]).into_owned(),
             core: self.range(device, ClockKind::Graphics, "GPU core clock offset")?,
             memory: self.range(device, ClockKind::Memory, "GPU memory clock offset")?,
-        })
+        };
+        if !capabilities.is_well_formed() {
+            return Err(Step::Fault(
+                "NVIDIA returned invalid GPU clock-offset capabilities.".into(),
+            ));
+        }
+        self.support = Support::Confirmed;
+        Ok(capabilities)
     }
 
     /// Managed `QueryRange`, in the editable unit.
     fn range(&mut self, device: usize, kind: ClockKind, label: &str) -> Result<Range, Step> {
         let mut info = ClockOffset::query(kind);
-        ensure(
-            self.nvml.clock_offsets(device, &mut info),
-            &format!("read the {label}"),
-        )?;
+        let status = self.nvml.clock_offsets(device, &mut info);
+        if matches!(status, NOT_SUPPORTED | FUNCTION_NOT_FOUND) {
+            // The driver's answer for this GPU. It settles only an unknown
+            // answer: a GPU that already reported its ranges keeps writable
+            // tuning, because one refused read is not proof.
+            if self.support == Support::Unknown {
+                self.support = Support::Refused;
+            }
+            return Err(Step::Fault(
+                "GPU clock tuning is not supported on this NVIDIA GPU.".into(),
+            ));
+        }
+        ensure(status, &format!("read the {label}"))?;
         let divisor = match kind {
             ClockKind::Graphics => 1,
             ClockKind::Memory => MEMORY_MULTIPLIER,
@@ -662,6 +730,24 @@ impl<N: Nvml> Management<N> {
 
     pub(super) fn state(&self) -> State {
         self.state
+    }
+
+    /// Whether the installed GPU supports clock offsets
+    /// ([`Controller::installed_support`]), probing at most once. Managed's
+    /// provider reads it with every capability read and publishes a GPU
+    /// that refuses offsets as `ObservedOnly` tuning
+    /// (`WithInstalledGpuClockOffsetSupport`), so a write drops the tuning
+    /// instead of failing on it.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(super) fn installed_support(&mut self) -> Option<bool> {
+        self.controller.installed_support()
+    }
+
+    /// The answer [`installed_support`](Self::installed_support) last had,
+    /// without probing.
+    #[cfg(feature = "service-gpu-clock-tuning-v1")]
+    pub(super) fn known_support(&self) -> Option<bool> {
+        self.controller.known_support()
     }
 
     /// The offsets OpenBlade manages and confirmed, within the envelope, or

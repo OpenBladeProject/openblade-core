@@ -6,8 +6,10 @@ using OpenBlade.Protocol;
 namespace OpenBlade.Service.Tests;
 
 // The native Service's NVML clock-offset controller is pinned against managed.
-// Each row drives NvidiaGpuClockOffsetController.Query or Set over a scripted NVML
-// and records its result, the NVML call trace and the driver's offsets afterwards.
+// Each row drives NvidiaGpuClockOffsetController.Query, Set or
+// ReadInstalledGpuClockOffsetSupport over a scripted NVML, then reads the installed
+// GPU's support, and records the results, the NVML call trace and the driver's
+// offsets afterwards.
 public sealed class NativeGpuClockOffsetVectorTests
 {
     private const string Vectors = "gpu-clock-offset-vectors.json";
@@ -16,15 +18,18 @@ public sealed class NativeGpuClockOffsetVectorTests
     private const string Comment =
         "Recorded by NativeGpuClockOffsetVectorTests; regenerate with "
         + "OPENBLADE_REGENERATE_NATIVE_GPU_CLOCK_OFFSET_VECTORS set to this directory. "
-        + "A row drives NvidiaGpuClockOffsetController.Query or Set over a scripted NVML. "
+        + "A row drives NvidiaGpuClockOffsetController.Query, Set or ReadInstalledGpuClockOffsetSupport "
+        + "(probe) over a scripted NVML, then calls ReadInstalledGpuClockOffsetSupport once more. "
         + "The driver has a device count, a name and [minimum, maximum, current] core and "
         + "memory offsets in NVML units (memory doubled). A fault names a call (init, count, "
         + "handle, name, get or set) and its 1-based occurrence: it returns status, a get "
-        + "reports current instead of the stored value, and a set stores the requested value "
-        + "(store true or absent), nothing (false) or the given number. Every unfaulted call "
-        + "succeeds. Each expect is the result (the capabilities in editable units, null, or "
-        + "the write's failure and message), the calls in order and the driver's core and "
-        + "memory offsets afterwards.";
+        + "reports current instead of the stored value or, with missing, throws as an nvml.dll "
+        + "without that export does, and a set stores the requested value (store true or "
+        + "absent), nothing (false) or the given number. Every unfaulted call succeeds. Each "
+        + "expect is the result (the capabilities in editable units, null, the write's failure "
+        + "and message, or the probe's support), the support read afterwards (true, false or "
+        + "null), the calls of both in order and the driver's core and memory offsets "
+        + "afterwards.";
 
     [Fact]
     public void NativeGpuClockOffsetVectors_MatchManagedController()
@@ -79,8 +84,12 @@ public sealed class NativeGpuClockOffsetVectorTests
         JsonNode? result;
         if (operation.GetValueKind() == System.Text.Json.JsonValueKind.String)
         {
-            Assert.Equal("query", (string)operation!);
-            result = Capabilities(controller.Query());
+            result = (string)operation! switch
+            {
+                "query" => Capabilities(controller.Query()),
+                "probe" => JsonValue.Create(controller.ReadInstalledGpuClockOffsetSupport()),
+                string other => throw new InvalidOperationException($"Unknown operation {other}."),
+            };
         }
         else
         {
@@ -103,9 +112,11 @@ public sealed class NativeGpuClockOffsetVectorTests
             }
         }
 
+        bool? support = controller.ReadInstalledGpuClockOffsetSupport();
         return new JsonObject
         {
             ["result"] = result,
+            ["support"] = JsonValue.Create(support),
             ["calls"] = new JsonArray(api.Calls.Select(call => (JsonNode?)call).ToArray()),
             ["driver"] = new JsonArray(api.Core, api.Memory),
         };
@@ -186,6 +197,11 @@ public sealed class NativeGpuClockOffsetVectorTests
         {
             Calls.Add($"get {(int)info.Type}");
             JsonObject? fault = Fault("get");
+            if (fault?["missing"] is { } missing && (bool)missing)
+            {
+                throw new EntryPointNotFoundException("nvmlDeviceGetClockOffsets");
+            }
+
             int status = Status(fault);
             if (status != 0)
             {

@@ -1,15 +1,22 @@
 //! A scripted NVIDIA driver for the clock-offset backend: the management
 //! machine, the worker and the thermal integration's tests drive it. No test
 //! loads nvml.dll.
-use super::{ADMITTED_NAME, ClockKind, ClockOffset, NAME_CAPACITY, Nvml, SUCCESS};
+use super::{ClockKind, ClockOffset, NAME_CAPACITY, NOT_SUPPORTED, Nvml, SUCCESS};
 use std::sync::{Arc, Mutex, mpsc};
+
+/// The name the scripted GPU reports.
+pub(in super::super) const NAME: &str = "NVIDIA GeForce RTX 5090 Laptop GPU";
 
 #[derive(Default)]
 pub(in super::super) struct Driver {
+    pub(in super::super) name: &'static str,
     /// NVML units: memory doubled.
     pub(in super::super) core: (i32, i32, i32),
     pub(in super::super) memory: (i32, i32, i32),
     pub(in super::super) queries_fail: bool,
+    /// Every clock-offset query answers `NVML_ERROR_NOT_SUPPORTED`: a GPU
+    /// whose driver has no offsets.
+    pub(in super::super) unsupported: bool,
     pub(in super::super) sets_fail: bool,
     /// How many of the failing sets still store their value before failing.
     pub(in super::super) storing_failures: usize,
@@ -37,6 +44,7 @@ pub(in super::super) struct Fake(pub(in super::super) Arc<Mutex<Driver>>);
 impl Fake {
     pub(in super::super) fn new(core: i32, memory: i32) -> Self {
         Self(Arc::new(Mutex::new(Driver {
+            name: NAME,
             core: (-1000, 1000, core),
             memory: (-2000, 6000, memory * 2),
             ..Driver::default()
@@ -85,7 +93,8 @@ impl Nvml for Fake {
     }
 
     fn name(&mut self, _: usize, name: &mut [u8; NAME_CAPACITY]) -> i32 {
-        name[..ADMITTED_NAME.len()].copy_from_slice(ADMITTED_NAME.as_bytes());
+        let text = self.with(|d| d.name).as_bytes();
+        name[..text.len()].copy_from_slice(text);
         SUCCESS
     }
 
@@ -98,6 +107,9 @@ impl Nvml for Fake {
             if d.queries_fail {
                 // NVML_ERROR_GPU_IS_LOST.
                 return 15;
+            }
+            if d.unsupported {
+                return NOT_SUPPORTED;
             }
             let (minimum, maximum, current) = if info.kind == ClockKind::Graphics as i32 {
                 let core = d.core;

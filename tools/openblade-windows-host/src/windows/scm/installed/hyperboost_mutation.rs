@@ -22,9 +22,11 @@
 //!   (`CanExitHyperBoostDirectlyTo`), so native writes the destination once.
 //!   A saved manual fan intent is left to the fan writer.
 //! - With GPU clock tuning composed, an entry is admitted over a saved GPU clock
-//!   effect and writes nothing to the GPU: managed admits the intent when the
-//!   GPU overclock capability is ReadWrite (`IsSupportedHyperBoostRestoreIntent`),
-//!   and its entry writes only HyperBoost. The exit restores the tuning.
+//!   effect and writes nothing to the GPU: managed's restore intent treats the
+//!   tuning as an optional part (`IsSupportedHyperBoostRestoreIntent`), and its
+//!   entry writes only HyperBoost. The exit restores the tuning, or drops it
+//!   on a GPU whose driver refused clock offsets (`thermal_gpu::prepare`), as
+//!   managed's performance step drops `ObservedOnly` tuning.
 //! - With GPU clock tuning composed, an exit, explicit or at the battery
 //!   boundary of a reconciliation, also restores the saved
 //!   tuning (`thermal_gpu`), as managed's restore applies it after the
@@ -462,11 +464,13 @@ impl RequestPermit {
             return refuse(EXTERNAL_POWER, 2);
         }
         // 7121-7132: the saved intent this class restores must be admitted.
-        // An owned fan change without its handback is not, and a GPU clock
-        // effect is not unless the GPU lane is composed
-        // (`IsSupportedHyperBoostRestoreIntent`: managed admits it when its
-        // GPU overclock capability is ReadWrite, which the lane publishes).
-        // The entry writes nothing to the GPU; the exit restores the tuning.
+        // An owned fan change without its handback is not. Managed admits a
+        // GPU clock effect whatever its capability, as an optional part its
+        // exit drops where tuning is not writable (`IsSupportedHyperBoostRestoreIntent`).
+        // Native keeps refusing it in a build without the GPU lane: there every
+        // thermal writer treats saved tuning as incomplete (`Cause::Gpu`), so
+        // the exit could restore it only as `Skipped`. With the lane the entry
+        // writes nothing to the GPU, and the exit restores or drops the tuning.
         if self.storage.outstanding_fan() {
             self.set_cause(Cause::FanHandbackPending);
             return Ok(None);

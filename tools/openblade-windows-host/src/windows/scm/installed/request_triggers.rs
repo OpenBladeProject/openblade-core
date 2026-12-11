@@ -1343,8 +1343,10 @@ impl Runtime {
 
     /// Publishes the GPU clock lane in `mailbox`'s statuses
     /// (`MailboxSource::publish_gpu_clock_lane`): whether one is composed
-    /// (`Runtime::gpu`), and the offsets it confirmed under the gate
-    /// generation each publication reads (`thermal_gpu::Lane::published`).
+    /// (`Runtime::gpu`), whether the installed GPU may take tuning
+    /// (`thermal_gpu::Lane::writable`), and the offsets it confirmed under
+    /// the gate generation each publication reads
+    /// (`thermal_gpu::Lane::published`).
     /// The lane and the gate are read at each publication, so a lane or a
     /// gate composed after this is published too.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -1353,6 +1355,7 @@ impl Runtime {
         mailbox.publish_gpu_clock_lane(Rc::new(move || {
             let lane = gpu.get()?;
             Some(GpuClockPublication {
+                writable: lane.writable(),
                 confirmed: lane.published(Gate::read(&low_power).generation()),
             })
         }));
