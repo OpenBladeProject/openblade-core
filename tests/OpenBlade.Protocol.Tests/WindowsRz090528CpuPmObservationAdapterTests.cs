@@ -481,7 +481,7 @@ public sealed class WindowsRz090528CpuPmObservationAdapterTests
 
     [Theory]
     [InlineData("manufacturer")]
-    [InlineData("sku")]
+    [InlineData("product")]
     [InlineData("package")]
     [InlineData("leaf")]
     [InlineData("stepping")]
@@ -497,6 +497,29 @@ public sealed class WindowsRz090528CpuPmObservationAdapterTests
         Assert.False(Run(fake).Complete);
         Assert.DoesNotContain("mutex-create", fake.Events); Assert.DoesNotContain("open", fake.Events);
         Assert.Empty(fake.Codes); Assert.Contains("continuity-dispose", fake.Events);
+    }
+
+    [Theory]
+    [InlineData("RZ09-05288EN4")]
+    [InlineData(null)]
+    public void AnyRz090528SkuVariantPassesExactPreflight(string? sku)
+    {
+        var fake = new Fake { Sku = sku };
+        Assert.True(Run(fake).Complete);
+        Assert.Contains("open", fake.Events);
+    }
+
+    [Theory]
+    [InlineData("manufacturer")]
+    [InlineData("product")]
+    [InlineData("stepping")]
+    [InlineData("package")]
+    public void SkuVariantKeepsExactHostAndProcessorPreflight(string failure)
+    {
+        var fake = new Fake { Sku = "RZ09-05288EN4", Failure = failure };
+        Assert.False(Run(fake).Complete);
+        Assert.DoesNotContain("mutex-create", fake.Events); Assert.DoesNotContain("open", fake.Events);
+        Assert.Empty(fake.Codes);
     }
 
     [Fact]
@@ -710,7 +733,7 @@ public sealed class WindowsRz090528CpuPmObservationAdapterTests
         var session = WindowsRz090528CpuNativeSession.ForPlatform(fake);
         if (curve)
         {
-            fake.Failure = "sku"; // Cleanup fails before Acquire can return a lease.
+            fake.Failure = "product"; // Cleanup fails before Acquire can return a lease.
             var request = CurveRequest();
             Assert.False(session.ExecuteCurve(request, new Proof(request), fake.ReadUsb).CleanupComplete);
         }
@@ -726,7 +749,7 @@ public sealed class WindowsRz090528CpuPmObservationAdapterTests
     [Fact]
     public void ConfirmedCleanupReleasesPmGateAfterOrdinaryDenialAndAfterSuccess()
     {
-        var fake = new Fake { Failure = "sku" };
+        var fake = new Fake { Failure = "product" };
         Assert.False(Run(fake).Complete);
         fake.Failure = null;
         Assert.True(Run(fake).Complete);
@@ -806,6 +829,7 @@ public sealed class WindowsRz090528CpuPmObservationAdapterTests
         internal CpuPmRunOwnedDriverLifetime? FreshLifetime;
         internal string? Failure, ThrowAt;
         internal string Bios = "2.02";
+        internal string? Sku = "RZ09-05289EN4";
         internal bool Pinned, Locked, ContinuityFailure, CleanupFailure, Installed;
         internal uint Firmware = 0x0B5D1600;
         internal CpuQueryMutexWait Wait = CpuQueryMutexWait.Acquired;
@@ -826,7 +850,7 @@ public sealed class WindowsRz090528CpuPmObservationAdapterTests
         {
             HostReads++;
             return ThrowAt == "host-unknown" ? throw new NotSupportedException()
-                : new(new(Failure == "manufacturer" ? "other" : "Razer", "Blade 16 - RZ09-0528", Failure == "sku" ? "unknown" : "RZ09-05289EN4", Bios), null);
+                : new(new(Failure == "manufacturer" ? "other" : "Razer", Failure == "product" ? "Blade 16 - RZ09-0581" : "Blade 16 - RZ09-0528", Sku, Bios), null);
         }
         public CpuQueryProcessorIdentity ReadProcessor() => new("AuthenticAMD", 0x1A, 0x24, Failure == "stepping" ? 1 : 0);
         public CpuPmProcessorPackage ReadPackage() => new(Failure == "leaf" ? 0x80000000 : 0x80000001, Failure == "package" ? 0 : 1);

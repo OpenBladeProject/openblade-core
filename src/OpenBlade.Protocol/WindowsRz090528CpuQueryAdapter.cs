@@ -345,9 +345,7 @@ internal sealed partial class WindowsRz090528CpuQueryAdapter : IRz090528CpuQuery
     {
         stage = CpuQueryStage.HostIdentity;
         var host = platform.ReadHost();
-        if (host.Failure is not null || host.Evidence is not { Manufacturer: "Razer" } evidence
-            || evidence.ProductName != contract.ProductName
-            || contract == CpuLiveCurveContract.Rz090528 && evidence.Sku != "RZ09-05289EN4") { return false; }
+        if (!CpuPmSessionIdentity.HostMatches(contract, host)) { return false; }
         stage = CpuQueryStage.ProcessorIdentity;
         var cpu = platform.ReadProcessor();
         if (contract == CpuLiveCurveContract.Rz090528

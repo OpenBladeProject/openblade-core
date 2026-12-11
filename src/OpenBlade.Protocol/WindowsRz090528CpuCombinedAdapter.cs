@@ -99,7 +99,7 @@ internal sealed partial class WindowsRz090528CpuQueryAdapter
         }
         void BeginReadback() => readScope = proof!.BeginRead(request);
         bool ExactPlatform() => platform is ICpuPmWindowsPlatform pm
-            && pm.ReadHost() is { Failure: null, Evidence: { Manufacturer: "Razer", ProductName: "Blade 16 - RZ09-0528", Sku: "RZ09-05289EN4" } }
+            && CpuPmSessionIdentity.HostMatches(CpuLiveCurveContract.Rz090528, pm.ReadHost())
             && pm.ReadPackage() is { MaximumExtendedLeaf: >= 0x80000001, Package: 1 };
         void CheckRange()
         {

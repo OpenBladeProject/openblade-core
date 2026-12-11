@@ -112,7 +112,7 @@ public sealed class Rz090528CpuPmObservationEngineTests
     [InlineData("package")]
     [InlineData("extended")]
     [InlineData("manufacturer")]
-    [InlineData("sku")]
+    [InlineData("product")]
     [InlineData("usb")]
     [InlineData("cpu")]
     [InlineData("backend")]
@@ -126,6 +126,66 @@ public sealed class Rz090528CpuPmObservationEngineTests
         Assert.Equal(CpuPmObservationFailure.AdmissionDenied, result.Diagnostic!.Failure);
         Assert.Empty(fake.Codes);
         Assert.Equal(0, fake.Acquires);
+    }
+
+    // SKU is diagnostic: every configuration variant of the admitted product
+    // passes the same host check (issue #1069 follow-up).
+    [Theory]
+    [InlineData("RZ09-05289EN4")]
+    [InlineData("RZ09-05288EN4")]
+    [InlineData("RZ09-05287NE3")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void AnyRz090528SkuVariantIsAdmitted(string? sku)
+    {
+        var fake = new Fake { Sku = sku };
+        var result = fake.Engine().Observe();
+        Assert.True(result.Complete);
+        Assert.Null(result.Diagnostic);
+        Assert.Equal(1, fake.Acquires);
+    }
+
+    [Theory]
+    [InlineData("manufacturer")]
+    [InlineData("product")]
+    [InlineData("cpu")]
+    [InlineData("package")]
+    [InlineData("extended")]
+    [InlineData("usb")]
+    public void SkuVariantKeepsExactHostProcessorAndPackageChecks(string failure)
+    {
+        var fake = new Fake { Sku = "RZ09-05288EN4", AdmissionFailure = failure };
+        var result = fake.Engine().Observe();
+        Assert.False(result.Complete);
+        Assert.Equal(CpuPmObservationFailure.AdmissionDenied, result.Diagnostic!.Failure);
+        Assert.Empty(fake.Codes);
+        Assert.Equal(0, fake.Acquires);
+    }
+
+    [Fact]
+    public void SkuVariantKeepsTheV31PmFirmwareContract()
+    {
+        var fake = new Fake { Sku = "RZ09-05288EN4", FirmwareVersion = 0x005D000Bu };
+        var metadata = new MetadataFake(fake);
+        var result = fake.Engine(CpuPmObservationProfile.RangeSingleSample, metadata).Observe();
+        Assert.False(result.Complete);
+        Assert.Equal(CpuPmObservationStage.FirmwareVersion, result.Diagnostic!.Stage);
+        Assert.Equal(CpuPmObservationFailure.UnsupportedVersion, result.Diagnostic.Failure);
+        Assert.Equal(0, fake.Copies); Assert.Empty(metadata.Calls);
+    }
+
+    [Theory]
+    [InlineData("Razer", "Blade 16 - RZ09-0528", "RZ09-05288EN4", true)]
+    [InlineData("Razer", "Blade 16 - RZ09-0528", null, true)]
+    [InlineData("Razer", "Blade 16 - RZ09-0581", "RZ09-05289EN4", false)]
+    [InlineData("Razer", "Blade 14 - RZ09-0508", "RZ09-05289EN4", false)]
+    [InlineData("Other", "Blade 16 - RZ09-0528", "RZ09-05289EN4", false)]
+    public void SharedHostMatchIgnoresOnlySku(string manufacturer, string product, string? sku, bool expected)
+    {
+        var host = new HostIdentityReadResult(new(manufacturer, product, sku, "2.02"), null);
+        Assert.Equal(expected, CpuPmSessionIdentity.HostMatches(CpuLiveCurveContract.Rz090528, host));
+        Assert.False(CpuPmSessionIdentity.HostMatches(CpuLiveCurveContract.Rz090528,
+            host with { Failure = HidSessionFailureKind.IdentityBlocked }));
     }
 
     [Theory]
@@ -528,6 +588,7 @@ public sealed class Rz090528CpuPmObservationEngineTests
         internal int? NativeError;
         internal bool NativeException;
         internal string Bios = "2.02";
+        internal string? Sku = "RZ09-05289EN4";
         internal int FailCopyNumber, Copies, Acquires, Disposals, IdleDelays, PostCopyResponseSelections;
         internal bool MutexBusy, SkipIdleDelay, CleanupThrows;
         internal TimeSpan Now, AcquireElapsed;
@@ -582,7 +643,7 @@ public sealed class Rz090528CpuPmObservationEngineTests
                 new CpuBackendFileMetadata(entry.Key, entry.Value, true, Rz090528InstalledCpuBackendInspector.SignerThumbprint)).ToArray();
             var backend = new InstalledCpuBackendSnapshot(files, true, @"\??\" + Rz090528InstalledCpuBackendInspector.DriverPath, 1, 3, true);
             return new(new("RZ09-0528", 0x1532, AdmissionFailure == "usb" ? (ushort)0x02E0 : (ushort)0x02C6, "2.02"),
-                new(new(AdmissionFailure == "manufacturer" ? "other" : "Razer", "Blade 16 - RZ09-0528", AdmissionFailure == "sku" ? "wrong" : "RZ09-05289EN4", Bios), null),
+                new(new(AdmissionFailure == "manufacturer" ? "other" : "Razer", AdmissionFailure == "product" ? "Blade 16 - RZ09-0581" : "Blade 16 - RZ09-0528", Sku, Bios), null),
                 new("AuthenticAMD", 0x1A, AdmissionFailure == "cpu" ? 0x25 : 0x24, 0),
                 AdmissionFailure == "extended" ? 0x80000000u : 0x80000001u,
                 AdmissionFailure == "package" ? 0 : 1,
