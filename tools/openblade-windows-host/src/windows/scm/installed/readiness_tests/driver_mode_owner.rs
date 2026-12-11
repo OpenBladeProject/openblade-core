@@ -333,7 +333,12 @@ async fn acquire_from_normal_writes_driver_and_confirms_by_independent_readback(
     assert_eq!(mode(&rig), DRIVER);
     assert_eq!(owner(&rig), (true, false, false));
     assert_eq!(published(&rig).await, Some(true));
-    assert_eq!(revision(&rig).await, feed);
+    // The confirmed mode publishes no revision of its own; with the special-key
+    // capability it changes the published record once (the pair appears).
+    assert_eq!(
+        revision(&rig).await,
+        feed + i64::from(cfg!(feature = "service-special-key-bindings-v1"))
+    );
     rig.stop().await;
 }
 

@@ -2919,6 +2919,12 @@ impl ReadSource {
         // `WritesBlocked` over every other projection.
         #[cfg(feature = "service-fan-stop-v1")]
         let value = value.with_fan_stop_writes_blocked(self.fan_stop_startup.fenced());
+        // The special-key capability follows the Service's confirmed Driver
+        // mode over this read source and the confirmed state, applied here so
+        // every publication, whatever base it was built from, carries it or
+        // withdraws it together (`Snapshot::with_special_keys`).
+        #[cfg(feature = "service-special-key-bindings-v1")]
+        let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
         Ok(value)
     }
     /// Managed `SetPerformanceShortcutPreviewAsync` over the held preview:

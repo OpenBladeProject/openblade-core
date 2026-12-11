@@ -184,11 +184,12 @@ pub(crate) fn compiled(identified: bool) -> FeatureRecord {
 /// Managed publishes ReadWrite and every slot only from an open
 /// `ProductionLightingPort` (`CreateCapabilities(admitted: true)`): its
 /// factory returns that port after `EnsureDriverModeAsync` read Driver mode
-/// back, and any open failure leaves null and none. The native equivalent is a
-/// verified exact state whose Service-confirmed Driver mode is active
-/// (`Snapshot::sync_special_keys`), in a build that composes the group.
+/// back, and any open failure leaves null and none. The native equivalent is the
+/// Service's own confirmed Driver mode (the read source's, not a status's) on a
+/// confirmed exact state (`Snapshot::with_special_keys`).
 /// `published` is that condition; anything else publishes the unconfirmed
 /// pair, and so does a build without the group.
+#[cfg(feature = "service-special-key-bindings-v1")]
 pub(crate) fn set_special_keys(record: &mut FeatureRecord, published: bool) {
     let composition = Composition::COMPILED;
     let source = if published && composition.lighting && composition.special_keys {

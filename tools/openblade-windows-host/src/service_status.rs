@@ -1996,25 +1996,22 @@ impl Snapshot {
     fn confirm(&mut self, state: Option<FeatureRecord>) {
         self.capabilities = Some(capability_record::compiled(state.is_some()));
         self.confirmed_state = state;
-        self.sync_special_keys();
     }
-    /// Publishes the special-key pair only while this status is an open
-    /// managed lighting port's equivalent: a verified exact confirmed state
-    /// whose Service-confirmed Driver mode is active
-    /// (`capability_record::set_special_keys`). Every writer of the Driver-mode
-    /// member or of the confirmed state calls it, so the pair never outlives
-    /// the confirmation it follows.
-    #[cfg(feature = "installed-service-candidate")]
-    fn sync_special_keys(&mut self) {
-        #[cfg(feature = "service-special-key-bindings-v1")]
-        {
-            let confirmed = self.device_verified
-                && self.confirmed_state.is_some()
-                && self.feature_fields.get("keyboardDriverModeActive") == Some(&Value::Bool(true));
-            if let Some(record) = self.capabilities.as_mut() {
-                capability_record::set_special_keys(record, confirmed);
-            }
+    /// Publishes the special-key pair while the Service's own confirmed
+    /// keyboard Driver mode is active (`driver_mode_confirmed`) and this status
+    /// carries a confirmed state, which only the exact RZ09-0581 Reader
+    /// produces; otherwise the unconfirmed pair (`capability_record::
+    /// set_special_keys`). The mode comes from the read source, not from this
+    /// status's own members, because a subscription refresh or a rebased reply
+    /// is built from a base that never read the device. `ReadSource::
+    /// project_beside_thermal` applies it to every publication.
+    #[cfg(feature = "service-special-key-bindings-v1")]
+    pub(crate) fn with_special_keys(mut self, driver_mode_confirmed: bool) -> Self {
+        let published = driver_mode_confirmed && self.confirmed_state.is_some();
+        if let Some(record) = self.capabilities.as_mut() {
+            capability_record::set_special_keys(record, published);
         }
+        self
     }
     #[cfg(all(windows, feature = "service-mailbox-observation-v1"))]
     pub(crate) fn with_mailbox_read(
@@ -2039,7 +2036,6 @@ impl Snapshot {
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
         self.feature_fields
             .insert("keyboardDriverModeActive".into(), Value::Null);
-        self.sync_special_keys();
         // A composition with a writer derives the flag once, when the status is
         // projected (`with_derived_writes_blocked`): the read itself blocks
         // nothing. One without a writer has nothing to authorise, so its read
@@ -2128,7 +2124,6 @@ impl Snapshot {
             "keyboardDriverModeActive".into(),
             active.map_or(Value::Null, Value::Bool),
         );
-        self.sync_special_keys();
         self
     }
 
@@ -3124,7 +3119,6 @@ impl Snapshot {
                     .cloned()
                     .unwrap_or(Value::Null),
             );
-            result.sync_special_keys();
         }
         if let Some(sid) = self.private_user_sid.as_deref() {
             result = result.bind_private_user(sid);

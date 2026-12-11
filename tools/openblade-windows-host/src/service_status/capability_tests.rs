@@ -38,33 +38,30 @@ fn identity_selects_the_record() {
 
 /// The special-key binding capability is managed's `CreateCapabilities` pair
 /// (`ReadWrite` and `SpecialKeySlotSet.All`, M1 to M5 = 31), which managed
-/// publishes only from an open lighting port: Driver mode read back. No
-/// record is published with it by default: the compiled baseline keeps the
-/// unconfirmed pair, and `set_special_keys` publishes the managed pair only
-/// where the group is compiled and the status asks for it.
+/// publishes only from an open lighting port: Driver mode read back. The
+/// compiled baseline record always keeps the unconfirmed pair, and
+/// `set_special_keys` publishes the managed pair only where asked.
 #[test]
-fn special_keys_are_unconfirmed_by_default_and_published_only_on_request() {
-    use super::capability_record::set_special_keys;
-    let published = cfg!(feature = "service-special-key-bindings-v1");
+fn special_keys_are_unconfirmed_in_the_baseline_and_published_only_on_request() {
     for identified in [false, true] {
         let record = Value::from(compiled(identified));
         assert_eq!(record["specialKeyBindingsAccess"], Value::Null);
         assert_eq!(record["writableSpecialKeySlots"], json!(0));
     }
-    let mut record = compiled(true);
-    set_special_keys(&mut record, true);
-    let record = Value::from(record);
-    assert_eq!(
-        record["specialKeyBindingsAccess"],
-        if published { json!(2) } else { Value::Null }
-    );
-    assert_eq!(
-        record["writableSpecialKeySlots"],
-        json!(if published { 31 } else { 0 })
-    );
-    let mut record = compiled(true);
-    set_special_keys(&mut record, false);
-    assert_eq!(Value::from(record)["writableSpecialKeySlots"], json!(0));
+    #[cfg(feature = "service-special-key-bindings-v1")]
+    {
+        use super::capability_record::set_special_keys;
+        let mut record = compiled(true);
+        set_special_keys(&mut record, true);
+        let record = Value::from(record);
+        assert_eq!(record["specialKeyBindingsAccess"], json!(2));
+        assert_eq!(record["writableSpecialKeySlots"], json!(31));
+        let mut record = compiled(true);
+        set_special_keys(&mut record, false);
+        let record = Value::from(record);
+        assert_eq!(record["specialKeyBindingsAccess"], Value::Null);
+        assert_eq!(record["writableSpecialKeySlots"], json!(0));
+    }
 }
 
 /// What a bound special key needs from the Service is implied by the
@@ -346,15 +343,15 @@ mod projections {
         assert!(capabilities(&unread).unwrap()["gpuOverclock"].is_null());
     }
 
-    /// The special-key pair a status publishes: managed's open lighting port,
-    /// which needs Driver mode read back, so native publishes it only for a
-    /// verified confirmed state whose Service-confirmed Driver mode is active.
-    /// Confirmed Normal mode, an unknown mode, a status with no confirmed
-    /// state, an unverified status, a lost owner (the next read starts with no
-    /// mode) and an unavailable read publish null and none.
+    /// `Snapshot::with_special_keys` publishes the pair from the Service's
+    /// confirmed Driver mode and a confirmed state, and from no member of the
+    /// status itself: production bases (`base()` of the metadata, a retained
+    /// copy, a rebase) carry no mode of their own. Without the mode, or
+    /// without a confirmed state, it withdraws the pair, whatever the status
+    /// carried before.
     #[cfg(feature = "service-special-key-bindings-v1")]
     #[test]
-    fn the_special_key_pair_follows_the_confirmed_driver_mode() {
+    fn the_special_key_pair_follows_the_services_confirmed_mode_and_state() {
         let pair = |status: &Snapshot| {
             let record = capabilities(status).unwrap();
             (
@@ -364,57 +361,29 @@ mod projections {
         };
         let published = (json!(2), json!(31));
         let withheld = (Value::Null, json!(0));
-        let confirmed = |mode| {
-            read(ObservedPerformance::BalancedAutomatic, true).with_keyboard_driver_mode(mode)
-        };
-        // A read whose mode was never confirmed, then each confirmed value.
+        let observed = || read(ObservedPerformance::BalancedAutomatic, true);
+        assert_eq!(pair(&observed()), withheld);
+        assert_eq!(pair(&observed().with_special_keys(true)), published);
+        assert_eq!(pair(&observed().with_special_keys(false)), withheld);
+        // No confirmed state: the model is not established.
+        assert_eq!(pair(&base().with_special_keys(true)), withheld);
+        // A withdrawal follows a publication.
         assert_eq!(
-            pair(&read(ObservedPerformance::BalancedAutomatic, true)),
+            pair(&observed().with_special_keys(true).with_special_keys(false)),
             withheld
         );
-        assert_eq!(pair(&confirmed(Some(true))), published);
-        assert_eq!(pair(&confirmed(Some(false))), withheld);
-        assert_eq!(pair(&confirmed(None)), withheld);
-        // No verified device, or no confirmed state, confirms nothing.
-        assert_eq!(
-            pair(&base().with_keyboard_driver_mode(Some(true))),
-            withheld
-        );
-        // A lost or released owner: the next read carries no mode, and the
-        // pair goes with it. A retained status follows its own member.
-        let active = confirmed(Some(true));
-        let reread = active.clone().with_mailbox_read(
-            ObservedPerformance::BalancedAutomatic,
-            ReadConfirmation::new(
-                tokio::time::Instant::now() + Duration::from_secs(60),
-                || true,
-            ),
-        );
-        assert_eq!(pair(&reread), withheld);
-        assert_eq!(
-            reread.feature_fields.get("keyboardDriverModeActive"),
-            Some(&Value::Null)
-        );
-        let unavailable = active.unavailable_mailbox(7, "Lost.");
-        assert_eq!(pair(&unavailable), withheld);
-        // A mutation's rebase (its delta carries the fresh read) takes the
-        // pair with the mode; a read whose mode is unknown carries neither. A
-        // retained status keeps the pair with the mode it retains.
-        assert_eq!(
-            pair(&confirmed(Some(true)).rebase_thermal_mutation(&base())),
-            published
-        );
-        assert_eq!(
-            pair(&confirmed(None).rebase_thermal_mutation(&base())),
-            withheld
-        );
-        assert_eq!(
-            pair(&confirmed(Some(true)).retained_mailbox(&confirmed(Some(true)), 8)),
-            published
-        );
-        // Both survive the encoding unchanged.
+        // The production base: a metadata status that never read the device,
+        // retained over the last thermal read, carries the pair with the
+        // Service's mode.
+        let retained = base().retained_mailbox(&observed(), 8);
+        assert_eq!(pair(&retained), withheld);
+        assert_eq!(pair(&retained.clone().with_special_keys(true)), published);
+        // An unavailable read withdraws it even while the mode is confirmed.
+        let unavailable = base().unavailable_mailbox(9, "Lost.");
+        assert_eq!(pair(&unavailable.with_special_keys(true)), withheld);
         let encoded: Value = serde_json::from_slice(
-            &crate::service_status::encode_status_event(&confirmed(Some(true))).unwrap(),
+            &crate::service_status::encode_status_event(&observed().with_special_keys(true))
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(

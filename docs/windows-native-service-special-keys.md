@@ -51,28 +51,57 @@ Each of those writes behind its own write admission, unchanged.
 - `Rz090528BrightnessLightingFactory.cs:228` publishes `ReadWrite` with
   `M1 | M2 | M3 | M4 | M5` for RZ09-0528, which is the same set as `All`.
 
-The native equivalent of an open port is a verified exact state whose
-Service-confirmed Driver mode (`keyboardDriverModeActive`) is true.
-`Snapshot::sync_special_keys` recomputes the pair at every place that sets the
-confirmed state or the Driver-mode member (`confirm`, `with_mailbox_read`,
-`with_keyboard_driver_mode` and the mutation rebase), so the pair never outlives
-the confirmation it follows. The compiled baseline record carries the
-unconfirmed pair, and `capability_record::set_special_keys` is the only place
-that publishes the managed pair. The native Service identifies exactly one
-model: a confirmed state is a Reader of the exact RZ09-0581, so the record is
+The native equivalent of an open port is the Service's own confirmed Driver
+mode on a confirmed exact state. `ReadSource::project_beside_thermal`, which
+every published status passes through (subscription refresh, `getStatus`, read
+reply, mutation, battery and stored replies, export), calls
+`Snapshot::with_special_keys(driver_mode_confirmed())`. The mode is
+`ReadSource::driver_mode_confirmed()`, bound to the current read admission and
+the 15 s read interval, and the state is the status's `confirmedState`, which
+only the exact RZ09-0581 Reader produces. No member of the status itself
+(`deviceVerified`, `keyboardDriverModeActive`) is read, because a subscription
+refresh is built from a base that never read the device. The compiled baseline
+record carries the unconfirmed pair, and
+`capability_record::set_special_keys` is the only place that publishes the
+managed pair. The native Service identifies exactly one model, so the record is
 published for that model and no other, and RZ09-0528 has no native status.
+
+The pair is withdrawn from the next publication when the admission changes (low
+power, a session change, a new device proof, a revoked reader or the shutdown
+drain), when the owner records the mode as unconfirmed (Indeterminate), when a
+read finds Normal (a competing controller), when the 15 s interval or the 5 s
+status retention expires, and when a read is unavailable. A status is
+republished on a refresh, so a loss is visible from the next one.
 
 ## Deviations from managed
 
 - Managed keeps the pair while its lighting port stays open. Native follows the
-  confirmed Driver mode of the status, which a read refreshes and which the
-  Service retains for 5 seconds after the last completed read
-  (`RETENTION_WINDOW` in `mailbox_read.rs`). After that, or when a read finds
-  the mode unconfirmed, native withdraws the pair and the Agent passes keys
-  through until the next confirmation.
+  confirmed Driver mode and the retained confirmed state, so the pair is
+  withdrawn where managed keeps it when the 5 s retention window passes or a
+  read finds the mode unconfirmed. The Agent passes keys through until the next
+  confirmation.
 - Native has no separate "lighting port open" signal. The confirmed Driver mode
-  on a verified state is the only retained evidence, and no new read or write
-  was added for it.
+  is the only retained evidence, and no new read or write was added for it.
+
+## Known limitation: `deviceVerified` on subscription statuses
+
+Both Agents gate key admission on a verified device. Managed's
+`ServiceReactiveLightingLoop` clears the model and the writable slots unless
+`status.DeviceVerified`; the native role decodes `Snapshot::special_keys()`,
+whose model comes from `verified_model_number()` and is absent unless the
+status's own `deviceVerified` is true. Native publishes `deviceVerified: true`
+only on a device-reading reply (a read or a mutation's own publication). Every
+subscription refresh and `getStatus` carries `false`
+(`driver_mode_tests.rs`: "the subscription feed ... is never verified"). So
+today neither Agent admits a key from a native subscription status, whatever
+the capability pair says. This predates S11 and is not fixed here.
+
+The minimal parity fix is to publish `deviceVerified: true` (and so the
+verified `firmware.modelNumber`) from the same publication-time projection when
+the read source holds a current admission and a confirmed state, as managed's
+status is verified while its device identity is. It changes a member other
+roles read (lighting ownership, the lighting input and the tray's controls note
+the same difference), so it needs its own review of those consumers.
 
 ## Verification
 

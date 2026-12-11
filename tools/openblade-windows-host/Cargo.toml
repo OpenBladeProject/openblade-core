@@ -304,7 +304,7 @@ service-lighting-restore-v1 = ["service-lighting-input-v1", "service-profile-tri
 # The special-key binding capability on exact RZ09-0581, slice S11: the
 # status publishes `specialKeyBindingsAccess` ReadWrite and all five
 # `writableSpecialKeySlots` (M1 to M5) only while the Service's confirmed
-# keyboard Driver mode is active on a verified state, the native equivalent of
+# keyboard Driver mode is active on a confirmed state, the native equivalent of
 # managed's open `ProductionLightingPort` (`EnsureDriverModeAsync` reads Driver
 # mode back before the factory returns the port), so the native Agent's
 # special-keys role can admit a key. It implies the Driver-mode owner, the two

@@ -393,3 +393,104 @@ fn the_compiled_identity_ends_with_the_refused_marker() {
         crate::native_package::startup_policy_for_tests(&crate::NATIVE_ARTIFACT_IDENTITY).is_err()
     );
 }
+
+/// The special-key capability over the real ReadSource: it follows the
+/// Service's own confirmed Driver mode, so every publication carries it, the
+/// read reply and each subscription projection, and each withdrawal of the
+/// confirmation withdraws it from the next one. The subscription feed never
+/// carries the status's own `deviceVerified` or mode (a known native
+/// difference), so the pair cannot depend on them.
+#[cfg(feature = "service-special-key-bindings-v1")]
+mod special_keys {
+    use super::*;
+
+    fn pair(status: &Value) -> (Value, Value) {
+        (
+            status["capabilities"]["specialKeyBindingsAccess"].clone(),
+            status["capabilities"]["writableSpecialKeySlots"].clone(),
+        )
+    }
+
+    fn published() -> (Value, Value) {
+        (Value::from(2), Value::from(31))
+    }
+
+    fn withheld() -> (Value, Value) {
+        (Value::Null, Value::from(0))
+    }
+
+    /// A subscription refresh or `getStatus`: the metadata projection.
+    fn refresh(rig: &Rig) -> [(Value, Value); 2] {
+        rig.source.decorate(&rig.publisher, None).unwrap();
+        rig.published().map(|status| pair(&status))
+    }
+
+    async fn confirmed_driver_mode() -> Rig {
+        let rig = Rig::new();
+        rig.reply(DRIVER);
+        let reply = rig.observe().await.unwrap();
+        assert_eq!(pair(&reply), published());
+        rig
+    }
+
+    #[tokio::test]
+    async fn a_driver_mode_read_publishes_the_pair_to_every_projection_and_refresh() {
+        let rig = confirmed_driver_mode().await;
+        for projection in rig.published() {
+            // The subscription feed is never verified and carries no mode.
+            assert_eq!(projection["deviceVerified"], false);
+            assert_eq!(projection["keyboardDriverModeActive"], Value::Null);
+            assert_eq!(pair(&projection), published());
+        }
+        assert_eq!(refresh(&rig), [published(), published()]);
+        rig.assert_reads_only();
+    }
+
+    #[tokio::test]
+    async fn a_read_that_does_not_confirm_driver_mode_publishes_no_pair() {
+        for (reply, name) in [(NORMAL, "Normal"), (FAILED, "Failed")] {
+            let rig = Rig::new();
+            rig.reply(reply);
+            let observed = rig.observe().await.unwrap();
+            assert_eq!(pair(&observed), withheld(), "{name}");
+            assert_eq!(refresh(&rig), [withheld(), withheld()], "{name}");
+        }
+        // A competing controller setting Normal after Driver is a read of
+        // Normal at the next interval.
+        let rig = confirmed_driver_mode().await;
+        rig.advance(INTERVAL);
+        rig.reply(NORMAL);
+        let observed = rig.observe().await.unwrap();
+        assert_eq!(pair(&observed), withheld());
+        assert_eq!(refresh(&rig), [withheld(), withheld()]);
+    }
+
+    #[tokio::test]
+    async fn each_loss_of_the_confirmation_withdraws_the_pair_from_the_next_projection() {
+        // Low power or a session change: the lifecycle epoch advances.
+        let rig = confirmed_driver_mode().await;
+        rig.custody.lifecycle.store(2, Ordering::Release);
+        assert_eq!(refresh(&rig), [withheld(), withheld()], "lifecycle");
+        // A new device proof.
+        let rig = confirmed_driver_mode().await;
+        rig.custody.generation.store(8, Ordering::Release);
+        assert_eq!(refresh(&rig), [withheld(), withheld()], "generation");
+        // Shutdown drain or a revoked reader: no admission.
+        let rig = confirmed_driver_mode().await;
+        rig.custody.live.store(false, Ordering::Release);
+        assert_eq!(refresh(&rig), [withheld(), withheld()], "revoked");
+        // The owner could not confirm the mode (Indeterminate).
+        let rig = confirmed_driver_mode().await;
+        let admission = rig.custody.authorize().unwrap();
+        rig.source.record_driver_mode(
+            admission,
+            DeviceModeRead::Unconfirmed,
+            Instant::now() + Duration::from_millis(1),
+        );
+        assert_eq!(refresh(&rig), [withheld(), withheld()], "indeterminate");
+        // The admission's interval expires.
+        let rig = confirmed_driver_mode().await;
+        rig.source.driver_mode.age(INTERVAL);
+        assert_eq!(refresh(&rig), [withheld(), withheld()], "expired");
+    }
+}
