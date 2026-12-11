@@ -993,7 +993,7 @@ async fn a_failing_part_does_not_hold_up_the_other() {
 // the next press of the key, and a replaced hook inherits a press in progress.
 
 fn latch_of(rig: &Rig, slot: Slot) -> u8 {
-    rig.shared.latches[slot.index()].load(SeqCst)
+    (rig.shared.latches[slot.index()].load(SeqCst) >> 32) as u8
 }
 
 #[test]
@@ -1256,6 +1256,72 @@ fn a_passed_latch_never_expires_but_a_raw_release_ends_it() {
     rig.report(Device::Rz09_0581, &FN_DOWN);
     assert!(!hook(edge_at(VK_PAGE_UP, true, 1000 + 60_000)));
     assert_eq!(latch_of(&rig, Slot::M1), PASSED);
-    rig.key(Device::Rz09_0581, VK_PAGE_UP, false);
+    rig.key_at(Device::Rz09_0581, VK_PAGE_UP, false, 61_100);
     assert_eq!(latch_of(&rig, Slot::M1), NO_LATCH);
+}
+
+// Ordering of what the sink says against what the hook decided.
+
+#[test]
+fn the_late_packets_of_an_earlier_press_do_not_end_a_newer_one() {
+    // PROBE9: P1 is passed and released, the ring is cleared, P2 goes down and
+    // is passed, and only then does the sink handle P1's packets.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_UP);
+    let mut hook = hook_of(&rig);
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 100)));
+    assert!(!hook(edge_at(VK_PAGE_UP, false, 110)));
+    rig.shared.ring.clear();
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 200)));
+    rig.key_at(Device::Rz09_0581, VK_PAGE_UP, true, 100);
+    rig.key_at(Device::Rz09_0581, VK_PAGE_UP, false, 110);
+    assert_eq!(latch_of(&rig, Slot::M1), PASSED);
+    // Fn goes down in the middle of P2: its repeat and release pass.
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 300)));
+    assert!(!hook(edge_at(VK_PAGE_UP, false, 310)));
+    assert!(rig.drained().is_empty());
+}
+
+#[test]
+fn a_press_that_reached_windows_without_a_hook_decision_is_passed_to_its_end() {
+    // PROBE8: Windows removed the hook, the key went down, the raw path queued
+    // M1, and a new hook then sees the repeat and the release.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    rig.key_at(Device::Rz09_0581, VK_PAGE_UP, true, 50);
+    assert_eq!(rig.drained(), [Slot::M1]);
+    assert_eq!(latch_of(&rig, Slot::M1), PASSED);
+    let mut hook = hook_of(&rig);
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 100)));
+    assert!(!hook(edge_at(VK_PAGE_UP, false, 150)));
+    // The repeat did not queue the action a second time.
+    assert!(rig.drained().is_empty());
+}
+
+#[test]
+fn a_swallowed_press_that_leaks_a_repeat_has_its_release_passed_too() {
+    // PROBE8b: the repeat reaches Windows while no hook is installed.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut hook = hook_of(&rig);
+    assert!(hook(edge_at(VK_PAGE_UP, true, 10)));
+    rig.key_at(Device::Rz09_0581, VK_PAGE_UP, true, 20);
+    assert_eq!(latch_of(&rig, Slot::M1), PASSED);
+    assert!(!hook(edge_at(VK_PAGE_UP, false, 30)));
+}
+
+#[test]
+fn the_late_key_down_of_an_earlier_press_does_not_pass_a_newer_swallowed_one() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut hook = hook_of(&rig);
+    assert!(hook(edge_at(VK_PAGE_UP, true, 200)));
+    rig.key_at(Device::Rz09_0581, VK_PAGE_UP, true, 100);
+    assert_eq!(latch_of(&rig, Slot::M1), SWALLOWED);
+    assert!(hook(edge_at(VK_PAGE_UP, false, 210)));
 }

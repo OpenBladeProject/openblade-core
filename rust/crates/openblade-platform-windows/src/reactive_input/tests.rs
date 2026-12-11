@@ -1733,3 +1733,38 @@ fn the_only_hid_subscriber_leaving_while_the_entries_are_added_has_them_removed(
     assert!(calls.contains(&"remove_hid"), "{calls:?}");
     drop(keys.watch);
 }
+
+#[test]
+fn a_hid_subscriber_that_leaves_during_the_first_setup_add_has_the_entries_removed() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (hold, held) = channel();
+    let layers = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake {
+            hold_register: Some(Arc::new(Mutex::new(held))),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    // The worker is inside the first add. A subscriber of keys joins, and the
+    // HID subscriber leaves.
+    log.until("register_hid");
+    let keys = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    drop(layers.watch);
+    hold.send(()).unwrap();
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let calls = log.until("remove_hid");
+    assert!(calls.contains(&"remove_hid"), "{calls:?}");
+    drop(keys.watch);
+}

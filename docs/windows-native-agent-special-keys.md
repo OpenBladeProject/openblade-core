@@ -119,9 +119,13 @@ overrides. Nothing else queues a press.
   (`KBDLLHOOKSTRUCT.time`; FilterKeys can space repeats up to 2 s apart, so the
   limit is more than twice that), so a key-up Windows never delivered cannot
   swallow a later press. A passed latch ends only at a key-up, because the key
-  went down in Windows and re-deciding it could leave the key stuck. The latch
-  updates are compare-exchanges, so a clear never lands on a newer press's
-  decision. The hook swallows an edge
+  went down in Windows and re-deciding it could leave the key stuck. A latch
+  holds its decision and the `time` of the edge that made it in one word, and a
+  Raw Input key-up clears it only when that press is not newer than the
+  packet, in one compare-exchange that gives up if the word changed, since the
+  sink can handle an earlier press's packets late. A Raw Input key-down the
+  hook did not see sets a passed latch: it reached Windows undecided, so its
+  repeats and release pass. The hook swallows an edge
   only when Fn is known pressed, the status admits exactly RZ09-0581 or
   RZ09-0528, the status admits the slot and the slot is overridden. An edge that
   Windows marks as injected is never shown to it. The first press queues the

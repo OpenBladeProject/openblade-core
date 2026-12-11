@@ -750,6 +750,13 @@ impl Shared {
             && !state.entries.iter().any(|entry| entry.interest.hid)
     }
 
+    /// [`Self::nudge`] for a caller that holds the state lock.
+    fn nudge_locked(&self, state: &State) {
+        if let Setup::Open { window, poster, .. } = &state.setup {
+            poster(*window, Post::Registrations);
+        }
+    }
+
     /// Ask the worker to look at the HID registrations.
     fn nudge(&self) {
         let target = match &self.state().setup {
@@ -1153,6 +1160,11 @@ fn resolve_setup<A: Win32>(shared: &Shared, window: &Window<A>, result: Result<(
         let mut state = shared.state();
         if wanted && registered.is_ok() {
             shared.hid_registered.store(true, Ordering::Release);
+            // Everyone who wanted them may have left during the add: the worker
+            // looks again, and removes the entries if so.
+            if !state.entries.iter().any(|entry| entry.interest.hid) {
+                shared.nudge_locked(&state);
+            }
         }
         let mut answers = Vec::with_capacity(pending.len());
         for Pending { id, hid, opened } in pending {
