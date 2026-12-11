@@ -735,13 +735,47 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
             await using (port.ConfigureAwait(false))
             {
                 return opened.Failure is null
-                    ? port.Capabilities with
+                    ? WithInstalledGpuClockOffsetSupport(port.Capabilities with
                     {
                         HasFanStopTrialEvidence = batteryFactory.Capabilities.HasFanStopTrialEvidence,
                         HasFanStopSourceEvidence = batteryFactory.Capabilities.HasFanStopSourceEvidence,
-                    }
+                    })
                     : DeviceCapabilities.Unavailable();
             }
+        }
+
+        // The model policy admits GPU tuning for the whole product, but the
+        // installed GPU's driver decides whether offsets exist (issue #1069).
+        // Publishing ReadWrite on a GPU that refuses them made every performance
+        // write that carried a saved GPU tuning, including a HyperBoost restore,
+        // fail on its NVML half. A refusing GPU keeps the model's tuning visible
+        // as ObservedOnly, which the shared filters already treat as an optional
+        // part to skip. Unknown support keeps the policy; writes still read the
+        // driver's ranges first.
+        private DeviceCapabilities WithInstalledGpuClockOffsetSupport(
+            DeviceCapabilities capabilities)
+        {
+            if (capabilities.GpuOverclock is not
+                { Access: DeviceFeatureAccess.ReadWrite } policy)
+            {
+                return capabilities;
+            }
+
+            bool? supported;
+            lock (gpuClockOffsetManagementSync)
+            {
+                supported = gpuClockOffsets.ReadInstalledGpuClockOffsetSupport();
+            }
+
+            return supported == false
+                ? capabilities with
+                {
+                    GpuOverclock = policy with
+                    {
+                        Access = DeviceFeatureAccess.ObservedOnly,
+                    },
+                }
+                : capabilities;
         }
 
         public async Task<ConfirmedDeviceState> ReadStateAsync(
