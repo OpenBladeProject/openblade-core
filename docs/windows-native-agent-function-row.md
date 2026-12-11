@@ -238,7 +238,10 @@ The rest follow managed:
   (`function_row_hook`), so a held key never fills the 32-slot queue while a
   step runs. The next repeat after the step queues the next step; managed's
   16-slot pump queues repeats behind it and drops them when full, so the
-  native rate is the same up to one typematic interval per step.
+  native rate is the same up to one typematic interval per step. Managed
+  still runs the repeats it queued after the key is released, up to 16 more
+  steps; native coalesces them, so at most the one repeat queued between two
+  steps follows the release.
 - Only a confirmed change shows the OSD, with the readback level. Failures are
   recorded once per run of repeated failures.
 

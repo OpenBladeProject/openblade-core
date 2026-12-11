@@ -186,10 +186,15 @@ blocking threads.
   transition records as under a begun manual operation: it neither unpauses
   nor resumes, and the pause and checkpoint end as in managed. A mutation
   refused before its begin clears the pending mark when its turn ends.
-- Monotonic recovery. Recovery counts every pause, hold, uncertain or
-  unresolved field it adds (`Epoch`). A manual completion that something
-  was added after its begin keeps the pause and every uncertain field, and an
-  explicit read taken before an addition resolves nothing. The gate already
+- Monotonic recovery. Recovery counts each addition to the unresolved
+  fields (`Epoch`): an unconfirmed function-row step, manual write or
+  transition. A manual completion with such an addition after its begin keeps
+  the pause and every uncertain field, and an explicit read taken before one
+  resolves nothing, neither the pause nor the per-field gate, and schedules
+  nothing; the next explicit query resolves them. Pauses and holds that only
+  latch for safety (a transition's cancellation, its record under a pending
+  manual operation, a failed checkpoint) are not counted, so a confirmed
+  manual write beside them resumes and keeps its hold as in managed. The gate
   serializes every operation, so this only backs it up; managed has no such
   counter.
 - The active-console fence. Each native profile step also requires the Agent's
