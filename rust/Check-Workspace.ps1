@@ -102,12 +102,14 @@ try {
         # lighting_power_policy_decode reads managed's lighting power policy shapes with the
         # profile-set feature. reactive_key_map_vectors reads the managed key-triggered lighting
         # key map and device classification vectors.
+        # special_keys_vectors reads the managed special-key shortcut, binding,
+        # suppression, Raw Input and Raw HID vectors.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
             'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
-            'fan_stop_guardian_vectors', 'fan_stop_automatic_vectors', 'lighting_power_policy_decode',
+            'fan_stop_guardian_vectors', 'fan_stop_automatic_vectors', 'lighting_power_policy_decode', 'special_keys_vectors',
             'reactive_key_map_vectors')
     }
 
