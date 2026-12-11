@@ -4233,7 +4233,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             bool matchesTransitionBaseline =
                 ConfirmedStateMatchesHyperBoostTransitionBaseline(
                     fresh,
-                    journal);
+                    journal,
+                    current.Capabilities);
             HyperBoostRecoveryBaseline? recoveryBaseline =
                 journal.RecoveryBaseline;
             bool matchesRecordedRecoveryBaseline =
@@ -8430,13 +8431,29 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
 
     private static bool ConfirmedStateMatchesRecoveredIntent(
         ConfirmedDeviceState confirmed,
-        HyperBoostRestoreIntent intent) =>
-        confirmed.Performance == intent.Performance
-        && confirmed.Fans == intent.FanControl.Mode
-        && (intent.Performance != PerformancePreset.Custom
-            || confirmed.CustomPerformance == intent.CustomPerformance)
-        && (intent.GpuClockTuning?.Enabled != true
-            || confirmed.GpuClockOffsets?.Current == intent.GpuClockTuning.EffectiveOffsets);
+        HyperBoostRestoreIntent intent,
+        DeviceCapabilities? capabilities)
+    {
+        intent = WithoutUnwritableGpuClockTuning(intent, capabilities);
+        return confirmed.Performance == intent.Performance
+            && confirmed.Fans == intent.FanControl.Mode
+            && (intent.Performance != PerformancePreset.Custom
+                || confirmed.CustomPerformance == intent.CustomPerformance)
+            && (intent.GpuClockTuning?.Enabled != true
+                || confirmed.GpuClockOffsets?.Current == intent.GpuClockTuning.EffectiveOffsets);
+    }
+
+    // Saved GPU tuning that the device publishes but cannot write (a GPU the NVML
+    // controller refuses, issue #1069) is never applied: every performance write
+    // drops it. A state check must ignore it too, or it waits for offsets that
+    // device never reports. A withdrawn or unknown capability keeps the tuning.
+    private static HyperBoostRestoreIntent WithoutUnwritableGpuClockTuning(
+        HyperBoostRestoreIntent intent,
+        DeviceCapabilities? capabilities) =>
+        intent.GpuClockTuning is not null
+            && capabilities?.GpuOverclock is { Access: not DeviceFeatureAccess.ReadWrite }
+                ? intent with { GpuClockTuning = null }
+                : intent;
 
     private void RestoreRecoveredHyperBoostIntentInAutomation(
         HyperBoostRestoreIntent intent)
@@ -8508,12 +8525,11 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             return false;
         }
 
-        if (intent.GpuClockTuning is not null
-            && capabilities.GpuOverclock?.Access != DeviceFeatureAccess.ReadWrite)
-        {
-            return false;
-        }
-
+        // GPU tuning is an optional part of the intent. The performance step drops
+        // it where the device does not admit writable tuning, as every other
+        // performance write does, so it cannot make the whole restore unadmitted;
+        // otherwise a saved tuning strands the restore on a GPU that cannot take
+        // it (issue #1069).
         return intent.FanControl.Mode != FanMode.Fixed
             || capabilities.GetFanSpeedRange(intent.Performance)?.Supports(
                 intent.FanControl.FixedSpeedRpm) == true;
@@ -8521,14 +8537,18 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
 
     private static bool ConfirmedStateMatchesHyperBoostRestoreIntent(
         ConfirmedDeviceState confirmed,
-        HyperBoostRestoreIntent intent) =>
-        confirmed.HyperBoostActive == false
-        && confirmed.Performance == intent.Performance
-        && (intent.Performance != PerformancePreset.Custom
-            || confirmed.CustomPerformance == intent.CustomPerformance)
-        && intent.FanControl.Mode == FanMode.Automatic
-        && confirmed.Fans == FanMode.Automatic
-        && intent.GpuClockTuning is null;
+        HyperBoostRestoreIntent intent,
+        DeviceCapabilities? capabilities)
+    {
+        intent = WithoutUnwritableGpuClockTuning(intent, capabilities);
+        return confirmed.HyperBoostActive == false
+            && confirmed.Performance == intent.Performance
+            && (intent.Performance != PerformancePreset.Custom
+                || confirmed.CustomPerformance == intent.CustomPerformance)
+            && intent.FanControl.Mode == FanMode.Automatic
+            && confirmed.Fans == FanMode.Automatic
+            && intent.GpuClockTuning is null;
+    }
 
     // The exit lands on the owned base on AC. On battery a mode-7 backend hands off
     // to Balanced whatever base it owns, so a confirmed Balanced (or DC Balanced)
@@ -8536,20 +8556,24 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     // this check only; when AC returns, the plugged-in profile applies again.
     private static bool ConfirmedStateMatchesHyperBoostTransitionBaseline(
         ConfirmedDeviceState confirmed,
-        HyperBoostOwnershipJournal journal) =>
-        confirmed.HyperBoostActive == false
-        && HyperBoostCapabilityPolicy.IsRestoredBase(
-            journal.BaseMode, confirmed.Performance, journal.RestorePowerSource)
-        && confirmed.Fans == FanMode.Automatic
-        && (journal.BaseMode == PerformancePreset.Custom
-            && confirmed.Performance == PerformancePreset.Custom
-            ? journal.RestoreIntent.Performance == PerformancePreset.Custom
-                && confirmed.CustomPerformance
-                    == journal.RestoreIntent.CustomPerformance
-            : confirmed.CustomPerformance is null)
-        && (journal.RestoreIntent.GpuClockTuning is { } tuning
-            ? confirmed.GpuClockOffsets?.Current == tuning.EffectiveOffsets
-            : confirmed.GpuClockOffsets is null);
+        HyperBoostOwnershipJournal journal,
+        DeviceCapabilities? capabilities)
+    {
+        HyperBoostRestoreIntent intent =
+            WithoutUnwritableGpuClockTuning(journal.RestoreIntent, capabilities);
+        return confirmed.HyperBoostActive == false
+            && HyperBoostCapabilityPolicy.IsRestoredBase(
+                journal.BaseMode, confirmed.Performance, journal.RestorePowerSource)
+            && confirmed.Fans == FanMode.Automatic
+            && (journal.BaseMode == PerformancePreset.Custom
+                && confirmed.Performance == PerformancePreset.Custom
+                ? intent.Performance == PerformancePreset.Custom
+                    && confirmed.CustomPerformance == intent.CustomPerformance
+                : confirmed.CustomPerformance is null)
+            && (intent.GpuClockTuning is { } tuning
+                ? confirmed.GpuClockOffsets?.Current == tuning.EffectiveOffsets
+                : confirmed.GpuClockOffsets is null);
+    }
 
     private static bool ConfirmedStateMatchesHyperBoostRecoveryBaseline(
         ConfirmedDeviceState confirmed,
@@ -10597,7 +10621,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             {
                 if (ConfirmedStateMatchesHyperBoostRestoreIntent(
                         matchingConfirmed,
-                        journal.RestoreIntent))
+                        journal.RestoreIntent,
+                        observedCapabilities))
                 {
                     string message =
                         $"Fresh readback confirmed that HyperBoost is off and the saved {PerformanceLabel(journal.RestoreIntent.Performance)} performance and fan intent is restored. The pending ownership journal was retired without another hardware write.";
@@ -10795,7 +10820,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
 
         if (ConfirmedStateMatchesHyperBoostRestoreIntent(
                 confirmed,
-                destinationIntent))
+                destinationIntent,
+                admittedCapabilities))
         {
             string matchedMessage =
                 $"Fresh readback confirmed that HyperBoost is off and the deferred {PerformanceLabel(destinationIntent.Performance)} performance and saved fan destination is already restored. The pending ownership journal was retired without another hardware write.";
@@ -11644,8 +11670,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             // A battery or blocked exit writes a different intent and must not be masked.
             if (recoveredEntryIntent is not null
                 && PowerSourcePolicy.IsExternal(Automation.PowerSource)
-                && GetStatus().ConfirmedState is { HyperBoostActive: false } restored
-                && ConfirmedStateMatchesRecoveredIntent(restored, recoveredEntryIntent))
+                && GetStatus() is { ConfirmedState: { HyperBoostActive: false } restored } recoveryStatus
+                && ConfirmedStateMatchesRecoveredIntent(
+                    restored, recoveredEntryIntent, recoveryStatus.Capabilities))
             {
                 RestoreRecoveredHyperBoostIntentInAutomation(recoveredEntryIntent);
                 deferredRecoveredHyperBoostEntryIntent =
@@ -12607,7 +12634,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             deferredRecoveredHyperBoostEntryIntent = null;
             if (PowerSourcePolicy.IsExternal(confirmedPowerSource)
                 && confirmed is { HyperBoostActive: false }
-                && ConfirmedStateMatchesRecoveredIntent(confirmed, recoveredEntryIntent))
+                && ConfirmedStateMatchesRecoveredIntent(
+                    confirmed, recoveredEntryIntent, current.Capabilities))
             {
                 RestoreRecoveredHyperBoostIntentInAutomation(recoveredEntryIntent);
                 AdvanceFanDesiredRevision();

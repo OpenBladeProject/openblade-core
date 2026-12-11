@@ -93,6 +93,11 @@ impl Nvml for Scripted {
     fn clock_offsets(&mut self, _: usize, info: &mut ClockOffset) -> i32 {
         self.calls.push(format!("get {}", info.kind));
         let fault = self.fault("get");
+        // An nvml.dll without the export: `gpu_clock_offsets_windows` answers
+        // as managed maps its `EntryPointNotFoundException`.
+        if fault.as_ref().is_some_and(|f| f["missing"] == true) {
+            return FUNCTION_NOT_FOUND;
+        }
         let status = Self::status(fault.as_ref());
         if status != SUCCESS {
             return status;
@@ -140,7 +145,7 @@ fn controller_vectors_match_managed() {
     ))
     .unwrap();
     let rows = vectors["controller"].as_array().unwrap();
-    assert_eq!(rows.len(), 38);
+    assert_eq!(rows.len(), 54);
     let mut failures = Vec::new();
     for row in rows {
         let mut controller = Controller::new(Scripted::new(row));
@@ -149,6 +154,7 @@ fn controller_vectors_match_managed() {
                 .query()
                 .as_ref()
                 .map_or(Value::Null, capabilities_json),
+            Value::String(probe) if probe == "probe" => json!(controller.installed_support()),
             operation => {
                 let set = &operation["set"];
                 let offsets = GpuClockOffsets {
@@ -168,9 +174,9 @@ fn controller_vectors_match_managed() {
                 }
             }
         };
+        let support = controller.installed_support();
         let nvml = controller.nvml;
-        let observed =
-            json!({"result": result, "calls": nvml.calls, "driver": [nvml.core, nvml.memory]});
+        let observed = json!({"result": result, "support": support, "calls": nvml.calls, "driver": [nvml.core, nvml.memory]});
         if observed != row["expect"] {
             failures.push(format!("{}: {observed}", row["name"]));
         }
@@ -202,13 +208,83 @@ fn the_nvml_structure_is_the_v1_layout() {
 #[test]
 fn invalid_offsets_are_refused_before_any_nvml_call() {
     for offsets in [(10_001, 0), (0, -10_001)] {
-        let row = json!({"driver":{"count":1,"name":ADMITTED_NAME,"core":[-1000,1000,0],"memory":[-2000,6000,0]},"faults":[]});
+        let row = json!({"driver":{"count":1,"name":fake::NAME,"core":[-1000,1000,0],"memory":[-2000,6000,0]},"faults":[]});
         let mut controller = Controller::new(Scripted::new(&row));
         let error = controller.set(offsets_of(offsets)).unwrap_err();
         assert_eq!(error.failure, Failure::NotApplied);
         assert_eq!(error.message, "GPU clock offsets are invalid.");
         assert!(controller.nvml.calls.is_empty());
     }
+}
+
+/// The support verdict over the scripted driver (managed
+/// `installedGpuSupport`): a refusal settles only an unknown verdict, so a GPU
+/// that reported its ranges keeps writable tuning after one refused read,
+/// and a later successful read clears an earlier refusal.
+#[test]
+fn a_refusal_settles_only_an_unknown_support_verdict() {
+    let fake = Fake::new(0, 0);
+    let mut controller = Controller::new(fake.clone());
+    assert!(controller.query().is_some());
+    fake.with(|d| d.unsupported = true);
+    assert_eq!(controller.query(), None);
+    assert_eq!(controller.known_support(), Some(true));
+    // Confirmed: no further probe opens NVML.
+    let inits = fake.inits();
+    assert_eq!(controller.installed_support(), Some(true));
+    assert_eq!(fake.inits(), inits);
+
+    let mut controller = Controller::new(fake.clone());
+    assert_eq!(controller.installed_support(), Some(false));
+    fake.with(|d| d.unsupported = false);
+    // Refused: the probe is spent, so only a query or write reads again.
+    let inits = fake.inits();
+    assert_eq!(controller.installed_support(), Some(false));
+    assert_eq!(fake.inits(), inits);
+    assert!(controller.query().is_some());
+    assert_eq!(controller.known_support(), Some(true));
+}
+
+/// A failure other than the driver's refusal leaves the verdict unknown, and
+/// the one probe is not repeated: only queries and writes learn more.
+#[test]
+fn another_failure_leaves_the_verdict_unknown_after_its_one_probe() {
+    let fake = Fake::new(0, 0);
+    fake.with(|d| d.queries_fail = true);
+    let mut controller = Controller::new(fake.clone());
+    assert_eq!(controller.installed_support(), None);
+    let inits = fake.inits();
+    assert_eq!(controller.installed_support(), None);
+    assert_eq!(fake.inits(), inits);
+    fake.with(|d| d.queries_fail = false);
+    assert!(controller.set(offsets_of((125, 500))).is_ok());
+    assert_eq!(controller.known_support(), Some(true));
+}
+
+/// Any well-formed name is tuned, whatever the model: the driver's ranges and
+/// the policy envelope bound the write, not an allowlist.
+#[test]
+fn any_named_nvidia_gpu_is_tuned() {
+    for name in [
+        "NVIDIA GeForce RTX 5080 Laptop GPU",
+        "NVIDIA RTX 2000 Ada Generation",
+    ] {
+        let fake = Fake::new(0, 0);
+        fake.with(|d| d.name = name);
+        let mut controller = Controller::new(fake.clone());
+        let confirmed = controller.set(offsets_of((125, 500))).unwrap();
+        assert_eq!(confirmed.name, name);
+        assert_eq!(fake.current(), (125, 500));
+        assert_eq!(controller.known_support(), Some(true));
+    }
+    // A blank name is not a well-formed reading: nothing is written and the
+    // verdict stays unknown.
+    let fake = Fake::new(0, 0);
+    fake.with(|d| d.name = " ");
+    let mut controller = Controller::new(fake.clone());
+    let error = controller.set(offsets_of((125, 500))).unwrap_err();
+    assert_eq!(error.failure, Failure::NotApplied);
+    assert_eq!((fake.sets(), controller.known_support()), (0, None));
 }
 
 fn offsets_of((core, memory): (i32, i32)) -> GpuClockOffsets {
@@ -781,7 +857,7 @@ fn an_uncertain_submission_does_not_survive_a_restart_and_the_next_write_reads_t
 #[test]
 fn the_policy_clip_publishes_no_raw_driver_range() {
     let driver = |core: (i32, i32, i32), memory: (i32, i32, i32)| Capabilities {
-        name: ADMITTED_NAME.into(),
+        name: fake::NAME.into(),
         core: Range {
             minimum: core.0,
             maximum: core.1,

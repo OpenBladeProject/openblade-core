@@ -569,8 +569,8 @@ one.
 With [GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)
 composed, an entry is admitted over a saved GPU clock effect and writes nothing
 to the GPU, as managed's entry does (`IsSupportedHyperBoostRestoreIntent`
-admits the intent while its GPU overclock capability is ReadWrite, which the
-lane publishes; the entry writes HyperBoost alone, whatever the driver holds).
+treats the tuning as an optional part of the intent; the entry writes
+HyperBoost alone, whatever the driver holds).
 An exit, explicit (`setHyperBoost` false) or at the battery boundary of a
 reconciliation, also restores the saved tuning, as managed's restore applies it after the firmware exit
 (`SetGpuClockOffsetsAsync`). No GPU call precedes the exit's rows: the step
@@ -745,9 +745,15 @@ Native differs from managed here in these ways:
   reaches it.
 - Without a composed GPU clock lane an entry refuses a saved GPU clock effect
   at the class with managed's intent text, as it refuses any saved intent native
-  cannot restore. With the lane it is admitted, as managed admits it
-  (`IsSupportedHyperBoostRestoreIntent`, 7144-7155), and writes HyperBoost
-  alone. `entries` in `gpu-tuning-restore-vectors.json` pins managed's replies
+  cannot restore: every thermal writer of that build treats the tuning as
+  incomplete. Managed now admits it whatever its capability
+  (`IsSupportedHyperBoostRestoreIntent`, PR #1070) and its exit drops it
+  where tuning is not writable. With the lane it is admitted and writes
+  HyperBoost alone; its exit restores the tuning, or drops it on a GPU whose
+  driver refused clock offsets. Managed's HyperBoost state matchers ignore
+  such unwritable tuning (`WithoutUnwritableGpuClockTuning`); native has no
+  counterpart, because it refuses while managed's journal is pending and
+  writes none of its own. `entries` in `gpu-tuning-restore-vectors.json` pins managed's replies
   and writes, and its entry after an owned tuning, which an exit restored.
 - An exit with no saved destination at the class writes the Balanced restore
   and says so, where managed says the saved setting isn't available.
@@ -1687,8 +1693,9 @@ performance shortcut is not admitted for packaging.").
 
 ### GPU clock tuning (`service-gpu-clock-tuning-v1`)
 
-The feature composes the RZ09-0581 NVML writer (`thermal_gpu.rs` over
-`gpu_clock_offsets.rs`) into the explicit performance requests:
+The feature composes the NVML writer (`thermal_gpu.rs` over
+`gpu_clock_offsets.rs`) on RZ09-0581, for its single NVIDIA GPU whatever
+that GPU's model (managed PR #1070), into the explicit performance requests:
 `setPerformanceOverride` and the performance shortcut, into the exit of HyperBoost,
 and into the reconciliations that apply saved intent (a report, a profile save,
 the lifecycle triggers, startup and `reapplyChangedSettings`;
@@ -1710,6 +1717,16 @@ GPU-only setters (`WindowsVerifiedBladeDeviceProvider.cs:1780-2050`):
 
 - No tuning relinquishes management without restoring the driver (`:2052-2121`).
   An unreadable uncertain submission refuses the step.
+- A GPU whose driver refused clock offsets (NVML status 3, or 13 for an
+  `nvml.dll` without the offset API, before any range read succeeded) has
+  managed's `ObservedOnly` tuning (`WithInstalledGpuClockOffsetSupport`):
+  every performance step drops its tuning and relinquishes, as managed's
+  `FilterUnsupportedGpuClockTuning` does, the HyperBoost exit drops the saved
+  tuning the same way, and `setGpuClockTuning` replies managed's unsupported
+  value text. None writes to NVML. The lane probes once, with a read-only
+  query, at its first call; every later query and write refreshes the
+  verdict, a well-formed reading confirms it, and one refusal after a
+  confirmation does not withdraw it.
 - A confirmed preset with matching offsets writes nothing; with other offsets
   it takes the GPU-only setter and writes no firmware row
   (`CanApplyGpuClockOffsetsOnly`).
@@ -1816,7 +1833,8 @@ Native deviations:
   external power (`Storage::gpu_tuning`).
 - The status publishes managed's RZ09-0581 `gpuOverclock` record (core
   -1000..400, memory -1000..3000, `ReadWrite`, enable and disable) beside a
-  composed lane, and managed's absent-backend record without one: a build
+  composed lane, `ObservedOnly` once the lane's driver refused clock offsets,
+  and managed's absent-backend record without one: a build
   without the feature, or a worker that did not start. Its
   `confirmedState.gpuClockOffsets` is what the last finished GPU call left
   confirmed (`Management::confirmed`), in managed's encoding
@@ -1830,6 +1848,10 @@ Native deviations:
   ([below](#setgpuclocktuning)), so the published `ReadWrite` record is backed
   wherever it is published, and a GPU-only change while owned HyperBoost is
   active is admitted.
+- Managed reads the support verdict at its first capability read; native at
+  the lane's first call, normally the startup reconciliation's observation.
+  Until then the record keeps the policy's `ReadWrite`, as managed's unknown
+  verdict does, and a step that reaches the lane first probes before deciding.
 
 #### Reconciliation with a saved GPU tuning
 
@@ -1954,7 +1976,7 @@ defined lifetime, as managed's codec does.
 | active HyperBoost needs ownership | Active HyperBoost is admitted only when native owns it (`Storage::owns_hyperboost`, no later reading outside HyperBoost), else `GPU clock tuning requires confirmed OpenBlade ownership of active HyperBoost.` |
 | restoration pending | Managed's HyperBoost journal that is not Relinquished, or that cannot be read, replies `HyperBoost restoration requires read-only reconciliation before GPU tuning.`; a native transition left unsettled is the row pause |
 | competing or unverified controller | The capture's typed refusal replies `GPU clock tuning is blocked by a competing or unverified controller.` |
-| `ApplyGpuClockTuningOutcomeAsync` | `Lane::prepare` with the firmware unchanged: `Matches` replies `GPU clock tuning is already confirmed.`, a submission still pending the pending-confirmation text, and a refusal as the lane reports it |
+| `ApplyGpuClockTuningOutcomeAsync` | `Lane::prepare` with the firmware unchanged: a GPU whose driver refused clock offsets (managed's `ObservedOnly` tuning) replies Blocked `GPU clock tuning value is not supported by the verified capability table.`, `Matches` replies `GPU clock tuning is already confirmed.`, a submission still pending the pending-confirmation text, and a refusal as the lane reports it |
 | 2498-2537, the fresh checks before the NVIDIA submission | The job reads the adapter again once the GPU half is prepared and refuses a class that moved (`Power or exact-device admission changed before GPU tuning.`), then re-runs the fence, journal and ownership checks (`RequestPermit::recheck_gpu_tuning`); the capture's admission is taken once more immediately before `Lane::complete` |
 | 2546-2587, commit after readback | Once the readback confirms (an applied or an already confirmed result), the override managed stores: `PerformanceOverride { value: desired performance at this class, lifetime, customPerformance: desired, gpuClockTuning: value }`, through the override store, under the request's own write admission. It becomes the saved intent an owned HyperBoost exit restores. A store that cannot take it replies Failed `Confirmed hardware intent could not be committed: ...` |
 

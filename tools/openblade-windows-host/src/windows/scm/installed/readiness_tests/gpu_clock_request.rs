@@ -146,6 +146,33 @@ async fn a_gpu_only_request_writes_the_offsets_and_commits_its_override() {
     rig.stop().await;
 }
 
+/// A GPU whose driver refuses clock offsets (managed's `ObservedOnly`
+/// tuning): the request is refused as unsupported after the lane's one
+/// support probe, with no NVML write, no firmware write and no override, and
+/// the status publishes the capability as observed only.
+#[tokio::test]
+async fn a_gpu_that_refuses_offsets_refuses_the_request_as_unsupported() {
+    let fake = Fake::new(0, 0);
+    fake.with(|d| d.unsupported = true);
+    let (rig, _) = rig_plugged(&fake);
+    let reply = rig.gpu_clock(1, true, 125, 500, 1).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status":2,"message":"GPU clock tuning value is not supported by the verified capability table."}),
+        "{reply}"
+    );
+    assert_eq!((fake.sets(), fake.inits()), (0, 1));
+    assert_eq!(firmware_writes(&rig), 0);
+    assert!(stored(&rig).is_none());
+    let status = observed(&rig).await["status"].clone();
+    assert_eq!(
+        status["capabilities"]["gpuOverclock"]["access"], 0,
+        "{status}"
+    );
+    assert!(status["confirmedState"]["gpuClockOffsets"].is_null());
+    rig.stop().await;
+}
+
 #[tokio::test]
 async fn a_matching_request_writes_nothing_and_still_commits() {
     let fake = Fake::new(0, 0);

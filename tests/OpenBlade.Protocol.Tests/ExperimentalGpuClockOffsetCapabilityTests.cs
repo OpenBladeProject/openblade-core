@@ -46,17 +46,10 @@ public sealed class ExperimentalGpuClockOffsetCapabilityTests
         {
             Assert.False(ExperimentalBladePort.SupportsExperimentalGpuClockOffsets(model), model.ModelNumber);
             Assert.Null(ExperimentalBladePort.CreateCapabilities(model, enabled: true).GpuOverclock);
-            Assert.False(ExperimentalBladePort.AdmitsNvidiaLaptopGpuForClockOffsets(model), model.ModelNumber);
             Assert.DoesNotContain(new ExperimentalFeaturesPolicy(model).Snapshot().FeatureEvidence,
                 feature => feature.Feature == "GpuClockOffsets");
         }
     }
-
-    [Theory]
-    [InlineData((ushort)0x02C7)]
-    [InlineData((ushort)0x02C5)]
-    public void LaptopGpuFormGuard_IsSelectedOnlyForTheTwoModels(ushort product) =>
-        Assert.True(ExperimentalBladePort.AdmitsNvidiaLaptopGpuForClockOffsets(Model(product)));
 
     [Theory]
     [InlineData((ushort)0x02C7)]

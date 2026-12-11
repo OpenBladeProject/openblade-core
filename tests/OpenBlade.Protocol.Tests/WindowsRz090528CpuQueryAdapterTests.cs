@@ -35,7 +35,6 @@ public sealed class WindowsRz090528CpuQueryAdapterTests
 
     [Theory]
     [InlineData("host")]
-    [InlineData("sku")]
     [InlineData("family")]
     [InlineData("model")]
     [InlineData("stepping")]
@@ -54,6 +53,29 @@ public sealed class WindowsRz090528CpuQueryAdapterTests
         Assert.DoesNotContain("open", platform.Events);
         Assert.Contains("unpin", platform.Events);
         Assert.Equal(1, platform.Mutex.Releases);
+    }
+
+    [Theory]
+    [InlineData("RZ09-05288EN4")]
+    [InlineData(null)]
+    public void AnyRz090528SkuVariantPassesFreshPreflight(string? sku)
+    {
+        var platform = new FakePlatform { Sku = sku };
+        Assert.Equal(CpuLiveQueryStatus.Observed, Run(platform, Approval()).Status);
+        Assert.Contains("open", platform.Events);
+    }
+
+    [Theory]
+    [InlineData("host", "HostIdentity")]
+    [InlineData("family", "ProcessorIdentity")]
+    [InlineData("stepping", "ProcessorIdentity")]
+    public void SkuVariantKeepsExactProductAndProcessorPreflight(string failure, string stage)
+    {
+        var platform = new FakePlatform { Sku = "RZ09-05288EN4", Failure = failure };
+        var result = Run(platform, Approval());
+        Assert.Equal(CpuLiveQueryStatus.Unavailable, result.Status);
+        Assert.Equal(stage, result.Diagnostic!.Stage.ToString());
+        Assert.DoesNotContain("open", platform.Events);
     }
 
     [Fact]
@@ -120,7 +142,6 @@ public sealed class WindowsRz090528CpuQueryAdapterTests
 
     [Theory]
     [InlineData("host", "HostIdentity")]
-    [InlineData("sku", "HostIdentity")]
     [InlineData("family", "ProcessorIdentity")]
     [InlineData("controllers", "ControllerPresence")]
     [InlineData("hash", "InstalledBackend")]
@@ -353,6 +374,7 @@ public sealed class WindowsRz090528CpuQueryAdapterTests
         internal readonly FakeMutex Mutex;
         internal readonly FakeDevice Device;
         internal string? Failure;
+        internal string? Sku = "RZ09-05289EN4";
         internal bool ChangeAfterOpen, Pinned;
         internal FakePlatform() { Mutex = new(this); Device = new(this); }
         internal void Event(string name) { Events.Add(name); Threads.Add(Environment.CurrentManagedThreadId); }
@@ -360,7 +382,7 @@ public sealed class WindowsRz090528CpuQueryAdapterTests
         {
             if (Failure == "host-error") { throw new IOException("private host details"); }
             return new(new("Razer", Failure is "host" or "preflight-cleanup-error" ? "other" : "Blade 16 - RZ09-0528",
-                Failure == "sku" ? "other" : "RZ09-05289EN4", "2.02"), null);
+                Sku, "2.02"), null);
         }
         public CpuQueryProcessorIdentity ReadProcessor() => new(Failure == "vendor" ? "other" : "AuthenticAMD",
             Failure == "family" ? 0x19 : 0x1A, Failure == "model" ? 0x20 : 0x24, Failure == "stepping" ? 1 : 0);

@@ -20,7 +20,7 @@
 //! | active HyperBoost needs ownership | native ownership (`Storage::owns_hyperboost`, no later exit reading), else `UNOWNED` |
 //! | restoration pending | managed's HyperBoost journal not Relinquished (`RECONCILE`); a native transition still unsettled is the row pause |
 //! | competing or unverified controller | the capture's typed refusal (`CONTROLLER`) |
-//! | `ApplyGpuClockTuningOutcomeAsync` | `Lane::prepare` with the firmware unchanged: `Matches` is `GPU clock tuning is already confirmed.`, a pending submission the pending-confirmation reply, a refusal as the lane reports |
+//! | `ApplyGpuClockTuningOutcomeAsync` | `Lane::prepare` with the firmware unchanged: `Matches` is `GPU clock tuning is already confirmed.`, a pending submission the pending-confirmation reply, a GPU whose driver refused clock offsets (managed's `ObservedOnly` tuning) the unsupported reply, a refusal as the lane reports |
 //! | 2498-2537 fresh checks before the submission | the same checks inside the job right before it returns (`recheck_gpu_tuning`), then the capture's admission again before `Lane::complete` |
 //! | commit | the override managed stores, once the readback confirmed (`commit_gpu_tuning`) |
 //!
@@ -290,10 +290,16 @@ impl RequestPermit {
             boundary.source = Some(power);
             *boundary
         };
-        match lane.prepare(boundary, Some(step.tuning), true, None, self.gpu_budget()) {
+        match lane.prepare(
+            boundary,
+            Some(step.tuning),
+            true,
+            None,
+            Subject::GpuClockTuning,
+            self.gpu_budget(),
+        ) {
             Prepared::Proceed(half) => {
-                *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? =
-                    Some(half.about(Subject::GpuClockTuning));
+                *self.gpu_half.lock().map_err(|_| io::ErrorKind::Other)? = Some(half);
             }
             Prepared::Pending => {
                 self.set_cause(Cause::ThermalPending(PENDING_PERFORMANCE));

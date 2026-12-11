@@ -3,20 +3,25 @@
 //! driver package's implementation, never the System32 stub). Nothing here
 //! runs in tests: every write test scripts [`Nvml`].
 //!
-//! All seven are resolved when the library loads, where managed's
-//! `DllImport` binds each on its first call. A missing library or function
-//! therefore fails `init` with `NVML_ERROR_LIBRARY_NOT_FOUND` (12), and the
-//! controller's message names that status where managed's carries the .NET
-//! load exception's text. A driver that exports the getter but not the
-//! setter makes every query fail, so a write is Unavailable at its
-//! preflight; managed queries and then fails the set KnownNotApplied.
-//! Neither submits anything. A failed load is retried by the next `init`, so
+//! The library is resolved when it loads, where managed's `DllImport` binds
+//! each function on its first call. A missing library, or a missing session,
+//! enumeration or name function, therefore fails `init` with
+//! `NVML_ERROR_LIBRARY_NOT_FOUND` (12), and the controller's message names
+//! that status where managed's carries the .NET load exception's text. The two
+//! offset functions are optional, as managed meets their absence only when it
+//! calls them: a missing one answers `NVML_ERROR_FUNCTION_NOT_FOUND` (13)
+//! without a call. A missing getter is then the driver's refusal of offsets
+//! (managed maps its `EntryPointNotFoundException` to 13), and a missing
+//! setter fails the write and its restore and leaves the fresh readback to
+//! judge it, as managed's `EntryPointNotFoundException` does, under the
+//! status text where managed carries the exception's. Neither submits
+//! anything. A failed load is retried by the next `init`, so
 //! a driver installed while the Service runs is found. An unchanged library
 //! that was refused or lacks a function is not verified or loaded again
 //! until its refusal lifetime ends (`nvml_library::REFUSAL_LIFETIME`).
 #![allow(unsafe_code)]
 
-use super::{ClockOffset, NAME_CAPACITY, Nvml};
+use super::{ClockOffset, FUNCTION_NOT_FOUND, NAME_CAPACITY, Nvml};
 use crate::nvml_library::{self, LIBRARY_NOT_FOUND};
 use std::ffi::c_void;
 
@@ -33,8 +38,9 @@ struct Library {
     count: DeviceCount,
     device: DeviceByIndex,
     name: DeviceName,
-    get: ClockOffsets,
-    set: ClockOffsets,
+    /// None when the library does not export it.
+    get: Option<ClockOffsets>,
+    set: Option<ClockOffsets>,
 }
 
 /// NVML, loaded by the first `init`. A failed load is retried by the next,
@@ -110,34 +116,39 @@ impl Nvml for WindowsNvml {
     }
 
     fn clock_offsets(&mut self, device: usize, info: &mut ClockOffset) -> i32 {
-        match self.library() {
+        match self.library().map(|library| library.get) {
             // SAFETY: The device is the handle NVML returned in this session
             // and the structure is a versioned nvmlClockOffset_v1_t.
-            Ok(library) => unsafe { (library.get)(device as *mut c_void, info) },
+            Ok(Some(get)) => unsafe { get(device as *mut c_void, info) },
+            Ok(None) => FUNCTION_NOT_FOUND,
             Err(status) => status,
         }
     }
 
     fn set_clock_offsets(&mut self, device: usize, info: &mut ClockOffset) -> i32 {
-        match self.library() {
+        match self.library().map(|library| library.set) {
             // SAFETY: As `clock_offsets`.
-            Ok(library) => unsafe { (library.set)(device as *mut c_void, info) },
+            Ok(Some(set)) => unsafe { set(device as *mut c_void, info) },
+            Ok(None) => FUNCTION_NOT_FOUND,
             Err(status) => status,
         }
     }
 }
 
-/// The display driver package's nvml.dll with all seven functions, or None.
+/// The display driver package's nvml.dll with its five required functions
+/// and whichever offset functions it exports, or None.
 fn load() -> Option<Library> {
     nvml_library::load("GPU clock-offset backend", |module| {
-        let (init, shutdown, count, device, name, get, set) = (
+        let (init, shutdown, count, device, name) = (
             module.symbol(c"nvmlInit_v2")?,
             module.symbol(c"nvmlShutdown")?,
             module.symbol(c"nvmlDeviceGetCount_v2")?,
             module.symbol(c"nvmlDeviceGetHandleByIndex_v2")?,
             module.symbol(c"nvmlDeviceGetName")?,
-            module.symbol(c"nvmlDeviceGetClockOffsets")?,
-            module.symbol(c"nvmlDeviceSetClockOffsets")?,
+        );
+        let (get, set) = (
+            module.symbol(c"nvmlDeviceGetClockOffsets"),
+            module.symbol(c"nvmlDeviceSetClockOffsets"),
         );
         type Export = unsafe extern "system" fn() -> isize;
         // SAFETY: Each export has the NVML signature named by its type, in
@@ -149,8 +160,8 @@ fn load() -> Option<Library> {
                 count: std::mem::transmute::<Export, DeviceCount>(count),
                 device: std::mem::transmute::<Export, DeviceByIndex>(device),
                 name: std::mem::transmute::<Export, DeviceName>(name),
-                get: std::mem::transmute::<Export, ClockOffsets>(get),
-                set: std::mem::transmute::<Export, ClockOffsets>(set),
+                get: get.map(|get| std::mem::transmute::<Export, ClockOffsets>(get)),
+                set: set.map(|set| std::mem::transmute::<Export, ClockOffsets>(set)),
             })
         }
     })

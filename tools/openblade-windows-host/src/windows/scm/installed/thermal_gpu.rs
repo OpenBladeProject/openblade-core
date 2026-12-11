@@ -59,6 +59,16 @@
 //! ungated query (managed `RearmUncertainGpuClockOffsetResolution` at a power
 //! change) before it reads or writes anything.
 //!
+//! The first call the lane runs learns whether the installed GPU supports
+//! clock offsets at all, with one read-only probe in the Service's life
+//! (`Management::installed_support`), as managed's provider reads it with the
+//! capabilities that precede every GPU step. A GPU whose driver refused them
+//! is published with managed's `ObservedOnly` tuning ([`Lane::writable`]):
+//! a performance step, the HyperBoost exit included, then drops its tuning
+//! and relinquishes (managed `FilterUnsupportedGpuClockTuning`), and
+//! `setGpuClockTuning` is unsupported. Until the driver answers, the model's
+//! policy stands and every write reads the driver's ranges first.
+//!
 //! Nothing is written at Stop, shutdown or low power, as managed writes
 //! nothing then. There is no durable record of a GPU submission: managed
 //! keeps uncertainty in memory only, and a restart begins at `Unknown`.
@@ -160,7 +170,7 @@ pub(super) enum Half {
         tuning: Tuning,
         initial: Option<GpuClockOffsets>,
         /// The name its replies carry: `setGpuClockTuning` names the tuning,
-        /// every other step the performance setting (`Half::about`).
+        /// every other step the performance setting (`prepare`'s subject).
         subject: Subject,
     },
     /// The paired write, its preflight passed.
@@ -180,21 +190,6 @@ pub(super) enum Half {
 }
 
 impl Half {
-    /// The half with the replies of `subject` (only the GPU-only setter's
-    /// replies name it).
-    pub(super) fn about(self, about: Subject) -> Self {
-        match self {
-            Self::GpuOnly {
-                tuning, initial, ..
-            } => Self::GpuOnly {
-                tuning,
-                initial,
-                subject: about,
-            },
-            other => other,
-        }
-    }
-
     fn subject(self) -> Subject {
         match self {
             Self::GpuOnly { subject, .. } => subject,
@@ -395,12 +390,14 @@ struct Published {
 }
 
 /// One clock-offset worker, the boundaries its management last saw, its
-/// outstanding calls and the confirmation the status publishes.
+/// outstanding calls, the confirmation the status publishes and whether the
+/// installed GPU refused clock offsets.
 pub(super) struct Lane {
     worker: Worker<Backend>,
     seen: Arc<Mutex<Option<Boundary>>>,
     outstanding: Arc<Outstanding>,
     published: Arc<Mutex<Option<Published>>>,
+    refused: Arc<AtomicBool>,
 }
 
 impl Lane {
@@ -410,7 +407,17 @@ impl Lane {
             seen: Arc::new(Mutex::new(None)),
             outstanding: Arc::default(),
             published: Arc::default(),
+            refused: Arc::default(),
         }
+    }
+
+    /// Whether the installed GPU may take tuning, as the last finished call
+    /// left the driver's answer (`Management::known_support`): false once it
+    /// refused clock offsets, which managed publishes as `ObservedOnly`
+    /// tuning (`WithInstalledGpuClockOffsetSupport`). An unknown answer keeps
+    /// the model's policy. It reads nothing from the driver.
+    pub(super) fn writable(&self) -> bool {
+        !self.refused.load(Ordering::SeqCst)
     }
 
     /// Managed status's `confirmedState.gpuClockOffsets` at gate generation
@@ -446,14 +453,19 @@ impl Lane {
         }
         let outstanding = self.outstanding.clone();
         let (seen, published) = (self.seen.clone(), self.published.clone());
+        let refused = self.refused.clone();
         outstanding.calls.fetch_add(1, Ordering::SeqCst);
         let called = self.worker.call_blocking(budget, move |management| {
             let running = Running(outstanding);
+            // Managed reads the installed GPU's support with the capabilities
+            // before any GPU step; it probes once in the Service's life.
+            let _ = management.installed_support();
             let result = job(management);
             running.0.uncertain.store(
                 management.state() == State::SubmissionUncertain,
                 Ordering::SeqCst,
             );
+            refused.store(management.known_support() == Some(false), Ordering::SeqCst);
             publish(&published, &seen, management.confirmed());
             drop(running);
             result
@@ -500,13 +512,15 @@ impl Lane {
     /// the destination (`Plan::Unchanged`). `observed` is what this step's
     /// own drift decision read (`observe`), which stands for the read it
     /// would take: the step that takes the half reads once. A step behind a
-    /// decision another step made has none, and reads for itself.
+    /// decision another step made has none, and reads for itself. `subject`
+    /// is the request the half serves (see [`prepare`]).
     pub(super) fn prepare(
         &self,
         boundary: Boundary,
         tuning: Option<Tuning>,
         firmware_unchanged: bool,
         observed: Option<Observed>,
+        subject: Subject,
         budget: Duration,
     ) -> Prepared {
         // A call that outlived its request may still submit: pending until
@@ -517,7 +531,7 @@ impl Lane {
         let seen = self.seen.clone();
         match self.call(budget, move |management| {
             cross(management, &seen, boundary);
-            prepare(management, tuning, firmware_unchanged, observed)
+            prepare(management, tuning, firmware_unchanged, observed, subject)
         }) {
             Called::Done(prepared) => prepared,
             // A relinquish or a preflight is read-only: an abandoned one
@@ -743,12 +757,34 @@ fn matches(tuning: Tuning, current: Option<GpuClockOffsets>, state: State) -> bo
     }
 }
 
+/// The first half's decision on the worker. `subject` is the request the
+/// half serves: a performance step (`Subject::Performance`) or
+/// `setGpuClockTuning` (`Subject::GpuClockTuning`), whose GPU-only half
+/// names the tuning in its replies.
 pub(super) fn prepare<N: Nvml>(
     management: &mut Management<N>,
     tuning: Option<Tuning>,
     firmware_unchanged: bool,
     observed: Option<Observed>,
+    subject: Subject,
 ) -> Prepared {
+    // A GPU whose driver refused clock offsets is managed's `ObservedOnly`
+    // tuning: a performance step drops its tuning
+    // (`FilterUnsupportedGpuClockTuning`) and relinquishes, as with none, and
+    // `setGpuClockTuning` fails its capability check
+    // (`ApplyGpuClockTuningOutcomeAsync`). An unknown answer keeps the tuning.
+    let tuning = match tuning {
+        Some(_) if management.installed_support() == Some(false) => match subject {
+            Subject::Performance => None,
+            Subject::GpuClockTuning => {
+                return Prepared::Refused {
+                    message: subject.unsupported(),
+                    failed: false,
+                };
+            }
+        },
+        tuning => tuning,
+    };
     let Some(tuning) = tuning else {
         // Managed `RelinquishGpuClockOffsetManagementAsync`: an unreadable
         // uncertain submission is kept, and then blocks the write.
@@ -774,7 +810,7 @@ pub(super) fn prepare<N: Nvml>(
             Half::GpuOnly {
                 tuning,
                 initial: current,
-                subject: Subject::Performance,
+                subject,
             }
         });
     }
@@ -874,15 +910,17 @@ pub(super) fn complete<N: Nvml>(management: &mut Management<N>, half: Half) -> C
         // half is decided as for an unchanged one and then submitted. A
         // relinquish an uncertain submission keeps is managed's pending
         // block, after the firmware exit.
-        Half::Deferred(tuning) => match prepare(management, tuning, true, None) {
-            Prepared::Proceed(half) => complete(management, half),
-            Prepared::Pending => Completed::blocked(PENDING),
-            Prepared::Refused { message, failed } => Completed {
-                applied: false,
-                failed,
-                message,
-            },
-        },
+        Half::Deferred(tuning) => {
+            match prepare(management, tuning, true, None, Subject::Performance) {
+                Prepared::Proceed(half) => complete(management, half),
+                Prepared::Pending => Completed::blocked(PENDING),
+                Prepared::Refused { message, failed } => Completed {
+                    applied: false,
+                    failed,
+                    message,
+                },
+            }
+        }
         Half::Unsupported => Completed::blocked(Subject::Performance.unsupported()),
         Half::PairedReuse => {
             // Managed `SetGpuClockOffsetManagementState(ResetConfirmed)`. A

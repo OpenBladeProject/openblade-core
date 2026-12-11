@@ -307,9 +307,10 @@ mod projections {
 
     /// The GPU clock lane's projection: without a composed lane the record's
     /// GPU overclock is null and no offsets are published, whatever is
-    /// offered; with one the record is managed's ReadWrite envelope and the
-    /// confirmed state carries the lane's confirmed offsets, or null. A
-    /// status with no confirmed state gains none.
+    /// offered; with one the record is managed's envelope, ReadWrite unless
+    /// the installed GPU refused offsets, and the confirmed state carries the
+    /// lane's confirmed offsets, or null. A status with no confirmed state
+    /// gains none.
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     #[test]
     fn the_gpu_clock_lane_publishes_its_record_and_confirmed_offsets() {
@@ -327,18 +328,37 @@ mod projections {
             )
         };
         let (record, confirmed) =
-            published(observed().with_gpu_clock_lane(false, Some(offsets.clone())));
+            published(observed().with_gpu_clock_lane(false, true, Some(offsets.clone())));
         assert_eq!((record, confirmed), (Value::Null, Value::Null));
-        let (record, confirmed) = published(observed().with_gpu_clock_lane(true, None));
+        let (record, confirmed) = published(observed().with_gpu_clock_lane(true, true, None));
         assert_eq!(record["access"], 2);
         assert_eq!(record["coreOffsetMegahertz"]["maximum"], 400);
         assert_eq!(record["memoryOffsetMegahertz"]["maximum"], 3000);
         assert_eq!(confirmed, Value::Null);
         let (record, confirmed) =
-            published(observed().with_gpu_clock_lane(true, Some(offsets.clone())));
+            published(observed().with_gpu_clock_lane(true, true, Some(offsets.clone())));
         assert_eq!(record["access"], 2);
         assert_eq!(confirmed, offsets);
-        let unread = base().with_gpu_clock_lane(true, Some(offsets));
+        // A GPU whose driver refused clock offsets keeps the model's envelope
+        // as ObservedOnly (managed `WithInstalledGpuClockOffsetSupport`).
+        let (unwritable, confirmed) = published(observed().with_gpu_clock_lane(true, false, None));
+        let mut expected = record.clone();
+        expected["access"] = json!(0);
+        assert_eq!((unwritable, confirmed), (expected, Value::Null));
+        // Managed downgrades only a ReadWrite policy: a ReadOnly record stays
+        // ReadOnly on a refusing GPU.
+        let mut read_only = observed();
+        if let Some(Value::Object(gpu)) = read_only
+            .capabilities
+            .as_mut()
+            .unwrap()
+            .get_mut("gpuOverclock")
+        {
+            gpu.insert("access".into(), json!(1));
+        }
+        let (record, _) = published(read_only.with_gpu_clock_lane(true, false, None));
+        assert_eq!(record["access"], 1);
+        let unread = base().with_gpu_clock_lane(true, true, Some(offsets));
         assert!(unread.confirmed_state.is_none());
         assert!(capabilities(&unread).unwrap()["gpuOverclock"].is_null());
     }

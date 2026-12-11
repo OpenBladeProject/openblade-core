@@ -1117,10 +1117,22 @@ marker by name. A build without the feature still refuses the request with
   same feature serves `setGpuClockTuning`, the GPU-only request
   ([native thermal mutation](windows-native-thermal-mutation.md#setgpuclocktuning)).
   The controller ports managed `NvidiaGpuClockOffsetController`:
-  exactly one NVIDIA GPU, its exact RZ09-0581 name, the P0 ranges read with
-  the versioned structure, core then memory written and read back, and each
-  channel restored independently after a failure, with the fresh reading
-  deciding between not applied and indeterminate. The management machine
+  exactly one NVIDIA GPU, whatever its name (managed PR #1070 removed the
+  name admission; a reading needs only a well-formed name and ranges), the
+  P0 ranges read with the versioned structure, core then memory written and
+  read back, and each channel restored independently after a failure, with
+  the fresh reading deciding between not applied and indeterminate. It also
+  ports managed's support verdict (`ReadInstalledGpuClockOffsetSupport`): a
+  range read the driver refuses with NVML status 3 or 13 settles an unknown
+  verdict as refused, any well-formed reading confirms it, and the lane's
+  first call probes once with a read-only query. A GPU whose driver refused
+  offsets publishes `gpuOverclock` as `ObservedOnly`
+  (`WithInstalledGpuClockOffsetSupport`); a performance step then drops its
+  tuning and relinquishes, the HyperBoost exit drops the saved tuning, and
+  `setGpuClockTuning` is refused as unsupported, each with no NVML write.
+  Managed probes at its first capability read, native at the lane's first
+  call (normally the startup reconciliation's observation); until then the
+  record keeps the policy's ReadWrite, as managed's unknown verdict does. The management machine
   ports managed's six states, its policy clip to the RZ09-0581 envelope, its
   ungated first query of an uncertain submission, relinquish, resume
   invalidation and power-change rearm. A driver reading outside the envelope
@@ -1149,10 +1161,14 @@ marker by name. A build without the feature still refuses the request with
   thermal-mutation builds without it compile the backend's scripted parts
   alone. The gate is not the last packaging blocker: both package readers
   still refuse the feature and marker by name until a packaging stage admits
-  it, with the profile triggers it extends. All seven functions are resolved at load, where managed binds each
-  on first use: a missing library or function reports NVML status 12 where managed reports the .NET load
-  exception, and a driver without the setter refuses a write as Unavailable
-  where managed fails the set as not applied. `gpu-clock-offset-vectors.json`
+  it, with the profile triggers it extends. The five session and device
+  functions are resolved at load, where managed binds each on first use: a
+  missing library or one of them reports NVML status 12 where managed reports
+  the .NET load exception. The offset getter and setter are optional: a
+  missing one answers NVML status 13, so a driver without the offset API is
+  refused as unsupported, as managed maps its `EntryPointNotFoundException`
+  for the getter. A missing setter alone fails the write as not applied with
+  native's status-13 text where managed reports the exception's. `gpu-clock-offset-vectors.json`
   pins the controller's calls, messages and driver state against managed
   (`NativeGpuClockOffsetVectorTests`) for a loaded library; the management
   machine is pinned by unit tests of the managed rules, not by recorded
@@ -2863,7 +2879,7 @@ managed vector:
 | 85182893 | A pending write block is released on a power change | thermal mutation, drift. Native holds no published write block for a power change to release: admission never reads `writesBlocked`, and the pending-confirmation fence (`Storage::pending`, which makes `admit_trigger` return Fenced) deliberately outlasts a power change until read-only reconciliation, so porting this would mean releasing that fence |
 | 3b692b95, 445f17b7, 2b141ccd | HyperBoost journal handoff retirement and exit submission | thermal history store, thermal mutation |
 | 374e4847, 66c6e902, 72137077, 26db283c, cc2dea76 | GPU clock offset confirmation, resend and NVML submission recovery | the RZ09-0581 NVML backend ports the controller's submission recovery and the management states. With `service-gpu-clock-tuning-v1` the explicit performance requests reach it through the paired and GPU-only setters; the reconciliation paths apply the saved tuning, except the convergence loop and the fan handback ([reconciliation](windows-native-thermal-mutation.md#reconciliation-with-a-saved-gpu-tuning)); `setGpuClockTuning` and the status projection of confirmed offsets are served, and that feature is refused by both package readers |
-| 24966354, c91181b8 | GPU clock offsets and the NVIDIA laptop form on RZ09-0529 and RZ09-0530 | no native GPU clock offset writer; stored offsets are only validated |
+| 24966354, c91181b8 | GPU clock offsets on RZ09-0529 and RZ09-0530 (5e638b96 later removed the NVIDIA laptop-form gate) | no native GPU clock offset writer; stored offsets are only validated |
 | a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | HyperBoost exit reporting |
 | 0cf60756 | Writes stay open after a refused Maximum Fans restore | HyperBoost exit, Custom capability |
 | d379614f, 677608a4, 4570d54c, 5b2b549d | SnapTap driver keyboard admission, rearm and retry | Agent function row |

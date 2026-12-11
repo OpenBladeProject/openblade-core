@@ -1225,6 +1225,9 @@ impl Drop for ReadLease {
 /// (`Runtime::publish_gpu_clock_lane`).
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 pub(super) struct GpuClockPublication {
+    /// Whether the installed GPU may take tuning: false once its driver
+    /// refused clock offsets (`thermal_gpu::Lane::writable`).
+    pub(super) writable: bool,
     /// The managed offsets the lane last confirmed, if any.
     pub(super) confirmed: Option<serde_json::Value>,
 }
@@ -3038,7 +3041,10 @@ impl ReadSource {
                 .borrow()
                 .as_ref()
                 .and_then(|lane| lane());
-            value.with_gpu_clock_lane(lane.is_some(), lane.and_then(|lane| lane.confirmed))
+            match lane {
+                Some(lane) => value.with_gpu_clock_lane(true, lane.writable, lane.confirmed),
+                None => value.with_gpu_clock_lane(false, false, None),
+            }
         };
         // Managed `ProjectFanStopStatus` ORs `RequiresRecovery` into
         // `WritesBlocked` over every other projection.
