@@ -3,9 +3,10 @@
 //! slot only while the device is verified, `specialKeyBindingsAccess` is
 //! ReadWrite and `writableSpecialKeySlots` holds the slot.
 //!
-//! The native Service publishes neither capability today (`null` and `0`), so
-//! no slot is admitted and every key passes through, which is the managed
-//! rule's own answer for that status.
+//! A native Service built with `service-special-key-bindings-v1` publishes
+//! both while its Driver mode is confirmed, and `null` and `0` otherwise. An
+//! unconfirmed status admits no slot and every key passes through, which is
+//! the managed rule's own answer for that status.
 use openblade_domain::{function_row::Device, special_keys::Slot};
 use serde_json::Value;
 

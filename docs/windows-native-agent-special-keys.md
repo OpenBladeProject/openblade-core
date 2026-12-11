@@ -47,8 +47,12 @@ Native paths:
 - **Admission.** A key is admitted only while the verified status names exactly
   RZ09-0581 or RZ09-0528, `capabilities.specialKeyBindingsAccess` is ReadWrite
   and `capabilities.writableSpecialKeySlots` holds the slot (managed
-  `IsSpecialKeyInputAdmitted`). The native Service publishes `null` and `0`
-  today, so no key is admitted and every key passes through, which is the
+  `IsSpecialKeyInputAdmitted`). A native Service built with
+  `service-special-key-bindings-v1` publishes ReadWrite and all five slots
+  while its confirmed Driver mode is active ([Native Service special-key
+  binding capability](windows-native-service-special-keys.md)); any other
+  Service publishes `null` and `0`, so no key is admitted and every key passes
+  through, which is the
   managed rule's own answer for that status. An unreadable, unverified or stale
   status withdraws the admission; the role reads each status first in the
   Agent's chain, so another role's error cannot skip that. A reconnect keeps
@@ -86,9 +90,11 @@ Native paths:
   or website, microphone mute and lighting effect cycling (which also needs the
   lighting composition the Agent does not build). The notice names the slot and
   the action kind only, never a shortcut, text or target.
-- **The Service capability.** The native Service does not publish
-  `specialKeyBindingsAccess` or `writableSpecialKeySlots`, so the role admits
-  nothing until it does.
+- **The Service capability.** The native Service publishes
+  `specialKeyBindingsAccess` and `writableSpecialKeySlots` only when built with
+  `service-special-key-bindings-v1` and while its Driver mode is confirmed, so
+  the role admits
+  nothing otherwise.
 - **SnapTap, the Razer keyboard driver path and THX** are separate roles. Their
   bindings and `SpecialKeyBindingSource.SnapTapEnabled` are left alone.
 

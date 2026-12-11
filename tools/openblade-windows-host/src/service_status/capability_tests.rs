@@ -36,31 +36,57 @@ fn identity_selects_the_record() {
     assert_eq!(identified["cpuVoltageOptimizer"], Value::Null);
 }
 
-/// The special-key binding capability is managed's `CreateCapabilities`
-/// pair (`ReadWrite` and `SpecialKeySlotSet.All`, M1 to M5 = 31) for the
-/// exact RZ09-0581 beside its lighting port, only where the Service feature is
-/// compiled; every other build, and an unidentified status, publishes the
-/// null access and no slot. It admits Agent-side key handling only and adds no
-/// served request.
+/// The special-key binding capability is managed's `CreateCapabilities` pair
+/// (`ReadWrite` and `SpecialKeySlotSet.All`, M1 to M5 = 31), which managed
+/// publishes only from an open lighting port: Driver mode read back. No
+/// record is published with it by default: the compiled baseline keeps the
+/// unconfirmed pair, and `set_special_keys` publishes the managed pair only
+/// where the group is compiled and the status asks for it.
 #[test]
-fn special_keys_follow_their_feature_beside_lighting() {
-    let published = cfg!(all(
-        feature = "service-lighting-v1",
-        feature = "service-special-key-bindings-v1"
-    ));
-    let identified = Value::from(identified());
+fn special_keys_are_unconfirmed_by_default_and_published_only_on_request() {
+    use super::capability_record::set_special_keys;
+    let published = cfg!(feature = "service-special-key-bindings-v1");
+    for identified in [false, true] {
+        let record = Value::from(compiled(identified));
+        assert_eq!(record["specialKeyBindingsAccess"], Value::Null);
+        assert_eq!(record["writableSpecialKeySlots"], json!(0));
+    }
+    let mut record = compiled(true);
+    set_special_keys(&mut record, true);
+    let record = Value::from(record);
     assert_eq!(
-        identified["specialKeyBindingsAccess"],
+        record["specialKeyBindingsAccess"],
         if published { json!(2) } else { Value::Null }
     );
     assert_eq!(
-        identified["writableSpecialKeySlots"],
+        record["writableSpecialKeySlots"],
         json!(if published { 31 } else { 0 })
     );
-    let unidentified = Value::from(unidentified());
-    assert_eq!(unidentified["specialKeyBindingsAccess"], Value::Null);
-    assert_eq!(unidentified["writableSpecialKeySlots"], json!(0));
+    let mut record = compiled(true);
+    set_special_keys(&mut record, false);
+    assert_eq!(Value::from(record)["writableSpecialKeySlots"], json!(0));
 }
+
+/// What a bound special key needs from the Service is implied by the
+/// feature that publishes the capability: the Driver-mode owner whose
+/// confirmation gates it, the two operations the Agent's bound keys send, and
+/// the verified model number its decode reads. A composition that publishes the
+/// capability without serving them would swallow a key.
+#[test]
+fn the_special_key_capability_implies_what_a_bound_key_needs() {
+    if cfg!(feature = "service-special-key-bindings-v1") {
+        assert!(StatusRequest::serves("cyclePerformanceShortcut"));
+        assert!(StatusRequest::serves("applyOneShotLaptopControl"));
+    }
+}
+
+// The implied features, checked at compile time.
+#[cfg(feature = "service-special-key-bindings-v1")]
+const _: () = {
+    assert!(cfg!(feature = "service-keyboard-driver-mode-v1"));
+    assert!(cfg!(feature = "service-live-readings-v1"));
+    assert!(cfg!(feature = "service-lighting-v1"));
+};
 
 /// The premises of native's typed refusal of `clearLocalDimming`,
 /// `observeCpuTuning`, `setCpuTuning` and `restoreCpuTuning` on RZ09-0581
@@ -318,6 +344,83 @@ mod projections {
         let unread = base().with_gpu_clock_lane(true, Some(offsets));
         assert!(unread.confirmed_state.is_none());
         assert!(capabilities(&unread).unwrap()["gpuOverclock"].is_null());
+    }
+
+    /// The special-key pair a status publishes: managed's open lighting port,
+    /// which needs Driver mode read back, so native publishes it only for a
+    /// verified confirmed state whose Service-confirmed Driver mode is active.
+    /// Confirmed Normal mode, an unknown mode, a status with no confirmed
+    /// state, an unverified status, a lost owner (the next read starts with no
+    /// mode) and an unavailable read publish null and none.
+    #[cfg(feature = "service-special-key-bindings-v1")]
+    #[test]
+    fn the_special_key_pair_follows_the_confirmed_driver_mode() {
+        let pair = |status: &Snapshot| {
+            let record = capabilities(status).unwrap();
+            (
+                record["specialKeyBindingsAccess"].clone(),
+                record["writableSpecialKeySlots"].clone(),
+            )
+        };
+        let published = (json!(2), json!(31));
+        let withheld = (Value::Null, json!(0));
+        let confirmed = |mode| {
+            read(ObservedPerformance::BalancedAutomatic, true).with_keyboard_driver_mode(mode)
+        };
+        // A read whose mode was never confirmed, then each confirmed value.
+        assert_eq!(
+            pair(&read(ObservedPerformance::BalancedAutomatic, true)),
+            withheld
+        );
+        assert_eq!(pair(&confirmed(Some(true))), published);
+        assert_eq!(pair(&confirmed(Some(false))), withheld);
+        assert_eq!(pair(&confirmed(None)), withheld);
+        // No verified device, or no confirmed state, confirms nothing.
+        assert_eq!(
+            pair(&base().with_keyboard_driver_mode(Some(true))),
+            withheld
+        );
+        // A lost or released owner: the next read carries no mode, and the
+        // pair goes with it. A retained status follows its own member.
+        let active = confirmed(Some(true));
+        let reread = active.clone().with_mailbox_read(
+            ObservedPerformance::BalancedAutomatic,
+            ReadConfirmation::new(
+                tokio::time::Instant::now() + Duration::from_secs(60),
+                || true,
+            ),
+        );
+        assert_eq!(pair(&reread), withheld);
+        assert_eq!(
+            reread.feature_fields.get("keyboardDriverModeActive"),
+            Some(&Value::Null)
+        );
+        let unavailable = active.unavailable_mailbox(7, "Lost.");
+        assert_eq!(pair(&unavailable), withheld);
+        // A mutation's rebase (its delta carries the fresh read) takes the
+        // pair with the mode; a read whose mode is unknown carries neither. A
+        // retained status keeps the pair with the mode it retains.
+        assert_eq!(
+            pair(&confirmed(Some(true)).rebase_thermal_mutation(&base())),
+            published
+        );
+        assert_eq!(
+            pair(&confirmed(None).rebase_thermal_mutation(&base())),
+            withheld
+        );
+        assert_eq!(
+            pair(&confirmed(Some(true)).retained_mailbox(&confirmed(Some(true)), 8)),
+            published
+        );
+        // Both survive the encoding unchanged.
+        let encoded: Value = serde_json::from_slice(
+            &crate::service_status::encode_status_event(&confirmed(Some(true))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            encoded["status"]["capabilities"]["writableSpecialKeySlots"],
+            json!(31)
+        );
     }
 
     /// The identified record is exact RZ09-0581 data and a confirmed state

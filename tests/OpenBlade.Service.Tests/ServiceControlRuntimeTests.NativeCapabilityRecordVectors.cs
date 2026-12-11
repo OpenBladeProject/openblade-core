@@ -44,7 +44,7 @@ public sealed partial class ServiceControlRuntimeTests
         + "(native's fan recipes plan from those baselines alone), lighting effects with Off, Static, "
         + "Spectrum, Breathing, Tidal, "
         + "Starlight, Wave, Wheel and Fire (and with lightingEffects also Reactive, Ripple, Ambient "
-        + "Awareness, Audio Meter and Sequence), special keys are published with specialKeys beside lighting "
+        + "Awareness, Audio Meter and Sequence), special keys are published with specialKeys beside lighting, the open lighting port; native publishes them only while the Driver mode it confirmed is active, "
         + "(ReadWrite and every slot, as CreateCapabilities does; the RZ09-0528 factory's M1 to M5 subset is the same set), the playback mute indicator is present only with lightingInput (the host lighting input), "
         + "and keyboard brightness and refresh rates need profiles (stepKeyboardBrightness and "
         + "setLightingRefreshRate).";

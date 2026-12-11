@@ -254,7 +254,9 @@ The `agent-special-keys-v1` build (marker `session-special-keys-v1`) reads the
 per-user special-key binding file and runs a bound key's action as the typed
 Service requests the Service already serves, as managed
 `SpecialKeyBindingSource` and `SpecialKeyActionExecutor` do. It has no keyboard
-input stage yet and the native Service admits no key, so it acts on nothing.
+input stage yet, and a native Service admits a key only when built with
+`service-special-key-bindings-v1` and while its Driver mode is confirmed, so it
+acts on nothing yet.
 Both package readers refuse the feature and the marker. See
 [Native Agent special keys](../docs/windows-native-agent-special-keys.md).
 
