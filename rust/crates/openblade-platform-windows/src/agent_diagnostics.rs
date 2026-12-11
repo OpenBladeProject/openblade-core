@@ -56,6 +56,9 @@ pub enum Event {
     /// One key-triggered lighting step failed, as the managed reactive loop
     /// reports its failures.
     LightingReactive(LightingReactiveNotice),
+    /// One special-key step failed, as the managed special-key pump reports
+    /// its failures.
+    SpecialKeys(SpecialKeysNotice),
 }
 
 /// The failed step of one Windows power-mode apply. Win32 codes only.
@@ -163,6 +166,36 @@ pub enum LightingReactiveNotice {
     NotAccepted(u8),
     /// The pulse queue was full, so the oldest pulses were dropped.
     Overflowed,
+}
+
+/// How a special-key step failed. Slots, action kinds, Win32 codes and error
+/// kinds only: no notice names a key sequence, a typed text, a launch target
+/// or a path.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SpecialKeysNotice {
+    /// The per-user binding file could not be read; the last bindings stay.
+    /// Recorded once while the failure lasts.
+    BindingsUnreadable,
+    /// The action bound to this key failed.
+    ActionFailed(openblade_domain::special_keys::Slot, ActionFailure),
+    /// The press queue was full, so a press was skipped.
+    Overflowed,
+}
+
+/// Why a bound action failed.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum ActionFailure {
+    /// The action needs a value and has none.
+    ValueRequired,
+    /// The action needs an effect the native Agent does not run yet.
+    Unserved(openblade_domain::special_keys::ActionKind),
+    /// The laptop does not report Gaming mode, so there is nothing to toggle.
+    GamingModeUnavailable,
+    /// A request did not complete: the exchange or its Service verification failed.
+    RequestFailed(io::ErrorKind),
+    /// The Service answered with this `ControlOperationStatus` where the
+    /// action needs Stored or Applied.
+    NotAccepted(u8),
 }
 
 /// Why a frame role cannot render the configuration the Service published.

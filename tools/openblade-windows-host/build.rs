@@ -113,6 +113,7 @@ fn main() {
         ("agent-lighting-input-v1", "session-lighting-input-v1"),
         ("agent-lighting-reactive-v1", "session-lighting-reactive-v1"),
         ("agent-microphone-mute-v1", "session-microphone-mute-v1"),
+        ("agent-special-keys-v1", "session-special-keys-v1"),
     ]
     .into_iter()
     .filter_map(|(feature, marker)| has(feature).then_some(marker))
@@ -130,6 +131,7 @@ fn main() {
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
+        || has("agent-special-keys-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_endpoint");
     }
@@ -141,6 +143,7 @@ fn main() {
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
+        || has("agent-special-keys-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_lighting");
     }

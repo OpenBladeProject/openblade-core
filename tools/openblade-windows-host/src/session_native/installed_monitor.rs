@@ -105,6 +105,11 @@ pub(super) fn run(
         // indicator.
         #[cfg(feature = "agent-microphone-mute-v1")]
         let microphone_mute = Arc::new(super::lighting::microphone::Feed::default());
+        // The special-keys role reads the same statuses: it admits a key only
+        // while the status lets the Agent bind it, and forgets its queued
+        // presses on a reconnect.
+        #[cfg(feature = "agent-special-keys-v1")]
+        let special_keys = Arc::new(super::special_keys::Feed::default());
         let canceled = async {
             let result = async {
                 loop {
@@ -157,6 +162,10 @@ pub(super) fn run(
                 })?;
                 #[cfg(feature = "agent-microphone-mute-v1")]
                 super::lighting::microphone::publish_status(&microphone_mute, &update, || {
+                    super::verify_origin(&origin)
+                })?;
+                #[cfg(feature = "agent-special-keys-v1")]
+                super::special_keys::publish_status(&special_keys, &update, || {
                     super::verify_origin(&origin)
                 })?;
                 #[cfg(openblade_display_write)]
@@ -310,6 +319,10 @@ pub(super) fn run(
                     feature_stop,
                     microphone_mute.clone(),
                 )
+            }));
+            #[cfg(feature = "agent-special-keys-v1")]
+            features.push(feature(|feature_stop| {
+                super::special_keys::run(origin.clone(), feature_stop, special_keys.clone())
             }));
             run_all(canceled, watch, features).await
         }
