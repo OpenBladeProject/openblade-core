@@ -10,7 +10,7 @@ use openblade_domain::{
     function_row::Device,
     special_keys::{
         SLOT_COUNT, Slot, Suppression, default_laptop_trigger, fn_layer_trigger, parse_shortcut,
-        raw_keyboard_trigger,
+        raw_keyboard_trigger, should_override,
     },
 };
 use serde_json::Value;
@@ -201,4 +201,32 @@ fn default_key_rows_match_managed() {
             assert_eq!(got, slot_or_none(want), "{name} report {index}");
         }
     }
+}
+
+#[test]
+fn override_rows_match_managed() {
+    let rows = section("override");
+    // Every model, slot and binding state managed was asked about.
+    assert!(rows.len() >= 60, "{}", rows.len());
+    for row in rows {
+        let name = text(&row["name"]);
+        let got = should_override(
+            device(text(&row["device"])),
+            slot(text(&row["slot"])),
+            row["configured"].as_bool().unwrap(),
+        );
+        assert_eq!(got, row["expect"].as_bool().unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn latches_round_trip_and_carry_the_decision_of_a_press_in_progress() {
+    let mut latches = [None; SLOT_COUNT];
+    latches[Slot::M1.index()] = Some(true);
+    let mut state = Suppression::from_latches(latches);
+    assert_eq!(state.latches(), latches);
+    // The release of a swallowed press is swallowed, whoever made the state.
+    let release = state.edge(0x21, false, false, None, |_| false, |_| false);
+    assert!(release.suppress);
+    assert_eq!(state.latches(), [None; SLOT_COUNT]);
 }

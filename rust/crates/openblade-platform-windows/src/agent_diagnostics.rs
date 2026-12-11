@@ -180,6 +180,15 @@ pub enum SpecialKeysNotice {
     ActionFailed(openblade_domain::special_keys::Slot, ActionFailure),
     /// The press queue was full, so a press was skipped.
     Overflowed,
+    /// The Raw Input sink that names a press could not start; Win32 code.
+    InputFailed(u32),
+    /// The Raw Input sink ended before it was stopped.
+    InputEnded,
+    /// The low-level hook that swallows Fn+Page Up and Fn+Page Down could not
+    /// start; Win32 code.
+    HookFailed(u32),
+    /// The hook ended before it was stopped.
+    HookEnded,
 }
 
 /// Why a bound action failed.

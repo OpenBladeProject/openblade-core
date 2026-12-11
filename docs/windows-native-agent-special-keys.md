@@ -4,8 +4,8 @@ The managed Session Agent binds the five special keys (M1 to M5) to actions
 (`SpecialKeyBindingSource`, `SpecialKeyActionExecutor`, the keyboard hook and
 Raw Input observers). The native Agent candidate builds the first part of the
 same role with `agent-special-keys-v1`: the per-user binding file, the
-admission a status gives, a bounded press queue, and the typed Service requests
-a bound key sends. The feature is off by default. Its build records the marker
+admission a status gives, a bounded press queue, the input stage that names a
+press, and the typed Service requests a bound key sends. The feature is off by default. Its build records the marker
 `session-special-keys-v1`, and both package readers
 (`native_package::capabilities` and `NativeArtifact.Inspect`) refuse an image
 that carries the feature or the marker by name until a packaging stage admits
@@ -21,13 +21,15 @@ architecture rules 1 and 2); the Agent touches no hardware.
 
 Native paths:
 
+- `rust/crates/openblade-platform-windows/src/reactive_input.rs`: the shared
+  keyboard Raw Input sink, and `special_key_hook.rs`: the low-level hook.
 - `rust/crates/openblade-domain/src/special_keys.rs`: pure decisions, no
   allocation: the shortcut parser, the keyboard suppression latch, the Raw Input
   state and the two Raw HID decoders.
 - `tools/openblade-windows-host/src/session_native/special_keys/`: the role.
   `bindings` reads the file, `source` keeps it current, `status` decodes the
-  admission, `feed` is the press queue, `plan` chooses the effect and `wire`
-  writes the two requests.
+  admission, `feed` is the press queue, `input` is the input stage, `plan`
+  chooses the effect and `wire` writes the two requests.
 - `tools/openblade-windows-host/tests/data/special-keys-vectors.json`: managed
   outputs recorded by `SpecialKeyActionExecutorTests.NativeVectors` (it runs the
   real managed code) and replayed by the domain and Agent tests.
@@ -67,19 +69,112 @@ Native paths:
   Failed), a failed request or a dropped connection fails that press alone and is
   reported once while the same failure repeats.
 
+## The input stage
+
+`input` subscribes to the shared Raw Input sink and runs the hook, and ends in
+`Feed::press` for a key that the status admits and a binding or the model
+overrides. Nothing else queues a press.
+
+- **One Raw Input sink.** Windows keeps one keyboard Raw Input registration per
+  process, and `RIDEV_REMOVE` removes it for the whole process. The platform
+  crate's `reactive_input` therefore serves several subscribers over one
+  registration (see the reactive lighting guide). The special keys subscribe
+  with `Interest::KEYS_AND_HID`, which adds managed's page-only Generic Desktop
+  and Consumer registrations, so Raw HID reports reach the role, and the sink
+  also carries each key's virtual key and message time. The sink's worker adds
+  those two registrations when the first such subscriber joins and removes them
+  when the last leaves, on a posted message and with no lock held, so no
+  subscriber calls Raw Input registration itself; the keyboard registration is
+  removed once, after the last subscriber of any kind has left. The role classifies a
+  device with `KeyboardModel::from_device_path` (the `&MI_01` collection and the
+  PID), which maps 02E0 to RZ09-0581 and 02C6 to RZ09-0528, as managed's
+  `ClassifyPath` does for those two models. A report or a key of another model
+  than the one the status admitted is dropped.
+- **Fn.** The keyboard's function report (`04 0A ..` pressed, `04 00 ..`
+  released) tracks Fn. A fresh sink starts with Fn released. A report shorter
+  than three bytes, a packet that failed to read, a session change (lock,
+  unlock, console or remote connect or disconnect) or a resume from sleep, or a
+  device that arrived or left makes Fn unknown, and Fn stays unknown until the
+  next function report; a keyboard report never changes it. A device change is
+  reported only when the device is one the role names (the internal keyboard
+  collections), not for every mouse or headset. A failed packet and a device
+  change keep the held keys, as managed does; a session change and the end of
+  the sink forget them and the swallow latches, because a key can go up on
+  another desktop or while the machine sleeps. The sink's window registers for
+  session and resume notifications on a best-effort basis (`WTSRegisterSessionNotification`,
+  `RegisterSuspendResumeNotification`), and a refusal leaves the sink as it
+  was; delivery to the message-only window needs attended validation. While Fn
+  is unknown nothing is swallowed and no key is named. Dropping the sink makes
+  Fn unknown, so the hook cannot act on a state nobody reports.
+- **Raw HID.** `fn_layer_trigger` names M3, M4 and M5 from function reports and
+  M1 and M2 from keyboard reports while Fn is held. These keys cannot be
+  swallowed, so they are observe-only: the key still reaches Windows.
+- **The hook.** Fn+Page Up (M1) and Fn+Page Down (M2) are swallowed by a
+  `WH_KEYBOARD_LL` hook, with managed's suppression latch (`Suppression::edge`:
+  the first key-down decision holds until the key-up). The latches belong to the
+  input stage, not to a hook generation, so a replaced hook inherits a press in
+  progress. A latch ends at the hook's own key-up or at a Raw Input key-up the
+  hook did not see. A swallowed latch also ends with the sink, at a session
+  change, or when the key shows no hook edge for more than 5 s
+  (`KBDLLHOOKSTRUCT.time`; FilterKeys can space repeats up to 2 s apart, so the
+  limit is more than twice that), so a key-up Windows never delivered cannot
+  swallow a later press. A passed latch ends only at a key-up, because the key
+  went down in Windows and re-deciding it could leave the key stuck. A latch
+  holds its decision and the `time` of the edge that made it in one word, and a
+  Raw Input key-up clears it only when that press is not newer than the
+  packet, in one compare-exchange that gives up if the word changed, since the
+  sink can handle an earlier press's packets late. A Raw Input key-down the
+  hook did not see sets a passed latch: it reached Windows undecided, so its
+  repeats and release pass. The hook swallows an edge
+  only when Fn is known pressed, the status admits exactly RZ09-0581 or
+  RZ09-0528, the status admits the slot and the slot is overridden. An edge that
+  Windows marks as injected is never shown to it. The first press queues the
+  press and marks it held, so the Raw Input packet of the same key does not
+  queue it again. Raw Input also names M1 and M2 for the case that the hook is
+  not there, and never swallows.
+- **M4 of the RZ09-0528.** `ShouldOverrideSpecialKey` is the binding's override
+  or M4 on RZ09-0528 (`special_keys::should_override`, pinned by the `override`
+  rows recorded from managed). It applies on the Raw Input and the
+  Raw HID path, and the supervisor uses it to decide what to run, so a default
+  M4 binding on RZ09-0528 is still handled. `Bound::overrides` is unchanged.
+- **Hook thread and the 300 ms budget.** The hook has its own thread and owner
+  token (`special_key_hook`), shared with neither the function-row hook nor the
+  SnapTap hook. Windows removes a low-level hook whose callback exceeds
+  `LowLevelHooksTimeout` (300 ms, silently) and counts each hook alone, so a
+  shared thread would make one role's stall remove the other's hook. The cost
+  is one more idle thread, which sleeps in `MsgWaitForMultipleObjectsEx`. No
+  affinity, priority or power setting is applied to it. The callback reads
+  atomics (Fn, the admission, the bindings' driver slots, the held keys) and,
+  for a swallowed press, calls `Feed::press`. That takes the feed's mutex,
+  does not allocate (the queue is created at its bound) and wakes the executor
+  with a `watch` send; every other holder of the mutex runs a short assignment
+  sequence under it and none waits, does I/O or sends IPC with it. A panicking decision ends the
+  hook and passes its edge through.
+- **Health check.** Managed's `LowLevelKeyboardHookHealthTracker` is ported as a
+  lock-free ring of 64 hook observations (scan code, direction, message time).
+  The hook records every non-injected Page Up and Page Down edge, and the Raw
+  Input packet of the same edge consumes it. A packet with no matching
+  observation, while the hook is installed, means Windows removed the hook, and
+  the sink asks its thread to replace it (`ReinstallKeyboardHook`). The thread
+  installs the new hook before it removes the old one, between two pump steps,
+  so a failed install keeps its Win32 error for the diagnostics notice
+  (`HookFailed`), and an unhook error that says Windows already removed the old
+  hook counts as done. Both hooks live on that one thread, so they never decide
+  one edge concurrently.
+  A request within a second of the last is ignored, and the ring is cleared
+  after each.
+- **Supervision.** The sink runs while some admitted key is overridden. The hook
+  runs while Page Up or Page Down is admitted and overridden, and stops when the
+  binding or the admission goes, so no hook is installed that has nothing to
+  do. A part that cannot start or ends alone is reported once while it repeats
+  and started again after one second, as the reactive lighting sink is.
+
 ## Not part of this stage
 
-- **The input stage.** The low-level keyboard hook (Fn plus Page Up or Page
-  Down), the Raw Input keyboard and Raw HID registrations, Fn-layer state and
-  the sharing of the one keyboard Raw Input registration with reactive
-  lighting (the `KEYBOARD_INPUT` owner token) are not built. The pure decisions
-  for them are in the domain crate with managed vectors, but nothing queues a
-  press. The native function row has no Fn observation either, so the input
-  stage needs that design first.
-  It must also force the M4 override on RZ09-0528 when M4 keeps its default
-  action (managed `WindowsReactiveKeyboardSource.ShouldOverrideSpecialKey`,
-  applied on both the Raw Input and the Raw HID path); `Bound::overrides`
-  returns only the configured driver-mode slots.
+- **The default Fn+P and function-row inputs of the RZ09-0581.** The Raw HID
+  decoders that publish the performance shortcut, the default Game mode and
+  microphone keys, and the function row are other roles'. Only the five special
+  keys are decoded here.
 - **Local actions.** Every action that is not a Service request is a known gap
   and fails with a fixed notice, with no effect, as a managed effect that throws
   does: typed shortcuts and text, mouse, media keys, launching an application
@@ -110,6 +205,27 @@ Native paths:
 - A reconnect empties the press queue without a notice. Managed keeps queued
   presses across a reconnect and runs them afterwards; this role never runs a
   press from before the reconnect.
+- The hook and the Raw Input sink do not share a window or a lock with the
+  function-row hook. Managed runs one hook for all of its roles.
+- Fn is tracked from the Raw HID function report only, and becomes unknown on a
+  failed packet, a device change, a session change or a resume until the next
+  function report. Managed's special-key Fn ignores a report shorter than three
+  bytes and is never invalidated (`SpecialKeyRawInput`); the short-report
+  invalidation belongs to its function-row observation. This role applies it to
+  its own Fn on purpose, since a short report cannot be read.
+- The hook is installed only while a key it could swallow is admitted and
+  overridden. Managed keeps its hook for the life of its source.
+- The hook health check ignores a miss within a second of the last
+  replacement. Managed replaces for every miss. Managed also never replaces
+  the hook for a Page Up or Page Down miss, only for a function-row or
+  Blade 18 miss (`WindowsReactiveKeyboardSource`); this role replaces it for a
+  page-key miss, because those two keys are the ones it swallows.
+- A swallowed press whose key-up is lost stops being swallowed after 5 s without
+  a hook edge, at a session change and when the sink ends. Managed has no
+  expiry and no such reset.
+- A press that Raw Input and the hook both see is queued once through the held
+  keys, as in managed; a session change forgets the held keys and the
+  swallow latches, which managed has no notion of.
 - Gaming mode is read with `getStatus` over the same channel rules as the other
   roles' Service reads; managed uses its client's `GetStatusAsync`.
 
@@ -119,18 +235,27 @@ leaves U+0131, and named keys match ASCII case-insensitively only.
 
 ## Tests
 
-The Agent tests script the file, the clock and the Service and open no hook, no
-Raw Input device, no pipe and no real preference file. They cover a missing,
+The Agent tests script the file, the clock, the Service, the Raw Input events and
+the starters of the sink and the hook, and open no hook, no Raw Input device, no
+pipe and no real preference file. The platform tests (`special_key_hook`,
+under `special-key-hook`, and `reactive_input` under `lighting-reactive-input`)
+run over a scripted Win32 surface. They cover a missing,
 corrupt, oversize, changed and deleted binding file; the backoff; a reader stuck
 in a read; Service refusal, a dropped connection and a reconnect; a stuck
 request against `press`; pass-through while the status is unknown; and stop and
-cleanup on every path. CI lanes: `session_native::special_keys`,
-`service_client::tests::stream`, `native_package` and `feature_lifetime` with
+cleanup on every path; every condition of the hook decision alone, the held
+decision, Fn tracking, the M4 override, the health check and the supervisor's
+start, retry and stop. CI lanes: `session_native::special_keys`,
+`special_keys::input`, `service_client::tests::stream`, `native_package` and `feature_lifetime` with
 `agent-special-keys-v1`, plus the domain vector test in the workspace run.
 
 ## Not validated
 
-Nothing here has registered an input hook or reached a real Service. End-to-end
-validation needs the input stage, a native Service that publishes the special-key
+Nothing here has installed the hook, registered Raw Input or reached a real
+Service. End-to-end validation needs a native Service that publishes the special-key
 capability, and an attended session on RZ09-0581 or RZ09-0528: press each key
-with Fn held, edit the preference file while running, and restart the Service.
+with Fn held (confirming that Page Up and Page Down do not reach the focused
+application while M1 and M2 are overridden), edit the preference file while
+running, restart the Service, sleep and resume with the hook installed (the
+health check must replace a hook Windows removed), and run the reactive lighting
+role beside it, stopping each and confirming the other keeps receiving keys.
