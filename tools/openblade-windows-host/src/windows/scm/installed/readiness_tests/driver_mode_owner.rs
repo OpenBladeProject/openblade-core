@@ -1072,7 +1072,9 @@ async fn the_step_runs_at_the_first_tick_then_every_interval_without_republishin
     assert_eq!(published(&rig).await, Some(true));
     let first = revision(&rig).await;
     tick(&rig).await;
-    let early = INTERVAL - Duration::from_secs(2);
+    let early = INTERVAL
+        - crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD
+        - Duration::from_secs(2);
     rig.runtime.driver_mode_age_for_tests(early);
     rig.reader.driver_mode_age_for_tests(early);
     tick(&rig).await;
@@ -3177,4 +3179,52 @@ async fn a_delegated_fan_stop_holds_the_owner() {
     assert_eq!(release(&rig).await, Some(Release::Unsettled));
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
     drop(lease);
+}
+
+/// The special-key capability follows the confirmed Driver mode on a battery
+/// publication, which does not pass `project_beside_thermal`
+/// (`publish_battery_update` and the battery request's reply): the shared
+/// final step (`ReadSource::project_special_keys`) keeps the pair.
+#[cfg(all(
+    feature = "service-special-key-bindings-v1",
+    feature = "service-battery-policy-v1"
+))]
+#[tokio::test]
+async fn a_battery_publication_keeps_the_special_key_pair_while_driver_mode_is_confirmed() {
+    let pair = |status: &Value| {
+        (
+            status["capabilities"]["specialKeyBindingsAccess"].clone(),
+            status["capabilities"]["writableSpecialKeySlots"].clone(),
+        )
+    };
+    // The subscription feed's own publication, which no later read of the
+    // status re-projects.
+    let feed = |rig: &Rig| {
+        let rig_source = rig.source.clone();
+        async move {
+            let publications = rig_source.lock().await.publications().unwrap();
+            serde_json::to_value(&publications.borrow().active).unwrap()
+        }
+    };
+    let published = (json!(2), json!(31));
+    let (rig, _) = owner_rig(DRIVER).await;
+    // The owner step reads Driver mode, which confirms it.
+    tick(&rig).await;
+    let before = rig.get().await;
+    assert_eq!(pair(&before["status"]), published, "{before}");
+    let reply = rig
+        .request(battery_request(
+            1,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent":70}),
+        ))
+        .await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let publication = feed(&rig).await;
+    assert_eq!(
+        publication["revision"],
+        before["status"]["revision"].as_i64().unwrap() + 1
+    );
+    assert_eq!(pair(&publication), published, "published: {publication}");
+    rig.stop().await;
 }

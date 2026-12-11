@@ -2004,7 +2004,7 @@ impl Snapshot {
     /// set_special_keys`). The mode comes from the read source, not from this
     /// status's own members, because a subscription refresh or a rebased reply
     /// is built from a base that never read the device. `ReadSource::
-    /// project_beside_thermal` applies it to every publication.
+    /// project_special_keys` applies it to every publication.
     #[cfg(feature = "service-special-key-bindings-v1")]
     pub(crate) fn with_special_keys(mut self, driver_mode_confirmed: bool) -> Self {
         let published = driver_mode_confirmed && self.confirmed_state.is_some();

@@ -52,19 +52,33 @@ Each of those writes behind its own write admission, unchanged.
   `M1 | M2 | M3 | M4 | M5` for RZ09-0528, which is the same set as `All`.
 
 The native equivalent of an open port is the Service's own confirmed Driver
-mode on a confirmed exact state. `ReadSource::project_beside_thermal`, which
-every published status passes through (subscription refresh, `getStatus`, read
-reply, mutation, battery and stored replies, export), calls
-`Snapshot::with_special_keys(driver_mode_confirmed())`. The mode is
+mode on a confirmed exact state. The one final step is
+`ReadSource::project_special_keys`, which calls
+`Snapshot::with_special_keys(driver_mode_confirmed())`. It runs as the last
+step of `project_beside_thermal` (subscription refresh, `getStatus`, read
+reply, mutation, stored replies and export) and of each publisher that does not
+pass it and projects the public facts itself: the battery request's reply and
+the lifecycle's battery notices (one shared `rebased_battery_status`), and the
+Fan Stop and fan-curve messages. A new publisher that projects the public
+facts must end with the same step. The mode is
 `ReadSource::driver_mode_confirmed()`, bound to the current read admission and
-the 15 s read interval, and the state is the status's `confirmedState`, which
-only the exact RZ09-0581 Reader produces. No member of the status itself
+the 15 s validity, and the state is the status's `confirmedState`, which only
+the exact RZ09-0581 Reader produces. No member of the status itself
 (`deviceVerified`, `keyboardDriverModeActive`) is read, because a subscription
 refresh is built from a base that never read the device. The compiled baseline
 record carries the unconfirmed pair, and
 `capability_record::set_special_keys` is the only place that publishes the
 managed pair. The native Service identifies exactly one model, so the record is
 published for that model and no other, and RZ09-0528 has no native status.
+
+A steady Driver mode stays published across the 15 s validity. With the
+capability composed, the read job and the owner step requery 00/84
+`REQUERY_LEAD` (5 s) before the held result lapses, so about every 10 s instead
+of 15 s. It is the same read-only query moved earlier; validity is unchanged,
+so an admission change, a Normal or failed read and a real lapse still withdraw
+at once. The lead exceeds the 2 s status refresh, the 500 ms origin tick that
+runs the owner step and a read job's own time. Other compositions keep managed's
+15 s.
 
 The pair is withdrawn from the next publication when the admission changes (low
 power, a session change, a new device proof, a revoked reader or the shutdown

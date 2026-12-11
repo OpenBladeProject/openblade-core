@@ -2,7 +2,10 @@
 //! Worker, Reader and retirement, with a fake keyboard behind the Port.
 use super::super::driver_mode_rig::{DRIVER, FAILED, NORMAL, Rig, status};
 use super::super::*;
-use super::{Cadence, INTERVAL};
+use super::{Cadence, INTERVAL, REQUERY_LEAD};
+
+/// When a read job queries again: the interval less the requery lead.
+const QUERY: Duration = INTERVAL.saturating_sub(REQUERY_LEAD);
 use crate::discovery::performance::{DeviceModeRead, device_mode_tests::keyboard_io_worker};
 use openblade_protocol::{REPORT_LENGTH, device_mode::DeviceMode};
 use serde_json::Value;
@@ -76,7 +79,7 @@ async fn the_query_runs_once_per_interval_and_its_result_is_published_between() 
     let second = rig.observe().await.unwrap();
     assert_eq!(second["keyboardDriverModeActive"], true);
     assert_eq!(rig.io.queries(), 1);
-    rig.advance(INTERVAL - Duration::from_secs(1));
+    rig.advance(QUERY - Duration::from_secs(1));
     assert_eq!(
         rig.observe().await.unwrap()["keyboardDriverModeActive"],
         true
@@ -127,8 +130,9 @@ async fn the_job_start_dates_the_result_and_selects_the_published_mode() {
         true
     );
     assert_eq!(rig.io.queries(), 1);
-    // Just inside the interval from that start, the cached mode is published.
-    rig.advance(INTERVAL - Duration::from_millis(1));
+    // Just inside the query interval from that start, the cached mode is
+    // published.
+    rig.advance(QUERY - Duration::from_millis(1));
     assert_eq!(
         rig.observe().await.unwrap()["keyboardDriverModeActive"],
         true
@@ -365,7 +369,8 @@ fn the_cadence_binds_each_result_to_its_admission_and_interval() {
         assert_eq!(cadence.active(admission(1), now), active);
         let edge = now + INTERVAL - Duration::from_millis(1);
         assert_eq!(cadence.active(admission(1), edge), active);
-        assert!(!cadence.due(admission(1), edge));
+        assert!(!cadence.due(admission(1), now + QUERY - Duration::from_millis(1)));
+        assert_eq!(cadence.due(admission(1), edge), !REQUERY_LEAD.is_zero());
         assert_eq!(cadence.active(admission(1), now + INTERVAL), None);
         assert!(cadence.due(admission(1), now + INTERVAL));
     }
@@ -492,5 +497,98 @@ mod special_keys {
         let rig = confirmed_driver_mode().await;
         rig.source.driver_mode.age(INTERVAL);
         assert_eq!(refresh(&rig), [withheld(), withheld()], "expired");
+    }
+}
+
+/// The capability across the 15 s cadence and the publishers that copy the
+/// latest status (`service-special-key-bindings-v1`).
+#[cfg(feature = "service-special-key-bindings-v1")]
+mod special_key_cadence {
+    use super::*;
+    use serde_json::json;
+
+    fn pair(status: &Value) -> (Value, Value) {
+        (
+            status["capabilities"]["specialKeyBindingsAccess"].clone(),
+            status["capabilities"]["writableSpecialKeySlots"].clone(),
+        )
+    }
+
+    fn queries(rig: &Rig) -> usize {
+        rig.io
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(class, id, _)| (*class, *id) == (0x00, 0x84))
+            .count()
+    }
+
+    /// The lead is the margin before expiry at which a job requeries: not
+    /// earlier, and strictly before the result lapses, with margin over the
+    /// 2 s status refresh and the 500 ms origin tick that runs the owner step.
+    #[test]
+    fn the_requery_lead_leaves_margin_over_the_refresh_and_the_tick() {
+        use super::super::REQUERY_LEAD;
+        assert!(REQUERY_LEAD >= Duration::from_secs(3));
+        assert!(REQUERY_LEAD < INTERVAL);
+    }
+
+    /// A steady Driver mode never publishes a withdrawal: each period a job
+    /// requeries inside the lead, before the held result lapses, and a job
+    /// before the lead sends no query.
+    #[tokio::test]
+    async fn a_steady_driver_mode_is_never_withdrawn_across_cadence_periods() {
+        use super::super::REQUERY_LEAD;
+        let rig = Rig::new();
+        rig.reply(DRIVER);
+        rig.observe().await.unwrap();
+        let start = queries(&rig);
+        assert!(!rig.source.driver_mode_requery_due());
+        for period in 0..6 {
+            // Before the lead: no requery, and the pair stands.
+            rig.source
+                .driver_mode
+                .age(INTERVAL - REQUERY_LEAD - Duration::from_secs(1));
+            assert!(!rig.source.driver_mode_requery_due(), "{period}");
+            rig.source.decorate(&rig.publisher, None).unwrap();
+            assert_eq!(pair(&rig.published()[0]), (json!(2), json!(31)), "{period}");
+            assert_eq!(queries(&rig), start + period, "{period}");
+            // Inside the lead, before the lapse: due, and still published.
+            rig.source.driver_mode.age(Duration::from_secs(1));
+            assert!(rig.source.driver_mode_requery_due(), "{period}");
+            assert_eq!(rig.source.driver_mode_confirmed(), Some(true), "{period}");
+            rig.source.decorate(&rig.publisher, None).unwrap();
+            assert_eq!(pair(&rig.published()[0]), (json!(2), json!(31)), "{period}");
+            // The job requeries and publishes the pair again.
+            let reply = rig.observe().await.unwrap();
+            assert_eq!(pair(&reply), (json!(2), json!(31)), "{period}");
+            assert_eq!(queries(&rig), start + period + 1, "{period}");
+        }
+    }
+
+    /// A publisher that copies the latest status after the confirmation
+    /// lapsed (a Fan Stop or fan-curve message) carries no stale pair.
+    #[tokio::test]
+    async fn a_copy_of_the_latest_status_after_the_lapse_carries_no_stale_pair() {
+        let rig = Rig::new();
+        rig.reply(DRIVER);
+        rig.observe().await.unwrap();
+        let latest = rig.publisher.borrow().active.clone();
+        let live = rig
+            .source
+            .project_special_keys(rig.source.project_public(latest.clone()));
+        assert_eq!(
+            pair(&serde_json::to_value(&live).unwrap()),
+            (json!(2), json!(31))
+        );
+        rig.source.driver_mode.age(INTERVAL);
+        let copied = rig
+            .source
+            .project_special_keys(rig.source.project_public(latest));
+        assert_eq!(
+            pair(&serde_json::to_value(&copied).unwrap()),
+            (Value::Null, json!(0))
+        );
     }
 }

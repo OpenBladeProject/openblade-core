@@ -1235,7 +1235,7 @@ same record for the same state.
   active on a verified state, the native equivalent of managed's open
   `ProductionLightingPort`; otherwise null and 0
   (`capability_record::set_special_keys`, applied by
-  `Snapshot::with_special_keys`, applied in `project_beside_thermal`). It adds no request; see
+  `Snapshot::with_special_keys`, applied last by every publisher through `ReadSource::project_special_keys`). It adds no request; see
   [Native Service special-key binding capability](windows-native-service-special-keys.md).
 
 `ServiceControlRuntimeTests.NativeCapabilityRecordVectors` records the
@@ -1277,7 +1277,7 @@ Known differences from managed:
   it admits flicker between reads.
 - The special-key pair follows the Service's confirmed Driver mode over the
   read source and the retained confirmed state, applied to every publication
-  (`ReadSource::project_beside_thermal`). Managed keeps the pair while its
+  (`ReadSource::project_special_keys`, including the battery and message publishers). Managed keeps the pair while its
   lighting port stays open, so after the 5-second retention window above, or
   when a read finds the mode unconfirmed, native withdraws it where managed
   keeps it, and the Agent's role passes keys through until the next

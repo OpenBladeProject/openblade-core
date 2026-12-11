@@ -24,6 +24,23 @@ use tokio::time::Instant;
 /// Managed `ServicePeriodicObservationLoop.ObservationInterval`.
 pub(in super::super) const INTERVAL: Duration = Duration::from_secs(15);
 
+/// How long before a result expires the next read requeries it. A result is
+/// current for `INTERVAL`, and the maintenance step that refreshes it ran every
+/// `INTERVAL`, so the special-key capability, which follows the confirmed
+/// mode, was withdrawn from each expiry until the step's read finished. With
+/// the capability composed, the owner step is due and a read job queries
+/// `REQUERY_LEAD` earlier: the same read-only 00/84, sent about every 10 s
+/// instead of 15 s. The lead exceeds the 2 s status refresh, the 500 ms origin
+/// tick that runs the step and a read job's own time. Validity is unchanged
+/// (`current`), so an admission change, a Normal or failed read and a real
+/// lapse still withdraw at once. Other compositions keep managed's 15 s.
+pub(in super::super) const REQUERY_LEAD: Duration =
+    if cfg!(feature = "service-special-key-bindings-v1") {
+        Duration::from_secs(5)
+    } else {
+        Duration::ZERO
+    };
+
 #[derive(Clone, Copy)]
 struct Observed {
     admission: ReadAdmission,
@@ -38,7 +55,9 @@ impl Cadence {
     /// Whether a read job under `admission`, starting at `now`, should also
     /// query 00/84.
     pub(super) fn due(&self, admission: ReadAdmission, now: Instant) -> bool {
-        self.current(admission, now).is_none()
+        self.current(admission, now).is_none_or(|observed| {
+            now.saturating_duration_since(observed.at) >= INTERVAL - REQUERY_LEAD
+        })
     }
 
     /// Record what the job that started at `now` read under `admission`. A

@@ -748,24 +748,8 @@ impl GuardedStatus {
         update: super::thermal_mutation::BatteryUpdate,
     ) -> io::Result<()> {
         if let Some(publisher) = &self.inner.publisher {
-            let mut status = update.apply(publisher.borrow().active.clone());
-            // The battery result carries the public facts as they are now
-            // (`ReadSource::project_public`), not as the latest status had them.
-            if let super::mailbox_read::MailboxSource::Reader(reader) = &self.mailbox {
-                status = reader.project_public(status);
-                #[cfg(feature = "service-thermal-mutation-v1")]
-                {
-                    status = reader.derive_writes_blocked(status);
-                }
-            }
-            status.set_observation_revision(
-                publisher
-                    .borrow()
-                    .active
-                    .revision()
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("status revision exhausted"))?,
-            );
+            let applied = update.apply(publisher.borrow().active.clone());
+            let status = rebased_battery_status(publisher, &self.mailbox, applied)?;
             publisher.send_replace(Arc::new(Publication {
                 inactive: status.inactive_mutation(),
                 active: status,
@@ -773,6 +757,38 @@ impl GuardedStatus {
         }
         Ok(())
     }
+}
+/// The status a battery result publishes: the update, already applied to the latest
+/// publication, with the public facts as they are now
+/// (`ReadSource::project_public`), the derived write block and the special-key
+/// capability (`ReadSource::project_special_keys`), at the next revision. The
+/// battery request's reply and the lifecycle's battery notices both publish
+/// through this one step, so neither can skip a projection. It does not pass
+/// `project_beside_thermal`: the update carries its own saved Battery family.
+#[cfg(feature = "service-thermal-mutation-v1")]
+fn rebased_battery_status(
+    publisher: &watch::Sender<Arc<Publication>>,
+    mailbox: &super::mailbox_read::MailboxSource,
+    applied: Snapshot,
+) -> io::Result<Snapshot> {
+    let mut status = applied;
+    if let super::mailbox_read::MailboxSource::Reader(reader) = mailbox {
+        status = reader.project_public(status);
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        {
+            status = reader.derive_writes_blocked(status);
+        }
+        status = reader.project_special_keys(status);
+    }
+    status.set_observation_revision(
+        publisher
+            .borrow()
+            .active
+            .revision()
+            .checked_add(1)
+            .ok_or_else(|| invalid("status revision exhausted"))?,
+    );
+    Ok(status)
 }
 /// Publishes the status a reconciliation of saved intent returned, as a
 /// performance request's is: rebased on the latest publication, projected
@@ -1058,7 +1074,7 @@ impl StatusSource for GuardedStatus {
                 let mut latest = publisher.borrow().active.clone();
                 // The public facts as they are now (`ReadSource::project_public`).
                 if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                    latest = reader.project_public(latest);
+                    latest = reader.project_special_keys(reader.project_public(latest));
                 }
                 publish_next(&publisher, latest.with_status_message(message))?;
             }
@@ -1115,7 +1131,7 @@ impl StatusSource for GuardedStatus {
             if let Some(message) = curved.message {
                 let mut latest = publisher.borrow().active.clone();
                 if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                    latest = reader.project_public(latest);
+                    latest = reader.project_special_keys(reader.project_public(latest));
                 }
                 publish_next(&publisher, latest.with_status_message(message))?;
             }
@@ -1342,23 +1358,8 @@ impl StatusSource for GuardedStatus {
                 if let Some(update) = update {
                     // Only the battery/intent result is rebased after the gate.
                     // Preserve current unrelated facts, diagnostics and witness age.
-                    let mut status = update.apply(publisher.borrow().active.clone());
-                    // The public facts as they are now (`ReadSource::project_public`).
-                    if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
-                        status = reader.project_public(status);
-                        #[cfg(feature = "service-thermal-mutation-v1")]
-                        {
-                            status = reader.derive_writes_blocked(status);
-                        }
-                    }
-                    status.set_observation_revision(
-                        publisher
-                            .borrow()
-                            .active
-                            .revision()
-                            .checked_add(1)
-                            .ok_or_else(|| invalid("status revision exhausted"))?,
-                    );
+                    let applied = update.apply(publisher.borrow().active.clone());
+                    let status = rebased_battery_status(&publisher, &mailbox, applied)?;
                     publisher.send_replace(Arc::new(Publication {
                         inactive: status.inactive_mutation(),
                         active: status.clone(),

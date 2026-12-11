@@ -80,6 +80,7 @@ mod ledger;
 /// Managed `ServicePeriodicObservationLoop.ObservationInterval`, the read
 /// job's own 00/84 cadence.
 pub(in super::super) use super::super::mailbox_read::DRIVER_MODE_INTERVAL as INTERVAL;
+use super::super::mailbox_read::DRIVER_MODE_REQUERY_LEAD as REQUERY_LEAD;
 /// One acquire job from its start: three exchanges with their settles and
 /// checkpoints.
 const JOB_BUDGET: Duration = Duration::from_secs(2);
@@ -519,7 +520,7 @@ impl Runtime {
             keyboard.recovered.set(false);
             return Ok(());
         }
-        keyboard.due.set(Some(now + INTERVAL));
+        keyboard.due.set(Some(now + INTERVAL - REQUERY_LEAD));
         // A step that resolves an intent only reads.
         if resolve {
             return self.resolve_indeterminate(reader, &ledger, now).await;
@@ -602,7 +603,10 @@ impl Runtime {
         // the cadence needs no job (managed reads 00/84 and finds Driver).
         // Subscription refreshes do not run the read job, so otherwise each
         // due step on a verified device runs one.
-        if keyboard.started.get() && reader.driver_mode_confirmed() == Some(true) {
+        if keyboard.started.get()
+            && reader.driver_mode_confirmed() == Some(true)
+            && !reader.driver_mode_requery_due()
+        {
             return Ok(Some(Acquired::Current));
         }
         if self.console_held(reader, &storage)? {
