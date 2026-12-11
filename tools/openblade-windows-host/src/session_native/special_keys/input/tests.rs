@@ -1302,6 +1302,22 @@ fn a_press_that_reached_windows_without_a_hook_decision_is_passed_to_its_end() {
 }
 
 #[test]
+fn an_untouched_slot_passes_an_undecided_press_after_long_uptime() {
+    // PROBE8 with a tick count past 2^31 ms: the untouched slot's time 0 must
+    // not read as a newer press.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    rig.key_at(Device::Rz09_0581, VK_PAGE_UP, true, 0x8000_0032);
+    assert_eq!(rig.drained(), [Slot::M1]);
+    assert_eq!(latch_of(&rig, Slot::M1), PASSED);
+    let mut hook = hook_of(&rig);
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 0x8000_0064)));
+    assert!(!hook(edge_at(VK_PAGE_UP, false, 0x8000_0096)));
+    assert!(rig.drained().is_empty());
+}
+
+#[test]
 fn a_swallowed_press_that_leaks_a_repeat_has_its_release_passed_too() {
     // PROBE8b: the repeat reaches Windows while no hook is installed.
     let rig = Rig::new(Device::Rz09_0581, ALL);

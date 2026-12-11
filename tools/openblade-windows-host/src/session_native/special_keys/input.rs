@@ -324,7 +324,9 @@ impl Shared {
     /// already has down. The same ordering rule as a release.
     fn pass_latch(&self, index: usize, time: u32) {
         let seen = self.latches[index].load(Acquire);
-        if code_of(seen) != PASSED && not_newer(time_of(seen), time) {
+        // A slot no press has touched carries time 0, which a tick count past
+        // 2^31 ms of uptime would read as newer: it orders nothing, so it seeds.
+        if code_of(seen) != PASSED && (seen == 0 || not_newer(time_of(seen), time)) {
             let _ = self.latches[index].compare_exchange(seen, pack(PASSED, time), AcqRel, Acquire);
         }
     }
