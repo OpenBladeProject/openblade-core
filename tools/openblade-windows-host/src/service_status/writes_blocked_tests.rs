@@ -43,6 +43,15 @@ fn every_condition_blocks_alone() {
             false,
         ),
         (
+            "unverified device with a fresh read",
+            {
+                let mut status = read(ON_BATTERY, true);
+                status.device_verified = false;
+                status
+            },
+            false,
+        ),
+        (
             "read retained or unavailable",
             read(ON_BATTERY, false),
             false,

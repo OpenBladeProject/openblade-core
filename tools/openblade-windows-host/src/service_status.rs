@@ -1631,8 +1631,10 @@ pub(crate) struct Snapshot {
     // never wire JSON: Windows reports AC online, and managed's HyperBoost
     // journal is not safe to write beside.
     #[serde(skip)]
+    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     external_power_present: bool,
     #[serde(skip)]
+    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_journal_blocked: bool,
     revision: i64,
     device_verified: bool,

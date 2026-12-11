@@ -764,6 +764,59 @@ fn counted_probes() -> (
     (probes, reads)
 }
 
+/// The journal states native reads map to managed's two blocks: a pending
+/// restore (`restoreState` 2) and any journal that is not absent or
+/// Relinquished (`hyperBoostJournalSafetyBlock`), which also covers a
+/// document managed reads as invalid. An unreadable journal establishes
+/// neither answer.
+#[cfg(feature = "service-hyperboost-v1")]
+#[test]
+fn the_journal_decides_the_restore_and_the_write_block() {
+    use super::super::thermal_mutation::{Pad, Probes};
+    use openblade_platform_windows::controller_presence::{Scan, observe};
+    let observation = observe(
+        Scan::Complete(&[]),
+        Scan::Complete(&[]),
+        None,
+        Scan::Complete(&[]),
+        0,
+    );
+    let host = DeviceMetadata::MatchedHost {
+        model: super::super::thermal_mutation::HYPERBOOST_MODEL.into(),
+        hid: HidMetadata::Candidate,
+    };
+    type Read = io::Result<Option<Vec<u8>>>;
+    type Row = (&'static str, fn() -> Read, Option<bool>, Option<bool>);
+    let rows: [Row; 4] = [
+        ("absent", || Ok(None), Some(false), Some(false)),
+        (
+            "owned",
+            || Ok(Some(br#"{"state": 1}"#.to_vec())),
+            Some(false),
+            Some(true),
+        ),
+        (
+            "restore pending",
+            || Ok(Some(br#"{"state": 2}"#.to_vec())),
+            Some(true),
+            Some(true),
+        ),
+        (
+            "unreadable",
+            || Err(io::Error::other("unreadable")),
+            None,
+            None,
+        ),
+    ];
+    for (name, journal, pending, blocked) in rows {
+        let probes = Probes::new(|_| Pad::Absent, Arc::new(journal));
+        let status =
+            observe_hyperboost(&host, &observation, Some(&probes), &AtomicBool::new(false));
+        assert_eq!(status.restore_pending, pending, "{name}");
+        assert_eq!(status.journal_blocked, blocked, "{name}");
+    }
+}
+
 /// Managed 16139-16145: the blocking controllers are the observation's own
 /// (`Observation::hyperboost_blockers`), in the potential controllers'
 /// spelling and order. A lighting service and the verified updater service

@@ -2172,6 +2172,48 @@ impl Rig {
 fn value(preset: i32, lifetime: u8) -> Value {
     json!({"value":preset,"lifetime":lifetime,"customPerformance":null,"gpuClockTuning":null})
 }
+/// A Fenced mutation record blocks the status the reader projects, whatever
+/// the read it carries: the fold takes the record from the reader itself.
+#[tokio::test]
+async fn a_fenced_record_blocks_a_status_with_a_fresh_read() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    rig.get().await;
+    let fresh = || {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+        crate::service_status::Snapshot::observed_read_only(
+            0,
+            0,
+            true,
+            false,
+            vec![],
+            None,
+            String::new(),
+        )
+        .with_mailbox_read(
+            openblade_domain::thermal_observation::ObservedPerformance::BalancedAutomatic,
+            crate::service_status::ReadConfirmation::new(deadline, || true),
+        )
+    };
+    let blocked = |status: crate::service_status::Snapshot| {
+        serde_json::to_value(status).unwrap()["writesBlocked"].clone()
+    };
+    // Without one-shot controls, nothing else blocks this status.
+    if !cfg!(feature = "service-one-shot-laptop-controls-v1") {
+        assert_eq!(
+            blocked(rig.reader.project_beside_thermal(fresh()).unwrap()),
+            false
+        );
+    }
+    rig.custody.activation_refusal.store(2, Ordering::Release);
+    let result = rig.set(3, value(2, 1)).await;
+    assert_ne!(result["result"]["status"], 1);
+    assert_eq!(
+        blocked(rig.reader.project_beside_thermal(fresh()).unwrap()),
+        true
+    );
+}
 /// `writesBlocked` is a presentation fact, never write authority: with the
 /// last published status reporting it false, a write whose lease no longer
 /// admits it or whose fresh device admission is lost is still refused and sends nothing.
