@@ -1710,6 +1710,19 @@ impl Runtime {
             fresh.verify_health()?;
             let admitted = fresh.authorize().is_some();
             fresh.verify_health()?;
+            // Unsettled rows and HyperBoost ownership, for the flag every status
+            // derives last (the status flag, `Snapshot::with_thermal_write_evidence`).
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            let owned = store.owns_hyperboost();
+            #[cfg(not(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            )))]
+            let owned = false;
+            let base = base.with_thermal_write_evidence(store.pending(), owned);
             if !admitted {
                 // Nothing here reads or writes the device, so a status
                 // outside an admitted capture still shows the saved members.
@@ -2416,7 +2429,6 @@ impl Runtime {
                     .thermal_intent(intent_value.as_ref(), projected, &outcome.message, power)
                     .bind_private_user(&sid)
                     .thermal_provenance(selected_source)
-                    .thermal_write_admission(outcome.status == 1)
             }))
         };
         match project(status) {

@@ -753,6 +753,10 @@ impl GuardedStatus {
             // (`ReadSource::project_public`), not as the latest status had them.
             if let super::mailbox_read::MailboxSource::Reader(reader) = &self.mailbox {
                 status = reader.project_public(status);
+                #[cfg(feature = "service-thermal-mutation-v1")]
+                {
+                    status = reader.derive_writes_blocked(status);
+                }
             }
             status.set_observation_revision(
                 publisher
@@ -1342,6 +1346,10 @@ impl StatusSource for GuardedStatus {
                     // The public facts as they are now (`ReadSource::project_public`).
                     if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                         status = reader.project_public(status);
+                        #[cfg(feature = "service-thermal-mutation-v1")]
+                        {
+                            status = reader.derive_writes_blocked(status);
+                        }
                     }
                     status.set_observation_revision(
                         publisher

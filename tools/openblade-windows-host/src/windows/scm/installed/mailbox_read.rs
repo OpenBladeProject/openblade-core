@@ -2251,7 +2251,7 @@ impl ReadSource {
             }
             source.retain(&observed, started);
             source.decorate(&publisher, None)?;
-            // The reply at revision N carries what publication N carries.
+            // The reply carries the firmware versions publication N carries.
             #[cfg(feature = "service-live-readings-v1")]
             {
                 observed =
@@ -2751,6 +2751,12 @@ impl ReadSource {
         }
         *self.one_shot_pause.borrow_mut() = Some(pause);
     }
+    /// The one derivation of `writesBlocked` (`Snapshot::with_derived_writes_blocked`)
+    /// over this source's mutation record. Every publication that can follow a
+    /// write applies it after its last projection.
+    pub(super) fn derive_writes_blocked(&self, value: Snapshot) -> Snapshot {
+        value.with_derived_writes_blocked(!self.settled())
+    }
     pub(super) fn current_policy(&self, value: Snapshot) -> io::Result<Snapshot> {
         self.lease.verify_integrity()?;
         // The guardian controller's status, before the private projection
@@ -2792,7 +2798,7 @@ impl ReadSource {
         )?;
         // The one fold of every block native derives, before the later
         // projections that add their own (one-shot, Fan Stop).
-        let value = value.with_derived_writes_blocked(!self.settled());
+        let value = self.derive_writes_blocked(value);
         #[cfg(feature = "service-profile-triggers-v1")]
         let value = self.with_drift(value)?;
         #[cfg(feature = "service-performance-shortcut-v1")]
@@ -3236,10 +3242,11 @@ mod tests {
         assert_eq!(json["activePowerSource"], 1);
         // A healthy battery read blocks nothing, except that a composition with
         // one-shot controls and no pending-record store pauses them
-        // (`with_one_shot`).
+        // (`with_one_shot`), and one without a writer has nothing to authorise.
         assert_eq!(
             json["writesBlocked"],
             cfg!(feature = "service-one-shot-laptop-controls-v1")
+                || !cfg!(feature = "service-thermal-mutation-v1")
         );
         assert_eq!(
             json["capabilities"],

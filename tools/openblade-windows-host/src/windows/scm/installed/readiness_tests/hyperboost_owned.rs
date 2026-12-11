@@ -811,3 +811,19 @@ async fn a_pending_one_shot_record_pauses_hyperboost_until_read() {
     assert_eq!(setters(&rig), enable());
     rig.stop_in_hyperboost().await;
 }
+
+/// Owned HyperBoost blocks the flag on external power, whatever else reads
+/// open (`Snapshot::with_derived_writes_blocked`; the flag is never write
+/// authority).
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn owned_hyperboost_on_external_power_blocks_the_flag() {
+    let rig = rig_at(0, 0, FULL, saved_files());
+    let open = fresh_observe(&rig).await;
+    assert_eq!(open["status"]["writesBlocked"], false, "{open}");
+    let entered = rig.hyperboost(1, true).await;
+    assert_eq!(entered["result"]["status"], 1, "{entered}");
+    let owned = fresh_observe(&rig).await;
+    assert_eq!(owned["status"]["writesBlocked"], true, "{owned}");
+    rig.stop_in_hyperboost().await;
+}

@@ -74,10 +74,34 @@ fn every_condition_blocks_alone() {
 }
 
 #[test]
-fn the_fold_only_adds_blocks() {
-    let mut status = read(ON_BATTERY, true);
-    status.writes_blocked = true;
-    assert!(blocked(status, false));
+fn the_fold_replaces_an_earlier_stage_s_value() {
+    // A stage's forced true does not survive a healthy derivation, and a
+    // stage's false does not hide a condition.
+    let mut healthy = read(ON_BATTERY, true);
+    healthy.writes_blocked = true;
+    assert!(!blocked(healthy, false));
+    let mut unsettled = read(ON_BATTERY, true);
+    unsettled.writes_blocked = false;
+    assert!(blocked(unsettled, true));
+}
+
+#[test]
+fn saved_write_evidence_and_owned_hyperboost_block() {
+    let thermal = read(ON_BATTERY, true).with_thermal_write_evidence(true, false);
+    assert!(blocked(thermal, false), "pending thermal row");
+    let battery = read(ON_BATTERY, true).with_battery_write_evidence(true);
+    assert!(blocked(battery, false), "pending battery row");
+    // Owned HyperBoost blocks on unclassified external power even with Windows
+    // AC presence, and not on battery.
+    let external = |owned| {
+        read(EXTERNAL, true)
+            .with_external_power_presence(true)
+            .with_thermal_write_evidence(false, owned)
+    };
+    assert!(!blocked(external(false), false));
+    assert!(blocked(external(true), false), "owned on external power");
+    let on_battery = read(ON_BATTERY, true).with_thermal_write_evidence(false, true);
+    assert!(!blocked(on_battery, false));
 }
 
 #[cfg(feature = "service-hyperboost-v1")]
@@ -125,4 +149,18 @@ fn the_lighting_view_admits_on_a_false_flag_and_refuses_on_a_true_one() {
     };
     assert!(!view(false));
     assert!(view(true));
+}
+
+#[test]
+fn a_status_redacted_for_another_caller_or_with_a_private_family_down_blocks() {
+    let redacted = read(ON_BATTERY, true).redact_private();
+    assert!(blocked(redacted, false), "redacted for another caller");
+    for family in [PrivatePolicyFamily::Thermal, PrivatePolicyFamily::Battery] {
+        let down = read(ON_BATTERY, true).private_policy_unavailable(family);
+        assert!(
+            blocked(down, false),
+            "family {} unavailable",
+            family as usize
+        );
+    }
 }

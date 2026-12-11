@@ -16,10 +16,9 @@
 //! the new source instead of the source of the last 2 s metadata refresh.
 //!
 //! Deviations from managed, each pinned below:
-//! - `writesBlocked` stays true: these publications carry no fresh read
-//!   witness, so the derived fold blocks them (`with_derived_writes_blocked`),
-//!   where managed reports false after the release. The flag is never write
-//!   authority.
+//! - After the destination submission was unresolved, an independent readback
+//!   does not settle the saved row, so `writesBlocked` stays true where managed
+//!   reports false.
 //! - The refused step publishes nothing, so the source shown during the
 //!   conflict is the Windows one (3, any external power) where managed
 //!   retains PluggedIn (0). Native reports only 1 for battery and 3 for any
@@ -84,7 +83,7 @@ fn case<'a>(vectors: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{name}"))
 }
 fn assert_status(status: &Value, row: &Value) {
-    assert_eq!(status["writesBlocked"], true, "{status}");
+    assert_eq!(status["writesBlocked"], row["writesBlocked"], "{status}");
     assert_eq!(
         status["activePowerSource"], row["activePowerSource"],
         "{status}"
@@ -200,6 +199,13 @@ async fn an_unresolved_destination_submission_is_never_replayed() {
     rig.port.state.lock().unwrap().mismatch = false;
     let recovered = &row["recovered"];
     assert_eq!(recovered["performanceSetters"], json!([]), "{row}");
+    // Managed clears its unconfirmed write at that readback. The native saved row
+    // stays pending (`Storage::pending`) and refuses every write until a
+    // reconciliation settles it, so the flag keeps saying so.
+    assert!(rig.storage.pending());
+    let mut recovered = recovered.clone();
+    recovered["writesBlocked"] = json!(true);
+    let recovered = &recovered;
     observe(&rig, 3).await;
     let written = writes(&rig);
     power_notice(&rig);

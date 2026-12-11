@@ -1636,6 +1636,18 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_journal_blocked: bool,
+    // A saved-store row of a thermal or battery write is unsettled (`Storage::pending`),
+    // and native owns HyperBoost (`Storage::owns_hyperboost`): managed
+    // `HasWriteUncertaintyOwner` and its owned-HyperBoost power term.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
+    thermal_write_pending: bool,
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
+    battery_write_pending: bool,
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
+    hyperboost_owned: bool,
     revision: i64,
     device_verified: bool,
     writes_blocked: bool,
@@ -1830,6 +1842,9 @@ impl Snapshot {
             },
             external_power_present: false,
             hyperboost_journal_blocked: false,
+            thermal_write_pending: false,
+            battery_write_pending: false,
+            hyperboost_owned: false,
             revision,
             device_verified: false,
             writes_blocked: true,
@@ -2009,11 +2024,11 @@ impl Snapshot {
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
         self.feature_fields
             .insert("keyboardDriverModeActive".into(), Value::Null);
-        // The read itself blocks nothing. Every other block (an unsettled
-        // record, a HyperBoost journal, unconfirmed power, a pending one-shot,
-        // Fan Stop recovery) is folded in once, when the status is projected
-        // (`with_derived_writes_blocked`); the flag is never write authority.
-        self.writes_blocked = false;
+        // A composition with a writer derives the flag once, when the status is
+        // projected (`with_derived_writes_blocked`): the read itself blocks
+        // nothing. One without a writer has nothing to authorise, so its read
+        // stays blocked.
+        self.writes_blocked = !cfg!(feature = "service-thermal-mutation-v1");
         self.set_public_message("Thermal settings read.");
         self.read_confirmation = Some(confirmation);
         self
@@ -2753,6 +2768,7 @@ impl Snapshot {
     pub(crate) fn redact_private(&self) -> Self {
         let mut result = self.without_private_policy();
         result.diagnostics.caller_denied = true;
+        result.writes_blocked = true;
         result.render_message();
         result
     }
@@ -2788,7 +2804,6 @@ impl Snapshot {
         #[cfg(feature = "service-lighting-policy-v1")]
         result.mask_lighting_preferences();
         result.full_charge_override = false;
-        result.writes_blocked = true;
         result.diagnostics.private = None;
         if let Some(battery) = &mut result.diagnostics.battery {
             battery.request = None;
@@ -2944,34 +2959,60 @@ impl Snapshot {
     /// Managed folds every `WritesBlocked` owner in one publish step
     /// (`PublishStatusUpdateWithPowerBlock`, ServiceControlRuntime.cs
     /// 22597-22610, and the periodic observe, 18513). The native fold is this
-    /// method, applied by `ReadSource::project_beside_thermal` to every status.
-    /// It only adds blocks. The flag is a presentation fact for the Tray and
-    /// the Agents: no native write admission reads it, and each write keeps
-    /// its own fresh exact-device, read, lease, power and journal checks.
+    /// method: it assigns the flag from the status's own evidence, so no
+    /// earlier stage's value survives it, and `ReadSource::project_beside_thermal`
+    /// and the battery publications apply it last among the folds. The flag is
+    /// a presentation fact for the Tray and the Agents: no native write
+    /// admission reads it, and each write keeps its own fresh exact-device,
+    /// read, lease, power and journal checks.
     ///
     /// Blocked when any of these holds:
     /// - the device is not verified;
     /// - the read is retained or unavailable (no fresh read witness);
     /// - a mutation record is Fenced or unsettled (`unsettled`; managed
-    ///   `pendingWriteConfirmations`, `HasWriteUncertaintyOwner`);
+    ///   `pendingWriteConfirmations`, `HasWriteUncertaintyOwner`), or a saved
+    ///   row of a thermal or battery write is unsettled (`Storage::pending`);
     /// - managed's HyperBoost journal is unsafe or a restore is pending
     ///   (`hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending`);
     /// - the power source is unconfirmed (`activePowerSource` 3) and Windows
-    ///   reports no AC (18513, `PublishCompletedUnresolvedPowerClassification`).
+    ///   reports no AC (18513, `PublishCompletedUnresolvedPowerClassification`),
+    ///   or native owns HyperBoost on that power (18513-18515,
+    ///   UnclassifiedExternalPower.cs 180-183);
+    /// - the status is redacted for another caller or a private family is
+    ///   unavailable.
     ///
-    /// A pending one-shot and Fan Stop recovery add their own blocks beside it.
+    /// A pending one-shot and Fan Stop recovery add their own blocks after it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn with_derived_writes_blocked(mut self, unsettled: bool) -> Self {
         const EXTERNAL_UNKNOWN: i32 = 3;
-        self.writes_blocked |= !self.device_verified
+        let external = self.active_power_source == EXTERNAL_UNKNOWN;
+        self.writes_blocked = !self.device_verified
             || !self.has_fresh_mailbox_read()
             || unsettled
+            || self.thermal_write_pending
+            || self.battery_write_pending
             || self.hyperboost_journal_blocked
-            || (self.active_power_source == EXTERNAL_UNKNOWN && !self.external_power_present);
+            || (external && (self.hyperboost_owned || !self.external_power_present))
+            || self.diagnostics.caller_denied
+            || self
+                .diagnostics
+                .private_unavailable
+                .iter()
+                .any(|down| *down);
         self
     }
-    pub(crate) fn thermal_write_admission(mut self, applied: bool) -> Self {
-        self.writes_blocked = !applied || !self.has_fresh_mailbox_read();
+    /// The saved store's unsettled rows and HyperBoost ownership as the
+    /// thermal policy read them for this status (`with_derived_writes_blocked`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn with_thermal_write_evidence(mut self, pending: bool, owned: bool) -> Self {
+        self.thermal_write_pending = pending;
+        self.hyperboost_owned = owned;
+        self
+    }
+    /// The saved store's unsettled rows as the battery policy read them.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn with_battery_write_evidence(mut self, pending: bool) -> Self {
+        self.battery_write_pending = pending;
         self
     }
     pub(crate) fn private_policy_reconciling(mut self, family: PrivatePolicyFamily) -> Self {
@@ -2984,6 +3025,7 @@ impl Snapshot {
     pub(crate) fn private_policy_unavailable(&self, family: PrivatePolicyFamily) -> Self {
         let mut value = self.without_private_policy();
         value.diagnostics.private_unavailable[family as usize] = true;
+        value.writes_blocked = true;
         value.render_message();
         value
     }
@@ -3057,7 +3099,6 @@ impl Snapshot {
         result.diagnostics.private_unavailable[PrivatePolicyFamily::Thermal as usize] = false;
         result.render_message();
         result.read_confirmation = None;
-        result.writes_blocked = true;
         if self.has_fresh_mailbox_read() {
             result.diagnostics.public = self.diagnostics.public.clone();
             result.render_message();
@@ -3073,7 +3114,6 @@ impl Snapshot {
                     .cloned()
                     .unwrap_or(Value::Null),
             );
-            result.writes_blocked = self.writes_blocked;
         }
         if let Some(sid) = self.private_user_sid.as_deref() {
             result = result.bind_private_user(sid);

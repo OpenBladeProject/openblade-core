@@ -156,7 +156,8 @@ async fn verify(rig: &Rig) -> Value {
     assert_eq!(set["result"]["status"], 1, "{set}");
     let status = published(rig).await;
     assert_eq!(status["deviceVerified"], true, "{status}");
-    assert_eq!(status["writesBlocked"], true, "{status}");
+    // The write's own publication carries its fresh read, so the flag is open.
+    assert_eq!(status["writesBlocked"], false, "{status}");
     status
 }
 

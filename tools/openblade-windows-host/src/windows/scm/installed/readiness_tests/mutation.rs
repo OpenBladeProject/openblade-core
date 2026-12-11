@@ -2239,6 +2239,48 @@ async fn an_open_writes_blocked_flag_is_never_write_authority() {
         assert_eq!(rig.port.state.lock().unwrap().writes, writes, "{lost}");
     }
 }
+/// The flag derives from the status's own evidence, last. After an applied
+/// write a healthy status reports it open, on the observation after it and on
+/// the publication the write itself made; another user's projection of the same
+/// publication is redacted and stays blocked.
+#[tokio::test]
+async fn a_healthy_status_after_an_applied_write_reports_writes_open() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    rig.get().await;
+    let observe = |id: &'static str| json!({"operation":"observeState","version":92,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+    let before = rig
+        .request(observe("dddddddd-bbbb-cccc-dddd-000000000011"))
+        .await;
+    assert_eq!(before["status"]["writesBlocked"], false);
+    let result = rig.set(1, value(1, 1)).await;
+    assert_eq!(result["result"]["status"], 1);
+    let published = rig
+        .source
+        .lock()
+        .await
+        .publications()
+        .unwrap()
+        .borrow()
+        .active
+        .clone();
+    assert_eq!(
+        serde_json::to_value(published.project_private(Some(SID))).unwrap()["writesBlocked"],
+        false,
+        "the applied write's own publication"
+    );
+    let foreign = published.project_private(Some("S-1-5-21-999-999-999-1002"));
+    assert_eq!(
+        serde_json::to_value(foreign).unwrap()["writesBlocked"],
+        true,
+        "a foreign projection"
+    );
+    let after = rig
+        .request(observe("dddddddd-bbbb-cccc-dddd-000000000012"))
+        .await;
+    assert_eq!(after["status"]["writesBlocked"], false);
+}
 #[tokio::test]
 async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_publication() {
     let files = MemoryFiles::default();
@@ -3362,7 +3404,12 @@ async fn correction_unknown_external_metadata_preserves_temporary_intent_without
         let response = rig.request(request).await;
         assert_eq!(response["status"]["performanceOverride"]["value"], 2);
         assert_eq!(response["status"]["activePowerSource"], 3);
-        assert_eq!(response["status"]["writesBlocked"], true);
+        // Windows AC is fresh presence for the unclassified source, so a fresh
+        // read opens the controls; a retained or published status has no read.
+        assert_eq!(
+            response["status"]["writesBlocked"],
+            operation != "observeState"
+        );
     }
     rig.metadata.store(1, Ordering::Release);
     // Fresh Windows power agrees with the battery base (`status_query_power`).
@@ -8688,6 +8735,79 @@ async fn battery_v1_only_exact_stale_baseline_waits_nine_reads_with_one_setter()
             assert!(pair[1] - pair[0] >= Duration::from_millis(250));
         }
     }
+    r.stop().await;
+}
+/// An applied battery write publishes through the same derivation as every
+/// status. Its publication carries no read witness, so the derived flag is
+/// blocked until the next observation reads again.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn an_applied_battery_write_publishes_the_derived_flag_without_a_read() {
+    let r = Rig::new(MemoryFiles::default());
+    let observed = fresh_observe(&r).await;
+    assert_eq!(observed["status"]["writesBlocked"], false, "{observed}");
+    assert_eq!(r.set(240, value(1, 1)).await["result"]["status"], 1);
+    let result = r
+        .request(battery_request(
+            1,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent":70}),
+        ))
+        .await;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    let published = r
+        .source
+        .lock()
+        .await
+        .publications()
+        .unwrap()
+        .borrow()
+        .active
+        .clone();
+    assert_eq!(
+        serde_json::to_value(published.project_private(Some(SID))).unwrap()["writesBlocked"],
+        true
+    );
+    r.stop().await;
+}
+/// An unresolved battery submission leaves a saved row pending
+/// (`Storage::pending`): every write is refused, so the flag says so on the
+/// observation and the publication after it, where an open flag would offer
+/// controls that cannot work (managed `HasWriteUncertaintyOwner`).
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn an_unresolved_battery_submission_keeps_writes_blocked() {
+    let r = Rig::new(MemoryFiles::default());
+    let observe = |id: &'static str| json!({"operation":"observeState","version":92,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+    let open = fresh_observe(&r).await;
+    assert_eq!(open["status"]["writesBlocked"], false, "{open}");
+    r.port.state.lock().unwrap().battery_bad_ack = true;
+    let result = r
+        .request(battery_request(
+            1,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent":70}),
+        ))
+        .await;
+    assert_eq!(result["result"]["status"], 2, "{result}");
+    assert!(r.storage.pending());
+    let published = r
+        .source
+        .lock()
+        .await
+        .publications()
+        .unwrap()
+        .borrow()
+        .active
+        .clone();
+    assert_eq!(
+        serde_json::to_value(published.project_private(Some(SID))).unwrap()["writesBlocked"],
+        true
+    );
+    let after = r
+        .request(observe("eeeeeeee-bbbb-cccc-dddd-000000000072"))
+        .await;
+    assert_eq!(after["status"]["writesBlocked"], true, "{after}");
     r.stop().await;
 }
 #[cfg(feature = "service-battery-policy-v1")]
