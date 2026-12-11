@@ -26,7 +26,8 @@ public sealed partial class SpecialKeyActionExecutorTests
         + "preference: the bindings SpecialKeyBindingSource reads from a file holding the text. "
         + "plan: the effects SpecialKeyActionExecutor.ExecuteAsync makes for a bound slot. "
         + "edge: SpecialKeyKeyboardSuppressionState over one device. raw: SpecialKeyRawKeyboardState. "
-        + "hid: RazerBladeSpecialKeyRawHidInput. defaultKey: Rz09_0581DefaultLaptopKeyRawHidInput.";
+        + "hid: RazerBladeSpecialKeyRawHidInput. defaultKey: Rz09_0581DefaultLaptopKeyRawHidInput. "
+        + "override: WindowsReactiveKeyboardSource.ShouldOverrideSpecialKey.";
 
     private static readonly SpecialKeySlot[] AllSlots = Enum.GetValues<SpecialKeySlot>();
 
@@ -38,7 +39,7 @@ public sealed partial class SpecialKeyActionExecutorTests
             ? Path.Combine(AppContext.BaseDirectory, NativeVectors)
             : Path.Combine(output, NativeVectors);
         string[] sections =
-            ["shortcut", "binding", "preference", "plan", "edge", "raw", "hid", "defaultKey"];
+            ["shortcut", "binding", "preference", "plan", "edge", "raw", "hid", "defaultKey", "override"];
         var recorded = new JsonObject { ["comment"] = NativeComment };
         recorded["shortcut"] = NativeShortcutRows();
         recorded["binding"] = NativeBindingRows();
@@ -48,6 +49,7 @@ public sealed partial class SpecialKeyActionExecutorTests
         recorded["raw"] = NativeRawRows();
         recorded["hid"] = NativeHidRows();
         recorded["defaultKey"] = NativeDefaultKeyRows();
+        recorded["override"] = NativeOverrideRows();
 
         var text = new StringBuilder("{\n\"comment\":").Append(recorded["comment"]!.ToJsonString());
         foreach (string section in sections)
@@ -512,6 +514,30 @@ public sealed partial class SpecialKeyActionExecutorTests
         bool Fn,
         SpecialKeySlot[] Admitted,
         SpecialKeySlot[] Overrides);
+
+    private static JsonArray NativeOverrideRows()
+    {
+        var rows = new JsonArray();
+        foreach (RazerBladeInputDeviceKind device in NativeDevices)
+        {
+            foreach (SpecialKeySlot slot in AllSlots)
+            {
+                foreach (bool configured in new[] { false, true })
+                {
+                    rows.Add(new JsonObject
+                    {
+                        ["name"] = $"{device}/{slot}/{(configured ? "configured" : "default")}",
+                        ["device"] = device.ToString(),
+                        ["slot"] = slot.ToString(),
+                        ["configured"] = configured,
+                        ["expect"] = WindowsReactiveKeyboardSource.ShouldOverrideSpecialKey(device, slot, configured),
+                    });
+                }
+            }
+        }
+
+        return rows;
+    }
 
     private static JsonArray NativeEdgeRows()
     {

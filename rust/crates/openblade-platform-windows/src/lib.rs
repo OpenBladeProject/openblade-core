@@ -23,3 +23,5 @@ mod process_snapshot;
 #[cfg(feature = "lighting-reactive-input")]
 pub mod reactive_input;
 pub mod snap_tap;
+#[cfg(feature = "special-key-hook")]
+pub mod special_key_hook;

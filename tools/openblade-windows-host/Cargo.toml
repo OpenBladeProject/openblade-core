@@ -115,12 +115,16 @@ agent-microphone-mute-v1 = [
 ]
 # Current-user special keys (managed SpecialKeyBindingSource and
 # SpecialKeyActionExecutor): the per-user binding file and the typed Service
-# requests a bound key sends. This stage has no input hook, so nothing queues a
-# press yet, and the native Service admits no key, so it acts on nothing. It
-# touches no hardware and issues only requests the Service already serves, but
-# it is the client of an unadmitted Service composition and its input stage is
-# unfinished, so packaging refuses an image that carries it.
-agent-special-keys-v1 = ["native-agent-entry-compile-check"]
+# requests a bound key sends, and the input stage that names a press: the
+# shared keyboard Raw Input sink and a low-level hook of its own. The native
+# Service admits no key yet, so it acts on nothing. It touches no hardware and
+# issues only requests the Service already serves, but it is the client of an
+# unadmitted Service composition, so packaging refuses an image that carries it.
+agent-special-keys-v1 = [
+    "native-agent-entry-compile-check",
+    "openblade-platform-windows/lighting-reactive-input",
+    "openblade-platform-windows/special-key-hook",
+]
 native-agent-entry-compile-check = ["windows-sys/Win32_System_RemoteDesktop"]
 cpu-worker-fixture = []
 scratch-writer-fence = []

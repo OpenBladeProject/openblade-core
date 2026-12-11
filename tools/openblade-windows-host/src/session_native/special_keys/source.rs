@@ -19,6 +19,7 @@ use std::{
 };
 
 use openblade_domain::special_keys::Slot;
+use tokio::sync::watch;
 
 use super::bindings::{Bindings, MAXIMUM_BYTES, Unreadable, parse};
 
@@ -28,11 +29,22 @@ pub(super) const POLL: Duration = Duration::from_secs(1);
 pub(super) const MAXIMUM_RETRY: Duration = Duration::from_secs(30);
 
 /// The bindings the file holds now, shared by the reader and the executor.
-#[derive(Default)]
 pub(crate) struct Bound {
     bindings: Mutex<Bindings>,
     /// `Bindings::driver_mode_slots`, readable without the lock.
     driver_slots: AtomicU8,
+    /// The same set, for the input stage to learn that it changed.
+    changes: watch::Sender<u8>,
+}
+
+impl Default for Bound {
+    fn default() -> Self {
+        Self {
+            bindings: Mutex::default(),
+            driver_slots: AtomicU8::new(0),
+            changes: watch::channel(0).0,
+        }
+    }
 }
 
 impl Bound {
@@ -45,14 +57,19 @@ impl Bound {
     }
 
     /// Managed `ShouldHandleInDriverMode(slot)`, without the lock.
-    #[allow(dead_code)] // The input stage's hook asks this; the first stage has no hook.
     pub(crate) fn overrides(&self, slot: Slot) -> bool {
         self.driver_slots.load(Relaxed) & slot.flag() != 0
     }
 
+    pub(super) fn subscribe(&self) -> watch::Receiver<u8> {
+        self.changes.subscribe()
+    }
+
     pub(super) fn replace(&self, bindings: Bindings) {
-        self.driver_slots
-            .store(bindings.driver_mode_slots(), Relaxed);
+        let slots = bindings.driver_mode_slots();
+        self.driver_slots.store(slots, Relaxed);
+        self.changes
+            .send_if_modified(|current| std::mem::replace(current, slots) != slots);
         *self.bindings() = bindings;
     }
 }

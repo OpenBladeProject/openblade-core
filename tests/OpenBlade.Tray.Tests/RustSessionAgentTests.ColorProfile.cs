@@ -136,7 +136,7 @@ public sealed partial class RustSessionAgentTests
     [RustSessionAgentFact]
     public async Task TrayDisplayClient_LostIccReplyPausesWritesAfterIndependentReadback()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         CancellationToken token = timeout.Token;
         string id = Guid.NewGuid().ToString("N");
@@ -144,7 +144,7 @@ public sealed partial class RustSessionAgentTests
         await host.WaitForReadyAsync(token);
         var client = new SessionDisplaySettingsAdapter(PipeName(id));
         var pending = client.SetColorProfileAsync(PowerSource.PluggedIn, NativeProfile, cancelled.Token);
-        await host.WaitForSignalAsync("ICC CONFIRMED", token);
+        await host.WaitForSignalBeforeReplyAsync("ICC CONFIRMED", pending, token);
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
 

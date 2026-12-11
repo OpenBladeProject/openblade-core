@@ -493,6 +493,8 @@ fn key(device: KeyboardModel, make_code: u16, observed: i64) -> Event<KeyboardMo
         device,
         make_code,
         flags: 0,
+        virtual_key: 0,
+        message_time: 0,
         observed,
     })
 }

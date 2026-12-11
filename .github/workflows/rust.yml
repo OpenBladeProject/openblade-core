@@ -373,6 +373,19 @@ jobs:
           cargo test --locked -p openblade-platform-windows --features lighting-reactive-input --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-platform-windows --features lighting-reactive-input --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The special keys' low-level hook: its lifecycle, owner, stop and
+      # reinstall run over a scripted Win32 surface, and no test installs a hook.
+      # Both features together prove the two modules build and test side by side.
+      - name: Test and lint the special-key hook
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($features in @('special-key-hook', 'lighting-reactive-input,special-key-hook')) {
+            cargo test --locked -p openblade-platform-windows --features $features --target ${{ matrix.target }}
+            cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
+          }
+
       - name: Test the macOS discovery pilot
         if: runner.os == 'macOS'
         run: |

@@ -1,12 +1,12 @@
 //! Selected installed special-keys role: managed `SpecialKeyBindingSource`
 //! and `SpecialKeyActionExecutor`. The signed-in user's session owns the
-//! current-user preference file and, in a later stage, the keyboard input that
-//! names a pressed key; this Agent role keeps the bindings current and runs
+//! current-user preference file and the keyboard input that names a pressed
+//! key; this Agent role keeps the bindings current and runs
 //! the bound action of a press as the typed Service requests the Service
 //! already serves (AGENTS.md architecture rules 1 and 2). It touches no
 //! hardware.
 //!
-//! This stage is the part of managed's special keys that needs no input hook:
+//! The parts of managed's special keys:
 //! - `bindings` and `source`: the per-user binding file and its reader.
 //! - `status`: which keys the Service lets the Agent bind (managed
 //!   `IsSpecialKeyInputAdmitted`). The native Service publishes a slot only
@@ -21,9 +21,8 @@
 //!   the other reporting roles', and the binding file is read on a thread of
 //!   its own, so neither a slow Service nor a slow disk holds up the other, and
 //!   neither holds up a press.
-//!
-//! The input stage (the keyboard hook, Raw Input and the Fn-layer reports that
-//! name a press) is not part of this stage; nothing queues a press yet.
+//! - `input`: the input stage that names a press: the keyboard hook, Raw Input
+//!   and the Fn-layer reports, over the platform crate's shared sink.
 use std::{io, sync::Arc, time::Duration};
 
 use openblade_platform_windows::agent_diagnostics::{
@@ -49,6 +48,7 @@ use source::{Bound, DiskFile, File, Outcome, Poller};
 
 mod bindings;
 mod feed;
+mod input;
 mod plan;
 mod source;
 mod status;
@@ -99,6 +99,28 @@ pub(in crate::session_native) async fn run(
     // The reader ends with the transport as well as with the Agent: a role
     // that ended on its own must not leave a thread polling.
     let (retire, retired) = watch::channel(false);
+    let input = {
+        let (feed, bound, mut stop, mut retired) = (
+            Arc::clone(&feed),
+            Arc::clone(&bound),
+            stop.clone(),
+            retired.clone(),
+        );
+        async move {
+            let shared = Arc::new(input::Shared::default());
+            tokio::select! {
+                result = input::supervise(
+                    &feed,
+                    &bound,
+                    &shared,
+                    input::Windows,
+                    &mut stop,
+                    |notice| record(Event::SpecialKeys(notice)),
+                ) => result,
+                () = stopped(&mut retired) => Ok(()),
+            }
+        }
+    };
     let reader = read_bindings(
         Poller::new(DiskFile(path), Arc::clone(&bound)),
         stop.clone(),
@@ -114,8 +136,8 @@ pub(in crate::session_native) async fn run(
         let _ = retire.send(true);
         result
     };
-    let (transport, reader) = tokio::join!(transport, reader);
-    transport.and(reader)
+    let (transport, reader, input) = tokio::join!(transport, reader, input);
+    transport.and(reader).and(input)
 }
 
 async fn transport(

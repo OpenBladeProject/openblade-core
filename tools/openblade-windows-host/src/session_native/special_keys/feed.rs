@@ -38,12 +38,23 @@ pub(crate) enum Refused {
     Full,
 }
 
-#[derive(Default)]
 struct State {
     admission: Option<Admission>,
     queue: VecDeque<Slot>,
     /// A press was refused for lack of room since this was last asked.
     dropped: bool,
+}
+
+/// The queue is created at its bound, so a press never grows it: `Feed::press`
+/// also runs inside the low-level hook's callback.
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            admission: None,
+            queue: VecDeque::with_capacity(CAPACITY),
+            dropped: false,
+        }
+    }
 }
 
 pub(crate) struct Feed {
@@ -121,13 +132,11 @@ impl Feed {
     }
 
     /// Whether the status admits `slot`, without the lock.
-    #[allow(dead_code)] // The input stage's hook asks this; the first stage has no hook.
     pub(crate) fn admits(&self, slot: Slot) -> bool {
         self.slots.load(Relaxed) & slot.flag() != 0
     }
 
     /// The exact model the status admits, without the lock.
-    #[allow(dead_code)] // The input stage's hook asks this; the first stage has no hook.
     pub(crate) fn device(&self) -> Option<Device> {
         match self.device.load(Relaxed) {
             1 => Some(Device::Rz09_0581),
@@ -137,7 +146,6 @@ impl Feed {
     }
 
     /// A press of `slot`, called from the input stage's thread.
-    #[allow(dead_code)] // The input stage calls it; the first stage has no input.
     pub(crate) fn press(&self, slot: Slot) -> Result<(), Refused> {
         {
             let mut state = self.state();

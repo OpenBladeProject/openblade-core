@@ -22,7 +22,7 @@ public sealed partial class RustSessionAgentTests
         Assert.Equal(clean, await File.ReadAllTextAsync(path, token));
 
         var selection = client.SetColorProfileAsync(PowerSource.PluggedIn, NativeProfile, cancellation.Token);
-        await original.WaitForSignalAsync("ICC ADMISSION", token);
+        await original.WaitForSignalBeforeReplyAsync("ICC ADMISSION", selection, token);
         Assert.Contains("\"operation\":\"icc\"", await File.ReadAllTextAsync(path, token));
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => selection);
@@ -52,7 +52,7 @@ public sealed partial class RustSessionAgentTests
         await original.WaitForReadyAsync(token);
         string clean = await File.ReadAllTextAsync(path, token);
         var selection = client.SetColorProfileAsync(PowerSource.PluggedIn, NativeProfile, cancellation.Token);
-        await original.WaitForSignalAsync("ICC CONFIRMED", token);
+        await original.WaitForSignalBeforeReplyAsync("ICC CONFIRMED", selection, token);
         string pending = await File.ReadAllTextAsync(path, token);
         Assert.Contains("\"operation\":\"icc\"", pending);
         cancellation.Cancel();
