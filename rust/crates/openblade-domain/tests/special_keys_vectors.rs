@@ -10,7 +10,7 @@ use openblade_domain::{
     function_row::Device,
     special_keys::{
         SLOT_COUNT, Slot, Suppression, default_laptop_trigger, fn_layer_trigger, parse_shortcut,
-        raw_keyboard_trigger,
+        raw_keyboard_trigger, should_override,
     },
 };
 use serde_json::Value;
@@ -200,5 +200,21 @@ fn default_key_rows_match_managed() {
             let got = default_laptop_trigger(&hex(text(report)), &mut gaming, &mut microphone);
             assert_eq!(got, slot_or_none(want), "{name} report {index}");
         }
+    }
+}
+
+#[test]
+fn override_rows_match_managed() {
+    let rows = section("override");
+    // Every model, slot and binding state managed was asked about.
+    assert!(rows.len() >= 60, "{}", rows.len());
+    for row in rows {
+        let name = text(&row["name"]);
+        let got = should_override(
+            device(text(&row["device"])),
+            slot(text(&row["slot"])),
+            row["configured"].as_bool().unwrap(),
+        );
+        assert_eq!(got, row["expect"].as_bool().unwrap(), "{name}");
     }
 }

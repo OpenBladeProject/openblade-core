@@ -54,6 +54,11 @@ lighting-input = []
 # The current-user keyboard input sink of the key-triggered lighting role: a
 # message-only window registered for observe-only keyboard Raw Input.
 lighting-reactive-input = ["windows-sys/Win32_UI_Input"]
+# The current-user low-level keyboard hook of the special-keys role: its own
+# thread and owner token, a lock-free decision per physical edge, and a
+# reinstall request for a hook Windows removed. It needs no windows-sys feature
+# beyond the base set.
+special-key-hook = []
 
 foreground-watcher = ["windows-sys/Win32_UI_Accessibility"]
 foreground-watcher-replay = ["foreground-watcher"]

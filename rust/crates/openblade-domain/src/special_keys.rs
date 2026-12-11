@@ -320,6 +320,13 @@ fn named_key(token: &str) -> Option<u16> {
     })
 }
 
+/// Managed `WindowsReactiveKeyboardSource.ShouldOverrideSpecialKey`: a key the
+/// bindings hand to the driver, and M4 of the RZ09-0528 whatever they say. The
+/// Raw Input and the Raw HID paths both ask it.
+pub fn should_override(device: Option<Device>, slot: Slot, configured: bool) -> bool {
+    configured || (device == Some(Device::Rz09_0528) && slot == Slot::M4)
+}
+
 /// Page Up and Page Down, the keyboard edges M1 and M2 send to Windows.
 pub const VK_PAGE_UP: u32 = 0x21;
 pub const VK_PAGE_DOWN: u32 = 0x22;
