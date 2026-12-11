@@ -376,10 +376,12 @@ set, while this pair's laptop-control journal row is unsettled (managed
 `RequiresReconciliation`) and while a fan job or fan row is unsettled (managed
 `FanStopController.BlocksOrdinaryHardware`). In the native Service the fan row
 is the same per-user journal, so the fan check guards a fan job that has not
-joined; the step then does not wait for the lane. Without a fresh
-exact-device read (`ReadSource::driver_mode_verified`) the step publishes
-`null`, writes nothing, resets the recovery latch (managed
-`TryGetVerifiedDevice` false) and stays due.
+joined; the step then does not wait for the lane. Without a verified device
+(`ReadSource::driver_mode_verified`, the published verification's own rule)
+the step publishes `null`, sends nothing, resets the recovery latch (managed
+`TryGetVerifiedDevice` false) and stays due. Its acquire also waits, due, for
+a read within 5 s (`ReadSource::fresh_device_read`), which the Service's
+periodic verification read supplies within 15 s.
 
 Write admission is a deliberate deviation from managed. Each job captures the
 console user's ordinary write admission, the same candidate the lifecycle tick
@@ -1284,10 +1286,12 @@ Known differences from managed:
   confirmation.
 - `deviceVerified` follows the retained read on every publication, a
   subscription refresh and `getStatus` included, while the read admission it
-  was confirmed under holds (`ReadSource::project_device`). Managed keeps it
-  across session, power and suspend notices and transient read failures;
-  native withdraws it at those notices, in low power and when the 5-second
-  window passes. See
+  was confirmed under holds (`ReadSource::project_device`). The Service owes
+  itself a read-only observation every 15 s while no client reads more often,
+  and at once under a new read admission, and withdraws the verification on
+  the third read in a row that brings back nothing. Managed keeps it across
+  session, power and suspend notices and transient read failures; native
+  withdraws it at those notices until the next read, and in low power. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
 
 #### Diagnostic export (read-only)
