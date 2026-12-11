@@ -249,7 +249,10 @@ ManualCurve intent (a profile rule, a lifecycle tick, or startup after a
 restart). Entry writes both fans at 5400 RPM, the state pair first over
 Automatic fans, as managed's explicit request and restart recovery do.
 Saved performance under a manual fan intent is stored for the return to
-Automatic, as under Fixed.
+Automatic, as under Fixed. A reconciliation over a running curve, such as a
+later rule report, whose saved curve and class equal the ones the live curve
+owner wrote finds the fans matching, as managed `FanModeMatches` does: it
+writes no fan setter, and the loop keeps stepping.
 
 The readiness serve loop starts one run every second
 (`fan_curve_loop.rs`, managed `ServiceFanCurveLoop`). A run writes only
@@ -257,14 +260,19 @@ while all of these hold: the low-power gate is clear and no lifecycle
 transition is pending; Fan Stop holds no fans; the in-process fan owner is
 a v4 curve record with its targets, owned and not released; the session's
 startup is settled and its store is not pending; the drift tracker owns the
-manual fans and status confirms them; HyperBoost is not active; no
-potential controller is named; and the power source is not battery. It
+manual fans and the reader's last thermal observation confirms them and
+confirms HyperBoost inactive; no potential controller is named; and the
+power source is not battery. The confirmed fans and HyperBoost come from
+that retained observation, as managed's retained confirmed state does, not
+from the publication, which drops them 5 s after its read while a client
+subscribes; each step reads firmware again under its own admission. It
 samples both temperatures outside the operation gate, bounded to 2 s, and
 decides safety on the raw sample: a missing CPU reading, a missing GPU
 reading without power-down evidence, CPU at or above 95 C or GPU at or
 above 87 C forces both fans to 5400 RPM with managed's fail-safe message. Otherwise the filtered sample (5 s smoothing, 3 C falling
 deadband) selects the targets the saved curve gives, resolved afresh from
-saved settings. Targets equal to the owner's are not rewritten.
+saved settings. Targets equal to the owner's are not rewritten; a fail-safe
+maximum the fans already run still publishes its message.
 
 A step is an ordinary fan write (`Runtime::apply_fan_locked`): a
 reconciliation of saved intent at the external classes, under the gate
@@ -287,10 +295,15 @@ the closed step scope does not refuse it.
 Deviations from managed:
 
 - Managed hands curve fans back to Automatic when the curve stops being
-  admitted, on battery included. Native has no fan recipe on battery, so the
-  loop writes nothing there and the fans keep their last targets until
-  external power returns, the saved intent changes, or Stop or a low-power
-  boundary hands them back.
+  admitted, on battery included. Native has no fan recipe on battery, and
+  the 0581's vendor battery path writes Balanced DC (`06/00`), a state pair
+  native does not admit ([fan power-source policy](fan-power-source-policy.md)).
+  On battery the loop therefore writes nothing and the fans keep their last
+  curve targets. An explicit Automatic request stores its intent and writes
+  nothing, and Stop and a low-power boundary keep the owner's evidence and
+  report the hand-back unconfirmed. External power resumes the curve, and a
+  hand-back then succeeds. Admitting a battery hand-back needs its own
+  evidence review.
 - A run that gets no sample within 2 s writes nothing. Once no sample has
   arrived for 10 s, the run treats the CPU as unavailable and writes the
   fail-safe maximum. Managed's source always answers.
@@ -298,8 +311,10 @@ Deviations from managed:
   reconciliation of saved intent.
 - The halt ends at any fresh owner the loop did not make, a reconciliation's
   curve entry included, where managed names an explicit fan action.
-- A step refused between its two setters, by Stop for example, can leave one
-  channel at the new target until the next step or the hand-back.
+- A step stopped between its two setters, by Stop for example, leaves one
+  channel at the new target and its journal row unsettled. The loop halts,
+  and Stop refuses to hand the fans back ("Fan submission remains
+  unresolved at Stop.") until a read-only reconciliation settles the row.
 
 Validation is offline: injected temperatures, the scripted mutation fixture
 and held test clocks (`readiness_tests/fan_curve_loop.rs`). No hardware
