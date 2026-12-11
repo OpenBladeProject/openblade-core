@@ -1310,8 +1310,7 @@ has a freshness window and no low-power gate; native uses the Windows AC state
 of the latest status, with no window. A saved row stays pending until a write
 reconciles it, where managed clears its unconfirmed write at an independent
 readback, so the flag stays true longer than managed's after an unresolved
-submission. A battery publication takes its pending evidence from the status it
-rebases, which the retained battery policy refreshes at the next status.
+submission. Battery publications read the same fence live.
 
 #### Power change after conflicting adapter classes
 

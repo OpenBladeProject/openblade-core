@@ -1402,6 +1402,17 @@ type PermitRef = Arc<dyn crate::discovery::performance::mutation::Permit>;
 type IntentFn = Rc<dyn Fn(Snapshot) -> io::Result<Snapshot>>;
 #[cfg(feature = "service-thermal-mutation-v1")]
 type ExpiryFn = Rc<dyn Fn() -> Option<Instant>>;
+/// What the saved store holds that refuses every write: an unsettled journal
+/// row, and whether native owns HyperBoost (`ReadSource::write_fence`).
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[derive(Clone, Copy)]
+pub(super) struct WriteFence {
+    pub(super) pending: bool,
+    pub(super) owns_hyperboost: bool,
+}
+/// The runtime's cached store as a fence, or `None` before it has captured one.
+#[cfg(feature = "service-thermal-mutation-v1")]
+type FenceFn = Rc<dyn Fn() -> Option<WriteFence>>;
 /// The public machine facts the runtime decides at each status (`retain_public`).
 #[cfg(feature = "service-lighting-policy-v1")]
 type PublicFn = Rc<dyn Fn(Snapshot) -> Snapshot>;
@@ -1486,6 +1497,8 @@ pub(super) struct ReadSource {
     battery_intent: Rc<RefCell<Option<IntentFn>>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     battery_expiry: Rc<RefCell<Option<ExpiryFn>>>,
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    write_fence: Rc<std::cell::OnceCell<FenceFn>>,
     // The public facts every view carries whichever user's policy is
     // retained (`project_public`): the lighting renderer ownership.
     #[cfg(feature = "service-lighting-policy-v1")]
@@ -1640,6 +1653,8 @@ impl ReadSource {
             battery_intent: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_expiry: Rc::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            write_fence: Rc::default(),
             #[cfg(feature = "service-lighting-policy-v1")]
             public: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
@@ -2755,7 +2770,60 @@ impl ReadSource {
     /// over this source's mutation record. Every publication that can follow a
     /// write applies it after its last projection.
     pub(super) fn derive_writes_blocked(&self, value: Snapshot) -> Snapshot {
-        value.with_derived_writes_blocked(!self.settled())
+        let fence = self.write_fence();
+        value
+            .with_write_fence(fence.pending, fence.owns_hyperboost)
+            .with_derived_writes_blocked(!self.settled())
+    }
+    /// The runtime's fence, installed once as it is composed
+    /// (`Runtime::retain_write_fence`), like the public projection: no request
+    /// replaces it, so every status carries it, including the first after a
+    /// restart.
+    pub(super) fn retain_write_fence(&self, fence: FenceFn) {
+        assert!(
+            self.write_fence.set(fence).is_ok(),
+            "the write fence is installed once"
+        );
+    }
+    /// The fence of the cached store; before the first capture, of the durable
+    /// journal composition already reads (`with_mutation`), so a restarted
+    /// Service blocks from its first status. An unreadable journal blocks.
+    fn write_fence(&self) -> WriteFence {
+        self.write_fence
+            .get()
+            .and_then(|fence| fence())
+            .unwrap_or_else(|| self.journal_fence())
+    }
+    fn journal_fence(&self) -> WriteFence {
+        let Ok(journal) = self.lease.journal_read_release(false) else {
+            return WriteFence {
+                pending: true,
+                owns_hyperboost: false,
+            };
+        };
+        let journal = journal.unwrap_or_default();
+        let pending = crate::thermal_history::rows_with_owners(&journal, |_, _| Ok(())).map_or(
+            true,
+            |(_, last, _)| {
+                last.is_some_and(|entry| {
+                    !openblade_domain::thermal_mutation::settled(entry.progress)
+                })
+            },
+        );
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        let owns_hyperboost = crate::thermal_history::hyperboost_owned(&journal).unwrap_or(false);
+        #[cfg(not(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )))]
+        let owns_hyperboost = false;
+        WriteFence {
+            pending,
+            owns_hyperboost,
+        }
     }
     pub(super) fn current_policy(&self, value: Snapshot) -> io::Result<Snapshot> {
         self.lease.verify_integrity()?;
@@ -3156,6 +3224,10 @@ mod tests {
         releases: AtomicUsize,
     }
     impl ReadCustody for InjectedCustody {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        fn journal_read_release(&self, _: bool) -> io::Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
         fn authorize(&self) -> Option<ReadAdmission> {
             self.live.load(Ordering::Acquire).then_some(self.proof)
         }

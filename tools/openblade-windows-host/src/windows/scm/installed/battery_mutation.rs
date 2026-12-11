@@ -562,7 +562,6 @@ impl Runtime {
             verify_retained_failure(&retained.fatal)?;
             retained.fresh.verify_health()?;
             let base = base.without_battery_observation();
-            let base = base.with_battery_write_evidence(retained.storage.pending());
             let source_warning = warning.lock().map_err(|_| io::ErrorKind::Other)?.clone();
             let source_warning = if let Some(cause) = release_deferred.get() {
                 Some(cause.compose(source_warning.as_deref().unwrap_or_default()))

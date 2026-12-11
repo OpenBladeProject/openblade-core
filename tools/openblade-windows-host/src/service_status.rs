@@ -1641,10 +1641,7 @@ pub(crate) struct Snapshot {
     // `HasWriteUncertaintyOwner` and its owned-HyperBoost power term.
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
-    thermal_write_pending: bool,
-    #[serde(skip)]
-    #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
-    battery_write_pending: bool,
+    write_pending: bool,
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_owned: bool,
@@ -1842,8 +1839,7 @@ impl Snapshot {
             },
             external_power_present: false,
             hyperboost_journal_blocked: false,
-            thermal_write_pending: false,
-            battery_write_pending: false,
+            write_pending: false,
             hyperboost_owned: false,
             revision,
             device_verified: false,
@@ -2989,8 +2985,7 @@ impl Snapshot {
         self.writes_blocked = !self.device_verified
             || !self.has_fresh_mailbox_read()
             || unsettled
-            || self.thermal_write_pending
-            || self.battery_write_pending
+            || self.write_pending
             || self.hyperboost_journal_blocked
             || (external && (self.hyperboost_owned || !self.external_power_present))
             || self.diagnostics.caller_denied
@@ -3001,18 +2996,12 @@ impl Snapshot {
                 .any(|down| *down);
         self
     }
-    /// The saved store's unsettled rows and HyperBoost ownership as the
-    /// thermal policy read them for this status (`with_derived_writes_blocked`).
+    /// The write fence the saved store holds for this status: an unsettled
+    /// row, and native-owned HyperBoost (`ReadSource::write_fence`).
     #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(crate) fn with_thermal_write_evidence(mut self, pending: bool, owned: bool) -> Self {
-        self.thermal_write_pending = pending;
+    pub(crate) fn with_write_fence(mut self, pending: bool, owned: bool) -> Self {
+        self.write_pending = pending;
         self.hyperboost_owned = owned;
-        self
-    }
-    /// The saved store's unsettled rows as the battery policy read them.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(crate) fn with_battery_write_evidence(mut self, pending: bool) -> Self {
-        self.battery_write_pending = pending;
         self
     }
     pub(crate) fn private_policy_reconciling(mut self, family: PrivatePolicyFamily) -> Self {

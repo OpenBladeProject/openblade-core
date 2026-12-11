@@ -1604,8 +1604,11 @@ impl Rig {
             .bind(&files, if journal.is_some() { 'b' } else { 'a' });
         #[cfg(feature = "service-one-shot-laptop-controls-v1")]
         custody.laptop.bind(&files);
+        // Every rig reads the journal its files hold, empty before a first write
+        // (the write fence reads it before the first capture); a restarted one
+        // also scripts failures.
+        *custody.journal.lock().unwrap() = Some(files.clone());
         if let Some(failures) = journal {
-            *custody.journal.lock().unwrap() = Some(files.clone());
             *custody.journal_failures.lock().unwrap() = failures.into();
         }
         let persisted = files.clone();
@@ -8770,6 +8773,54 @@ async fn an_applied_battery_write_publishes_the_derived_flag_without_a_read() {
     );
     r.stop().await;
 }
+
+/// One fence source covers every writer: an unsettled fan row left by an
+/// unresolved second setter fences writes, so the observation after it reports
+/// the flag set (`ReadSource::write_fence`), and the refused write sends nothing.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn an_unresolved_fan_submission_keeps_writes_blocked() {
+    let r = fan_rig(2, 0);
+    let open = fresh_observe(&r).await;
+    assert_eq!(open["status"]["writesBlocked"], false, "{open}");
+    r.port.state.lock().unwrap().corrupt_ack = Some(2);
+    let out = r.request(fan_request(104, Some(1), 3700)).await;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    assert!(r.storage.pending());
+    let after = r
+        .request(json!({"operation":"observeState","version":92,"requestId":"ffffffff-bbbb-cccc-dddd-000000000201","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .await;
+    assert_eq!(after["success"], true, "{after}");
+    assert_eq!(after["status"]["writesBlocked"], true, "{after}");
+    let writes = r.port.state.lock().unwrap().writes;
+    assert_ne!(r.set(105, value(1, 1)).await["result"]["status"], 1);
+    assert_eq!(r.port.state.lock().unwrap().writes, writes);
+}
+
+/// A restarted Service over a pending row blocks from its first status, before
+/// any request has captured a store, and keeps blocking after refused requests.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_restart_over_a_pending_row_blocks_from_the_first_status() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let r = Rig::new(files);
+    r.get().await;
+    r.port.state.lock().unwrap().battery_bad_ack = true;
+    let result = r
+        .request(battery_request(1, "setBatteryProtection", json!(false)))
+        .await;
+    assert_eq!(result["result"]["status"], 2, "{result}");
+    let restarted = Rig::restarted(r.files.clone());
+    assert!(restarted.storage.pending());
+    let first = fresh_observe(&restarted).await;
+    assert_eq!(first["status"]["writesBlocked"], true, "{first}");
+    let refused = restarted.set(5, value(1, 1)).await;
+    assert_ne!(refused["result"]["status"], 1);
+    let again = fresh_observe(&restarted).await;
+    assert_eq!(again["status"]["writesBlocked"], true, "{again}");
+}
+
 /// An unresolved battery submission leaves a saved row pending
 /// (`Storage::pending`): every write is refused, so the flag says so on the
 /// observation and the publication after it, where an open flag would offer
@@ -11120,3 +11171,36 @@ mod fan_stop;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_guardian.rs"]
 mod fan_stop_guardian;
+
+/// A journal the custody cannot read blocks the first status of a restarted
+/// Service (`ReadSource::write_fence`).
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_restart_over_an_unreadable_journal_blocks() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    // Every read of the journal fails, the seed's and the fence's.
+    let restarted = Rig::restarted_failing(files, (0..20).map(|_| denied()).collect());
+    let first = fresh_observe(&restarted).await;
+    assert_eq!(first["status"]["writesBlocked"], true, "{first}");
+    restarted.stop().await;
+}
+
+/// The cached store answers once a request has captured it: a journal that
+/// stops reading after an applied write does not block a healthy status.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_captured_store_answers_the_fence_without_the_journal() {
+    let r = Rig::new(MemoryFiles::default());
+    assert_eq!(fresh_observe(&r).await["status"]["writesBlocked"], false);
+    assert_eq!(r.set(250, value(1, 1)).await["result"]["status"], 1);
+    r.custody
+        .journal_failures
+        .lock()
+        .unwrap()
+        .extend((0..50).map(|_| io::Error::from(io::ErrorKind::PermissionDenied)));
+    let after = fresh_observe(&r).await;
+    assert_eq!(after["status"]["writesBlocked"], false, "{after}");
+    r.stop().await;
+}

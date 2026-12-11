@@ -177,8 +177,8 @@ async fn a_failed_journal_read_is_retried_once_before_the_first_job() {
 #[tokio::test]
 async fn an_unreadable_journal_seeds_nothing_and_reads_still_run() {
     let (r, _) = possibly_submitted_battery_write(407).await;
-    let restarted = Rig::new(r.files.clone());
-    assert!(ReadCustody::journal_read_release(&*restarted.custody, false).is_err());
+    let unreadable = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let restarted = Rig::restarted_failing(r.files.clone(), vec![unreadable(), unreadable()]);
     assert_eq!(restarted.port.free_transactions(), 254);
     assert_eq!(fresh_observe(&restarted).await["success"], true);
 }

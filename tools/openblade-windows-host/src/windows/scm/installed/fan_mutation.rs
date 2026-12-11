@@ -1636,16 +1636,7 @@ impl Runtime {
         // readings to automatic Fan Stop's power boundary.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         self.report_fan_stop_power(&captured.0);
-        #[cfg(any(
-            feature = "service-keyboard-driver-mode-v1",
-            all(
-                feature = "service-hyperboost-v1",
-                feature = "service-profile-triggers-v1"
-            )
-        ))]
-        {
-            *self.captured.borrow_mut() = Some(captured.0.clone());
-        }
+        *self.captured.borrow_mut() = Some(captured.0.clone());
         Ok(captured)
     }
 

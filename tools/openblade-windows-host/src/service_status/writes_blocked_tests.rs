@@ -87,20 +87,18 @@ fn the_fold_replaces_an_earlier_stage_s_value() {
 
 #[test]
 fn saved_write_evidence_and_owned_hyperboost_block() {
-    let thermal = read(ON_BATTERY, true).with_thermal_write_evidence(true, false);
+    let thermal = read(ON_BATTERY, true).with_write_fence(true, false);
     assert!(blocked(thermal, false), "pending thermal row");
-    let battery = read(ON_BATTERY, true).with_battery_write_evidence(true);
-    assert!(blocked(battery, false), "pending battery row");
     // Owned HyperBoost blocks on unclassified external power even with Windows
     // AC presence, and not on battery.
     let external = |owned| {
         read(EXTERNAL, true)
             .with_external_power_presence(true)
-            .with_thermal_write_evidence(false, owned)
+            .with_write_fence(false, owned)
     };
     assert!(!blocked(external(false), false));
     assert!(blocked(external(true), false), "owned on external power");
-    let on_battery = read(ON_BATTERY, true).with_thermal_write_evidence(false, true);
+    let on_battery = read(ON_BATTERY, true).with_write_fence(false, true);
     assert!(!blocked(on_battery, false));
 }
 

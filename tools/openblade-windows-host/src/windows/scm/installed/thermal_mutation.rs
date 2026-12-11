@@ -825,13 +825,6 @@ pub(super) struct Runtime {
     // captures are serialized by the gate, and every store recovers the last
     // row of the one custody journal when it opens, so this store has seen
     // every row, whichever user wrote it.
-    #[cfg(any(
-        feature = "service-keyboard-driver-mode-v1",
-        all(
-            feature = "service-hyperboost-v1",
-            feature = "service-profile-triggers-v1"
-        )
-    ))]
     captured: Rc<RefCell<Option<Arc<Storage>>>>,
     // Keyboard Driver-mode ownership, held in memory (`keyboard`).
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1181,13 +1174,6 @@ impl Runtime {
             temporary_event: Rc::default(),
             fan_pending: Rc::default(),
             settled_pins: Arc::default(),
-            #[cfg(any(
-                feature = "service-keyboard-driver-mode-v1",
-                all(
-                    feature = "service-hyperboost-v1",
-                    feature = "service-profile-triggers-v1"
-                )
-            ))]
             captured: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             keyboard: Rc::default(),
@@ -1201,11 +1187,38 @@ impl Runtime {
             #[cfg(test)]
             entered: Rc::default(),
         };
+        runtime.retain_write_fence(mailbox);
         #[cfg(feature = "service-lighting-policy-v1")]
         runtime.retain_public_status(mailbox);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
         runtime.publish_gpu_clock_lane(mailbox);
         runtime
+    }
+    /// Registers the write fence on the Reader: the cached store's unsettled
+    /// row and HyperBoost ownership, for the flag every status derives
+    /// (`ReadSource::write_fence`).
+    pub(in super::super) fn retain_write_fence(&self, mailbox: &MailboxSource) {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return;
+        };
+        let captured = self.captured.clone();
+        reader.retain_write_fence(Rc::new(move || {
+            let store = captured.borrow().clone()?;
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            let owns_hyperboost = store.owns_hyperboost();
+            #[cfg(not(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            )))]
+            let owns_hyperboost = false;
+            Some(super::mailbox_read::WriteFence {
+                pending: store.pending(),
+                owns_hyperboost,
+            })
+        }));
     }
     /// Reads the low-power gate from `probe` (`Runtime::low_power`). Test
     /// composition wires its rig's lifecycle here; it may be set once.
@@ -1307,6 +1320,7 @@ impl Runtime {
     #[cfg(not(test))]
     pub(super) fn native(origin: Arc<Origin>, mailbox: &MailboxSource) -> Self {
         let runtime = Self::native_parts(origin, mailbox);
+        runtime.retain_write_fence(mailbox);
         #[cfg(feature = "service-lighting-policy-v1")]
         runtime.retain_public_status(mailbox);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -1590,13 +1604,6 @@ impl Runtime {
             temporary_event: Rc::default(),
             fan_pending: Rc::default(),
             settled_pins: Arc::default(),
-            #[cfg(any(
-                feature = "service-keyboard-driver-mode-v1",
-                all(
-                    feature = "service-hyperboost-v1",
-                    feature = "service-profile-triggers-v1"
-                )
-            ))]
             captured: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             keyboard: Rc::default(),
@@ -1710,19 +1717,6 @@ impl Runtime {
             fresh.verify_health()?;
             let admitted = fresh.authorize().is_some();
             fresh.verify_health()?;
-            // Unsettled rows and HyperBoost ownership, for the flag every status
-            // derives last (the status flag, `Snapshot::with_thermal_write_evidence`).
-            #[cfg(all(
-                feature = "service-hyperboost-v1",
-                feature = "service-profile-triggers-v1"
-            ))]
-            let owned = store.owns_hyperboost();
-            #[cfg(not(all(
-                feature = "service-hyperboost-v1",
-                feature = "service-profile-triggers-v1"
-            )))]
-            let owned = false;
-            let base = base.with_thermal_write_evidence(store.pending(), owned);
             if !admitted {
                 // Nothing here reads or writes the device, so a status
                 // outside an admitted capture still shows the saved members.

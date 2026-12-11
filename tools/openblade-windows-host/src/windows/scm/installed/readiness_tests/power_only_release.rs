@@ -15,10 +15,14 @@
 //! per epoch, before it reconciles, so the destination's publication carries
 //! the new source instead of the source of the last 2 s metadata refresh.
 //!
+//! At-rest publications carry no fresh read witness, so they report the flag
+//! set whatever the row holds; the rows below compare the flag on a status that
+//! carries a read, and the one deviation on the observation reply.
+//!
 //! Deviations from managed, each pinned below:
 //! - After the destination submission was unresolved, an independent readback
-//!   does not settle the saved row, so `writesBlocked` stays true where managed
-//!   reports false.
+//!   does not settle the saved row, so the observation reply keeps
+//!   `writesBlocked` true where managed reports false.
 //! - The refused step publishes nothing, so the source shown during the
 //!   conflict is the Windows one (3, any external power) where managed
 //!   retains PluggedIn (0). Native reports only 1 for battery and 3 for any
@@ -212,6 +216,12 @@ async fn an_unresolved_destination_submission_is_never_replayed() {
     origin_tick(&rig).await;
     assert_eq!(writes(&rig), written);
     assert_status(&published(&rig).await, recovered);
+    // The deviation is on the observation: a read carries the fence the saved row
+    // holds, where the retained publication above is blocked for want of a read.
+    let reply = rig
+        .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000903","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .await;
+    assert_eq!(reply["status"]["writesBlocked"], true, "{reply}");
     abandon(&rig).await;
 }
 
