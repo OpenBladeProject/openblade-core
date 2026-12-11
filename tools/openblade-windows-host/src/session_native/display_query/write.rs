@@ -307,6 +307,32 @@ impl Writer {
         )
     }
 
+    /// Blocking: one function-row display brightness step as the complete
+    /// admitted brightness operation, including its record, on the same
+    /// gate, checkpoint and brightness owner as `set_brightness`.
+    #[cfg(openblade_function_row_brightness)]
+    pub(super) fn step_brightness(
+        &self,
+        brightness: &SharedBrightness,
+        direction: openblade_platform_windows::function_row_hook::executor::Direction,
+        canceled: &std::sync::atomic::AtomicBool,
+    ) -> io::Result<(super::brightness_write::WriteOutcome, Option<u8>)> {
+        let _turn = self.turn(true)?;
+        super::brightness_write::step_brightness(
+            &mut self.host.clone(),
+            brightness,
+            &self.recovery,
+            direction,
+            canceled,
+        )
+    }
+
+    /// Whether the display feature is stopping; its fence then admits no write.
+    #[cfg(openblade_function_row_brightness)]
+    pub(super) fn stopping(&self) -> bool {
+        *self.host.stop.borrow()
+    }
+
     /// Blocking: the complete admitted HDR operation, including its record.
     #[cfg(feature = "agent-display-hdr-write-v1")]
     pub(super) fn set_hdr(

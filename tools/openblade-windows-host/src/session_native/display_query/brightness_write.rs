@@ -6,6 +6,10 @@
 //! power generation and panel topology after preparation. Every admitted
 //! operation records its certainty before returning, even when the client,
 //! deadline or Stop has already abandoned the reply.
+//!
+//! The function row's display brightness keys (`step_brightness`) run the
+//! same operation with a step in place of a level, so the panel has one WMI
+//! writer, one write gate and one recovery checkpoint.
 #[cfg(test)]
 use super::write::explicit_read;
 #[cfg(test)]
@@ -19,7 +23,8 @@ use super::{
 use crate::session_native::power_admission::PowerContext;
 use openblade_platform_windows::{
     brightness::{
-        BrightnessError, BrightnessOutcome, BrightnessTarget, NativeFailure, SubmissionFence,
+        BrightnessError, BrightnessOutcome, BrightnessRequest, BrightnessTarget, NativeFailure,
+        SubmissionFence,
     },
     display::{InternalDisplayTopology, read_internal_display},
 };
@@ -74,19 +79,67 @@ pub(super) fn set_brightness<F: CheckpointFile>(
     request: SetBrightness,
     canceled: &AtomicBool,
 ) -> io::Result<WriteOutcome> {
+    operate(
+        host,
+        brightness,
+        recovery,
+        Some(request.expected_power_source),
+        BrightnessRequest::SetPercent(request.percent),
+        canceled,
+    )
+    .map(|(outcome, _)| outcome)
+}
+
+/// A function-row display brightness key: managed
+/// `WmiDisplayBrightnessController.AdjustAsync`, one step of at least ten
+/// points to the next supported level in `direction` (the shared WMI policy's
+/// `StepDown` and `StepUp`), as the complete manual operation of
+/// `set_brightness`. A key names no power source, as managed checks none, so
+/// any trusted manual context admits it. Returns the reply and the level the
+/// panel was confirmed at when this step changed it.
+#[cfg(openblade_function_row_brightness)]
+pub(super) fn step_brightness<F: CheckpointFile>(
+    host: &mut impl WriteHost,
+    brightness: &SharedBrightness,
+    recovery: &Mutex<Recovery<F>>,
+    direction: openblade_platform_windows::function_row_hook::executor::Direction,
+    canceled: &AtomicBool,
+) -> io::Result<(WriteOutcome, Option<u8>)> {
+    use openblade_platform_windows::function_row_hook::executor::Direction;
+    let request = match direction {
+        Direction::Decrease => BrightnessRequest::StepDown,
+        Direction::Increase => BrightnessRequest::StepUp,
+    };
+    operate(host, brightness, recovery, None, request, canceled)
+}
+
+/// The admitted manual operation of both: `expected` is the request's power
+/// source, or `None` to admit any trusted manual context. Returns the reply
+/// and the level a successful write confirmed, if it changed the panel.
+fn operate<F: CheckpointFile>(
+    host: &mut impl WriteHost,
+    brightness: &SharedBrightness,
+    recovery: &Mutex<Recovery<F>>,
+    expected: Option<u8>,
+    request: BrightnessRequest,
+    canceled: &AtomicBool,
+) -> io::Result<(WriteOutcome, Option<u8>)> {
     let power = host.power();
     if let Some(refused) = begin(recovery, Fields::BRIGHTNESS, PAUSED, power, || {
         host.query(brightness, canceled)
     })? {
-        return Ok(WriteOutcome {
-            status: Status::Blocked,
-            error: Some(refused.error),
-            state: refused.state,
-        });
+        return Ok((
+            WriteOutcome {
+                status: Status::Blocked,
+                error: Some(refused.error),
+                state: refused.state,
+            },
+            None,
+        ));
     }
 
     // Admitted manual operation: whatever happens next, record its certainty.
-    let attempt = attempt(host, brightness, request, power, canceled);
+    let attempt = attempt(host, brightness, expected, request, power, canceled);
     let (status, error, confirmed, fatal) = match attempt {
         Ok((status, error, confirmed)) => (status, error, confirmed, None),
         Err((submitted, error)) => {
@@ -131,11 +184,14 @@ pub(super) fn set_brightness<F: CheckpointFile>(
     lock(recovery)?.complete(status, &state);
     match fatal {
         Some(error) => Err(error),
-        None => Ok(WriteOutcome {
-            status,
-            error,
-            state,
-        }),
+        None => Ok((
+            WriteOutcome {
+                status,
+                error,
+                state,
+            },
+            confirmed.filter(|_| status == Status::Succeeded),
+        )),
     }
 }
 
@@ -146,12 +202,17 @@ pub(super) type Attempt = Result<(Status, Option<&'static str>, Option<u8>), (bo
 fn attempt(
     host: &mut impl WriteHost,
     brightness: &SharedBrightness,
-    request: SetBrightness,
+    expected: Option<u8>,
+    request: BrightnessRequest,
     power: Option<PowerContext>,
     canceled: &AtomicBool,
 ) -> Attempt {
-    match (power, power_refusal(power, request.expected_power_source)) {
-        (Some(power), None) => admitted(host, brightness, request.percent, power, canceled),
+    let refusal = match expected {
+        Some(expected) => power_refusal(power, expected),
+        None => power.is_none().then_some(UNCONFIRMED_POWER),
+    };
+    match (power, refusal) {
+        (Some(power), None) => admitted(host, brightness, request, power, canceled),
         (_, refusal) => Ok((Status::Blocked, refusal.or(Some(UNCONFIRMED_POWER)), None)),
     }
 }
@@ -161,7 +222,7 @@ fn attempt(
 pub(super) fn admitted(
     host: &mut impl WriteHost,
     brightness: &SharedBrightness,
-    percent: u8,
+    request: BrightnessRequest,
     power: PowerContext,
     canceled: &AtomicBool,
 ) -> Attempt {
@@ -173,7 +234,7 @@ pub(super) fn admitted(
     let result = brightness
         .lock()
         .map_err(|_| (false, io::Error::other("brightness owner state failed")))?
-        .apply(percent, target, fence, canceled)
+        .apply(request, target, fence, canceled)
         .map_err(|error| (false, error))?;
     Ok(match result {
         // Nothing was submitted: the worker's own read is the confirmation,

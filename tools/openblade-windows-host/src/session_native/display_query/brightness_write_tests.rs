@@ -59,6 +59,8 @@ enum Mode {
 
 struct Wmi {
     percent: Mutex<u8>,
+    /// The panel's supported levels, as WMI reports them.
+    levels: Mutex<Vec<u8>>,
     mode: Mutex<Mode>,
     /// Native setter invocations, whether or not the fence admitted them.
     setters: AtomicUsize,
@@ -78,6 +80,7 @@ impl Wmi {
     fn new(percent: u8, mode: Mode) -> Arc<Self> {
         Arc::new(Self {
             percent: Mutex::new(percent),
+            levels: Mutex::new(LEVELS.into()),
             mode: Mutex::new(mode),
             setters: AtomicUsize::new(0),
             submitted: AtomicUsize::new(0),
@@ -110,7 +113,7 @@ impl WmiBrightnessNative for Native {
         Ok(vec![ReadingRow {
             instance: Some(instance()),
             percent: Some(*self.0.percent.lock().unwrap()),
-            levels: Some(LEVELS.into()),
+            levels: Some(self.0.levels.lock().unwrap().clone()),
             data_failure: None,
         }])
     }
@@ -768,4 +771,215 @@ fn fatal_reply_query_records_the_submitted_write_before_failing() {
     let record = rig.file.record();
     assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
     assert!(!flag(&record, "UncertainHdr"));
+}
+
+/// The function row's display brightness keys: one step through the same
+/// manual operation, gate and checkpoint as `setBrightness`.
+#[cfg(openblade_function_row_brightness)]
+mod step {
+    use super::*;
+    use openblade_platform_windows::function_row_hook::executor::Direction::{
+        self, Decrease, Increase,
+    };
+
+    impl Rig {
+        fn step(&self, host: &mut Host, direction: Direction) -> (WriteOutcome, Option<u8>) {
+            step_brightness(
+                host,
+                &self.owner,
+                &self.recovery,
+                direction,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+        }
+    }
+
+    /// Managed `WmiDisplayBrightnessController.SelectAdjacentLevel` cases
+    /// (`FunctionRowActionExecutorTests`): the current level, the panel's
+    /// levels, the direction and the level managed selects (`None` for null).
+    fn managed_cases() -> Vec<(u8, Vec<u8>, Direction, Option<u8>)> {
+        let coarse = vec![0, 25, 50, 75, 100];
+        let dense: Vec<u8> = (0..=100).collect();
+        vec![
+            (50, coarse.clone(), Decrease, Some(25)),
+            (50, coarse.clone(), Increase, Some(75)),
+            (60, coarse.clone(), Decrease, Some(50)),
+            (60, coarse.clone(), Increase, Some(75)),
+            (92, dense.clone(), Decrease, Some(82)),
+            (92, dense, Increase, Some(100)),
+            (
+                5,
+                vec![0, 1, 2, 3, 4, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+                Decrease,
+                Some(0),
+            ),
+            (
+                96,
+                vec![0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 96, 97, 98, 99, 100],
+                Increase,
+                Some(100),
+            ),
+            (0, coarse.clone(), Decrease, None),
+            (100, coarse, Increase, None),
+        ]
+    }
+
+    #[test]
+    fn a_step_selects_the_level_managed_selects() {
+        for (current, levels, direction, expected) in managed_cases() {
+            let rig = Rig::new(current, Mode::Apply, Memory::default());
+            *rig.wmi.levels.lock().unwrap() = levels.clone();
+            let mut host = Host::admitted(1);
+            let (outcome, changed) = rig.step(&mut host, direction);
+            let case = format!("{current} {levels:?} {direction:?}");
+            assert_eq!(
+                (outcome.status, outcome.error),
+                (Status::Succeeded, None),
+                "{case}"
+            );
+            assert_eq!(changed, expected, "{case}");
+            assert_eq!(rig.submitted(), usize::from(expected.is_some()), "{case}");
+            assert_eq!(
+                outcome.state.brightness(),
+                Some(expected.unwrap_or(current)),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_step_is_a_recorded_manual_operation_under_any_trusted_power() {
+        // A key names no power source: each trusted manual context admits it,
+        // including manual external power.
+        for source in [0, 1, 2, 3] {
+            let rig = Rig::new(25, Mode::Apply, Memory::default());
+            let mut host = Host::admitted(source);
+            let (outcome, changed) = rig.step(&mut host, Increase);
+            assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+            assert_eq!(host.fence_checks.load(Ordering::SeqCst), 1);
+            // Begin and complete both reached durable storage.
+            assert_eq!(rig.file.writes.load(Ordering::SeqCst), 2);
+            let record = rig.file.record();
+            assert!(flag(&record, "ManualHold"));
+            assert!(!flag(&record, "AutomaticWritesPaused"));
+            assert!(!flag(&record, "UncertainBrightness"));
+        }
+    }
+
+    #[test]
+    fn a_refused_step_never_reaches_the_setter() {
+        // No trusted power context.
+        let rig = Rig::new(25, Mode::Apply, Memory::default());
+        let mut host = Host::admitted(1);
+        host.power = None;
+        let (outcome, changed) = rig.step(&mut host, Increase);
+        assert_eq!(
+            (outcome.status, outcome.error, changed),
+            (Status::Blocked, Some(UNCONFIRMED_POWER), None)
+        );
+        // The checkpoint could not be saved.
+        let file = Memory::legacy(1);
+        file.allow.store(0, Ordering::SeqCst);
+        let rig = Rig::new(25, Mode::Apply, file);
+        let mut host = Host::admitted(1);
+        let (outcome, _) = rig.step(&mut host, Increase);
+        assert_eq!(
+            (outcome.status, outcome.error),
+            (Status::Blocked, Some(CHECKPOINT))
+        );
+        assert_eq!(host.fence_checks.load(Ordering::SeqCst), 0);
+        // The fence refused after preparation (Origin, session, power or Stop).
+        let rig = Rig::new(25, Mode::Apply, Memory::default());
+        let mut host = Host::admitted(1);
+        host.admit = false;
+        let (outcome, _) = rig.step(&mut host, Decrease);
+        assert_eq!(
+            (outcome.status, outcome.error),
+            (Status::Blocked, Some(STALE))
+        );
+        // Canceled before submission (the hook run stopped).
+        let (outcome, _) = step_brightness(
+            &mut Host::admitted(1),
+            &rig.owner,
+            &rig.recovery,
+            Decrease,
+            &AtomicBool::new(true),
+        )
+        .unwrap();
+        assert_eq!(
+            (outcome.status, outcome.error),
+            (Status::Blocked, Some(CANCELED))
+        );
+        assert_eq!(rig.submitted(), 0);
+        assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
+    }
+
+    #[test]
+    fn an_unconfirmed_step_pauses_every_brightness_write_until_an_explicit_read() {
+        for mode in [Mode::Timeout, Mode::Ignore] {
+            let rig = Rig::new(25, mode, Memory::default());
+            let mut host = Host::admitted(1);
+            let (outcome, changed) = rig.step(&mut host, Increase);
+            assert_eq!(
+                (outcome.status, outcome.error, changed),
+                (Status::Indeterminate, Some(UNCONFIRMED), None)
+            );
+            let record = rig.file.record();
+            assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
+
+            // Neither a key nor a manual setBrightness replays or submits.
+            *rig.wmi.mode.lock().unwrap() = Mode::Apply;
+            let (blocked, _) = rig.step(&mut host, Increase);
+            assert_eq!(blocked.error, Some(PAUSED));
+            assert_eq!(rig.set(&mut host, 1, 100).unwrap().error, Some(PAUSED));
+            assert_eq!(rig.submitted(), 1);
+
+            // Restart: the durable checkpoint keeps the key paused.
+            let restarted = Rig::new(25, Mode::Apply, rig.file.clone());
+            let (blocked, _) = restarted.step(&mut host, Increase);
+            assert_eq!(blocked.error, Some(PAUSED));
+            assert_eq!(restarted.setters(), 0);
+
+            // An explicit read through the same worker reopens it.
+            let read = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
+            explicit_read(&rig.owner, &rig.recovery, &read).unwrap();
+            let (outcome, changed) = rig.step(&mut host, Increase);
+            assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+            assert_eq!(rig.submitted(), 2, "one new step, never a replay");
+        }
+    }
+
+    #[test]
+    fn a_manual_write_left_unresolved_pauses_the_keys() {
+        let rig = Rig::new(25, Mode::Ignore, Memory::default());
+        let mut host = Host::admitted(2);
+        assert_eq!(
+            rig.set(&mut host, 2, 75).unwrap().status,
+            Status::Indeterminate
+        );
+        let (blocked, changed) = rig.step(&mut host, Decrease);
+        assert_eq!(
+            (blocked.status, blocked.error, changed),
+            (Status::Blocked, Some(PAUSED), None)
+        );
+        assert_eq!(rig.setters(), 1);
+    }
+
+    #[test]
+    fn a_lost_worker_after_submission_is_fatal_and_recorded() {
+        let rig = Rig::new(25, Mode::Panic, Memory::default());
+        let mut host = Host::admitted(1);
+        let error = step_brightness(
+            &mut host,
+            &rig.owner,
+            &rig.recovery,
+            Increase,
+            &AtomicBool::new(false),
+        )
+        .err()
+        .expect("worker loss is fatal");
+        assert_eq!(error.to_string(), "brightness worker disconnected");
+        assert!(rig.recovery.lock().unwrap().unresolved().brightness);
+    }
 }

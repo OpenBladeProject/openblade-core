@@ -236,7 +236,13 @@ impl ProfileHost for WindowsHost {
         admitted: PowerContext,
         canceled: &AtomicBool,
     ) -> brightness_write::Attempt {
-        brightness_write::admitted(self, brightness, percent, admitted, canceled)
+        brightness_write::admitted(
+            self,
+            brightness,
+            openblade_platform_windows::brightness::BrightnessRequest::SetPercent(percent),
+            admitted,
+            canceled,
+        )
     }
 }
 

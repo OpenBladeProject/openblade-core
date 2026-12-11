@@ -27,6 +27,8 @@ use tokio::{
 };
 #[cfg(feature = "agent-display-automation-v1")]
 mod automation;
+#[cfg(openblade_function_row_brightness)]
+mod brightness_port;
 #[cfg(feature = "agent-display-brightness-write-v1")]
 mod brightness_write;
 #[cfg(feature = "agent-display-color-write-v1")]
@@ -46,6 +48,8 @@ mod refresh_write;
 mod write;
 #[cfg(feature = "agent-display-automation-v1")]
 pub(super) use automation::Automation;
+#[cfg(openblade_function_row_brightness)]
+pub(super) use brightness_port::{BrightnessPort, StepOutcome};
 #[cfg(feature = "agent-display-brightness-write-v1")]
 use brightness_write::{SetBrightness, WriteOutcome};
 #[cfg(feature = "agent-display-color-write-v1")]
@@ -402,6 +406,16 @@ struct WindowsSupplier {
     brightness: observation::SharedBrightness,
     #[cfg(openblade_display_write)]
     writer: write::Writer,
+    /// The function row's route to this writer, withdrawn before the drain.
+    #[cfg(openblade_function_row_brightness)]
+    published: Option<brightness_port::Publication>,
+}
+impl WindowsSupplier {
+    /// Publish this writer and brightness owner to the function row.
+    #[cfg(openblade_function_row_brightness)]
+    fn publish(&mut self, port: &Arc<BrightnessPort>) {
+        self.published = Some(port.publish(self.writer.clone(), self.brightness.clone()));
+    }
 }
 impl Supplier for WindowsSupplier {
     async fn acquire(&mut self, canceled: Arc<AtomicBool>) -> io::Result<Snapshot> {
@@ -486,6 +500,9 @@ impl Supplier for WindowsSupplier {
             .map_err(|_| io::Error::other("display write worker failed"))?
     }
     async fn drain(&mut self) -> io::Result<()> {
+        // No function-row key may start on an owner being closed.
+        #[cfg(openblade_function_row_brightness)]
+        self.published.take();
         observation::drain_brightness(self.brightness.clone()).await
     }
 }
@@ -501,12 +518,22 @@ pub(super) async fn run(
     stop: watch::Receiver<bool>,
     #[cfg(openblade_display_write)] power: super::power_admission::PowerAdmission,
     #[cfg(feature = "agent-display-automation-v1")] automation: Automation,
+    #[cfg(openblade_function_row_brightness)] port: Arc<BrightnessPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     let endpoint = Endpoint::current_user_display().map_err(diagnostics::listener)?;
     let _claim = endpoint.claim().map_err(diagnostics::claim)?;
     #[cfg(feature = "agent-display-automation-v1")]
-    return run_automated(&origin, &endpoint, stop, power, automation).await;
+    return run_automated(
+        &origin,
+        &endpoint,
+        stop,
+        power,
+        automation,
+        #[cfg(openblade_function_row_brightness)]
+        &port,
+    )
+    .await;
     #[cfg(not(feature = "agent-display-automation-v1"))]
     {
         let mut stop = stop;
@@ -520,7 +547,11 @@ pub(super) async fn run(
                     .await
                     .map_err(|_| io::Error::other("display recovery load failed"))?
             },
+            #[cfg(openblade_function_row_brightness)]
+            published: None,
         };
+        #[cfg(openblade_function_row_brightness)]
+        supplier.publish(&port);
         run_connections(
             &mut stop,
             &mut supplier,
@@ -547,6 +578,7 @@ async fn run_automated(
     mut stop: watch::Receiver<bool>,
     power: super::power_admission::PowerAdmission,
     automation: Automation,
+    #[cfg(openblade_function_row_brightness)] port: &Arc<BrightnessPort>,
 ) -> io::Result<()> {
     let (local, local_stop) = watch::channel(false);
     let brightness = observation::SharedBrightness::default();
@@ -557,7 +589,14 @@ async fn run_automated(
         local_stop.clone(),
     );
     let applier = writer.applier(brightness.clone());
-    let mut supplier = WindowsSupplier { brightness, writer };
+    let mut supplier = WindowsSupplier {
+        brightness,
+        writer,
+        #[cfg(openblade_function_row_brightness)]
+        published: None,
+    };
+    #[cfg(openblade_function_row_brightness)]
+    supplier.publish(port);
     let mut serving_stop = local_stop.clone();
     let mut automation_stop = local_stop;
     let result = {

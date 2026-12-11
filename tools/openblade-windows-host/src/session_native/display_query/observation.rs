@@ -331,12 +331,13 @@ impl BrightnessOwner {
         Ok(result)
     }
 
-    /// One fenced manual write on the same feature-owned worker as queries.
-    /// A busy worker (a prior call still retiring) refuses without submitting.
+    /// One fenced manual write on the same feature-owned worker as queries:
+    /// a level, or a step from the current one. A busy worker (a prior call
+    /// still retiring) refuses without submitting.
     #[cfg(feature = "agent-display-brightness-write-v1")]
     pub(super) fn apply(
         &mut self,
-        percent: u8,
+        request: openblade_platform_windows::brightness::BrightnessRequest,
         target: openblade_platform_windows::brightness::BrightnessTarget,
         fence: Arc<dyn openblade_platform_windows::brightness::SubmissionFence>,
         canceled: &AtomicBool,
@@ -346,7 +347,7 @@ impl BrightnessOwner {
             openblade_platform_windows::brightness::BrightnessFailure,
         >,
     > {
-        use openblade_platform_windows::brightness::{BrightnessFailure, BrightnessRequest};
+        use openblade_platform_windows::brightness::BrightnessFailure;
         if self.closed {
             return Err(io::Error::other("brightness owner is closed"));
         }
@@ -368,12 +369,7 @@ impl BrightnessOwner {
             .worker
             .as_mut()
             .expect("owned worker")
-            .apply_target_fenced(
-                BrightnessRequest::SetPercent(percent),
-                target,
-                fence,
-                || canceled.load(Ordering::Acquire),
-            );
+            .apply_target_fenced(request, target, fence, || canceled.load(Ordering::Acquire));
         Ok(result)
     }
 

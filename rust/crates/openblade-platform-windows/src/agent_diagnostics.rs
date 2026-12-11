@@ -237,6 +237,18 @@ pub enum FunctionRowNotice {
         clean: bool,
         error: Option<crate::function_row_hook::HookError>,
     },
+    /// A display brightness key changed nothing because the Agent's display
+    /// brightness write was not serving.
+    DisplayBrightnessUnavailable,
+    /// A display brightness step was refused before any submission, or may
+    /// have been submitted without confirmation.
+    DisplayBrightnessNotApplied { possibly_submitted: bool },
+    /// The Tray brightness message could not be registered, with the Win32
+    /// error; no brightness change is shown.
+    BrightnessOsdUnavailable(u32),
+    /// The Tray could not be notified of one brightness change, with the
+    /// Win32 error.
+    BrightnessOsdNotDelivered(u32),
 }
 
 // Both fixed names match the existing managed diagnostics export glob. Keep
