@@ -351,7 +351,7 @@ internal static class SnapTapDriverSupervisor
                         MatchingWorkerFailure(finalStatus, worker.Id, workerStartedAt)))
                     {
                         // A worker frozen past the stop wait, as under boot load, was killed, or
-                        // it paused cleanly but its status was lost.
+                        // it paused or stopped cleanly but its final status was lost.
                         // Reconciliation has cleared and read back its hooks, so this is the
                         // terminated-owner case with a live supervisor: resume under the same
                         // released-input check, within the shared stall-rearm budget.
@@ -587,12 +587,18 @@ internal static class SnapTapDriverSupervisor
     // clean-pause exit after the stop, but whose Paused status did not reach disk
     // before it exited (status writes are bounded, and slow under the same load),
     // gets these same checks instead of a latch: IsCleanStall already took it when
-    // its status did land.
+    // its status did land. The same holds for a worker that honoured the stop with exit
+    // 0 but whose final Off status did not land: the worker chooses its exit code before
+    // its publisher's bounded final flush, so the stall that tripped the heartbeat can
+    // leave that write unfinished when the process exits. Exit 0 is not proof of certain
+    // output on its own (a published Failed can also exit 0), so it gets these checks,
+    // never IsCleanStall's, and a Failed status that did land still latches.
     internal const int KilledExitCode = -1;
 
     internal static bool IsKilledStall(DiagnosticFailure? observed, bool killedAfterStall, int exitCode,
         DiagnosticFailure? workerTerminalFailure) =>
-        ((killedAfterStall && exitCode == KilledExitCode) || exitCode == SnapTapDriverLoop.CleanPauseExitCode)
+        ((killedAfterStall && exitCode == KilledExitCode)
+            || exitCode == SnapTapDriverLoop.CleanPauseExitCode || exitCode == 0)
         && workerTerminalFailure is null
         && observed is not null && observed == HeartbeatTimeoutFailure(started: true);
 

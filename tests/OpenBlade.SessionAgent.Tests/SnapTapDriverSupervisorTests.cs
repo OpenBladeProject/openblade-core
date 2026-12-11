@@ -437,11 +437,20 @@ public sealed class SnapTapDriverSupervisorTests
         Assert.False(Eligible(stall, kill: false));
         Assert.False(Eligible(null));
         // Kill() does not fail on a worker that already exited: only termination counts.
-        foreach (int code in new[] { 0, 1, 3, 4, unchecked((int)0x80131623) })
+        foreach (int code in new[] { 1, 3, 4, unchecked((int)0x80131623) })
         {
             Assert.False(Eligible(stall, code: code));
             Assert.False(Eligible(stall, kill: false, code: code));
         }
+        // A worker that honoured the stop with exit 0 but whose final Off status was lost
+        // in the same stall gets the same strict checks. A Failed status it published
+        // with exit 0 still latches, and exit 0 without an observed input stall is no stall.
+        Assert.True(Eligible(stall, kill: false, code: 0));
+        Assert.True(Eligible(stall, code: 0));
+        Assert.False(Eligible(stall, kill: false, code: 0, terminal: SnapTapDiagnosticFailure.Create(
+            SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "DeliveryLost", true)));
+        Assert.False(Eligible(null, kill: false, code: 0));
+        Assert.False(Eligible(SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: false), kill: false, code: 0));
         // A clean-pause exit whose Paused status never landed gets the same strict checks,
         // whether it beat the kill or honoured the stop in time.
         Assert.True(Eligible(stall, code: SnapTapDriverLoop.CleanPauseExitCode));
@@ -481,6 +490,33 @@ public sealed class SnapTapDriverSupervisorTests
         // Another worker or an earlier status is not this worker's claim.
         Assert.Null(Matching(paused with { Failure = unclean, ProcessId = 124 }));
         Assert.Null(Matching(paused with { Failure = unclean, UpdatedAt = start.AddMilliseconds(-1) }));
+    }
+
+    [Fact]
+    public void AStoppedWorkerWhoseFinalOffStatusWasLostTakesTheKilledStallChecks()
+    {
+        // The stall that trips the heartbeat can also hold the worker's final Off write
+        // past its bounded flush, so the supervisor reads the worker's earlier Active
+        // status (or none at all) after a clean exit 0.
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        DiagnosticFailure stall = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
+        var active = new SnapTapRuntimeStatus(SnapTapRuntimeState.Active, start.AddMilliseconds(1), 123);
+        bool Clean(SnapTapRuntimeStatus? status) =>
+            SnapTapDriverSupervisor.IsCleanStall(stall, 0, status, 123, start);
+        bool Killed(SnapTapRuntimeStatus? status) => SnapTapDriverSupervisor.IsKilledStall(
+            stall, false, 0, SnapTapDriverSupervisor.MatchingWorkerFailure(status, 123, start));
+        foreach (SnapTapRuntimeStatus? stale in new SnapTapRuntimeStatus?[]
+            { active, active with { State = SnapTapRuntimeState.Armed }, active with { ProcessId = 124 }, null })
+        {
+            Assert.False(Clean(stale));
+            Assert.True(Killed(stale));
+        }
+        // When the Off status lands, the clean-stall gate takes it first, as before.
+        Assert.True(Clean(active with { State = SnapTapRuntimeState.Off }));
+        // A failure this worker published with exit 0 still latches.
+        DiagnosticFailure failed = SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "DeliveryLost", true);
+        Assert.False(Killed(active with { State = SnapTapRuntimeState.Failed, Failure = failed }));
+        Assert.False(Killed(active with { State = SnapTapRuntimeState.Off, Failure = failed }));
     }
 
     [Fact]
