@@ -182,13 +182,23 @@ public sealed partial class ServiceControlRuntime
         }
         PowerSource source = delegated ? powerStateProvider.CapturePowerSource()
             : await ResolveCurrentPowerSourceAsync(token).ConfigureAwait(false);
-        return new(exact, !FanControllerAdmissionUnsafe(current), delegated || source != PowerSource.ExternalUnknown,
+        // A block held only by adapter classification is not an unresolved
+        // transaction: the next clean classifier pass ends it. Reporting it as
+        // unresolved made RefreshAsync fence Fan Stop for the service lifetime,
+        // and that fence then kept the power boundary from ever classifying
+        // again, so the block outlived the adapter uncertainty until restart
+        // (#1052). It still refuses entry, through PowerKnown. During
+        // delegation the owner keeps its own power admission, unchanged.
+        bool powerOnlyBlock = !delegated && current.WritesBlocked
+            && !NonPowerClassificationWriteBlock(current);
+        return new(exact, !FanControllerAdmissionUnsafe(current),
+            delegated || source != PowerSource.ExternalUnknown && !powerOnlyBlock,
             activeUserStillControlsSession?.Invoke() != false, delegated ? FanStopOwnedContinuationAdmitted() : FanStopEntryAdmitted(), profile,
             delegated || source == PowerSource.UsbC, TemperatureSafe: true,
             OwnershipConfirmed: delegated && !fanStopController.RequiresRecovery,
             TransactionResolved: !fanStopController.RequiresRecovery
                 && !pendingWriteConfirmations.HasPending && !laptopControlExecutor.RequiresReconciliation
-                && !hyperBoostJournalSafetyBlock && !current.WritesBlocked)
+                && !hyperBoostJournalSafetyBlock && (!current.WritesBlocked || powerOnlyBlock))
         { ObservedPowerSource = source };
     }
 

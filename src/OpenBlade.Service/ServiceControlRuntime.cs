@@ -17490,7 +17490,16 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             using (cpuDiagnostic?.BeginStage("power verified device probe"))
             {
                 if (!deviceProvider.TryGetVerifiedDevice(out device))
-                { return PowerSource.ExternalUnknown; }
+                {
+                    // No sample was read, so this is not a completed
+                    // unavailable classification; record it so the block that
+                    // follows is visible in diagnostics (#1052).
+                    RecordAdapterPowerClassificationDiagnostic(
+                        AdapterPowerClassificationDiagnosticKind.DeviceUnavailable,
+                        ControlOperationStatus.Blocked,
+                        "Power adapter classification could not run because the laptop control device is not verified.");
+                    return PowerSource.ExternalUnknown;
+                }
             }
 
             AdapterPowerState classified = AdapterPowerState.Unknown;
@@ -17609,6 +17618,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             Volatile.Write(ref externalClassificationUnavailable, 0);
             if (result == PowerSource.ExternalUnknown)
             {
+                RecordAdapterPowerClassificationDiagnostic(
+                    AdapterPowerClassificationDiagnosticKind.UnmappedKnownReply,
+                    ControlOperationStatus.Blocked,
+                    $"Power adapter classification read {classified} while Windows reports external power; control writes remain blocked.");
                 PublishCompletedUnresolvedPowerClassification(cancellationToken);
             }
             return result;
@@ -17617,8 +17630,12 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
+            RecordAdapterPowerClassificationDiagnostic(
+                AdapterPowerClassificationDiagnosticKind.UnexpectedFailure,
+                ControlOperationStatus.Blocked,
+                $"Power adapter classification failed unexpectedly ({exception.GetType().Name}).");
             return PowerSource.ExternalUnknown;
         }
     }
@@ -17643,6 +17660,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         DeviceAccessFailures,
         UnknownReplies,
         Recovered,
+        DeviceUnavailable,
+        UnmappedKnownReply,
+        UnexpectedFailure,
     }
 
     private async Task ObserveCoreAsync(

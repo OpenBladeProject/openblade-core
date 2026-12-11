@@ -363,6 +363,7 @@ public sealed class GuardianFanStopBackendTests
         public static FanStopAdmission SafeAdmission => new(true, true, true, true, true, true, true, true, true, true)
         { ObservedPowerSource = PowerSource.UsbC };
         public FanStopAdmission Admission = SafeAdmission;
+        public Func<CancellationToken, Task<FanStopAdmission>>? AdmissionSource;
         public Func<Guid, CancellationToken, Task<FanStopSubmission>>? Start;
         public bool CompleteOnAuto = true;
         public FanStopSubmission AutoSubmission = FanStopSubmission.Submitted;
@@ -376,7 +377,10 @@ public sealed class GuardianFanStopBackendTests
         public FanStopGuardianSnapshot Snapshot { get; private set; } = new(Guid.Empty, 0, FanStopGuardianPhase.Idle);
         public event Action? SnapshotChanged;
         public Task<FanStopAdmission> ReadAdmissionAsync(CancellationToken token)
-        { token.ThrowIfCancellationRequested(); return Task.FromResult(Admission); }
+        {
+            token.ThrowIfCancellationRequested();
+            return AdmissionSource?.Invoke(token) ?? Task.FromResult(Admission);
+        }
         public Task<FanStopSubmission> StartAsync(Guid operationId, CancellationToken token)
         {
             StartCalls++;
