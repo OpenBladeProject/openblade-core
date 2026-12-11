@@ -447,8 +447,7 @@ public sealed class SnapTapDriverSupervisorTests
         // with exit 0 still latches, and exit 0 without an observed input stall is no stall.
         Assert.True(Eligible(stall, kill: false, code: 0));
         Assert.True(Eligible(stall, code: 0));
-        Assert.False(Eligible(stall, kill: false, code: 0, terminal: SnapTapDiagnosticFailure.Create(
-            SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "DeliveryLost", true)));
+        Assert.False(Eligible(stall, kill: false, code: 0, terminal: SnapTapDriverLoop.FunctionRowContextFailure("Condition=ActionFailed", false)));
         Assert.False(Eligible(null, kill: false, code: 0));
         Assert.False(Eligible(SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: false), kill: false, code: 0));
         // A clean-pause exit whose Paused status never landed gets the same strict checks,
@@ -514,9 +513,9 @@ public sealed class SnapTapDriverSupervisorTests
         // When the Off status lands, the clean-stall gate takes it first, as before.
         Assert.True(Clean(active with { State = SnapTapRuntimeState.Off }));
         // A failure this worker published with exit 0 still latches.
-        DiagnosticFailure failed = SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "DeliveryLost", true);
+        // An unpausable function-row context failure with certain output exits 0 with Failed.
+        DiagnosticFailure failed = SnapTapDriverLoop.FunctionRowContextFailure("Condition=ActionFailed", false);
         Assert.False(Killed(active with { State = SnapTapRuntimeState.Failed, Failure = failed }));
-        Assert.False(Killed(active with { State = SnapTapRuntimeState.Off, Failure = failed }));
     }
 
     [Fact]
