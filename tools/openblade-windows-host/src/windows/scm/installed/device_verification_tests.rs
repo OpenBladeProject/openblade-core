@@ -7,8 +7,9 @@
 //! (`ReadSource::probed`) has not missed it three times in a row
 //! (`device_verification`). It does not age and a failed read changes
 //! nothing. The source owes itself a read (`ReadSource::verification_read`)
-//! only under a new read admission and when the probe finds the device again.
-use super::device_verification::{BUDGET, MISSES};
+//! under a new read admission, and while the device is unverified and the
+//! probe finds it, at most once per `RETRY`.
+use super::device_verification::{BUDGET, MISSES, RETRY};
 use super::driver_mode_rig::{DRIVER, Rig, status};
 use super::*;
 use crate::service_status::capability_record;
@@ -67,6 +68,21 @@ async fn owed_read(rig: &Rig) -> bool {
     true
 }
 
+/// The read the source owes now, failing: whether one was owed.
+async fn failed_owed_read(rig: &Rig) -> bool {
+    let next = rig.io.verifies.load(Ordering::Acquire) + 1;
+    rig.io.fail_verify.store(next, Ordering::Release);
+    let owed = match rig.source.verification_read(&rig.publisher) {
+        Some((_, observe)) => {
+            assert!(!matches!(observe.await, Ok(Some(_))));
+            true
+        }
+        None => false,
+    };
+    rig.io.fail_verify.store(0, Ordering::Release);
+    owed
+}
+
 /// A read job whose opened identity fails its next check: no reading.
 async fn failed_read(rig: &Rig) {
     let next = rig.io.verifies.load(Ordering::Acquire) + 1;
@@ -119,6 +135,8 @@ async fn the_verification_holds_for_minutes_with_no_client_read() {
     // Ten minutes of 2 s refreshes.
     for refresh in 0..300 {
         rig.source.age_retained_for_tests(Duration::from_secs(2));
+        rig.source
+            .age_verification_for_tests(Duration::from_secs(2));
         assert!(rig.source.verification_read(&rig.publisher).is_none());
         for status in &refreshed(&rig) {
             assert_eq!(status["deviceVerified"], true, "{refresh}: {status}");
@@ -229,7 +247,8 @@ async fn low_power_withdraws_the_verification_and_counts_no_probe() {
 
 /// A session, power or suspend notice (a new lifecycle epoch) carries the
 /// verification over and owes one prompt read; a re-acquired device (a new
-/// device proof) withdraws it until that read. Either way the source owes
+/// device proof, which only a test custody changes: production's proof is
+/// fixed per process) withdraws it until that read. Either way the source owes
 /// exactly one read.
 #[tokio::test]
 async fn a_new_read_admission_owes_one_prompt_read() {
@@ -253,12 +272,14 @@ async fn a_new_read_admission_owes_one_prompt_read() {
 }
 
 /// After the probe withdrew the verification, the probe finding the device
-/// again owes one read, which verifies it; a device that stays missing owes
-/// none.
+/// again owes one read once the last read job is `RETRY` old, as it is
+/// after a verified stretch with no read; that read verifies it. A device
+/// that stays missing owes none.
 #[tokio::test]
 async fn a_device_found_again_owes_one_read() {
     let rig = Rig::new();
     read(&rig).await;
+    rig.source.age_verification_for_tests(RETRY);
     for _ in 0..MISSES {
         probed(&rig, false);
     }
@@ -268,6 +289,60 @@ async fn a_device_found_again_owes_one_read() {
     // Found, but unverified until the read.
     assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
     assert!(owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    assert!(!owed_read(&rig).await);
+    rig.assert_reads_only();
+}
+
+/// While withdrawn reads keep failing on a found device, probe hits owe at
+/// most one read per `RETRY`, not one per hit.
+#[tokio::test]
+async fn failing_reads_on_a_found_device_owe_one_read_per_retry() {
+    let rig = Rig::new();
+    read(&rig).await;
+    rig.source.age_verification_for_tests(RETRY);
+    for _ in 0..MISSES {
+        probed(&rig, false);
+    }
+    // Each read job opens and checks the exact identity.
+    let jobs = || rig.io.verifies.load(Ordering::Acquire);
+    let before = jobs();
+    let mut reads = 0;
+    for _ in 0..10 {
+        refreshed(&rig);
+        reads += usize::from(failed_owed_read(&rig).await);
+    }
+    assert_eq!(reads, 1);
+    let after = jobs();
+    assert!(after > before);
+    for _ in 0..10 {
+        refreshed(&rig);
+        assert!(!failed_owed_read(&rig).await);
+    }
+    assert_eq!(jobs(), after);
+    rig.source.age_verification_for_tests(RETRY);
+    refreshed(&rig);
+    assert!(failed_owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
+    rig.assert_reads_only();
+}
+
+/// A failed startup read is retried within `RETRY` while the probe finds
+/// the device, and the retry verifies it; a device the probe has not found
+/// owes no retry.
+#[tokio::test]
+async fn a_failed_startup_read_is_retried_within_the_retry_interval() {
+    let rig = Rig::new();
+    assert!(failed_owed_read(&rig).await);
+    assert!(!owed_read(&rig).await);
+    rig.source.age_verification_for_tests(RETRY);
+    probed(&rig, false);
+    assert!(!owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), UNVERIFIED);
+    assert!(owed_read(&rig).await);
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    // Verified: no further read, however long.
+    rig.source.age_verification_for_tests(RETRY * 4);
     assert_eq!(verified(&refreshed(&rig)), VERIFIED);
     assert!(!owed_read(&rig).await);
     rig.assert_reads_only();

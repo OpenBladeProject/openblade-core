@@ -275,11 +275,14 @@ impl ObservedStatus {
     }
 
     /// Publishes the observed metadata; false when it repeats the last one.
-    /// Each outcome, none included, is one presence probe.
+    /// Each completed enumeration is one presence probe. A refresh that
+    /// brought back none (a stalled or still-running observer, which also
+    /// covers power, process inventory and HyperBoost) is no probe, as
+    /// managed's blocked probe delays its observation without failing it.
     fn publish(&mut self, evidence: Option<Evidence>) -> io::Result<bool> {
         #[cfg(feature = "service-mailbox-observation-v1")]
-        if let Some(probe) = &self.probe {
-            probe.probed(evidence.as_ref().is_some_and(Evidence::present));
+        if let (Some(probe), Some(evidence)) = (&self.probe, &evidence) {
+            probe.probed(evidence.present());
         }
         let message = match evidence.as_ref().map(|current| &current.device) {
             Some(DeviceMetadata::Unsupported) => {

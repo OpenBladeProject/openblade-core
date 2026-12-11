@@ -1965,29 +1965,30 @@ impl ReadSource {
     }
     /// Whether this source's confirmed read verifies the exact device now
     /// (`device_verification`): reads are admitted, under the device proof
-    /// that read was confirmed under, and the presence probe has not
-    /// withdrawn it. Low power and lost custody admit no read; a session,
-    /// power or suspend notice alone carries it over. It does not age, and
-    /// a failed read changes nothing.
+    /// that read was confirmed under (fixed for the process in production),
+    /// and the presence probe has not withdrawn it. Low power and lost
+    /// custody admit no read; a session, power or suspend notice alone
+    /// carries it over. It does not age, and a failed read changes nothing.
     fn retained_verified(&self) -> bool {
         self.lease
             .authorize()
             .is_some_and(|current| self.verification.holds(current))
     }
-    /// One outcome of the status metadata's presence probe (`ObservedStatus::
-    /// publish`): whether it found the matched host with one candidate
-    /// control HID. Uncounted while reads are not admitted (low power, lost
-    /// custody).
+    /// One completed enumeration of the status metadata's presence probe
+    /// (`ObservedStatus::publish`): whether it found the matched host with
+    /// one candidate control HID. Uncounted while reads are not admitted (low
+    /// power, lost custody).
     pub(super) fn probed(&self, present: bool) {
         if self.lease.authorize().is_some() {
             self.verification.probed(present);
         }
     }
     /// The read this source owes the origin tick (`device_verification`),
-    /// with its deadline: one under each new read admission and one when the
-    /// presence probe finds the device again after withdrawing it. None in
-    /// low power or without read custody (no admission), or while the Fan
-    /// Stop guardian blocks ordinary hardware. It is an ordinary observation
+    /// with its deadline: one under each new read admission, and while the
+    /// device is unverified and the presence probe finds it, one every
+    /// `device_verification::RETRY` at most. None in low power or without
+    /// read custody (no admission), or while the Fan Stop guardian blocks
+    /// ordinary hardware. It is an ordinary observation
     /// job outside any ObserveState, so it asks for no live reading and no
     /// Fan Stop supply class.
     pub(super) fn verification_read(
@@ -2000,7 +2001,7 @@ impl ReadSource {
         if self.fan_stop_startup.blocks() {
             return None;
         }
-        if !self.verification.due(admission) {
+        if !self.verification.due(admission, now) {
             return None;
         }
         let deadline = now + device_verification::BUDGET;
@@ -2032,6 +2033,11 @@ impl ReadSource {
             .borrow()
             .as_ref()
             .and_then(|(thermal, _)| thermal.confirmed_thermal().hyper_boost)
+    }
+    /// Moves the last read job's start `by` into the past.
+    #[cfg(test)]
+    pub(super) fn age_verification_for_tests(&self, by: std::time::Duration) {
+        self.verification.age(by);
     }
     #[cfg(test)]
     pub(super) fn last_completed_for_tests(&self) -> Option<Instant> {
@@ -2207,7 +2213,7 @@ impl ReadSource {
             // Any caller's job under this admission settles the read the source
             // owes under it.
             if let Some(admission) = source.lease.authorize() {
-                source.verification.started(admission);
+                source.verification.started(admission, started);
             }
             #[cfg(not(any(
                 feature = "service-keyboard-driver-mode-read-v1",
