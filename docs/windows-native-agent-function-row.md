@@ -9,8 +9,9 @@ records the marker `session-function-row-v1`, and both package readers refuse
 an image that carries the feature or the marker by name until a packaging stage
 admits it.
 
-This stage observes the Service only. It sends no Service command, so no
-admitted action has an effect (see [Effects](#effects)).
+This stage observes the Service only. It sends no Service command. Only the
+display brightness keys have an effect, and only in a build that also selects
+`agent-display-brightness-write-v1` (see [Effects](#effects)).
 
 AGENTS.md architecture rule 1 still holds: the Service alone owns Driver mode,
 and the Agent consumes its confirmed status. Any unknown status passes every key
@@ -27,6 +28,10 @@ through.
 | `session_native/function_row/ownership.rs` | The Razer-driver journal guard. |
 | `session_native/function_row/host.rs` | The hook and worker threads, their retirement and the proof required before installing again. |
 | `session_native/function_row/effects.rs` | The action effects of this stage. |
+| `session_native/function_row/display_brightness.rs` | The display brightness keys and the Tray brightness OSD. |
+| `session_native/display_query/brightness_port.rs` | The Display endpoint's route to its manual brightness write. |
+| `openblade-platform-windows::tray_message` | One registered Tray window message and its broadcast post. |
+| `openblade_windows_host::session_events` | The managed Tray message names and the performance notification encoding. |
 | `session_native/function_row.rs` | The role lifetime and the admission renewal. |
 
 The installed monitor hands every status update to the admission in the same
@@ -147,20 +152,90 @@ its own hook beside a native build whose only role is the function row. That
 is harmless while native admits no press. Press admission, a later stage, must
 either run with a native role that owns those pipes or add an explicit claim.
 
+The display brightness keys cannot double-post. Their route exists only while
+the native Display endpoint holds the managed Display pipe
+(`OpenBlade.Session.Display.v1.<suffix>`), which it creates as the first pipe
+instance. Managed `TryAcquireStartupOwnership` owns that same pipe, so either
+the native endpoint holds it and no managed Agent starts, or the managed Agent
+holds it and the native Display role exits on the claim conflict without
+publishing the route. In the second case the native keys report `Unsupported`
+and post nothing; only the managed Agent posts the OSD.
+
 ## Effects
 
 Managed `FunctionRowActionExecutor` sends media keys and Win+P through
 `SendInput`, steps keyboard brightness and holds the display-brightness usage
 through Service commands, and falls back to WMI brightness with the Tray OSD.
 The native Agent has no media sender, and Service commands are not admitted in
-this stage. Every action therefore returns `Unsupported` and records one
-diagnostic per action. The display usage never reports `NotSubmitted`, so the
-executor selects no WMI route.
+this stage. Every other action therefore returns `Unsupported` and records
+one diagnostic per action.
+
+### Display brightness
+
+Without `agent-display-brightness-write-v1` the display usage reports
+`Unsupported`, never `NotSubmitted`, so the executor selects no WMI route.
+
+With it, the build cfg `openblade_function_row_brightness` gives the display
+keys managed's WMI fallback. Managed steps through WMI only when the Service
+refuses the usage; the native Agent sends no Service command, so the usage is
+never submitted and every press and repeat takes the WMI route:
+
+- One step moves ten points and selects the nearest supported level, as
+  managed `WmiDisplayBrightnessController.SelectAdjacentLevel` does
+  (`brightness::select_level`). At either end of the range nothing is
+  submitted and nothing is shown.
+- The step is the Display endpoint's manual brightness operation, not a second
+  WMI writer: the same `BrightnessOwner` worker, write gate, recovery
+  checkpoint, fresh power and fence admission, confirming readback and reply
+  query as `setBrightness`. A key names no power source, so any trusted manual
+  power context admits it.
+- The Display endpoint publishes its writer to the role through
+  `BrightnessPort` after it claims the Display pipe and withdraws it before
+  draining the worker. Without a published route a key reports `Unsupported`.
+- A step that may have been submitted without confirmation pauses every
+  brightness write, the keys included, until an explicit read, exactly as an
+  unconfirmed `setBrightness` does. The action reports `PossiblySubmitted`,
+  so the hook run retires uncleanly.
+- A failed step ends that press's repeats, as managed drops its route when the
+  controller throws. The next press steps again.
+- Only a confirmed change shows the OSD, with the readback level. Failures are
+  recorded once per run of repeated failures.
 
 A no-op behind a suppressed key would swallow the key. Managed reads Fn from the
 Razer HID report through Raw Input (`FunctionKeyObservation`). That observer is
 not ported, so Fn stays unknown, the policy admits no press, and these effects
 are unreachable in the installed role.
+
+## Tray notifications
+
+Managed `SessionAgentEventEndpoint.Create` names two registered window
+messages for the Tray: `OpenBlade.SessionAgent.DisplayBrightnessChanged.<suffix>`
+and `OpenBlade.SessionAgent.PerformanceShortcutNotification.<suffix>`. The
+suffix is the uppercase hex of the first 16 bytes of SHA-256 over the UTF-8
+text `<user SID>|<session id>`, the same suffix the session pipes use.
+`session_events` derives both names, and `pipe::session_pipe_path` now uses
+the same function.
+
+- **Brightness OSD.** The function row registers the brightness message from
+  the process token's user and session, as managed `Program` does, and posts
+  `PostMessage(HWND_BROADCAST, message, level, 0)` with the level 0 to 100.
+  A failed registration is recorded and leaves the null OSD, as managed
+  `CreateBestEffort` does. A failed post is recorded and never fails the
+  action. A level above 100 is never posted; managed throws there, and no
+  readback can produce one.
+- **Performance shortcut.** `PerformanceSignal::encode` matches managed
+  `PerformanceShortcutNotificationSignal.Encode`: the kind in the low byte and
+  the preset plus one above it, with presets at or above 10 refused. Managed
+  posts it only for Fn+P (`ServiceReactiveLightingLoop` through
+  `QueuePerformanceShortcut`), and the dedicated performance button posts
+  nothing. Native has no Fn+P path and its special-keys role covers only the
+  dedicated button, so nothing posts this message yet.
+
+`tools/openblade-windows-host/tests/data/session-event-vectors.json` is
+recorded by `SessionAgentEventNativeVectorTests`, which also verifies it: four
+endpoint rows and every kind with no preset, each preset, and refused presets.
+To regenerate, set `OPENBLADE_REGENERATE_NATIVE_SESSION_EVENT_VECTORS` and run
+the managed test.
 
 ## Managed parity vectors
 
@@ -204,7 +279,13 @@ data directory and run the managed test.
   same way (see
   [Keyboard Driver mode ownership](windows-rust-development-service.md#keyboard-driver-mode-ownership)).
   The feed reports `null` or no member, so every key passes through.
-- Every effect, including the Service commands and the WMI fallback.
+- Every effect except the display brightness keys, including the Service
+  commands. The display keys always take the WMI route because the Service
+  display-brightness usage is not admitted.
+- Managed's Fn WMI fallback leaves display automation alone. The native step is
+  a manual brightness operation, so a key press sets the manual hold that a
+  `setBrightness` sets.
+- The performance shortcut notification, which needs Fn+P.
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior. The recorded default profile does not exercise it.
 - The function-row status the managed loop publishes to the Tray.
