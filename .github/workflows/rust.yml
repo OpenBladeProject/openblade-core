@@ -386,6 +386,16 @@ jobs:
             cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
 
+      # The Session Agent's registered Tray window message. Its tests register
+      # names only and post no broadcast.
+      - name: Test and lint the Tray window message
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features tray-message --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features tray-message --all-targets --target ${{ matrix.target }} -- -D warnings
+
       - name: Test the macOS discovery pilot
         if: runner.os == 'macOS'
         run: |
@@ -551,6 +561,10 @@ jobs:
           # The function-row lane selects the role alone for the same reason. Its
           # hook tests script the message loop and install no Windows hook.
           $functionRow = @('openblade-windows-agent-candidate', 'agent-function-row-v1')
+          # The function row beside the manual brightness write, whose display
+          # brightness keys step the panel through it. Its tests script the
+          # step, the WMI worker and the Tray message, and post no broadcast.
+          $functionRowBrightness = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-display-brightness-write-v1')
           # Display automation alone. Its tests script the display and the
           # clock, including the managed parity vectors.
           $automation = @('openblade-windows-agent-candidate', 'agent-display-automation-v1')
@@ -829,6 +843,8 @@ jobs:
               ($functionRow + 'service_client::tests::subscription'),
               ($functionRow + 'native_package'),
               ($functionRow + 'feature_lifetime'),
+              ($functionRowBrightness + 'session_native::function_row'),
+              ($functionRowBrightness + 'display_query::brightness'),
               # Every display suite: automation shares the manual writes' gate,
               # recovery state and checkpoint, so each manual write runs here too.
               ($automation + 'display_query'),
@@ -1271,7 +1287,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
-          foreach ($features in @('agent-gpu-v1', 'agent-application-reporter-v1', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-function-row-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1', 'agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1', 'agent-power-mode-automation-v1', 'agent-session-power-relay-v1', 'agent-lighting-policy-v1', 'agent-lighting-input-v1', 'agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-special-keys-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1')) {
+          foreach ($features in @('agent-gpu-v1', 'agent-application-reporter-v1', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-function-row-v1', 'agent-function-row-v1,agent-display-brightness-write-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1', 'agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1', 'agent-power-mode-automation-v1', 'agent-session-power-relay-v1', 'agent-lighting-policy-v1', 'agent-lighting-input-v1', 'agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-special-keys-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1')) {
             cargo check --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-agent-candidate --features $features
           }
 
@@ -1395,6 +1411,7 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1'),
+              @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-display-brightness-write-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1'),
               @('openblade-windows-agent-candidate', 'agent-display-automation-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1'),
