@@ -1499,6 +1499,11 @@ pub(super) struct ReadSource {
     battery_expiry: Rc<RefCell<Option<ExpiryFn>>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     write_fence: Rc<std::cell::OnceCell<FenceFn>>,
+    // The fence of the durable journal before any capture, read once at
+    // composition and kept: nothing in this process writes the journal before
+    // the first capture. A failed read is not kept and is read again.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    journal_verdict: Rc<RefCell<Option<WriteFence>>>,
     // The public facts every view carries whichever user's policy is
     // retained (`project_public`): the lighting renderer ownership.
     #[cfg(feature = "service-lighting-policy-v1")]
@@ -1655,6 +1660,8 @@ impl ReadSource {
             battery_expiry: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             write_fence: Rc::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            journal_verdict: Rc::default(),
             #[cfg(feature = "service-lighting-policy-v1")]
             public: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
@@ -2373,6 +2380,8 @@ impl ReadSource {
             &self.fatal,
             &*factories.quarantine,
         );
+        // The pre-capture verdict, beside the journal read above.
+        self.journal_fence();
         self.factories = Some(Rc::new(factories));
         self
     }
@@ -2795,11 +2804,32 @@ impl ReadSource {
             .unwrap_or_else(|| self.journal_fence())
     }
     fn journal_fence(&self) -> WriteFence {
+        if let Some(kept) = *self.journal_verdict.borrow() {
+            return kept;
+        }
+        let (fence, read) = self.read_journal_fence();
+        if read {
+            *self.journal_verdict.borrow_mut() = Some(fence);
+        }
+        fence
+    }
+    /// The durable journal's fence, and whether every read succeeded. A
+    /// replace stage left behind (`thermal-mutation.journal.pending`) makes
+    /// every store open refuse, so it blocks as pending, as does a read that
+    /// fails. The per-user markers (manual overrides, battery recovery) cannot
+    /// be read before a user is known.
+    fn read_journal_fence(&self) -> (WriteFence, bool) {
+        const BLOCKED: WriteFence = WriteFence {
+            pending: true,
+            owns_hyperboost: false,
+        };
+        match self.lease.journal_read_release(true) {
+            Ok(None) => {}
+            Ok(Some(_)) => return (BLOCKED, true),
+            Err(_) => return (BLOCKED, false),
+        }
         let Ok(journal) = self.lease.journal_read_release(false) else {
-            return WriteFence {
-                pending: true,
-                owns_hyperboost: false,
-            };
+            return (BLOCKED, false);
         };
         let journal = journal.unwrap_or_default();
         let pending = crate::thermal_history::rows_with_owners(&journal, |_, _| Ok(())).map_or(
@@ -2820,10 +2850,13 @@ impl ReadSource {
             feature = "service-profile-triggers-v1"
         )))]
         let owns_hyperboost = false;
-        WriteFence {
-            pending,
-            owns_hyperboost,
-        }
+        (
+            WriteFence {
+                pending,
+                owns_hyperboost,
+            },
+            true,
+        )
     }
     pub(super) fn current_policy(&self, value: Snapshot) -> io::Result<Snapshot> {
         self.lease.verify_integrity()?;

@@ -657,6 +657,8 @@ struct Custody {
     // `journal_failures` has been returned. Without files it refuses.
     journal: StdMutex<Option<MemoryFiles>>,
     journal_failures: StdMutex<std::collections::VecDeque<io::Error>>,
+    // Reads of the active journal (`journal_read_release(false)`).
+    journal_reads: std::sync::atomic::AtomicUsize,
     // The keyboard Driver-mode record in the rig's files.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     driver_mode: driver_mode_record_model::RecordModel,
@@ -669,6 +671,7 @@ impl Custody {
         Arc::new_cyclic(|me| Self {
             journal: StdMutex::new(None),
             journal_failures: StdMutex::default(),
+            journal_reads: Default::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             driver_mode: Default::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -731,6 +734,10 @@ impl ReadCustody for Custody {
         self.laptop.replace(writable, expected, next)
     }
     fn journal_read_release(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
+        if !pending {
+            self.journal_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         if let Some(failure) = self.journal_failures.lock().unwrap().pop_front() {
             return Err(failure);
         }
@@ -1594,7 +1601,15 @@ impl Rig {
     fn restarted_failing(files: MemoryFiles, failures: Vec<io::Error>) -> Self {
         Self::start(files, Some(failures))
     }
+    /// `restarted` over a replace stage an interrupted rollover left behind,
+    /// which the rig's own store opens before.
+    fn restarted_with_stage(files: MemoryFiles) -> Self {
+        Self::start_staged(files, Some(Vec::new()), true)
+    }
     fn start(files: MemoryFiles, journal: Option<Vec<io::Error>>) -> Self {
+        Self::start_staged(files, journal, false)
+    }
+    fn start_staged(files: MemoryFiles, journal: Option<Vec<io::Error>>, stage: bool) -> Self {
         let port = Fixture::new();
         let custody = Custody::new(&port);
         // A restarted Service is a new generation with its own owner nonce.
@@ -1655,6 +1670,13 @@ impl Rig {
         let read = port.clone();
         let write = port.clone();
         let pool = port.clone();
+        // Storage reaches the journal through custody, as `CustodialFiles` does.
+        let custodial = CustodialMemory::new(files.clone(), custody.clone());
+        let storage = Storage::open(Box::new(custodial.clone()), SID).unwrap();
+        if stage {
+            let stage = "thermal-mutation.journal.pending".into();
+            files.bytes.lock().unwrap().insert(stage, b"{}".to_vec());
+        }
         let reader = ReadSource::injected_mutation(
             custody.clone(),
             MutationFactories {
@@ -1663,9 +1685,6 @@ impl Rig {
                 quarantine: Box::new(move |ids| pool.quarantine(ids)),
             },
         );
-        // Storage reaches the journal through custody, as `CustodialFiles` does.
-        let custodial = CustodialMemory::new(files.clone(), custody.clone());
-        let storage = Storage::open(Box::new(custodial.clone()), SID).unwrap();
         let other_files = custodial;
         #[cfg(feature = "service-fan-mutation-v2")]
         let retained_storage = storage.clone();
@@ -11203,4 +11222,51 @@ async fn a_captured_store_answers_the_fence_without_the_journal() {
     let after = fresh_observe(&r).await;
     assert_eq!(after["status"]["writesBlocked"], false, "{after}");
     r.stop().await;
+}
+
+/// A replace stage left behind refuses every store open, so no capture ever
+/// sets the cached store: the fence before capture blocks on it.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_replace_stage_left_behind_blocks_before_any_capture() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let r = Rig::new(files.clone());
+    fresh_observe(&r).await;
+    assert_eq!(r.set(250, value(1, 1)).await["result"]["status"], 1);
+    r.stop().await;
+    let restarted = Rig::restarted_with_stage(files.clone());
+    assert!(Storage::open(Box::new(files), SID).is_err());
+    let first = fresh_observe(&restarted).await;
+    assert_eq!(first["status"]["writesBlocked"], true, "{first}");
+}
+
+/// Before the first capture the durable journal is read once, at composition,
+/// not again per status; a failed read is read again.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn the_pre_capture_verdict_is_read_once_and_a_failed_read_is_retried() {
+    use std::sync::atomic::Ordering;
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let r = Rig::restarted(files.clone());
+    let composed = r.custody.journal_reads.load(Ordering::SeqCst);
+    for _ in 0..3 {
+        assert_eq!(fresh_observe(&r).await["status"]["writesBlocked"], false);
+    }
+    let after = r.custody.journal_reads.load(Ordering::SeqCst);
+    assert_eq!(after, composed, "the journal was read per status");
+    r.stop().await;
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let failing = Rig::restarted_failing(files, (0..20).map(|_| denied()).collect());
+    assert_eq!(
+        fresh_observe(&failing).await["status"]["writesBlocked"],
+        true
+    );
+    failing.custody.journal_failures.lock().unwrap().clear();
+    assert_eq!(
+        fresh_observe(&failing).await["status"]["writesBlocked"],
+        false
+    );
+    failing.stop().await;
 }
