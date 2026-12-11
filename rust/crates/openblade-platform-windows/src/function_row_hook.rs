@@ -6,7 +6,7 @@
 use std::{
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::SeqCst},
         mpsc::{Receiver, SyncSender, sync_channel},
     },
     time::{Duration, Instant},
@@ -181,6 +181,9 @@ struct Shared {
     consumer_ready: AtomicBool,
     worker_pending: AtomicBool,
     cancel_actions: AtomicBool,
+    /// One more than the scan code of the press or repeat the consumer is
+    /// running, or zero.
+    running: AtomicU32,
 }
 
 impl Shared {
@@ -334,7 +337,14 @@ impl HookActions {
                 break;
             }
             delivery.in_flight = true;
+            if event.phase != Phase::Up {
+                delivery
+                    .shared
+                    .running
+                    .store(u32::from(event.scan_code) + 1, SeqCst);
+            }
             let result = execute(event);
+            delivery.shared.running.store(0, SeqCst);
             delivery.in_flight = result == Err(ActionFailure::PossiblySubmitted);
             if result.is_err() {
                 break;
@@ -502,6 +512,19 @@ impl Callback {
         let decision = candidate.handle(stroke, was_down, observation);
         let events = [decision.stale_release, decision.event];
         if events.iter().all(Option::is_none) {
+            self.policy = candidate;
+            return decision.suppress;
+        }
+        // Coalesce typematic repeats into the running action of the same key:
+        // queued behind a slow action, they would fill the queue while the
+        // key is held. Windows repeats again within one typematic interval
+        // of the action ending, which queues the next one.
+        if decision.stale_release.is_none()
+            && decision.event.is_some_and(|event| {
+                event.phase == Phase::Repeat
+                    && shared.running.load(SeqCst) == u32::from(event.scan_code) + 1
+            })
+        {
             self.policy = candidate;
             return decision.suppress;
         }
