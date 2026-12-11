@@ -1196,7 +1196,8 @@ mod step {
             assert_eq!(record["LastReconciledPowerSource"], kept, "{after:?}");
             assert!(flag(&record, "ManualHold"));
         }
-        // Without a hold a record needs a source, so it keeps the admitted one.
+        // Without a hold a record needs a source, so it keeps the admitted one
+        // and saves the completed step, leaving nothing paused.
         let rig = Rig::new(25, Mode::Apply, Memory::default());
         step_brightness(
             &mut moving(1, Some(moved)),
@@ -1206,7 +1207,54 @@ mod step {
             &AtomicBool::new(false),
         )
         .unwrap();
-        assert_eq!(rig.file.record()["LastReconciledPowerSource"], 1);
+        let record = rig.file.record();
+        assert_eq!(record["LastReconciledPowerSource"], 1);
+        assert!(!flag(&record, "AutomaticWritesPaused"));
+        assert!(!flag(&record, "UncertainBrightness"));
+        assert_eq!(
+            rig.recovery.lock().unwrap().flags(),
+            (false, false, Fields::default())
+        );
+        assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
+        let (outcome, changed) = rig.step(&mut Host::admitted(1), Increase);
+        assert_eq!((outcome.status, changed), (Status::Succeeded, Some(75)));
+    }
+
+    /// A step that found automation already paused and held adds to that
+    /// pause: the resolving read ends it as after a manual write.
+    #[test]
+    fn an_unconfirmed_step_over_a_held_pause_resolves_as_a_manual_write() {
+        let latched = json!({
+            "SchemaVersion": 4,
+            "LastReconciledPowerSource": 1,
+            "ApplicationProfileId": null,
+            "Baseline": null,
+            "OwnedRefreshRate": false,
+            "OwnedHdr": false,
+            "OwnedColorProfile": false,
+            "OwnedBrightness": false,
+            "ManualHold": true,
+            "AutomaticWritesPaused": true,
+            "UncertainRefreshRate": false,
+            "UncertainHdr": false,
+            "UncertainColorProfile": false,
+            "UncertainBrightness": false,
+        })
+        .to_string();
+        let rig = Rig::new(25, Mode::Ignore, Memory::with(&latched));
+        assert_eq!(
+            rig.recovery.lock().unwrap().flags(),
+            (true, true, Fields::default())
+        );
+        let (outcome, _) = rig.step(&mut Host::admitted(1), Increase);
+        assert_eq!(outcome.status, Status::Indeterminate);
+        let read = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
+        explicit_read(&rig.owner, &rig.recovery, &read, rig.epoch()).unwrap();
+        assert_eq!(
+            rig.recovery.lock().unwrap().flags(),
+            (false, false, Fields::default())
+        );
+        assert!(!flag(&rig.file.record(), "ManualHold"));
     }
 
     /// The reply read shows another level than the worker confirmed, so the
@@ -1323,7 +1371,10 @@ mod step {
         explicit_read(&rig.owner, &rig.recovery, &stale, taken).unwrap();
         assert!(rig.recovery.lock().unwrap().unresolved().brightness);
         assert!(rig.recovery.lock().unwrap().flags().1);
+        // Nor did it retire the worker whose submission is unresolved.
+        let starts = rig.wmi.starts.load(Ordering::SeqCst);
         let fresh = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(rig.wmi.starts.load(Ordering::SeqCst), starts);
         explicit_read(&rig.owner, &rig.recovery, &fresh, rig.epoch()).unwrap();
         assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
         assert!(!rig.recovery.lock().unwrap().flags().1);

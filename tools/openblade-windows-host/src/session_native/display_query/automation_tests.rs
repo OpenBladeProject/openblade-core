@@ -1633,6 +1633,81 @@ mod status;
 #[path = "automation_vectors.rs"]
 mod vectors;
 
+/// A confirmed manual write beside a transition that only latched a pause or
+/// hold for it: as in managed, the write resumes, keeps its hold and
+/// schedules nothing, and a read changes nothing.
+fn assert_confirmed_manual_write_holds(rig: &Rig) {
+    assert_eq!(
+        rig.flags(),
+        (
+            (true, false, Fields::default()),
+            (false, false, false, None)
+        )
+    );
+    assert_eq!(rig.file.record()["AutomaticWritesPaused"], false);
+    assert!(!rig.recovery().explicit_read(&Panel::default().snapshot()));
+    assert_eq!(rig.file.record()["ManualHold"], true);
+    assert!(rig.recovery().scheduled().is_none());
+    let mut follow = Scripted::default();
+    assert!(rig.run(&mut follow).is_none());
+    assert!(follow.applied.is_empty());
+}
+
+/// Review probe F: a mutation begins while the transition waits out its
+/// retry delay, when the gate is free; the transition's cancellation latches
+/// after that begin.
+#[test]
+fn a_manual_write_during_the_retry_delay_is_not_overtaken_by_its_cancellation() {
+    let rig = Rig::new();
+    rig.observe(target(1, None));
+    rig.observe(target(0, None));
+    let transition = rig.recovery().take_transition().unwrap();
+    let mut applier = Scripted::default();
+    applier
+        .results
+        .push_back((Status::Failed, Some("first"), Fields::default()));
+    let recovery = rig.automation.recovery();
+    run_transition(&recovery, &mut applier, &transition, |cancel, _| {
+        let mut manual = recovery.lock().unwrap();
+        manual.preempt();
+        assert!(manual.begin(Fields::HDR, Some(0)));
+        !cancel.canceled()
+    })
+    .unwrap();
+    rig.recovery()
+        .complete(Status::Succeeded, &Panel::default().snapshot());
+    assert_confirmed_manual_write_holds(&rig);
+}
+
+/// Review probe E: the transition records after the gate is released, while
+/// the mutation is pending, before or after its begin.
+#[test]
+fn a_manual_write_beside_a_late_transition_record_is_not_overtaken() {
+    for begin_first in [false, true] {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(0, None));
+        let recovery = rig.automation.recovery();
+        let mut applier = Scripted {
+            during: Some(Box::new(move |_| {
+                let mut recovery = recovery.lock().unwrap();
+                recovery.preempt();
+                if begin_first {
+                    assert!(recovery.begin(Fields::HDR, Some(0)));
+                }
+            })),
+            ..Scripted::default()
+        };
+        rig.run(&mut applier).unwrap().0.unwrap();
+        if !begin_first {
+            assert!(rig.recovery().begin(Fields::HDR, Some(0)));
+        }
+        rig.recovery()
+            .complete(Status::Succeeded, &Panel::default().snapshot());
+        assert_confirmed_manual_write_holds(&rig);
+    }
+}
+
 /// A function-row display brightness step beside automation. Managed steps
 /// through `WmiDisplayBrightnessController` outside
 /// `DisplayAutomationCoordinator`, so automation neither pauses nor holds for
@@ -1776,6 +1851,24 @@ mod function_row_step {
         assert_eq!(record["UncertainBrightness"], false);
         rig.run(&mut Scripted::default()).unwrap().0.unwrap();
         assert_eq!(rig.last(), (Status::Succeeded, None));
+    }
+
+    /// A manual write left unresolved after an unconfirmed step makes the
+    /// pause no longer the step's alone: the read resolves it as a manual
+    /// write's, ending the hold and resuming.
+    #[test]
+    fn an_unresolved_manual_write_after_a_step_resolves_as_a_manual_write() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.run(&mut Scripted::default());
+        assert!(rig.recovery().begin_step(Some(1)));
+        rig.recovery().complete_step(Status::Indeterminate, Some(1));
+        assert!(rig.recovery().begin(Fields::HDR, Some(1)));
+        rig.recovery()
+            .complete(Status::Indeterminate, &Panel::default().snapshot());
+        assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
+        assert_eq!(rig.flags().0, (false, false, Fields::default()));
+        assert_eq!(rig.file.record()["ManualHold"], false);
     }
 
     /// Review probe A: managed's step leaves a manual hold alone, so the read

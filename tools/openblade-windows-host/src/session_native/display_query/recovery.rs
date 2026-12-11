@@ -201,11 +201,14 @@ impl Fields {
     }
 }
 
-/// Counts every pause, hold, uncertain or unresolved field added to the
-/// recovery state. An operation's completion and an explicit read compare it
-/// with the count they started from, so neither clears what was added after
-/// it began: recovery only ever moves toward more caution until a read that
-/// started after the last addition.
+/// Counts additions to the unresolved fields: a submission that may not have
+/// resolved (an unconfirmed step, manual write or transition). A manual
+/// completion and an explicit read compare it with the count they started
+/// from, so neither clears or confirms over such an addition made after it
+/// began. Pauses and holds that only latch for safety (a cancellation, a
+/// pending manual operation, a failed checkpoint) are not counted: managed
+/// orders those against a manual operation the same way, and a confirmed
+/// manual write still resolves them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Epoch(u64);
 
@@ -250,7 +253,8 @@ pub(super) struct Recovery<F> {
     step: Option<Step>,
     /// The pause is only an unconfirmed step's, added at this epoch over an
     /// unpaused state. The read that resolves it restores that state, so a
-    /// manual hold the step found stays held.
+    /// manual hold the step found stays held. A later unresolved addition or
+    /// a latch makes the pause no longer the step's alone.
     step_pause: Option<Epoch>,
     epoch: Epoch,
     /// The epoch after the running manual operation's `begin`.
@@ -338,7 +342,6 @@ impl<F: CheckpointFile> Recovery<F> {
         self.baseline = None;
         self.owned = Fields::default();
         self.application_profile_id = None;
-        self.add();
         self.began = self.epoch;
         if !self.persist() {
             self.inherited_pause = false;
@@ -368,15 +371,15 @@ impl<F: CheckpointFile> Recovery<F> {
     /// operation whose submission may be unresolved) to the native write
     /// gate. The durable managed record does not depend on it.
     ///
-    /// The display operation gate serializes every operation. Should anything
-    /// still add a pause or an uncertain field after this operation's `begin`,
-    /// the operation is overtaken: it keeps the pause and every uncertain
-    /// field, never restoring or confirming over that addition.
+    /// The display operation gate serializes every operation. Should a
+    /// possibly unresolved submission still be added after this operation's
+    /// `begin`, the operation is overtaken: it keeps the pause and every
+    /// uncertain field, never restoring or confirming over that addition.
     pub(super) fn complete_with(&mut self, status: Status, state: &Snapshot, unresolved: Fields) {
         debug_assert_eq!(unresolved.without(self.operation), Fields::default());
-        self.unresolved = self.unresolved.include(unresolved);
-        let affected = self.uncertain;
         let overtaken = self.epoch != self.began;
+        self.unresolve(unresolved);
+        let affected = self.uncertain;
         let confirmed = !overtaken && status == Status::Succeeded && state.confirms(self.uncertain);
         #[cfg(feature = "agent-display-automation-v1")]
         self.complete_manual(
@@ -394,9 +397,6 @@ impl<F: CheckpointFile> Recovery<F> {
             // submission: a Succeeded write already showed its level (or
             // submitted nothing), so unrelated inherited fields must not gate it.
             self.paused = true;
-            // Its own addition overtakes nothing of its own.
-            self.add();
-            self.began = self.epoch;
         } else {
             self.paused = self.inherited_pause;
             self.uncertain = if self.paused {
@@ -411,8 +411,10 @@ impl<F: CheckpointFile> Recovery<F> {
         if !self.persist() {
             self.uncertain = affected;
             self.latch();
-            self.unresolved = self.unresolved.include(affected);
+            self.unresolve(affected);
         }
+        // Its own additions overtake nothing of its own.
+        self.began = self.epoch;
     }
 
     /// A function-row display brightness step. Managed `FunctionRowActionExecutor`
@@ -493,17 +495,16 @@ impl<F: CheckpointFile> Recovery<F> {
             let unpaused = !self.paused && !self.in_flight();
             self.paused = true;
             self.uncertain = self.uncertain.include(Fields::BRIGHTNESS);
-            self.unresolved = self.unresolved.include(Fields::BRIGHTNESS);
+            self.unresolve(Fields::BRIGHTNESS);
             #[cfg(feature = "agent-display-automation-v1")]
             self.cancel_for_step();
-            self.add();
             self.step_pause = unpaused.then_some(self.epoch);
         }
         if !self.persist() {
             // The durable record still shows the step in flight.
             self.uncertain = self.uncertain.include(Fields::BRIGHTNESS);
             self.latch();
-            self.unresolved = self.unresolved.include(Fields::BRIGHTNESS);
+            self.unresolve(Fields::BRIGHTNESS);
         }
     }
 
@@ -523,8 +524,11 @@ impl<F: CheckpointFile> Recovery<F> {
     /// and a target that gate refused is then scheduled again. The managed
     /// pause still resumes only on a complete readback.
     ///
-    /// `taken` is the epoch from before the read began. A read that something
-    /// was added after may predate it, so it resolves nothing.
+    /// `taken` is the epoch from before the read began. A read that predates
+    /// an unresolved addition resolves nothing: neither the pause nor the
+    /// per-field gate, and it schedules nothing. Only the gate serializing
+    /// every operation makes this unreachable in production; were it reached,
+    /// the next explicit query would resolve both.
     ///
     /// A pause that only an unconfirmed function-row step added
     /// (`complete_step`) resolves to the state the step found: unpaused, with
@@ -590,12 +594,15 @@ impl<F: CheckpointFile> Recovery<F> {
     fn latch(&mut self) {
         self.paused = true;
         self.manual_hold = true;
-        self.add();
+        self.step_pause = None;
     }
 
-    /// Something added a pause, hold, uncertain or unresolved field.
-    fn add(&mut self) {
-        self.epoch.0 = self.epoch.0.wrapping_add(1);
+    /// Add `fields` to the unresolved fields, counting the addition.
+    fn unresolve(&mut self, fields: Fields) {
+        if fields != Fields::default() {
+            self.unresolved = self.unresolved.include(fields);
+            self.epoch.0 = self.epoch.0.wrapping_add(1);
+        }
     }
 
     /// Managed `TryRecordRecoveryState(lastConfirmedPowerSource ?? ExternalUnknown)`
