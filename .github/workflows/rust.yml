@@ -1125,6 +1125,10 @@ jobs:
               ($fanCurveWide + 'live_readings::tests'),
               ($fanCurveWide + 'profiles::'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'capability_tests'),
+              # The fold of every `writesBlocked` owner, and that no write reads it.
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'writes_blocked'),
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1,service-hyperboost-v1', 'writes_blocked'),
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1,service-lighting-policy-v1,service-lighting-v1', 'writes_blocked'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'readiness::tests::observation'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'driver_mode_absent'),
               @('openblade-windows-service-candidate', 'service-profiles-v1', 'driver_mode_absent'),

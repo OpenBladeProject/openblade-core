@@ -15,9 +15,14 @@
 //! per epoch, before it reconciles, so the destination's publication carries
 //! the new source instead of the source of the last 2 s metadata refresh.
 //!
+//! At-rest publications carry no fresh read witness, so they report the flag
+//! set whatever the row holds; the rows below compare the flag on a status that
+//! carries a read, and the one deviation on the observation reply.
+//!
 //! Deviations from managed, each pinned below:
-//! - `writesBlocked` stays true: native publications never report thermal
-//!   write authority open, where managed reports false after the release.
+//! - After the destination submission was unresolved, an independent readback
+//!   does not settle the saved row, so the observation reply keeps
+//!   `writesBlocked` true where managed reports false.
 //! - The refused step publishes nothing, so the source shown during the
 //!   conflict is the Windows one (3, any external power) where managed
 //!   retains PluggedIn (0). Native reports only 1 for battery and 3 for any
@@ -82,7 +87,7 @@ fn case<'a>(vectors: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{name}"))
 }
 fn assert_status(status: &Value, row: &Value) {
-    assert_eq!(status["writesBlocked"], true, "{status}");
+    assert_eq!(status["writesBlocked"], row["writesBlocked"], "{status}");
     assert_eq!(
         status["activePowerSource"], row["activePowerSource"],
         "{status}"
@@ -198,12 +203,25 @@ async fn an_unresolved_destination_submission_is_never_replayed() {
     rig.port.state.lock().unwrap().mismatch = false;
     let recovered = &row["recovered"];
     assert_eq!(recovered["performanceSetters"], json!([]), "{row}");
+    // Managed clears its unconfirmed write at that readback. The native saved row
+    // stays pending (`Storage::pending`) and refuses every write until a
+    // reconciliation settles it, so the flag keeps saying so.
+    assert!(rig.storage.pending());
+    let mut recovered = recovered.clone();
+    recovered["writesBlocked"] = json!(true);
+    let recovered = &recovered;
     observe(&rig, 3).await;
     let written = writes(&rig);
     power_notice(&rig);
     origin_tick(&rig).await;
     assert_eq!(writes(&rig), written);
     assert_status(&published(&rig).await, recovered);
+    // The deviation is on the observation: a read carries the fence the saved row
+    // holds, where the retained publication above is blocked for want of a read.
+    let reply = rig
+        .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000903","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .await;
+    assert_eq!(reply["status"]["writesBlocked"], true, "{reply}");
     abandon(&rig).await;
 }
 

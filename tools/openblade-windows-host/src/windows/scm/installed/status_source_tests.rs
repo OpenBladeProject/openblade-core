@@ -106,6 +106,7 @@ fn evidence(device: DeviceMetadata, power: Power) -> Evidence {
         // A host on which native reads no pad and no journal.
         #[cfg(feature = "service-hyperboost-v1")]
         hyperboost: HyperBoostStatus {
+            journal_blocked: Some(false),
             restore_pending: Some(false),
             ..HyperBoostStatus::UNOBSERVED
         },
@@ -217,7 +218,8 @@ async fn partial_observations_replace_prior_fields_and_caller_projection_keeps_r
         [
             initial,
             evidence(matched(HidMetadata::Unavailable), Power::Unknown),
-            evidence(matched(HidMetadata::Unavailable), Power::ExternalUnknown),
+            // The same evidence again: no new revision.
+            evidence(matched(HidMetadata::Unavailable), Power::Unknown),
             evidence(matched(HidMetadata::Ambiguous), Power::ExternalUnknown),
             evidence(DeviceMetadata::Unavailable, Power::Unknown),
         ]
@@ -272,7 +274,7 @@ async fn in_memory_observer_publishes_one_revision_for_both_views_and_closes_on_
     let observations = Mutex::new(
         [
             evidence(matched(HidMetadata::Candidate), Power::Unknown),
-            evidence(matched(HidMetadata::Candidate), Power::ExternalUnknown),
+            evidence(matched(HidMetadata::Candidate), Power::Unknown),
             evidence(matched(HidMetadata::Candidate), Power::Battery),
         ]
         .into_iter(),
@@ -762,6 +764,59 @@ fn counted_probes() -> (
     (probes, reads)
 }
 
+/// The journal states native reads map to managed's two blocks: a pending
+/// restore (`restoreState` 2) and any journal that is not absent or
+/// Relinquished (`hyperBoostJournalSafetyBlock`), which also covers a
+/// document managed reads as invalid. An unreadable journal establishes
+/// neither answer.
+#[cfg(feature = "service-hyperboost-v1")]
+#[test]
+fn the_journal_decides_the_restore_and_the_write_block() {
+    use super::super::thermal_mutation::{Pad, Probes};
+    use openblade_platform_windows::controller_presence::{Scan, observe};
+    let observation = observe(
+        Scan::Complete(&[]),
+        Scan::Complete(&[]),
+        None,
+        Scan::Complete(&[]),
+        0,
+    );
+    let host = DeviceMetadata::MatchedHost {
+        model: super::super::thermal_mutation::HYPERBOOST_MODEL.into(),
+        hid: HidMetadata::Candidate,
+    };
+    type Read = io::Result<Option<Vec<u8>>>;
+    type Row = (&'static str, fn() -> Read, Option<bool>, Option<bool>);
+    let rows: [Row; 4] = [
+        ("absent", || Ok(None), Some(false), Some(false)),
+        (
+            "owned",
+            || Ok(Some(br#"{"state": 1}"#.to_vec())),
+            Some(false),
+            Some(true),
+        ),
+        (
+            "restore pending",
+            || Ok(Some(br#"{"state": 2}"#.to_vec())),
+            Some(true),
+            Some(true),
+        ),
+        (
+            "unreadable",
+            || Err(io::Error::other("unreadable")),
+            None,
+            None,
+        ),
+    ];
+    for (name, journal, pending, blocked) in rows {
+        let probes = Probes::new(|_| Pad::Absent, Arc::new(journal));
+        let status =
+            observe_hyperboost(&host, &observation, Some(&probes), &AtomicBool::new(false));
+        assert_eq!(status.restore_pending, pending, "{name}");
+        assert_eq!(status.journal_blocked, blocked, "{name}");
+    }
+}
+
 /// Managed 16139-16145: the blocking controllers are the observation's own
 /// (`Observation::hyperboost_blockers`), in the potential controllers'
 /// spelling and order. A lighting service and the verified updater service
@@ -804,6 +859,7 @@ fn hyperboost_blockers_are_the_controller_observation_s_own() {
             HyperBoostStatus {
                 pad: 0,
                 restore_pending: Some(false),
+                journal_blocked: Some(false),
                 blockers: Some(vec!["RazerAppEngine".to_owned()]),
             }
         );
@@ -941,6 +997,7 @@ async fn hyperboost_members_are_published_only_as_observed() {
     let observed = HyperBoostStatus {
         pad: HyperBoostStatus::PAD_PRESENT,
         restore_pending: Some(true),
+        journal_blocked: Some(true),
         blockers: Some(vec!["RazerAppEngine".to_owned()]),
     };
     assert!(source.publish(Some(published(&observed))).unwrap());
@@ -954,6 +1011,7 @@ async fn hyperboost_members_are_published_only_as_observed() {
     assert!(!source.publish(Some(published(&observed))).unwrap());
     let cleared = HyperBoostStatus {
         restore_pending: Some(false),
+        journal_blocked: Some(false),
         ..observed
     };
     assert!(source.publish(Some(published(&cleared))).unwrap());
@@ -998,6 +1056,7 @@ async fn an_unreadable_journal_keeps_the_last_pending_restore() {
     let reading = |restore_pending| HyperBoostStatus {
         pad: HyperBoostStatus::PAD_ABSENT,
         restore_pending,
+        journal_blocked: restore_pending,
         blockers: Some(vec![]),
     };
     let pending = |source: &ObservedStatus| hyperboost_members(source, true)[1].clone();

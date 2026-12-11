@@ -90,6 +90,9 @@ struct Evidence {
 struct StatusFields {
     message: String,
     on_battery: bool,
+    // Windows reports AC online (managed `HasFreshExternalPowerPresence`):
+    // the only presence evidence a source classified as external has.
+    external_power_present: bool,
     unsupported_laptop: bool,
     // The host matched the model with reviewed Fan Stop evidence.
     fan_stop_evidence: bool,
@@ -301,11 +304,14 @@ impl ObservedStatus {
             let prior = self
                 .last
                 .as_ref()
-                .and_then(|(_, last)| last.hyperboost.restore_pending);
+                .map_or(HyperBoostStatus::UNOBSERVED, |(_, last)| {
+                    last.hyperboost.clone()
+                });
             match evidence.as_ref() {
-                Some(current) => current.hyperboost.clone().resolved(prior),
+                Some(current) => current.hyperboost.clone().resolved(&prior),
                 None => HyperBoostStatus {
-                    restore_pending: prior,
+                    restore_pending: prior.restore_pending,
+                    journal_blocked: prior.journal_blocked,
                     ..HyperBoostStatus::UNOBSERVED
                 },
             }
@@ -328,6 +334,7 @@ impl ObservedStatus {
         let fields = StatusFields {
             message,
             on_battery: power == Power::Battery,
+            external_power_present: power == Power::ExternalUnknown,
             unsupported_laptop,
             fan_stop_evidence,
             #[cfg(feature = "service-fan-stop-v1")]
@@ -339,9 +346,10 @@ impl ObservedStatus {
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             display_brightness_hid,
         };
-        // Keep one revision across caller projections. Unobservable evidence
-        // changes (such as unknown versus unclassified external power) do not
-        // create a new status revision.
+        // Keep one revision across caller projections. Evidence the status
+        // does not show creates no new revision. Windows AC presence is shown
+        // (`writesBlocked`, `with_external_power_presence`), so unknown
+        // versus unclassified external power is a new revision.
         let revision = match &self.last {
             Some((_, last)) if *last == fields => return Ok(false),
             Some((revision, _)) => (*revision)
@@ -364,7 +372,8 @@ impl ObservedStatus {
                 fields.controller_warning,
                 message,
             )
-            .with_fan_stop_evidence(fields.fan_stop_evidence);
+            .with_fan_stop_evidence(fields.fan_stop_evidence)
+            .with_external_power_presence(fields.external_power_present);
             #[cfg(feature = "service-fan-stop-v1")]
             let status = status.with_fan_stop_recovery(fields.fan_stop_recovery);
             #[cfg(feature = "service-hyperboost-v1")]
@@ -744,6 +753,10 @@ impl GuardedStatus {
             // (`ReadSource::project_public`), not as the latest status had them.
             if let super::mailbox_read::MailboxSource::Reader(reader) = &self.mailbox {
                 status = reader.project_public(status);
+                #[cfg(feature = "service-thermal-mutation-v1")]
+                {
+                    status = reader.derive_writes_blocked(status);
+                }
             }
             status.set_observation_revision(
                 publisher
@@ -1333,6 +1346,10 @@ impl StatusSource for GuardedStatus {
                     // The public facts as they are now (`ReadSource::project_public`).
                     if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                         status = reader.project_public(status);
+                        #[cfg(feature = "service-thermal-mutation-v1")]
+                        {
+                            status = reader.derive_writes_blocked(status);
+                        }
                     }
                     status.set_observation_revision(
                         publisher
@@ -2307,21 +2324,22 @@ fn observe_hyperboost(
             if model == super::thermal_mutation::HYPERBOOST_MODEL)
     });
     let live = || !cancelled.load(Ordering::Relaxed);
-    let (pad, restore_pending) = match probes {
+    let (pad, journal) = match probes {
         // Native serves no HyperBoost on this host and reads neither probe.
-        None => (0, Some(false)),
+        None => (0, Some((false, false))),
         Some(probes) => (
             if live() {
                 probes.eligibility(cancelled)
             } else {
                 0
             },
-            live().then(|| probes.restore_pending()).flatten(),
+            live().then(|| probes.journal()).flatten(),
         ),
     };
     HyperBoostStatus {
         pad,
-        restore_pending,
+        restore_pending: journal.map(|(pending, _)| pending),
+        journal_blocked: journal.map(|(_, blocked)| blocked),
         blockers: Some(HyperBoostStatus::blocking(
             controllers.potential_controllers(),
             controllers.hyperboost_blockers(),

@@ -657,6 +657,8 @@ struct Custody {
     // `journal_failures` has been returned. Without files it refuses.
     journal: StdMutex<Option<MemoryFiles>>,
     journal_failures: StdMutex<std::collections::VecDeque<io::Error>>,
+    // Reads of the active journal (`journal_read_release(false)`).
+    journal_reads: std::sync::atomic::AtomicUsize,
     // The keyboard Driver-mode record in the rig's files.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     driver_mode: driver_mode_record_model::RecordModel,
@@ -669,6 +671,7 @@ impl Custody {
         Arc::new_cyclic(|me| Self {
             journal: StdMutex::new(None),
             journal_failures: StdMutex::default(),
+            journal_reads: Default::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             driver_mode: Default::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -731,6 +734,10 @@ impl ReadCustody for Custody {
         self.laptop.replace(writable, expected, next)
     }
     fn journal_read_release(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
+        if !pending {
+            self.journal_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         if let Some(failure) = self.journal_failures.lock().unwrap().pop_front() {
             return Err(failure);
         }
@@ -1594,7 +1601,15 @@ impl Rig {
     fn restarted_failing(files: MemoryFiles, failures: Vec<io::Error>) -> Self {
         Self::start(files, Some(failures))
     }
+    /// `restarted` over a replace stage an interrupted rollover left behind,
+    /// which the rig's own store opens before.
+    fn restarted_with_stage(files: MemoryFiles) -> Self {
+        Self::start_staged(files, Some(Vec::new()), true)
+    }
     fn start(files: MemoryFiles, journal: Option<Vec<io::Error>>) -> Self {
+        Self::start_staged(files, journal, false)
+    }
+    fn start_staged(files: MemoryFiles, journal: Option<Vec<io::Error>>, stage: bool) -> Self {
         let port = Fixture::new();
         let custody = Custody::new(&port);
         // A restarted Service is a new generation with its own owner nonce.
@@ -1604,8 +1619,11 @@ impl Rig {
             .bind(&files, if journal.is_some() { 'b' } else { 'a' });
         #[cfg(feature = "service-one-shot-laptop-controls-v1")]
         custody.laptop.bind(&files);
+        // Every rig reads the journal its files hold, empty before a first write
+        // (the write fence reads it before the first capture); a restarted one
+        // also scripts failures.
+        *custody.journal.lock().unwrap() = Some(files.clone());
         if let Some(failures) = journal {
-            *custody.journal.lock().unwrap() = Some(files.clone());
             *custody.journal_failures.lock().unwrap() = failures.into();
         }
         let persisted = files.clone();
@@ -1652,6 +1670,13 @@ impl Rig {
         let read = port.clone();
         let write = port.clone();
         let pool = port.clone();
+        // Storage reaches the journal through custody, as `CustodialFiles` does.
+        let custodial = CustodialMemory::new(files.clone(), custody.clone());
+        let storage = Storage::open(Box::new(custodial.clone()), SID).unwrap();
+        if stage {
+            let stage = "thermal-mutation.journal.pending".into();
+            files.bytes.lock().unwrap().insert(stage, b"{}".to_vec());
+        }
         let reader = ReadSource::injected_mutation(
             custody.clone(),
             MutationFactories {
@@ -1660,9 +1685,6 @@ impl Rig {
                 quarantine: Box::new(move |ids| pool.quarantine(ids)),
             },
         );
-        // Storage reaches the journal through custody, as `CustodialFiles` does.
-        let custodial = CustodialMemory::new(files.clone(), custody.clone());
-        let storage = Storage::open(Box::new(custodial.clone()), SID).unwrap();
         let other_files = custodial;
         #[cfg(feature = "service-fan-mutation-v2")]
         let retained_storage = storage.clone();
@@ -2172,6 +2194,115 @@ impl Rig {
 fn value(preset: i32, lifetime: u8) -> Value {
     json!({"value":preset,"lifetime":lifetime,"customPerformance":null,"gpuClockTuning":null})
 }
+/// A Fenced mutation record blocks the status the reader projects, whatever
+/// the read it carries: the fold takes the record from the reader itself.
+#[tokio::test]
+async fn a_fenced_record_blocks_a_status_with_a_fresh_read() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    rig.get().await;
+    let fresh = || {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+        crate::service_status::Snapshot::observed_read_only(
+            0,
+            0,
+            true,
+            false,
+            vec![],
+            None,
+            String::new(),
+        )
+        .with_mailbox_read(
+            openblade_domain::thermal_observation::ObservedPerformance::BalancedAutomatic,
+            crate::service_status::ReadConfirmation::new(deadline, || true),
+        )
+    };
+    let blocked = |status: crate::service_status::Snapshot| {
+        serde_json::to_value(status).unwrap()["writesBlocked"].clone()
+    };
+    // Without one-shot controls, nothing else blocks this status.
+    if !cfg!(feature = "service-one-shot-laptop-controls-v1") {
+        assert_eq!(
+            blocked(rig.reader.project_beside_thermal(fresh()).unwrap()),
+            false
+        );
+    }
+    rig.custody.activation_refusal.store(2, Ordering::Release);
+    let result = rig.set(3, value(2, 1)).await;
+    assert_ne!(result["result"]["status"], 1);
+    assert_eq!(
+        blocked(rig.reader.project_beside_thermal(fresh()).unwrap()),
+        true
+    );
+}
+/// `writesBlocked` is a presentation fact, never write authority: with the
+/// last published status reporting it false, a write whose lease no longer
+/// admits it or whose fresh device admission is lost is still refused and sends nothing.
+#[tokio::test]
+async fn an_open_writes_blocked_flag_is_never_write_authority() {
+    for lost in ["lease", "device"] {
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        let rig = Rig::new(files);
+        rig.get().await;
+        let observed = rig
+            .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .await;
+        assert_eq!(observed["success"], true, "{lost}");
+        assert_eq!(observed["status"]["writesBlocked"], false, "{lost}");
+        let writes = rig.port.state.lock().unwrap().writes;
+        match lost {
+            "lease" => rig.custody.write_denied.store(true, Ordering::Release),
+            _ => rig.custody.fresh_refuse.store(true, Ordering::Release),
+        }
+        let result = rig.set(2, value(2, 1)).await;
+        assert_ne!(result["result"]["status"], 1, "{lost}: not applied");
+        assert_eq!(rig.port.state.lock().unwrap().writes, writes, "{lost}");
+    }
+}
+/// The flag derives from the status's own evidence, last. After an applied
+/// write a healthy status reports it open, on the observation after it and on
+/// the publication the write itself made; another user's projection of the same
+/// publication is redacted and stays blocked.
+#[tokio::test]
+async fn a_healthy_status_after_an_applied_write_reports_writes_open() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    rig.get().await;
+    let observe = |id: &'static str| json!({"operation":"observeState","version":92,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+    let before = rig
+        .request(observe("dddddddd-bbbb-cccc-dddd-000000000011"))
+        .await;
+    assert_eq!(before["status"]["writesBlocked"], false);
+    let result = rig.set(1, value(1, 1)).await;
+    assert_eq!(result["result"]["status"], 1);
+    let published = rig
+        .source
+        .lock()
+        .await
+        .publications()
+        .unwrap()
+        .borrow()
+        .active
+        .clone();
+    assert_eq!(
+        serde_json::to_value(published.project_private(Some(SID))).unwrap()["writesBlocked"],
+        false,
+        "the applied write's own publication"
+    );
+    let foreign = published.project_private(Some("S-1-5-21-999-999-999-1002"));
+    assert_eq!(
+        serde_json::to_value(foreign).unwrap()["writesBlocked"],
+        true,
+        "a foreign projection"
+    );
+    let after = rig
+        .request(observe("dddddddd-bbbb-cccc-dddd-000000000012"))
+        .await;
+    assert_eq!(after["status"]["writesBlocked"], false);
+}
 #[tokio::test]
 async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_publication() {
     let files = MemoryFiles::default();
@@ -2198,7 +2329,7 @@ async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_pu
         assert!(port.sent.iter().any(|request| request.1 == 0x87));
     }
     assert_eq!(rig.custody.activations.load(Ordering::Acquire), 0);
-    assert_eq!(initial["status"]["writesBlocked"], true);
+    assert_eq!(initial["status"]["writesBlocked"], false);
     let result = rig.set(1, value(1, 1)).await;
     let status = rig.get().await;
     assert_eq!(status["status"]["writesBlocked"], true);
@@ -3295,7 +3426,12 @@ async fn correction_unknown_external_metadata_preserves_temporary_intent_without
         let response = rig.request(request).await;
         assert_eq!(response["status"]["performanceOverride"]["value"], 2);
         assert_eq!(response["status"]["activePowerSource"], 3);
-        assert_eq!(response["status"]["writesBlocked"], true);
+        // Windows AC is fresh presence for the unclassified source, so a fresh
+        // read opens the controls; a retained or published status has no read.
+        assert_eq!(
+            response["status"]["writesBlocked"],
+            operation != "observeState"
+        );
     }
     rig.metadata.store(1, Ordering::Release);
     // Fresh Windows power agrees with the battery base (`status_query_power`).
@@ -8623,6 +8759,127 @@ async fn battery_v1_only_exact_stale_baseline_waits_nine_reads_with_one_setter()
     }
     r.stop().await;
 }
+/// An applied battery write publishes through the same derivation as every
+/// status. Its publication carries no read witness, so the derived flag is
+/// blocked until the next observation reads again.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn an_applied_battery_write_publishes_the_derived_flag_without_a_read() {
+    let r = Rig::new(MemoryFiles::default());
+    let observed = fresh_observe(&r).await;
+    assert_eq!(observed["status"]["writesBlocked"], false, "{observed}");
+    assert_eq!(r.set(240, value(1, 1)).await["result"]["status"], 1);
+    let result = r
+        .request(battery_request(
+            1,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent":70}),
+        ))
+        .await;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    let published = r
+        .source
+        .lock()
+        .await
+        .publications()
+        .unwrap()
+        .borrow()
+        .active
+        .clone();
+    assert_eq!(
+        serde_json::to_value(published.project_private(Some(SID))).unwrap()["writesBlocked"],
+        true
+    );
+    r.stop().await;
+}
+
+/// One fence source covers every writer: an unsettled fan row left by an
+/// unresolved second setter fences writes, so the observation after it reports
+/// the flag set (`ReadSource::write_fence`), and the refused write sends nothing.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn an_unresolved_fan_submission_keeps_writes_blocked() {
+    let r = fan_rig(2, 0);
+    let open = fresh_observe(&r).await;
+    assert_eq!(open["status"]["writesBlocked"], false, "{open}");
+    r.port.state.lock().unwrap().corrupt_ack = Some(2);
+    let out = r.request(fan_request(104, Some(1), 3700)).await;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    assert!(r.storage.pending());
+    let after = r
+        .request(json!({"operation":"observeState","version":92,"requestId":"ffffffff-bbbb-cccc-dddd-000000000201","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .await;
+    assert_eq!(after["success"], true, "{after}");
+    assert_eq!(after["status"]["writesBlocked"], true, "{after}");
+    let writes = r.port.state.lock().unwrap().writes;
+    assert_ne!(r.set(105, value(1, 1)).await["result"]["status"], 1);
+    assert_eq!(r.port.state.lock().unwrap().writes, writes);
+}
+
+/// A restarted Service over a pending row blocks from its first status, before
+/// any request has captured a store, and keeps blocking after refused requests.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_restart_over_a_pending_row_blocks_from_the_first_status() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let r = Rig::new(files);
+    r.get().await;
+    r.port.state.lock().unwrap().battery_bad_ack = true;
+    let result = r
+        .request(battery_request(1, "setBatteryProtection", json!(false)))
+        .await;
+    assert_eq!(result["result"]["status"], 2, "{result}");
+    let restarted = Rig::restarted(r.files.clone());
+    assert!(restarted.storage.pending());
+    let first = fresh_observe(&restarted).await;
+    assert_eq!(first["status"]["writesBlocked"], true, "{first}");
+    let refused = restarted.set(5, value(1, 1)).await;
+    assert_ne!(refused["result"]["status"], 1);
+    let again = fresh_observe(&restarted).await;
+    assert_eq!(again["status"]["writesBlocked"], true, "{again}");
+}
+
+/// An unresolved battery submission leaves a saved row pending
+/// (`Storage::pending`): every write is refused, so the flag says so on the
+/// observation and the publication after it, where an open flag would offer
+/// controls that cannot work (managed `HasWriteUncertaintyOwner`).
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn an_unresolved_battery_submission_keeps_writes_blocked() {
+    let r = Rig::new(MemoryFiles::default());
+    let observe = |id: &'static str| json!({"operation":"observeState","version":92,"requestId":id,"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+    let open = fresh_observe(&r).await;
+    assert_eq!(open["status"]["writesBlocked"], false, "{open}");
+    r.port.state.lock().unwrap().battery_bad_ack = true;
+    let result = r
+        .request(battery_request(
+            1,
+            "setBatteryPolicy",
+            json!({"chargeLimitPercent":70}),
+        ))
+        .await;
+    assert_eq!(result["result"]["status"], 2, "{result}");
+    assert!(r.storage.pending());
+    let published = r
+        .source
+        .lock()
+        .await
+        .publications()
+        .unwrap()
+        .borrow()
+        .active
+        .clone();
+    assert_eq!(
+        serde_json::to_value(published.project_private(Some(SID))).unwrap()["writesBlocked"],
+        true
+    );
+    let after = r
+        .request(observe("eeeeeeee-bbbb-cccc-dddd-000000000072"))
+        .await;
+    assert_eq!(after["status"]["writesBlocked"], true, "{after}");
+    r.stop().await;
+}
 #[cfg(feature = "service-battery-policy-v1")]
 #[tokio::test]
 async fn battery_v1_failed_ack_other_invalid_failed_or_exhausted_reads_fence_without_replay() {
@@ -10933,3 +11190,83 @@ mod fan_stop;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_guardian.rs"]
 mod fan_stop_guardian;
+
+/// A journal the custody cannot read blocks the first status of a restarted
+/// Service (`ReadSource::write_fence`).
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_restart_over_an_unreadable_journal_blocks() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    // Every read of the journal fails, the seed's and the fence's.
+    let restarted = Rig::restarted_failing(files, (0..20).map(|_| denied()).collect());
+    let first = fresh_observe(&restarted).await;
+    assert_eq!(first["status"]["writesBlocked"], true, "{first}");
+    restarted.stop().await;
+}
+
+/// The cached store answers once a request has captured it: a journal that
+/// stops reading after an applied write does not block a healthy status.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_captured_store_answers_the_fence_without_the_journal() {
+    let r = Rig::new(MemoryFiles::default());
+    assert_eq!(fresh_observe(&r).await["status"]["writesBlocked"], false);
+    assert_eq!(r.set(250, value(1, 1)).await["result"]["status"], 1);
+    r.custody
+        .journal_failures
+        .lock()
+        .unwrap()
+        .extend((0..50).map(|_| io::Error::from(io::ErrorKind::PermissionDenied)));
+    let after = fresh_observe(&r).await;
+    assert_eq!(after["status"]["writesBlocked"], false, "{after}");
+    r.stop().await;
+}
+
+/// A replace stage left behind refuses every store open, so no capture ever
+/// sets the cached store: the fence before capture blocks on it.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn a_replace_stage_left_behind_blocks_before_any_capture() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let r = Rig::new(files.clone());
+    fresh_observe(&r).await;
+    assert_eq!(r.set(250, value(1, 1)).await["result"]["status"], 1);
+    r.stop().await;
+    let restarted = Rig::restarted_with_stage(files.clone());
+    assert!(Storage::open(Box::new(files), SID).is_err());
+    let first = fresh_observe(&restarted).await;
+    assert_eq!(first["status"]["writesBlocked"], true, "{first}");
+}
+
+/// Before the first capture the durable journal is read once, at composition,
+/// not again per status; a failed read is read again.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn the_pre_capture_verdict_is_read_once_and_a_failed_read_is_retried() {
+    use std::sync::atomic::Ordering;
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let r = Rig::restarted(files.clone());
+    let composed = r.custody.journal_reads.load(Ordering::SeqCst);
+    for _ in 0..3 {
+        assert_eq!(fresh_observe(&r).await["status"]["writesBlocked"], false);
+    }
+    let after = r.custody.journal_reads.load(Ordering::SeqCst);
+    assert_eq!(after, composed, "the journal was read per status");
+    r.stop().await;
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let failing = Rig::restarted_failing(files, (0..20).map(|_| denied()).collect());
+    assert_eq!(
+        fresh_observe(&failing).await["status"]["writesBlocked"],
+        true
+    );
+    failing.custody.journal_failures.lock().unwrap().clear();
+    assert_eq!(
+        fresh_observe(&failing).await["status"]["writesBlocked"],
+        false
+    );
+    failing.stop().await;
+}
