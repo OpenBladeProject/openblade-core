@@ -227,7 +227,8 @@ mod manual {
 
         /// A completed explicit query through the production resume path.
         pub(in super::super) fn explicit_read(&self, state: &Snapshot) {
-            explicit_read(&self.owner, &self.recovery, state).unwrap();
+            let taken = self.recovery.lock().unwrap().epoch();
+            explicit_read(&self.owner, &self.recovery, state, taken).unwrap();
         }
 
         /// The complete manual request through the shared manual-write frame.

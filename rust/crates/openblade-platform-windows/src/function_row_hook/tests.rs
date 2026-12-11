@@ -206,6 +206,46 @@ fn a_held_key_keeps_pairing_when_admission_expires_and_on_stop() {
 }
 
 #[test]
+fn a_held_key_never_overflows_the_queue_while_its_action_runs() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let (hook, control, mut actions) = FunctionRowHook::new();
+    let mut ran = Vec::new();
+    let mut pumps = 0;
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        pumps += 1;
+        if pumps == 1 {
+            assert!(callback.route(key(0x3c, true), false, now));
+            // Typematic repeats while the press runs coalesce into it.
+            assert!(actions.dispatch_next(|event| {
+                ran.push((event.action, event.phase));
+                for _ in 0..4 * ACTION_CAPACITY {
+                    assert!(callback.route(key(0x3c, true), true, now));
+                }
+                Ok(())
+            }));
+            // Once it has run, the next repeat queues again.
+            assert!(callback.route(key(0x3c, true), true, now));
+            assert!(callback.route(key(0x3c, false), false, now));
+            control.stop();
+        }
+        Ok(true)
+    });
+    control.publish(ACTIVE, messages.now + Duration::from_secs(1));
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    drop(messages);
+    assert_eq!(ran, [(Action::VolumeDown, Phase::Down)]);
+    expect_actions(
+        actions,
+        &[
+            (Action::VolumeDown, Phase::Repeat),
+            (Action::VolumeDown, Phase::Up),
+        ],
+    );
+    assert!(!control.needs_recovery(Recovery::DeliveryLost));
+    assert!(control.retired_cleanly());
+}
+
+#[test]
 fn stale_release_is_delivered_before_replacement_down() {
     static SLOT: AtomicBool = AtomicBool::new(false);
     let (hook, control, actions) = FunctionRowHook::new();

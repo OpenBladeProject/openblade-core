@@ -9,6 +9,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_display_manual_write)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_endpoint)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_lighting)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_function_row_brightness)");
     for name in ["OPENBLADE_NATIVE_BUILD_NONCE", "OPENBLADE_NATIVE_SOURCE"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -155,6 +156,11 @@ fn main() {
         || has("agent-display-color-write-v1")
     {
         println!("cargo::rustc-cfg=openblade_display_write");
+    }
+    // The function row's display brightness keys step the panel through the
+    // manual brightness write, so they exist only beside it.
+    if has("agent-function-row-v1") && has("agent-display-brightness-write-v1") {
+        println!("cargo::rustc-cfg=openblade_function_row_brightness");
     }
     // The manual-operation frame shared by the HDR, refresh-rate and color-profile
     // writes.

@@ -62,11 +62,21 @@ pub(crate) trait Hooks {
 
 pub(crate) struct WindowsHooks {
     record: fn(Event),
+    #[cfg(openblade_function_row_brightness)]
+    display: super::display_brightness::DisplayBrightness,
 }
 
 impl WindowsHooks {
-    pub(crate) fn new(record: fn(Event)) -> Self {
-        Self { record }
+    pub(crate) fn new(
+        record: fn(Event),
+        #[cfg(openblade_function_row_brightness)]
+        display: super::display_brightness::DisplayBrightness,
+    ) -> Self {
+        Self {
+            record,
+            #[cfg(openblade_function_row_brightness)]
+            display,
+        }
     }
 }
 
@@ -74,6 +84,9 @@ pub(crate) struct WindowsRunning {
     control: HookControl,
     hook: JoinHandle<Result<(), HookError>>,
     worker: JoinHandle<()>,
+    /// Ends a display brightness step before its submission.
+    #[cfg(openblade_function_row_brightness)]
+    canceled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Hooks for WindowsHooks {
@@ -87,11 +100,20 @@ impl Hooks for WindowsHooks {
         let (hook, control, worker) = FunctionRowHook::with_executor();
         admission.attach(Box::new(control.clone()));
         let record = self.record;
+        #[cfg(openblade_function_row_brightness)]
+        let canceled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(openblade_function_row_brightness)]
+        let display = self.display.effects(Arc::clone(&canceled), record);
         let worker = thread::Builder::new()
             .name("OpenBlade function-row actions".into())
             .spawn(move || {
+                let mut effects = StageEffects::new(
+                    record,
+                    #[cfg(openblade_function_row_brightness)]
+                    display,
+                );
                 // The report's failures are already sticky in the control.
-                let _ = worker.run(&mut StageEffects::new(record));
+                let _ = worker.run(&mut effects);
             })
             .inspect_err(|_| admission.detach())?;
         let hook = match thread::Builder::new()
@@ -110,6 +132,8 @@ impl Hooks for WindowsHooks {
             control,
             hook,
             worker,
+            #[cfg(openblade_function_row_brightness)]
+            canceled,
         })
     }
 }
@@ -117,6 +141,9 @@ impl Hooks for WindowsHooks {
 impl Running for WindowsRunning {
     fn stop(&self) {
         self.control.cancel();
+        #[cfg(openblade_function_row_brightness)]
+        self.canceled
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     fn finished(&self) -> bool {

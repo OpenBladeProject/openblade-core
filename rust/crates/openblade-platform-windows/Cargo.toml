@@ -59,6 +59,10 @@ lighting-reactive-input = ["windows-sys/Win32_UI_Input", "windows-sys/Win32_Syst
 # reinstall request for a hook Windows removed. It needs no windows-sys feature
 # beyond the base set.
 special-key-hook = []
+# The current-user Tray window messages the Session Agent broadcasts: one
+# registered message name and a posted integer, with no laptop command. It
+# needs no windows-sys feature beyond the base set.
+tray-message = []
 
 foreground-watcher = ["windows-sys/Win32_UI_Accessibility"]
 foreground-watcher-replay = ["foreground-watcher"]
