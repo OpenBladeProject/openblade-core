@@ -345,6 +345,19 @@ mod projections {
         let mut expected = record.clone();
         expected["access"] = json!(0);
         assert_eq!((unwritable, confirmed), (expected, Value::Null));
+        // Managed downgrades only a ReadWrite policy: a ReadOnly record stays
+        // ReadOnly on a refusing GPU.
+        let mut read_only = observed();
+        if let Some(Value::Object(gpu)) = read_only
+            .capabilities
+            .as_mut()
+            .unwrap()
+            .get_mut("gpuOverclock")
+        {
+            gpu.insert("access".into(), json!(1));
+        }
+        let (record, _) = published(read_only.with_gpu_clock_lane(true, false, None));
+        assert_eq!(record["access"], 1);
         let unread = base().with_gpu_clock_lane(true, true, Some(offsets));
         assert!(unread.confirmed_state.is_none());
         assert!(capabilities(&unread).unwrap()["gpuOverclock"].is_null());

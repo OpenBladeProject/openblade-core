@@ -2222,8 +2222,12 @@ impl Snapshot {
         if let Some(record) = self.capabilities.as_mut() {
             if !composed {
                 record.insert("gpuOverclock".into(), Value::Null);
-            } else if !writable && let Some(Value::Object(gpu)) = record.get_mut("gpuOverclock") {
-                // Managed `DeviceFeatureAccess.ObservedOnly`.
+            } else if !writable
+                && let Some(Value::Object(gpu)) = record.get_mut("gpuOverclock")
+                && gpu.get("access").and_then(Value::as_i64) == Some(2)
+            {
+                // Managed downgrades only a ReadWrite policy to
+                // `DeviceFeatureAccess.ObservedOnly`.
                 gpu.insert("access".into(), Value::from(0));
             }
         }
