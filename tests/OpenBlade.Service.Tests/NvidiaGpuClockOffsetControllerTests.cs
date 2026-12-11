@@ -238,6 +238,7 @@ public sealed class NvidiaGpuClockOffsetControllerTests
         Assert.Equal(WriteSubmissionState.KnownNotApplied, error.SubmissionState);
         Assert.Empty(api.Writes);
         Assert.Equal(2, api.ShutdownCalls);
+        Assert.True(controller.ReadInstalledGpuClockOffsetSupport());
     }
 
     // Issue #1069: the GPU model is not an admission input. Any single NVIDIA
@@ -343,6 +344,49 @@ public sealed class NvidiaGpuClockOffsetControllerTests
 
         Assert.Equal(1, api.InitializeCalls);
     }
+
+    // After the driver reported ranges, a refused read during a later query or
+    // write is not proof, so writable tuning is not withdrawn.
+    [Fact]
+    public void ReadInstalledGpuClockOffsetSupport_ConfirmedSupportSurvivesALaterRefusal()
+    {
+        var api = new FakeNvmlApi();
+        var controller = new NvidiaGpuClockOffsetController(api);
+        Assert.NotNull(controller.Query());
+        api.GetClockOffsetsStatus = 3;
+
+        Assert.Null(controller.Query());
+        Assert.Throws<BladeWriteException>(() => controller.Set(new GpuClockOffsetSettings(5, 5)));
+
+        Assert.True(controller.ReadInstalledGpuClockOffsetSupport());
+        Assert.Empty(api.Writes);
+    }
+
+    [Fact]
+    public void ReadInstalledGpuClockOffsetSupport_ALaterRangeReadClearsARefusal()
+    {
+        var api = new FakeNvmlApi { GetClockOffsetsStatus = 13 };
+        var controller = new NvidiaGpuClockOffsetController(api);
+        Assert.False(controller.ReadInstalledGpuClockOffsetSupport());
+        api.GetClockOffsetsStatus = 0;
+
+        Assert.NotNull(controller.Query());
+        Assert.True(controller.ReadInstalledGpuClockOffsetSupport());
+    }
+
+    // An nvml.dll without the offset entry points is the same answer as status 13.
+    [Fact]
+    public void ReadInstalledGpuClockOffsetSupport_MissingOffsetEntryPointIsARefusal()
+    {
+        var api = new FakeNvmlApi { MissingClockOffsetEntryPoint = true };
+        var controller = new NvidiaGpuClockOffsetController(api);
+
+        Assert.False(controller.ReadInstalledGpuClockOffsetSupport());
+        Assert.Null(controller.Query());
+        Assert.Throws<BladeWriteException>(() => controller.Set(new GpuClockOffsetSettings(5, 5)));
+        Assert.Empty(api.Writes);
+    }
+
     private sealed class FakeNvmlApi : INvidiaNvmlClockOffsetApi
     {
         public int InitializeStatus { get; init; }
@@ -374,6 +418,8 @@ public sealed class NvidiaGpuClockOffsetControllerTests
         public int ClockOffsetReads { get; private set; }
 
         public int GetClockOffsetsStatus { get; set; }
+
+        public bool MissingClockOffsetEntryPoint { get; init; }
 
         public int Initialize()
         {
@@ -408,6 +454,11 @@ public sealed class NvidiaGpuClockOffsetControllerTests
         public int GetClockOffsets(nint device, ref NvmlClockOffset info)
         {
             ClockOffsetReads++;
+            if (MissingClockOffsetEntryPoint)
+            {
+                throw new EntryPointNotFoundException("nvmlDeviceGetClockOffsets");
+            }
+
             if (GetClockOffsetsStatus != 0)
             {
                 return GetClockOffsetsStatus;

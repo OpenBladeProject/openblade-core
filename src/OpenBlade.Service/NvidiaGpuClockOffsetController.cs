@@ -13,7 +13,8 @@ internal interface IGpuClockOffsetController
 
     // Whether the one installed NVIDIA GPU supports clock offsets: true after
     // NVML reported its offset ranges, false after NVML answered that offsets
-    // are not supported on it, and null while neither is known. It probes at
+    // are not supported on it before any range read succeeded, and null while
+    // neither is known. A later range read clears a refusal. It probes at
     // most once on its own; Query and Set refresh the result whenever they read
     // the ranges. It never writes offsets.
     bool? ReadInstalledGpuClockOffsetSupport();
@@ -257,11 +258,26 @@ internal sealed class NvidiaGpuClockOffsetController : IGpuClockOffsetController
         string label)
     {
         NvmlClockOffset info = CreateWrite(type, currentMegahertz: 0);
-        int status = api.GetClockOffsets(device, ref info);
+        int status;
+        try
+        {
+            status = api.GetClockOffsets(device, ref info);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // An nvml.dll without the offset API: the same answer as status 13.
+            status = NvmlFunctionNotFound;
+        }
+
         if (status is NvmlNotSupported or NvmlFunctionNotFound)
         {
-            // The driver's answer for this GPU, not a transient failure.
-            Volatile.Write(ref installedGpuSupport, SupportRefused);
+            // The driver's answer for this GPU. It settles only an unknown
+            // verdict: a GPU that already reported its ranges keeps writable
+            // tuning, because one refused read is not proof (architecture rule 4).
+            _ = Interlocked.CompareExchange(
+                ref installedGpuSupport,
+                SupportRefused,
+                SupportUnknown);
             throw new NvmlClockOffsetException(
                 status,
                 "GPU clock tuning is not supported on this NVIDIA GPU.");
