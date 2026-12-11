@@ -1554,8 +1554,9 @@ async fn a_stored_manual_curve_is_not_own_state() {
 
 /// With the curve loop, a stored ManualCurve enters at maximum, as
 /// managed's restart recovery does. The next rule's performance is stored
-/// for the return to Automatic, as under every manual fan intent, and the
-/// curve's fans stay manual.
+/// for the return to Automatic, as under every manual fan intent, and its
+/// reconciliation finds the running curve matching (managed `FanModeMatches`):
+/// it writes nothing, and the curve's fans stay manual.
 #[cfg(feature = "service-fan-curve-v1")]
 #[tokio::test]
 async fn a_stored_manual_curve_enters_at_maximum_and_defers_performance() {
@@ -1574,7 +1575,7 @@ async fn a_stored_manual_curve_enters_at_maximum_and_defers_performance() {
             .contains("changed outside OpenBlade"),
         "{game}"
     );
-    assert!(writes(&rig) > before);
+    assert_eq!(writes(&rig), before);
     assert!(
         game["result"]["message"]
             .as_str()

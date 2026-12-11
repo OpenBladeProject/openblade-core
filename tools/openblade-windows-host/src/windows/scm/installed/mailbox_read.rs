@@ -1891,6 +1891,16 @@ impl ReadSource {
             .as_ref()
             .is_some_and(|(thermal, _)| thermal.confirmed_manual_fans())
     }
+    /// The last thermal observation's confirmed HyperBoost state, retained
+    /// past the publication's window as `confirmed_manual_fans` is: the
+    /// ManualCurve loop admits a step only while it reads inactive.
+    #[cfg(feature = "service-fan-curve-v1")]
+    pub(super) fn confirmed_hyper_boost(&self) -> Option<bool> {
+        self.last
+            .borrow()
+            .as_ref()
+            .and_then(|(thermal, _)| thermal.confirmed_thermal().hyper_boost)
+    }
     #[cfg(test)]
     pub(super) fn last_completed_for_tests(&self) -> Option<Instant> {
         self.last.borrow().as_ref().map(|(_, at)| *at)

@@ -486,6 +486,38 @@ const FAN_NOT_ACCEPTED: &str =
 /// handback to firmware Automatic (`Runtime::store_fan_deferred`).
 #[cfg(feature = "service-profile-triggers-v1")]
 const FAN_HANDBACK_OWED: &str = "Fan intent was not stored: OpenBlade still owns a fan change that has not been handed back to firmware Automatic, and the laptop is in a low-power transition.";
+impl FanPermit {
+    /// Whether a reconciliation of the saved ManualCurve `settings` at class
+    /// `power` finds a running curve over the manual fans of `baseline`: this
+    /// user's live curve owner wrote exactly those settings at that class
+    /// and has not handed its fans back. A curve entry from any other state,
+    /// an explicit request and a loop step are not matched.
+    #[cfg(feature = "service-fan-curve-v1")]
+    fn curve_running(&self, power: i32, settings: &Value, baseline: ObservedPerformance) -> bool {
+        if self.reconcile.is_none() || self.curve.is_some() || baseline.projection().1 == 0 {
+            return false;
+        }
+        let Ok(prior) = self.prior.lock() else {
+            return false;
+        };
+        prior.as_ref().is_some_and(|owner| {
+            owner.owned.load(Ordering::Acquire)
+                && !owner.release.load(Ordering::Acquire)
+                && owner.sid == self.sid
+                && owner.session == self.session
+                && owner.storage.outstanding_fan()
+                && owner
+                    .record
+                    .lock()
+                    .is_ok_and(|record| record.as_ref().is_some_and(|r| r.intent.curve()))
+                && owner.selected.lock().is_ok_and(|selected| {
+                    selected
+                        .as_ref()
+                        .is_some_and(|(written, saved)| *written == power && saved == settings)
+                })
+        })
+    }
+}
 impl Permit for FanPermit {
     fn thermal_fenced(&self, budget: std::time::Duration) -> bool {
         self.gpu_fence.as_ref().is_some_and(|fenced| fenced(budget))
@@ -761,6 +793,14 @@ impl Permit for FanPermit {
                 .curve_targets
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)? = Some(targets.pair);
+        } else if intent.is_some_and(FanIntent::curve)
+            && self.curve_running(power, &settings, baseline)
+        {
+            // Managed `FanModeMatches` (`InitiallyMatching`): the fans already
+            // run this curve, so the reconciliation writes nothing to them
+            // and the loop keeps stepping.
+            self.unchanged.store(true, Ordering::Release);
+            return Ok(None);
         }
         let returning = leaving_manual && intent.is_some_and(|i| !i.manual());
         self.returning.store(returning, Ordering::Release);

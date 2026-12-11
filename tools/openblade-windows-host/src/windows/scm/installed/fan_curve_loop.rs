@@ -29,10 +29,14 @@
 //!
 //! - Managed hands owned curve fans back to Automatic when the curve stops
 //!   being admitted, on battery included. Native has no fan recipe on
-//!   battery (`Plan::select` admits external sources only), so the loop
-//!   writes nothing there and the fans keep their last curve targets until
-//!   external power returns, the saved intent changes, or Stop or a
-//!   low-power boundary hands them back. The power gate is not widened.
+//!   battery (`Plan::select` admits external sources only), and the 0581's
+//!   vendor battery path writes Balanced DC (`06/00`), a state pair native's
+//!   codec does not admit (docs/fan-power-source-policy.md). So on battery
+//!   the loop writes nothing, the fans keep their last curve targets, and
+//!   neither an explicit Automatic request, Stop nor a low-power boundary
+//!   hands them back: Stop keeps the owner's evidence and reports the
+//!   hand-back unconfirmed. External power resumes the curve, and a hand-back
+//!   then succeeds. The power gate is not widened.
 //! - A run that gets no sample within [`SAMPLE_BUDGET`] writes nothing; once
 //!   no sample has arrived for [`STALE_SAMPLE`] the run treats the CPU
 //!   temperature as unavailable, which forces the fail-safe maximum.
@@ -242,10 +246,23 @@ impl Runtime {
     /// Managed's preconditions for the curve owner, read without the device:
     /// the gate clear and no lifecycle cause owed, Fan Stop holding nothing,
     /// a live curve owner whose pair has settled its startup and debts, its
-    /// store unfenced, its manual fans OpenBlade's own and confirmed, no
-    /// potential competing controller, no HyperBoost and no battery. `None`
-    /// resets the loop.
-    fn curve_admitted(&self, loop_: &Loop, status: &Snapshot) -> Option<CurveOwner> {
+    /// store unfenced, its manual fans OpenBlade's own and confirmed, HyperBoost
+    /// confirmed inactive, no potential competing controller and no battery.
+    /// `None` resets the loop.
+    ///
+    /// The confirmed fans and HyperBoost come from the reader's retained last
+    /// thermal observation, as managed's retained confirmed state does: the
+    /// publication drops them once its read expires (`RETENTION_WINDOW`) while
+    /// a client subscribes, and the loop requests no read. Each step reads
+    /// firmware again under its own admission. The decoder reports HyperBoost
+    /// on the 0581, so an unknown state is not admitted, as managed requires a
+    /// confirmed inactive one.
+    fn curve_admitted(
+        &self,
+        loop_: &Loop,
+        reader: &ReadSource,
+        status: &Snapshot,
+    ) -> Option<CurveOwner> {
         if self.gate() == Gate::Low || self.lifecycle_pending() {
             return None;
         }
@@ -255,7 +272,6 @@ impl Runtime {
         }
         let owner = self.curve_owner()?;
         let key = (owner.sid.clone(), owner.session);
-        let confirmed = status.confirmed_thermal();
         let admitted = !loop_.halted_for(&owner.request)
             && !self.starting(&owner.sid)
             && self.debt(&key) == Debt::Settled
@@ -264,8 +280,8 @@ impl Runtime {
                 .drift
                 .lock()
                 .is_ok_and(|tracker| tracker.owns_manual_fans())
-            && status.confirmed_manual_fans()
-            && confirmed.hyper_boost != Some(true)
+            && reader.confirmed_manual_fans()
+            && reader.confirmed_hyper_boost() == Some(false)
             && !status.names_potential_controllers()
             && status.thermal_power_source() != BATTERY;
         admitted.then_some(owner)
@@ -288,7 +304,7 @@ impl Runtime {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(Curved::default());
         };
-        let Some(owner) = self.curve_admitted(loop_, &status()) else {
+        let Some(owner) = self.curve_admitted(loop_, reader, &status()) else {
             loop_.reset();
             return Ok(Curved::default());
         };
@@ -327,8 +343,12 @@ impl Runtime {
             return Ok(Curved::default());
         };
         // Managed: targets equal to the last applied ones are not rewritten.
+        // A fail-safe maximum already applied still publishes its notice.
         if targets.pair == owner.targets {
-            return Ok(Curved::default());
+            return Ok(Curved {
+                snapshot: None,
+                message: targets.fail_safe.then(|| fail_safe_message(&raw)),
+            });
         }
         let Ok(_serial) = tokio::time::timeout(DECISION_WAIT, self.gate.lock()).await else {
             return Ok(Curved::default());
@@ -336,7 +356,7 @@ impl Runtime {
         verify_retained_failure(&self.fatal)?;
         // Everything is judged again under the gate: a write may have run
         // while the sample was taken.
-        let Some(held) = self.curve_admitted(loop_, &status()) else {
+        let Some(held) = self.curve_admitted(loop_, reader, &status()) else {
             loop_.reset();
             return Ok(Curved::default());
         };

@@ -2164,6 +2164,12 @@ impl Snapshot {
     pub(crate) fn names_potential_controllers(&self) -> bool {
         !self.potential_controllers.is_empty()
     }
+    /// This status naming `controllers` as potential competing controllers.
+    #[cfg(all(test, feature = "service-fan-curve-v1"))]
+    pub(crate) fn with_potential_controllers_for_tests(mut self, controllers: &[&str]) -> Self {
+        self.potential_controllers = controllers.iter().map(|&name| name.into()).collect();
+        self
+    }
     /// The confirmed thermal members managed `ThermalConvergenceClassifier`
     /// reads: performance, fans, Custom levels and HyperBoost. A missing,
     /// null or mistyped member is unknown.

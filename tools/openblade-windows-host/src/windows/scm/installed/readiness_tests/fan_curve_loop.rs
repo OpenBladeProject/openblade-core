@@ -323,19 +323,22 @@ async fn low_power_and_stop_write_nothing_and_stop_hands_the_fans_back() {
     assert_eq!(saved_fan_control(&rig), curve());
 }
 
-/// A Performance request while the curve runs keeps the curve's manual fans
-/// and the loop steps them under the new selector with target pairs only;
-/// an observed HyperBoost stops the loop.
+/// A Performance request while the curve runs is stored for the return to
+/// Automatic: the curve's manual fans stay, and the loop keeps stepping them
+/// with target pairs only. An observed HyperBoost stops the loop.
 #[tokio::test]
 async fn a_preset_change_keeps_target_only_steps_and_hyperboost_stops_them() {
     let (rig, script) = entered().await;
     let set = rig.set(2, value(2, 1)).await;
     observe(&rig, 2).await;
     let pairs = state_pairs(&rig);
+    assert_eq!(
+        set["result"],
+        json!({"status":0,"message":"Performance intent was stored and will be applied when fans return to Automatic."})
+    );
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1, 1]);
     step(&rig, &script, Some(60), Some(55)).await;
-    if rig.port.state.lock().unwrap().fans == [1, 1] && set["result"]["status"] == 1 {
-        assert_eq!(last_pair(&rig), Some([37, 30]), "{set}");
-    }
+    assert_eq!(last_pair(&rig), Some([37, 30]));
     assert_eq!(state_pairs(&rig), pairs);
     // Firmware reports HyperBoost (mode 7 with Automatic fans).
     moved(&rig, 7, 0);
@@ -422,20 +425,18 @@ async fn an_uncertain_fan_write_beside_the_curve_stops_the_loop() {
     );
 }
 
-/// A read whose confirmation expired confirms no manual fans: the loop
-/// does not sample or write until a fresh reading confirms them again.
+/// A reading that finds the fans back in firmware Automatic confirms no
+/// manual fans: the loop does not sample or write over it.
 #[tokio::test]
-async fn an_expired_reading_stops_the_loop_until_a_fresh_one() {
+async fn a_reading_of_automatic_fans_stops_the_loop() {
     let (rig, script) = entered().await;
-    rig.reader.expire_for_tests();
-    rig.get().await;
+    moved(&rig, 0, 0);
+    observe(&rig, 2).await;
     let (written, samples) = (writes(&rig), script.samples());
     step(&rig, &script, Some(60), Some(55)).await;
     assert_eq!((writes(&rig), script.samples()), (written, samples));
-    observe(&rig, 2).await;
-    step(&rig, &script, Some(60), Some(55)).await;
-    assert_eq!(last_pair(&rig), Some([37, 30]));
-    rig.stop().await;
+    rig.origin.stop();
+    let _ = rig.source.lock().await.drain().await;
 }
 
 /// A step whose setter does not complete answers at its bound, and the loop
@@ -491,5 +492,110 @@ async fn a_step_over_a_saved_switch_away_writes_nothing() {
     assert_eq!(writes(&rig), written);
     tick(&rig).await;
     assert_eq!(last_pair(&rig), Some([37, 37]));
+    rig.stop().await;
+}
+
+/// The publication drops the confirmed thermal state once its read expires
+/// while a client subscribes, and the loop requests no read: it judges the
+/// confirmed fans and HyperBoost from the reader's retained observation, so
+/// an ordinary step and a fail-safe step both still write.
+#[tokio::test]
+async fn an_expired_publication_keeps_the_curve_stepping() {
+    let (rig, script) = entered().await;
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    rig.reader
+        .age_retained_for_tests(std::time::Duration::from_secs(6));
+    rig.source
+        .lock()
+        .await
+        .refresh_publications()
+        .await
+        .unwrap();
+    let source = rig.source.lock().await;
+    let active = source.publications().unwrap().borrow().active.clone();
+    drop(source);
+    assert!(!active.confirmed_manual_fans());
+    let written = writes(&rig);
+    skip(4).await;
+    step(&rig, &script, Some(80), Some(70)).await;
+    assert!(writes(&rig) > written);
+    assert_ne!(last_pair(&rig), Some([37, 30]));
+    step(&rig, &script, None, Some(50)).await;
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    assert_eq!(message(&rig).await, FAN_CURVE_CPU_UNAVAILABLE);
+    rig.stop().await;
+}
+
+/// A fail-safe maximum the fans already run writes nothing again, but its
+/// notice is still published.
+#[tokio::test]
+async fn a_fail_safe_at_the_current_maximum_still_publishes_its_notice() {
+    let (rig, script) = entered().await;
+    assert_ne!(message(&rig).await, FAN_CURVE_CPU_UNAVAILABLE);
+    let written = writes(&rig);
+    step(&rig, &script, None, Some(50)).await;
+    assert_eq!(writes(&rig), written);
+    assert_eq!(message(&rig).await, FAN_CURVE_CPU_UNAVAILABLE);
+    rig.stop().await;
+}
+
+/// A status that names a potential competing controller admits no step:
+/// the loop does not even sample.
+#[tokio::test]
+async fn a_named_potential_controller_stops_the_loop() {
+    let (rig, script) = entered().await;
+    let source = rig.source.lock().await;
+    let named = source
+        .publications()
+        .unwrap()
+        .borrow()
+        .active
+        .clone()
+        .with_potential_controllers_for_tests(&["RazerAppEngine"]);
+    drop(source);
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    script.set(Some(60), Some(55));
+    let (written, samples) = (writes(&rig), script.samples());
+    let curved = rig
+        .held(
+            HeldClock::Keep,
+            rig.runtime.maintain_fan_curve(&mailbox, || named.clone()),
+        )
+        .await
+        .unwrap();
+    assert!(curved.snapshot.is_none() && curved.message.is_none());
+    assert_eq!((writes(&rig), script.samples()), (written, samples));
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    rig.stop().await;
+}
+
+/// Rule reports over a running curve with the same saved curve find the fans
+/// matching, as managed's `FanModeMatches` does: neither writes a fan setter,
+/// and the loop's targets stand.
+#[tokio::test]
+async fn rule_reports_over_a_running_curve_write_no_fan_setter() {
+    let (rig, script) = entered().await;
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    let (sent, pairs) = (targets(&rig).len(), state_pairs(&rig));
+    for (n, rule) in [(2, r"C:\Games\Game.exe"), (3, r"C:\Tools\Other.exe")] {
+        let reply = report(&rig, n, Some(rule)).await;
+        assert_eq!(
+            reply["result"]["message"],
+            "The active application profile was recorded. Performance intent was stored and will be applied when fans return to Automatic.",
+            "{reply}"
+        );
+    }
+    assert_eq!((targets(&rig).len(), state_pairs(&rig)), (sent, pairs));
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1, 1]);
+    observe(&rig, 2).await;
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(targets(&rig).len(), sent);
+    skip(4).await;
+    step(&rig, &script, Some(80), Some(70)).await;
+    assert!(targets(&rig).len() > sent);
+    assert_ne!(last_pair(&rig), Some([37, 30]));
     rig.stop().await;
 }
