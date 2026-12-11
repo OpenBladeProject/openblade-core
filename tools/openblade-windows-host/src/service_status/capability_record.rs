@@ -41,6 +41,7 @@ pub(crate) struct Composition {
     pub(crate) gpu_clock_tuning: bool,
     pub(crate) fan_stop: bool,
     pub(crate) one_shot: bool,
+    pub(crate) fan_curve: bool,
 }
 
 impl Composition {
@@ -78,13 +79,15 @@ impl Composition {
         gpu_clock_tuning: cfg!(feature = "service-gpu-clock-tuning-v1"),
         fan_stop: cfg!(feature = "service-fan-stop-v1"),
         one_shot: cfg!(feature = "service-one-shot-laptop-controls-v1"),
+        // ManualCurve: the native curve loop and its v4 fan history.
+        fan_curve: cfg!(feature = "service-fan-curve-v1"),
     };
 
     /// Each data fragment in merge order, and whether this composition
     /// takes it. Keyboard brightness and refresh rates are served only by
     /// `stepKeyboardBrightness` and `setLightingRefreshRate`, which need
     /// profiles beside lighting (`StatusRequest::serves`).
-    fn fragments(self) -> [(&'static str, bool); 12] {
+    fn fragments(self) -> [(&'static str, bool); 13] {
         [
             ("thermal", self.thermal),
             ("fans", self.fans),
@@ -98,6 +101,7 @@ impl Composition {
             ("gpuClockTuning", self.gpu_clock_tuning),
             ("fanStop", self.fan_stop),
             ("oneShot", self.one_shot),
+            ("fanCurve", self.fans && self.fan_curve),
         ]
     }
 }
@@ -199,6 +203,7 @@ mod tests {
                 "gpuClockTuning" => &mut composition.gpu_clock_tuning,
                 "fanStop" => &mut composition.fan_stop,
                 "oneShot" => &mut composition.one_shot,
+                "fanCurve" => &mut composition.fan_curve,
                 other => panic!("unknown group {other}"),
             };
             *flag = true;
@@ -315,6 +320,7 @@ mod tests {
         assert!(!c.gpu_clock_tuning || c.profiles);
         assert!(!c.fan_stop || c.profiles);
         assert!(!c.one_shot || c.thermal);
+        assert!(!c.fan_curve || c.fans && c.profiles);
         // The cached publication is the record of this composition.
         for identity in [false, true] {
             assert_eq!(

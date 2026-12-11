@@ -39,8 +39,8 @@ public sealed partial class ServiceControlRuntimeTests
         + "the Fan Stop evidence with fanStop (the Fan Stop requests are native's Fan Stop backend; "
         + "SupportsFanStop is false while its guardian is unavailable). With lighting the record is "
         + "merged with ProductionLightingPort.CreateCapabilities(true) as ReadCapabilitiesAsync merges "
-        + "it. Native restrictions: fan modes are intersected with Automatic, Fixed and Maximum "
-        + "(managed's admittedFanModes), manual fans are ranged only from Balanced and Performance "
+        + "it. Native restrictions: fan modes are intersected with Automatic, Fixed and Maximum, and "
+        + "ManualCurve with fanCurve, the native curve loop (managed's admittedFanModes), manual fans are ranged only from Balanced and Performance "
         + "(native's fan recipes plan from those baselines alone), lighting effects with Off, Static, "
         + "Spectrum, Breathing, Tidal, "
         + "Starlight, Wave, Wheel and Fire (and with lightingEffects also Reactive, Ripple, Ambient "
@@ -52,7 +52,7 @@ public sealed partial class ServiceControlRuntimeTests
     private static readonly string[] NativeCapabilityRecordGroups =
     [
         "thermal", "fans", "battery", "temporaryCharge", "profiles", "lighting", "lightingEffects", "lightingInput",
-        "hyperBoost", "gpuClockTuning", "fanStop", "oneShot",
+        "hyperBoost", "gpuClockTuning", "fanStop", "oneShot", "fanCurve",
     ];
 
     private static readonly JsonSerializerOptions NativeCapabilityFixtureOptions =
@@ -171,7 +171,9 @@ public sealed partial class ServiceControlRuntimeTests
         DeviceCapabilities port = ProductionBatteryPort.CreateCapabilities(
             catalog,
             ProductionBatteryFactory.GetRz090581ProductionBatteryReadEvidence(identity),
-            admittedFanModes: new HashSet<FanMode> { FanMode.Automatic, FanMode.Fixed, FanMode.Maximum },
+            admittedFanModes: Has("fanCurve")
+                ? new HashSet<FanMode> { FanMode.Automatic, FanMode.Fixed, FanMode.Maximum, FanMode.ManualCurve }
+                : new HashSet<FanMode> { FanMode.Automatic, FanMode.Fixed, FanMode.Maximum },
             gpuOverclockCapabilities: Has("gpuClockTuning")
                 ? ProductionBatteryFactory.GetRz090581GpuOverclockCapabilities(identity)
                 : null,

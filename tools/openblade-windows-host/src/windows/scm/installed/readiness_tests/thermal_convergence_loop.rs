@@ -477,10 +477,16 @@ fn fans(status: &Value) -> &Value {
 /// D9 for fans, as managed projects them: saved fan intent native has no
 /// recipe for, ManualCurve on AC or Fixed on battery, reads as Automatic
 /// over Automatic fans. It contradicts nothing, spends no claim, and a
-/// real performance drift still converges alone.
+/// real performance drift still converges alone. With the curve loop,
+/// ManualCurve on AC has a recipe, so only Fixed on battery remains.
 #[tokio::test]
 async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_converges() {
-    for battery in [false, true] {
+    let cases: &[bool] = if cfg!(feature = "service-fan-curve-v1") {
+        &[true]
+    } else {
+        &[false, true]
+    };
+    for &battery in cases {
         let (source, rule, fan) = if battery {
             ("battery", json!({"battery":{"performance":4}}), 1)
         } else {

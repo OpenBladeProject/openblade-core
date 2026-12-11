@@ -129,7 +129,7 @@ internal sealed record WindowsNativeHandback(string Epoch, NativeHandbackItem? P
                 "performance" => item.Performance is "Silent" or "Balanced" or "Performance" or "BatterySaver" or "BatteryBalanced" or "Custom" && item.FanMode is null && battery is null,
                 // Owned HyperBoost's enable pair names no preset or fan mode.
                 "hyperBoost" => item.Performance is null && item.FanMode is null && battery is null,
-                "fan" => item.FanMode is "Automatic" or "Fixed" or "Maximum" && item.Performance is null && battery is null,
+                "fan" => item.FanMode is "Automatic" or "Fixed" or "ManualCurve" or "Maximum" && item.Performance is null && battery is null,
                 // Managed cannot hold a temporary full charge with protection off.
                 "battery" or "temporaryCharge" => battery is { Limit: >= 50 and <= 99 } && !(battery.Temporary && !battery.Protection)
                     && item.Performance is null && item.FanMode is null,
@@ -152,7 +152,7 @@ internal sealed record WindowsNativeHandback(string Epoch, NativeHandbackItem? P
         ("pending", "fan", >= 40 and <= 43) => item.FanMode == "Automatic",
         ("pending", "battery", 60 or 61) => true,
         ("pending", "temporaryCharge", 70 or 71) => true,
-        ("ownedFan", "fan", 30) => item.FanMode is "Fixed" or "Maximum",
+        ("ownedFan", "fan", 30) => item.FanMode is "Fixed" or "ManualCurve" or "Maximum",
         ("liveTemporaryCharge", "temporaryCharge", 72 or 73) => item.Battery is { Temporary: true },
         ("abandonedPrepared", _, 0) => true,
         ("abandonedPrepared", "fan", 31) => item.FanMode == "Automatic",

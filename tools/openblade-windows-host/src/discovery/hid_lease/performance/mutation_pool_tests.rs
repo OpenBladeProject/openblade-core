@@ -133,6 +133,7 @@ impl Permit for Request {
             ids: Vec::new(),
             cleanup: Vec::new(),
             custom: None,
+            targets: None,
         })
     }
     fn prepare_fan(&self, _: openblade_domain::fan_history::FanRecord) -> io::Result<()> {

@@ -263,6 +263,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the manual fan curve loop, under the same rule.
+        let capabilities = if role == "service" && has("service-fan-curve-v1") {
+            format!("{capabilities},service-fan-curve-v1")
+        } else {
+            capabilities
+        };
         // Nor display-brightness input, which submits RzCommon input IOCTLs.
         let capabilities = if role == "service" && has("service-brightness-hid-usage-v1") {
             format!("{capabilities},service-brightness-hid-usage-v1")

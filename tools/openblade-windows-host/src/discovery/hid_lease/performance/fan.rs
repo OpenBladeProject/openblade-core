@@ -2,7 +2,7 @@
 use super::mutation::{EXCHANGES_BEFORE_CHECK, Pace, Permit, Refusal, Setters};
 use super::*;
 use openblade_domain::{
-    fan_history::CONTRACT,
+    fan_history::{CONTRACT, CURVE_CONTRACT},
     fan_recipe::{FanIntent, Plan, automatic_handback},
 };
 use openblade_protocol::fan::FanPair;
@@ -72,7 +72,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
         let source = fence.admit(power)?;
         let (plan, ids, carried, budget) = if cleanup {
             let r = permit.fan_record()?;
-            let owned = Plan::select(baseline, r.intent, source)?;
+            let owned = Plan::owned(baseline, r.intent, r.targets, source)?;
             // Fresh generic-manual topology retains only this already established
             // owner. Its power class may differ from the recorded one: the
             // handback commands are the same on every external class, and managed
@@ -95,7 +95,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
             // back to firmware without applying saved settings. An explicit
             // return to Automatic writes the saved destination's own setters.
             let (intent, performance) = permit.resolve_fan(source, baseline).ok()??;
-            let plan = Plan::select_toward(baseline, intent, source, performance);
+            // ManualCurve enters at maximum, as managed's explicit request and
+            // its restart recovery do; the curve loop's steps carry their
+            // per-channel targets and never enter manual mode.
+            let plan = if intent.curve() {
+                Plan::curve(baseline, permit.curve_step(), source)
+            } else {
+                Plan::select_toward(baseline, intent, source, performance)
+            };
             // Automatic requested and already reported: a true no-op when the
             // plan is unchanged or no native plan exists (battery, or Automatic
             // fans under Silent, battery selectors and Custom). Nothing is
@@ -138,7 +145,10 @@ impl<P: Port> Reader<P, ReadAdmission> {
             let (remaining, fixed) = pace_of(&plan);
             // Request bytes are supplied by the retained permit, never client recipe bytes.
             let mut record = permit.fan_record()?;
-            record.contract = if cfg!(feature = "service-battery-policy-v1") {
+            // A curve record is v4's alone, with its per-channel targets.
+            record.contract = if plan.intent.curve() {
+                CURVE_CONTRACT
+            } else if cfg!(feature = "service-battery-policy-v1") {
                 CONTRACT
             } else {
                 openblade_domain::fan_history::PREVIOUS_CONTRACT
@@ -154,6 +164,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             record.custom = plan
                 .custom_levels()
                 .map(|levels| [levels.cpu as u8, levels.gpu as u8]);
+            record.targets = plan.targets;
             record.validate().ok()?;
             permit.prepare_fan(record.clone()).ok()?;
             (plan, ids, performance, Some((remaining, fixed)))
@@ -206,7 +217,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 )?));
             }
             groups.push(Group::Fan(if plan.intent.manual() {
-                FanPair::target(next.next()?, plan.intent.rpm)?
+                FanPair::targets(next.next()?, plan.target_pair())?
             } else {
                 FanPair::state(next.next()?, plan.selector, false)?
             }));

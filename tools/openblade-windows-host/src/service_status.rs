@@ -2900,6 +2900,14 @@ impl Snapshot {
     pub(crate) fn thermal_power_source(&self) -> i32 {
         self.active_power_source
     }
+    /// This status with `message` as its message (managed `current with
+    /// { Message = ... }`): a Fan Stop pass's message, or a ManualCurve
+    /// step's fail-safe message.
+    #[cfg(any(feature = "service-fan-stop-v1", feature = "service-fan-curve-v1"))]
+    pub(crate) fn with_status_message(mut self, message: &str) -> Self {
+        self.message = message.into();
+        self
+    }
     /// Only this operation's independent result may attach a new witness.
     pub(crate) fn without_thermal_observation(mut self) -> Self {
         self.read_confirmation = None;

@@ -836,6 +836,9 @@ async fn assert_manual_fans_observed(rig: &Rig) {
 /// `ApplyFullTransitionAsync` does not: a profile save that pairs a new
 /// plugged-in preset with the saved ManualCurve fan override is applied
 /// through the step's own gates instead of being rejected.
+/// With the curve loop the ManualCurve applies; the saved combination is then
+/// `a_stored_manual_curve_enters_at_maximum_and_defers_performance`.
+#[cfg(not(feature = "service-fan-curve-v1"))]
 #[tokio::test]
 async fn a_reconciliation_does_not_reject_a_saved_combination() {
     let files = MemoryFiles::default();
@@ -895,16 +898,20 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
     let unclassified = files_with_game(json!({"pluggedIn":{"performance":2}}));
     // (case, files, selector, adapter level, reconciliations that read
     // firmware, then the adapter level and explicit request that apply)
-    for (case, files, selector, actual, reads, after, explicit) in [
+    let mut cases = vec![
         // The plugged-in profile's GPU tuning: refused after the reading.
         ("gpu", gpu, 2, 15, 1, 10, value(0, 1)),
-        // A saved ManualCurve fan override, which has no native recipe.
-        ("curve", curve, 2, 15, 1, 15, value(0, 1)),
         // Fixed fans in the battery profile: no native plan on battery.
         ("battery", battery, 3, 0, 1, 0, value(4, 1)),
         // An adapter that stays unclassified: transient, so retried twice.
         ("unclassified", unclassified, 0, 0x10, 3, 15, value(0, 1)),
-    ] {
+    ];
+    // A saved ManualCurve fan override, which has no native recipe without
+    // the curve loop.
+    if !cfg!(feature = "service-fan-curve-v1") {
+        cases.push(("curve", curve, 2, 15, 1, 15, value(0, 1)));
+    }
+    for (case, files, selector, actual, reads, after, explicit) in cases {
         let rig = rig_at(files, selector);
         {
             let mut s = rig.port.state.lock().unwrap();
@@ -1516,8 +1523,9 @@ async fn unapplied_fan_intent_is_not_own_state_and_the_next_rule_applies() {
     rig.stop().await;
 }
 
-/// A stored ManualCurve has no native recipe either: the next rule's
-/// performance applies over the Automatic fans it left.
+/// A stored ManualCurve has no native recipe without the curve loop: the
+/// next rule's performance applies over the Automatic fans it left.
+#[cfg(not(feature = "service-fan-curve-v1"))]
 #[tokio::test]
 async fn a_stored_manual_curve_is_not_own_state() {
     let rig = rig_at(
@@ -1537,6 +1545,44 @@ async fn a_stored_manual_curve_is_not_own_state() {
     );
     assert!(writes(&rig) > before);
     assert_eq!(device(&rig).0, [2; 2]);
+    assert_eq!(
+        observed(&rig, 1).await["status"]["externalChanges"],
+        json!([])
+    );
+    rig.stop().await;
+}
+
+/// With the curve loop, a stored ManualCurve enters at maximum, as
+/// managed's restart recovery does. The next rule's performance is stored
+/// for the return to Automatic, as under every manual fan intent, and the
+/// curve's fans stay manual.
+#[cfg(feature = "service-fan-curve-v1")]
+#[tokio::test]
+async fn a_stored_manual_curve_enters_at_maximum_and_defers_performance() {
+    let rig = rig_at(
+        files_with_profile(1, 2, json!({"pluggedIn":{"performance":2}})),
+        0,
+    );
+    report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
+    assert_eq!(device(&rig), ([0; 2], [1; 2]));
+    let before = writes(&rig);
+    let game = report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert!(
+        !game["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("changed outside OpenBlade"),
+        "{game}"
+    );
+    assert!(writes(&rig) > before);
+    assert!(
+        game["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("will be applied when fans return to Automatic"),
+        "{game}"
+    );
+    assert_eq!(device(&rig), ([0; 2], [1; 2]));
     assert_eq!(
         observed(&rig, 1).await["status"]["externalChanges"],
         json!([])

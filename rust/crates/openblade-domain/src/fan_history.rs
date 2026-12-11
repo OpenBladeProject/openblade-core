@@ -12,6 +12,20 @@ use std::{io, string::ToString, vec::Vec};
 pub const LEGACY_CONTRACT: &str = "service-fan-mutation-v2/rz09-0581-linked-v1";
 pub const PREVIOUS_CONTRACT: &str = "service-fan-mutation-v2/rz09-0581-linked-v2";
 pub const CONTRACT: &str = "service-battery-policy-v1/rz09-0581-fan-linked-v3";
+/// v4: the v3 grammar for a ManualCurve (`FanIntent::CURVE`) record with
+/// its per-channel `targets`. Only curve records use it, and they use only
+/// it; v1-v3 rows keep their bytes, and a reader without v4 refuses the row
+/// without deleting it.
+pub const CURVE_CONTRACT: &str = "service-fan-curve-v1/rz09-0581-fan-linked-v4";
+/// Contracts whose fan owner may coexist with battery and temporary-charge
+/// rows (v3 and v4).
+pub fn coexists(contract: &str) -> bool {
+    matches!(contract, CONTRACT | CURVE_CONTRACT)
+}
+/// Contracts with the 51 close (v2, v3 and v4).
+pub fn closes_observed(contract: &str) -> bool {
+    matches!(contract, CONTRACT | PREVIOUS_CONTRACT | CURVE_CONTRACT)
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FanRecord {
@@ -29,6 +43,10 @@ pub struct FanRecord {
     /// Absent otherwise, so earlier records keep their bytes and hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom: Option<[u8; 2]>,
+    /// A v4 curve record's fan 1 (CPU) and fan 2 (GPU) targets, written as
+    /// one target pair. Present exactly on v4 rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<[u16; 2]>,
 }
 impl FanRecord {
     pub fn setters(&self) -> usize {
@@ -41,8 +59,8 @@ impl FanRecord {
     pub fn validate(&self) -> io::Result<()> {
         if !matches!(
             self.contract.as_str(),
-            CONTRACT | PREVIOUS_CONTRACT | LEGACY_CONTRACT
-        ) || FanIntent::checked(self.intent.mode, self.intent.rpm) != Some(self.intent)
+            CONTRACT | PREVIOUS_CONTRACT | LEGACY_CONTRACT | CURVE_CONTRACT
+        ) || !self.curve_admitted()
             || !self.destination_selector()
             // 3 is unclassified external power; readers before it refuse the row.
             || !matches!(self.source, 0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL)
@@ -75,11 +93,26 @@ impl FanRecord {
             let rpm = self.requested["settings"]["fixedSpeedRpm"]
                 .as_u64()
                 .unwrap_or(3700) as u16;
-            if FanIntent::checked(mode as u8, rpm) != Some(self.intent) {
+            if FanIntent::requested(mode as u8, rpm) != Some(self.intent) {
                 return Err(deny());
             }
         }
         Ok(())
+    }
+    /// v4 holds exactly the curve records, each with admitted targets; every
+    /// other contract keeps `FanIntent::checked` and no targets.
+    fn curve_admitted(&self) -> bool {
+        if self.contract == CURVE_CONTRACT {
+            self.intent == FanIntent::CURVE
+                && self.targets.is_some_and(|targets| {
+                    targets
+                        .iter()
+                        .all(|&rpm| FanIntent::checked(1, rpm).is_some_and(|i| i.rpm == rpm))
+                })
+        } else {
+            self.targets.is_none()
+                && FanIntent::checked(self.intent.mode, self.intent.rpm) == Some(self.intent)
+        }
     }
     /// Manual fans keep the Balanced (0) or Performance (2) selector. A return
     /// to Automatic may also write Silent (5), Battery Saver (3) or Battery
@@ -104,18 +137,13 @@ impl FanRecord {
         Ok(digest(&serde_json::to_vec(self)?))
     }
     pub fn valid_progress(&self, p: u8) -> bool {
-        (p == 51
-            && matches!(self.contract.as_str(), CONTRACT | PREVIOUS_CONTRACT)
-            && self.intent.manual())
+        (p == 51 && closes_observed(&self.contract) && self.intent.manual())
             || matches!(p, 0 | 6 | 50)
             || (10..10 + self.setters() as u8 * 2).contains(&p)
             || self.intent.manual() && matches!(p, 30 | 31 | 40..=43)
     }
     pub fn follows(&self, p: u8, n: u8) -> bool {
-        (p == 30
-            && n == 51
-            && matches!(self.contract.as_str(), CONTRACT | PREVIOUS_CONTRACT)
-            && self.intent.manual())
+        (p == 30 && n == 51 && closes_observed(&self.contract) && self.intent.manual())
             || (p == 0 && matches!(n, 6 | 10))
             || (p >= 10 && p < 9 + self.setters() as u8 * 2 && n == p + 1)
             || (p == 9 + self.setters() as u8 * 2
@@ -130,7 +158,7 @@ impl FanRecord {
 /// A raw fan record: nonnegative integer contracts, and `custom` absent rather
 /// than null so both readers bind the same canonical bytes.
 pub fn validate_raw(v: &Value) -> io::Result<()> {
-    if v.get("custom").is_some_and(Value::is_null) {
+    if v.get("custom").is_some_and(Value::is_null) || v.get("targets").is_some_and(Value::is_null) {
         return Err(deny());
     }
     validate_numbers(v)
@@ -338,6 +366,86 @@ mod tests {
         assert!(crate::thermal_history::rows(&line(&row), |_, _| Ok(())).is_ok());
         row["fan"]["custom"] = Value::Null;
         assert!(crate::thermal_history::rows(&line(&row), |_, _| Ok(())).is_err());
+    }
+    /// The v4 curve contract, recorded by the managed reader
+    /// (`NativeFanCurveHistoryTests`): its records, chains and refusals, and
+    /// the v1-v3 records whose bytes and digests it leaves unchanged.
+    #[test]
+    fn curve_records_match_the_managed_reader_and_leave_earlier_records_unchanged() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/fan-history-v4.json"
+        ))
+        .unwrap();
+        let cases = v["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 6);
+        for case in cases {
+            let name = &case["name"];
+            validate_raw(&case["fan"]).unwrap();
+            let r: FanRecord = serde_json::from_value(case["fan"].clone()).unwrap();
+            r.validate().unwrap();
+            assert_eq!(r.contract, CURVE_CONTRACT);
+            assert_eq!(r.intent, FanIntent::CURVE, "{name}");
+            assert!(r.targets.is_some() && r.custom.is_none(), "{name}");
+            assert_eq!(
+                serde_json::to_string(&r).unwrap(),
+                case["canonical"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(r.hash().unwrap(), case["intent"], "{name}");
+            let end = 9 + r.setters() as u8 * 2;
+            assert!(r.follows(end, 30) && !r.follows(end, 50), "{name}");
+            assert!(r.valid_progress(51) && r.follows(30, 51), "{name}");
+            assert!(coexists(&r.contract));
+            let owned = case["owned"].as_str().unwrap().as_bytes();
+            let released = case["released"].as_str().unwrap().as_bytes();
+            assert!(
+                crate::thermal_history::rows(owned, |_, _| Ok(())).is_ok(),
+                "{name}"
+            );
+            assert!(
+                !crate::thermal_history::handback_complete(owned).unwrap(),
+                "{name}"
+            );
+            assert!(
+                crate::thermal_history::handback_complete(released).unwrap(),
+                "{name}"
+            );
+            // Each channel's target is bound by the record's digest.
+            let mut swapped = r.clone();
+            swapped.targets = r.targets.map(|[a, b]| [b, a]);
+            if swapped.targets != r.targets {
+                assert_ne!(swapped.hash().unwrap(), r.hash().unwrap(), "{name}");
+            }
+        }
+        let rejected = v["rejected"].as_array().unwrap();
+        assert!(rejected.len() >= 19);
+        for case in rejected {
+            let refused = validate_raw(&case["fan"]).is_err()
+                || serde_json::from_value::<FanRecord>(case["fan"].clone())
+                    .map_err(io::Error::from)
+                    .and_then(|r| r.validate())
+                    .is_err();
+            assert!(refused, "{}", case["name"]);
+        }
+        let regression = v["regression"].as_array().unwrap();
+        assert!(regression.len() >= 8);
+        for case in regression {
+            let name = &case["name"];
+            validate_raw(&case["fan"]).unwrap();
+            let r: FanRecord = serde_json::from_value(case["fan"].clone()).unwrap();
+            r.validate().unwrap();
+            assert!(
+                r.contract != CURVE_CONTRACT && r.targets.is_none(),
+                "{name}"
+            );
+            assert_eq!(
+                serde_json::to_string(&r).unwrap(),
+                case["canonical"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(r.hash().unwrap(), case["intent"], "{name}");
+        }
+        assert!(!coexists(PREVIOUS_CONTRACT) && !coexists(LEGACY_CONTRACT));
     }
     fn source_vector_matches_the_managed_reader(vector: &str, source: i32) {
         let v: Value = serde_json::from_str(vector).unwrap();

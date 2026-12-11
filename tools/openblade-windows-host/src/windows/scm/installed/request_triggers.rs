@@ -42,6 +42,9 @@ use tokio::time::timeout_at;
 #[cfg(feature = "service-thermal-convergence-v1")]
 #[path = "thermal_convergence_loop.rs"]
 pub(super) mod convergence_loop;
+#[cfg(feature = "service-fan-curve-v1")]
+#[path = "fan_curve_loop.rs"]
+pub(super) mod curve_loop;
 #[path = "lifecycle_triggers.rs"]
 pub(super) mod lifecycle;
 #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1112,6 +1115,8 @@ impl Runtime {
                                 settings: None,
                                 deadline,
                                 status: status.clone(),
+                                #[cfg(feature = "service-fan-curve-v1")]
+                                curve: None,
                                 transition: Some(transition.clone()),
                             },
                             Some(classes),

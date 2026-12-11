@@ -12,11 +12,23 @@ impl FanPair {
         }
         Self::new(ids, 2, |i| ([1, i + 1, selector, u8::from(manual)], 4))
     }
+    /// Equal targets on both channels (Fixed, Maximum and every recipe entry).
     pub fn target(ids: [u8; 2], rpm: u16) -> Option<Self> {
-        if !(2000..=5400).contains(&rpm) || !rpm.is_multiple_of(100) {
+        Self::targets(ids, [rpm, rpm])
+    }
+    /// One target per channel, channel 1 first (the CPU fan, then the GPU fan),
+    /// as the managed curve writes them: the same reviewed `0D/01`
+    /// `[1, channel, rpm / 100]` command, one value per report.
+    pub fn targets(ids: [u8; 2], rpm: [u16; 2]) -> Option<Self> {
+        if rpm
+            .iter()
+            .any(|r| !(2000..=5400).contains(r) || !r.is_multiple_of(100))
+        {
             return None;
         }
-        Self::new(ids, 1, |i| ([1, i + 1, (rpm / 100) as u8, 0], 3))
+        Self::new(ids, 1, |i| {
+            ([1, i + 1, (rpm[i as usize] / 100) as u8, 0], 3)
+        })
     }
     fn new(ids: [u8; 2], command: u8, payload: impl Fn(u8) -> ([u8; 4], usize)) -> Option<Self> {
         if ids.contains(&0) || ids[0] == ids[1] {
@@ -64,5 +76,41 @@ mod tests {
         }
         assert!(FanPair::target([1, 2], 3701).is_none());
         assert!(FanPair::state([1, 1], 0, true).is_none());
+    }
+    #[test]
+    fn each_channel_carries_its_own_target_and_either_bound_refuses() {
+        let pair = FanPair::targets([7, 8], [2300, 5400]).unwrap();
+        let [a, b] = pair.commands().clone().map(|c| c.encode());
+        assert_eq!(&a[5..11], &[3, 13, 1, 1, 1, 23]);
+        assert_eq!(&b[5..11], &[3, 13, 1, 1, 2, 54]);
+        for i in 0..2 {
+            let mut r = pair.commands()[i].encode();
+            r[0] = 2;
+            assert!(pair.acknowledge(i, &r).is_ok());
+            assert!(pair.acknowledge(1 - i, &r).is_err());
+        }
+        let equal = FanPair::targets([7, 8], [3700, 3700])
+            .unwrap()
+            .commands()
+            .clone();
+        assert_eq!(
+            equal.map(|c| c.encode()),
+            FanPair::target([7, 8], 3700)
+                .unwrap()
+                .commands()
+                .clone()
+                .map(|c| c.encode())
+        );
+        for bad in [
+            [1900, 3000],
+            [3000, 1900],
+            [5500, 3000],
+            [3000, 5500],
+            [3050, 3000],
+            [3000, 3050],
+        ] {
+            assert!(FanPair::targets([7, 8], bad).is_none(), "{bad:?}");
+        }
+        assert!(FanPair::targets([7, 7], [3000, 3000]).is_none());
     }
 }

@@ -1,0 +1,429 @@
+//! ManualCurve maintenance: managed `ServiceFanCurveLoop` and
+//! `MaintainFanCurveAsync` (`ServiceControlRuntime.cs` 2996-3268) as one
+//! run of the loop the readiness serve loop starts every [`INTERVAL`]
+//! (`Runtime::maintain_fan_curve`).
+//!
+//! A curve is entered by the ordinary fan paths: an explicit ManualCurve
+//! request, or a reconciliation of saved ManualCurve intent, writes both fans
+//! at the range maximum under the v4 fan record (`fan_history::CURVE_CONTRACT`).
+//! A run steps only such an owner's manual fans. It checks managed's
+//! preconditions without reading the device, samples both temperatures
+//! outside the operation gate (`ReadSource::fan_curve_temperatures`),
+//! filters them once (`fan_curve::Filter`) and computes the targets the
+//! owner's saved curve gives. Targets equal to the owner's are not
+//! rewritten. Otherwise, under the gate, the step is an ordinary fan write
+//! (`Runtime::apply_fan_locked`): a reconciliation of saved intent at the
+//! external classes, with every per-write admission, readback and
+//! stop-on-ambiguity path, a drift decision that preserves external changes,
+//! and this loop's scope (`Guard`). The step computes its own targets from
+//! the curve it resolves afresh and writes one target pair, never a state
+//! pair (`Plan::curve`).
+//!
+//! A step that may have been submitted without confirmation halts the loop:
+//! nothing is replayed, the store's fence is reconciled read-only as for
+//! every writer, and the loop resumes only after another fan write
+//! establishes a fresh owner. A refusal with nothing submitted resets the
+//! filter, and the next run starts over, as managed's does.
+//!
+//! # Deviations
+//!
+//! - Managed hands owned curve fans back to Automatic when the curve stops
+//!   being admitted, on battery included. Native has no fan recipe on
+//!   battery (`Plan::select` admits external sources only), so the loop
+//!   writes nothing there and the fans keep their last curve targets until
+//!   external power returns, the saved intent changes, or Stop or a
+//!   low-power boundary hands them back. The power gate is not widened.
+//! - A run that gets no sample within [`SAMPLE_BUDGET`] writes nothing; once
+//!   no sample has arrived for [`STALE_SAMPLE`] the run treats the CPU
+//!   temperature as unavailable, which forces the fail-safe maximum.
+//!   Managed's source always answers, with missing readings where a sensor
+//!   failed.
+//! - Unclassified external power writes nothing: a native reconciliation
+//!   applies saved intent only on a classified class, where managed admits
+//!   the curve with fresh AC presence.
+//! - The halt after an uncertain step ends at any fresh non-curve owner, a
+//!   reconciliation's curve entry included, where managed names an
+//!   explicit fan action. Either write passes the full admission and needs
+//!   the store's fence settled first.
+use super::super::fan::{CurveOwner, CurveSample, curve_targets};
+use super::*;
+use crate::installed::readiness::mailbox_read::ReadSource;
+use openblade_domain::fan_curve::{Filter, Temperatures};
+use std::{
+    cell::{Cell, RefCell},
+    future::Future,
+    pin::Pin,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::Duration,
+};
+
+/// Managed's `PeriodicTimer(1 s)`.
+pub(in super::super::super) const INTERVAL: Duration = Duration::from_secs(1);
+/// What a run waits for both temperature workers.
+const SAMPLE_BUDGET: Duration = Duration::from_secs(2);
+/// No sample for this long reads as an unavailable CPU temperature: the
+/// filter's own maximum gap (`fan_curve::MAXIMUM_SAMPLE_GAP_TICKS`).
+const STALE_SAMPLE: Duration = Duration::from_secs(10);
+/// What a run's write waits for the operation gate, as the automatic Fan
+/// Stop monitor's decision does; a gate held longer skips the run.
+const DECISION_WAIT: Duration = Duration::from_millis(500);
+/// A step's deadline, a reconciliation step's.
+const STEP_BUDGET: Duration = crate::service_frame::RECONCILE_BUDGET;
+/// The domain of the trigger id each step's journal id derives from.
+const REQUEST_DOMAIN: &str = "OpenBlade.FanCurve\n";
+/// Managed's fail-safe status messages.
+pub(in super::super::super) const CPU_UNAVAILABLE: &str =
+    "Manual fan curve is using maximum speed because CPU package temperature is unavailable.";
+pub(in super::super::super) const THERMAL_SAFETY: &str =
+    "Manual fan curve is using maximum speed for thermal safety.";
+
+/// A temperature sample a run awaits: `None` when the workers did not
+/// answer within the bound.
+pub(in super::super::super) type Sampled = Pin<Box<dyn Future<Output = Option<Temperatures>>>>;
+
+/// Where a run's samples come from: the reader's temperature workers, or a
+/// test's script.
+pub(in super::super::super) trait Sampler {
+    /// The sample to await, bounded by `until`; `None` when no worker takes
+    /// the request.
+    fn sample(&self, reader: &ReadSource, until: Instant) -> Option<Sampled>;
+}
+
+/// The reader's CPU and GPU workers (`ReadSource::fan_curve_temperatures`).
+#[cfg_attr(test, allow(dead_code))]
+struct Workers;
+
+impl Sampler for Workers {
+    fn sample(&self, reader: &ReadSource, until: Instant) -> Option<Sampled> {
+        let sample = reader.fan_curve_temperatures(until)?;
+        Some(Box::pin(sample))
+    }
+}
+
+/// The loop's state on one runtime.
+pub(in super::super) struct Loop {
+    sampler: Box<dyn Sampler>,
+    /// Set at Stop: no run starts and no write of a step in progress is
+    /// admitted after it (`Guard`).
+    stop: Arc<AtomicBool>,
+    /// The filter's clock origin.
+    epoch: Instant,
+    filter: RefCell<Filter>,
+    /// The last sample, or the start of the current admission: the stale
+    /// rule counts from it.
+    sampled: Cell<Option<Instant>>,
+    /// The owner's journal id and the step's own when a step may have been
+    /// submitted without confirmation: nothing is written until another fan
+    /// write establishes an owner that is neither.
+    halted: RefCell<Option<[String; 2]>>,
+}
+
+impl Loop {
+    pub(in super::super) fn new(sampler: Box<dyn Sampler>) -> Self {
+        Self {
+            sampler,
+            stop: Arc::default(),
+            epoch: Instant::now(),
+            filter: RefCell::new(Filter::new()),
+            sampled: Cell::new(None),
+            halted: RefCell::new(None),
+        }
+    }
+    /// The reader's workers.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(in super::super) fn workers() -> Self {
+        Self::new(Box::new(Workers))
+    }
+    /// Managed `ClearLastFanCurveTargets`: the next admitted run seeds the
+    /// filter again.
+    fn reset(&self) {
+        self.filter.borrow_mut().reset();
+        self.sampled.set(None);
+    }
+    /// Whether the halt still holds for the owner `request`: it ends at a
+    /// fresh owner that no step of this loop made. No step runs while it
+    /// holds, so the owner it was set at and the halted step are the only
+    /// owners this loop can have made.
+    fn halted_for(&self, request: &str) -> bool {
+        let mut halted = self.halted.borrow_mut();
+        match halted.as_ref() {
+            None => false,
+            Some(made) if made.iter().any(|at| at == request) => true,
+            Some(_) => {
+                *halted = None;
+                false
+            }
+        }
+    }
+}
+
+/// One step's write admission (`thermal_drift::Scope`): it declares the
+/// fans only, and closes at Stop or at its first refusal.
+struct Guard {
+    stop: Arc<AtomicBool>,
+    refused: AtomicBool,
+}
+
+impl thermal_drift::Scope for Guard {
+    fn declares(&self, fans: bool) -> bool {
+        fans
+    }
+    fn open(&self) -> bool {
+        !self.stop.load(Ordering::Acquire) && !self.refused.load(Ordering::Acquire)
+    }
+    fn admits(&self, fans: bool) -> bool {
+        let admitted = self.open() && fans;
+        if !admitted {
+            self.refused.store(true, Ordering::Release);
+        }
+        admitted
+    }
+}
+
+/// What one run leaves for its caller: a step's status to publish, and the
+/// fail-safe message a confirmed maximum carries.
+#[derive(Default)]
+pub(in super::super::super) struct Curved {
+    pub(in super::super::super) snapshot: Option<Snapshot>,
+    pub(in super::super::super) message: Option<&'static str>,
+}
+
+/// The journal id of one step: a GUID, as the journal requires, through
+/// `step_id` over a trigger id distinct across steps and Service restarts
+/// (the process id, the wall clock and a process-wide counter), as
+/// `lifecycle_request`'s.
+fn curve_request() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    super::step_id(
+        &format!(
+            "{REQUEST_DOMAIN}{}\n{at}\n{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ),
+        "fans",
+    )
+}
+
+/// The fail-safe message for a raw sample, managed's: a missing CPU names
+/// the CPU, anything else is thermal safety.
+fn fail_safe_message(raw: &Temperatures) -> &'static str {
+    if raw.cpu.is_none() {
+        CPU_UNAVAILABLE
+    } else {
+        THERMAL_SAFETY
+    }
+}
+
+impl Runtime {
+    /// Stops the loop: no run starts and no write of a step in progress is
+    /// admitted after this.
+    pub(in super::super::super) fn stop_fan_curve(&self) {
+        if let Some(loop_) = self.fan_curve.get() {
+            loop_.stop.store(true, Ordering::Release);
+        }
+    }
+
+    /// Runs the loop with `sampler` as its temperature source.
+    #[cfg(test)]
+    pub(in super::super::super) fn run_fan_curve(&self, sampler: Box<dyn Sampler>) {
+        assert!(self.fan_curve.set(Loop::new(sampler)).is_ok());
+    }
+    /// Whether a step left the loop halted.
+    #[cfg(test)]
+    pub(in super::super::super) fn fan_curve_halted(&self) -> bool {
+        self.fan_curve
+            .get()
+            .is_some_and(|loop_| loop_.halted.borrow().is_some())
+    }
+
+    /// Managed's preconditions for the curve owner, read without the device:
+    /// the gate clear and no lifecycle cause owed, Fan Stop holding nothing,
+    /// a live curve owner whose pair has settled its startup and debts, its
+    /// store unfenced, its manual fans OpenBlade's own and confirmed, no
+    /// potential competing controller, no HyperBoost and no battery. `None`
+    /// resets the loop.
+    fn curve_admitted(&self, loop_: &Loop, status: &Snapshot) -> Option<CurveOwner> {
+        if self.gate() == Gate::Low || self.lifecycle_pending() {
+            return None;
+        }
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        if self.fan_stop_holds_fans() {
+            return None;
+        }
+        let owner = self.curve_owner()?;
+        let key = (owner.sid.clone(), owner.session);
+        let confirmed = status.confirmed_thermal();
+        let admitted = !loop_.halted_for(&owner.request)
+            && !self.starting(&owner.sid)
+            && self.debt(&key) == Debt::Settled
+            && !owner.storage.pending()
+            && self
+                .drift
+                .lock()
+                .is_ok_and(|tracker| tracker.owns_manual_fans())
+            && status.confirmed_manual_fans()
+            && confirmed.hyper_boost != Some(true)
+            && !status.names_potential_controllers()
+            && status.thermal_power_source() != BATTERY;
+        admitted.then_some(owner)
+    }
+
+    /// One run of the curve loop over the latest publication `status`. Only
+    /// fatal admission evidence is an error.
+    pub(in super::super::super) async fn maintain_fan_curve(
+        &self,
+        mailbox: &MailboxSource,
+        status: impl Fn() -> Snapshot,
+    ) -> io::Result<Curved> {
+        let Some(loop_) = self.fan_curve.get() else {
+            return Ok(Curved::default());
+        };
+        if loop_.stop.load(Ordering::Acquire) {
+            return Ok(Curved::default());
+        }
+        verify_retained_failure(&self.fatal)?;
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(Curved::default());
+        };
+        let Some(owner) = self.curve_admitted(loop_, &status()) else {
+            loop_.reset();
+            return Ok(Curved::default());
+        };
+        // The stale rule counts from the first admitted run.
+        let started = Instant::now();
+        if loop_.sampled.get().is_none() {
+            loop_.sampled.set(Some(started));
+        }
+        let sample = match loop_.sampler.sample(reader, started + SAMPLE_BUDGET) {
+            Some(sample) => sample.await,
+            None => None,
+        };
+        let now = Instant::now();
+        let raw = match sample {
+            Some(raw) => {
+                loop_.sampled.set(Some(now));
+                raw
+            }
+            None if loop_
+                .sampled
+                .get()
+                .is_some_and(|at| now.saturating_duration_since(at) < STALE_SAMPLE) =>
+            {
+                return Ok(Curved::default());
+            }
+            // No sample for the stale span: the CPU temperature is
+            // unavailable, which forces the fail-safe maximum.
+            None => Temperatures::default(),
+        };
+        let ticks = i64::try_from(now.saturating_duration_since(loop_.epoch).as_nanos() / 100)
+            .unwrap_or(i64::MAX);
+        let filtered = loop_.filter.borrow_mut().filter(ticks, raw);
+        let sample = CurveSample { raw, filtered };
+        let Some(targets) = curve_targets(&owner.settings, sample) else {
+            loop_.reset();
+            return Ok(Curved::default());
+        };
+        // Managed: targets equal to the last applied ones are not rewritten.
+        if targets.pair == owner.targets {
+            return Ok(Curved::default());
+        }
+        let Ok(_serial) = tokio::time::timeout(DECISION_WAIT, self.gate.lock()).await else {
+            return Ok(Curved::default());
+        };
+        verify_retained_failure(&self.fatal)?;
+        // Everything is judged again under the gate: a write may have run
+        // while the sample was taken.
+        let Some(held) = self.curve_admitted(loop_, &status()) else {
+            loop_.reset();
+            return Ok(Curved::default());
+        };
+        if held.request != owner.request || loop_.stop.load(Ordering::Acquire) {
+            return Ok(Curved::default());
+        }
+        // The console session's interactive user must still be the owner's.
+        let Some(pair) = self
+            .lifecycle_pair()
+            .filter(|pair| pair.sid == held.sid && pair.session == held.session)
+        else {
+            loop_.reset();
+            return Ok(Curved::default());
+        };
+        let request = curve_request();
+        let guard = Arc::new(Guard {
+            stop: loop_.stop.clone(),
+            refused: AtomicBool::new(false),
+        });
+        let transition = Arc::new(
+            thermal_drift::Transition::new(
+                self.drift.clone(),
+                thermal_drift::Mode::WithPrior,
+                false,
+                Instant::now(),
+            )
+            .scoped(Some(guard)),
+        );
+        let deadline = Instant::now() + STEP_BUDGET;
+        let step = self.apply_fan_locked(
+            mailbox.clone(),
+            FanRequest {
+                // As a lifecycle attempt's: an interactive user controlling
+                // the console session, checked again by the step's capture
+                // and every write's authorization.
+                caller: Caller {
+                    pid: Some(pair.pid),
+                    logon: Logon::Interactive,
+                    session: pair.session,
+                    control_session: Some(pair.session),
+                },
+                sid: pair.sid.clone(),
+                request: request.clone(),
+                value: None,
+                settings: None,
+                deadline,
+                status: status(),
+                curve: Some(sample),
+                transition: Some(transition),
+            },
+            // The external classes: battery has no fan recipe, and an
+            // unclassified reading applies no saved intent.
+            Some(Classes::of([0, 2])),
+        );
+        // As a reconciliation step: dropped at its bound, with the worker and
+        // permit it registered left to settle (`reconcile_locked`).
+        let stepped = timeout_at(deadline + crate::service_frame::RECONCILE_MARGIN, step).await;
+        let possible = submission_possible(&held.storage, &request) || held.storage.pending();
+        let stepped = match stepped {
+            Ok(stepped) => Some(stepped?),
+            Err(_) => None,
+        };
+        let applied = stepped
+            .as_ref()
+            .is_some_and(|stepped| stepped.outcome.status == 1)
+            && self
+                .curve_owner()
+                .is_some_and(|owner| owner.request == request);
+        if applied {
+            return Ok(Curved {
+                snapshot: stepped.and_then(|stepped| stepped.snapshot),
+                message: targets.fail_safe.then(|| fail_safe_message(&raw)),
+            });
+        }
+        if possible {
+            // Never replayed: the store's fence is reconciled read-only, and
+            // only a fresh owner ends the halt.
+            *loop_.halted.borrow_mut() = Some([held.request, request]);
+        }
+        loop_.reset();
+        Ok(Curved {
+            snapshot: stepped.and_then(|stepped| stepped.snapshot),
+            message: None,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "fan_curve_loop_tests.rs"]
+mod tests;

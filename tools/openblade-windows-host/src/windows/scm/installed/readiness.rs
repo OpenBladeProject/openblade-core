@@ -363,6 +363,13 @@ trait StatusSource {
     fn monitor_fan_stop(&mut self) -> Option<Reconciling> {
         None
     }
+    // One run of the ManualCurve loop (`Runtime::maintain_fan_curve`), taken
+    // under the source lock and awaited after it is released
+    // (`maintain_fan_curve_loop`).
+    #[cfg(feature = "service-fan-curve-v1")]
+    fn maintain_fan_curve(&mut self) -> Option<Reconciling> {
+        None
+    }
     // Stop's owned Fan Stop handback (`Runtime::stop_fan_stop`), before the
     // bounded drain and outside its plan: it has managed's own budget.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -541,6 +548,24 @@ async fn maintain_fan_stop_loop(source: &Mutex<Box<dyn StatusSource>>) -> io::Re
         }
         if let Some(run) = run {
             monitor.start(run);
+        }
+    }
+}
+
+/// The ManualCurve loop: one run every `FAN_CURVE_INTERVAL` at most, one at a
+/// time, each awaited after the source lock is released. A run that outlasts
+/// the interval delays the next tick. Dropping the loop drops the run in
+/// flight, whose step settles as a dropped reconciliation step does. Only
+/// fatal admission evidence ends it.
+#[cfg(feature = "service-fan-curve-v1")]
+async fn maintain_fan_curve_loop(source: &Mutex<Box<dyn StatusSource>>) -> io::Result<()> {
+    let mut interval = tokio::time::interval(thermal_mutation::FAN_CURVE_INTERVAL);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        let run = source.lock().await.maintain_fan_curve();
+        if let Some(run) = run {
+            run.await?;
         }
     }
 }
@@ -902,6 +927,17 @@ impl Ports {
             #[cfg(not(feature = "service-fan-stop-guardian-client-v1"))]
             std::future::pending::<io::Result<()>>().await
         };
+        // The ManualCurve loop has its own one-second cadence; it takes the
+        // source lock only to take each run.
+        let fan_curve = async {
+            #[cfg(feature = "service-fan-curve-v1")]
+            {
+                maintain_fan_curve_loop(&self.source).await
+            }
+            #[cfg(not(feature = "service-fan-curve-v1"))]
+            std::future::pending::<io::Result<()>>().await
+        };
+        tokio::pin!(fan_curve);
         tokio::pin!(fan_stop);
         tokio::pin!(origin_check);
         let outcome = loop {
@@ -909,6 +945,7 @@ impl Ports {
                 biased;
                 result = &mut origin_check => break (result, false),
                 result = &mut fan_stop => break (result, false),
+                result = &mut fan_curve => break (result, false),
                 result = &mut lighting_stream => break (result, false),
                 signal = &mut *shutdown => break (signal.map_err(|_| lost_shutdown()), true),
                 result = &mut refresh, if publications.is_some() => break (result, false),

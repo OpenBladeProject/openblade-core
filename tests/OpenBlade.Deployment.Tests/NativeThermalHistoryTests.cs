@@ -502,6 +502,29 @@ public sealed class NativeThermalHistoryTests : IDisposable
         Assert.False(WindowsNativeFanHistory.Follows(v.GetProperty("fan"), 31, 51));
     }
 
+    // v4 curve owners: an owned row at 30 is a ManualCurve firmware obligation, the release
+    // settles it, and the retired owner reads; the Rust reader replays the same vector.
+    [Fact]
+    public void FanV4CurveOwnersReadClassifyAndRelease()
+    {
+        using var vector = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fan-history-v4.json")));
+        foreach (var c in vector.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            using var files = ManagedMailboxCorrectionTests.Bootstrap();
+            var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
+            byte[] active = Owner(files, record, new string('7', 64));
+            var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+            Thermal(files, Bytes(c.GetProperty("owned").GetString()!));
+            var owned = WindowsNativeThermalHistory.Read(files, [original], original).Handback!;
+            Assert.Equal(("fan", 30, "ManualCurve"), (owned.OwnedFan!.Family, owned.OwnedFan.Progress, owned.OwnedFan.FanMode));
+            Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original]));
+            Thermal(files, Bytes(c.GetProperty("released").GetString()!));
+            Assert.True(WindowsNativeThermalHistory.Read(files, [original], original).Handback!.IsEmpty);
+            _ = WindowsNativeThermalHistory.Read(files, [original]);
+            using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
+        }
+    }
+
     // The Rust FanRecord consumes the same vector, so the two readers cannot drift.
     // Source 2 is limited and 3 unclassified external power.
     [Theory]

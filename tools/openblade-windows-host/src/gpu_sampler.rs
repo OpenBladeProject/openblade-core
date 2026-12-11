@@ -323,6 +323,15 @@ impl Reader {
         samples_idle: true,
         live: false,
     };
+    /// `ReadForFanCurveAsync`: the Service's manual fan curve sample
+    /// (`ReadSource::fan_curve_temperatures`). An idle awake GPU is read at
+    /// once, and a valid reading of an active GPU renews its session.
+    #[cfg(any(test, feature = "service-fan-curve-v1"))]
+    pub(crate) const FAN_CURVE: Self = Self {
+        renews: true,
+        samples_idle: true,
+        live: false,
+    };
 }
 
 /// The GPU members of managed `FanTemperatureReadings`. A sample that was
