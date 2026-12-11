@@ -338,6 +338,70 @@ public sealed class NvidiaGpuClockOffsetControllerTests
         Assert.Empty(api.Writes);
     }
 
+    // Issue #1069: an RTX 5080 RZ09-0528 is refused by the exact RTX 5090 pin.
+    // The identity probe reports that from the GPU name alone, without touching
+    // offsets, so the service can withdraw writable tuning for that variant.
+    [Theory]
+    [InlineData("NVIDIA GeForce RTX 5090 Laptop GPU", false, true)]
+    [InlineData("NVIDIA GeForce RTX 5080 Laptop GPU", false, false)]
+    [InlineData("NVIDIA GeForce RTX 5070 Ti Laptop GPU", false, false)]
+    [InlineData("NVIDIA GeForce RTX 5080 Laptop GPU", true, true)]
+    [InlineData("NVIDIA GeForce RTX 5090", true, false)]
+    public void ReadInstalledGpuAdmission_ReportsTheNameVerdictWithoutReadingOffsets(
+        string name,
+        bool admitLaptopForm,
+        bool expected)
+    {
+        var api = new FakeNvmlApi { DeviceName = name };
+        var controller = new NvidiaGpuClockOffsetController(api, admitLaptopForm);
+
+        Assert.Equal(expected, controller.ReadInstalledGpuAdmission());
+        Assert.Equal(expected, controller.ReadInstalledGpuAdmission());
+
+        Assert.Equal(1, api.InitializeCalls);
+        Assert.Equal(1, api.ShutdownCalls);
+        Assert.Equal(0, api.ClockOffsetReads);
+        Assert.Empty(api.Writes);
+    }
+
+    // Only a single NVIDIA GPU's name is a verdict. No GPU, a second GPU or an
+    // NVML failure stays unknown, and the probe is not repeated on its own.
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(2, 0)]
+    [InlineData(1, 3)]
+    public void ReadInstalledGpuAdmission_StaysUnknownWithoutOneReadableGpuName(
+        int count,
+        int initializeStatus)
+    {
+        var api = new FakeNvmlApi
+        {
+            DeviceCount = checked((uint)count),
+            InitializeStatus = initializeStatus,
+        };
+        var controller = new NvidiaGpuClockOffsetController(api);
+
+        Assert.Null(controller.ReadInstalledGpuAdmission());
+        Assert.Null(controller.ReadInstalledGpuAdmission());
+
+        Assert.Equal(1, api.InitializeCalls);
+        Assert.Equal(0, api.ClockOffsetReads);
+    }
+
+    // Query and Set read the name anyway, so they settle the verdict without a
+    // separate probe, and a later probe reuses it.
+    [Fact]
+    public void ReadInstalledGpuAdmission_ReusesTheVerdictOfAnEarlierQuery()
+    {
+        var api = new FakeNvmlApi { DeviceName = "NVIDIA GeForce RTX 5080 Laptop GPU" };
+        var controller = new NvidiaGpuClockOffsetController(api);
+
+        Assert.Null(controller.Query());
+        Assert.False(controller.ReadInstalledGpuAdmission());
+
+        Assert.Equal(1, api.InitializeCalls);
+    }
+
     private sealed class FakeNvmlApi : INvidiaNvmlClockOffsetApi
     {
         public int InitializeStatus { get; init; }
@@ -365,6 +429,8 @@ public sealed class NvidiaGpuClockOffsetControllerTests
         public bool RefuseCoreRestore { get; init; }
 
         public List<(NvmlClockType Type, int Offset)> Writes { get; } = [];
+
+        public int ClockOffsetReads { get; private set; }
 
         public int Initialize()
         {
@@ -398,6 +464,7 @@ public sealed class NvidiaGpuClockOffsetControllerTests
 
         public int GetClockOffsets(nint device, ref NvmlClockOffset info)
         {
+            ClockOffsetReads++;
             if (info.Type == NvmlClockType.Graphics)
             {
                 info.MinimumMegahertz = -1000;

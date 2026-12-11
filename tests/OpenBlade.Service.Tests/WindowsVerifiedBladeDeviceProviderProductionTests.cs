@@ -952,6 +952,49 @@ public sealed partial class WindowsVerifiedBladeDeviceProviderProductionTests
         Assert.Empty(gpu.Writes);
     }
 
+    // Issue #1069: the model admits writable GPU tuning, but the NVML controller
+    // refuses the installed GPU (an RTX 5080 on the RTX 5090 pin). The published
+    // capability keeps the model's envelope as ObservedOnly, so performance
+    // writes and HyperBoost restores skip the GPU half instead of failing on it.
+    // An admitted or still unknown GPU keeps the model's ReadWrite policy.
+    [Theory]
+    [InlineData(false, DeviceFeatureAccess.ObservedOnly)]
+    [InlineData(true, DeviceFeatureAccess.ReadWrite)]
+    [InlineData(null, DeviceFeatureAccess.ReadWrite)]
+    public async Task ReadCapabilities_PublishesGpuTuningOnlyForAnAdmittedInstalledGpu(
+        bool? installedGpuAdmitted,
+        DeviceFeatureAccess expected)
+    {
+        var policy = new GpuOverclockCapabilities(
+            new DeviceNumericRange(-1000, 400, null),
+            new DeviceNumericRange(-1000, 3000, null),
+            DeviceFeatureAccess.ReadWrite);
+        DeviceCapabilities capabilities = ThermalCapabilities(
+            new HashSet<PerformancePreset> { PerformancePreset.Balanced },
+            new HashSet<FanMode> { FanMode.Automatic }) with
+        {
+            GpuOverclock = policy,
+        };
+        var port = new FakeProductionPort(
+            capabilities,
+            BatteryValidationSetting.Limit80,
+            temporary: null);
+        var gpu = new FakeGpuClockOffsetController
+        {
+            InstalledGpuAdmission = installedGpuAdmitted,
+        };
+        using var provider = ReadyProvider(
+            new FakeProductionFactory(capabilities, port),
+            gpu);
+        Assert.True(provider.TryGetVerifiedDevice(out IBladeDevice device));
+
+        DeviceCapabilities published = await device.ReadCapabilitiesAsync(default);
+
+        Assert.Equal(policy with { Access = expected }, published.GpuOverclock);
+        Assert.Equal(0, gpu.QueryCount);
+        Assert.Empty(gpu.Writes);
+    }
+
     [Fact]
     public async Task ExactModelObservedOnlyGpuPolicy_BlocksOffsetWritesBeforeFirmwareWrite()
     {
@@ -3970,6 +4013,10 @@ public sealed partial class WindowsVerifiedBladeDeviceProviderProductionTests
 
         public bool FailWrites { get; init; }
         public Exception? QueryFailure { get; set; }
+
+        public bool? InstalledGpuAdmission { get; set; }
+
+        public bool? ReadInstalledGpuAdmission() => InstalledGpuAdmission;
         public Func<GpuClockOffsetSettings, Exception?>? SetFailure { get; set; }
 
         public GpuClockOffsetCapabilities? Query()

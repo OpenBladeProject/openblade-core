@@ -8250,12 +8250,11 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             return false;
         }
 
-        if (intent.GpuClockTuning is not null
-            && capabilities.GpuOverclock?.Access != DeviceFeatureAccess.ReadWrite)
-        {
-            return false;
-        }
-
+        // GPU tuning is an optional part of the intent. The performance step drops
+        // it where the device does not admit writable tuning, as every other
+        // performance write does, so it cannot make the whole restore unadmitted;
+        // otherwise a saved tuning strands the restore on a GPU that cannot take
+        // it (issue #1069).
         return intent.FanControl.Mode != FanMode.Fixed
             || capabilities.GetFanSpeedRange(intent.Performance)?.Supports(
                 intent.FanControl.FixedSpeedRpm) == true;

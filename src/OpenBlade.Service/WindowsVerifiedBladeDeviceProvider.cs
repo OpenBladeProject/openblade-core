@@ -717,13 +717,47 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
             await using (port.ConfigureAwait(false))
             {
                 return opened.Failure is null
-                    ? port.Capabilities with
+                    ? WithInstalledGpuAdmission(port.Capabilities with
                     {
                         HasFanStopTrialEvidence = batteryFactory.Capabilities.HasFanStopTrialEvidence,
                         HasFanStopSourceEvidence = batteryFactory.Capabilities.HasFanStopSourceEvidence,
-                    }
+                    })
                     : DeviceCapabilities.Unavailable();
             }
+        }
+
+        // The model policy admits GPU tuning for the whole product, but the NVML
+        // controller also requires its admitted GPU name: RZ09-0528 and RZ09-0581
+        // pin the RTX 5090 Laptop GPU, so their RTX 5080 variants are refused.
+        // Publishing ReadWrite there made every performance write that carried a
+        // saved GPU tuning, including a HyperBoost restore, fail on its NVML half.
+        // A rejected GPU keeps the model's tuning visible as ObservedOnly, which
+        // the shared filters already treat as an optional part to skip. An
+        // unknown identity keeps the policy; writes still recheck the name.
+        private DeviceCapabilities WithInstalledGpuAdmission(
+            DeviceCapabilities capabilities)
+        {
+            if (capabilities.GpuOverclock is not
+                { Access: DeviceFeatureAccess.ReadWrite } policy)
+            {
+                return capabilities;
+            }
+
+            bool? admitted;
+            lock (gpuClockOffsetManagementSync)
+            {
+                admitted = gpuClockOffsets.ReadInstalledGpuAdmission();
+            }
+
+            return admitted == false
+                ? capabilities with
+                {
+                    GpuOverclock = policy with
+                    {
+                        Access = DeviceFeatureAccess.ObservedOnly,
+                    },
+                }
+                : capabilities;
         }
 
         public async Task<ConfirmedDeviceState> ReadStateAsync(

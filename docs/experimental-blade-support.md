@@ -112,7 +112,9 @@ unavailable. This is not a vendor list. The product 711 VBIOS update list (RTX
 5070, 5080, 5090, matched by substring; `main.1f8e0c604f19af3ea24c.js`, SHA-256
 `C8C0C794D6D01867CD9C6020869808428B81CB98AE297E46EC700F3B935BFF7E`)
 corroborates the RZ09-0529 configurations; product 709 lists no GPU. RZ09-0581 and
-RZ09-0528 keep their exact RTX 5090 Laptop GPU pin.
+RZ09-0528 keep their exact RTX 5090 Laptop GPU pin. On their other GPUs, such as the
+RTX 5080, the offsets are unavailable, and performance changes and HyperBoost
+restores apply without them.
 This support is source-reviewed; physical validation is pending.
 
 ### Additional 2021/2022 models
