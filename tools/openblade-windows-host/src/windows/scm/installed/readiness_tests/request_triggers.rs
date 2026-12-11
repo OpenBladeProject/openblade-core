@@ -1591,6 +1591,29 @@ async fn a_stored_manual_curve_enters_at_maximum_and_defers_performance() {
     rig.stop().await;
 }
 
+/// A curve changed by a profile save is not the curve that runs: the next
+/// rule's reconciliation enters the new curve at maximum instead of
+/// matching the running one.
+#[cfg(feature = "service-fan-curve-v1")]
+#[tokio::test]
+async fn a_changed_saved_curve_reenters_at_maximum() {
+    let rig = rig_at(
+        files_with_profile(1, 2, json!({"pluggedIn":{"performance":2}})),
+        0,
+    );
+    report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
+    assert_eq!(device(&rig), ([0; 2], [1; 2]));
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["pluggedIn"]["fanControl"] = json!({"mode":2,"fixedSpeedRpm":3700,"manualCurve":{"cpu":[{"temperatureCelsius":30,"speedRpm":2000},{"temperatureCelsius":90,"speedRpm":5400}],"gpu":[{"temperatureCelsius":30,"speedRpm":2000},{"temperatureCelsius":80,"speedRpm":4500}],"useHigherTemperatureForBoth":false}});
+    let saved = rig.request(update(2, &profiles)).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    let before = writes(&rig);
+    let game = report(&rig, 3, Some(r"C:\Games\Game.exe")).await;
+    assert!(writes(&rig) > before, "{game}");
+    assert_eq!(device(&rig), ([0; 2], [1; 2]));
+    rig.stop().await;
+}
+
 /// An explicit performance request's readback makes only its destination
 /// OpenBlade's own, not the saved fan intent it did not apply: the next
 /// report applies the Fixed fans.

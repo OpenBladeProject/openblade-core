@@ -487,14 +487,16 @@ const FAN_NOT_ACCEPTED: &str =
 #[cfg(feature = "service-profile-triggers-v1")]
 const FAN_HANDBACK_OWED: &str = "Fan intent was not stored: OpenBlade still owns a fan change that has not been handed back to firmware Automatic, and the laptop is in a low-power transition.";
 impl FanPermit {
-    /// Whether a reconciliation of the saved ManualCurve `settings` at class
-    /// `power` finds a running curve over the manual fans of `baseline`: this
-    /// user's live curve owner wrote exactly those settings at that class
-    /// and has not handed its fans back. A curve entry from any other state,
-    /// an explicit request and a loop step are not matched.
+    /// Whether a reconciliation of the saved ManualCurve `settings` finds a
+    /// running curve over the manual fans of `baseline`: this user's fan
+    /// owner, not handed back, wrote exactly those settings, so its record is
+    /// that curve's. The class is not compared: the loop steps on every
+    /// external class. A curve entry from any other state, a changed curve and
+    /// an explicit request are not matched. A loop step never asks: it
+    /// resolves its own targets first.
     #[cfg(feature = "service-fan-curve-v1")]
-    fn curve_running(&self, power: i32, settings: &Value, baseline: ObservedPerformance) -> bool {
-        if self.reconcile.is_none() || self.curve.is_some() || baseline.projection().1 == 0 {
+    fn curve_running(&self, settings: &Value, baseline: ObservedPerformance) -> bool {
+        if self.reconcile.is_none() || baseline.projection().1 == 0 {
             return false;
         }
         let Ok(prior) = self.prior.lock() else {
@@ -505,15 +507,10 @@ impl FanPermit {
                 && !owner.release.load(Ordering::Acquire)
                 && owner.sid == self.sid
                 && owner.session == self.session
-                && owner.storage.outstanding_fan()
-                && owner
-                    .record
-                    .lock()
-                    .is_ok_and(|record| record.as_ref().is_some_and(|r| r.intent.curve()))
                 && owner.selected.lock().is_ok_and(|selected| {
                     selected
                         .as_ref()
-                        .is_some_and(|(written, saved)| *written == power && saved == settings)
+                        .is_some_and(|(_, saved)| saved == settings)
                 })
         })
     }
@@ -793,9 +790,7 @@ impl Permit for FanPermit {
                 .curve_targets
                 .lock()
                 .map_err(|_| io::ErrorKind::Other)? = Some(targets.pair);
-        } else if intent.is_some_and(FanIntent::curve)
-            && self.curve_running(power, &settings, baseline)
-        {
+        } else if intent.is_some_and(FanIntent::curve) && self.curve_running(&settings, baseline) {
             // Managed `FanModeMatches` (`InitiallyMatching`): the fans already
             // run this curve, so the reconciliation writes nothing to them
             // and the loop keeps stepping.

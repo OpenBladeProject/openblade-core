@@ -599,3 +599,16 @@ async fn rule_reports_over_a_running_curve_write_no_fan_setter() {
     assert_ne!(last_pair(&rig), Some([37, 30]));
     rig.stop().await;
 }
+
+/// An explicit ManualCurve request over a running curve is not a
+/// reconciliation: it enters the curve again at maximum.
+#[tokio::test]
+async fn an_explicit_request_over_a_running_curve_reenters_at_maximum() {
+    let (rig, script) = entered().await;
+    step(&rig, &script, Some(60), Some(55)).await;
+    assert_eq!(last_pair(&rig), Some([37, 30]));
+    let reply = rig.request(fan_override(102, Some(2), curve())).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    rig.stop().await;
+}

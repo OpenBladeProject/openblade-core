@@ -250,8 +250,8 @@ restart). Entry writes both fans at 5400 RPM, the state pair first over
 Automatic fans, as managed's explicit request and restart recovery do.
 Saved performance under a manual fan intent is stored for the return to
 Automatic, as under Fixed. A reconciliation over a running curve, such as a
-later rule report, whose saved curve and class equal the ones the live curve
-owner wrote finds the fans matching, as managed `FanModeMatches` does: it
+later rule report, whose saved curve equals the one the live curve owner
+wrote finds the fans matching, as managed `FanModeMatches` does: it
 writes no fan setter, and the loop keeps stepping.
 
 The readiness serve loop starts one run every second
