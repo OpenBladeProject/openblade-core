@@ -175,8 +175,14 @@ public sealed partial class ServiceControlRuntime
         reason is DeviceObservationReason.CheckingConnection or DeviceObservationReason.RefreshingControls;
 
     private bool HasNonPowerWriteBlockOwner(ServiceStatusSnapshot current) =>
-        retainedNonPowerWriteBlock
-        || ownsHyperBoost && (current.WritesBlocked || IsUnclassifiedExternalContext)
+        retainedNonPowerWriteBlock || HasWriteUncertaintyOwner(current);
+
+    // Owners whose block stands for a write that may have been submitted, or
+    // for owned state that still needs its handback. A failed read, a lost
+    // device and an unclassified adapter are not among them: they block
+    // writes until a fresh read or classification, but no write is pending.
+    private bool HasWriteUncertaintyOwner(ServiceStatusSnapshot current) =>
+        ownsHyperBoost && (current.WritesBlocked || IsUnclassifiedExternalContext)
         || hyperBoostJournalSafetyBlock || hyperBoostRestorePending
         || pendingIndeterminateHyperBoostEntryIntent is not null || pendingIndeterminateHyperBoostExitIntent is not null
         || deviceProvider.IsExperimentalWritesPaused || pendingWriteConfirmations.HasPending
@@ -217,16 +223,15 @@ public sealed partial class ServiceControlRuntime
             && (powerBlock || IsTransientObservationReason(current.ObservationReason)));
     }
 
-    // Reads the published block and the power-only tracker under the publish
-    // lock, so a concurrent publish cannot pair one snapshot with another
-    // snapshot's tracker and turn a power-only block into an untracked one.
-    private (bool WritesBlocked, bool PowerOnly) CapturePublishedWriteBlockOwnership()
+    // Reads the published block and its owners under the publish lock, so a
+    // concurrent publish cannot pair one snapshot with another's owners.
+    private (bool WritesBlocked, bool WriteUncertain) CapturePublishedWriteBlockOwnership()
     {
         lock (statusPublishGate)
         {
             ServiceStatusSnapshot current = GetStatus();
             return (current.WritesBlocked,
-                current.WritesBlocked && !NonPowerClassificationWriteBlock(current));
+                HasWriteUncertaintyOwner(current) || current.UnconfirmedWrites.Count > 0);
         }
     }
 

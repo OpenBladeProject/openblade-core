@@ -225,7 +225,7 @@ public sealed partial class ServiceControlRuntimeTests
 
         Assert.True(context.Runtime.GetStatus().WritesBlocked);
         Assert.Equal(PowerSource.UsbC, admission.ObservedPowerSource);
-        Assert.False(admission.PowerKnown);
+        Assert.False(admission.WritesOpen);
         Assert.False(admission.CanStop);
         Assert.True(admission.TransactionResolved);
     }
@@ -250,8 +250,8 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
     }
 
-    // Only the power-only block is exempt. A block another owner holds is still
-    // an unresolved transaction for Fan Stop admission.
+    // A block that stands for a possibly unresolved write is still an
+    // unresolved transaction for Fan Stop admission, so it still fences.
     [Fact]
     public async Task GuardianNonPowerWriteBlock_StillFencesFanStop()
     {
@@ -263,6 +263,79 @@ public sealed partial class ServiceControlRuntimeTests
         await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
 
         Assert.Equal(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+    }
+
+    // The same owner fences without any adapter uncertainty.
+    [Fact]
+    public async Task GuardianExperimentalWritePause_FencesFanStop()
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.PluggedIn);
+        context.Provider.IsExperimentalWritesPaused = true;
+
+        FanStopAdmission admission = await context.Runtime.ReadFanStopServiceAdmissionAsync(CancellationToken.None);
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+
+        Assert.False(admission.TransactionResolved);
+        Assert.Equal(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+    }
+
+    // Repeated failed reads block writes, but no write is pending. Fan Stop
+    // refuses entry without fencing, so the next successful read ends the
+    // block instead of the service restart.
+    [Fact]
+    public async Task GuardianFailedReads_RefuseEntryWithoutFencingAndRecover()
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.PluggedIn);
+        context.Device.ReadStateFailure = new IOException("Injected read failure.");
+        for (int i = 0; i < 3; i++)
+        {
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+        }
+        context.Device.ReadStateFailure = null;
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+
+        FanStopAdmission admission = await context.Runtime.ReadFanStopServiceAdmissionAsync(CancellationToken.None);
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+
+        Assert.True(admission.TransactionResolved);
+        Assert.False(admission.WritesOpen);
+        Assert.False(admission.CanStop);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        ServiceStatusSnapshot status = context.Runtime.GetStatus();
+        Assert.False(status.WritesBlocked);
+        Assert.NotEqual(FanStopState.RecoveryRequired, status.FanStopStatus.State);
+    }
+
+    // The laptop control device disappears, a maintenance tick runs, then the
+    // device returns: it is verified again and writes reopen.
+    [Theory]
+    [InlineData(PowerSource.PluggedIn)]
+    [InlineData(PowerSource.Battery)]
+    public async Task GuardianDeviceLoss_DoesNotFenceFanStopAndRecovers(PowerSource initial)
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(initial);
+        context.Provider.Available = false;
+        for (int i = 0; i < 3; i++)
+        {
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+        }
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+        Assert.False(context.Runtime.GetStatus().DeviceVerified);
+
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+
+        context.Provider.Available = true;
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        ServiceStatusSnapshot status = context.Runtime.GetStatus();
+        Assert.True(status.DeviceVerified);
+        Assert.False(status.WritesBlocked);
+        Assert.NotEqual(FanStopState.RecoveryRequired, status.FanStopStatus.State);
     }
 
     [Fact]

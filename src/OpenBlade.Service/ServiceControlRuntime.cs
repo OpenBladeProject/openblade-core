@@ -12700,7 +12700,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     ObservationReason = current.ObservationReason == DeviceObservationReason.RetainedPowerSource
                         ? DeviceObservationReason.None
                         : current.ObservationReason,
-                    WritesBlocked = NonPowerClassificationWriteBlock(current),
+                    // A device-unverified block needs a fresh verified read,
+                    // as in HoldsOnlyPowerWriteBlock.
+                    WritesBlocked = NonPowerClassificationWriteBlock(current) || !current.DeviceVerified,
                     Message = "Power adapter classification recovered.",
                     DesiredState = ResolveAutomationDesired(
                         current.ConfirmedState ?? UnknownConfirmedState),

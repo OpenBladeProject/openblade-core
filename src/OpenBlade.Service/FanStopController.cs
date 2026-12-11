@@ -21,11 +21,15 @@ internal sealed record FanStopAdmission(
     bool PowerInScope,
     bool TemperatureSafe,
     bool OwnershipConfirmed,
-    bool TransactionResolved)
+    bool TransactionResolved,
+    // False while the service blocks writes for a reason that is not an
+    // unresolved transaction, such as a failed read or an unclassified
+    // adapter. It refuses writes without fencing, so the block can clear.
+    bool WritesOpen = true)
 {
     public PowerSource? ObservedPowerSource { get; init; }
     public bool CanWrite => ExactDeviceVerified && ControllersAbsent && PowerKnown
-        && SessionAdmitted && TransactionResolved;
+        && SessionAdmitted && TransactionResolved && WritesOpen;
     public bool CanStop => CanWrite && SystemActive && ProfileInScope
         && PowerInScope && TemperatureSafe;
     // Auto cleanup is deliberately independent of Silent/Balanced, temperature,

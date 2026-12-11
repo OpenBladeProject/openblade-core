@@ -182,27 +182,28 @@ public sealed partial class ServiceControlRuntime
         }
         PowerSource source = delegated ? powerStateProvider.CapturePowerSource()
             : await ResolveCurrentPowerSourceAsync(token).ConfigureAwait(false);
-        // A block held only by adapter classification is not an unresolved
-        // transaction: the next clean classifier pass ends it. Reporting it as
-        // unresolved made RefreshAsync fence Fan Stop for the service lifetime,
-        // and that fence then kept the power boundary from ever classifying
-        // again, so the block outlived the adapter uncertainty until restart
-        // (#1052). It still refuses entry, through PowerKnown. The block is
-        // read after this admission's own classification, which may have
-        // republished it: judging the earlier snapshot against the moved
-        // power-only tracker would mistake it for another owner's block.
-        // During delegation the owner keeps its own power admission, unchanged.
-        (bool writesBlocked, bool powerOnlyBlock) = delegated
-            ? (current.WritesBlocked, false)
+        // Only a block that stands for a write that may be unresolved is an
+        // unresolved transaction. Any other block, such as an unclassified
+        // adapter, a failed read or a lost device, refuses writes through
+        // WritesOpen instead. Reporting those as unresolved made RefreshAsync
+        // fence Fan Stop for the service lifetime, and the fence then kept
+        // classification and observation from ever ending the block, so
+        // writes stayed blocked until restart (#1052). The block is read
+        // after this admission's own classification, which may have
+        // republished it. During delegation the owner keeps its own
+        // admission, unchanged.
+        (bool writesBlocked, bool writeUncertain) = delegated
+            ? (current.WritesBlocked, current.WritesBlocked)
             : CapturePublishedWriteBlockOwnership();
         return new(exact, !FanControllerAdmissionUnsafe(current),
-            delegated || source != PowerSource.ExternalUnknown && !powerOnlyBlock,
+            delegated || source != PowerSource.ExternalUnknown,
             activeUserStillControlsSession?.Invoke() != false, delegated ? FanStopOwnedContinuationAdmitted() : FanStopEntryAdmitted(), profile,
             delegated || source == PowerSource.UsbC, TemperatureSafe: true,
             OwnershipConfirmed: delegated && !fanStopController.RequiresRecovery,
             TransactionResolved: !fanStopController.RequiresRecovery
                 && !pendingWriteConfirmations.HasPending && !laptopControlExecutor.RequiresReconciliation
-                && !hyperBoostJournalSafetyBlock && (!writesBlocked || powerOnlyBlock))
+                && !hyperBoostJournalSafetyBlock && !writeUncertain,
+            WritesOpen: !writesBlocked)
         { ObservedPowerSource = source };
     }
 
