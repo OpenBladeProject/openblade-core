@@ -216,6 +216,13 @@ impl<F: CheckpointFile> Recovery<F> {
         }
     }
 
+    /// An unconfirmed function-row step: no pending transition may run, and
+    /// so clear the pause, before an explicit read resolves brightness.
+    #[cfg(openblade_function_row_brightness)]
+    pub(super) fn cancel_for_step(&mut self) {
+        self.cancel_active();
+    }
+
     /// A manual mutation is about to wait for the display operation gate.
     /// Managed `BeginManualOperation` runs before the applier's gate, so the
     /// mutation is pending from here: the active transition is canceled, and

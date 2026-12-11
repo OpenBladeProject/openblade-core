@@ -88,11 +88,39 @@ pub(super) fn begin<F: CheckpointFile>(
     power: Option<PowerContext>,
     query: impl FnOnce() -> io::Result<Snapshot>,
 ) -> io::Result<Option<Refused>> {
+    let source = power.map(|power| power.source);
+    start(recovery, fields, paused, query, |recovery| {
+        recovery.begin(fields, source)
+    })
+}
+
+/// `begin` for a function-row display brightness step: the same write gate
+/// and refusal, but the step's own record (`Recovery::begin_step`).
+#[cfg(openblade_function_row_brightness)]
+pub(super) fn begin_step<F: CheckpointFile>(
+    recovery: &Mutex<Recovery<F>>,
+    paused: &'static str,
+    power: Option<PowerContext>,
+    query: impl FnOnce() -> io::Result<Snapshot>,
+) -> io::Result<Option<Refused>> {
+    let source = power.map(|power| power.source);
+    start(recovery, Fields::BRIGHTNESS, paused, query, |recovery| {
+        recovery.begin_step(source)
+    })
+}
+
+fn start<F: CheckpointFile>(
+    recovery: &Mutex<Recovery<F>>,
+    fields: Fields,
+    paused: &'static str,
+    query: impl FnOnce() -> io::Result<Snapshot>,
+    record: impl FnOnce(&mut Recovery<F>) -> bool,
+) -> io::Result<Option<Refused>> {
     let refused = {
         let mut recovery = lock(recovery)?;
         if recovery.unresolved().overlaps(fields) {
             Some(paused)
-        } else if !recovery.begin(fields, power.map(|power| power.source)) {
+        } else if !record(&mut recovery) {
             Some(CHECKPOINT)
         } else {
             None
@@ -307,9 +335,10 @@ impl Writer {
         )
     }
 
-    /// Blocking: one function-row display brightness step as the complete
-    /// admitted brightness operation, including its record, on the same
-    /// gate, checkpoint and brightness owner as `set_brightness`.
+    /// Blocking: one function-row display brightness step, on the same gate,
+    /// checkpoint and brightness owner as `set_brightness`. It takes the gate
+    /// as a query does: managed's Fn step bypasses the coordinator, so it
+    /// preempts no transition and waits for a running one instead.
     #[cfg(openblade_function_row_brightness)]
     pub(super) fn step_brightness(
         &self,
@@ -317,7 +346,7 @@ impl Writer {
         direction: openblade_platform_windows::function_row_hook::executor::Direction,
         canceled: &std::sync::atomic::AtomicBool,
     ) -> io::Result<(super::brightness_write::WriteOutcome, Option<u8>)> {
-        let _turn = self.turn(true)?;
+        let _turn = self.turn(false)?;
         super::brightness_write::step_brightness(
             &mut self.host.clone(),
             brightness,

@@ -9,7 +9,10 @@
 //!
 //! The function row's display brightness keys (`step_brightness`) run the
 //! same operation with a step in place of a level, so the panel has one WMI
-//! writer, one write gate and one recovery checkpoint.
+//! writer, one write gate and one recovery checkpoint. A step keeps its own
+//! record in that checkpoint (`Recovery::begin_step`): no manual hold.
+#[cfg(openblade_function_row_brightness)]
+use super::write::begin_step;
 #[cfg(test)]
 use super::write::explicit_read;
 #[cfg(test)]
@@ -83,7 +86,7 @@ pub(super) fn set_brightness<F: CheckpointFile>(
         host,
         brightness,
         recovery,
-        Some(request.expected_power_source),
+        Journal::Manual(request.expected_power_source),
         BrightnessRequest::SetPercent(request.percent),
         canceled,
     )
@@ -93,9 +96,10 @@ pub(super) fn set_brightness<F: CheckpointFile>(
 /// A function-row display brightness key: managed
 /// `WmiDisplayBrightnessController.AdjustAsync`, one step of at least ten
 /// points to the next supported level in `direction` (the shared WMI policy's
-/// `StepDown` and `StepUp`), as the complete manual operation of
-/// `set_brightness`. A key names no power source, as managed checks none, so
-/// any trusted manual context admits it. Returns the reply and the level the
+/// `StepDown` and `StepUp`), through the admission, fence, readback and
+/// recovery of `set_brightness`, with the step's own record. A key names no
+/// power source, as managed checks none, so any trusted manual context
+/// admits it. Returns the reply and the level the
 /// panel was confirmed at when this step changed it.
 #[cfg(openblade_function_row_brightness)]
 pub(super) fn step_brightness<F: CheckpointFile>(
@@ -110,24 +114,42 @@ pub(super) fn step_brightness<F: CheckpointFile>(
         Direction::Decrease => BrightnessRequest::StepDown,
         Direction::Increase => BrightnessRequest::StepUp,
     };
-    operate(host, brightness, recovery, None, request, canceled)
+    operate(host, brightness, recovery, Journal::Step, request, canceled)
 }
 
-/// The admitted manual operation of both: `expected` is the request's power
-/// source, or `None` to admit any trusted manual context. Returns the reply
+/// Which record an operation keeps: a manual operation (managed
+/// `BeginManualOperation`), or a function-row step, which managed keeps
+/// outside the display automation coordinator (`Recovery::begin_step`).
+#[derive(Clone, Copy)]
+enum Journal {
+    /// The request's power source.
+    Manual(u8),
+    #[cfg(openblade_function_row_brightness)]
+    Step,
+}
+
+/// The admitted operation of both. A manual operation names its power source;
+/// a step admits any trusted manual context. Returns the reply
 /// and the level a successful write confirmed, if it changed the panel.
 fn operate<F: CheckpointFile>(
     host: &mut impl WriteHost,
     brightness: &SharedBrightness,
     recovery: &Mutex<Recovery<F>>,
-    expected: Option<u8>,
+    journal: Journal,
     request: BrightnessRequest,
     canceled: &AtomicBool,
 ) -> io::Result<(WriteOutcome, Option<u8>)> {
     let power = host.power();
-    if let Some(refused) = begin(recovery, Fields::BRIGHTNESS, PAUSED, power, || {
-        host.query(brightness, canceled)
-    })? {
+    let query = || host.query(brightness, canceled);
+    let (refused, expected) = match journal {
+        Journal::Manual(expected) => (
+            begin(recovery, Fields::BRIGHTNESS, PAUSED, power, query)?,
+            Some(expected),
+        ),
+        #[cfg(openblade_function_row_brightness)]
+        Journal::Step => (begin_step(recovery, PAUSED, power, query)?, None),
+    };
+    if let Some(refused) = refused {
         return Ok((
             WriteOutcome {
                 status: Status::Blocked,
@@ -181,7 +203,11 @@ fn operate<F: CheckpointFile>(
         }
         _ => (status, error),
     };
-    lock(recovery)?.complete(status, &state);
+    match journal {
+        Journal::Manual(_) => lock(recovery)?.complete(status, &state),
+        #[cfg(openblade_function_row_brightness)]
+        Journal::Step => lock(recovery)?.complete_step(status),
+    }
     match fatal {
         Some(error) => Err(error),
         None => Ok((

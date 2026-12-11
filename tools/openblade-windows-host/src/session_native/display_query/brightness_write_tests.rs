@@ -781,6 +781,7 @@ mod step {
     use openblade_platform_windows::function_row_hook::executor::Direction::{
         self, Decrease, Increase,
     };
+    use serde_json::json;
 
     impl Rig {
         fn step(&self, host: &mut Host, direction: Direction) -> (WriteOutcome, Option<u8>) {
@@ -848,29 +849,127 @@ mod step {
         }
     }
 
+    /// A held automatic record that owns an application's brightness: what a
+    /// step must leave exactly as it found it.
+    fn owned_record(hold: bool) -> String {
+        json!({
+            "SchemaVersion": 4,
+            "LastReconciledPowerSource": 1,
+            "ApplicationProfileId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+            "Baseline": {"RefreshRateKey": null, "HdrEnabled": null,
+                "ColorProfileKey": null, "BrightnessPercent": 70},
+            "OwnedRefreshRate": false,
+            "OwnedHdr": false,
+            "OwnedColorProfile": false,
+            "OwnedBrightness": true,
+            "ManualHold": hold,
+            "AutomaticWritesPaused": false,
+            "UncertainRefreshRate": false,
+            "UncertainHdr": false,
+            "UncertainColorProfile": false,
+            "UncertainBrightness": false,
+        })
+        .to_string()
+    }
+
     #[test]
-    fn a_step_is_a_recorded_manual_operation_under_any_trusted_power() {
-        // A key names no power source: each trusted manual context admits it,
-        // including manual external power.
-        for source in [0, 1, 2, 3] {
-            let rig = Rig::new(25, Mode::Apply, Memory::default());
-            let mut host = Host::admitted(source);
+    fn a_step_records_no_manual_operation() {
+        // Managed's Fn step bypasses the display automation coordinator: the
+        // hold, automation's baseline and ownership and the last source stay.
+        for hold in [false, true] {
+            let before = owned_record(hold);
+            let rig = Rig::new(25, Mode::Apply, Memory::with(&before));
+            // A different confirmed source does not become the record's.
+            let mut host = Host::admitted(0);
             let (outcome, changed) = rig.step(&mut host, Increase);
             assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
             assert_eq!(host.fence_checks.load(Ordering::SeqCst), 1);
-            // Begin and complete both reached durable storage.
+            // The step's in-flight record and its completion both persisted.
             assert_eq!(rig.file.writes.load(Ordering::SeqCst), 2);
-            let record = rig.file.record();
-            assert!(flag(&record, "ManualHold"));
-            assert!(!flag(&record, "AutomaticWritesPaused"));
-            assert!(!flag(&record, "UncertainBrightness"));
+            assert_eq!(
+                rig.file.record(),
+                serde_json::from_str::<serde_json::Value>(&before).unwrap()
+            );
+            assert_eq!(rig.recovery.lock().unwrap().flags().0, hold);
         }
     }
 
     #[test]
-    fn a_refused_step_never_reaches_the_setter() {
-        // No trusted power context.
+    fn a_step_without_a_recorded_source_takes_the_confirmed_one() {
+        for source in [0, 1, 2] {
+            let rig = Rig::new(25, Mode::Apply, Memory::default());
+            let mut host = Host::admitted(source);
+            let (outcome, changed) = rig.step(&mut host, Increase);
+            assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+            let record = rig.file.record();
+            assert_eq!(record["LastReconciledPowerSource"], source);
+            assert!(!flag(&record, "ManualHold"));
+            assert!(!flag(&record, "AutomaticWritesPaused"));
+            assert!(!flag(&record, "UncertainBrightness"));
+        }
+        // Manual external power with no source on record: only a held record
+        // would be admitted, so the step is refused, changing nothing.
         let rig = Rig::new(25, Mode::Apply, Memory::default());
+        let mut host = Host::admitted(3);
+        let (outcome, changed) = rig.step(&mut host, Increase);
+        assert_eq!(
+            (outcome.status, outcome.error, changed),
+            (Status::Blocked, Some(CHECKPOINT), None)
+        );
+        assert_eq!(rig.submitted(), 0);
+        assert_eq!(rig.file.writes.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            rig.recovery.lock().unwrap().flags(),
+            (false, false, Fields::default())
+        );
+        // With a recorded source it admits the step and keeps that source.
+        let rig = Rig::new(25, Mode::Apply, Memory::legacy(2));
+        let (outcome, _) = rig.step(&mut host, Decrease);
+        assert_eq!(outcome.status, Status::Succeeded);
+        assert_eq!(rig.file.record()["LastReconciledPowerSource"], 2);
+    }
+
+    #[test]
+    fn a_crash_mid_step_restarts_paused_with_brightness_unresolved() {
+        let file = Memory::with(&owned_record(false));
+        let mut recovery = Recovery::load(file.clone());
+        assert!(recovery.begin_step(Some(1)));
+        let record = file.record();
+        assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
+        assert!(!flag(&record, "ManualHold"));
+        assert_eq!(record["OwnedBrightness"], true);
+        // The in-memory pause automation schedules by is untouched.
+        assert_eq!(recovery.flags(), (false, false, Fields::default()));
+        drop(recovery);
+
+        let restarted = Rig::new(25, Mode::Apply, file);
+        assert!(restarted.recovery.lock().unwrap().unresolved().brightness);
+        let mut host = Host::admitted(1);
+        let (blocked, _) = restarted.step(&mut host, Increase);
+        assert_eq!(blocked.error, Some(PAUSED));
+        assert_eq!(restarted.setters(), 0);
+    }
+
+    #[test]
+    fn a_checkpoint_failure_after_a_step_keeps_it_uncertain() {
+        let file = Memory::legacy(1);
+        // The step's begin persists; its completion does not.
+        file.allow.store(1, Ordering::SeqCst);
+        let rig = Rig::new(25, Mode::Apply, file);
+        let mut host = Host::admitted(1);
+        let (outcome, _) = rig.step(&mut host, Increase);
+        assert_eq!(outcome.status, Status::Succeeded);
+        let record = rig.file.record();
+        assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
+        let recovery = rig.recovery.lock().unwrap();
+        assert!(recovery.unresolved().brightness);
+        assert_eq!(recovery.flags(), (true, true, Fields::BRIGHTNESS));
+    }
+
+    #[test]
+    fn a_refused_step_never_reaches_the_setter() {
+        // No trusted power context (a source on record admits the record).
+        let rig = Rig::new(25, Mode::Apply, Memory::legacy(1));
         let mut host = Host::admitted(1);
         host.power = None;
         let (outcome, changed) = rig.step(&mut host, Increase);

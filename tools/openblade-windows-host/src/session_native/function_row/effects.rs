@@ -8,7 +8,7 @@
 //! other action is a no-op recorded once per action.
 //!
 //! The display brightness keys step the panel only in a build that also
-//! selects the manual brightness write (`display_brightness`). Without it the
+//! selects the brightness write (`display_brightness`). Without it the
 //! display usage reports `Unsupported`, never `NotSubmitted`, so the
 //! executor selects no WMI route.
 //!

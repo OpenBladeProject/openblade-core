@@ -227,6 +227,10 @@ pub(super) struct Recovery<F> {
     /// cleared only by an explicit read that observed its current state
     /// (`Snapshot::observes`). The durable managed pause is separate.
     unresolved: Fields,
+    /// A function-row display brightness step is between `begin_step` and
+    /// `complete_step`. It marks only the durable record, never the pause or
+    /// hold that automation schedules by.
+    step: bool,
     /// The in-memory automatic state of managed `DisplayAutomationCoordinator`.
     #[cfg(feature = "agent-display-automation-v1")]
     automatic: automatic::Automatic,
@@ -252,6 +256,7 @@ impl<F: CheckpointFile> Recovery<F> {
             inherited: Fields::default(),
             operation: Fields::default(),
             unresolved: Fields::default(),
+            step: false,
             #[cfg(feature = "agent-display-automation-v1")]
             automatic: automatic::Automatic::default(),
         };
@@ -370,6 +375,71 @@ impl<F: CheckpointFile> Recovery<F> {
         }
     }
 
+    /// A function-row display brightness step. Managed `FunctionRowActionExecutor`
+    /// steps through `WmiDisplayBrightnessController` outside
+    /// `DisplayAutomationCoordinator`: it records no manual operation, so the
+    /// manual hold, the pause, automation's baseline, ownership and last source
+    /// stay as they are, no transition is canceled, and the next transition
+    /// applies its own target over the step as managed does.
+    ///
+    /// Native still journals the step so it stays recoverable: while it may
+    /// submit, the durable record also carries `AutomaticWritesPaused` and
+    /// `UncertainBrightness`, so a restart after a crash mid-step loads paused
+    /// with brightness unresolved, exactly as after a manual write.
+    ///
+    /// `source` is the current trusted power source. With no source on record,
+    /// a confirmed one becomes the record's source, as managed observation of
+    /// that status would record it; otherwise (manual external power) only a
+    /// held record is admitted, and the step is refused without changing
+    /// anything. An unwritable checkpoint latches, as every failed checkpoint
+    /// does. Returns false when the step may not start.
+    #[cfg(openblade_function_row_brightness)]
+    pub(super) fn begin_step(&mut self, source: Option<u8>) -> bool {
+        let previous = self.last;
+        let last = previous.or(source.filter(|source| (0..=2).contains(source)));
+        if !recovery_source_admitted(
+            last.unwrap_or(EXTERNAL_UNKNOWN),
+            self.manual_hold,
+            self.application_profile_id.is_some(),
+            self.baseline.is_some(),
+            self.owned,
+        ) {
+            return false;
+        }
+        self.last = last;
+        self.step = true;
+        if self.persist() {
+            return true;
+        }
+        self.step = false;
+        self.last = previous;
+        self.latch();
+        false
+    }
+
+    /// The step's result. Only an Indeterminate step changes recovery state:
+    /// as an unconfirmed manual write does, it pauses automatic writes and
+    /// leaves brightness unresolved until an explicit read, and the pending
+    /// transition is canceled so none can clear that pause first.
+    #[cfg(openblade_function_row_brightness)]
+    pub(super) fn complete_step(&mut self, status: Status) {
+        debug_assert!(self.step);
+        self.step = false;
+        if status == Status::Indeterminate {
+            self.paused = true;
+            self.uncertain = self.uncertain.include(Fields::BRIGHTNESS);
+            self.unresolved = self.unresolved.include(Fields::BRIGHTNESS);
+            #[cfg(feature = "agent-display-automation-v1")]
+            self.cancel_for_step();
+        }
+        if !self.persist() {
+            // The durable record still shows the step in flight.
+            self.uncertain = self.uncertain.include(Fields::BRIGHTNESS);
+            self.latch();
+            self.unresolved = self.unresolved.include(Fields::BRIGHTNESS);
+        }
+    }
+
     /// `ResumeAfterSuccessfulExplicitRead`, plus the native per-field gate:
     /// the read clears exactly the unresolved fields whose state it observed,
     /// and a target that gate refused is then scheduled again. The managed
@@ -433,11 +503,11 @@ impl<F: CheckpointFile> Recovery<F> {
             "OwnedColorProfile": self.owned.color,
             "OwnedBrightness": self.owned.brightness,
             "ManualHold": self.manual_hold,
-            "AutomaticWritesPaused": self.paused || self.in_flight(),
+            "AutomaticWritesPaused": self.paused || self.in_flight() || self.step,
             "UncertainRefreshRate": self.uncertain.refresh,
             "UncertainHdr": self.uncertain.hdr,
             "UncertainColorProfile": self.uncertain.color,
-            "UncertainBrightness": self.uncertain.brightness,
+            "UncertainBrightness": self.uncertain.brightness || self.step,
         });
         match serde_json::to_vec(&record) {
             Ok(bytes) if bytes.len() <= MAXIMUM_BYTES => self.file.replace(&bytes).is_ok(),

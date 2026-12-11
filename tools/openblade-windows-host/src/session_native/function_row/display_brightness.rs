@@ -7,8 +7,10 @@
 //! command and steps through WMI only when the Service refuses it
 //! (`Blocked`). The native Agent sends no Service command, so the usage is
 //! never submitted (`NotSubmitted`) and every press takes the WMI route: one
-//! step per press and per repeat, through the Display endpoint's manual
-//! brightness write and its checkpoint (`display_query::BrightnessPort`).
+//! step per press and per repeat, through the Display endpoint's brightness
+//! write and its checkpoint (`display_query::BrightnessPort`). As in managed,
+//! the step is not a manual display operation: it sets no manual hold and
+//! leaves display automation as it was (`Recovery::begin_step`).
 //! Only a confirmed change shows the OSD; managed shows none when WMI has no
 //! level to move to or the step fails. A failed step ends that press's
 //! repeats, as managed drops its route when the controller throws.

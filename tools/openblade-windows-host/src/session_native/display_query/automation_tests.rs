@@ -1632,3 +1632,96 @@ impl Applier for HostApplier {
 mod status;
 #[path = "automation_vectors.rs"]
 mod vectors;
+
+/// A function-row display brightness step beside automation. Managed steps
+/// through `WmiDisplayBrightnessController` outside
+/// `DisplayAutomationCoordinator`, so automation neither pauses nor holds for
+/// it, and its next transition applies its own target over the step.
+#[cfg(openblade_function_row_brightness)]
+mod function_row_step {
+    use super::*;
+
+    /// An application owns brightness; the transition that restores it is
+    /// scheduled.
+    fn owned_brightness() -> Rig {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(1, Some(settings(None, None, None, Some(80)))));
+        rig.run(&mut Scripted::default()).unwrap().0.unwrap();
+        assert_eq!(rig.file.record()["OwnedBrightness"], true);
+        rig
+    }
+
+    #[test]
+    fn a_confirmed_step_leaves_automation_as_it_was() {
+        let rig = owned_brightness();
+        let before = (rig.flags(), rig.file.record());
+        assert_eq!(before.0, IDLE);
+        assert!(rig.recovery().begin_step(Some(1)));
+        rig.recovery().complete_step(Status::Succeeded);
+        assert_eq!((rig.flags(), rig.file.record()), before);
+
+        // The application exits: automation restores its baseline over the
+        // step, as managed's next transition does.
+        assert_eq!(
+            rig.observe(target(1, None)),
+            Observation::TransitionScheduled
+        );
+        let mut applier = Scripted::default();
+        rig.run(&mut applier).unwrap().0.unwrap();
+        assert_eq!(applier.applied[0].0.brightness_percent, Some(50));
+    }
+
+    #[test]
+    fn a_step_cancels_no_transition_and_hides_no_trigger() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(0, None));
+        let cancel = rig.recovery().scheduled().unwrap().cancel.clone();
+        assert!(rig.recovery().begin_step(Some(0)));
+        assert!(!cancel.canceled(), "a manual begin would cancel it");
+        assert!(rig.recovery().scheduled().is_some());
+        // A source change while the step may submit still schedules.
+        assert_eq!(
+            rig.observe(target(2, None)),
+            Observation::TransitionScheduled
+        );
+        // Its durable record carries the step meanwhile.
+        let record = rig.file.record();
+        assert_eq!(record["AutomaticWritesPaused"], true);
+        assert_eq!(record["UncertainBrightness"], true);
+        assert_eq!(record["ManualHold"], false);
+        rig.recovery().complete_step(Status::Succeeded);
+        assert_eq!(rig.flags().0, IDLE.0);
+        let record = rig.file.record();
+        assert_eq!(record["AutomaticWritesPaused"], false);
+        assert_eq!(record["UncertainBrightness"], false);
+        rig.run(&mut Scripted::default()).unwrap().0.unwrap();
+        assert_eq!(rig.last(), (Status::Succeeded, None));
+    }
+
+    #[test]
+    fn an_unconfirmed_step_pauses_automation_until_an_explicit_read() {
+        let rig = owned_brightness();
+        rig.observe(target(1, None));
+        assert!(rig.recovery().scheduled().is_some());
+        assert!(rig.recovery().begin_step(Some(1)));
+        rig.recovery().complete_step(Status::Indeterminate);
+        // Paused with brightness unresolved, without a hold; the pending
+        // transition is canceled and no trigger schedules another.
+        assert_eq!(rig.flags().0, (false, true, Fields::BRIGHTNESS));
+        assert!(rig.recovery().unresolved().brightness);
+        assert!(rig.recovery().scheduled().is_none());
+        assert_eq!(rig.observe(target(0, None)), Observation::SameSource);
+        assert!(rig.recovery().scheduled().is_none());
+        let record = rig.file.record();
+        assert_eq!(record["ManualHold"], false);
+        assert_eq!(record["AutomaticWritesPaused"], true);
+        assert_eq!(record["UncertainBrightness"], true);
+
+        // A complete explicit read resumes the latest target.
+        assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
+        assert!(!rig.recovery().unresolved().brightness);
+        assert_eq!(rig.recovery().scheduled().unwrap().target.source, 0);
+    }
+}
