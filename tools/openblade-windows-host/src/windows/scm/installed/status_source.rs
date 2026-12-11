@@ -953,6 +953,28 @@ impl StatusSource for GuardedStatus {
         }
         sources
     }
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    fn verify_device(&mut self) -> Option<super::Reconciling> {
+        let publisher = self.inner.publisher.as_ref()?;
+        let (deadline, observe) = self.mailbox.verification_read(publisher)?;
+        Some(Box::pin(async move {
+            // As the convergence loop's read: bounded by its deadline, and a
+            // failed or late read is a miss, so the tick goes on. With a
+            // writer only fatal admission evidence ends the Service; without
+            // one the job's only errors are its publication's, which end it
+            // on an ObserveState too.
+            let outcome = timeout_at(deadline, observe).await;
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            if let Ok(Err(error)) = outcome
+                && super::thermal_mutation::is_fatal_admission(&error)
+            {
+                return Err(error);
+            }
+            #[cfg(not(feature = "service-thermal-mutation-v1"))]
+            outcome.unwrap_or(Ok(None))?;
+            Ok(())
+        }))
+    }
     #[cfg(feature = "service-profile-triggers-v1")]
     fn reconcile_lifecycle(&mut self) -> Option<super::Reconciling> {
         let runtime = self.mutation.clone()?;

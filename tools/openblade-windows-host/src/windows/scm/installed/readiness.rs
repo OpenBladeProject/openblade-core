@@ -285,10 +285,11 @@ type Observation = Pin<Box<dyn Future<Output = io::Result<Option<Snapshot>>> + '
 type Mutation = Pin<
     Box<dyn Future<Output = io::Result<(thermal_mutation::Outcome, Option<Snapshot>)>> + 'static>,
 >;
-/// One lifecycle reconciliation, keyboard Driver-mode step or lighting
-/// keepalive, or an observation's laptop-control reconciliation, awaited
-/// without the source lock.
+/// One lifecycle reconciliation, keyboard Driver-mode step, lighting
+/// keepalive or device-verification read, or an observation's laptop-control
+/// reconciliation, awaited without the source lock.
 #[cfg(any(
+    feature = "service-mailbox-observation-v1",
     feature = "service-profile-triggers-v1",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-v1",
@@ -440,6 +441,13 @@ trait StatusSource {
     // taken under the source lock and awaited after it is released.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn reconcile_paused_laptop_controls(&mut self) -> Option<Reconciling> {
+        None
+    }
+    // The origin tick's read that keeps the device verified with no client
+    // observing (`ReadSource::verification_read`), taken under the source
+    // lock and awaited after it is released.
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    fn verify_device(&mut self) -> Option<Reconciling> {
         None
     }
 
@@ -911,6 +919,25 @@ impl Ports {
                     drop(source);
                     if let Some(reconcile) = reconcile {
                         reconcile.await?;
+                    }
+                }
+                // Last, so a read the steps above made defers it: managed's
+                // periodic observation keeps `DeviceVerified`, and this read
+                // is native's, owed at managed's interval and at once under a
+                // new read admission. It reads nothing in low power.
+                #[cfg(feature = "service-mailbox-observation-v1")]
+                {
+                    #[cfg(any(
+                        feature = "service-keyboard-driver-mode-v1",
+                        feature = "service-lighting-v1",
+                        feature = "service-profile-triggers-v1",
+                        feature = "service-one-shot-laptop-controls-v1"
+                    ))]
+                    let mut source = self.source.lock().await;
+                    let verify = source.verify_device();
+                    drop(source);
+                    if let Some(verify) = verify {
+                        verify.await?;
                     }
                 }
             }

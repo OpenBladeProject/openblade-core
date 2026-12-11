@@ -1061,7 +1061,8 @@ async fn native_frames_match_the_recorded_managed_codec_input() {
             "designCapacityMilliwattHours": null, "fullChargeCapacityMilliwattHours": null,
         }),
     );
-    rig.source.expire_for_tests();
+    // Past the read's verification window too.
+    rig.source.expire_verification_for_tests();
     rig.metadata(false);
     let published = rig.publisher.borrow().clone();
     record(

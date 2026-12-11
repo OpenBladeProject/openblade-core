@@ -186,16 +186,22 @@ fn a_later_verification_never_clears_a_block_and_a_withdrawal_blocks() {
     assert!(!lapsed.device_verified && lapsed.writes_blocked);
 }
 
-/// Verification needs a confirmed state: a metadata status is never
-/// verified, whatever the read source retains or a copy claims.
+/// A status without its own fresh read, such as a metadata status past the
+/// confirmed state's retention, is verified only by the read source's
+/// retained read, whatever a copy claims, and verifying it never opens
+/// writes.
 #[test]
-fn a_status_without_a_confirmed_state_is_never_verified() {
+fn a_status_without_its_own_read_is_verified_only_by_the_retained_read() {
     let mut metadata =
         Snapshot::observed_read_only(0, 0, ON_BATTERY, false, vec![], None, String::new());
     metadata.device_verified = true;
     metadata.writes_blocked = false;
-    let projected = metadata.with_device_verification(true);
-    assert!(!projected.device_verified && projected.writes_blocked);
+    let claimed = metadata.clone().with_device_verification(false);
+    assert!(!claimed.device_verified && claimed.writes_blocked);
+    metadata.writes_blocked = true;
+    let retained = metadata.with_device_verification(true);
+    assert!(retained.device_verified && retained.writes_blocked);
+    assert!(retained.confirmed_state.is_none());
     // A read whose admission no longer holds is not still admitted.
     assert!(read(ON_BATTERY, true).read_still_admitted());
     assert!(!read(ON_BATTERY, false).read_still_admitted());

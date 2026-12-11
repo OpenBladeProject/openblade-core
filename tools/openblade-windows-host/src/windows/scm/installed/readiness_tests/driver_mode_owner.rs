@@ -1046,7 +1046,7 @@ async fn an_unverified_device_publishes_null_and_resets_the_latch() {
     tick(&rig).await;
     assert!(owner(&rig).2);
     rig.port.state.lock().unwrap().device_mode_mute = false;
-    rig.reader.expire_for_tests();
+    rig.reader.expire_verification_for_tests();
     let (start, sent) = (captures(&rig), keyboard(&rig).len());
     for _ in 0..3 {
         step(&rig).await;
@@ -1059,6 +1059,28 @@ async fn an_unverified_device_publishes_null_and_resets_the_latch() {
     tick(&rig).await;
     assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
     assert_eq!(published(&rig).await, Some(true));
+    rig.stop().await;
+}
+
+/// A verification that outlived its read's 5 s retention admits no acquire:
+/// the step stays due and sends nothing, and the tick after a fresh read
+/// acquires.
+#[tokio::test]
+async fn an_acquire_waits_for_a_fresh_read_the_verification_outlived() {
+    let (rig, _) = owner_rig(NORMAL).await;
+    rig.reader.expire_for_tests();
+    assert!(rig.reader.driver_mode_verified());
+    let (start, sent) = (captures(&rig), keyboard(&rig).len());
+    for _ in 0..3 {
+        tick(&rig).await;
+    }
+    assert_eq!(
+        (captures(&rig), keyboard(&rig).len(), sets(&rig)),
+        (start, sent, 0)
+    );
+    observe(&rig).await;
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
     rig.stop().await;
 }
 
@@ -3254,6 +3276,53 @@ async fn a_keyboard_reset_to_normal_is_rewritten_at_the_interval_not_the_lead() 
     age(&rig, LEAD);
     tick(&rig).await;
     assert_eq!((sets(&rig), mode(&rig)), (2, DRIVER));
+    rig.stop().await;
+}
+
+/// With no client observing, the read the source owes itself every interval
+/// (`GuardedStatus::verify_device`) keeps the device verified, the requery
+/// under that verification keeps the Driver mode current, and the acquire
+/// runs after each owed read.
+#[cfg(feature = "service-special-key-bindings-v1")]
+#[tokio::test]
+async fn with_no_client_the_owed_read_keeps_the_driver_mode_current() {
+    use crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD as LEAD;
+    let age = |rig: &Rig, by: Duration| {
+        rig.runtime.driver_mode_age_for_tests(by);
+        rig.reader.driver_mode_age_for_tests(by);
+        rig.reader.age_verification_for_tests(by);
+    };
+    // The Driver mode and a subscription refresh's `deviceVerified`.
+    async fn current(rig: &Rig) -> (Option<bool>, Value) {
+        let mut source = rig.source.lock().await;
+        source.refresh_publications().await.unwrap();
+        let publications = source.publications().unwrap();
+        let status = serde_json::to_value(&publications.borrow().active).unwrap();
+        (
+            rig.reader.driver_mode_confirmed(),
+            status["deviceVerified"].clone(),
+        )
+    }
+    let (rig, _) = owner_rig(DRIVER).await;
+    tick(&rig).await;
+    for period in 0..4 {
+        // The early step only requeries, under the verification alone.
+        age(&rig, INTERVAL - LEAD);
+        tick(&rig).await;
+        assert_eq!(current(&rig).await, (Some(true), json!(true)), "{period}");
+        // The read the source owes, then the acquire step it admits.
+        age(&rig, LEAD);
+        let verify = rig.source.lock().await.verify_device();
+        let verify = verify.unwrap_or_else(|| panic!("{period}: no read owed"));
+        rig.held(HeldClock::CatchUp, verify).await.unwrap();
+        assert!(
+            rig.source.lock().await.verify_device().is_none(),
+            "{period}"
+        );
+        tick(&rig).await;
+        assert_eq!(current(&rig).await, (Some(true), json!(true)), "{period}");
+        assert_eq!(sets(&rig), 0, "{period}");
+    }
     rig.stop().await;
 }
 

@@ -2147,10 +2147,11 @@ impl Snapshot {
     }
     /// Managed `DeviceVerified` for one publication, which the read source
     /// decides as its final step (`ReadSource::project_device`): verified only
-    /// while this status carries a confirmed state and either its own read is
-    /// fresh and verified or `retained_verified`, the read source's retained
-    /// read, is. Any other status, whatever base it was built from, is
-    /// unverified.
+    /// while either this status's own read is fresh and verified or
+    /// `retained_verified`, the read source's retained read, still verifies
+    /// the device. That outlasts the read's published confirmed state, as
+    /// managed's verification outlasts its observation. Any other status,
+    /// whatever base it was built from, is unverified.
     ///
     /// Verifying never touches `writesBlocked`, which its own derivation
     /// decides (`with_derived_writes_blocked`), so a verification that comes
@@ -2160,7 +2161,7 @@ impl Snapshot {
     #[cfg(feature = "service-mailbox-observation-v1")]
     pub(crate) fn with_device_verification(mut self, retained_verified: bool) -> Self {
         let own_read = self.device_verified && self.has_fresh_mailbox_read();
-        self.device_verified = self.confirmed_state.is_some() && (own_read || retained_verified);
+        self.device_verified = own_read || retained_verified;
         if !self.device_verified {
             self.writes_blocked = true;
             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
