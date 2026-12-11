@@ -717,7 +717,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
             await using (port.ConfigureAwait(false))
             {
                 return opened.Failure is null
-                    ? WithInstalledGpuAdmission(port.Capabilities with
+                    ? WithInstalledGpuClockOffsetSupport(port.Capabilities with
                     {
                         HasFanStopTrialEvidence = batteryFactory.Capabilities.HasFanStopTrialEvidence,
                         HasFanStopSourceEvidence = batteryFactory.Capabilities.HasFanStopSourceEvidence,
@@ -726,15 +726,15 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
             }
         }
 
-        // The model policy admits GPU tuning for the whole product, but the NVML
-        // controller also requires its admitted GPU name: RZ09-0528 and RZ09-0581
-        // pin the RTX 5090 Laptop GPU, so their RTX 5080 variants are refused.
-        // Publishing ReadWrite there made every performance write that carried a
-        // saved GPU tuning, including a HyperBoost restore, fail on its NVML half.
-        // A rejected GPU keeps the model's tuning visible as ObservedOnly, which
-        // the shared filters already treat as an optional part to skip. An
-        // unknown identity keeps the policy; writes still recheck the name.
-        private DeviceCapabilities WithInstalledGpuAdmission(
+        // The model policy admits GPU tuning for the whole product, but the
+        // installed GPU's driver decides whether offsets exist (issue #1069).
+        // Publishing ReadWrite on a GPU that refuses them made every performance
+        // write that carried a saved GPU tuning, including a HyperBoost restore,
+        // fail on its NVML half. A refusing GPU keeps the model's tuning visible
+        // as ObservedOnly, which the shared filters already treat as an optional
+        // part to skip. Unknown support keeps the policy; writes still read the
+        // driver's ranges first.
+        private DeviceCapabilities WithInstalledGpuClockOffsetSupport(
             DeviceCapabilities capabilities)
         {
             if (capabilities.GpuOverclock is not
@@ -743,13 +743,13 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
                 return capabilities;
             }
 
-            bool? admitted;
+            bool? supported;
             lock (gpuClockOffsetManagementSync)
             {
-                admitted = gpuClockOffsets.ReadInstalledGpuAdmission();
+                supported = gpuClockOffsets.ReadInstalledGpuClockOffsetSupport();
             }
 
-            return admitted == false
+            return supported == false
                 ? capabilities with
                 {
                     GpuOverclock = policy with

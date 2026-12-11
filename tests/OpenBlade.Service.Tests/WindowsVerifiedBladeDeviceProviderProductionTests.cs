@@ -952,17 +952,17 @@ public sealed partial class WindowsVerifiedBladeDeviceProviderProductionTests
         Assert.Empty(gpu.Writes);
     }
 
-    // Issue #1069: the model admits writable GPU tuning, but the NVML controller
-    // refuses the installed GPU (an RTX 5080 on the RTX 5090 pin). The published
-    // capability keeps the model's envelope as ObservedOnly, so performance
+    // Issue #1069: the model admits writable GPU tuning, but the installed GPU's
+    // driver may answer that clock offsets are not supported. The published
+    // capability then keeps the model's envelope as ObservedOnly, so performance
     // writes and HyperBoost restores skip the GPU half instead of failing on it.
-    // An admitted or still unknown GPU keeps the model's ReadWrite policy.
+    // A supporting or still unknown GPU keeps the model's ReadWrite policy.
     [Theory]
     [InlineData(false, DeviceFeatureAccess.ObservedOnly)]
     [InlineData(true, DeviceFeatureAccess.ReadWrite)]
     [InlineData(null, DeviceFeatureAccess.ReadWrite)]
-    public async Task ReadCapabilities_PublishesGpuTuningOnlyForAnAdmittedInstalledGpu(
-        bool? installedGpuAdmitted,
+    public async Task ReadCapabilities_PublishesGpuTuningOnlyWhenTheInstalledGpuSupportsIt(
+        bool? installedGpuSupported,
         DeviceFeatureAccess expected)
     {
         var policy = new GpuOverclockCapabilities(
@@ -981,7 +981,7 @@ public sealed partial class WindowsVerifiedBladeDeviceProviderProductionTests
             temporary: null);
         var gpu = new FakeGpuClockOffsetController
         {
-            InstalledGpuAdmission = installedGpuAdmitted,
+            InstalledGpuClockOffsetSupport = installedGpuSupported,
         };
         using var provider = ReadyProvider(
             new FakeProductionFactory(capabilities, port),
@@ -4014,9 +4014,9 @@ public sealed partial class WindowsVerifiedBladeDeviceProviderProductionTests
         public bool FailWrites { get; init; }
         public Exception? QueryFailure { get; set; }
 
-        public bool? InstalledGpuAdmission { get; set; }
+        public bool? InstalledGpuClockOffsetSupport { get; set; }
 
-        public bool? ReadInstalledGpuAdmission() => InstalledGpuAdmission;
+        public bool? ReadInstalledGpuClockOffsetSupport() => InstalledGpuClockOffsetSupport;
         public Func<GpuClockOffsetSettings, Exception?>? SetFailure { get; set; }
 
         public GpuClockOffsetCapabilities? Query()

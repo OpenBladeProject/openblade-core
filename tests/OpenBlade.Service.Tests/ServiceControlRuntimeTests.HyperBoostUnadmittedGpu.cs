@@ -3,9 +3,10 @@ using OpenBlade.Protocol;
 
 namespace OpenBlade.Service.Tests;
 
-// Issue #1069: an RTX 5080 RZ09-0528 saved GPU tuning while the model policy
-// published it as writable, but the NVML controller refuses that GPU. The
-// device now reports the tuning as ObservedOnly. The saved tuning is an optional
+// Issue #1069: a saved GPU tuning outlived the GPU's ability to take it (the
+// reporter's RTX 5080 was refused by a since-removed GPU-name pin; a driver that
+// answers "not supported" has the same effect). The device then reports the
+// tuning as ObservedOnly. The saved tuning is an optional
 // part of the HyperBoost intent: entry and exit still restore the saved
 // performance and fans, and nothing is sent to the GPU.
 public sealed partial class ServiceControlRuntimeTests

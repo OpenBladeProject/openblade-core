@@ -104,17 +104,16 @@ driver. If the driver cannot be read, OpenBlade writes no offsets and keeps
 managing them. The power change clears the unconfirmed-change notice, and
 OpenBlade reads the driver again when the GPU is next in use.
 
-Synapse applies the envelope per product, with no GPU-name check. OpenBlade adds
-its own guard: the laptop must have exactly one NVIDIA GPU, named
-`NVIDIA GeForce RTX <name> Laptop GPU`, which is rechecked on every query and
-write. Any other name, a desktop name or a second GPU leaves the control
-unavailable. This is not a vendor list. The product 711 VBIOS update list (RTX
-5070, 5080, 5090, matched by substring; `main.1f8e0c604f19af3ea24c.js`, SHA-256
+Synapse applies the envelope per product, with no GPU-name check, and so does
+OpenBlade: the laptop's single NVIDIA GPU can be tuned whenever its driver
+reports clock-offset ranges, within both the driver's range and this envelope.
+The product 711 VBIOS update list (RTX 5070, 5080, 5090, matched by substring;
+`main.1f8e0c604f19af3ea24c.js`, SHA-256
 `C8C0C794D6D01867CD9C6020869808428B81CB98AE297E46EC700F3B935BFF7E`)
-corroborates the RZ09-0529 configurations; product 709 lists no GPU. RZ09-0581 and
-RZ09-0528 keep their exact RTX 5090 Laptop GPU pin. On their other GPUs, such as the
-RTX 5080, the offsets are unavailable, and performance changes and HyperBoost
-restores apply without them.
+corroborates the RZ09-0529 configurations; product 709 lists no GPU. The same
+applies to every GPU variant of RZ09-0581 and RZ09-0528. If the driver reports
+that offsets are not supported, they are unavailable, and performance changes
+and HyperBoost restores apply without them.
 This support is source-reviewed; physical validation is pending.
 
 ### Additional 2021/2022 models

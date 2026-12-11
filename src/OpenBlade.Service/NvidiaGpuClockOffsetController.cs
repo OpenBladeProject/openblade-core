@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using OpenBlade.Contracts;
 using OpenBlade.Protocol;
 
@@ -12,12 +11,12 @@ internal interface IGpuClockOffsetController
 
     GpuClockOffsetCapabilities Set(GpuClockOffsetSettings settings);
 
-    // Whether this controller admits the one installed NVIDIA GPU by name: false
-    // only after NVML reported exactly one NVIDIA GPU whose name it rejects, true
-    // after it accepted that name, and null while neither is known. Reads only
-    // the GPU identity, at most once on its own; Query and Set refresh the
-    // result whenever they read the name. It never reads or writes offsets.
-    bool? ReadInstalledGpuAdmission();
+    // Whether the one installed NVIDIA GPU supports clock offsets: true after
+    // NVML reported its offset ranges, false after NVML answered that offsets
+    // are not supported on it, and null while neither is known. It probes at
+    // most once on its own; Query and Set refresh the result whenever they read
+    // the ranges. It never writes offsets.
+    bool? ReadInstalledGpuClockOffsetSupport();
 }
 
 internal sealed class UnavailableGpuClockOffsetController : IGpuClockOffsetController
@@ -26,29 +25,33 @@ internal sealed class UnavailableGpuClockOffsetController : IGpuClockOffsetContr
 
     public GpuClockOffsetCapabilities? Query() => null;
 
-    public bool? ReadInstalledGpuAdmission() => null;
+    public bool? ReadInstalledGpuClockOffsetSupport() => null;
 
     public GpuClockOffsetCapabilities Set(GpuClockOffsetSettings settings) => throw new BladeWriteException(
         WriteSubmissionState.KnownNotApplied,
         "GPU clock tuning is unavailable.");
 }
 
-internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetController
+// Any single NVIDIA GPU whose driver reports clock-offset ranges is tuned; the
+// GPU model is not an admission input. Synapse enables its overclock panel per
+// product with no GPU-name check (products 709 and 711), and the driver's own
+// range plus the model's policy envelope bound every write.
+internal sealed class NvidiaGpuClockOffsetController : IGpuClockOffsetController
 {
     private const int Success = 0;
     private const uint ClockOffsetStructVersion = (1u << 24) | 24u;
     private const int PerformanceStateZero = 0;
     private const int NvmlMemoryOffsetMultiplier = 2;
-    private const string DefaultAdmittedDeviceName = "NVIDIA GeForce RTX 5090 Laptop GPU";
+    private const int NvmlNotSupported = 3;
+    private const int NvmlFunctionNotFound = 13;
 
-    private const int AdmissionUnknown = 0;
-    private const int AdmissionAccepted = 1;
-    private const int AdmissionRejected = 2;
+    private const int SupportUnknown = 0;
+    private const int SupportConfirmed = 1;
+    private const int SupportRefused = 2;
 
     private readonly INvidiaNvmlClockOffsetApi api;
-    private readonly bool admitNvidiaLaptopGpuForm;
-    private int installedGpuAdmission = AdmissionUnknown;
-    private int installedGpuAdmissionProbed;
+    private int installedGpuSupport = SupportUnknown;
+    private int installedGpuSupportProbed;
 
     internal NvidiaGpuClockOffsetController()
         : this(NvidiaNvmlClockOffsetApi.Instance)
@@ -56,31 +59,9 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
     }
 
     internal NvidiaGpuClockOffsetController(INvidiaNvmlClockOffsetApi api)
-        : this(api, admitNvidiaLaptopGpuForm: false)
-    {
-    }
-
-    // One shared predicate: the exact validated name OR, for models whose factory
-    // selects it, the NVIDIA laptop dGPU form "NVIDIA GeForce RTX <name> Laptop GPU".
-    // The form is an OpenBlade guard (one NVIDIA laptop dGPU on the exactly admitted
-    // laptop), not a vendor list; Synapse applies the envelope per product with no
-    // GPU-name check. The single-GPU requirement and per-query/per-write recheck apply.
-    internal NvidiaGpuClockOffsetController(
-        INvidiaNvmlClockOffsetApi api,
-        bool admitNvidiaLaptopGpuForm)
     {
         this.api = api ?? throw new ArgumentNullException(nameof(api));
-        this.admitNvidiaLaptopGpuForm = admitNvidiaLaptopGpuForm;
     }
-
-    internal static bool IsAdmittedDeviceName(string name, bool admitNvidiaLaptopGpuForm) =>
-        string.Equals(name, DefaultAdmittedDeviceName, StringComparison.Ordinal)
-        || admitNvidiaLaptopGpuForm && LaptopGpuName().IsMatch(name);
-
-    [GeneratedRegex(
-        @"^NVIDIA GeForce RTX [A-Za-z0-9]+( [A-Za-z0-9]+)* Laptop GPU\z",
-        RegexOptions.CultureInvariant)]
-    private static partial Regex LaptopGpuName();
 
     public GpuClockOffsetCapabilities? Query()
     {
@@ -89,7 +70,7 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
         {
             EnsureSuccess(api.Initialize(), "initialize NVIDIA NVML");
             initialized = true;
-            nint device = OpenAdmittedDevice();
+            nint device = OpenSingleDevice();
             return QueryCapabilities(device);
         }
         catch (Exception exception) when (IsAvailabilityFailure(exception))
@@ -106,25 +87,26 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
         }
     }
 
-    public bool? ReadInstalledGpuAdmission()
+    public bool? ReadInstalledGpuClockOffsetSupport()
     {
-        // One identity probe per controller: the GPU name is fixed hardware, and
-        // a repeated NVML session on every capability read could wake an idle dGPU.
-        if (InstalledGpuAdmission is null
-            && Interlocked.Exchange(ref installedGpuAdmissionProbed, 1) == 0)
+        // One probe per controller: support is fixed by the GPU and its driver,
+        // and a repeated NVML session on every capability read could wake an
+        // idle dGPU.
+        if (InstalledGpuClockOffsetSupport is null
+            && Interlocked.Exchange(ref installedGpuSupportProbed, 1) == 0)
         {
             bool initialized = false;
             try
             {
                 EnsureSuccess(api.Initialize(), "initialize NVIDIA NVML");
                 initialized = true;
-                _ = ReadAdmittedDeviceName(OpenAdmittedDevice());
+                _ = QueryCapabilities(OpenSingleDevice());
             }
             catch (Exception exception) when (IsAvailabilityFailure(exception))
             {
                 DiagnosticTrace.TraceException(
                     nameof(NvidiaGpuClockOffsetController),
-                    nameof(ReadInstalledGpuAdmission),
+                    nameof(ReadInstalledGpuClockOffsetSupport),
                     exception);
             }
             finally
@@ -136,13 +118,13 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
             }
         }
 
-        return InstalledGpuAdmission;
+        return InstalledGpuClockOffsetSupport;
     }
 
-    private bool? InstalledGpuAdmission => Volatile.Read(ref installedGpuAdmission) switch
+    private bool? InstalledGpuClockOffsetSupport => Volatile.Read(ref installedGpuSupport) switch
     {
-        AdmissionAccepted => true,
-        AdmissionRejected => false,
+        SupportConfirmed => true,
+        SupportRefused => false,
         _ => null,
     };
 
@@ -165,7 +147,7 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
         {
             EnsureSuccess(api.Initialize(), "initialize NVIDIA NVML");
             initialized = true;
-            device = OpenAdmittedDevice();
+            device = OpenSingleDevice();
             prior = QueryCapabilities(device);
             if (!prior.Supports(settings))
             {
@@ -232,7 +214,9 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
         }
     }
 
-    private nint OpenAdmittedDevice()
+    // The one dGPU of the admitted laptop is the target; with none or several,
+    // which GPU to tune is unknown, so there is no target.
+    private nint OpenSingleDevice()
     {
         EnsureSuccess(api.GetDeviceCount(out uint count), "enumerate NVIDIA GPUs");
         if (count != 1)
@@ -248,9 +232,12 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
 
     private GpuClockOffsetCapabilities QueryCapabilities(nint device)
     {
-        string name = ReadAdmittedDeviceName(device);
+        var name = new StringBuilder(128);
+        EnsureSuccess(
+            api.GetDeviceName(device, name, checked((uint)name.Capacity)),
+            "read the NVIDIA GPU name");
         var capabilities = new GpuClockOffsetCapabilities(
-            name,
+            name.ToString(),
             QueryRange(device, NvmlClockType.Graphics, "GPU core clock offset"),
             QueryRange(device, NvmlClockType.Memory, "GPU memory clock offset"));
         if (!capabilities.IsWellFormed)
@@ -260,31 +247,8 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
                 "NVIDIA returned invalid GPU clock-offset capabilities.");
         }
 
+        Volatile.Write(ref installedGpuSupport, SupportConfirmed);
         return capabilities;
-    }
-
-    private string ReadAdmittedDeviceName(nint device)
-    {
-        var name = new StringBuilder(128);
-        EnsureSuccess(
-            api.GetDeviceName(device, name, checked((uint)name.Capacity)),
-            "read the NVIDIA GPU name");
-        // The validated Blade SKUs use the default exact name; the source-reviewed
-        // RZ09-0529 and RZ09-0530 admit the NVIDIA laptop dGPU form.
-        // Recheck the current target for every query and write; a previous
-        // successful query does not authorize another GPU selected later.
-        bool admitted = IsAdmittedDeviceName(name.ToString(), admitNvidiaLaptopGpuForm);
-        Volatile.Write(
-            ref installedGpuAdmission,
-            admitted ? AdmissionAccepted : AdmissionRejected);
-        if (!admitted)
-        {
-            throw new NvmlClockOffsetException(
-                status: -1,
-                "GPU clock tuning is unavailable for this NVIDIA GPU.");
-        }
-
-        return name.ToString();
     }
 
     private GpuClockOffsetRange QueryRange(
@@ -293,7 +257,17 @@ internal sealed partial class NvidiaGpuClockOffsetController : IGpuClockOffsetCo
         string label)
     {
         NvmlClockOffset info = CreateWrite(type, currentMegahertz: 0);
-        EnsureSuccess(api.GetClockOffsets(device, ref info), $"read the {label}");
+        int status = api.GetClockOffsets(device, ref info);
+        if (status is NvmlNotSupported or NvmlFunctionNotFound)
+        {
+            // The driver's answer for this GPU, not a transient failure.
+            Volatile.Write(ref installedGpuSupport, SupportRefused);
+            throw new NvmlClockOffsetException(
+                status,
+                "GPU clock tuning is not supported on this NVIDIA GPU.");
+        }
+
+        EnsureSuccess(status, $"read the {label}");
         int divisor = type == NvmlClockType.Memory
             ? NvmlMemoryOffsetMultiplier
             : 1;
