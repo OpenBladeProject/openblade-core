@@ -277,9 +277,9 @@ fn run<S: Surface>(
             break Stop::Asked;
         }
         if control.reinstall.swap(false, Ordering::SeqCst) {
-            // The new hook is made first, so a failed install leaves the old one
-            // in place for the caller to retire and the error reaches the
-            // report. Both run on this thread, one edge after the other, until
+            // The new hook is made first, so a failed install keeps its Win32
+            // error for the report, and the old hook is removed on the way out.
+            // Both run on this thread, one edge after the other, until
             // the old one is removed a moment later.
             let new = match surface.install() {
                 Ok(new) => new,

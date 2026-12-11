@@ -113,11 +113,15 @@ overrides. Nothing else queues a press.
   `WH_KEYBOARD_LL` hook, with managed's suppression latch (`Suppression::edge`:
   the first key-down decision holds until the key-up). The latches belong to the
   input stage, not to a hook generation, so a replaced hook inherits a press in
-  progress. A latch ends at the hook's own key-up, at a Raw Input key-up the
-  hook did not see, at the end of the sink, at a session change, or when the
-  key shows no hook edge for more than 1.1 s (the longest typematic delay with
-  a margin; `KBDLLHOOKSTRUCT.time`), so a key-up Windows never delivered cannot
-  decide a later press. The hook swallows an edge
+  progress. A latch ends at the hook's own key-up or at a Raw Input key-up the
+  hook did not see. A swallowed latch also ends with the sink, at a session
+  change, or when the key shows no hook edge for more than 5 s
+  (`KBDLLHOOKSTRUCT.time`; FilterKeys can space repeats up to 2 s apart, so the
+  limit is more than twice that), so a key-up Windows never delivered cannot
+  swallow a later press. A passed latch ends only at a key-up, because the key
+  went down in Windows and re-deciding it could leave the key stuck. The latch
+  updates are compare-exchanges, so a clear never lands on a newer press's
+  decision. The hook swallows an edge
   only when Fn is known pressed, the status admits exactly RZ09-0581 or
   RZ09-0528, the status admits the slot and the slot is overridden. An edge that
   Windows marks as injected is never shown to it. The first press queues the
@@ -212,6 +216,9 @@ overrides. Nothing else queues a press.
   the hook for a Page Up or Page Down miss, only for a function-row or
   Blade 18 miss (`WindowsReactiveKeyboardSource`); this role replaces it for a
   page-key miss, because those two keys are the ones it swallows.
+- A swallowed press whose key-up is lost stops being swallowed after 5 s without
+  a hook edge, at a session change and when the sink ends. Managed has no
+  expiry and no such reset.
 - A press that Raw Input and the hook both see is queued once through the held
   keys, as in managed; a session change forgets the held keys and the
   swallow latches, which managed has no notion of.

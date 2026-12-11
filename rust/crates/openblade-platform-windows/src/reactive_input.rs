@@ -791,7 +791,15 @@ impl Shared {
         let result = action.map_or(Ok(()), |on| registrar(window, on));
         if action == Some(true) {
             if result.is_ok() {
-                self.hid_registered.store(true, Ordering::Release);
+                // The last HID subscriber may have left while the entries were
+                // being added: nobody would remove them later.
+                let state = self.state();
+                if state.entries.iter().any(|entry| entry.interest.hid) {
+                    self.hid_registered.store(true, Ordering::Release);
+                } else {
+                    drop(state);
+                    let _ = registrar(window, false);
+                }
             } else {
                 let mut state = self.state();
                 for request in &requests {
@@ -812,7 +820,15 @@ impl Shared {
 
     /// The worker ended: whoever still waits for the registrations is told so.
     fn abort_requests(&self) {
-        let requests = std::mem::take(&mut self.state().hid_requests);
+        let requests = {
+            let mut state = self.state();
+            let requests = std::mem::take(&mut state.hid_requests);
+            // Told once, through `opened`: not also ended.
+            for request in &requests {
+                self.remove(&mut state, request.id);
+            }
+            requests
+        };
         for request in requests {
             (request.opened)(Err(ABORTED));
         }

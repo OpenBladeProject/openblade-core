@@ -31,11 +31,12 @@
 //! The hook's swallow decision of a Page Up or Page Down press is kept until its
 //! release, in latches that belong to the whole input stage, not to one hook
 //! generation, so replacing the hook in the middle of a press loses nothing. A
-//! latch ends at the hook's own release edge, at a Raw Input release the hook
-//! did not see, at the end of the sink, at a session change, or when the key
-//! shows no hook edge for longer than [`LATCH_EXPIRY_MS`] (a held key repeats
-//! well inside it), so a release Windows never delivered cannot swallow or pass
-//! a later press of the key.
+//! latch ends at the hook's own release edge or at a Raw Input release the hook
+//! did not see. A swallowed latch also ends with the sink, at a session change,
+//! or when the key shows no hook edge for longer than [`LATCH_EXPIRY_MS`]
+//! (slower than any key repeat Windows offers), so a release Windows never
+//! delivered cannot swallow a later press. A passed latch ends only at a release:
+//! the key went down in Windows, and re-deciding it could strand the key.
 use std::{
     io,
     sync::{
@@ -77,10 +78,15 @@ const RING: usize = 64;
 /// The least time between two hook replacements, so a hook that cannot be
 /// made to see an edge is not replaced for every key.
 const REINSTALL_SPACING: Duration = Duration::from_secs(1);
-/// The longest a key can be held without a hook edge: the longest typematic
-/// delay (1 s) with a margin. A latch that old belongs to a press whose release
-/// was lost.
-const LATCH_EXPIRY_MS: i32 = 1100;
+/// How long a swallowed press may go without a hook edge before its latch is
+/// dropped. A held key repeats at the keyboard's typematic rate, but FilterKeys
+/// (SlowKeys and RepeatKeys) accepts delays and repeat intervals of up to 2 s,
+/// and managed has no expiry at all, so this is at least twice the slowest
+/// setting Windows offers. It only has to recover a release lost to another
+/// desktop, which nobody notices after five seconds. Only a swallowed latch
+/// expires: re-deciding a passed press could swallow the rest of a key Windows
+/// already saw go down.
+const LATCH_EXPIRY_MS: i32 = 5000;
 /// `RI_KEY_BREAK`.
 const KEY_BREAK: u16 = 0x01;
 /// The function report of the Fn layer, whose second byte carries Fn.
@@ -263,41 +269,57 @@ impl Shared {
         self.clear_latches();
     }
 
+    /// Drop the swallowed latches. A passed latch stays: the key went down in
+    /// Windows, and its release must pass too, whatever Fn says by then.
     fn clear_latches(&self) {
         for latch in &self.latches {
-            latch.store(NO_LATCH, Release);
+            let _ = latch.compare_exchange(SWALLOWED, NO_LATCH, AcqRel, Acquire);
         }
     }
 
-    fn suppression(&self) -> Suppression {
-        Suppression::from_latches(std::array::from_fn(|index| {
-            match self.latches[index].load(Acquire) {
-                PASSED => Some(false),
-                SWALLOWED => Some(true),
-                _ => None,
+    /// A key-up reached Windows: the press is over, whoever decided it. A
+    /// compare-exchange, so the clear lands on the decision it read and never on
+    /// a newer press's.
+    fn release_latch(&self, index: usize) {
+        let mut current = self.latches[index].load(Acquire);
+        while current != NO_LATCH {
+            match self.latches[index].compare_exchange_weak(current, NO_LATCH, AcqRel, Acquire) {
+                Ok(_) => return,
+                Err(now) => current = now,
             }
-        }))
+        }
     }
 
-    /// Keep a latch this thread's hook decided, and note when.
-    fn keep_latch(&self, index: usize, latch: Option<bool>, time: u32) {
-        self.latches[index].store(
-            match latch {
-                None => NO_LATCH,
-                Some(false) => PASSED,
-                Some(true) => SWALLOWED,
-            },
-            Release,
-        );
+    fn decode(code: u8) -> Option<bool> {
+        match code {
+            PASSED => Some(false),
+            SWALLOWED => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Keep the latch this thread's hook decided from `old`, and note when. A
+    /// compare-exchange: a clear that came in between wins, and its press is
+    /// over.
+    fn keep_latch(&self, index: usize, old: u8, latch: Option<bool>, time: u32) {
+        let new = match latch {
+            None => NO_LATCH,
+            Some(false) => PASSED,
+            Some(true) => SWALLOWED,
+        };
+        if new != old {
+            let _ = self.latches[index].compare_exchange(old, new, AcqRel, Acquire);
+        }
         self.latch_times[index].store(time, Release);
     }
 
-    /// A press whose release the hook never saw leaves its latch behind; the
-    /// next press of the key must not inherit it.
+    /// A swallowed press whose release was lost leaves its latch behind; the next
+    /// press of the key must not inherit it. A passed latch never expires.
     fn expire_latch(&self, index: usize, time: u32) {
         let last = self.latch_times[index].load(Acquire);
+        // A signed difference of two wrapping ticks, so the wrap is harmless.
         if (time.wrapping_sub(last) as i32) > LATCH_EXPIRY_MS {
-            self.latches[index].store(NO_LATCH, Release);
+            let _ = self.latches[index].compare_exchange(SWALLOWED, NO_LATCH, AcqRel, Acquire);
         }
     }
 
@@ -375,7 +397,10 @@ pub(super) fn hook_edge(shared: &Shared, feed: &Feed, bound: &Bound, edge: Edge)
     if edge.key_down {
         shared.expire_latch(index, edge.time);
     }
-    let mut suppression = shared.suppression();
+    let old = shared.latches[index].load(Acquire);
+    let mut latched = [None; SLOT_COUNT];
+    latched[index] = Shared::decode(old);
+    let mut suppression = Suppression::from_latches(latched);
     let device = feed.device();
     let decision = suppression.edge(
         edge.virtual_key,
@@ -385,7 +410,7 @@ pub(super) fn hook_edge(shared: &Shared, feed: &Feed, bound: &Bound, edge: Edge)
         |slot| feed.admits(slot),
         |slot| overrides(device, slot, bound),
     );
-    shared.keep_latch(index, suppression.latches()[index], edge.time);
+    shared.keep_latch(index, old, suppression.latches()[index], edge.time);
     if let Some(slot) = decision.trigger {
         // The Raw Input packet of this press must not trigger it a second time.
         shared.update(|pressed| pressed[slot.index()] = true);
@@ -407,7 +432,7 @@ pub(super) fn sink_event(shared: &Shared, feed: &Feed, bound: &Bound, event: Eve
             if !key_down && !seen {
                 // The release reached Windows but not the hook: whatever the hook
                 // decided for this press ended with it.
-                shared.latches[page.index()].store(NO_LATCH, Release);
+                shared.release_latch(page.index());
             }
             let fn_pressed = shared.fn_pressed();
             let trigger = shared.update(|pressed| {

@@ -24,8 +24,8 @@ use openblade_platform_windows::{
 use tokio::sync::watch;
 
 use super::{
-    NO_LATCH, PRESSED, RELEASED, RETRY, Reinstall, SWALLOWED, Shared, Starter, UNKNOWN, Wanted,
-    hook_edge, overrides, sink_event, supervise, wanted,
+    NO_LATCH, PASSED, PRESSED, RELEASED, RETRY, Reinstall, SWALLOWED, Shared, Starter, UNKNOWN,
+    Wanted, hook_edge, overrides, sink_event, supervise, wanted,
 };
 use crate::session_native::special_keys::{Bound, Feed, bindings::parse, status::Admission};
 
@@ -1053,7 +1053,7 @@ fn a_raw_release_the_hook_did_see_leaves_the_latch_of_the_next_press() {
 }
 
 #[test]
-fn a_latch_with_no_hook_edge_for_longer_than_a_typematic_delay_expires() {
+fn a_swallowed_latch_with_no_hook_edge_for_longer_than_any_key_repeat_expires() {
     let press = |gap: u32, expect: bool| {
         let rig = Rig::new(Device::Rz09_0581, ALL);
         rig.bind(BIND_M1);
@@ -1066,8 +1066,8 @@ fn a_latch_with_no_hook_edge_for_longer_than_a_typematic_delay_expires() {
     };
     // A held key repeats inside the limit, and a plain repeat of a swallowed
     // press is still swallowed.
-    press(1100, true);
-    press(1101, false);
+    press(5000, true);
+    press(5001, false);
     // The tick counter wraps.
     let rig = Rig::new(Device::Rz09_0581, ALL);
     rig.bind(BIND_M1);
@@ -1117,7 +1117,7 @@ fn a_replaced_hook_inherits_the_press_in_progress() {
 }
 
 #[test]
-fn the_end_of_the_sink_and_a_session_change_clear_the_latches_and_the_held_keys() {
+fn the_end_of_the_sink_and_a_session_change_clear_swallow_latches_and_the_held_keys() {
     for end in [
         (|rig: &Rig| rig.shared.sink_gone()) as fn(&Rig),
         |rig: &Rig| rig.event(Event::Reset(Reset::Session)),
@@ -1177,4 +1177,85 @@ async fn a_hook_that_ends_with_a_win32_error_reports_it() {
         *notices.lock().unwrap(),
         [Notice::HookFailed(1400), Notice::HookEnded]
     );
+}
+
+// A passed press is over only at its release; a swallowed one may also be
+// dropped when nothing can say how it ended.
+
+fn plain_press_then(rig: &Rig, mid_hold: fn(&Rig)) -> impl FnMut(Edge) -> bool + use<> {
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_UP);
+    let mut hook = hook_of(rig);
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 1000)));
+    mid_hold(rig);
+    hook
+}
+
+#[test]
+fn a_passed_press_held_past_the_old_expiry_still_passes_its_repeat_and_release() {
+    // Fn is pressed in the middle of a plain hold, and the next repeat comes
+    // 1.5 s later, as RepeatKeys can make it.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    let mut hook = plain_press_then(&rig, |rig| rig.report(Device::Rz09_0581, &FN_DOWN));
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 2500)));
+    assert!(!hook(edge_at(VK_PAGE_UP, false, 2600)));
+    assert!(rig.drained().is_empty());
+}
+
+#[test]
+fn a_swallowed_press_with_slow_repeats_is_queued_once() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut hook = hook_of(&rig);
+    for step in 0..4 {
+        assert!(hook(edge_at(VK_PAGE_UP, true, 1000 + step * 2000)));
+    }
+    assert!(hook(edge_at(VK_PAGE_UP, false, 9000)));
+    assert_eq!(rig.drained(), [Slot::M1]);
+}
+
+#[test]
+fn the_end_of_the_sink_mid_press_never_leaves_a_key_down_unmatched() {
+    // A swallowed press loses its latch with the sink: the repeat is decided
+    // anew, passes (Fn is unknown), and its release passes with it.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M1);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    let mut hook = hook_of(&rig);
+    assert!(hook(edge(VK_PAGE_UP, true)));
+    rig.shared.sink_gone();
+    assert!(!hook(edge(VK_PAGE_UP, true)));
+    assert!(!hook(edge(VK_PAGE_UP, false)));
+    assert_eq!(latch_of(&rig, Slot::M1), NO_LATCH);
+    // A passed press keeps its latch through the end of the sink.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    let mut hook = plain_press_then(&rig, |rig| rig.shared.sink_gone());
+    assert_eq!(latch_of(&rig, Slot::M1), PASSED);
+    rig.shared.sink_started();
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 1500)));
+    assert!(!hook(edge_at(VK_PAGE_UP, false, 1600)));
+}
+
+#[test]
+fn a_session_change_mid_press_keeps_a_passed_latch_until_its_release() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    let mut hook = plain_press_then(&rig, |rig| rig.event(Event::Reset(Reset::Session)));
+    assert_eq!(latch_of(&rig, Slot::M1), PASSED);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 1500)));
+    assert!(!hook(edge_at(VK_PAGE_UP, false, 1600)));
+    assert!(rig.drained().is_empty());
+}
+
+#[test]
+fn a_passed_latch_never_expires_but_a_raw_release_ends_it() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    let mut hook = plain_press_then(&rig, |_| ());
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    assert!(!hook(edge_at(VK_PAGE_UP, true, 1000 + 60_000)));
+    assert_eq!(latch_of(&rig, Slot::M1), PASSED);
+    rig.key(Device::Rz09_0581, VK_PAGE_UP, false);
+    assert_eq!(latch_of(&rig, Slot::M1), NO_LATCH);
 }

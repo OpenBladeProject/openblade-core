@@ -282,8 +282,9 @@ impl Win32 for Native {
                 Post::Close => WM_CLOSE,
                 Post::Registrations => WM_APP,
             };
-            // SAFETY: `Window` posts only while the window exists: it empties
-            // its handle before it destroys the window.
+            // SAFETY: plain call with value arguments. A post after the window is
+            // destroyed fails and is ignored; reaching a recycled handle is
+            // theoretical and only wakes a loop for nothing.
             unsafe { PostMessageW(window as HWND, message, 0, 0) };
         })
     }

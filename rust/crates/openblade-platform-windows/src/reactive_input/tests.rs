@@ -123,6 +123,9 @@ struct Fake {
     /// The loop waits for this before it delivers its inputs, so a test can add
     /// subscribers first.
     gate: Option<Receiver<()>>,
+    /// The HID registration waits for this after it is logged, like a slow
+    /// Win32 call.
+    hold_register: Option<Arc<Mutex<Receiver<()>>>>,
     /// Inputs delivered, once the loop is running, when the receiver fires.
     late: Option<(Receiver<()>, Vec<Input>)>,
 }
@@ -136,6 +139,7 @@ impl Fake {
             pump: Pump::UntilClosed,
             hold_setup: None,
             gate: None,
+            hold_register: None,
             late: None,
             held_at_removal: None,
         }
@@ -239,9 +243,13 @@ impl Win32 for Fake {
     fn hid_registrar(&self) -> Registrar {
         let log = Arc::clone(&self.log);
         let fail = self.fail == Some("register_hid");
+        let hold = self.hold_register.clone();
         Arc::new(move |window, on| {
             assert_eq!(window, WINDOW);
             log.push(if on { "register_hid" } else { "remove_hid" });
+            if on && let Some(hold) = &hold {
+                let _ = hold.lock().unwrap().recv_timeout(WAIT);
+            }
             if fail && on { Err(9) } else { Ok(()) }
         })
     }
@@ -1618,6 +1626,8 @@ fn a_hid_request_the_ending_worker_never_served_is_answered_with_an_error() {
     open.send(()).unwrap();
     // The loop ends without serving it, and the subscriber is not left waiting.
     assert_eq!(layers.opened.recv_timeout(WAIT), Ok(Err(ABORTED)));
+    // Told once: the answer is not followed by an end.
+    no_more(&layers.events);
 }
 
 #[test]
@@ -1688,4 +1698,38 @@ fn registrations_requested_while_the_worker_is_busy_are_made_once() {
     let calls = log.calls();
     assert_eq!(calls.iter().filter(|c| **c == "register_hid").count(), 1);
     assert!(!calls.contains(&"remove_hid"));
+}
+
+#[test]
+fn the_only_hid_subscriber_leaving_while_the_entries_are_added_has_them_removed() {
+    let hub = Hub::new();
+    let log = Arc::new(Log::default());
+    let (hold, held) = channel();
+    let keys = start_in(
+        &hub,
+        Interest::KEYS,
+        Fake {
+            hold_register: Some(Arc::new(Mutex::new(held))),
+            ..Fake::new(&log)
+        },
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    assert_eq!(keys.opened.recv_timeout(WAIT), Ok(Ok(())));
+    let layers = start_in(
+        &hub,
+        Interest::KEYS_AND_HID,
+        Fake::new(&Arc::default()),
+        WAIT,
+        owner(),
+        |_| (),
+    );
+    // The worker is inside the registration when the subscriber leaves.
+    log.until("register_hid");
+    drop(layers.watch);
+    hold.send(()).unwrap();
+    let calls = log.until("remove_hid");
+    assert!(calls.contains(&"remove_hid"), "{calls:?}");
+    drop(keys.watch);
 }
