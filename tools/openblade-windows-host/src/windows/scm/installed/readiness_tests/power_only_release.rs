@@ -16,8 +16,10 @@
 //! the new source instead of the source of the last 2 s metadata refresh.
 //!
 //! Deviations from managed, each pinned below:
-//! - `writesBlocked` stays true: native publications never report thermal
-//!   write authority open, where managed reports false after the release.
+//! - `writesBlocked` stays true: these publications carry no fresh read
+//!   witness, so the derived fold blocks them (`with_derived_writes_blocked`),
+//!   where managed reports false after the release. The flag is never write
+//!   authority.
 //! - The refused step publishes nothing, so the source shown during the
 //!   conflict is the Windows one (3, any external power) where managed
 //!   retains PluggedIn (0). Native reports only 1 for battery and 3 for any

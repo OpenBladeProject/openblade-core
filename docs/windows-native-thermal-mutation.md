@@ -1339,8 +1339,9 @@ debt's retry pace has passed.
 managed transitions, and `readiness_tests/power_only_release.rs` replays them.
 Differences from managed:
 
-- `writesBlocked` is the derived fold in [Writes blocked](#writes-blocked), so a
-  healthy read reports false after the release, as managed does.
+- `writesBlocked` stays true in these publications: they carry no fresh read
+  witness, so the fold in [Writes blocked](#writes-blocked) blocks them, where
+  managed reports false after the release. The flag is never write authority.
 - The refused step publishes nothing, so during the conflict status shows the
   Windows source (3), where managed retains PluggedIn (0).
 - Native has no transient-read label, so both managed release cases replay

@@ -1712,6 +1712,14 @@ pub(crate) struct ConfirmedThermal {
 }
 
 impl Snapshot {
+    /// Windows AC-online evidence (managed `HasFreshExternalPowerPresence`),
+    /// which lets an unclassified external source stay unblocked
+    /// (`with_derived_writes_blocked`).
+    pub(crate) fn with_external_power_presence(mut self, present: bool) -> Self {
+        self.external_power_present = present;
+        self
+    }
+
     #[cfg(feature = "installed-service-candidate")]
     pub(crate) fn revision(&self) -> i64 {
         self.revision
@@ -2960,12 +2968,6 @@ impl Snapshot {
             || (self.active_power_source == EXTERNAL_UNKNOWN && !self.external_power_present);
         self
     }
-    /// Windows AC-online evidence (managed `HasFreshExternalPowerPresence`),
-    /// which lets an unclassified external source stay unblocked.
-    pub(crate) fn with_external_power_presence(mut self, present: bool) -> Self {
-        self.external_power_present = present;
-        self
-    }
     pub(crate) fn thermal_write_admission(mut self, applied: bool) -> Self {
         self.writes_blocked = !applied || !self.has_fresh_mailbox_read();
         self
@@ -3142,3 +3144,14 @@ impl Snapshot {
 mod capability_tests;
 #[cfg(test)]
 mod object_tests;
+#[cfg(test)]
+#[path = "service_status/writes_blocked_guard_tests.rs"]
+mod writes_blocked_guard_tests;
+#[cfg(all(
+    test,
+    windows,
+    feature = "service-mailbox-observation-v1",
+    feature = "service-thermal-mutation-v1"
+))]
+#[path = "service_status/writes_blocked_tests.rs"]
+mod writes_blocked_tests;

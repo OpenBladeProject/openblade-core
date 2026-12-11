@@ -2172,6 +2172,31 @@ impl Rig {
 fn value(preset: i32, lifetime: u8) -> Value {
     json!({"value":preset,"lifetime":lifetime,"customPerformance":null,"gpuClockTuning":null})
 }
+/// `writesBlocked` is a presentation fact, never write authority: with the
+/// last published status reporting it false, a write whose lease no longer
+/// admits it or whose fresh device admission is lost is still refused and sends nothing.
+#[tokio::test]
+async fn an_open_writes_blocked_flag_is_never_write_authority() {
+    for lost in ["lease", "device"] {
+        let files = MemoryFiles::default();
+        files.profiles(1);
+        let rig = Rig::new(files);
+        rig.get().await;
+        let observed = rig
+            .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .await;
+        assert_eq!(observed["success"], true, "{lost}");
+        assert_eq!(observed["status"]["writesBlocked"], false, "{lost}");
+        let writes = rig.port.state.lock().unwrap().writes;
+        match lost {
+            "lease" => rig.custody.write_denied.store(true, Ordering::Release),
+            _ => rig.custody.fresh_refuse.store(true, Ordering::Release),
+        }
+        let result = rig.set(2, value(2, 1)).await;
+        assert_ne!(result["result"]["status"], 1, "{lost}: not applied");
+        assert_eq!(rig.port.state.lock().unwrap().writes, writes, "{lost}");
+    }
+}
 #[tokio::test]
 async fn installed_dispatcher_direct_pair_persists_before_applied_and_retains_publication() {
     let files = MemoryFiles::default();
