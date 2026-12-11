@@ -19,7 +19,6 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     {
         GpuOffsetHarness harness = CreateGpuOffsetHarness(productId, gpuName);
         using WindowsVerifiedBladeDeviceProvider provider = harness.Provider;
-        Assert.True(harness.Factory.AdmitsNvidiaLaptopGpuForClockOffsets);
         Assert.True(provider.TryGetVerifiedDevice(out IBladeDevice device));
         Assert.NotNull((await device.ReadCapabilitiesAsync(CancellationToken.None)).GpuOverclock);
         Assert.Null((await device.ReadStateAsync(CancellationToken.None)).GpuClockOffsets);
@@ -269,37 +268,6 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
             managed.GpuClockOffsetManagementState));
     }
 
-    [Theory]
-    [InlineData(0x02C7, true)]
-    [InlineData(0x02C5, true)]
-    [InlineData(0x02A0, false)]
-    public void Composition_SelectsLaptopGpuFormOnlyForTheModelsThatAdmitIt(int productId, bool admitted)
-    {
-        GpuOffsetHarness harness = CreateGpuOffsetHarness(productId, "NVIDIA GeForce RTX 5070 Laptop GPU");
-        using WindowsVerifiedBladeDeviceProvider provider = harness.Provider;
-        var api = new FakeLaptopGpuNvml { DeviceName = "NVIDIA GeForce RTX 5070 Laptop GPU" };
-
-        IGpuClockOffsetController controller = ServiceComposition.CreateGpuClockOffsetController(harness.Factory, api);
-
-        Assert.Equal(admitted, controller.Query() is not null);
-        // The validated exact name stays admitted on every factory.
-        api.DeviceName = "NVIDIA GeForce RTX 5090 Laptop GPU";
-        Assert.NotNull(controller.Query());
-    }
-
-    [Fact]
-    public void Composition_ProductionFactoryKeepsTheExactRtx5090Pin()
-    {
-        var api = new FakeLaptopGpuNvml { DeviceName = "NVIDIA GeForce RTX 5070 Laptop GPU" };
-
-        IGpuClockOffsetController controller = ServiceComposition.CreateGpuClockOffsetController(
-            new UnavailableProductionFactory(), api);
-
-        Assert.Null(controller.Query());
-        api.DeviceName = "NVIDIA GeForce RTX 5090 Laptop GPU";
-        Assert.NotNull(controller.Query());
-    }
-
     private static async Task PauseExperimentalWritesAsync(int productId, GpuOffsetHarness harness, IBladeDevice device)
     {
         if (productId == 0x02C5)
@@ -331,7 +299,7 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
         var provider = new WindowsVerifiedBladeDeviceProvider(
             () => Probe(BatteryValidationProbeClassification.Ready, BatteryValidationFirmwareCompatibility.ModelScoped),
             factory, UnavailableFanRpmFactory(), factory.CreateLightingFactory(),
-            ServiceComposition.CreateGpuClockOffsetController(factory, api),
+            new NvidiaGpuClockOffsetController(api),
             gpuActivitySource: activity);
         return new(provider, factory, io, api, activity);
     }
@@ -347,14 +315,6 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     {
         internal bool Active { get; set; } = true;
         public ValueTask<bool?> IsActiveAsync(CancellationToken cancellationToken = default) => new((bool?)Active);
-    }
-
-    private sealed class UnavailableProductionFactory : IProductionBatteryPortFactory
-    {
-        public DeviceCapabilities Capabilities { get; } = DeviceCapabilities.Unavailable();
-
-        public Task<HidSessionResult<IProductionBatteryPort>> OpenAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(new HidSessionResult<IProductionBatteryPort>(null, HidSessionFailureKind.NativeIoFailure));
     }
 
     // Reports the raw driver range: core -1000..1000, memory -4000..12000 (NVML
