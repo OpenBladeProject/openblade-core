@@ -736,6 +736,7 @@ public sealed class WindowsRz090528CpuPmObservationAdapterTests
             fake.Failure = "product"; // Cleanup fails before Acquire can return a lease.
             var request = CurveRequest();
             Assert.False(session.ExecuteCurve(request, new Proof(request), fake.ReadUsb).CleanupComplete);
+            Assert.DoesNotContain("open", fake.Events); Assert.Empty(fake.Codes);
         }
         else
         {

@@ -21,7 +21,7 @@ saved edit or a live restore.
 ## Live command contract
 
 The reviewed backend binds its signed AMD stack, retained files and device
-handle to the exact host, USB identity, CPU topology and native ABI. The host
+handle to the exact model, USB identity, CPU topology and native ABI. The host
 check is model-scoped: Razer manufacturer and product name. SKU is diagnostic,
 so every RZ09-0528 configuration passes it. The exact CPU family, model and
 stepping, package, PM firmware and backend checks still apply. The enabled
