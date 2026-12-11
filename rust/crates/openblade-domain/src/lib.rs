@@ -169,6 +169,7 @@ pub mod performance_shortcut;
 pub mod power_setting;
 pub mod reactive_key_map;
 pub mod recovery;
+pub mod special_keys;
 
 #[cfg(feature = "thermal-history")]
 pub mod thermal_history;

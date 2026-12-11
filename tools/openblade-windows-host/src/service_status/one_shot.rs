@@ -4,6 +4,9 @@
 use openblade_protocol::laptop_control::{FunctionKeyMode, Setting};
 use serde::{Deserialize, Serialize};
 
+/// Managed `OneShotLaptopControl.MicrophoneMuteIndicator`'s wire value.
+pub(crate) const MICROPHONE_MUTE_INDICATOR: i32 = 3;
+
 /// Managed `ApplyOneShotLaptopControl(Control, Enabled = null,
 /// FunctionKeyMode = null)`: numeric `OneShotLaptopControl` and
 /// `FunctionKeyPrimaryMode` wire values. `control` is required, the others
@@ -30,7 +33,9 @@ impl OneShotLaptopControl {
                 Some(Setting::FunctionKeyPrimary(FunctionKeyMode::MultimediaKeys))
             }
             (2, Some(enabled), None) => Some(Setting::GamingMode(enabled)),
-            (3, Some(enabled), None) => Some(Setting::MicrophoneMuteIndicator(enabled)),
+            (MICROPHONE_MUTE_INDICATOR, Some(enabled), None) => {
+                Some(Setting::MicrophoneMuteIndicator(enabled))
+            }
             _ => None,
         }
     }
@@ -42,7 +47,9 @@ impl OneShotLaptopControl {
             Setting::StartupAnimation(enabled) => (0, Some(enabled), None),
             Setting::FunctionKeyPrimary(mode) => (1, None, Some(function_key_wire(mode))),
             Setting::GamingMode(enabled) => (2, Some(enabled), None),
-            Setting::MicrophoneMuteIndicator(enabled) => (3, Some(enabled), None),
+            Setting::MicrophoneMuteIndicator(enabled) => {
+                (MICROPHONE_MUTE_INDICATOR, Some(enabled), None)
+            }
         };
         Self {
             control,

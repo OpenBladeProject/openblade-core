@@ -24,6 +24,8 @@ mod lighting_policy;
 pub(crate) use lighting::{LightingOverride, PERSISTENT as LIGHTING_PERSISTENT};
 #[cfg(feature = "service-lighting-policy-v1")]
 pub(crate) use lighting_policy::{LightingPreferences, LightingView};
+#[cfg(feature = "agent-microphone-mute-v1")]
+pub(crate) use one_shot::MICROPHONE_MUTE_INDICATOR;
 pub(crate) use one_shot::OneShotLaptopControl;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(crate) use one_shot::OneShotStatus;
@@ -51,10 +53,20 @@ pub(crate) use lighting_input::LightingInputFields;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 #[path = "service_status/lighting_reactive.rs"]
 mod lighting_reactive;
+#[cfg(feature = "agent-microphone-mute-v1")]
+#[path = "service_status/microphone_mute.rs"]
+mod microphone_mute;
+#[cfg(feature = "agent-special-keys-v1")]
+#[path = "service_status/special_keys.rs"]
+mod special_keys;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(crate) use lighting_ops::AMBIENT_HOLES;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 pub(crate) use lighting_reactive::LightingReactiveFields;
+#[cfg(feature = "agent-microphone-mute-v1")]
+pub(crate) use microphone_mute::MicrophoneMuteFields;
+#[cfg(feature = "agent-special-keys-v1")]
+pub(crate) use special_keys::SpecialKeyFields;
 
 use openblade_windows_host::json_object::{self, nullable_object, object};
 use serde::{Deserialize, Serialize};
@@ -2353,6 +2365,7 @@ impl Snapshot {
     #[cfg(any(
         feature = "agent-function-row-v1",
         feature = "agent-lighting-reactive-v1",
+        feature = "agent-special-keys-v1",
         feature = "service-thermal-convergence-v1"
     ))]
     pub(crate) fn verified_model_number(&self) -> Option<&str> {

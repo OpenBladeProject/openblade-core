@@ -1236,6 +1236,8 @@ public sealed class WindowsNativeEpochTests
     [InlineData("agent-lighting-policy-v1", "session-lighting-policy-v1", "Lighting suppression is not admitted for packaging.")]
     [InlineData("agent-lighting-input-v1", "session-lighting-input-v1", "Lighting input is not admitted for packaging.")]
     [InlineData("agent-lighting-reactive-v1", "session-lighting-reactive-v1", "Key-triggered lighting is not admitted for packaging.")]
+    [InlineData("agent-microphone-mute-v1", "session-microphone-mute-v1", "The microphone mute indicator is not admitted for packaging.")]
+    [InlineData("agent-special-keys-v1", "session-special-keys-v1", "The special keys are not admitted for packaging.")]
     public void UnadmittedAgentRoleIsRefusedByFeatureAndMarker(string feature, string marker, string message)
     {
         string source = new('a', 40);

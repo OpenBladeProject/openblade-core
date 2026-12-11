@@ -1343,7 +1343,8 @@ It can use the existing managed reporter wire operation;
 complete native Session Agent producer parity is separate work. The lighting suppression role is described in
 [Native Agent lighting policy](windows-native-agent-lighting-policy.md); the playback mute and the ambient and audio meter inputs are described in
 [Native Agent lighting input](windows-native-agent-lighting-input.md); the key-triggered lighting input is described in
-[Native Agent key-triggered lighting](windows-native-agent-lighting-reactive.md). Private profile
+[Native Agent key-triggered lighting](windows-native-agent-lighting-reactive.md); the special keys' binding file and the Service requests a bound key sends are described in
+[Native Agent special keys](windows-native-agent-special-keys.md). Private profile
 and accepted override projection carries a local authenticated SID binding. Final
 GetStatus, ObserveState and subscription projection rechecks the live peer;
 System, inactive and different-SID callers receive only public hardware fields.

@@ -1,0 +1,204 @@
+//! The managed vectors for the native special keys' pure decisions.
+//!
+//! `SpecialKeyActionExecutorTests.NativeVectors` records each case from the
+//! real managed code (the shortcut parser, the keyboard suppression state, the
+//! Raw Input state and the two Raw HID decoders) and verifies the same file.
+//! Here each case drives the domain functions. `DIFFERENCES` names every
+//! case where native deliberately decides differently, with the native
+//! outcome; every other case must match managed exactly.
+use openblade_domain::{
+    function_row::Device,
+    special_keys::{
+        SLOT_COUNT, Slot, Suppression, default_laptop_trigger, fn_layer_trigger, parse_shortcut,
+        raw_keyboard_trigger,
+    },
+};
+use serde_json::Value;
+
+const VECTORS: &str =
+    include_str!("../../../../tools/openblade-windows-host/tests/data/special-keys-vectors.json");
+
+/// Every shortcut case native decides differently: the managed result is a
+/// shortcut, and native refuses it (or the reverse), with the reason.
+const SHORTCUT_DIFFERENCES: &[(&str, &str)] = &[];
+
+fn section(name: &str) -> Vec<Value> {
+    let root: Value = serde_json::from_str(VECTORS).expect("vectors parse");
+    root[name].as_array().expect("section").clone()
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().expect("string")
+}
+
+fn device(name: &str) -> Option<Device> {
+    match name {
+        "Rz09_0581" => Some(Device::Rz09_0581),
+        "Rz09_0528" => Some(Device::Rz09_0528),
+        "Rz09_0484" => Some(Device::Rz09_0484),
+        _ => None,
+    }
+}
+
+fn slot(name: &str) -> Slot {
+    Slot::ALL
+        .into_iter()
+        .find(|slot| format!("{slot:?}") == name)
+        .expect("slot name")
+}
+
+fn slot_or_none(value: &Value) -> Option<Slot> {
+    value.as_str().map(slot)
+}
+
+fn slots(value: &Value) -> Vec<Slot> {
+    value
+        .as_array()
+        .expect("slots")
+        .iter()
+        .map(|name| slot(text(name)))
+        .collect()
+}
+
+fn hex(report: &str) -> Vec<u8> {
+    (0..report.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&report[index..index + 2], 16).expect("hex"))
+        .collect()
+}
+
+#[test]
+fn shortcut_rows_match_managed() {
+    let rows = section("shortcut");
+    assert!(rows.len() > 80, "{}", rows.len());
+    for row in rows {
+        let name = text(&row["name"]);
+        let got = parse_shortcut(text(&row["value"]));
+        let expected = &row["expect"];
+        if let Some((_, reason)) = SHORTCUT_DIFFERENCES
+            .iter()
+            .find(|(difference, _)| *difference == name)
+        {
+            assert!(!reason.is_empty());
+            continue;
+        }
+        match (got, expected.is_null()) {
+            (Err(_), true) => {}
+            (Ok(shortcut), false) => {
+                assert_eq!(
+                    u64::from(shortcut.key),
+                    expected["key"].as_u64().unwrap(),
+                    "{name:?}"
+                );
+                let modifiers: Vec<u64> = expected["modifiers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|modifier| modifier.as_u64().unwrap())
+                    .collect();
+                let got: Vec<u64> = shortcut.modifiers().iter().map(|&m| u64::from(m)).collect();
+                assert_eq!(got, modifiers, "{name:?}");
+            }
+            (got, _) => panic!("{name:?}: native {got:?}, managed {expected}"),
+        }
+    }
+}
+
+#[test]
+fn edge_rows_match_managed() {
+    let rows = section("edge");
+    assert!(rows.len() >= 60, "{}", rows.len());
+    for row in rows {
+        let name = text(&row["name"]);
+        let device = device(text(&row["device"]));
+        let mut state = Suppression::default();
+        let steps = row["steps"].as_array().unwrap();
+        let expect = row["expect"].as_array().unwrap();
+        assert_eq!(steps.len(), expect.len());
+        for (index, (step, want)) in steps.iter().zip(expect).enumerate() {
+            let admitted = slots(&step["admitted"]);
+            let overrides = slots(&step["overrides"]);
+            let got = state.edge(
+                step["vk"].as_u64().unwrap() as u32,
+                step["down"].as_bool().unwrap(),
+                step["fn"].as_bool().unwrap(),
+                device,
+                |slot| admitted.contains(&slot),
+                |slot| overrides.contains(&slot),
+            );
+            assert_eq!(
+                (got.suppress, got.trigger),
+                (
+                    want["suppress"].as_bool().unwrap(),
+                    slot_or_none(&want["trigger"])
+                ),
+                "{name} step {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn raw_rows_match_managed() {
+    let rows = section("raw");
+    assert!(rows.len() >= 30, "{}", rows.len());
+    for row in rows {
+        let name = text(&row["name"]);
+        let device = device(text(&row["device"]));
+        let mut pressed = [false; SLOT_COUNT];
+        let steps = row["steps"].as_array().unwrap();
+        let expect = row["expect"].as_array().unwrap();
+        assert_eq!(steps.len(), expect.len(), "{name}");
+        for (index, (step, want)) in steps.iter().zip(expect).enumerate() {
+            let got = raw_keyboard_trigger(
+                device,
+                step["vk"].as_u64().unwrap() as u32,
+                step["down"].as_bool().unwrap(),
+                step["fn"].as_bool().unwrap(),
+                &mut pressed,
+            );
+            assert_eq!(got, slot_or_none(want), "{name} step {index}");
+        }
+    }
+}
+
+#[test]
+fn hid_rows_match_managed() {
+    let rows = section("hid");
+    assert!(rows.len() >= 100, "{}", rows.len());
+    for row in rows {
+        let name = text(&row["name"]);
+        let device = device(text(&row["device"]));
+        let mut fn_pressed = false;
+        let mut pressed = [false; SLOT_COUNT];
+        let reports = row["reports"].as_array().unwrap();
+        let expect = row["expect"].as_array().unwrap();
+        assert_eq!(reports.len(), expect.len(), "{name}");
+        for (index, (report, want)) in reports.iter().zip(expect).enumerate() {
+            let got = fn_layer_trigger(device, &hex(text(report)), &mut fn_pressed, &mut pressed);
+            assert_eq!(got, slot_or_none(&want["trigger"]), "{name} report {index}");
+            assert_eq!(
+                fn_pressed,
+                want["fn"].as_bool().unwrap(),
+                "{name} fn {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn default_key_rows_match_managed() {
+    let rows = section("defaultKey");
+    assert!(rows.len() >= 8, "{}", rows.len());
+    for row in rows {
+        let name = text(&row["name"]);
+        let (mut gaming, mut microphone) = (false, false);
+        let reports = row["reports"].as_array().unwrap();
+        let expect = row["expect"].as_array().unwrap();
+        assert_eq!(reports.len(), expect.len(), "{name}");
+        for (index, (report, want)) in reports.iter().zip(expect).enumerate() {
+            let got = default_laptop_trigger(&hex(text(report)), &mut gaming, &mut microphone);
+            assert_eq!(got, slot_or_none(want), "{name} report {index}");
+        }
+    }
+}

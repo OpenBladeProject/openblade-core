@@ -544,6 +544,34 @@ public sealed partial class IpcMessageCodecTests
         new ShutdownOpenBladeRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
     };
 
+    // The Agent microphone mute indicator role (native `wire::microphone_indicator`)
+    // sends exactly this request; its vector is pinned in the native tests.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MicrophoneMuteIndicatorRequest_WritesTheControlWithItsUnusedMemberNull(bool muted)
+    {
+        Guid requestId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var request = new ApplyOneShotLaptopControlRequest(
+            OpenBladeIpc.ProtocolVersion,
+            requestId,
+            new ApplyOneShotLaptopControl(
+                OneShotLaptopControl.MicrophoneMuteIndicator,
+                Enabled: muted));
+        using var encoded = new MemoryStream();
+        await IpcMessageCodec.WriteRequestAsync(encoded, request, CancellationToken.None);
+        byte[] framedBytes = encoded.ToArray();
+        int payloadLength = BinaryPrimitives.ReadInt32LittleEndian(framedBytes);
+
+        Assert.Equal(
+            "{\"operation\":\"applyOneShotLaptopControl\",\"value\":{\"control\":3,\"enabled\":"
+            + (muted ? "true" : "false")
+            + ",\"functionKeyMode\":null},\"version\":"
+            + OpenBladeIpc.ProtocolVersion
+            + ",\"requestId\":\"11111111-1111-1111-1111-111111111111\"}",
+            Encoding.UTF8.GetString(framedBytes, sizeof(int), payloadLength));
+    }
+
     [Fact]
     public async Task AudioMeterDecay_DefaultsToOffWhenOlderPeerOmitsProperty()
     {

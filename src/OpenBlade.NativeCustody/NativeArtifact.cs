@@ -249,6 +249,16 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // name (docs/windows-native-agent-lighting-reactive.md).
         if (features.Contains("agent-lighting-reactive-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-lighting-reactive-v1" or "session-lighting-reactive-v1"))
         { throw new InvalidDataException("Key-triggered lighting is not admitted for packaging."); }
+        // The microphone mute indicator sends the capture endpoints' mute state to the Service as a one-shot laptop
+        // control. No stage selects it yet, so its feature and its capability marker are refused by name
+        // (docs/windows-native-agent-microphone-mute.md).
+        if (features.Contains("agent-microphone-mute-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-microphone-mute-v1" or "session-microphone-mute-v1"))
+        { throw new InvalidDataException("The microphone mute indicator is not admitted for packaging."); }
+        // The special keys read the per-user binding file and run a bound key's action as typed Service requests.
+        // Their input stage is unfinished and the native Service admits no key, so no stage selects them: the
+        // feature and its capability marker are refused by name (docs/windows-native-agent-special-keys.md).
+        if (features.Contains("agent-special-keys-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-special-keys-v1" or "session-special-keys-v1"))
+        { throw new InvalidDataException("The special keys are not admitted for packaging."); }
         if (agentWrite && !agentDisplay) { throw new InvalidDataException("Brightness write requires the display query contract."); }
         if (agentHdr && !agentDisplay) { throw new InvalidDataException("HDR write requires the display query contract."); }
         if (agentRefresh && !agentDisplay) { throw new InvalidDataException("Refresh-rate write requires the display query contract."); }

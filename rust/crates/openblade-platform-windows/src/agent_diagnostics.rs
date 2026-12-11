@@ -56,6 +56,9 @@ pub enum Event {
     /// One key-triggered lighting step failed, as the managed reactive loop
     /// reports its failures.
     LightingReactive(LightingReactiveNotice),
+    /// One special-key step failed, as the managed special-key pump reports
+    /// its failures.
+    SpecialKeys(SpecialKeysNotice),
 }
 
 /// The failed step of one Windows power-mode apply. Win32 codes only.
@@ -114,10 +117,12 @@ pub enum LightingSuppressionNotice {
     DisplayUnregistrationFailed(u32),
 }
 
-/// The lighting input role a notice belongs to.
+/// The lighting input role a notice belongs to. The microphone mute indicator
+/// shares the playback mute role's notices.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum LightingInputRole {
     PlaybackMute,
+    MicrophoneMute,
     AmbientAwareness,
     AudioMeter,
 }
@@ -128,17 +133,17 @@ pub enum LightingInputNotice {
     /// A request did not complete: the exchange or its Service verification failed.
     RequestFailed(LightingInputRole, io::ErrorKind),
     /// The Service answered with this `ControlOperationStatus` where the role
-    /// needs Applied (a frame) or Stored or Applied (the mute indicator).
+    /// needs Applied (a frame) or Stored or Applied (a mute indicator).
     NotAccepted(LightingInputRole, u8),
     /// The role's source failed: the screen sample or the endpoint peak, with
     /// its Win32 error or `HRESULT`. The role recreates it and tries again.
     SourceFailed(LightingInputRole, u32),
-    /// Core Audio refused the playback mute subscription; the role retries it.
-    MuteWatchFailed(u32),
-    /// Binding the default playback endpoint failed; the watch retries it.
-    MuteBindFailed(u32),
-    /// The playback mute watch ended without being stopped; the role starts it again.
-    MuteWatchEnded,
+    /// Core Audio refused the role's mute subscription; the role retries it.
+    MuteWatchFailed(LightingInputRole, u32),
+    /// Binding the role's default endpoints failed; the watch retries it.
+    MuteBindFailed(LightingInputRole, u32),
+    /// The role's mute watch ended without being stopped; the role starts it again.
+    MuteWatchEnded(LightingInputRole),
     /// The Service publishes this frame role's ownership, but the role cannot
     /// render it. Recorded once while the reason lasts.
     FramesIneligible(LightingInputRole, FramesIneligibility),
@@ -161,6 +166,36 @@ pub enum LightingReactiveNotice {
     NotAccepted(u8),
     /// The pulse queue was full, so the oldest pulses were dropped.
     Overflowed,
+}
+
+/// How a special-key step failed. Slots, action kinds, Win32 codes and error
+/// kinds only: no notice names a key sequence, a typed text, a launch target
+/// or a path.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SpecialKeysNotice {
+    /// The per-user binding file could not be read; the last bindings stay.
+    /// Recorded once while the failure lasts.
+    BindingsUnreadable,
+    /// The action bound to this key failed.
+    ActionFailed(openblade_domain::special_keys::Slot, ActionFailure),
+    /// The press queue was full, so a press was skipped.
+    Overflowed,
+}
+
+/// Why a bound action failed.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum ActionFailure {
+    /// The action needs a value and has none.
+    ValueRequired,
+    /// The action needs an effect the native Agent does not run yet.
+    Unserved(openblade_domain::special_keys::ActionKind),
+    /// The laptop does not report Gaming mode, so there is nothing to toggle.
+    GamingModeUnavailable,
+    /// A request did not complete: the exchange or its Service verification failed.
+    RequestFailed(io::ErrorKind),
+    /// The Service answered with this `ControlOperationStatus` where the
+    /// action needs Stored or Applied.
+    NotAccepted(u8),
 }
 
 /// Why a frame role cannot render the configuration the Service published.

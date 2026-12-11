@@ -3,28 +3,11 @@
 //! carries, then the body.
 use std::io;
 
-use openblade_application_reporter::Guid;
-use openblade_windows_host::reporter_pipe::guid_text;
 use serde::Serialize;
 
-use super::render::Frame;
+pub(super) use super::super::mute_indicator::APPLIED;
+use super::{super::mute_indicator::request_id, render::Frame};
 use crate::service_status::{AmbientFrame, PROTOCOL_VERSION};
-
-/// Managed `ControlOperationStatus`.
-pub(super) const APPLIED: u8 = 1;
-pub(super) const BLOCKED: u8 = 2;
-pub(super) const FAILED: u8 = 3;
-
-fn request_id(id: [u8; 16]) -> io::Result<String> {
-    // Managed `IpcMessageCodec` refuses an empty request id.
-    if id == [0; 16] {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid lighting input request",
-        ));
-    }
-    Ok(guid_text(Guid(id)))
-}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
