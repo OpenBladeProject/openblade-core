@@ -143,6 +143,34 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
     }
 
+    // The periodic classifier republishes after its own unavailable
+    // classification. With an unblocked transient read label, that republish
+    // must keep the block tracked, or the next Fan Stop tick fences.
+    [Fact]
+    public async Task GuardianTransientReadLabel_PeriodicUnavailableClassification_DoesNotFenceFanStop()
+    {
+        TestContext context = await CreateGuardianPowerClassificationContextAsync(PowerSource.PluggedIn);
+        context.Device.ReadStateFailure = new IOException("Injected transient read failure.");
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        context.Device.ReadStateFailure = null;
+        Assert.False(context.Runtime.GetStatus().WritesBlocked);
+        Assert.Equal(DeviceObservationReason.RefreshingControls, context.Runtime.GetStatus().ObservationReason);
+
+        context.Device.AdapterPowerState = AdapterPowerState.Unknown;
+        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        Assert.True(context.Runtime.GetStatus().WritesBlocked);
+        await context.Runtime.MaintainFanCurveAsync(CancellationToken.None);
+        Assert.NotEqual(FanStopState.RecoveryRequired, context.Runtime.GetStatus().FanStopStatus.State);
+
+        context.Device.AdapterPowerState = AdapterPowerState.FullPower280W;
+        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        ServiceStatusSnapshot status = context.Runtime.GetStatus();
+        Assert.False(status.WritesBlocked);
+        Assert.Equal(PowerSource.PluggedIn, status.ActivePowerSource);
+        Assert.NotEqual(FanStopState.RecoveryRequired, status.FanStopStatus.State);
+    }
+
     // Service start on AC before any successful classification.
     [Theory]
     [InlineData(false)]

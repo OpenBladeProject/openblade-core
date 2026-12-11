@@ -207,10 +207,12 @@ public sealed partial class ServiceControlRuntime
             Message = nonPowerBlock ? current.Message
                 : presentation == PowerSource.ExternalUnknown ? UnclassifiedExternalPowerMessage : TransientExternalPowerMessage,
             // A block this classification adds only because a read label is
-            // transient is still its own: track it as power-only, so a later
-            // clean classification can end it and Fan Stop admission does not
-            // mistake it for another owner's block (#1052). A block that
-            // existed before, tracked or not, is judged by nonPowerBlock.
+            // transient is still its own: track it as power-only, so Fan Stop
+            // admission does not mistake it for another owner's block (#1052).
+            // The next successful observation ends it, as do a classified
+            // source change and a clean pass whose presentation differs. A
+            // block that existed before, tracked or not, is judged by
+            // nonPowerBlock.
         }, powerOnlyWriteBlock: !nonPowerBlock
             && (powerBlock || IsTransientObservationReason(current.ObservationReason)));
     }
