@@ -3228,3 +3228,61 @@ async fn a_battery_publication_keeps_the_special_key_pair_while_driver_mode_is_c
     assert_eq!(pair(&publication), published, "published: {publication}");
     rig.stop().await;
 }
+
+/// With the requery lead the acquire keeps managed's cadence: a step inside
+/// the lead window only reads, so a keyboard that went back to Normal is not
+/// rewritten before `INTERVAL` and is rewritten at it.
+#[cfg(feature = "service-special-key-bindings-v1")]
+#[tokio::test]
+async fn a_keyboard_reset_to_normal_is_rewritten_at_the_interval_not_the_lead() {
+    use crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD as LEAD;
+    let age = |rig: &Rig, by: Duration| {
+        rig.runtime.driver_mode_age_for_tests(by);
+        rig.reader.driver_mode_age_for_tests(by);
+    };
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
+    rig.port.state.lock().unwrap().device_mode = NORMAL;
+    // Inside the lead window: the early step reads and writes nothing.
+    age(&rig, INTERVAL - LEAD + Duration::from_millis(500));
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (1, NORMAL));
+    tick(&rig).await;
+    assert_eq!(sets(&rig), 1);
+    // At the interval the acquire rewrites.
+    age(&rig, LEAD);
+    tick(&rig).await;
+    assert_eq!((sets(&rig), mode(&rig)), (2, DRIVER));
+    rig.stop().await;
+}
+
+/// A keyboard that stays in Driver mode sees no setter across several
+/// periods, and its confirmation never lapses between the steps.
+#[cfg(feature = "service-special-key-bindings-v1")]
+#[tokio::test]
+async fn a_steady_driver_keyboard_sees_no_setter_and_no_withdrawal() {
+    use crate::installed::readiness::mailbox_read::DRIVER_MODE_REQUERY_LEAD as LEAD;
+    let age = |rig: &Rig, by: Duration| {
+        rig.runtime.driver_mode_age_for_tests(by);
+        rig.reader.driver_mode_age_for_tests(by);
+    };
+    let (rig, _) = owner_rig(DRIVER).await;
+    tick(&rig).await;
+    assert_eq!(rig.reader.driver_mode_confirmed(), Some(true));
+    for period in 0..6 {
+        // The early step: the held read is inside its validity.
+        age(&rig, INTERVAL - LEAD);
+        assert_eq!(rig.reader.driver_mode_confirmed(), Some(true), "{period}");
+        tick(&rig).await;
+        assert_eq!(rig.reader.driver_mode_confirmed(), Some(true), "{period}");
+        // The acquire step, `LEAD` later, still inside the refreshed read.
+        age(&rig, LEAD);
+        assert_eq!(rig.reader.driver_mode_confirmed(), Some(true), "{period}");
+        tick(&rig).await;
+        assert_eq!(rig.reader.driver_mode_confirmed(), Some(true), "{period}");
+        assert_eq!(sets(&rig), 0, "{period}");
+    }
+    assert_eq!(published(&rig).await, Some(true));
+    rig.stop().await;
+}

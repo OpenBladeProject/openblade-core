@@ -24,16 +24,18 @@ use tokio::time::Instant;
 /// Managed `ServicePeriodicObservationLoop.ObservationInterval`.
 pub(in super::super) const INTERVAL: Duration = Duration::from_secs(15);
 
-/// How long before a result expires the next read requeries it. A result is
-/// current for `INTERVAL`, and the maintenance step that refreshes it ran every
+/// How long before a result expires the owner step refreshes it. A result is
+/// current for `INTERVAL`, and the acquire step that reads it ran every
 /// `INTERVAL`, so the special-key capability, which follows the confirmed
-/// mode, was withdrawn from each expiry until the step's read finished. With
-/// the capability composed, the owner step is due and a read job queries
-/// `REQUERY_LEAD` earlier: the same read-only 00/84, sent about every 10 s
-/// instead of 15 s. The lead exceeds the 2 s status refresh, the 500 ms origin
-/// tick that runs the step and a read job's own time. Validity is unchanged
-/// (`current`), so an admission change, a Normal or failed read and a real
-/// lapse still withdraw at once. Other compositions keep managed's 15 s.
+/// mode, was withdrawn from each expiry until that read finished. With the
+/// capability composed, a step `REQUERY_LEAD` before the acquire is due only
+/// refreshes the held read (read-only 00/84, about every 10 s) and the read
+/// job's `Cadence::due` queries from the same age. The acquire, the only
+/// writer, stays due every `INTERVAL` as managed's step is. The lead exceeds
+/// the 2 s status refresh, the 500 ms origin tick that runs the step and a
+/// read job's own time. Validity is unchanged (`current`), so an admission
+/// change, a Normal or failed read and a real lapse still withdraw at once.
+/// Other compositions have no lead.
 pub(in super::super) const REQUERY_LEAD: Duration =
     if cfg!(feature = "service-special-key-bindings-v1") {
         Duration::from_secs(5)

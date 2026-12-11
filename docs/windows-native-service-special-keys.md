@@ -72,13 +72,15 @@ managed pair. The native Service identifies exactly one model, so the record is
 published for that model and no other, and RZ09-0528 has no native status.
 
 A steady Driver mode stays published across the 15 s validity. With the
-capability composed, the read job and the owner step requery 00/84
-`REQUERY_LEAD` (5 s) before the held result lapses, so about every 10 s instead
-of 15 s. It is the same read-only query moved earlier; validity is unchanged,
-so an admission change, a Normal or failed read and a real lapse still withdraw
-at once. The lead exceeds the 2 s status refresh, the 500 ms origin tick that
-runs the owner step and a read job's own time. Other compositions keep managed's
-15 s.
+capability composed, the owner step `REQUERY_LEAD` (5 s) before the acquire is
+due only refreshes the held result with a read-only 00/84 job, and the read
+job's own cadence queries from the same age, so the read is sent about every
+10 s instead of 15 s. The acquire, the only step that writes 00/04, stays due
+every 15 s as managed's is: a keyboard that goes back to Normal is rewritten at
+15 s, not 10 s. Validity is unchanged, so an admission change, a Normal or
+failed read and a real lapse still withdraw at once. The lead exceeds the 2 s
+status refresh, the 500 ms origin tick that runs the step and a read job's own
+time. Other compositions have no lead.
 
 The pair is withdrawn from the next publication when the admission changes (low
 power, a session change, a new device proof, a revoked reader or the shutdown
