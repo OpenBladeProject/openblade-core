@@ -234,8 +234,8 @@ pub enum FramesIneligibility {
 /// timing or a path.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum FunctionRowNotice {
-    /// The policy admitted this action, but its effect is not admitted in
-    /// this stage, so nothing was executed. Recorded once per action.
+    /// The policy admitted this action, but this build has no route for it,
+    /// so nothing was executed. Recorded once per action.
     EffectNotAdmitted(openblade_domain::function_row::Action),
     /// A Razer-driver ownership journal may still own the function row, so
     /// the Windows hook is not installed.
@@ -262,6 +262,32 @@ pub enum FunctionRowNotice {
     /// The Tray could not be notified of one brightness change, with the
     /// Win32 error.
     BrightnessOsdNotDelivered(u32),
+    /// An admitted action did not take effect. Recorded once per run of the
+    /// same failure.
+    ActionNotApplied {
+        action: openblade_domain::function_row::Action,
+        reason: NotApplied,
+    },
+}
+
+/// Why a function-row action did not take effect.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum NotApplied {
+    /// Windows inserted none of the action's keys, with the Win32 error.
+    InputRefused(u32),
+    /// Windows inserted only the leading part of the action's keys, with
+    /// the Win32 error: a key may have been left down.
+    InputPartial { inserted: u32, error: u32 },
+    /// The Service request was never written: its connection or
+    /// verification failed first.
+    RequestNotSent(io::ErrorKind),
+    /// The request was written and no verified reply came back, so the
+    /// Service may have applied it.
+    RequestUncertain(io::ErrorKind),
+    /// The Service answered with a refusal instead of a result.
+    RequestRefused,
+    /// The Service answered with this `ControlOperationStatus`.
+    NotAccepted(u8),
 }
 
 // Both fixed names match the existing managed diagnostics export glob. Keep

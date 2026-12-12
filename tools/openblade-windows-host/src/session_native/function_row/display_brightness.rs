@@ -5,10 +5,10 @@
 //!
 //! Managed first holds the display-brightness HID usage through a Service
 //! command and steps through WMI only when the Service refuses it
-//! (`Blocked`). The native Agent sends no Service command, so the usage is
-//! never submitted (`NotSubmitted`) and every press takes the WMI route: one
-//! step per press and per repeat, through the Display endpoint's brightness
-//! write and its checkpoint (`display_query::BrightnessPort`). As in managed,
+//! (`Blocked`). The role does the same (`effects`, `service`), and a press
+//! the Service does not take, or that its status does not offer, takes this
+//! route: one step per press and per repeat, through the Display endpoint's
+//! brightness write and its checkpoint (`display_query::BrightnessPort`). As in managed,
 //! the step is not a manual display operation: it sets no manual hold and
 //! leaves display automation as it was (`Recovery::begin_step`).
 //! Only a confirmed change shows the OSD; managed shows none when WMI has no
@@ -19,7 +19,7 @@
 use crate::session_native::display_query::{BrightnessPort, StepOutcome};
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
-    function_row_hook::executor::{Direction, DisplayBrightnessUsage, EffectOutcome},
+    function_row_hook::executor::{Direction, EffectOutcome},
     tray_message::TrayMessage,
 };
 use openblade_windows_host::session_events::EventEndpoint;
@@ -138,17 +138,9 @@ pub(crate) struct KeyEffects {
 }
 
 impl KeyEffects {
-    /// The Service usage is never submitted, which selects the WMI route; a
-    /// press starts afresh.
-    pub(crate) fn usage(&mut self, usage: DisplayBrightnessUsage) -> EffectOutcome<()> {
-        match usage {
-            DisplayBrightnessUsage::Held(direction) => {
-                self.halted[direction as usize] = false;
-                EffectOutcome::NotSubmitted
-            }
-            // Nothing was ever held, so there is nothing to release.
-            DisplayBrightnessUsage::Released => EffectOutcome::NoOp,
-        }
+    /// A press of `direction` takes this route: it starts afresh.
+    pub(crate) fn press(&mut self, direction: Direction) {
+        self.halted[direction as usize] = false;
     }
 
     pub(crate) fn adjust(&mut self, direction: Direction) -> EffectOutcome<u8> {

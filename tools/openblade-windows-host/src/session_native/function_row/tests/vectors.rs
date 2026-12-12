@@ -169,7 +169,9 @@ fn the_agent_projects_each_managed_status_as_the_managed_hook_reads_it() {
             Projection {
                 device,
                 driver_mode,
-                primary
+                primary,
+                // The recorded statuses offer neither Service request.
+                service: Default::default(),
             },
             "{name}"
         );

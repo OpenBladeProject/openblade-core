@@ -1,56 +1,99 @@
-//! The action effects of this stage.
+//! The action effects: managed `FunctionRowActionExecutor`.
 //!
-//! Managed `FunctionRowActionExecutor` sends media keys and Win+P through
-//! `WindowsSpecialKeyInputSender`, steps keyboard brightness and holds the
-//! display-brightness HID usage through Service commands, and falls back to
-//! `WmiDisplayBrightnessController` with the Tray OSD. The native Agent has no
-//! media sender, and Service commands are not admitted in this stage, so every
-//! other action is a no-op recorded once per action.
-//!
-//! The display brightness keys step the panel only in a build that also
-//! selects the brightness write (`display_brightness`). Without it the
-//! display usage reports `Unsupported`, never `NotSubmitted`, so the
-//! executor selects no WMI route.
+//! - The media keys, Project and Print Screen inject managed's key sequences
+//!   (`media`).
+//! - The keyboard brightness keys send `stepKeyboardBrightness`, and the
+//!   display brightness keys hold `setDisplayBrightnessHidUsage`, through the
+//!   Service (`service`).
+//! - A display brightness press the Service does not take steps the panel
+//!   through WMI with the Tray OSD (`display_brightness`), in a build that
+//!   also selects the brightness write. Without it that route is a no-op
+//!   recorded once per action.
 //!
 //! A no-op behind a suppressed key would swallow it, leaving neither the
-//! action nor the key. `performable` is therefore the one place that says
-//! which actions this build can perform now; the admission puts it in every
-//! observation and the policy suppresses no other key. An effect that
-//! becomes real registers its actions there. The no-ops below are reached
-//! only by a press admitted before its action stopped being performable.
+//! action nor the key. This module is therefore the one place that says which
+//! actions can be performed now: `performable` for what the Agent performs
+//! itself and `served` for what the Service's verified status says it takes.
+//! The admission puts both in every observation and the policy suppresses no
+//! other key. The no-ops below are reached only by a press admitted before
+//! its action stopped being performable.
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering::Acquire},
+};
+
 use openblade_domain::function_row::{Action, Actions};
 use openblade_platform_windows::{
-    agent_diagnostics::{Event, FunctionRowNotice},
+    agent_diagnostics::{Event, FunctionRowNotice, NotApplied},
     function_row_hook::executor::{
         ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect,
     },
+    key_input::Inject,
 };
 
 #[cfg(openblade_function_row_brightness)]
 use super::display_brightness::KeyEffects;
+use super::{
+    media,
+    service::{self, Request, Service},
+};
 
-/// The actions this build performs now. Only the display brightness keys
-/// have an effect, and only with the brightness write built and while the
-/// Display endpoint publishes its route (`display_routed`); without the
-/// route they report `Unsupported`.
+const MEDIA: Actions = Actions::NONE
+    .with(Action::VolumeMute)
+    .with(Action::VolumeDown)
+    .with(Action::VolumeUp)
+    .with(Action::Project)
+    .with(Action::PreviousTrack)
+    .with(Action::PlayPause)
+    .with(Action::NextTrack)
+    .with(Action::PrintScreen);
+const DISPLAY: Actions = Actions::NONE
+    .with(Action::DisplayBrightnessDown)
+    .with(Action::DisplayBrightnessUp);
+const KEYBOARD: Actions = Actions::NONE
+    .with(Action::KeyboardBrightnessDown)
+    .with(Action::KeyboardBrightnessUp);
+
+/// What the Agent performs itself now: the injected keys always, and the
+/// display brightness keys only with the brightness write built and while the
+/// Display endpoint publishes its route (`display_routed`).
 pub(crate) fn performable(display_routed: bool) -> Actions {
     if cfg!(openblade_function_row_brightness) && display_routed {
-        Actions::NONE
-            .with(Action::DisplayBrightnessDown)
-            .with(Action::DisplayBrightnessUp)
+        Actions::from_bits(MEDIA.bits() | DISPLAY.bits())
     } else {
-        Actions::NONE
+        MEDIA
     }
+}
+
+/// What one verified status says the Service takes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Served {
+    /// `capabilities.supportsKeyboardBrightness`.
+    pub(crate) keyboard_brightness: bool,
+    /// `displayBrightnessHidAvailability` is Available.
+    pub(crate) display_usage: bool,
+}
+
+/// The actions the Service performs for the Agent, by its status.
+pub(crate) fn served(served: Served) -> Actions {
+    let mut bits = 0;
+    if served.keyboard_brightness {
+        bits |= KEYBOARD.bits();
+    }
+    if served.display_usage {
+        bits |= DISPLAY.bits();
+    }
+    Actions::from_bits(bits)
 }
 
 /// Keep the admission's performable set in step with the Display endpoint's
 /// route, from its current state on.
 #[cfg(openblade_function_row_brightness)]
 pub(crate) fn watch<R>(
-    admission: &std::sync::Arc<super::Admission>,
+    admission: &Arc<super::Admission>,
     port: &crate::session_native::display_query::BrightnessPort<R>,
 ) {
-    let admission = std::sync::Arc::downgrade(admission);
+    let admission = Arc::downgrade(admission);
     port.watch(Box::new(move |routed| {
         if let Some(admission) = admission.upgrade() {
             admission.set_performable(performable(routed));
@@ -58,28 +101,64 @@ pub(crate) fn watch<R>(
     }));
 }
 
-pub(crate) struct StageEffects {
-    noted: u16,
+/// One hook run's effects, on its action worker.
+pub(crate) struct StageEffects<S> {
     record: fn(Event),
+    /// The actions whose missing route was recorded.
+    #[cfg(not(openblade_function_row_brightness))]
+    noted: u16,
+    /// The last failure recorded, so a held key records a repeated one once.
+    last: Option<FunctionRowNotice>,
+    input: Box<dyn Inject>,
+    service: S,
+    /// The latest verified status says the Service takes the display usage.
+    usage: Arc<AtomicBool>,
+    /// The display usage this run sent and has not released. Its repeats and
+    /// its release go to the Service whatever the status says now.
+    holding: Option<Direction>,
     #[cfg(openblade_function_row_brightness)]
     display: KeyEffects,
 }
 
-impl StageEffects {
-    #[cfg(not(openblade_function_row_brightness))]
-    pub(crate) fn new(record: fn(Event)) -> Self {
-        Self { noted: 0, record }
-    }
-
-    #[cfg(openblade_function_row_brightness)]
-    pub(crate) fn new(record: fn(Event), display: KeyEffects) -> Self {
+impl<S: Service> StageEffects<S> {
+    pub(crate) fn new(
+        record: fn(Event),
+        input: Box<dyn Inject>,
+        service: S,
+        usage: Arc<AtomicBool>,
+        #[cfg(openblade_function_row_brightness)] display: KeyEffects,
+    ) -> Self {
         Self {
-            noted: 0,
             record,
+            #[cfg(not(openblade_function_row_brightness))]
+            noted: 0,
+            last: None,
+            input,
+            service,
+            usage,
+            holding: None,
+            #[cfg(openblade_function_row_brightness)]
             display,
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn service_mut(&mut self) -> &mut S {
+        &mut self.service
+    }
+
+    /// Record a failure once per run of the same one; a success ends the run.
+    fn note(&mut self, action: Action, reason: Option<NotApplied>) {
+        let notice = reason.map(|reason| FunctionRowNotice::ActionNotApplied { action, reason });
+        if let Some(notice) = notice.filter(|notice| self.last != Some(*notice)) {
+            (self.record)(Event::FunctionRow(notice));
+        }
+        self.last = notice;
+    }
+
+    /// Without the brightness write a display brightness press the Service
+    /// does not take has no route: recorded once per action.
+    #[cfg(not(openblade_function_row_brightness))]
     fn not_admitted<T>(&mut self, action: Action) -> EffectOutcome<T> {
         let bit = 1 << action as u16;
         if self.noted & bit == 0 {
@@ -90,35 +169,86 @@ impl StageEffects {
         }
         EffectOutcome::Unsupported
     }
+
+    /// A press the Service does not take steps the panel instead.
+    #[cfg(openblade_function_row_brightness)]
+    fn without_usage(&mut self, direction: Direction) -> EffectOutcome<()> {
+        self.display.press(direction);
+        EffectOutcome::NotSubmitted
+    }
+
+    /// Without the brightness write there is no other route: Unsupported,
+    /// never NotSubmitted, so the executor selects no WMI route.
+    #[cfg(not(openblade_function_row_brightness))]
+    fn without_usage(&mut self, direction: Direction) -> EffectOutcome<()> {
+        self.not_admitted(display_action(direction))
+    }
 }
 
-impl ActionEffects for StageEffects {
+const fn display_action(direction: Direction) -> Action {
+    match direction {
+        Direction::Decrease => Action::DisplayBrightnessDown,
+        Direction::Increase => Action::DisplayBrightnessUp,
+    }
+}
+
+impl<S: Service> ActionEffects for StageEffects<S> {
     fn media(&mut self, effect: MediaEffect) -> EffectOutcome<()> {
-        self.not_admitted(match effect {
-            MediaEffect::VolumeMute => Action::VolumeMute,
-            MediaEffect::VolumeDown => Action::VolumeDown,
-            MediaEffect::VolumeUp => Action::VolumeUp,
-            MediaEffect::Project => Action::Project,
-            MediaEffect::PreviousTrack => Action::PreviousTrack,
-            MediaEffect::PlayPause => Action::PlayPause,
-            MediaEffect::NextTrack => Action::NextTrack,
-            MediaEffect::PrintScreen => Action::PrintScreen,
-        })
+        let (outcome, reason) = media::outcome(self.input.send(&media::sequence(effect)));
+        self.note(media::action(effect), reason);
+        outcome
     }
 
     fn step_keyboard_brightness_until_power_source_change(
         &mut self,
         direction: Direction,
     ) -> EffectOutcome<()> {
-        self.not_admitted(match direction {
-            Direction::Decrease => Action::KeyboardBrightnessDown,
-            Direction::Increase => Action::KeyboardBrightnessUp,
-        })
+        let reply = self.service.send(Request::KeyboardBrightness(direction));
+        let (outcome, reason) = service::keyboard_brightness(reply);
+        self.note(
+            match direction {
+                Direction::Decrease => Action::KeyboardBrightnessDown,
+                Direction::Increase => Action::KeyboardBrightnessUp,
+            },
+            reason,
+        );
+        outcome
     }
 
-    #[cfg(openblade_function_row_brightness)]
     fn display_brightness_usage(&mut self, usage: DisplayBrightnessUsage) -> EffectOutcome<()> {
-        self.display.usage(usage)
+        let idle = self.holding.is_none();
+        let direction = match usage {
+            DisplayBrightnessUsage::Held(direction) => {
+                // Managed asks the Service first and steps through WMI when
+                // it refuses. A status that does not offer the usage is that
+                // refusal already, possibly from a Service that does not
+                // serve the request at all, so nothing is sent.
+                if idle && !self.usage.load(Acquire) {
+                    return self.without_usage(direction);
+                }
+                direction
+            }
+            // The executor releases only a usage it may hold.
+            DisplayBrightnessUsage::Released => self.holding.unwrap_or(Direction::Increase),
+        };
+        let reply = self.service.send(Request::DisplayUsage(usage));
+        let (outcome, reason) = service::display_usage(usage, reply);
+        self.note(display_action(direction), reason);
+        match (usage, outcome) {
+            (
+                DisplayBrightnessUsage::Held(_),
+                EffectOutcome::Confirmed(()) | EffectOutcome::PossiblySubmitted,
+            ) => self.holding = Some(direction),
+            (DisplayBrightnessUsage::Released, EffectOutcome::Confirmed(())) => {
+                self.holding = None;
+            }
+            // The Service blocked a new press: managed's WMI fallback.
+            (DisplayBrightnessUsage::Held(_), EffectOutcome::NotSubmitted) if idle => {
+                return self.without_usage(direction);
+            }
+            _ => {}
+        }
+        outcome
     }
 
     #[cfg(openblade_function_row_brightness)]
@@ -132,25 +262,8 @@ impl ActionEffects for StageEffects {
     }
 
     #[cfg(not(openblade_function_row_brightness))]
-    fn display_brightness_usage(&mut self, usage: DisplayBrightnessUsage) -> EffectOutcome<()> {
-        match usage {
-            DisplayBrightnessUsage::Held(Direction::Decrease) => {
-                self.not_admitted(Action::DisplayBrightnessDown)
-            }
-            DisplayBrightnessUsage::Held(Direction::Increase) => {
-                self.not_admitted(Action::DisplayBrightnessUp)
-            }
-            // Nothing was ever held, so there is nothing to release.
-            DisplayBrightnessUsage::Released => EffectOutcome::NoOp,
-        }
-    }
-
-    #[cfg(not(openblade_function_row_brightness))]
     fn adjust_wmi_brightness(&mut self, direction: Direction) -> EffectOutcome<u8> {
-        self.not_admitted(match direction {
-            Direction::Decrease => Action::DisplayBrightnessDown,
-            Direction::Increase => Action::DisplayBrightnessUp,
-        })
+        self.not_admitted(display_action(direction))
     }
 
     #[cfg(not(openblade_function_row_brightness))]

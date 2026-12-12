@@ -18,9 +18,10 @@ pub(crate) const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(any(
     feature = "service-profile-triggers-v1",
     feature = "agent-application-reporter-v1",
+    feature = "agent-function-row-v1",
     openblade_agent_lighting
 ))]
-// The wire fixture binary includes this module too and reads neither role's
+// The wire fixture binary includes this module too and reads no role's
 // budget.
 #[allow(dead_code)]
 pub(crate) const RECONCILE_BUDGET: Duration = Duration::from_secs(11);

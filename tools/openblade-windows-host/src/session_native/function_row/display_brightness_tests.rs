@@ -1,8 +1,14 @@
 //! The display brightness keys over a scripted step and Tray message, through
 //! the role's `ActionEffects`. No WMI, window message or hook is used.
 use super::*;
-use crate::session_native::function_row::effects::StageEffects;
-use openblade_platform_windows::function_row_hook::executor::{ActionEffects, MediaEffect};
+use crate::session_native::function_row::{
+    effects::StageEffects,
+    service::{Reply, Request, Service},
+};
+use openblade_platform_windows::{
+    function_row_hook::executor::{ActionEffects, DisplayBrightnessUsage},
+    key_input::{Inject, Sent, Sequence},
+};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -81,11 +87,27 @@ impl Tray {
     }
 }
 
+/// A Service and an injector these tests never reach: the status offers no
+/// display usage, so a press takes the WMI route without a request.
+struct Unreached;
+
+impl Service for Unreached {
+    fn send(&mut self, request: Request) -> Reply {
+        panic!("unexpected request {request:?}")
+    }
+}
+
+impl Inject for Unreached {
+    fn send(&mut self, _: &Sequence) -> Sent {
+        panic!("unexpected input")
+    }
+}
+
 struct Rig {
     script: Arc<Script>,
     tray: Arc<Tray>,
     canceled: Arc<AtomicBool>,
-    effects: StageEffects,
+    effects: StageEffects<Unreached>,
 }
 
 impl Rig {
@@ -100,7 +122,13 @@ impl Rig {
         let osd = Osd::best_effort(Ok(Box::new(Arc::clone(&tray))), record);
         let display = DisplayBrightness::new(script.clone(), Arc::new(osd));
         let canceled = Arc::new(AtomicBool::new(false));
-        let effects = StageEffects::new(record, display.effects(Arc::clone(&canceled), record));
+        let effects = StageEffects::new(
+            record,
+            Box::new(Unreached),
+            Unreached,
+            Arc::default(),
+            display.effects(Arc::clone(&canceled), record),
+        );
         Self {
             script,
             tray,
@@ -131,10 +159,11 @@ impl Rig {
 }
 
 #[test]
-fn a_press_takes_the_wmi_route_because_no_service_usage_is_submitted() {
+fn a_press_the_service_does_not_take_takes_the_wmi_route() {
     let mut rig = Rig::new([]);
-    // Managed falls back to WMI when the Service refuses the usage; the
-    // native Agent sends none, so the usage is never submitted.
+    // Managed falls back to WMI when the Service refuses the usage. A status
+    // that does not offer it is that refusal, so nothing is sent
+    // (`Unreached`) and the press is not submitted.
     for direction in [Decrease, Increase] {
         assert_eq!(
             rig.effects
@@ -142,22 +171,7 @@ fn a_press_takes_the_wmi_route_because_no_service_usage_is_submitted() {
             EffectOutcome::NotSubmitted
         );
     }
-    assert_eq!(
-        rig.effects
-            .display_brightness_usage(DisplayBrightnessUsage::Released),
-        EffectOutcome::NoOp
-    );
-    // Every other action is still a no-op recorded once.
-    assert_eq!(
-        rig.effects.media(MediaEffect::VolumeUp),
-        EffectOutcome::Unsupported
-    );
-    assert_eq!(
-        events(),
-        [notice(FunctionRowNotice::EffectNotAdmitted(
-            openblade_domain::function_row::Action::VolumeUp
-        ))]
-    );
+    assert!(events().is_empty());
     assert!(rig.script.steps().is_empty());
 }
 
@@ -307,6 +321,9 @@ fn a_failed_registration_leaves_the_null_osd() {
     let display = DisplayBrightness::new(script.clone(), Arc::new(osd));
     let mut effects = StageEffects::new(
         record,
+        Box::new(Unreached),
+        Unreached,
+        Arc::default(),
         display.effects(Arc::new(AtomicBool::new(false)), record),
     );
     // The step still succeeds; nothing is posted or recorded.

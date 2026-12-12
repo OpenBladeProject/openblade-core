@@ -36,6 +36,7 @@ use crate::{
     },
 };
 
+mod effect_tests;
 mod vectors;
 
 const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
@@ -143,7 +144,8 @@ fn driver_mode_primary_and_device_are_parsed_strictly() {
         Projection {
             device: None,
             driver_mode: DriverMode::Unknown,
-            primary: None
+            primary: None,
+            service: effects::Served::default(),
         }
     );
     let device = |members: &[(&str, Option<Value>)]| Projection::of(&snapshot(members)).device;
@@ -781,14 +783,29 @@ const ROW: [(u16, Action); 12] = [
 /// mode active and the hook selected: a key is suppressed exactly when it is
 /// on its media layer and `expected` can perform its action.
 fn only_performable_keys_suppress(admission: &Admission, recorder: &Recorder, expected: Actions) {
+    only_performable_keys_suppress_serving(admission, recorder, &[], expected);
+}
+
+/// As `only_performable_keys_suppress`, under a status with `served`
+/// members too.
+fn only_performable_keys_suppress_serving(
+    admission: &Admission,
+    recorder: &Recorder,
+    served: &[(&str, Option<Value>)],
+    expected: Actions,
+) {
     let now = Instant::now();
     for (primary, multimedia) in [(json!(0), false), (json!(1), true)] {
         for fn_held in [false, true] {
             admission.observe_fn(Some(fn_held));
-            admission.observe(
-                Projection::of(&verified("RZ09-0581", json!(true), primary.clone())),
-                now + LEASE,
-            );
+            let mut members = vec![
+                ("deviceVerified", Some(json!(true))),
+                ("firmware", Some(firmware("RZ09-0581"))),
+                ("keyboardDriverModeActive", Some(json!(true))),
+                ("functionKeyPrimary", Some(primary.clone())),
+            ];
+            members.extend_from_slice(served);
+            admission.observe(Projection::of(&snapshot(&members)), now + LEASE);
             let Some(Published::Observation(observation, _)) = recorder.last() else {
                 panic!("published");
             };
@@ -818,41 +835,154 @@ fn only_performable_keys_suppress(admission: &Admission, recorder: &Recorder, ex
     }
 }
 
+const MEDIA_ACTIONS: Actions = Actions::NONE
+    .with(Action::VolumeMute)
+    .with(Action::VolumeDown)
+    .with(Action::VolumeUp)
+    .with(Action::Project)
+    .with(Action::PreviousTrack)
+    .with(Action::PlayPause)
+    .with(Action::NextTrack)
+    .with(Action::PrintScreen);
+const DISPLAY_ACTIONS: Actions = Actions::NONE
+    .with(Action::DisplayBrightnessDown)
+    .with(Action::DisplayBrightnessUp);
+const KEYBOARD_ACTIONS: Actions = Actions::NONE
+    .with(Action::KeyboardBrightnessDown)
+    .with(Action::KeyboardBrightnessUp);
+
+fn union(sets: &[Actions]) -> Actions {
+    Actions::from_bits(sets.iter().fold(0, |bits, set| bits | set.bits()))
+}
+
+/// The fixture's capabilities with `supportsKeyboardBrightness` replaced.
+fn capabilities(keyboard_brightness: Value) -> Value {
+    let mut capabilities = status(&[])["capabilities"].take();
+    capabilities["supportsKeyboardBrightness"] = keyboard_brightness;
+    capabilities
+}
+
 #[test]
 fn only_keys_this_build_can_perform_are_suppressed() {
     // Before the effects say anything, nothing is performable.
     let (admission, recorder) = attached_performing(Actions::NONE);
     admission.select(Some(Backend::WindowsHook));
     only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
-    // Function row alone and beside display automation: no effect at all.
+    // The injected keys always; the display keys only with the brightness
+    // write built, while the Display endpoint publishes its route.
     #[cfg(not(openblade_function_row_brightness))]
     for routed in [false, true] {
         admission.set_performable(effects::performable(routed));
-        only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+        only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
     }
-    // Beside the brightness write: the display keys, exactly while the Display
-    // endpoint publishes its route.
     #[cfg(openblade_function_row_brightness)]
     {
         use crate::session_native::display_query::BrightnessPort;
-        let display = Actions::NONE
-            .with(Action::DisplayBrightnessDown)
-            .with(Action::DisplayBrightnessUp);
+        let routed = union(&[MEDIA_ACTIONS, DISPLAY_ACTIONS]);
         let port = Arc::new(BrightnessPort::<()>::default());
         effects::watch(&admission, &port);
-        only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+        only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
         let publication = port.publish(());
-        only_performable_keys_suppress(&admission, &recorder, display);
+        only_performable_keys_suppress(&admission, &recorder, routed);
         drop(publication);
-        only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+        only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
         // A route published before the watch counts at once.
         let port = Arc::new(BrightnessPort::<()>::default());
         let publication = port.publish(());
         effects::watch(&admission, &port);
-        only_performable_keys_suppress(&admission, &recorder, display);
+        only_performable_keys_suppress(&admission, &recorder, routed);
         drop(publication);
-        only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+        only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
     }
+}
+
+#[test]
+fn the_service_keys_suppress_only_while_the_status_offers_their_requests() {
+    let (admission, recorder) = attached_performing(Actions::NONE);
+    admission.select(Some(Backend::WindowsHook));
+    admission.set_performable(effects::performable(false));
+    let usage = admission.display_usage();
+    let keyboard = ("capabilities", Some(capabilities(json!(true))));
+    for (served, expected, offered) in [
+        (vec![], MEDIA_ACTIONS, false),
+        (
+            vec![keyboard.clone()],
+            union(&[MEDIA_ACTIONS, KEYBOARD_ACTIONS]),
+            false,
+        ),
+        (
+            vec![("displayBrightnessHidAvailability", Some(json!(1)))],
+            union(&[MEDIA_ACTIONS, DISPLAY_ACTIONS]),
+            true,
+        ),
+        (
+            vec![
+                keyboard,
+                ("displayBrightnessHidAvailability", Some(json!(1))),
+            ],
+            union(&[MEDIA_ACTIONS, KEYBOARD_ACTIONS, DISPLAY_ACTIONS]),
+            true,
+        ),
+    ] {
+        only_performable_keys_suppress_serving(&admission, &recorder, &served, expected);
+        assert_eq!(usage.load(SeqCst), offered, "{served:?}");
+    }
+    // An invalidated status offers nothing to the effects either.
+    admission.invalidate();
+    assert!(!usage.load(SeqCst));
+}
+
+#[test]
+fn the_service_requests_are_read_strictly_from_a_verified_status() {
+    let served = |members: &[(&str, Option<Value>)]| {
+        let mut all = vec![("deviceVerified", Some(json!(true)))];
+        all.extend_from_slice(members);
+        Projection::of(&snapshot(&all)).service
+    };
+    let offered = |keyboard_brightness, display_usage| effects::Served {
+        keyboard_brightness,
+        display_usage,
+    };
+    assert_eq!(served(&[]), offered(false, false));
+    for (value, expected) in [
+        (json!(true), true),
+        (json!(false), false),
+        (json!("true"), false),
+        (json!(1), false),
+        (Value::Null, false),
+    ] {
+        assert_eq!(
+            served(&[("capabilities", Some(capabilities(value.clone())))]),
+            offered(expected, false),
+            "{value}"
+        );
+    }
+    // Managed `DisplayBrightnessHidAvailability`: only Available (1).
+    for (value, expected) in [
+        (Some(json!(1)), true),
+        (Some(json!(0)), false),
+        (Some(json!(2)), false),
+        (Some(json!(1.0)), false),
+        (Some(json!("1")), false),
+        (Some(Value::Null), false),
+        (None, false),
+    ] {
+        assert_eq!(
+            served(&[("displayBrightnessHidAvailability", value.clone())]),
+            offered(false, expected),
+            "{value:?}"
+        );
+    }
+    // An unverified status offers neither.
+    assert_eq!(
+        Projection::of(&snapshot(&[
+            ("deviceVerified", Some(json!(false))),
+            ("capabilities", Some(capabilities(json!(true)))),
+            ("displayBrightnessHidAvailability", Some(json!(1))),
+        ]))
+        .service,
+        offered(false, false)
+    );
 }
 
 #[test]
@@ -1332,50 +1462,4 @@ fn any_driver_journal_refuses_the_windows_hook() {
     let mut missing = JournalGuard::new(directory.join("absent"));
     assert_eq!(missing.inspect(), Journal::Clear);
     let _ = std::fs::remove_dir_all(directory);
-}
-
-// With the manual brightness write the display keys step the panel
-// (`display_brightness`).
-#[cfg(not(openblade_function_row_brightness))]
-#[test]
-fn stage_effects_execute_nothing_and_record_each_action_once() {
-    use super::effects::StageEffects;
-    use openblade_platform_windows::function_row_hook::executor::{
-        ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect,
-    };
-    events();
-    let mut effects = StageEffects::new(record);
-    for _ in 0..2 {
-        assert_eq!(
-            effects.media(MediaEffect::VolumeMute),
-            EffectOutcome::Unsupported
-        );
-        assert_eq!(
-            effects.step_keyboard_brightness_until_power_source_change(Direction::Increase),
-            EffectOutcome::Unsupported
-        );
-        // Unsupported, never NotSubmitted, so the executor takes no WMI route.
-        assert_eq!(
-            effects.display_brightness_usage(DisplayBrightnessUsage::Held(Direction::Decrease)),
-            EffectOutcome::Unsupported
-        );
-        assert_eq!(
-            effects.display_brightness_usage(DisplayBrightnessUsage::Released),
-            EffectOutcome::NoOp
-        );
-    }
-    assert_eq!(
-        effects.adjust_wmi_brightness(Direction::Decrease),
-        EffectOutcome::Unsupported
-    );
-    effects.show_brightness_osd(50);
-    assert_eq!(
-        events(),
-        [
-            Action::VolumeMute,
-            Action::KeyboardBrightnessUp,
-            Action::DisplayBrightnessDown,
-        ]
-        .map(|action| Event::FunctionRow(FunctionRowNotice::EffectNotAdmitted(action)))
-    );
 }
