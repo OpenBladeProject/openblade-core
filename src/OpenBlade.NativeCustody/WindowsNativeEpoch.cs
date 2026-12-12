@@ -82,7 +82,9 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             // Authenticate retained canceled preparations under this SAME writer.
             // Acquire original custody/owner before handoff exclusion, matching
             // startup/maintenance lock order. Never reacquire our own writer.
-            if (!package.Service.RequiresMailboxHandoff && previous is null && WindowsNativeRecoveryState.Inspect(files).State != NativeInstallationState.VerifiedBootstrap)
+            // An abandoned preparation of this identical package that stopped
+            // before its frontier write is superseded and kept (#1062).
+            if (!package.Service.RequiresMailboxHandoff && previous is null && WindowsNativeRecoveryState.Inspect(files, package).State != NativeInstallationState.VerifiedBootstrap)
             { throw new NativeRecoveryException(NativeRecoveryReason.UnknownBootstrapHistory, "Native bootstrap admission changed; preserved mappings/reservations/ownership were not reset."); }
             using var prefix = package.Service.RequiresMailboxHandoff ? ManagedMailboxNativeCustody.AcquireUnderWriter(files.RetainView(), package.Authenticator) : null;
             // After the owner admission above has named any Driver-mode doubt.

@@ -305,6 +305,28 @@ public sealed partial class ManagedMailboxCorrectionTests
         finally { startup?.Dispose(); }
     }
 
+    // Superseding an abandoned preparation (#1062) is only for packages without
+    // the mailbox handoff. A handoff preparation stays a fence even with the
+    // identical package.bin and no handoff record yet: the managed custody
+    // proofs commit to every retained generation.
+    [Theory]
+    [InlineData((int)NativeEpochBoundary.PackageWritten)]
+    [InlineData((int)NativeEpochBoundary.OriginWritten)]
+    public async Task HandoffPreparationAbandonedBeforeItsFrontierStaysFenced(int stop)
+    {
+        using var files = Handoff(); using var epochs = Bootstrap(); using var package = await WindowsNativeEpochTests.Package(epochs, schema: 2, mailbox: true);
+        using var transfer = Transfer(files, package, Run(), '6');
+        var request = Guid.ParseExact(new string('6', 32), "N");
+        Assert.ThrowsAny<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, package, request, managedTransfer: transfer, storage: Storage(files),
+            testCrashBoundary: boundary => { if ((int)boundary == stop) { throw new IOException("abandoned preparation"); } }));
+        var before = Snapshot(epochs.Root);
+        Assert.Equal(NativeInstallationState.UnresolvedHistory, WindowsNativeRecoveryState.Inspect(epochs, package).State);
+        var refusal = Assert.ThrowsAny<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, package, request, managedTransfer: transfer, storage: Storage(files)));
+        Assert.Contains(refusal.Message, new[] { "Native preparation has no positive origin intent.", "Unknown or unmatched native preparation remains fenced." });
+        Preserved(epochs.Root, before);
+        Assert.Null(epochs.ReadCurrent());
+    }
+
     [Fact]
     public async Task BeginRetainsExactHandoffExclusionAcrossEveryPreparationPublication()
     {

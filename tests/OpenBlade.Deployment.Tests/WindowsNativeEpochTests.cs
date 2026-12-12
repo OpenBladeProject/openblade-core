@@ -1489,8 +1489,31 @@ public sealed class WindowsNativeEpochTests
         using var conflicting = await Package(files, marker: 9);
         Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(files, conflicting, Guid.NewGuid()));
         Assert.Single(Directory.EnumerateFiles(files.Root, "package.bin", SearchOption.AllDirectories));
-        Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory,
-            Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(files, first, Guid.NewGuid())).Reason);
+        // The abandoned preparation is of the identical package and stopped
+        // before its frontier write, so the same package supersedes it (#1062);
+        // the conflicting one never does.
+        var before = AbandonedPreparation(files, out string abandoned);
+        using var retry = WindowsNativeEpochTransaction.Begin(files, first, Guid.NewGuid());
+        Assert.NotEqual(abandoned, retry.Record.Epoch);
+        Preserved(files, abandoned, before);
+        Assert.Equal(2, Directory.EnumerateFiles(files.Root, "package.bin", SearchOption.AllDirectories).Count());
+    }
+
+    // Every file of the one abandoned epoch folder and its reservation.
+    private static Dictionary<string, byte[]> AbandonedPreparation(WindowsNativeEpochFiles files, out string epoch, string? except = null)
+    {
+        string directory = Directory.EnumerateDirectories(files.Root).Single(p => Path.GetFileName(p) is not "owner" && Path.GetFileName(p) != except);
+        epoch = Path.GetFileName(directory);
+        return Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Append(directory + ".reserved")
+            .ToDictionary(path => path, File.ReadAllBytes, StringComparer.Ordinal);
+    }
+
+    private static void Preserved(WindowsNativeEpochFiles files, string epoch, Dictionary<string, byte[]> before)
+    {
+        string directory = Path.Combine(files.Root, epoch);
+        Assert.Equal(before.Keys.Order(StringComparer.Ordinal),
+            Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Append(directory + ".reserved").Order(StringComparer.Ordinal));
+        foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
     }
 
     [Theory]
@@ -1522,8 +1545,125 @@ public sealed class WindowsNativeEpochTests
         {
             Assert.Null(files.ReadCurrent());
             if (boundary == NativeEpochBoundary.FrontierWritten)
-            { Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())); }
+            {
+                Assert.Equal("Native publication is interrupted or selection was replayed; explicit recovery is required.",
+                    Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())).Message);
+            }
+            else
+            {
+                var before = AbandonedPreparation(files, out string abandoned);
+                if (boundary == NativeEpochBoundary.Reserved)
+                {
+                    // No package.bin names a package yet, so this stays history.
+                    Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory,
+                        Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())).Reason);
+                }
+                else
+                {
+                    // Before its frontier write, an abandoned preparation of
+                    // this identical package is superseded and kept (#1062).
+                    Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files.RetainFixtureView(), CancellationToken.None, incoming: package));
+                    using var retry = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
+                    Assert.NotEqual(abandoned, retry.Record.Epoch);
+                    Assert.Equal(1, retry.Record.Ordinal); Assert.Equal(new string('0', 64), retry.Record.Predecessor);
+                }
+                Preserved(files, abandoned, before);
+            }
         }
+    }
+
+    [Theory]
+    [InlineData("startup-owner.bin")]
+    [InlineData("custody.lock")]
+    [InlineData("startup-policy.bin")]
+    [InlineData("origin.bin")]
+    [InlineData("Provisional.bin")]
+    public async Task FirstInstallSupersedesSamePackagePreparationAbandonedAtAPublishedRecord(string record)
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await Package(files);
+        // A held record fails its publication (742) like this, at any record
+        // after package.bin; the injected failure follows the rename.
+        files.PublishedForTests = path => { if (Path.GetFileName(path) == record) { throw new IOException("held record"); } };
+        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()));
+        files.PublishedForTests = null;
+        Assert.Null(files.ReadCurrent());
+        var before = AbandonedPreparation(files, out string abandoned);
+        Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files.RetainFixtureView(), CancellationToken.None, incoming: package));
+        using (var retry = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()))
+        {
+            Assert.NotEqual(abandoned, retry.Record.Epoch);
+            Assert.Equal(1, retry.Record.Ordinal);
+            retry.CommitAfterBoundReadiness(new string('e', 64));
+        }
+        Preserved(files, abandoned, before);
+        // The kept folder never becomes a selection or frontier.
+        Assert.Equal(NativeInstallationState.Selected, WindowsNativeRecoveryState.Inspect(files).State);
+        Assert.DoesNotContain(Directory.EnumerateFiles(files.Root, "selection-*.bin"),
+            path => NativeEpochRecord.Parse(File.ReadAllBytes(path)).Epoch == abandoned);
+    }
+
+    [Theory]
+    [InlineData("different-package")]
+    [InlineData("unknown-entry")]
+    [InlineData("unknown-app-entry")]
+    [InlineData("changed-evidence")]
+    [InlineData("partial-package")]
+    [InlineData("orphan-reservation")]
+    [InlineData("before-package-record")]
+    public async Task AbandonedPreparationThatIsNotTheSamePackageStillFences(string variant)
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await Package(files);
+        using var other = await Package(files, nonce: 'c');
+        if (variant == "before-package-record")
+        {
+            files.CrashBoundaryForTests = NativeFileBoundary.Verified;
+            Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()));
+            files.CrashBoundaryForTests = null;
+        }
+        else
+        {
+            Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid(), testCrashBoundary:
+                reached => { if (reached == NativeEpochBoundary.OriginWritten) { throw new IOException("abandoned preparation"); } }));
+        }
+        string directory = Directory.EnumerateDirectories(files.Root).Single(p => Path.GetFileName(p) != "owner");
+        switch (variant)
+        {
+            case "unknown-entry": File.WriteAllBytes(Path.Combine(directory, "receipt-abandoned.tmp"), [1, 2]); break;
+            case "unknown-app-entry": File.WriteAllBytes(Path.Combine(directory, "app", "extra.dll"), [1]); break;
+            case "changed-evidence": File.WriteAllBytes(Path.Combine(directory, "roles.bin"), [.. File.ReadAllBytes(Path.Combine(directory, "roles.bin")), 10]); break;
+            case "partial-package":
+                using (var exe = new FileStream(Path.Combine(directory, "package.exe"), FileMode.Open, FileAccess.Write)) { exe.SetLength(exe.Length / 2); }
+                break;
+            case "orphan-reservation": File.WriteAllBytes(Path.Combine(files.Root, new string('d', 32) + ".reserved"), []); break;
+        }
+        var before = AbandonedPreparation(files, out string abandoned);
+        var incoming = variant == "different-package" ? other : package;
+        Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory,
+            Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(files, incoming, Guid.NewGuid())).Reason);
+        Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory, (await Assert.ThrowsAsync<NativeRecoveryException>(() =>
+            WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files.RetainFixtureView(), CancellationToken.None, incoming: incoming))).Reason);
+        Assert.Null(files.ReadCurrent());
+        Preserved(files, abandoned, before);
+    }
+
+    [Fact]
+    public async Task UpgradeStillPassesAnAbandonedPreparation()
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await Package(files);
+        string committed; byte[] selection;
+        using (var tx = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()))
+        { committed = tx.Record.Epoch; tx.CommitAfterBoundReadiness(new string('e', 64)); selection = files.ReadCurrent()!; }
+        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid(), testCrashBoundary:
+            reached => { if (reached == NativeEpochBoundary.PhaseWritten) { throw new IOException("abandoned preparation"); } }));
+        Assert.Equal(selection, files.ReadCurrent());
+        var before = AbandonedPreparation(files, out string abandoned, except: committed);
+        using var next = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
+        Assert.Equal(2, next.Record.Ordinal);
+        Assert.Equal(NativeCanonical.Digest(selection), next.Record.Predecessor);
+        Preserved(files, abandoned, before);
     }
 
     [Fact]
