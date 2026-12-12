@@ -272,7 +272,11 @@ Rust Service (LocalSystem, `read_package` at origin acquisition and in each
 `require_current`); NA = native Session Agent (the signed-in user,
 `read_installed_package` at origin acquisition, per Service generation and in
 each `require_current`). The per-user battery report store under
-`%LOCALAPPDATA%` is outside custody; only its own user can hold it.
+`%LOCALAPPDATA%` is outside custody; only its own user can hold it. While
+Setup's Begin runs, it holds `verification.bin`, `release.json`,
+`release.sig`, `roles.bin`, `package.exe` and the `app` images from their
+creation, so a user can read them then but cannot hold them sharing nothing
+(#1062).
 
 ### What a standard user can still delay
 
@@ -382,20 +386,52 @@ root, so builds that check the root's exact entries never see it:
   staging, not in the record folder.
 
 Staging keeps a held file out of the record folder; it does not make the
-publication succeed. What a held publication means to its caller is
-unchanged: a native epoch transaction (`WindowsNativeEpochTransaction.Begin`)
-that fails part-way leaves its preparation behind, and what a later Begin does
-depends on where it stopped. A first install that stops before its frontier
-write is refused until explicit recovery, with `UnknownBootstrapHistory` for a
-package without the mailbox handoff and a fence error for one with it. An
-upgrade that stops there lets a later Begin succeed and leaves the abandoned
-epoch folder in the root. Once the frontier or selection is written, every
-later Begin requires explicit recovery. Begin also writes its
-evidence files in place under fixed names (`WriteEvidence`), and a user who
-holds one of those open makes Begin fail the same way without touching a
-staged file. That fence is deliberate; whether those writes should stage too,
-or an abandoned preparation of the same package should resume, is an open
-owner decision (#1062).
+publication succeed. A held publication still fails a native epoch
+transaction (`WindowsNativeEpochTransaction.Begin`) with bounded contention
+(742), and the transaction leaves its preparation behind.
+
+Begin's own evidence files cannot be held that way (#1062). It writes
+`verification.bin`, `release.json`, `release.sig`, `roles.bin`, `package.exe`
+and the two `app` images in place, and keeps a handle on each from the moment
+it creates the file until the transaction ends: the writer shares read, a
+checked read handle opens before the writer closes, and the handle
+`RetainEvidence` keeps opens before that one closes. Each open makes the same
+owner, DACL, path, link and reparse checks as before, and `RetainEvidence`
+checks the kept handles again instead of reopening the files by name. A user
+can still read these files while Begin runs, but cannot open one sharing
+nothing. Only the published records (`package.bin`, `startup-owner.bin`,
+`startup-policy.bin`, `attempts\custody.lock`, `origin.bin`, `Provisional.bin`)
+can still fail Begin, as bounded contention.
+
+What a later Begin does with an abandoned preparation depends on where it
+stopped:
+
+- Before its frontier write, on a first install with a package that needs no
+  mailbox handoff: if the folder holds only what Begin writes, in Begin's
+  order up to at least `package.bin`, and every file matches the incoming
+  package byte for byte (records name that epoch, ordinal 1 and no
+  predecessor), a later Begin and Setup's preflight pass it. The folder and its
+  reservation are kept as they are; nothing selects or reads them as
+  authority, because they have no frontier and no selection. So a retry after
+  a held publication now succeeds. Anything else still refuses with
+  `UnknownBootstrapHistory` until explicit recovery: a different package, an
+  unknown or partial file, a reservation without its folder, or a preparation
+  that stopped before `package.bin` (including one that stopped right after
+  reserving its folder), since nothing in it names the package.
+- Before its frontier write, on an upgrade: unchanged, a later Begin succeeds
+  and leaves the abandoned folder in the root.
+- With the mailbox handoff: unchanged, still fenced ("Native preparation has
+  no positive origin intent." or "Unknown or unmatched native preparation
+  remains fenced."). The managed custody authenticates every retained
+  generation and its resolution proofs commit to that set, and a handoff
+  preparation's origin intent can bind a managed transfer request, so passing
+  it needs the managed recovery path, not Begin.
+- At or after its frontier write: unchanged, every later Begin requires
+  explicit recovery.
+
+A kept folder still counts for the managed custody (`ManagedMailboxNativeCustody`),
+which fences on any unretired preparation, as it already did for a folder an
+upgrade left behind.
 
 A file kept in the staging directory has the staging directory's private
 DACL, or its record's if it was held after the DACL write. It is never read
