@@ -5,6 +5,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.84.2-nightly.122] - 2026-12-12
+
 ### Added
 
 - **Export diagnostics** now includes how your laptop's built-in Razer keyboard reports its keys, on every supported Blade. This helps add **Function key behavior** to models where Razer's files don't show it. ([#1066](https://github.com/OpenBladeProject/openblade-core/pull/1066))
@@ -1383,7 +1385,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.83.0-nightly.121...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.84.2-nightly.122...HEAD
+[0.84.2-nightly.122]: https://github.com/OpenBladeProject/openblade-core/compare/v0.83.0-nightly.121...v0.84.2-nightly.122
 [0.83.0-nightly.121]: https://github.com/OpenBladeProject/openblade-core/compare/v0.79.5-nightly.120...v0.83.0-nightly.121
 [0.79.5-nightly.120]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...v0.79.5-nightly.120
 [0.78.1-nightly.119]: https://github.com/OpenBladeProject/openblade-core/compare/v0.77.1...v0.78.1-nightly.119
