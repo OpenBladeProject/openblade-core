@@ -118,11 +118,21 @@ seconds for the threads.
 ## Fn
 
 The policy needs Fn: in multimedia mode a key is the media layer with Fn up and
-the F-key layer with Fn down, and the reverse in function-key mode. Managed
-reads it with `FunctionKeyObservation` in `WindowsReactiveKeyboardSource`
-(the Raw HID decode in `ProcessHid` and the resets around it). The native
-Agent has one Fn observer, `session_native/function_key.rs`, which the
-function row and the special keys both read:
+the F-key layer with Fn down, and the reverse in function-key mode. Managed's
+Windows-hook backend reads the two-state `performanceFunctionKeyPressed` of
+`WindowsReactiveKeyboardSource` (:122, passed to the hook at :762), which
+`RazerBladeSpecialKeyRawHidInput.TryCreateTrigger` updates in `ProcessHid`. It
+starts released, keeps its value across a report too short to read, and is
+never reset. `FunctionKeyObservation`, beside it in `ProcessHid`, is the
+Razer-driver backend's observer (`FunctionRowDriverContext`).
+
+Native deliberately gives the Windows hook the stricter observer,
+`FunctionKeyObservation`'s rules, because a hook that suppresses a key on a
+stale Fn takes the key from the user: an Fn transition hidden in an unreadable
+report or a failed packet leaves Fn unknown, so every key passes through
+until the next readable report. The native Agent has one Fn observer,
+`session_native/function_key.rs`, which the function row and the special keys
+both read:
 
 - It is one more subscriber of the platform crate's shared Raw Input sink
   (`watch_input` with `Interest::KEYS_AND_HID`), which keeps one registration
@@ -149,7 +159,7 @@ function row and the special keys both read:
   reconnect, a failed read and a stop do not, as managed passes
   `resetInput: false` there.
 
-Two choices differ from managed:
+Two further choices differ from managed's observer:
 
 - A session change and a resume release Fn. Managed's keyboard source has no
   session notification and keeps its last value.
@@ -199,12 +209,16 @@ changes or deletes a journal. Ownership is also bounded by:
 The stop event does not exclude a managed Agent. Managed `CreateShutdownEvent`
 opens an existing event of the same name without failing, and the managed
 Agent's real singleton is its session pipes. A managed Agent can therefore run
-its own hook beside a native build whose only role is the function row. Now
-that native admits presses, both hooks can act on the same key: whichever runs
-first suppresses it, and only the display brightness keys have a native effect.
-Nothing enforces that a native function row runs only where no managed Agent
-does. An installed build must either run with a native role that owns the
-session pipes or add an explicit claim before packaging admits the role.
+its own hook beside a native build whose only role is the function row, and
+nothing makes such a build exclusive (`installed_monitor`). Windows calls the
+most recently installed hook first, and a hook acts only by suppressing the
+key it is called for, so a key is acted on at most once: by the native hook
+when it suppresses it, otherwise by the managed hook after it. The native hook
+suppresses only the display brightness keys, and only while this Agent's
+Display endpoint holds the managed Display pipe (see below), which a managed
+Agent beside it cannot then hold; so beside a managed Agent it passes every
+key on. An explicit cross-Agent claim remains a packaging prerequisite for the
+role (see [Not matched yet](#not-matched-yet)).
 
 The display brightness keys cannot double-post. Their route exists only while
 the native Display endpoint holds the managed Display pipe
@@ -212,8 +226,8 @@ the native Display endpoint holds the managed Display pipe
 instance. Managed `TryAcquireStartupOwnership` owns that same pipe, so either
 the native endpoint holds it and no managed Agent starts, or the managed Agent
 holds it and the native Display role exits on the claim conflict without
-publishing the route. In the second case the native keys report `Unsupported`
-and post nothing; only the managed Agent posts the OSD.
+publishing the route. In the second case the native hook passes the keys on
+and posts nothing; only the managed Agent acts on them and posts the OSD.
 
 ## Effects
 
@@ -262,7 +276,8 @@ never submitted and every press and repeat takes the WMI route:
 - The Display endpoint publishes its writer to the role through
   `BrightnessPort` after it claims the Display pipe, and withdraws it before
   draining the worker (`display_query::lifetime`). Without a published route
-  a key reports `Unsupported`. The endpoint sets its stop on every serving
+  the hook passes the key through, and a press admitted just before the
+  withdrawal reports `Unsupported`. The endpoint sets its stop on every serving
   exit before the withdrawal, so a step that copied the route just before it
   is refused by the write fence, and the withdrawal waits up to eight seconds
   for such a step before the drain.
@@ -299,12 +314,16 @@ The rest follow managed:
 - Only a confirmed change shows the OSD, with the readback level. Failures are
   recorded once per run of repeated failures.
 
-A no-op behind a suppressed key swallows the key. With Fn known, Driver mode
-confirmed active and a primary mode known, the policy admits media, keyboard
-brightness and Project presses too, and their `Unsupported` effect leaves the
-key with no effect at all. Today only a managed Service publishes Driver mode
-on every status (see [Not matched yet](#not-matched-yet)), so this needs a
-native Agent beside a managed Service.
+A no-op behind a suppressed key would swallow it, leaving neither the action
+nor the key. So the policy suppresses a new press only when the build can
+perform its action now (`Observation::performable`). `effects::performable`
+is the one place that says which: nothing without the brightness write, and
+with it the two display brightness keys exactly while the Display endpoint
+publishes its route (`BrightnessPort::watch` tells the admission of each
+publication and withdrawal). Every other key, media, keyboard brightness and
+Project included, passes through untouched. A press admitted just before its
+route is withdrawn still reaches the `Unsupported` effect; a withdrawal
+happens only when the Display endpoint stops.
 
 ## Tray notifications
 
@@ -377,9 +396,11 @@ cases, both listed in the domain test:
   down may have reached the application before the hook started, so native
   passes the whole press.
 - `fn/unknown`: managed's hook reads its two-state Fn
-  (`performanceFunctionKeyPressed`), so an unknown Fn acts as released;
-  native admits no press. Fn is unknown only after a short function report or
-  a failed packet until the next readable one, and while no subscription runs.
+  (`performanceFunctionKeyPressed`), which is never unknown; native admits no
+  press while Fn is unknown. Fn is unknown before the observer's first start,
+  after a subscription that failed to open or ended until its retry one second
+  later starts, after a short function report or a failed packet until the
+  next readable one, and whenever no reader wants it.
 
 To regenerate, set `OPENBLADE_REGENERATE_NATIVE_FUNCTION_ROW_VECTORS` to the
 data directory and run the managed test.
@@ -401,7 +422,9 @@ data directory and run the managed test.
   [Keyboard Driver mode ownership](windows-rust-development-service.md#keyboard-driver-mode-ownership)).
   With a native Service every key therefore passes through between reads, and
   always on RZ09-0528.
-- An exclusive claim against a managed Agent's hook (see
+- An explicit cross-Agent claim, so a native function row cannot run beside a
+  managed Agent's hook. It is a prerequisite for packaging the role; this
+  stage relies on the Display pipe for the only key it suppresses (see
   [Ownership](#ownership)).
 - Every effect except the display brightness keys, including the Service
   commands. The display keys always take the WMI route because the Service

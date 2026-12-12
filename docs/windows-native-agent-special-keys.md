@@ -221,9 +221,10 @@ overrides. Nothing else queues a press.
   press from before the reconnect.
 - The hook and the Raw Input sink do not share a window or a lock with the
   function-row hook. Managed runs one hook for all of its roles.
-- Fn is the shared observer's, which follows managed's function-row
-  `FunctionKeyObservation`: a short function report or a failed packet makes it
-  unknown, and a device change, a session change or a resume releases it.
+- Fn is the shared observer's, which follows managed's
+  `FunctionKeyObservation` (the Razer-driver backend's observer): a short
+  function report or a failed packet makes it unknown, and a device change, a
+  session change or a resume releases it.
   Managed's special-key Fn ignores a short report and is never invalidated or
   reset (`SpecialKeyRawInput`). With the function row built too, a status that
   does not confirm Driver mode active also releases it, which only lets keys
