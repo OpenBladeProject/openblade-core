@@ -75,6 +75,16 @@ public sealed class WindowsNativeEpochTests
         return bytes;
     }
 
+    internal static void SeedRoot(WindowsNativeEpochFiles files)
+    {
+        if (!File.Exists(Path.Combine(files.Root, "root.bin")))
+        {
+            files.Publish(Path.Combine(files.Root, "root.bin"), NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
+            Directory.CreateDirectory(Path.Combine(files.Root, "owner"));
+            if (!File.Exists(Path.Combine(files.Root, "owner", "writer.lock"))) { File.WriteAllBytes(Path.Combine(files.Root, "owner", "writer.lock"), []); }
+        }
+    }
+
     internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 1, int schema = 1, bool mailbox = false, string? sourceRevision = null, bool mutation = false) =>
         Package(files, Image("service", nonce, marker, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation),
             Image("agent", nonce, 2, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation), sourceRevision);
@@ -83,12 +93,7 @@ public sealed class WindowsNativeEpochTests
     {
         byte[] bytes = WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision);
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40));
-        if (!File.Exists(Path.Combine(files.Root, "root.bin")))
-        {
-            files.Publish(Path.Combine(files.Root, "root.bin"), NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent"));
-            Directory.CreateDirectory(Path.Combine(files.Root, "owner"));
-            if (!File.Exists(Path.Combine(files.Root, "owner", "writer.lock"))) { File.WriteAllBytes(Path.Combine(files.Root, "owner", "writer.lock"), []); }
-        }
+        SeedRoot(files);
         var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         string path = Path.Combine(source.Root, "package.exe");
         File.WriteAllBytes(path, bytes);
@@ -1548,6 +1553,53 @@ public sealed class WindowsNativeEpochTests
         Assert.Throws<IOException>(() => File.Open(tx.ServicePath, FileMode.Open, FileAccess.Write, FileShare.Read));
         Assert.Throws<IOException>(() => File.Delete(tx.ServicePath));
         Assert.Throws<IOException>(() => Directory.Move(tx.GenerationDirectory, tx.GenerationDirectory + "-moved"));
+    }
+
+    // The reviewer's experiment on #1062: readers that open Begin's evidence
+    // files for read sharing nothing. Each file is held by Begin from its
+    // creation, so they can never open one while Begin runs, and Begin never
+    // fails through them. Published records are not opened here; a held one
+    // still fails its publication as bounded contention (742).
+    [Fact]
+    public async Task ReadersSharingNothingCannotFailBeginThroughItsEvidence()
+    {
+        using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await Package(source);
+        string[] names = ["verification.bin", "release.json", "release.sig", "roles.bin", "package.exe",
+            @"app\OpenBlade.Service.exe", @"app\OpenBlade.SessionAgent.exe"];
+        for (int run = 0; run < 40; run++)
+        {
+            using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+            SeedRoot(files);
+            using var stop = new CancellationTokenSource();
+            var readers = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    string[] epochs;
+                    try { epochs = Directory.GetDirectories(files.Root); }
+                    catch (IOException) { continue; }
+                    foreach (string epoch in epochs)
+                    {
+                        foreach (string name in names)
+                        {
+                            try { using var held = new FileStream(Path.Combine(epoch, name), FileMode.Open, FileAccess.Read, FileShare.None); }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                        }
+                    }
+                }
+            })).ToArray();
+            try
+            {
+                using var tx = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
+                Assert.Equal(1, tx.Record.Ordinal);
+            }
+            finally
+            {
+                stop.Cancel();
+                await Task.WhenAll(readers);
+            }
+        }
     }
 
     [Fact]
