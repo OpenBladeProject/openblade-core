@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Experimental Razer-driver media keys and SnapTap now recover on their own after most helper failures, instead of staying off until you switch the input method or restart Windows. Before, several kinds of failure left them off, for example a second freeze right after the laptop recovered from one. This affects Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528), Blade 18 (2023, RZ09-0484) and other laptops with Razer-driver SnapTap. ([#1075](https://github.com/OpenBladeProject/openblade-core/pull/1075))
+
 ## [0.84.2-nightly.122] - 2026-12-12
 
 ### Added
