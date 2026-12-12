@@ -31,6 +31,13 @@ pub enum MediaEffect {
 /// NoOp and Unsupported are expected dispositions. NotSubmitted is a
 /// positive submission-stage finding and is the only initial native outcome
 /// that permits WMI fallback.
+///
+/// PossiblySubmitted retires the run uncleanly, so it is only for output this
+/// run is left owning and cannot resolve: a native usage it may hold (which
+/// the executor first tries to release) or input it may have left down. An
+/// effect whose doubt another owner latches and resolves, such as a Service
+/// request or the Display endpoint's recovery record, reports Unsupported and
+/// the run goes on, as managed's pump does after the error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOutcome<T> {
     Confirmed(T),
@@ -151,7 +158,7 @@ impl Executor {
                         self.native.as_mut().unwrap().state = NativeState::Held;
                         Ok(())
                     }
-                    EffectOutcome::PossiblySubmitted => Err(ActionFailure::PossiblySubmitted),
+                    EffectOutcome::PossiblySubmitted => self.neutralize(effects),
                     outcome => {
                         self.native = None;
                         if outcome == EffectOutcome::NotSubmitted {
@@ -166,13 +173,20 @@ impl Executor {
             Phase::Repeat if *self.wmi_route(direction) => Self::wmi_step(direction, effects),
             Phase::Repeat if owns_native => {
                 let hold = self.native.as_mut().unwrap();
-                if hold.state != NativeState::Held {
-                    return Err(ActionFailure::PossiblySubmitted);
+                match hold.state {
+                    NativeState::Held => {}
+                    // A press whose neutralizing release was not sent: the
+                    // release stays owed to the key's release, and nothing is
+                    // refreshed meanwhile.
+                    NativeState::PressUncertain => return Ok(()),
+                    NativeState::ReleaseUncertain | NativeState::ReleaseUnconfirmed => {
+                        return Err(ActionFailure::PossiblySubmitted);
+                    }
                 }
                 // This repeats the held service usage to refresh its watchdog.
                 hold.state = NativeState::PressUncertain;
                 match effects.display_brightness_usage(DisplayBrightnessUsage::Held(direction)) {
-                    EffectOutcome::PossiblySubmitted => Err(ActionFailure::PossiblySubmitted),
+                    EffectOutcome::PossiblySubmitted => self.neutralize(effects),
                     outcome => {
                         hold.state = NativeState::Held;
                         require_applied(outcome)
@@ -197,6 +211,26 @@ impl Executor {
             effects.show_brightness_osd(level);
         }
         outcome.delivery_result()
+    }
+
+    /// Managed `TryNeutralizeIndeterminatePressAsync`: release a press or
+    /// refresh that may have been applied at once, and go on. A confirmed
+    /// release leaves nothing held. One that was not sent stays owed to the
+    /// key's release and the reset, as managed keeps its route latched. One
+    /// that may have been sent, or was not confirmed, is never sent again:
+    /// the run ends owning that hold.
+    fn neutralize(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
+        match self.release_native(effects) {
+            Err(ActionFailure::NotSubmitted)
+                if self
+                    .native
+                    .as_ref()
+                    .is_some_and(|hold| hold.state == NativeState::PressUncertain) =>
+            {
+                Ok(())
+            }
+            result => result,
+        }
     }
 
     fn release_native(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {

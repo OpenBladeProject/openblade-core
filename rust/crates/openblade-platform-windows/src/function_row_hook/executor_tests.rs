@@ -111,46 +111,49 @@ fn run(
 fn every_canonical_key_drains_through_the_typed_executor() {
     use Call::*;
     use MediaEffect::*;
-    let mut script = Script::new(
-        [
-            Media(VolumeMute),
-            Media(VolumeDown),
-            Media(VolumeDown),
-            Media(VolumeUp),
-            Media(VolumeUp),
-            Media(Project),
-            Media(PreviousTrack),
-            Media(PlayPause),
-            Media(NextTrack),
-            Native(Held(Decrease)),
-            Native(Held(Decrease)),
-            Native(Released),
-            Native(Held(Increase)),
-            Native(Held(Increase)),
-            Native(Released),
-            KeyboardUntilPowerSourceChange(Decrease),
-            KeyboardUntilPowerSourceChange(Decrease),
-            KeyboardUntilPowerSourceChange(Increase),
-            KeyboardUntilPowerSourceChange(Increase),
-            Media(PrintScreen),
-        ]
-        .map(|call| (call, Confirmed(0))),
-    );
-    let strokes = [
-        0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x57, 0x58,
+    let calls = [
+        Media(VolumeMute),
+        Media(VolumeDown),
+        Media(VolumeDown),
+        Media(VolumeUp),
+        Media(VolumeUp),
+        Media(Project),
+        Media(PreviousTrack),
+        Media(PlayPause),
+        Media(NextTrack),
+        Native(Held(Decrease)),
+        Native(Held(Decrease)),
+        Native(Released),
+        Native(Held(Increase)),
+        Native(Held(Increase)),
+        Native(Released),
+        KeyboardUntilPowerSourceChange(Decrease),
+        KeyboardUntilPowerSourceChange(Decrease),
+        KeyboardUntilPowerSourceChange(Increase),
+        KeyboardUntilPowerSourceChange(Increase),
+        Media(PrintScreen),
     ]
-    .into_iter()
-    .flat_map(|scan| {
-        [
-            (scan, true, false),
-            (scan, true, true),
-            (scan, false, false),
-        ]
-    });
-    let (result, control, slot) = run(strokes, &mut script);
-    assert_eq!(result, CLEAN);
-    assert!(control.retired_cleanly());
-    assert!(!slot.load(SeqCst));
+    .map(|call| (call, Confirmed(0)));
+    let keys = [
+        0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x57, 0x58,
+    ];
+    // Half the row per run: this harness queues every stroke before the
+    // worker starts, and repeats leave the last slots to releases.
+    let mut calls = calls.into_iter();
+    for (half, effects) in [(&keys[..6], 8), (&keys[6..], 12)] {
+        let mut script = Script::new(calls.by_ref().take(effects));
+        let strokes = half.iter().flat_map(|&scan| {
+            [
+                (scan, true, false),
+                (scan, true, true),
+                (scan, false, false),
+            ]
+        });
+        let (result, control, slot) = run(strokes, &mut script);
+        assert_eq!(result, CLEAN);
+        assert!(control.retired_cleanly());
+        assert!(!slot.load(SeqCst));
+    }
 }
 
 #[test]
@@ -226,7 +229,10 @@ fn confirmed_noop_and_unsupported_native_down_do_not_select_wmi() {
 }
 
 #[test]
-fn ambiguous_press_or_refresh_neutralizes_once_and_never_falls_back_or_replays() {
+fn ambiguous_press_or_refresh_neutralizes_at_once_and_never_falls_back_or_replays() {
+    // Managed `TryNeutralizeIndeterminatePressAsync` releases at once and its
+    // pump goes on. A confirmed release leaves nothing held, so the run stays
+    // clean: its later repeats and release change nothing.
     for first in [PossiblySubmitted, Confirmed(0)] {
         let mut calls = vec![(Call::Native(Held(Decrease)), first)];
         if first == Confirmed(0) {
@@ -243,14 +249,81 @@ fn ambiguous_press_or_refresh_neutralizes_once_and_never_falls_back_or_replays()
             ],
             &mut script,
         );
+        assert_eq!(result, CLEAN, "{first:?}");
+        assert!(!control.needs_recovery(Recovery::OutputUncertain));
+        assert!(!control.needs_recovery(Recovery::ReleaseLost));
+        assert!(control.retired_cleanly());
+        assert!(!slot.load(SeqCst));
+    }
+}
+
+#[test]
+fn an_unconfirmed_neutralization_keeps_the_release_owed_and_never_replays_the_press() {
+    use Call::Native;
+    // Not sent: the run goes on, a repeat refreshes nothing, and the key's
+    // release sends the owed release.
+    let mut script = Script::new([
+        (Native(Held(Decrease)), PossiblySubmitted),
+        (Native(Released), NotSubmitted),
+        (Native(Released), Confirmed(0)),
+        (Call::Media(MediaEffect::VolumeUp), Confirmed(0)),
+    ]);
+    let (result, control, slot) = run(
+        [
+            (0x42, true, false),
+            (0x42, true, true),
+            (0x42, false, false),
+            (0x3d, true, false),
+            (0x3d, false, false),
+        ],
+        &mut script,
+    );
+    assert_eq!(result, CLEAN);
+    assert!(control.retired_cleanly());
+    assert!(!slot.load(SeqCst));
+    // If that release is not sent either, the run ends and the reset sends
+    // it once more. The failed key release counts as lost, as any failed
+    // release does, so the run still retires.
+    let mut script = Script::new([
+        (Native(Held(Decrease)), PossiblySubmitted),
+        (Native(Released), NotSubmitted),
+        (Native(Released), NotSubmitted),
+        (Native(Released), Confirmed(0)),
+    ]);
+    let (result, control, _) = run([(0x42, true, false), (0x42, false, false)], &mut script);
+    assert_eq!(
+        result,
+        WorkerReport {
+            action_failure: Some(ActionFailure::NotSubmitted),
+            reset: Ok(()),
+        }
+    );
+    assert!(!control.needs_recovery(Recovery::OutputUncertain));
+    assert!(control.needs_recovery(Recovery::ReleaseLost));
+    // A release that may itself have been sent is never sent again: this run
+    // is left owning an unresolved hold.
+    for unconfirmed in [PossiblySubmitted, Unsupported] {
+        let mut script = Script::new([
+            (Native(Held(Decrease)), PossiblySubmitted),
+            (Native(Released), unconfirmed),
+        ]);
+        let (result, control, slot) = run([(0x42, true, false), (0x42, false, false)], &mut script);
+        let failure = if unconfirmed == PossiblySubmitted {
+            ActionFailure::PossiblySubmitted
+        } else {
+            ActionFailure::NotSubmitted
+        };
         assert_eq!(
             result,
             WorkerReport {
-                action_failure: Some(ActionFailure::PossiblySubmitted),
-                reset: Ok(())
+                action_failure: Some(failure),
+                reset: Err(failure),
             }
         );
-        assert!(control.needs_recovery(Recovery::OutputUncertain));
+        assert_eq!(
+            control.needs_recovery(Recovery::OutputUncertain),
+            unconfirmed == PossiblySubmitted
+        );
         assert!(control.needs_recovery(Recovery::ReleaseLost));
         assert!(!control.retired_cleanly());
         assert!(slot.load(SeqCst));
