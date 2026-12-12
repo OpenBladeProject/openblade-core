@@ -11,7 +11,10 @@
 //! selected; without it Fn is unknown and the policy admits no press.
 use std::{
     io,
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{
+        Arc, Mutex, MutexGuard, Weak,
+        atomic::{AtomicBool, Ordering::Release},
+    },
     time::{Duration, Instant},
 };
 
@@ -20,6 +23,7 @@ use openblade_domain::function_row::{
 };
 use openblade_platform_windows::function_row_hook::HookControl;
 
+use super::effects::{self, Served};
 use crate::{
     service_status::Snapshot,
     session_native::{
@@ -61,6 +65,8 @@ pub(crate) struct Projection {
     pub(crate) device: Option<Device>,
     pub(crate) driver_mode: DriverMode,
     pub(crate) primary: Option<PrimaryMode>,
+    /// The actions' Service requests the status offers.
+    pub(crate) service: Served,
 }
 
 impl Projection {
@@ -81,15 +87,23 @@ impl Projection {
             // the Service omits FunctionKeyPrimary. That fallback is not ported:
             // an absent value stays unknown, which passes keys through.
             primary: snapshot.function_key_primary(),
+            service: Served {
+                keyboard_brightness: snapshot.supports_keyboard_brightness(),
+                display_usage: snapshot.display_brightness_hid_available(),
+            },
         }
     }
 
+    /// The hook's observation: `performable` is what the Agent performs
+    /// itself, beside what this status says the Service takes.
     pub(crate) fn observation(
         self,
         backend: Option<Backend>,
         fn_pressed: Option<bool>,
         performable: Actions,
     ) -> Observation {
+        let performable =
+            Actions::from_bits(performable.bits() | effects::served(self.service).bits());
         Observation {
             exact_device: self.device,
             selected_backend: backend,
@@ -130,14 +144,19 @@ struct State {
     backend: Option<Backend>,
     /// The Fn observer's last word: unknown until it reports.
     fn_pressed: Option<bool>,
-    /// What the effects can perform now (`effects::performable`); none until
-    /// they say.
+    /// What the Agent performs itself now (`effects::performable`); none
+    /// until the role says.
     performable: Actions,
     sink: Option<Box<dyn Sink>>,
 }
 
 impl State {
-    fn push(&self) {
+    fn push(&self, usage: &AtomicBool) {
+        usage.store(
+            self.status
+                .is_some_and(|status| status.service.display_usage),
+            Release,
+        );
         let Some(sink) = &self.sink else {
             return;
         };
@@ -159,6 +178,8 @@ impl State {
 pub(crate) struct Admission {
     state: Mutex<State>,
     function_key: Option<Arc<FunctionKey>>,
+    /// The latest status offers the display-brightness usage, for the effects.
+    usage: Arc<AtomicBool>,
 }
 
 impl Admission {
@@ -168,6 +189,7 @@ impl Admission {
         let admission = Arc::new(Self {
             state: Mutex::default(),
             function_key: Some(Arc::clone(&function_key)),
+            usage: Arc::default(),
         });
         // Weak: the observer outlives no role, and a cycle would keep both.
         let listener: Weak<Self> = Arc::downgrade(&admission);
@@ -189,7 +211,7 @@ impl Admission {
             let mut state = self.state();
             state.status = Some(projection);
             state.valid_until = Some(fresh_until);
-            state.push();
+            state.push(&self.usage);
         }
         // Managed `SetDriverModeConfirmed(false)` and `SetDriverModeUnknown`
         // (`ServiceReactiveLightingLoop.ObserveStatus`) assume Fn released for
@@ -209,7 +231,7 @@ impl Admission {
         let mut state = self.state();
         state.status = None;
         state.valid_until = None;
-        state.push();
+        state.push(&self.usage);
     }
 
     /// The subscription is still open: extend the lease from `now`.
@@ -221,7 +243,7 @@ impl Admission {
         let lease = now + LEASE;
         if state.valid_until.is_none_or(|until| until < lease) {
             state.valid_until = Some(lease);
-            state.push();
+            state.push(&self.usage);
         }
     }
 
@@ -229,7 +251,7 @@ impl Admission {
         {
             let mut state = self.state();
             state.backend = backend;
-            state.push();
+            state.push(&self.usage);
         }
         // Outside the lock: the observer calls back into it.
         if let Some(function_key) = &self.function_key {
@@ -241,7 +263,7 @@ impl Admission {
     pub(crate) fn attach(&self, sink: Box<dyn Sink>) {
         let mut state = self.state();
         state.sink = Some(sink);
-        state.push();
+        state.push(&self.usage);
     }
 
     pub(crate) fn detach(&self) {
@@ -260,17 +282,24 @@ impl Admission {
             && state.valid_until.is_some_and(|until| now < until)
     }
 
+    /// Whether the latest status offers the display-brightness usage, as the
+    /// effects read it.
+    pub(crate) fn display_usage(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.usage)
+    }
+
     #[cfg(test)]
     pub(crate) fn fn_pressed(&self) -> Option<bool> {
         self.state().fn_pressed
     }
 
-    /// What the effects can perform now. Every other key passes through.
+    /// What the Agent performs itself now. Every other key the status does
+    /// not offer to the Service passes through.
     pub(crate) fn set_performable(&self, performable: Actions) {
         let mut state = self.state();
         if state.performable != performable {
             state.performable = performable;
-            state.push();
+            state.push(&self.usage);
         }
     }
 
@@ -278,7 +307,7 @@ impl Admission {
     pub(crate) fn observe_fn(&self, pressed: Option<bool>) {
         let mut state = self.state();
         state.fn_pressed = pressed;
-        state.push();
+        state.push(&self.usage);
     }
 }
 

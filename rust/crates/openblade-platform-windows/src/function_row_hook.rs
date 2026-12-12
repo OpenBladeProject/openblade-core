@@ -7,7 +7,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::SeqCst},
-        mpsc::{Receiver, SyncSender, sync_channel},
+        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     },
     time::{Duration, Instant},
 };
@@ -23,6 +23,8 @@ mod native;
 mod tests;
 
 const ACTION_CAPACITY: usize = 32;
+/// One pending release per row key: repeats never take these slots.
+const ROW_KEYS: usize = 12;
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
 static OWNED: AtomicBool = AtomicBool::new(false);
 
@@ -370,6 +372,10 @@ impl HookActions {
 pub struct FunctionRowHook {
     shared: Arc<Shared>,
     sender: SyncSender<Delivery>,
+    /// A typematic repeat is queued only while fewer deliveries than this are
+    /// pending, so repeats behind a slow action leave room for a release of
+    /// every row key.
+    repeat_limit: usize,
 }
 
 impl FunctionRowHook {
@@ -387,6 +393,7 @@ impl FunctionRowHook {
             Self {
                 shared: Arc::clone(&shared),
                 sender,
+                repeat_limit: capacity.saturating_sub(ROW_KEYS),
             },
             HookControl(Arc::clone(&shared)),
             HookActions(receiver, shared),
@@ -537,16 +544,35 @@ impl Callback {
             self.policy = candidate;
             return decision.suppress;
         }
+        // A repeat carries no pairing obligation, so one with no room is
+        // dropped, as managed's full pump drops repeats; the key stays
+        // suppressed and its release still pairs with its press.
+        let repeat = decision.stale_release.is_none()
+            && decision
+                .event
+                .is_some_and(|event| event.phase == Phase::Repeat);
         if shared.recovery.load(SeqCst) == 0 {
+            if repeat && shared.pending.load(SeqCst) >= self.hook.repeat_limit {
+                self.policy = candidate;
+                return decision.suppress;
+            }
             shared.pending.fetch_add(1, SeqCst);
             let delivery = Delivery {
                 shared: Arc::clone(shared),
                 events,
                 in_flight: false,
             };
-            if self.hook.sender.try_send(delivery).is_ok() {
-                self.policy = candidate;
-                return decision.suppress;
+            match self.hook.sender.try_send(delivery) {
+                Ok(()) => {
+                    self.policy = candidate;
+                    return decision.suppress;
+                }
+                Err(TrySendError::Full(mut delivery)) if repeat => {
+                    delivery.events = [None, None];
+                    self.policy = candidate;
+                    return decision.suppress;
+                }
+                Err(_) => {}
             }
         }
 

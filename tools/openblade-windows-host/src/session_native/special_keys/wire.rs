@@ -3,11 +3,12 @@
 //! every request carries.
 use std::io;
 
-use openblade_application_reporter::Guid;
-use openblade_windows_host::reporter_pipe::guid_text;
 use serde::Serialize;
 
-use crate::service_status::{OneShotLaptopControl, PROTOCOL_VERSION};
+use crate::{
+    service_status::{OneShotLaptopControl, PROTOCOL_VERSION},
+    session_native::service_client::request_id_text as request_id,
+};
 
 /// Managed `OneShotLaptopControl.GamingMode`'s wire value.
 const GAMING_MODE: i32 = 2;
@@ -33,18 +34,6 @@ struct ApplyWire {
     value: OneShotLaptopControl,
     version: i32,
     request_id: String,
-}
-
-/// The hyphenated text of a request id. Managed `IpcMessageCodec` refuses an
-/// empty one.
-fn request_id(id: [u8; 16]) -> io::Result<String> {
-    if id == [0; 16] {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid special-key request",
-        ));
-    }
-    Ok(guid_text(Guid(id)))
 }
 
 /// `cyclePerformanceShortcut` from the dedicated button: the request id and

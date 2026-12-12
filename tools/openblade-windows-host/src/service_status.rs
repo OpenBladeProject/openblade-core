@@ -2487,6 +2487,33 @@ impl Snapshot {
             _ => None,
         }
     }
+    /// Managed `Capabilities.SupportsKeyboardBrightness` of a verified
+    /// status: the Service steps keyboard brightness
+    /// (`stepKeyboardBrightness`). A native Service publishes it only where it
+    /// serves the request. Any other value, and an unverified status, is no.
+    #[cfg(feature = "agent-function-row-v1")]
+    pub(crate) fn supports_keyboard_brightness(&self) -> bool {
+        self.device_verified
+            && self
+                .capabilities
+                .as_ref()
+                .and_then(|capabilities| capabilities.get("supportsKeyboardBrightness"))
+                == Some(&Value::Bool(true))
+    }
+    /// Managed `displayBrightnessHidAvailability` is Available (1) in a
+    /// verified status: the Service holds the display-brightness HID usage
+    /// (`setDisplayBrightnessHidUsage`). Unknown (0), Unavailable (2), an
+    /// absent member (a Service without the request) and an unverified status
+    /// are not.
+    #[cfg(feature = "agent-function-row-v1")]
+    pub(crate) fn display_brightness_hid_available(&self) -> bool {
+        self.device_verified
+            && self
+                .feature_fields
+                .get("displayBrightnessHidAvailability")
+                .and_then(Value::as_i64)
+                == Some(1)
+    }
     /// The verified laptop's `firmware.modelNumber`. Managed
     /// `ServiceReactiveLightingLoop` classifies the input device from this
     /// field, and only while `deviceVerified`; an unverified status has none.

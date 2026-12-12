@@ -16,6 +16,8 @@ pub mod fan_stop_admission;
 pub mod fan_stop_port;
 pub mod function_row_hook;
 pub mod gpu_apps;
+#[cfg(feature = "key-input")]
+pub mod key_input;
 #[cfg(feature = "lighting-input")]
 pub mod lighting_input;
 mod process_query;

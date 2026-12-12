@@ -9,9 +9,12 @@ records the marker `session-function-row-v1`, and both package readers refuse
 an image that carries the feature or the marker by name until a packaging stage
 admits it.
 
-This stage observes the Service only. It sends no Service command. Only the
-display brightness keys have an effect, and only in a build that also selects
-`agent-display-brightness-write-v1` (see [Effects](#effects)).
+Every action of the row has managed's effect (see [Effects](#effects)): the
+media, Project and Print Screen keys inject managed's key sequences, and the
+keyboard and display brightness keys send the two typed Service requests
+managed sends, `stepKeyboardBrightness` and `setDisplayBrightnessHidUsage`.
+The display brightness keys fall back to WMI only in a build that also selects
+`agent-display-brightness-write-v1`.
 
 AGENTS.md architecture rule 1 still holds: the Service alone owns Driver mode,
 and the Agent consumes its confirmed status. Any unknown status passes every key
@@ -29,7 +32,10 @@ through.
 | `session_native/function_row/preference.rs` | The per-user backend preference. |
 | `session_native/function_row/ownership.rs` | The Razer-driver journal guard. |
 | `session_native/function_row/host.rs` | The hook and worker threads, their retirement and the proof required before installing again. |
-| `session_native/function_row/effects.rs` | The action effects of this stage. |
+| `session_native/function_row/effects.rs` | The action effects, and which actions can be performed now. |
+| `session_native/function_row/media.rs` | The media, Project and Print Screen key sequences. |
+| `openblade-platform-windows::key_input` | One `SendInput` call per sequence, with managed's flags, and how a short count is read. |
+| `session_native/function_row/service.rs` | The two Service requests, their exchange and what each reply means. |
 | `session_native/function_row/display_brightness.rs` | The display brightness keys and the Tray brightness OSD. |
 | `session_native/display_query/brightness_port.rs` | The Display endpoint's route to its brightness write. |
 | `openblade-platform-windows::tray_message` | One registered Tray window message and its broadcast post. |
@@ -213,40 +219,124 @@ its own hook beside a native build whose only role is the function row, and
 nothing makes such a build exclusive (`installed_monitor`). Windows calls the
 most recently installed hook first, and a hook acts only by suppressing the
 key it is called for, so a key is acted on at most once: by the native hook
-when it suppresses it, otherwise by the managed hook after it. The native hook
-suppresses only the display brightness keys, and only while this Agent's
-Display endpoint holds the managed Display pipe (see below), which a managed
-Agent beside it cannot then hold; so beside a managed Agent it passes every
-key on. An explicit cross-Agent claim remains a packaging prerequisite for the
-role (see [Not matched yet](#not-matched-yet)).
+when it suppresses it, otherwise by the managed hook after it. Beside a managed
+Agent the native hook therefore acts on a media, Project, Print Screen or
+keyboard brightness key in place of the managed one, never in addition to it.
+Its own injected keys reach neither hook as a press: both skip injected input.
+An explicit cross-Agent claim remains a packaging prerequisite for the role
+(see [Not matched yet](#not-matched-yet)).
 
-The display brightness keys cannot double-post. Their route exists only while
+The display brightness keys cannot double-post. Their WMI route exists only while
 the native Display endpoint holds the managed Display pipe
 (`OpenBlade.Session.Display.v1.<suffix>`), which it creates as the first pipe
 instance. Managed `TryAcquireStartupOwnership` owns that same pipe, so either
 the native endpoint holds it and no managed Agent starts, or the managed Agent
 holds it and the native Display role exits on the claim conflict without
 publishing the route. In the second case the native hook passes the keys on
-and posts nothing; only the managed Agent acts on them and posts the OSD.
+and posts nothing, unless the Service offers the display usage: then it holds
+the usage through the Service in place of the managed hook, and a press the
+Service blocks has no WMI route and changes nothing.
 
 ## Effects
 
-Managed `FunctionRowActionExecutor` sends media keys and Win+P through
-`SendInput`, steps keyboard brightness and holds the display-brightness usage
-through Service commands, and falls back to WMI brightness with the Tray OSD.
-The native Agent has no media sender, and Service commands are not admitted in
-this stage. Every other action therefore returns `Unsupported` and records
-one diagnostic per action.
+Managed `FunctionRowActionExecutor` sends the media keys, Win+P and Print
+Screen through `SendInput`, steps keyboard brightness and holds the
+display-brightness usage through Service commands, and falls back to WMI
+brightness with the Tray OSD. The native role does each the same way
+(`effects.rs`). Its pump goes on after a failure, as managed's does: an
+action that did not take effect reports `Unsupported` and records one
+`ActionNotApplied` diagnostic per run of the same failure, and nothing is
+retried or replayed.
+
+Only output this hook run is left owning and cannot resolve retires the run
+uncleanly (`PossiblySubmitted`), so that no hook is installed again in this
+Agent:
+
+- a sequence `SendInput` inserted only in part, which may have left a key down
+  with no release;
+- a display usage whose release may have been sent without confirmation, or
+  whose release was never confirmed by the end of the run (the hold the
+  executor still records).
+
+Doubt that another owner latches does not retire the run. The Service owns a
+written request it may have applied, and the Display endpoint's recovery
+record owns a WMI step it may have submitted.
+
+### Injected keys
+
+Managed `WindowsSpecialKeyInputSender` taps one virtual key for each media
+action (`SendMediaAction`) and sends Project and Print Screen as the shortcuts
+`Win+P` and `PrintScreen` (`SendKeyboardShortcut`): modifiers down, the key
+down and up, the modifiers up in reverse. `media.rs` names the same keys
+(Mute 0xAD, Volume Down 0xAE, Volume Up 0xAF, Previous 0xB1, Play/Pause 0xB3,
+Next 0xB0, Win 0x5B with P 0x50, Print Screen 0x2C), and `key_input` sends
+each sequence in one `SendInput` call with managed's inputs: scan code, time
+and extra information zero, and `KEYEVENTF_EXTENDEDKEY` only for managed's
+`IsExtendedKey` range.
+
+- Windows marks every injected input `LLKHF_INJECTED`. The function-row hook
+  and the special-key hook skip such input, and the function-row hook routes
+  only F1 to F12, so an injected key never comes back as an admitted press.
+- Managed throws unless Windows inserts the whole sequence. Nothing inserted
+  submitted nothing: `Unsupported`. Part of a sequence may have left a key
+  down with no release: `PossiblySubmitted`, and the rest is never sent.
+
+### Service requests
+
+`service.rs` sends each request on the action worker's thread over the
+Agent's report channel to the installed Service, with the Service generation
+acquired when the hook run starts (the hook starts routing once it is, or
+after two seconds), a fresh request id, and the same peer
+verification and reply bound (eleven seconds plus one frame) as the other
+Agent requests. The Service keeps the HID handle and its own per-write
+admission; the Agent opens no device.
+
+- **Keyboard brightness.** `stepKeyboardBrightness` with direction Decrease
+  (0) or Increase (1) and lifetime `UntilPowerSourceChange` (0), as
+  `AdjustKeyboardBrightnessAsync` sends it. Stored and Applied confirm it, as
+  managed `EnsureAccepted` does. Any other outcome ends the step with its
+  notice and the run goes on: a step leaves nothing held, and the Service
+  latches its own doubt about a write it may have made.
+- **Display brightness usage.** `setDisplayBrightnessHidUsage` with Increment
+  (0x6F), Decrement (0x70) or Released (0). As in
+  `ExecuteDisplayBrightnessAsync`, only Applied holds or releases the usage,
+  a repeat refreshes the held usage, and Blocked on a press takes the WMI
+  route. A press is sent only while the latest verified status reports
+  `displayBrightnessHidAvailability` Available; otherwise it takes the WMI
+  route without a request. A held usage is refreshed and released whatever
+  the status says.
+
+What a request came to is decided from where its exchange stopped:
+
+| Reply | Keyboard brightness | Display press | Display release |
+| --- | --- | --- | --- |
+| Stored | Confirmed | possibly held | possibly sent |
+| Applied | Confirmed | held | released |
+| Blocked | ended | WMI route | still owed |
+| Failed | ended, may be applied | possibly held | possibly sent |
+| Refused (`success: false`) | ended, may be applied | possibly held | possibly sent |
+| Not sent (no verified peer, connect failure, stopping run) | ended, not applied | ended, not applied | still owed |
+| Written without a verified reply | ended, may be applied | possibly held | possibly sent |
+
+"Ended" reports `Unsupported` and the run goes on; "may be applied" is the
+Service's doubt to resolve, and the Agent never resends the step. A possibly
+held usage is released at once, as managed
+`TryNeutralizeIndeterminatePressAsync` does, and the run goes on once that
+release is confirmed. A release that was not sent stays owed to the key's
+release and then the run's reset, and its repeats refresh nothing meanwhile.
+A possibly sent release is never sent again, and retires the run. A stopping
+run withdraws a press or a keyboard step before its write, but still sends a
+release.
 
 ### Display brightness
 
-Without `agent-display-brightness-write-v1` the display usage reports
-`Unsupported`, never `NotSubmitted`, so the executor selects no WMI route.
+Without `agent-display-brightness-write-v1` a press the Service does not take
+reports `Unsupported`, never `NotSubmitted`, so the executor selects no WMI
+route.
 
 With it, the build cfg `openblade_function_row_brightness` gives the display
-keys managed's WMI fallback. Managed steps through WMI only when the Service
-refuses the usage; the native Agent sends no Service command, so the usage is
-never submitted and every press and repeat takes the WMI route:
+keys managed's WMI fallback. A press the Service blocks, or that the status
+does not offer to it, and every repeat of that press take the WMI route:
 
 - One step moves ten points and selects the nearest supported level, as
   managed `WmiDisplayBrightnessController.SelectAdjacentLevel` does
@@ -291,9 +381,10 @@ Two choices are stricter than managed, which checks neither:
   The read that resolves it restores what the step found: a manual hold stays
   and nothing is scheduled, and without one automation resumes. (After a
   restart the record no longer shows which pause was the step's, so that read
-  resumes as after a manual write.) The action reports `PossiblySubmitted`,
-  so the hook run retires uncleanly. A poisoned recovery or gate lock fails
-  the step the same way.
+  resumes as after a manual write.) The action reports `Unsupported` and
+  ends that press's repeats; the hook run goes on, because the pause, not the
+  hook, holds the doubt. A poisoned recovery or gate lock or a lost worker
+  fails the step the same way, and every later write with it.
 
 The rest follow managed:
 
@@ -305,7 +396,10 @@ The rest follow managed:
   checkpoint.
 - Typematic repeats are coalesced into the running action of the same key
   (`function_row_hook`), so a held key never fills the 32-slot queue while a
-  step runs. The next repeat after the step queues the next step; managed's
+  step runs. A key held behind another key's slow action queues its repeats
+  only while twelve slots stay free, one for each row key's release; the rest
+  are dropped, as managed's full pump drops them, and carry no pairing
+  obligation. The next repeat after the step queues the next step; managed's
   16-slot pump queues repeats behind it and drops them when full, so the
   native rate is the same up to one typematic interval per step. Managed
   still runs the repeats it queued after the key is released, up to 16 more
@@ -316,14 +410,20 @@ The rest follow managed:
 
 A no-op behind a suppressed key would swallow it, leaving neither the action
 nor the key. So the policy suppresses a new press only when the build can
-perform its action now (`Observation::performable`). `effects::performable`
-is the one place that says which: nothing without the brightness write, and
-with it the two display brightness keys exactly while the Display endpoint
-publishes its route (`BrightnessPort::watch` tells the admission of each
-publication and withdrawal). Every other key, media, keyboard brightness and
-Project included, passes through untouched. A press admitted just before its
-route is withdrawn still reaches the `Unsupported` effect; a withdrawal
-happens only when the Display endpoint stops.
+perform its action now (`Observation::performable`). `effects.rs` is the one
+place that says which:
+
+- the media, Project and Print Screen keys always;
+- the keyboard brightness keys while the verified status reports
+  `capabilities.supportsKeyboardBrightness`, which only a Service that serves
+  `stepKeyboardBrightness` does;
+- the display brightness keys while the status reports the usage Available,
+  or, with the brightness write, while the Display endpoint publishes its
+  route (`BrightnessPort::watch` tells the admission of each publication and
+  withdrawal).
+
+A press admitted just before its action stops being performable still reaches
+its effect, which reports `Unsupported` when it has no route.
 
 ## Tray notifications
 
@@ -426,9 +526,11 @@ data directory and run the managed test.
   managed Agent's hook. It is a prerequisite for packaging the role; this
   stage relies on the Display pipe for the only key it suppresses (see
   [Ownership](#ownership)).
-- Every effect except the display brightness keys, including the Service
-  commands. The display keys always take the WMI route because the Service
-  display-brightness usage is not admitted.
+- The PageUp, Home, PageDown, End and Insert actions managed's executor also
+  maps. Only RZ09-0484's Fn source produces them, and that row stays refused.
+- A press is not sent to a Service whose status does not report the display
+  usage Available, so it takes the WMI route at once; managed asks and falls
+  back on Blocked.
 - The performance shortcut notification, which needs the Fn+P decoder.
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior. The recorded default profile does not exercise it.
@@ -439,9 +541,15 @@ data directory and run the managed test.
 ## Known limits
 
 - No permanent retirement latch. A run that retires uncleanly blocks further
-  installs only for that supervisor. If a stop exceeds its two-second bound,
-  the role returns `TimedOut` and abandons the supervisor thread, which ends
-  when its OS calls return. A later role run starts a new supervisor; the
+  installs only for that supervisor. A stop withdraws every request not yet
+  written except a release, and waits for a written one. Its bound, 36
+  seconds, covers the worst wait: a written press, its neutralizing and key
+  releases failing to connect, and the reset's written release (two
+  exchanges of two plus thirteen seconds and two connections), plus two
+  seconds for the drain, the unhook and the reset. Beyond it the role returns
+  `TimedOut` and abandons the supervisor thread, which ends when its OS calls
+  return. The `canceled` store that withdraws requests is wiring between
+  the stop and the worker that only a live run exercises. A later role run starts a new supervisor; the
   in-process hook slot still refuses a second hook while the first holds it.
 - Idle cost. While the role runs, it re-verifies the origin every 500 ms and the
   supervisor wakes every 100 ms and checks the preference file's length and

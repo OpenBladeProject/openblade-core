@@ -54,6 +54,10 @@ lighting-input = []
 # The current-user keyboard input sink of the key-triggered lighting role: a
 # message-only window registered for observe-only keyboard Raw Input.
 lighting-reactive-input = ["windows-sys/Win32_UI_Input", "windows-sys/Win32_System_Power"]
+# The current-user injected keyboard input of the function row: managed
+# WindowsSpecialKeyInputSender's media and shortcut sequences through one
+# SendInput call. It needs no windows-sys feature beyond the base set.
+key-input = []
 # The current-user low-level keyboard hook of the special-keys role: its own
 # thread and owner token, a lock-free decision per physical edge, and a
 # reinstall request for a hook Windows removed. It needs no windows-sys feature

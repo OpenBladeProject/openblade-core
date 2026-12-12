@@ -6,7 +6,7 @@
 //! Agent consumes its confirmed status only. Any unknown status passes every
 //! key through.
 //!
-//! This stage issues no Service command. Layers:
+//! Layers:
 //! - `admission` turns verified, fresh status and the shared Fn observer
 //!   (`function_key`) into the hook's single expiring observation and
 //!   invalidates it on reconnect, staleness or stop.
@@ -14,9 +14,11 @@
 //!   `SpecialKeyBindingSource.FunctionRowBackend`).
 //! - `ownership` refuses installation while a Razer-driver journal may still
 //!   own the function row (managed `WindowsFunctionRowOwnershipGuard`).
-//! - `effects` maps every admitted action to a no-op with a diagnostic, except
-//!   the display brightness keys in a build that also selects the manual
-//!   brightness write (`display_brightness`).
+//! - `effects` performs every admitted action as managed
+//!   `FunctionRowActionExecutor` does: the injected keys (`media`), the
+//!   keyboard brightness step and the display-brightness usage through the
+//!   Service (`service`), and the display brightness WMI fallback in a build
+//!   that also selects the manual brightness write (`display_brightness`).
 //! - `host` owns the hook and worker threads and their retirement.
 //!
 //! The renewal tick runs on the Agent's shared runtime, beside the status
@@ -45,8 +47,10 @@ mod admission;
 mod display_brightness;
 mod effects;
 mod host;
+mod media;
 mod ownership;
 mod preference;
+mod service;
 
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use admission::{Admission, publish_status};
@@ -65,16 +69,29 @@ struct Timing {
     renew: Duration,
     /// The supervisor's poll while it has nothing to wait for.
     tick: Duration,
-    /// The longest stop waits for the hook and worker threads to retire: the
-    /// hook's 250 ms drain, the unhook and the worker reset.
+    /// The longest stop waits for the hook and worker threads to retire.
     retire: Duration,
 }
+
+/// One Service exchange: its connection and its reply.
+const EXCHANGE: Duration = Duration::from_secs(
+    super::service_client::REPORT_CONNECT_BUDGET.as_secs()
+        + super::service_client::REPORT_REPLY_BUDGET.as_secs(),
+);
 
 impl Timing {
     const INSTALLED: Self = Self {
         renew: Duration::from_millis(500),
         tick: Duration::from_millis(100),
-        retire: Duration::from_secs(2),
+        // A stop withdraws a request that is not written yet, except a
+        // release, and waits for one that is. At worst it waits for a written
+        // display press and then its releases: the neutralizing one and the
+        // key's may each fail to connect, and the reset's waits for its reply.
+        // That is two exchanges and two connections, plus two seconds for the
+        // hook's 250 ms drain, the unhook and the rest of the reset.
+        retire: Duration::from_secs(
+            2 + 2 * EXCHANGE.as_secs() + 2 * super::service_client::REPORT_CONNECT_BUDGET.as_secs(),
+        ),
     };
 }
 
@@ -102,6 +119,7 @@ pub(super) async fn run(
     let supervisor = Supervisor::new(
         WindowsHooks::new(
             record,
+            Arc::clone(&origin),
             #[cfg(openblade_function_row_brightness)]
             display,
         ),

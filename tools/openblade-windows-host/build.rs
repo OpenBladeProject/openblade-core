@@ -9,6 +9,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_display_manual_write)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_endpoint)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_lighting)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_agent_report_channel)");
     println!("cargo::rustc-check-cfg=cfg(openblade_function_row_brightness)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_function_key)");
     for name in ["OPENBLADE_NATIVE_BUILD_NONCE", "OPENBLADE_NATIVE_SOURCE"] {
@@ -148,6 +149,19 @@ fn main() {
         || has("agent-special-keys-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_lighting");
+    }
+    // The Service report channel: one held generation and one request and reply
+    // per exchange, for every role that sends the Service a typed request over it.
+    if has("agent-application-reporter-v1")
+        || has("agent-session-power-relay-v1")
+        || has("agent-lighting-policy-v1")
+        || has("agent-lighting-input-v1")
+        || has("agent-lighting-reactive-v1")
+        || has("agent-microphone-mute-v1")
+        || has("agent-special-keys-v1")
+        || has("agent-function-row-v1")
+    {
+        println!("cargo::rustc-cfg=openblade_agent_report_channel");
     }
     // Shared write infrastructure (power admission, recovery, fence) for any
     // selected partial display write.
