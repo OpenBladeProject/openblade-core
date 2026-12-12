@@ -33,7 +33,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         try
         {
             if (incoming is not null) { WindowsNativeDriverModeHistory.RequireAbsentForIncoming(files); }
-            var inspection = WindowsNativeRecoveryState.Inspect(files);
+            var inspection = WindowsNativeRecoveryState.Inspect(files, incoming);
             if (inspection.State == NativeInstallationState.VerifiedBootstrap)
             {
                 if (incoming?.Service.RequiresMailboxHandoff == true) { AuthenticateMailboxHistory(); }

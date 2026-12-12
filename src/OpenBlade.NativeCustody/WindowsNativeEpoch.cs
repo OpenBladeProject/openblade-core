@@ -40,6 +40,8 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
     private readonly FileStream writer;
     private readonly WindowsNativeEpochFiles.DirectoryLease generation;
     private readonly List<IDisposable> evidence = [];
+    private readonly Dictionary<string, FileStream> heldEvidence;
+    private WindowsNativeEpochFiles.DirectoryLease? heldApp;
     private byte[] selected;
     private NativeEpochRecord current;
     private bool denied;
@@ -50,11 +52,14 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
     internal byte[] ProvisionalCommitment => SHA256.HashData(selected);
 
     private WindowsNativeEpochTransaction(WindowsNativeEpochFiles files, FileStream writer,
-        WindowsNativeEpochFiles.DirectoryLease generation, string directory, NativeEpochRecord current)
+        WindowsNativeEpochFiles.DirectoryLease generation, string directory, NativeEpochRecord current,
+        Dictionary<string, FileStream> heldEvidence, WindowsNativeEpochFiles.DirectoryLease heldApp)
     {
         this.files = files;
         this.writer = writer;
         this.generation = generation;
+        this.heldEvidence = heldEvidence;
+        this.heldApp = heldApp;
         GenerationDirectory = directory;
         this.current = current;
         selected = current.Encode();
@@ -69,6 +74,10 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
         testCrashBoundary?.Invoke(NativeEpochBoundary.AdmissionRequested);
         var writer = files.AcquireWriter();
         WindowsNativeEpochFiles.DirectoryLease? generation = null;
+        WindowsNativeEpochFiles.DirectoryLease? appLease = null;
+        // Evidence handles held from creation until RetainEvidence (#1062).
+        var written = new Dictionary<string, FileStream>(StringComparer.Ordinal);
+        bool heldTransferred = false;
         try
         {
             byte[]? previous = files.ReadCurrent();
@@ -76,7 +85,10 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             // Authenticate retained canceled preparations under this SAME writer.
             // Acquire original custody/owner before handoff exclusion, matching
             // startup/maintenance lock order. Never reacquire our own writer.
-            if (!package.Service.RequiresMailboxHandoff && previous is null && WindowsNativeRecoveryState.Inspect(files).State != NativeInstallationState.VerifiedBootstrap)
+            // An abandoned preparation of this identical package that stopped
+            // after package.bin and before its frontier write is superseded and
+            // kept (#1062); one that stopped before package.bin still fences.
+            if (!package.Service.RequiresMailboxHandoff && previous is null && WindowsNativeRecoveryState.Inspect(files, package).State != NativeInstallationState.VerifiedBootstrap)
             { throw new NativeRecoveryException(NativeRecoveryReason.UnknownBootstrapHistory, "Native bootstrap admission changed; preserved mappings/reservations/ownership were not reset."); }
             using var prefix = package.Service.RequiresMailboxHandoff ? ManagedMailboxNativeCustody.AcquireUnderWriter(files.RetainView(), package.Authenticator) : null;
             // After the owner admission above has named any Driver-mode doubt.
@@ -128,19 +140,27 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             testCrashBoundary?.Invoke(NativeEpochBoundary.Reserved);
             string app = Path.Combine(directory, "app");
             files.CreateDirectoryOnce(app);
-            void Write(string name, byte[] bytes) { using var stream = new MemoryStream(bytes, false); files.WriteEvidence(Path.Combine(directory, name), stream); }
+            // Pinned now, not after the frontier: a holder that refuses this pin
+            // fails Begin while its preparation can still be superseded or fenced.
+            appLease = files.RetainDirectory(app);
+            void Hold(string name, Action<Stream> write) => written.Add(name, files.WriteHeldEvidence(Path.Combine(directory, name), write));
+            void Write(string name, byte[] bytes) => Hold(name, output => output.Write(bytes));
+            // A published record RetainEvidence keeps is opened right after its
+            // publication, before the frontier write, never again by name (#1062).
+            void Keep(string name) => written.Add(name, files.OpenFile(Path.Combine(directory, name)));
             Write("verification.bin", package.VerificationProjection);
             Write("release.json", package.Manifest);
             Write("release.sig", package.Signature);
             files.Publish(Path.Combine(directory, "package.bin"), package.Record);
+            Keep("package.bin");
             Write("roles.bin", package.Inventory);
-            using (var service = new MemoryStream(package.ServiceImage.ToArray(), false)) { files.WriteEvidence(Path.Combine(app, "OpenBlade.Service.exe"), service); }
-            using (var agent = new MemoryStream(package.AgentImage.ToArray(), false)) { files.WriteEvidence(Path.Combine(app, "OpenBlade.SessionAgent.exe"), agent); }
-            using (var output = new FileStream(Path.Combine(directory, "package.exe"), FileMode.CreateNew, FileAccess.Write,
-                FileShare.None, 81920, FileOptions.WriteThrough)) { package.CopyPackageTo(output); output.Flush(true); }
+            Write(@"app\OpenBlade.Service.exe", package.ServiceImage.ToArray());
+            Write(@"app\OpenBlade.SessionAgent.exe", package.AgentImage.ToArray());
+            Hold("package.exe", package.CopyPackageTo);
             testCrashBoundary?.Invoke(NativeEpochBoundary.PackageWritten);
             byte[] startupOwner = CaptureStartupOwner(epoch, request);
             files.Publish(Path.Combine(directory, "startup-owner.bin"), startupOwner);
+            Keep("startup-owner.bin");
             var value = new NativeEpochRecord(NativeEpochPhase.Provisional, epoch,
                 previous is null ? new string('0', 64) : NativeCanonical.Digest(previous),
                 checked((predecessor?.Ordinal ?? 0) + 1), package.Installation,
@@ -156,6 +176,7 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             // neither an origin-only nor a mapping-only crash gap is authority.
             handoff?.PublishPreparation(files, value);
             files.Publish(Path.Combine(directory, "origin.bin"), selection);
+            Keep("origin.bin");
             if (package.Service.RequiresMailboxHandoff)
             {
                 handoff!.BindEpoch(files, value);
@@ -171,12 +192,17 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             testCrashBoundary?.Invoke(NativeEpochBoundary.SelectionPublished);
             if (!(files.ReadCurrent() ?? []).AsSpan().SequenceEqual(selection))
             { throw new IOException("Native provisional publication readback is unresolved."); }
-            var transaction = new WindowsNativeEpochTransaction(files, writer, generation, directory, value);
-            generation = null;
+            var transaction = new WindowsNativeEpochTransaction(files, writer, generation, directory, value, written, appLease);
+            generation = null; appLease = null; heldTransferred = true;
             try { transaction.RetainEvidence(testCrashBoundary); testCrashBoundary?.Invoke(NativeEpochBoundary.EvidenceRetained); return transaction; }
             catch { transaction.Dispose(); throw; }
         }
-        catch { generation?.Dispose(); writer.Dispose(); throw; }
+        catch
+        {
+            if (!heldTransferred) { foreach (var stream in written.Values) { stream.Dispose(); } }
+            appLease?.Dispose();
+            generation?.Dispose(); writer.Dispose(); throw;
+        }
     }
 
     private static byte[] CaptureStartupOwner(string epoch, Guid request)
@@ -193,10 +219,25 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
 
     private void RetainEvidence(Action<NativeEpochBoundary>? testCrashBoundary)
     {
-        evidence.Add(files.RetainDirectory(Path.Combine(GenerationDirectory, "app")));
+        // This runs after the frontier write, where a failure needs explicit
+        // recovery, so it opens nothing by name. Begin took each handle before
+        // the frontier: the app pin and each published record right after its
+        // creation, the written evidence from its creation. They are checked
+        // again here (#1062).
+        var app = heldApp ?? throw new InvalidOperationException("Native app directory was not retained.");
+        heldApp = null;
+        evidence.Add(app);
+        files.VerifyHeldDirectory(app, Path.Combine(GenerationDirectory, "app"));
         foreach (string name in new[] { "startup-owner.bin", "verification.bin", "release.json", "release.sig", "package.bin", "roles.bin", "package.exe", "origin.bin",
             @"app\OpenBlade.Service.exe", @"app\OpenBlade.SessionAgent.exe" })
-        { evidence.Add(files.OpenFile(Path.Combine(GenerationDirectory, name))); testCrashBoundary?.Invoke(NativeEpochBoundary.EvidenceRetaining); }
+        {
+            if (!heldEvidence.Remove(name, out var stream))
+            { throw new InvalidOperationException("Native evidence was not retained from its creation: " + name); }
+            evidence.Add(stream);
+            files.VerifyHeldFile(stream, Path.Combine(GenerationDirectory, name));
+            testCrashBoundary?.Invoke(NativeEpochBoundary.EvidenceRetaining);
+        }
+        if (heldEvidence.Count != 0) { throw new InvalidOperationException("Native evidence was written but not retained."); }
     }
 
     internal void MarkStartupSubmitted()
@@ -371,6 +412,9 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
         denied = true;
         for (int i = evidence.Count - 1; i >= 0; i--) { evidence[i].Dispose(); }
         evidence.Clear();
+        foreach (var stream in heldEvidence.Values) { stream.Dispose(); }
+        heldEvidence.Clear();
+        heldApp?.Dispose(); heldApp = null;
         generation.Dispose();
         writer.Dispose();
         // A provisional owner disappearing leaves the durable phase provisional.

@@ -627,15 +627,53 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     internal void WriteEvidence(string path, Stream source)
     {
+        using var held = WriteHeldEvidence(path, source.CopyTo);
+    }
+
+    // Writes a new evidence file and returns a checked read handle to it that
+    // the caller keeps. The file is never without one of these handles from
+    // the moment it is created, so a user who can read it (the public root
+    // grants Users read) can never open it sharing nothing and make the check
+    // fail (#1062). The writer shares read, so the check handle, which must
+    // share write while the writer is open, opens before the writer closes;
+    // the returned handle shares read only and opens before the check handle
+    // closes. Each open is OpenChecked's, with its owner, DACL, path, link and
+    // reparse checks.
+    internal FileStream WriteHeldEvidence(string path, Action<Stream> write)
+    {
         RequireInRoot(path);
         using var directory = PinDirectory(Path.GetDirectoryName(path)!);
-        using (var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-            81920, FileOptions.WriteThrough))
+        SafeFileHandle? alongside = null;
+        try
         {
-            source.CopyTo(destination);
-            destination.Flush(true);
+            using (var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
+                81920, FileOptions.WriteThrough))
+            {
+                write(destination);
+                destination.Flush(true);
+                alongside = OpenChecked(path, directory: false, this, alongsideWriter: true);
+            }
+            return new FileStream(OpenChecked(path, directory: false, this), FileAccess.Read);
         }
-        using var check = OpenFile(path);
+        finally { alongside?.Dispose(); }
+    }
+
+    // The same checks on the leaf of a directory lease the caller holds.
+    internal void VerifyHeldDirectory(DirectoryLease lease, string path)
+    {
+        RequireInRoot(path);
+        SafeFileHandle leaf = lease.Handles[^1];
+        RequireExactEntry(leaf, path, directory: true);
+        VerifyAccess(leaf, directory: true, path, privateCustody: false, legacyCustody: false);
+    }
+
+    // Repeats OpenChecked's checks on a handle the caller already holds:
+    // exact non-reparse path, a single-link file, and its owner and DACL.
+    internal void VerifyHeldFile(FileStream file, string path)
+    {
+        RequireInRoot(path);
+        RequireExactEntry(file.SafeFileHandle, path, directory: false);
+        VerifyAccess(file.SafeFileHandle, directory: false, path, privateCustody: false, legacyCustody: false);
     }
 
 
@@ -958,15 +996,17 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // it contention, and like a held entry it is retried only when trusted.
     private static SafeFileHandle OpenChecked(string path, bool directory, WindowsNativeEpochFiles? scope,
         bool delete = false, bool mutable = false, bool exclusive = false, bool privateCustody = false, bool legacyCustody = false,
-        uint metadataAccess = 0, bool writeDac = false)
+        uint metadataAccess = 0, bool writeDac = false, bool alongsideWriter = false)
     {
         if ((metadataAccess & ~OplockIndependentAccess) != 0)
         { throw new ArgumentException("Metadata access may request only descriptor and attribute rights.", nameof(metadataAccess)); }
         uint access = metadataAccess != 0 ? metadataAccess : directory ? ListDirectory | ReadControl : GenericRead;
         if (delete) { access |= DeleteAccess; }
         if (writeDac) { access |= WriteDac; }
+        // alongsideWriter: WriteHeldEvidence's own writer is still open, so
+        // this read must share write; it is closed before Begin returns.
         FileShare share = metadataAccess != 0 ? FileShare.ReadWrite | FileShare.Delete
-            : exclusive ? FileShare.None : directory ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read;
+            : exclusive ? FileShare.None : directory || alongsideWriter ? FileShare.ReadWrite : mutable ? FileShare.Read | FileShare.Delete : FileShare.Read;
         SafeFileHandle handle = CreateFile(path, access, share, directory, out int error, out bool breaking);
         try
         {
@@ -979,14 +1019,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 { scope.RequireTrustedWhileHeld(path, directory, privateCustody, legacyCustody); }
                 throw new IOException("The native epoch path could not be retained: " + path, new Win32Exception(error));
             }
-            const FileAttributes types = FileAttributes.Directory | FileAttributes.ReparsePoint;
-            if (!GetFileInformationByHandle(handle, out FileInformation info)
-                || (info.Attributes & types) != (directory ? FileAttributes.Directory : 0)
-                || (!directory && info.Links != 1) || (info.IndexHigh | info.IndexLow) == 0
-                || !string.Equals(FinalPath(handle), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new IOException("Native epoch storage requires its exact non-reparse path and a single-link file.");
-            }
+            RequireExactEntry(handle, path, directory);
             if (breaking && (access & ~OplockIndependentAccess) != 0 && !AwaitOplockBreak(handle, path, directory))
             {
                 // Reading the descriptor does not wait for the break.
@@ -1001,6 +1034,18 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         {
             handle.Dispose();
             throw;
+        }
+    }
+
+    private static void RequireExactEntry(SafeFileHandle handle, string path, bool directory)
+    {
+        const FileAttributes types = FileAttributes.Directory | FileAttributes.ReparsePoint;
+        if (!GetFileInformationByHandle(handle, out FileInformation info)
+            || (info.Attributes & types) != (directory ? FileAttributes.Directory : 0)
+            || (!directory && info.Links != 1) || (info.IndexHigh | info.IndexLow) == 0
+            || !string.Equals(FinalPath(handle), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new IOException("Native epoch storage requires its exact non-reparse path and a single-link file.");
         }
     }
 
