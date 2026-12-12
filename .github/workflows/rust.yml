@@ -603,6 +603,10 @@ jobs:
           # bound key sends. Its tests script the file, the clock and the Service
           # replies, and open no hook, no Raw Input device and no pipe.
           $agentSpecialKeys = @('openblade-windows-agent-candidate', 'agent-special-keys-v1')
+          # The function row beside the special keys: both read the one Fn
+          # observer over the shared Raw Input sink. Its tests script the
+          # subscription and register no Raw Input device.
+          $functionKeyShared = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1')
           # The read-only keyboard Driver mode alone, and beside every Service
           # write it can publish through. The lanes without it pin that their
           # images send no 00/84 query and publish no Driver-mode member.
@@ -840,6 +844,8 @@ jobs:
               ($reporter + 'native_package'),
               ($reporter + 'feature_lifetime'),
               ($functionRow + 'session_native::function_row'),
+              # The Fn observer the function row reads, with the managed vectors.
+              ($functionRow + 'session_native::function_key'),
               # The status subscription every Agent role shares, including its
               # missed-tick behavior after a suspend.
               ($functionRow + 'service_client::tests::subscription'),
@@ -885,6 +891,10 @@ jobs:
               ($agentSpecialKeys + 'service_client::tests::stream'),
               ($agentSpecialKeys + 'native_package'),
               ($agentSpecialKeys + 'feature_lifetime'),
+              ($agentSpecialKeys + 'session_native::function_key'),
+              ($functionKeyShared + 'session_native::function_key'),
+              ($functionKeyShared + 'session_native::function_row'),
+              ($functionKeyShared + 'session_native::special_keys'),
               ($driverMode + 'driver_mode::tests'),
               ($driverMode + 'device_mode'),
               # The shared job body of every composition: bind, retirement and
@@ -1428,6 +1438,7 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-microphone-mute-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-input-v1,agent-microphone-mute-v1'),
               @('openblade-windows-agent-candidate', 'agent-special-keys-v1'),
+              @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1'))) {

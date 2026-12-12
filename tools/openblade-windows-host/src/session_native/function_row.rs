@@ -1,13 +1,15 @@
 //! Selected installed function-row role: the Windows-hook backend on exact
-//! RZ09-0581, driven by the Service's confirmed keyboard Driver mode (managed
-//! `WindowsReactiveKeyboardSource` with `FunctionRowKeyboardHookProcessor`).
+//! RZ09-0581 and RZ09-0528, driven by the Service's confirmed keyboard Driver
+//! mode and the keyboard's Fn reports (managed `WindowsReactiveKeyboardSource`
+//! with `FunctionRowKeyboardHookProcessor`).
 //! AGENTS.md architecture rule 1: the Service alone owns Driver mode and the
 //! Agent consumes its confirmed status only. Any unknown status passes every
 //! key through.
 //!
 //! This stage issues no Service command. Layers:
-//! - `admission` turns verified, fresh status into the hook's single expiring
-//!   observation and invalidates it on reconnect, staleness or stop.
+//! - `admission` turns verified, fresh status and the shared Fn observer
+//!   (`function_key`) into the hook's single expiring observation and
+//!   invalidates it on reconnect, staleness or stop.
 //! - `preference` reads the per-user backend choice (managed
 //!   `SpecialKeyBindingSource.FunctionRowBackend`).
 //! - `ownership` refuses installation while a Razer-driver journal may still

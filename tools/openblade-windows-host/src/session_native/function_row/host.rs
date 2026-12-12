@@ -3,7 +3,8 @@
 //!
 //! The hook is installed when the per-user preference selects WindowsHook, no
 //! Razer-driver journal may own the function row, the Agent's session is the
-//! active console and a fresh status names RZ09-0581. A later unverified or
+//! active console and a fresh status names an admitted laptop (RZ09-0581 or
+//! RZ09-0528). A later unverified or
 //! unknown status only makes the hook pass keys through, as managed keeps its
 //! hook installed. A preference change or stop retires it: the admission first
 //! drops the backend, the hook drains its held keys for at most 250 ms, unhooks,

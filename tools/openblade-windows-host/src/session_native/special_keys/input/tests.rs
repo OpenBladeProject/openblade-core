@@ -1,6 +1,7 @@
 //! The special keys' input stage over scripted edges, reports and starters. No
 //! test installs a hook, registers Raw Input or reaches a keyboard.
 use std::{
+    cell::Cell,
     future::Future,
     sync::{
         Arc, Mutex,
@@ -24,10 +25,13 @@ use openblade_platform_windows::{
 use tokio::sync::watch;
 
 use super::{
-    NO_LATCH, PASSED, PRESSED, RELEASED, RETRY, Reinstall, SWALLOWED, Shared, Starter, UNKNOWN,
-    Wanted, hook_edge, overrides, sink_event, supervise, wanted,
+    NO_LATCH, PASSED, RETRY, Reinstall, SWALLOWED, Shared, Starter, Wanted, hook_edge, overrides,
+    sink_event, supervise, wanted,
 };
-use crate::session_native::special_keys::{Bound, Feed, bindings::parse, status::Admission};
+use crate::session_native::{
+    function_key::{FunctionKey, Reader},
+    special_keys::{Bound, Feed, bindings::parse, status::Admission},
+};
 
 const ALL: u8 = 0b1_1111;
 const FN_DOWN: [u8; 3] = [0x04, 0x0A, 0x00];
@@ -47,18 +51,26 @@ async fn settle() {
     }
 }
 
+/// The input stage beside the shared Fn observer, which sees every event of
+/// the shared sink before this stage does, as the sink's subscribers are
+/// served in order.
 struct Rig {
     feed: Arc<Feed>,
     bound: Arc<Bound>,
     shared: Arc<Shared>,
+    function_key: Arc<FunctionKey>,
+    generation: Cell<u64>,
 }
 
 impl Rig {
     fn new(device: Device, slots: u8) -> Self {
+        let function_key = Arc::new(FunctionKey::default());
         let rig = Self {
             feed: Arc::default(),
             bound: Arc::default(),
-            shared: Arc::default(),
+            shared: Arc::new(Shared::new(Arc::clone(&function_key))),
+            generation: Cell::new(function_key.started()),
+            function_key,
         };
         // The file was read once: no file means every slot default.
         rig.bound.replace(parse(None).unwrap());
@@ -67,11 +79,34 @@ impl Rig {
         rig
     }
 
+    /// Fn as the shared observer reads it.
+    fn fn_state(&self) -> Option<bool> {
+        self.function_key.read()
+    }
+
+    /// The sink and the Fn observer end together.
+    fn gone(&self) {
+        self.shared.sink_gone();
+        self.function_key.gone();
+    }
+
+    /// And start together again.
+    fn restart(&self) {
+        self.generation.set(self.function_key.started());
+        self.shared.sink_started();
+    }
+
+    /// What the Fn observer alone sees of an event.
+    fn observe_fn(&self, event: &Event<Device>) {
+        self.function_key.observe(self.generation.get(), event);
+    }
+
     fn bind(&self, file: &str) {
         self.bound.replace(parse(Some(file.as_bytes())).unwrap());
     }
 
     fn event(&self, event: Event<Device>) {
+        self.observe_fn(&event);
         sink_event(&self.shared, &self.feed, &self.bound, event);
     }
 
@@ -172,10 +207,10 @@ fn each_condition_alone_lets_the_key_through() {
     rig.report(Device::Rz09_0581, &FN_UP);
     assert!(!hook_of(&rig)(edge(VK_PAGE_UP, true)));
 
-    // Fn unknown: a fresh sink has not seen a report, and a failed one has not
-    // been trusted.
+    // Fn unknown, because nothing reports it or a packet failed, or released
+    // again after a source reset.
     for unknown in [
-        |rig: &Rig| rig.shared.sink_gone(),
+        |rig: &Rig| rig.gone(),
         |rig: &Rig| rig.event(Event::Reset(Reset::PacketFailed)),
         |rig: &Rig| rig.event(Event::Reset(Reset::DeviceChanged)),
         |rig: &Rig| rig.event(Event::Reset(Reset::Session)),
@@ -205,10 +240,14 @@ fn each_condition_alone_lets_the_key_through() {
     rig.feed.withdrawn();
     assert!(!hook_of(&rig)(edge(VK_PAGE_UP, true)));
 
-    // A model that has no Fn layer of its own.
+    // A model that has no Fn layer of its own, even with Fn held.
     let rig = Rig::new(Device::Rz09_0484, ALL);
     rig.bind(BIND_M1);
-    rig.shared.set_fn(PRESSED);
+    rig.observe_fn(&Event::Hid(Hid {
+        device: Device::Rz09_0581,
+        report: Report::new(&FN_DOWN),
+    }));
+    assert_eq!(rig.fn_state(), Some(true));
     assert!(!hook_of(&rig)(edge(VK_PAGE_UP, true)));
     assert!(rig.drained().is_empty());
 }
@@ -381,44 +420,96 @@ fn a_report_of_another_model_than_the_admitted_one_names_nothing() {
     assert!(rig.drained().is_empty());
 }
 
-// Fn tracking.
+// Fn tracking is the shared observer's (`function_key`); these pin what this
+// stage reads of it.
 
 #[test]
 fn fn_starts_released_and_follows_the_function_reports() {
     let rig = Rig::new(Device::Rz09_0581, ALL);
-    assert_eq!(rig.shared.fn_state.load(SeqCst), RELEASED);
+    assert_eq!(rig.fn_state(), Some(false));
     rig.report(Device::Rz09_0581, &FN_DOWN);
-    assert_eq!(rig.shared.fn_state.load(SeqCst), PRESSED);
+    assert_eq!(rig.fn_state(), Some(true));
     // A keyboard report does not move it.
     rig.report(Device::Rz09_0581, &M1_REPORT);
-    assert_eq!(rig.shared.fn_state.load(SeqCst), PRESSED);
+    assert_eq!(rig.fn_state(), Some(true));
     rig.report(Device::Rz09_0581, &FN_UP);
-    assert_eq!(rig.shared.fn_state.load(SeqCst), RELEASED);
-    rig.shared.sink_gone();
-    assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
+    assert_eq!(rig.fn_state(), Some(false));
+    rig.gone();
+    assert_eq!(rig.fn_state(), None);
 }
 
 #[test]
-fn a_short_report_a_failed_packet_or_a_device_change_makes_fn_unknown_until_a_function_report() {
+fn a_short_report_or_a_failed_packet_makes_fn_unknown_until_a_function_report() {
     for invalidate in [
         |rig: &Rig| rig.report(Device::Rz09_0581, &[0x04, 0x0A]),
-        |rig: &Rig| rig.report(Device::Rz09_0581, &[]),
+        |rig: &Rig| rig.report(Device::Rz09_0581, &[0x04]),
         |rig: &Rig| rig.event(Event::Reset(Reset::PacketFailed)),
-        |rig: &Rig| rig.event(Event::Reset(Reset::DeviceChanged)),
     ] {
         let rig = Rig::new(Device::Rz09_0581, ALL);
         rig.report(Device::Rz09_0581, &FN_DOWN);
         invalidate(&rig);
-        assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
+        assert_eq!(rig.fn_state(), None);
         // Unknown Fn names no key and a keyboard report cannot clear it.
         rig.report(Device::Rz09_0581, &M1_REPORT);
-        assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
+        assert_eq!(rig.fn_state(), None);
         rig.bind(BIND_M1);
         rig.key(Device::Rz09_0581, VK_PAGE_UP, true);
         assert!(rig.drained().is_empty());
         rig.report(Device::Rz09_0581, &FN_UP);
-        assert_eq!(rig.shared.fn_state.load(SeqCst), RELEASED);
+        assert_eq!(rig.fn_state(), Some(false));
     }
+}
+
+#[test]
+fn a_source_reset_releases_fn_and_an_empty_or_other_report_keeps_it() {
+    // Managed `AssumeReleased` on a device or session change; an empty report
+    // and a report of another id say nothing about Fn.
+    for reset in [Reset::DeviceChanged, Reset::Session] {
+        let rig = Rig::new(Device::Rz09_0581, ALL);
+        rig.report(Device::Rz09_0581, &FN_DOWN);
+        rig.event(Event::Reset(reset));
+        assert_eq!(rig.fn_state(), Some(false), "{reset:?}");
+    }
+    for other in [&[][..], &[0x01], &[0x01, 0x00]] {
+        let rig = Rig::new(Device::Rz09_0581, ALL);
+        rig.report(Device::Rz09_0581, &FN_DOWN);
+        rig.report(Device::Rz09_0581, other);
+        assert_eq!(rig.fn_state(), Some(true), "{other:?}");
+    }
+}
+
+/// A build with both roles: the function row and the special keys read the
+/// one observer that each event reached once.
+#[cfg(feature = "agent-function-row-v1")]
+#[test]
+fn the_function_row_and_the_special_keys_read_one_fn_observer() {
+    use openblade_domain::function_row::Backend;
+
+    use crate::session_native::function_row::Admission;
+
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    let admission = Admission::observing(Arc::clone(&rig.function_key));
+    admission.select(Some(Backend::WindowsHook));
+    assert!(rig.function_key.wanted_by(Reader::FunctionRow));
+    assert_eq!(admission.fn_pressed(), Some(false));
+    rig.bind(BIND_M1);
+    let mut hook = hook_of(&rig);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    assert_eq!(admission.fn_pressed(), Some(true));
+    assert!(hook(edge(VK_PAGE_UP, true)));
+    assert!(hook(edge(VK_PAGE_UP, false)));
+    assert_eq!(rig.drained(), [Slot::M1]);
+    // A short report leaves both without Fn.
+    rig.report(Device::Rz09_0581, &[0x04, 0x0A]);
+    assert_eq!(admission.fn_pressed(), None);
+    assert!(!hook(edge(VK_PAGE_UP, true)));
+    assert!(!hook(edge(VK_PAGE_UP, false)));
+    rig.report(Device::Rz09_0581, &FN_UP);
+    assert_eq!(admission.fn_pressed(), Some(false));
+    // One role letting go keeps the observer for the other.
+    admission.select(None);
+    assert!(!rig.function_key.wanted_by(Reader::FunctionRow));
+    assert_eq!(rig.fn_state(), Some(false));
 }
 
 #[test]
@@ -789,7 +880,7 @@ async fn run<R>(
 fn fresh(device: Device, slots: u8) -> (Rig, Arc<Script>, Arc<Mutex<Vec<Notice>>>) {
     let rig = Rig::new(device, slots);
     // Nothing has started yet: no sink has told anything about Fn.
-    rig.shared.sink_gone();
+    rig.gone();
     (rig, Arc::default(), Arc::default())
 }
 
@@ -809,13 +900,13 @@ async fn nothing_starts_without_an_admitted_overridden_key() {
         settle().await;
         assert_eq!(script.starts(), (1, 0));
         assert_eq!(script.live(), (1, 0));
-        // A fresh sink starts with Fn released.
-        assert_eq!(rig.shared.fn_state.load(SeqCst), RELEASED);
+        // The sink asks the shared observer for Fn.
+        assert!(rig.function_key.wanted_by(Reader::SpecialKeys));
     })
     .await;
-    // The stop retires everything and Fn is unknown again.
+    // The stop retires everything and no longer asks for Fn.
     assert_eq!(script.live(), (0, 0));
-    assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
+    assert!(!rig.function_key.wanted_by(Reader::SpecialKeys));
     assert!(notices.lock().unwrap().is_empty());
 }
 
@@ -834,11 +925,17 @@ async fn the_hook_runs_while_page_up_or_down_is_overridden_and_only_then() {
         settle().await;
         assert!(rig.shared.hook_active.load(SeqCst));
 
-        // Its decision is the rig's: Fn pressed swallows and queues M1.
-        (script.inputs.lock().unwrap()[0].publish)(Event::Hid(Hid {
-            device: Device::Rz09_0581,
-            report: Report::new(&FN_DOWN),
-        }));
+        // Its decision is the rig's: Fn pressed swallows and queues M1. The
+        // shared observer, a subscriber of its own, sees the report too.
+        let fn_down = || {
+            Event::Hid(Hid {
+                device: Device::Rz09_0581,
+                report: Report::new(&FN_DOWN),
+            })
+        };
+        rig.restart();
+        rig.observe_fn(&fn_down());
+        (script.inputs.lock().unwrap()[0].publish)(fn_down());
         assert!((script.hooks.lock().unwrap()[0].decide)(edge(
             VK_PAGE_UP, true
         )));
@@ -850,11 +947,11 @@ async fn the_hook_runs_while_page_up_or_down_is_overridden_and_only_then() {
         assert_eq!(script.live(), (1, 0));
         assert!(!rig.shared.hook_active.load(SeqCst));
 
-        // The admission goes: the sink goes with it, and Fn is unknown.
+        // The admission goes: the sink goes with it, and Fn is no longer asked for.
         rig.feed.withdrawn();
         settle().await;
         assert_eq!(script.live(), (0, 0));
-        assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
+        assert!(!rig.function_key.wanted_by(Reader::SpecialKeys));
 
         // And it returns with a fresh start.
         rig.feed.connected(Some(Admission {
@@ -902,8 +999,8 @@ async fn a_start_that_fails_is_reported_once_and_tried_again() {
         }
         assert_eq!(script.starts(), (0, 0));
         assert_eq!(*notices.lock().unwrap(), [Notice::InputFailed(5)]);
-        // Nothing is held, and nothing is swallowed meanwhile.
-        assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
+        // Fn is still asked for: the observer is a subscription of its own.
+        assert!(rig.function_key.wanted_by(Reader::SpecialKeys));
         script.input_failure.store(0, SeqCst);
         tokio::time::advance(RETRY).await;
         settle().await;
@@ -937,16 +1034,15 @@ async fn a_part_that_ends_or_fails_its_setup_is_started_again_after_the_delay() 
         tokio::time::advance(RETRY).await;
         settle().await;
         assert_eq!(script.starts(), (1, 3));
-        // The sink ends alone, which leaves Fn unknown until the next start.
+        // The sink ends alone and is started again; Fn stays asked for.
         script.open_input(0, Ok(()));
         script.end_input(0);
         settle().await;
         assert_eq!(script.live().0, 0);
-        assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
+        assert!(rig.function_key.wanted_by(Reader::SpecialKeys));
         tokio::time::advance(RETRY).await;
         settle().await;
         assert_eq!(script.starts(), (2, 3));
-        assert_eq!(rig.shared.fn_state.load(SeqCst), RELEASED);
     })
     .await;
     assert_eq!(
@@ -1118,10 +1214,9 @@ fn a_replaced_hook_inherits_the_press_in_progress() {
 
 #[test]
 fn the_end_of_the_sink_and_a_session_change_clear_swallow_latches_and_the_held_keys() {
-    for end in [
-        (|rig: &Rig| rig.shared.sink_gone()) as fn(&Rig),
-        |rig: &Rig| rig.event(Event::Reset(Reset::Session)),
-    ] {
+    for end in [(|rig: &Rig| rig.gone()) as fn(&Rig), |rig: &Rig| {
+        rig.event(Event::Reset(Reset::Session))
+    }] {
         let rig = Rig::new(Device::Rz09_0581, ALL);
         rig.bind(BIND_M1);
         rig.report(Device::Rz09_0581, &FN_DOWN);
@@ -1131,7 +1226,6 @@ fn the_end_of_the_sink_and_a_session_change_clear_swallow_latches_and_the_held_k
         end(&rig);
         assert_eq!(latch_of(&rig, Slot::M1), NO_LATCH);
         assert_eq!(rig.shared.pressed.load(SeqCst), 0);
-        assert_eq!(rig.shared.fn_state.load(SeqCst), UNKNOWN);
     }
 }
 
@@ -1224,15 +1318,15 @@ fn the_end_of_the_sink_mid_press_never_leaves_a_key_down_unmatched() {
     rig.report(Device::Rz09_0581, &FN_DOWN);
     let mut hook = hook_of(&rig);
     assert!(hook(edge(VK_PAGE_UP, true)));
-    rig.shared.sink_gone();
+    rig.gone();
     assert!(!hook(edge(VK_PAGE_UP, true)));
     assert!(!hook(edge(VK_PAGE_UP, false)));
     assert_eq!(latch_of(&rig, Slot::M1), NO_LATCH);
     // A passed press keeps its latch through the end of the sink.
     let rig = Rig::new(Device::Rz09_0581, ALL);
-    let mut hook = plain_press_then(&rig, |rig| rig.shared.sink_gone());
+    let mut hook = plain_press_then(&rig, Rig::gone);
     assert_eq!(latch_of(&rig, Slot::M1), PASSED);
-    rig.shared.sink_started();
+    rig.restart();
     rig.report(Device::Rz09_0581, &FN_DOWN);
     assert!(!hook(edge_at(VK_PAGE_UP, true, 1500)));
     assert!(!hook(edge_at(VK_PAGE_UP, false, 1600)));

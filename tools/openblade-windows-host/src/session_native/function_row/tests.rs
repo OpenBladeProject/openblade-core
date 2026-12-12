@@ -29,7 +29,10 @@ use super::{
 };
 use crate::{
     service_status::Snapshot,
-    session_native::service_client::{StatusUpdate, SubscriptionInitial},
+    session_native::{
+        function_key::{FunctionKey, Reader},
+        service_client::{StatusUpdate, SubscriptionInitial},
+    },
 };
 
 mod vectors;
@@ -143,24 +146,30 @@ fn driver_mode_primary_and_device_are_parsed_strictly() {
         }
     );
     let device = |members: &[(&str, Option<Value>)]| Projection::of(&snapshot(members)).device;
-    assert_eq!(
-        device(&[
-            ("deviceVerified", Some(json!(true))),
-            ("firmware", Some(firmware("RZ09-0581")))
-        ]),
-        Some(Device::Rz09_0581)
-    );
+    for (model, expected) in [
+        ("RZ09-0581", Device::Rz09_0581),
+        ("RZ09-0528", Device::Rz09_0528),
+    ] {
+        assert_eq!(
+            device(&[
+                ("deviceVerified", Some(json!(true))),
+                ("firmware", Some(firmware(model)))
+            ]),
+            Some(expected)
+        );
+    }
     for members in [
         // Unverified: managed classifies no input device.
         vec![
             ("deviceVerified", Some(json!(false))),
             ("firmware", Some(firmware("RZ09-0581"))),
         ],
-        // Other models have their own function-row inputs and are refused.
         vec![
-            ("deviceVerified", Some(json!(true))),
+            ("deviceVerified", Some(json!(false))),
             ("firmware", Some(firmware("RZ09-0528"))),
         ],
+        // RZ09-0484's Windows-hook function row reads its own Fn reports
+        // (managed `Blade18DefaultFnInputState`), which is not ported.
         vec![
             ("deviceVerified", Some(json!(true))),
             ("firmware", Some(firmware("RZ09-0484"))),
@@ -288,8 +297,8 @@ fn unknown_inactive_or_unselected_admission_passes_every_key_through() {
 }
 
 #[test]
-fn production_admission_never_admits_a_press_without_an_fn_source() {
-    // No Fn observer is ported, so the no-op effects are unreachable.
+fn no_press_is_admitted_while_fn_is_unknown() {
+    // Fn is unknown until the observer reports it, whatever the status says.
     let now = Instant::now();
     for model in ["RZ09-0581", "RZ09-0528", "RZ09-0484"] {
         for driver in [json!(true), json!(false), json!(null)] {
@@ -311,15 +320,25 @@ fn production_admission_never_admits_a_press_without_an_fn_source() {
 }
 
 #[test]
-fn active_driver_mode_admits_only_the_rz09_0581_decisions() {
+fn active_driver_mode_admits_the_rz09_0581_and_rz09_0528_decisions() {
+    for (model, device) in [
+        ("RZ09-0581", Device::Rz09_0581),
+        ("RZ09-0528", Device::Rz09_0528),
+    ] {
+        active_driver_mode_admits(model, device);
+    }
+}
+
+fn active_driver_mode_admits(model: &str, device: Device) {
     let now = Instant::now();
     let (admission, recorder) = attached();
     admission.select(Some(Backend::WindowsHook));
     admission.observe_fn(Some(false));
     admission.observe(
-        Projection::of(&verified("RZ09-0581", json!(true), json!(1))),
+        Projection::of(&verified(model, json!(true), json!(1))),
         now + LEASE,
     );
+    assert!(admission.admits_install(now));
     let Some(Published::Observation(observation, until)) = recorder.last() else {
         panic!("published");
     };
@@ -327,7 +346,7 @@ fn active_driver_mode_admits_only_the_rz09_0581_decisions() {
     assert_eq!(
         observation,
         Observation {
-            exact_device: Some(Device::Rz09_0581),
+            exact_device: Some(device),
             selected_backend: Some(Backend::WindowsHook),
             status: Status::FirmwareDriverMode { active: true },
             fn_pressed: Some(false),
@@ -354,20 +373,18 @@ fn active_driver_mode_admits_only_the_rz09_0581_decisions() {
     };
     assert!(passes_every_key(observation));
 
-    // The same status from RZ09-0528 or RZ09-0484 names no admitted device.
-    for model in ["RZ09-0528", "RZ09-0484"] {
-        admission.observe_fn(Some(false));
-        admission.observe(
-            Projection::of(&verified(model, json!(true), json!(1))),
-            now + LEASE,
-        );
-        let Some(Published::Observation(observation, _)) = recorder.last() else {
-            panic!("published");
-        };
-        assert_eq!(observation.exact_device, None);
-        assert!(passes_every_key(observation));
-        assert!(!admission.admits_install(now));
-    }
+    // The same status from RZ09-0484 names no admitted device.
+    admission.observe_fn(Some(false));
+    admission.observe(
+        Projection::of(&verified("RZ09-0484", json!(true), json!(1))),
+        now + LEASE,
+    );
+    let Some(Published::Observation(observation, _)) = recorder.last() else {
+        panic!("published");
+    };
+    assert_eq!(observation.exact_device, None);
+    assert!(passes_every_key(observation));
+    assert!(!admission.admits_install(now));
 }
 
 #[test]
@@ -583,17 +600,15 @@ fn remote() -> bool {
 }
 
 #[test]
-fn installs_only_for_a_fresh_rz09_0581_status_with_the_hook_selected() {
+fn installs_only_for_a_fresh_admitted_status_with_the_hook_selected() {
     events();
     let now = Instant::now();
     let rig = Rig::new();
     let mut supervisor = rig.supervisor(local, record);
-    // No status yet, then other models.
+    // No status yet, then a model without the ported Fn input.
     supervisor.step(now, false).unwrap();
-    for model in ["RZ09-0528", "RZ09-0484"] {
-        rig.status(model, now);
-        supervisor.step(now, false).unwrap();
-    }
+    rig.status("RZ09-0484", now);
+    supervisor.step(now, false).unwrap();
     assert_eq!(rig.starts(), 0);
     // The preference does not select the hook.
     rig.status("RZ09-0581", now);
@@ -622,6 +637,103 @@ fn installs_only_for_a_fresh_rz09_0581_status_with_the_hook_selected() {
     };
     assert_eq!(observation.selected_backend, Some(Backend::WindowsHook));
     assert!(events().is_empty());
+}
+
+/// What the installed hook decides for a fresh press of `scan_code`.
+fn hook_decides(rig: &Rig, scan_code: u16) -> (bool, Option<Action>) {
+    let Some(Published::Observation(observation, _)) = rig.hooks.1.last() else {
+        panic!("published");
+    };
+    let decision = WindowsHook::default().handle(
+        Stroke {
+            scan_code,
+            down: true,
+        },
+        false,
+        observation,
+    );
+    (decision.suppress, decision.event.map(|event| event.action))
+}
+
+#[test]
+fn the_installed_hook_admits_a_brightness_key_only_while_the_shared_observer_knows_fn() {
+    use openblade_platform_windows::reactive_input::{Event as Input, Hid, Report, Reset};
+    const DISPLAY_BRIGHTNESS_UP: u16 = 0x43;
+    let report = |bytes: &[u8]| {
+        Input::Hid(Hid {
+            device: Device::Rz09_0528,
+            report: Report::new(bytes),
+        })
+    };
+    events();
+    let now = Instant::now();
+    let function_key = Arc::new(FunctionKey::default());
+    let rig = Rig {
+        admission: Admission::observing(Arc::clone(&function_key)),
+        ..Rig::new()
+    };
+    rig.status("RZ09-0528", now);
+    assert!(!function_key.wanted_by(Reader::FunctionRow));
+    let mut supervisor = rig.supervisor(local, record);
+    supervisor.step(now, false).unwrap();
+    assert_eq!(rig.starts(), 1);
+    // The selected hook asks the observer for Fn; until it reports, nothing
+    // is admitted.
+    assert!(function_key.wanted_by(Reader::FunctionRow));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
+
+    // The observer starts with Fn released: multimedia mode admits the key.
+    let generation = function_key.started();
+    let admitted = (true, Some(Action::DisplayBrightnessUp));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), admitted);
+    // Fn held is the F-key layer.
+    function_key.observe(generation, &report(&[0x04, 0x0A, 0x00]));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
+    // A short function report leaves Fn unknown: nothing is admitted until a
+    // readable one.
+    function_key.observe(generation, &report(&[0x04, 0x0A]));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
+    function_key.observe(generation, &report(&[0x04, 0x00, 0x00]));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), admitted);
+    // So does a failed packet, and a source reset releases Fn again.
+    function_key.observe(generation, &Input::Reset(Reset::PacketFailed));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
+    function_key.observe(generation, &Input::Reset(Reset::DeviceChanged));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), admitted);
+    // A status that does not confirm Driver mode active assumes Fn released,
+    // as managed does; an active one and an invalidation keep it.
+    let observe = |driver: Value| {
+        rig.admission.observe(
+            Projection::of(&verified("RZ09-0528", driver, json!(1))),
+            now + LEASE,
+        );
+    };
+    function_key.observe(generation, &report(&[0x04, 0x0A, 0x00]));
+    observe(json!(true));
+    assert_eq!(function_key.read(), Some(true));
+    for driver in [json!(false), json!(null)] {
+        function_key.observe(generation, &report(&[0x04, 0x0A, 0x00]));
+        observe(driver.clone());
+        assert_eq!(function_key.read(), Some(false), "{driver}");
+        assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
+    }
+    function_key.observe(generation, &report(&[0x04]));
+    rig.admission.invalidate();
+    assert_eq!(function_key.read(), None);
+    observe(json!(false));
+    observe(json!(true));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), admitted);
+    // The observer ends: unknown again, and a status cannot assume otherwise.
+    function_key.gone();
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
+    observe(json!(false));
+    observe(json!(true));
+    assert_eq!(function_key.read(), None);
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
+
+    // Deselecting the hook no longer asks for Fn.
+    rig.admission.select(None);
+    assert!(!function_key.wanted_by(Reader::FunctionRow));
 }
 
 #[test]

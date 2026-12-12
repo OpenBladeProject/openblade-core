@@ -67,8 +67,13 @@ pub(super) fn run(
         // key through at once; the last two then end the watcher. A changed
         // Service generation or pipe peer ends the watcher without a
         // reconnect, and the role's stop then passes every key through.
+        //
+        // Fn comes from the Agent's one Fn observer, which the special keys
+        // read too; it runs while either role wants it.
+        #[cfg(openblade_agent_function_key)]
+        let function_key = Arc::new(super::function_key::FunctionKey::default());
         #[cfg(feature = "agent-function-row-v1")]
-        let function_row = Arc::new(super::function_row::Admission::default());
+        let function_row = super::function_row::Admission::observing(function_key.clone());
         // The function row's display brightness keys step the panel through
         // the Display endpoint's manual write, which publishes it here only
         // while it holds the Display pipe.
@@ -346,7 +351,16 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-special-keys-v1")]
             features.push(feature(|feature_stop| {
-                super::special_keys::run(origin.clone(), feature_stop, special_keys.clone())
+                super::special_keys::run(
+                    origin.clone(),
+                    feature_stop,
+                    special_keys.clone(),
+                    function_key.clone(),
+                )
+            }));
+            #[cfg(openblade_agent_function_key)]
+            features.push(feature(|feature_stop| {
+                super::function_key::run(feature_stop, function_key.clone())
             }));
             run_all(canceled, watch, features).await
         }
