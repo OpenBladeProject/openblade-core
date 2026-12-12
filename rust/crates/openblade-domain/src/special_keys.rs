@@ -444,6 +444,34 @@ const M3_USAGE: u8 = 0x03;
 const M4_USAGE: u8 = 0xD3;
 const M5_USAGE: u8 = 0xD4;
 
+/// What one Raw HID report says about the Fn key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FnReport {
+    /// Not a function report of a named model: Fn is as it was.
+    Ignored,
+    /// A function report: Fn is held (`true`) or released.
+    Fn(bool),
+    /// A function report too short to read. It may hide a transition, so Fn
+    /// is unknown until the next readable one.
+    Unreadable,
+}
+
+/// Managed `FunctionKeyObservation.Observe`: the Fn bit of a function report
+/// (0x04) of a named model, 0x0A for held. Every other report, and any report
+/// of another device, says nothing about Fn. Managed gates it on
+/// `RazerBladeFunctionRowMediaInput.SupportsDevice`, which names the same two
+/// models as [`supports_device`]. The special-key decoders read Fn through it
+/// too, so the bit has one decoder.
+pub fn fn_report(device: Option<Device>, report: &[u8]) -> FnReport {
+    if !supports_device(device) || report.first() != Some(&FUNCTION_REPORT) {
+        FnReport::Ignored
+    } else if report.len() < 3 {
+        FnReport::Unreadable
+    } else {
+        FnReport::Fn(report[1] == FUNCTION_PRESSED)
+    }
+}
+
 /// Managed `RazerBladeSpecialKeyRawHidInput`: one report of the keyboard's
 /// Fn-layer collection. A function report (0x04) sets Fn and, while Fn is
 /// held, names M3, M4 or M5; a keyboard report (0x01) names M1 or M2 while Fn
@@ -460,7 +488,7 @@ pub fn fn_layer_trigger(
     }
     let current = match report[0] {
         FUNCTION_REPORT => {
-            *fn_pressed = report[1] == FUNCTION_PRESSED;
+            *fn_pressed = fn_report(device, report) == FnReport::Fn(true);
             if *fn_pressed {
                 match report[2] {
                     M3_USAGE => Some(Slot::M3),

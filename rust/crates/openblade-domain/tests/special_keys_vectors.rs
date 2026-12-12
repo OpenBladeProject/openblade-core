@@ -9,8 +9,8 @@
 use openblade_domain::{
     function_row::Device,
     special_keys::{
-        SLOT_COUNT, Slot, Suppression, default_laptop_trigger, fn_layer_trigger, parse_shortcut,
-        raw_keyboard_trigger, should_override,
+        FnReport, SLOT_COUNT, Slot, Suppression, default_laptop_trigger, fn_layer_trigger,
+        fn_report, parse_shortcut, raw_keyboard_trigger, should_override,
     },
 };
 use serde_json::Value;
@@ -181,6 +181,69 @@ fn hid_rows_match_managed() {
                 fn_pressed,
                 want["fn"].as_bool().unwrap(),
                 "{name} fn {index}"
+            );
+        }
+    }
+}
+
+/// The hid rows record managed `RazerBladeSpecialKeyRawHidInput`'s Fn, which
+/// keeps its last value over a report it cannot read. Folding `fn_report`
+/// the same way gives the same Fn after every report, on every device.
+#[test]
+fn hid_rows_read_fn_through_fn_report() {
+    for row in section("hid") {
+        let name = text(&row["name"]);
+        let device = device(text(&row["device"]));
+        let mut fn_pressed = false;
+        let reports = row["reports"].as_array().unwrap();
+        for (index, (report, want)) in reports
+            .iter()
+            .zip(row["expect"].as_array().unwrap())
+            .enumerate()
+        {
+            if let FnReport::Fn(held) = fn_report(device, &hex(text(report))) {
+                fn_pressed = held;
+            }
+            assert_eq!(
+                fn_pressed,
+                want["fn"].as_bool().unwrap(),
+                "{name} fn {index}"
+            );
+        }
+    }
+}
+
+/// Managed `FunctionKeyObservation.Observe`: only a function report of a
+/// named model speaks, and one too short to read makes Fn unknown.
+#[test]
+fn fn_report_tells_a_short_function_report_from_any_other() {
+    for device in [Device::Rz09_0581, Device::Rz09_0528] {
+        let device = Some(device);
+        assert_eq!(fn_report(device, &[0x04, 0x0A, 0x00]), FnReport::Fn(true));
+        assert_eq!(
+            fn_report(device, &[0x04, 0x0A, 0x03, 0x00]),
+            FnReport::Fn(true)
+        );
+        assert_eq!(fn_report(device, &[0x04, 0x00, 0x00]), FnReport::Fn(false));
+        assert_eq!(fn_report(device, &[0x04, 0x0B, 0x00]), FnReport::Fn(false));
+        assert_eq!(fn_report(device, &[0x04]), FnReport::Unreadable);
+        assert_eq!(fn_report(device, &[0x04, 0x0A]), FnReport::Unreadable);
+        for other in [
+            &[][..],
+            &[0x01],
+            &[0x01, 0x0A],
+            &[0x01, 0x0A, 0x00],
+            &[0x05, 0x0A, 0x00],
+        ] {
+            assert_eq!(fn_report(device, other), FnReport::Ignored, "{other:?}");
+        }
+    }
+    for device in [None, Some(Device::Rz09_0484)] {
+        for report in [&[0x04, 0x0A, 0x00][..], &[0x04, 0x0A], &[0x04]] {
+            assert_eq!(
+                fn_report(device, report),
+                FnReport::Ignored,
+                "{device:?} {report:?}"
             );
         }
     }
