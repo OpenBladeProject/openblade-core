@@ -31,7 +31,13 @@ const STEP_LIMIT: Duration = Duration::from_secs(8);
 pub(in crate::session_native) struct BrightnessPort<R = Route> {
     slot: Mutex<Slot<R>>,
     idle: Condvar,
+    /// Told whether a route is published after each publication and
+    /// withdrawal, and at once when it registers. It runs under this lock,
+    /// never under the slot's, so it sees the changes in order.
+    watcher: Mutex<Option<Watcher>>,
 }
+
+type Watcher = Box<dyn Fn(bool) + Send + Sync>;
 
 struct Slot<R> {
     route: Option<R>,
@@ -46,6 +52,7 @@ impl<R> Default for BrightnessPort<R> {
                 running: 0,
             }),
             idle: Condvar::new(),
+            watcher: Mutex::new(None),
         }
     }
 }
@@ -73,12 +80,13 @@ pub(in crate::session_native) enum StepOutcome {
 }
 
 /// Withdraws the route when dropped; `withdraw` also waits for running steps.
-pub(super) struct Publication<R = Route>(Arc<BrightnessPort<R>>);
+pub(in crate::session_native) struct Publication<R = Route>(Arc<BrightnessPort<R>>);
 
 impl<R> Drop for Publication<R> {
     fn drop(&mut self) {
         // A key must not reach a drained owner.
         self.0.slot().route = None;
+        self.0.tell();
     }
 }
 
@@ -112,15 +120,33 @@ impl<R> BrightnessPort<R> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn publish(self: &Arc<Self>, route: R) -> Publication<R> {
+    pub(in crate::session_native) fn publish(self: &Arc<Self>, route: R) -> Publication<R> {
         self.slot().route = Some(route);
+        self.tell();
         Publication(Arc::clone(self))
     }
 
     /// Whether a route is published.
-    #[cfg(test)]
-    pub(super) fn published(&self) -> bool {
+    pub(in crate::session_native) fn published(&self) -> bool {
         self.slot().route.is_some()
+    }
+
+    fn watcher(&self) -> MutexGuard<'_, Option<Watcher>> {
+        self.watcher.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tell `watcher` whether a route is published, now and after every
+    /// change; it replaces an earlier one.
+    pub(in crate::session_native) fn watch(&self, watcher: Watcher) {
+        let mut slot = self.watcher();
+        watcher(self.published());
+        *slot = Some(watcher);
+    }
+
+    fn tell(&self) {
+        if let Some(watcher) = &*self.watcher() {
+            watcher(self.published());
+        }
     }
 
     /// A copy of the published route, counted as running until the guard

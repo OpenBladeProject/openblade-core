@@ -12,10 +12,13 @@
 //! display usage reports `Unsupported`, never `NotSubmitted`, so the
 //! executor selects no WMI route.
 //!
-//! A no-op behind a suppressed key would swallow it. The admission keeps Fn
-//! unknown in this stage, so the policy suppresses no fresh press and these
-//! effects are unreachable in the installed role.
-use openblade_domain::function_row::Action;
+//! A no-op behind a suppressed key would swallow it, leaving neither the
+//! action nor the key. `performable` is therefore the one place that says
+//! which actions this build can perform now; the admission puts it in every
+//! observation and the policy suppresses no other key. An effect that
+//! becomes real registers its actions there. The no-ops below are reached
+//! only by a press admitted before its action stopped being performable.
+use openblade_domain::function_row::{Action, Actions};
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
     function_row_hook::executor::{
@@ -25,6 +28,35 @@ use openblade_platform_windows::{
 
 #[cfg(openblade_function_row_brightness)]
 use super::display_brightness::KeyEffects;
+
+/// The actions this build performs now. Only the display brightness keys
+/// have an effect, and only with the brightness write built and while the
+/// Display endpoint publishes its route (`display_routed`); without the
+/// route they report `Unsupported`.
+pub(crate) fn performable(display_routed: bool) -> Actions {
+    if cfg!(openblade_function_row_brightness) && display_routed {
+        Actions::NONE
+            .with(Action::DisplayBrightnessDown)
+            .with(Action::DisplayBrightnessUp)
+    } else {
+        Actions::NONE
+    }
+}
+
+/// Keep the admission's performable set in step with the Display endpoint's
+/// route, from its current state on.
+#[cfg(openblade_function_row_brightness)]
+pub(crate) fn watch<R>(
+    admission: &std::sync::Arc<super::Admission>,
+    port: &crate::session_native::display_query::BrightnessPort<R>,
+) {
+    let admission = std::sync::Arc::downgrade(admission);
+    port.watch(Box::new(move |routed| {
+        if let Some(admission) = admission.upgrade() {
+            admission.set_performable(performable(routed));
+        }
+    }));
+}
 
 pub(crate) struct StageEffects {
     noted: u16,

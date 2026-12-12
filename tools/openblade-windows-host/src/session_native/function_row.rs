@@ -87,6 +87,11 @@ pub(super) async fn run(
     #[cfg(openblade_function_row_brightness)] brightness: Arc<super::display_query::BrightnessPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
+    // Only keys whose action this build can perform now are suppressed.
+    #[cfg(openblade_function_row_brightness)]
+    effects::watch(&admission, &brightness);
+    #[cfg(not(openblade_function_row_brightness))]
+    admission.set_performable(effects::performable(false));
     let directory = super::user_environment::local_app_data()?.join(DIRECTORY);
     let session = origin.session;
     #[cfg(openblade_function_row_brightness)]

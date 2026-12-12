@@ -9,7 +9,7 @@ use std::{
 };
 
 use openblade_domain::function_row::{
-    Action, Backend, Device, Lifecycle, Observation, Phase, PrimaryMode, Status, Stroke,
+    Action, Actions, Backend, Device, Lifecycle, Observation, Phase, PrimaryMode, Status, Stroke,
     WindowsHook,
 };
 use openblade_platform_windows::{
@@ -22,6 +22,7 @@ use tokio::sync::watch;
 use super::{
     Retire, Signals, Timing,
     admission::{Admission, DriverMode, LEASE, Projection, Sink, publish_status},
+    effects,
     host::{Hooks, RETRY, Retirement, Running, Supervisor},
     ownership::{Guard, Journal, JournalGuard},
     preference::{FilePreference, Preference, Unreadable, parse},
@@ -224,9 +225,17 @@ impl Sink for Recorder {
     }
 }
 
+/// An attached admission whose effects can perform every action, so the
+/// policy's other conditions decide.
 fn attached() -> (Admission, Recorder) {
-    let admission = Admission::default();
+    let (admission, recorder) = attached_performing(Actions::ALL);
+    (Arc::into_inner(admission).unwrap(), recorder)
+}
+
+fn attached_performing(performable: Actions) -> (Arc<Admission>, Recorder) {
+    let admission = Arc::new(Admission::default());
     let recorder = Recorder::default();
+    admission.set_performable(performable);
     admission.attach(Box::new(recorder.clone()));
     recorder.take();
     (admission, recorder)
@@ -352,6 +361,7 @@ fn active_driver_mode_admits(model: &str, device: Device) {
             fn_pressed: Some(false),
             primary_mode: Some(PrimaryMode::MultimediaKeys),
             lifecycle: Lifecycle::Active,
+            performable: Actions::ALL,
         }
     );
     let mut policy = WindowsHook::default();
@@ -443,7 +453,7 @@ fn freshness_bounds_the_admission_and_renewal_extends_only_a_known_status() {
     assert_eq!(
         recorder.last(),
         Some(Published::Observation(
-            projection.observation(None, None),
+            projection.observation(None, None, Actions::ALL),
             start + Duration::from_millis(5) + LEASE
         ))
     );
@@ -657,6 +667,17 @@ fn hook_decides(rig: &Rig, scan_code: u16) -> (bool, Option<Action>) {
 
 #[test]
 fn the_installed_hook_admits_a_brightness_key_only_while_the_shared_observer_knows_fn() {
+    // Effects that perform every action show what Fn decides; this build's
+    // own effects show what it decides here. A build without the brightness
+    // write cannot step the panel, so it passes the key through.
+    fn_decides_the_brightness_key(Actions::ALL, true);
+    fn_decides_the_brightness_key(
+        effects::performable(true),
+        cfg!(openblade_function_row_brightness),
+    );
+}
+
+fn fn_decides_the_brightness_key(performable: Actions, performed: bool) {
     use openblade_platform_windows::reactive_input::{Event as Input, Hid, Report, Reset};
     const DISPLAY_BRIGHTNESS_UP: u16 = 0x43;
     let report = |bytes: &[u8]| {
@@ -672,6 +693,7 @@ fn the_installed_hook_admits_a_brightness_key_only_while_the_shared_observer_kno
         admission: Admission::observing(Arc::clone(&function_key)),
         ..Rig::new()
     };
+    rig.admission.set_performable(performable);
     rig.status("RZ09-0528", now);
     assert!(!function_key.wanted_by(Reader::FunctionRow));
     let mut supervisor = rig.supervisor(local, record);
@@ -684,7 +706,11 @@ fn the_installed_hook_admits_a_brightness_key_only_while_the_shared_observer_kno
 
     // The observer starts with Fn released: multimedia mode admits the key.
     let generation = function_key.started();
-    let admitted = (true, Some(Action::DisplayBrightnessUp));
+    let admitted = if performed {
+        (true, Some(Action::DisplayBrightnessUp))
+    } else {
+        (false, None)
+    };
     assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), admitted);
     // Fn held is the F-key layer.
     function_key.observe(generation, &report(&[0x04, 0x0A, 0x00]));
@@ -734,6 +760,99 @@ fn the_installed_hook_admits_a_brightness_key_only_while_the_shared_observer_kno
     // Deselecting the hook no longer asks for Fn.
     rig.admission.select(None);
     assert!(!function_key.wanted_by(Reader::FunctionRow));
+}
+
+const ROW: [(u16, Action); 12] = [
+    (0x3b, Action::VolumeMute),
+    (0x3c, Action::VolumeDown),
+    (0x3d, Action::VolumeUp),
+    (0x3e, Action::Project),
+    (0x3f, Action::PreviousTrack),
+    (0x40, Action::PlayPause),
+    (0x41, Action::NextTrack),
+    (0x42, Action::DisplayBrightnessDown),
+    (0x43, Action::DisplayBrightnessUp),
+    (0x44, Action::KeyboardBrightnessDown),
+    (0x57, Action::KeyboardBrightnessUp),
+    (0x58, Action::PrintScreen),
+];
+
+/// Every key of the row in every Fn layer of both primary modes, with Driver
+/// mode active and the hook selected: a key is suppressed exactly when it is
+/// on its media layer and `expected` can perform its action.
+fn only_performable_keys_suppress(admission: &Admission, recorder: &Recorder, expected: Actions) {
+    let now = Instant::now();
+    for (primary, multimedia) in [(json!(0), false), (json!(1), true)] {
+        for fn_held in [false, true] {
+            admission.observe_fn(Some(fn_held));
+            admission.observe(
+                Projection::of(&verified("RZ09-0581", json!(true), primary.clone())),
+                now + LEASE,
+            );
+            let Some(Published::Observation(observation, _)) = recorder.last() else {
+                panic!("published");
+            };
+            let media_layer = multimedia != fn_held;
+            for (scan_code, action) in ROW {
+                let mut policy = WindowsHook::default();
+                let decision = policy.handle(
+                    Stroke {
+                        scan_code,
+                        down: true,
+                    },
+                    false,
+                    observation,
+                );
+                let suppress = media_layer && expected.contains(action);
+                assert_eq!(
+                    decision.suppress, suppress,
+                    "{action:?} {primary} {fn_held}"
+                );
+                assert_eq!(
+                    decision.event.map(|event| event.action),
+                    suppress.then_some(action),
+                    "{action:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn only_keys_this_build_can_perform_are_suppressed() {
+    // Before the effects say anything, nothing is performable.
+    let (admission, recorder) = attached_performing(Actions::NONE);
+    admission.select(Some(Backend::WindowsHook));
+    only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+    // Function row alone and beside display automation: no effect at all.
+    #[cfg(not(openblade_function_row_brightness))]
+    for routed in [false, true] {
+        admission.set_performable(effects::performable(routed));
+        only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+    }
+    // Beside the brightness write: the display keys, exactly while the Display
+    // endpoint publishes its route.
+    #[cfg(openblade_function_row_brightness)]
+    {
+        use crate::session_native::display_query::BrightnessPort;
+        let display = Actions::NONE
+            .with(Action::DisplayBrightnessDown)
+            .with(Action::DisplayBrightnessUp);
+        let port = Arc::new(BrightnessPort::<()>::default());
+        effects::watch(&admission, &port);
+        only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+        let publication = port.publish(());
+        only_performable_keys_suppress(&admission, &recorder, display);
+        drop(publication);
+        only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+        // A route published before the watch counts at once.
+        let port = Arc::new(BrightnessPort::<()>::default());
+        let publication = port.publish(());
+        effects::watch(&admission, &port);
+        only_performable_keys_suppress(&admission, &recorder, display);
+        drop(publication);
+        only_performable_keys_suppress(&admission, &recorder, Actions::NONE);
+    }
 }
 
 #[test]

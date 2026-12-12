@@ -16,7 +16,7 @@ use std::{
 };
 
 use openblade_domain::function_row::{
-    Backend, Device, Lifecycle, Observation, PrimaryMode, Status,
+    Actions, Backend, Device, Lifecycle, Observation, PrimaryMode, Status,
 };
 use openblade_platform_windows::function_row_hook::HookControl;
 
@@ -88,6 +88,7 @@ impl Projection {
         self,
         backend: Option<Backend>,
         fn_pressed: Option<bool>,
+        performable: Actions,
     ) -> Observation {
         Observation {
             exact_device: self.device,
@@ -100,6 +101,7 @@ impl Projection {
             fn_pressed,
             primary_mode: self.primary,
             lifecycle: Lifecycle::Active,
+            performable,
         }
     }
 }
@@ -128,6 +130,9 @@ struct State {
     backend: Option<Backend>,
     /// The Fn observer's last word: unknown until it reports.
     fn_pressed: Option<bool>,
+    /// What the effects can perform now (`effects::performable`); none until
+    /// they say.
+    performable: Actions,
     sink: Option<Box<dyn Sink>>,
 }
 
@@ -138,7 +143,10 @@ impl State {
         };
         match (self.status, self.valid_until) {
             (Some(status), Some(until)) => {
-                sink.publish(status.observation(self.backend, self.fn_pressed), until);
+                sink.publish(
+                    status.observation(self.backend, self.fn_pressed, self.performable),
+                    until,
+                );
             }
             _ => sink.invalidate(),
         }
@@ -255,6 +263,15 @@ impl Admission {
     #[cfg(test)]
     pub(crate) fn fn_pressed(&self) -> Option<bool> {
         self.state().fn_pressed
+    }
+
+    /// What the effects can perform now. Every other key passes through.
+    pub(crate) fn set_performable(&self, performable: Actions) {
+        let mut state = self.state();
+        if state.performable != performable {
+            state.performable = performable;
+            state.push();
+        }
     }
 
     /// Fn as the observer last reported it.
