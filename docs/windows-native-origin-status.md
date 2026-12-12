@@ -405,13 +405,29 @@ The published records `RetainEvidence` keeps (`package.bin`,
 `startup-owner.bin`, `origin.bin`) are opened right after their publication,
 and the `app` folder is pinned right after it is created, all before the
 frontier write. `RetainEvidence` runs after the frontier write and opens
-nothing by name, so a hold can no longer fail Begin once the frontier or
-selection exists. A user can still make Begin fail before then: by holding
-the epoch or `app` folder when Begin creates it, by holding one of those
-records in the short time between its publication and Begin's open, or by
-holding any publication (`package.bin`, `startup-owner.bin`,
-`startup-policy.bin`, `attempts\custody.lock`, `origin.bin`,
-`Provisional.bin`) as bounded contention.
+nothing by name, so a hold on an evidence file or on a record it keeps can no
+longer fail Begin once the frontier exists. A hold on `current.bin` still
+can. Begin reads `current.bin` back by name right after publishing it, so a
+user who holds it sharing nothing at that moment fails Begin after the
+selection, and every retry needs explicit recovery. That is the same kind of
+failure as the held readable records in
+[What a standard user can still delay](#what-a-standard-user-can-still-delay).
+Closing it would need `Publish` to return a handle on the published file.
+
+A user can still make Begin fail before its frontier write:
+
+- by holding the epoch or `app` folder when Begin creates it;
+- by holding the `attempts` folder between its creation and the pin that
+  publishes `attempts\custody.lock`;
+- by holding one of the kept records between its publication and Begin's
+  open of it. The gap is short, but a holder that keeps retrying wins it
+  nearly every time;
+- by holding any publication (`package.bin`, `startup-owner.bin`,
+  `startup-policy.bin`, `attempts\custody.lock`, `origin.bin`,
+  `Provisional.bin`) as bounded contention.
+
+Only the first of these, and a held `package.bin` publication, leave a
+preparation that stopped before `package.bin`.
 
 What a later Begin does with an abandoned preparation depends on where it
 stopped:

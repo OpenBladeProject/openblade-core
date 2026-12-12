@@ -1841,6 +1841,57 @@ public sealed class WindowsNativeEpochTests
         }
     }
 
+    // RetainEvidence checks every handle Begin kept again, so an entry that
+    // changed after Begin opened it fails Begin there. Once the frontier
+    // exists, a kept file gains a second hard link, so it is no longer the
+    // record's only link, or the app folder gets a DACL Begin never gave it.
+    [Theory]
+    [InlineData("roles.bin")]
+    [InlineData("origin.bin")]
+    [InlineData("app")]
+    public async Task RetainEvidenceRefusesAKeptEntryThatChangedAfterItsOpen(string name)
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await Package(files);
+        string link = Path.Combine(Path.GetDirectoryName(files.Root)!, Guid.NewGuid().ToString("N") + ".link");
+        var reached = new List<NativeEpochBoundary>();
+        DirectoryInfo? app = null;
+        System.Security.AccessControl.DirectorySecurity? original = null;
+        try
+        {
+            Assert.ThrowsAny<Exception>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid(), testCrashBoundary: boundary =>
+            {
+                reached.Add(boundary);
+                if (boundary == NativeEpochBoundary.FrontierWritten)
+                {
+                    string epoch = Directory.EnumerateDirectories(files.Root).Single(p => Path.GetFileName(p) != "owner");
+                    if (name == "app")
+                    {
+                        app = new DirectoryInfo(Path.Combine(epoch, name));
+                        original = System.IO.FileSystemAclExtensions.GetAccessControl(app);
+                        // An added ACE that children do not inherit, so only the
+                        // folder itself differs.
+                        var changed = System.IO.FileSystemAclExtensions.GetAccessControl(app);
+                        changed.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                            new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null),
+                            System.Security.AccessControl.FileSystemRights.Modify, System.Security.AccessControl.AccessControlType.Allow));
+                        System.IO.FileSystemAclExtensions.SetAccessControl(app, changed);
+                    }
+                    else if (!CreateHardLinkW(link, Path.Combine(epoch, name), 0))
+                    { throw new InvalidOperationException("The test link could not be created.", new System.ComponentModel.Win32Exception()); }
+                }
+            }));
+            Assert.Contains(NativeEpochBoundary.SelectionPublished, reached);
+            Assert.DoesNotContain(NativeEpochBoundary.EvidenceRetained, reached);
+            Assert.True(name == "app" ? original is not null : File.Exists(link));
+        }
+        finally
+        {
+            File.Delete(link);
+            if (app is not null && original is not null) { System.IO.FileSystemAclExtensions.SetAccessControl(app, original); }
+        }
+    }
+
     // The review's follow-up on #1062: a holder that keeps a record
     // RetainEvidence retains (package.bin, startup-owner.bin, origin.bin), or
     // the app folder once the package is written, open sharing nothing. Begin
@@ -2251,6 +2302,10 @@ public sealed class WindowsNativeEpochTests
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share,
         nint security, uint creation, uint flags, nint template);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CreateHardLinkW(string fileName, string existingFileName, nint security);
 
     private sealed class EmptyLease : IDisposable { public void Dispose() { } }
 }
