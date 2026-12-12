@@ -1648,6 +1648,102 @@ public sealed class WindowsNativeEpochTests
         Preserved(files, abandoned, before);
     }
 
+    // One change to an otherwise superseded preparation (#1062) keeps it
+    // fenced. Each case breaks exactly one check: a changed record that other
+    // records commit to is re-chained, so origin.bin, Provisional.bin and the
+    // policy's origin digest still agree and only the field under test differs.
+    [Theory]
+    [InlineData("epoch-reservation")]
+    [InlineData("app-reservation")]
+    [InlineData("attempts-reservation")]
+    [InlineData("custody-lock")]
+    [InlineData("owner-epoch")]
+    [InlineData("policy-epoch")]
+    [InlineData("policy-service")]
+    [InlineData("policy-startup")]
+    [InlineData("policy-origin-digest")]
+    [InlineData("origin-phase")]
+    [InlineData("origin-epoch")]
+    [InlineData("origin-ordinal")]
+    [InlineData("origin-predecessor")]
+    [InlineData("origin-installation")]
+    [InlineData("origin-package")]
+    [InlineData("origin-request")]
+    [InlineData("origin-service")]
+    [InlineData("origin-agent")]
+    [InlineData("origin-owner")]
+    [InlineData("provisional")]
+    [InlineData("verification.bin")]
+    [InlineData("release.json")]
+    [InlineData("release.sig")]
+    [InlineData("package.bin")]
+    [InlineData("package.exe")]
+    [InlineData(@"app\OpenBlade.Service.exe")]
+    [InlineData(@"app\OpenBlade.SessionAgent.exe")]
+    public async Task OneChangeToAnOtherwiseSupersededPreparationStillFences(string tamper)
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await Package(files);
+        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid(), testCrashBoundary:
+            reached => { if (reached == NativeEpochBoundary.PhaseWritten) { throw new IOException("abandoned preparation"); } }));
+        string directory = Directory.EnumerateDirectories(files.Root).Single(p => Path.GetFileName(p) != "owner");
+        string epoch = Path.GetFileName(directory);
+        byte[] Read(string name) => File.ReadAllBytes(Path.Combine(directory, name));
+        void Put(string name, byte[] bytes) => File.WriteAllBytes(Path.Combine(directory, name), bytes);
+        string[] Policy() => NativeCanonical.ParseLines(Read("startup-policy.bin"), "OpenBlade.NativeStartupPolicy.v1", 5);
+        void PutPolicy(string[] fields) => Put("startup-policy.bin", NativeCanonical.Lines("OpenBlade.NativeStartupPolicy.v1", fields));
+        void Rechain(Func<NativeEpochRecord, NativeEpochRecord> change)
+        {
+            byte[] origin = change(NativeEpochRecord.Parse(Read("origin.bin"))).Encode();
+            Put("origin.bin", origin); Put("Provisional.bin", origin);
+            string[] policy = Policy(); policy[1] = NativeCanonical.Digest(origin); PutPolicy(policy);
+        }
+        // A value of the same shape that differs from the one written.
+        static string Differ(string value) => (value[0] == 'a' ? "b" : "a") + value[1..];
+        void Flip(string name) { byte[] bytes = Read(name); bytes[^1] ^= 1; Put(name, bytes); }
+        string[] fields;
+        switch (tamper)
+        {
+            case "epoch-reservation": File.WriteAllBytes(directory + ".reserved", [1]); break;
+            case "app-reservation": Put("app.reserved", [1]); break;
+            case "attempts-reservation": Put("attempts.reserved", [1]); break;
+            case "custody-lock": Put(@"attempts\custody.lock", NativeCanonical.Lines("OpenBlade.NativeServiceCustody.v1", Differ(epoch))); break;
+            case "owner-epoch":
+                byte[] owner = (NativeStartupOwner.Parse(Read("startup-owner.bin")) with { Epoch = Differ(epoch) }).Encode();
+                Put("startup-owner.bin", owner);
+                Rechain(r => r with { Owner = NativeCanonical.Digest(owner) });
+                break;
+            case "policy-epoch": fields = Policy(); fields[0] = Differ(fields[0]); PutPolicy(fields); break;
+            case "policy-service": fields = Policy(); fields[2] = Differ(fields[2]); PutPolicy(fields); break;
+            case "policy-startup":
+                fields = Policy();
+                fields[3] = fields[3] == "service-metadata-only-v1" ? "service-hardware-compile-check" : "service-metadata-only-v1";
+                PutPolicy(fields);
+                break;
+            case "policy-origin-digest": fields = Policy(); fields[1] = Differ(fields[1]); PutPolicy(fields); break;
+            case "origin-phase": Rechain(r => r with { Phase = NativeEpochPhase.Unresolved }); break;
+            case "origin-epoch": Rechain(r => r with { Epoch = Differ(r.Epoch) }); break;
+            case "origin-ordinal": Rechain(r => r with { Ordinal = 2 }); break;
+            case "origin-predecessor": Rechain(r => r with { Predecessor = Differ(r.Predecessor) }); break;
+            case "origin-installation": Rechain(r => r with { Installation = Differ(r.Installation) }); break;
+            case "origin-package": Rechain(r => r with { Package = Differ(r.Package) }); break;
+            case "origin-request": Rechain(r => r with { Request = Differ(r.Request) }); break;
+            case "origin-service": Rechain(r => r with { ServiceId = Differ(r.ServiceId) }); break;
+            case "origin-agent": Rechain(r => r with { AgentId = Differ(r.AgentId) }); break;
+            case "origin-owner": Rechain(r => r with { Owner = Differ(r.Owner) }); break;
+            case "provisional":
+                var provisional = NativeEpochRecord.Parse(Read("origin.bin"));
+                Put("Provisional.bin", (provisional with { Request = Differ(provisional.Request) }).Encode());
+                break;
+            default: Flip(tamper); break;
+        }
+        var before = AbandonedPreparation(files, out _);
+        Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory,
+            Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())).Reason);
+        Assert.Null(files.ReadCurrent());
+        Preserved(files, epoch, before);
+    }
+
     [Fact]
     public async Task UpgradeStillPassesAnAbandonedPreparation()
     {
