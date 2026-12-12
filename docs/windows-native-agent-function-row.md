@@ -243,11 +243,24 @@ Managed `FunctionRowActionExecutor` sends the media keys, Win+P and Print
 Screen through `SendInput`, steps keyboard brightness and holds the
 display-brightness usage through Service commands, and falls back to WMI
 brightness with the Tray OSD. The native role does each the same way
-(`effects.rs`). Its pump goes on after a failure, as managed's does, so an
-action that submitted nothing reports `Unsupported` and records one
-`ActionNotApplied` diagnostic per run of the same failure. An action that may
-have been submitted reports `PossiblySubmitted`, which retires the hook run
-uncleanly; nothing is retried or replayed.
+(`effects.rs`). Its pump goes on after a failure, as managed's does: an
+action that did not take effect reports `Unsupported` and records one
+`ActionNotApplied` diagnostic per run of the same failure, and nothing is
+retried or replayed.
+
+Only output this hook run is left owning and cannot resolve retires the run
+uncleanly (`PossiblySubmitted`), so that no hook is installed again in this
+Agent:
+
+- a sequence `SendInput` inserted only in part, which may have left a key down
+  with no release;
+- a display usage whose release may have been sent without confirmation, or
+  whose release was never confirmed by the end of the run (the hold the
+  executor still records).
+
+Doubt that another owner latches does not retire the run. The Service owns a
+written request it may have applied, and the Display endpoint's recovery
+record owns a WMI step it may have submitted.
 
 ### Injected keys
 
@@ -272,7 +285,8 @@ and extra information zero, and `KEYEVENTF_EXTENDEDKEY` only for managed's
 
 `service.rs` sends each request on the action worker's thread over the
 Agent's report channel to the installed Service, with the Service generation
-acquired when the hook run starts, a fresh request id, and the same peer
+acquired when the hook run starts (the hook starts routing once it is, or
+after two seconds), a fresh request id, and the same peer
 verification and reply bound (eleven seconds plus one frame) as the other
 Agent requests. The Service keeps the HID handle and its own per-write
 admission; the Agent opens no device.
@@ -280,7 +294,9 @@ admission; the Agent opens no device.
 - **Keyboard brightness.** `stepKeyboardBrightness` with direction Decrease
   (0) or Increase (1) and lifetime `UntilPowerSourceChange` (0), as
   `AdjustKeyboardBrightnessAsync` sends it. Stored and Applied confirm it, as
-  managed `EnsureAccepted` does.
+  managed `EnsureAccepted` does. Any other outcome ends the step with its
+  notice and the run goes on: a step leaves nothing held, and the Service
+  latches its own doubt about a write it may have made.
 - **Display brightness usage.** `setDisplayBrightnessHidUsage` with Increment
   (0x6F), Decrement (0x70) or Released (0). As in
   `ExecuteDisplayBrightnessAsync`, only Applied holds or releases the usage,
@@ -296,17 +312,21 @@ What a request came to is decided from where its exchange stopped:
 | --- | --- | --- | --- |
 | Stored | Confirmed | possibly held | possibly sent |
 | Applied | Confirmed | held | released |
-| Blocked | not applied | WMI route | still owed |
-| Failed | not applied | possibly held | possibly sent |
-| Refused (`success: false`) | not applied | possibly held | possibly sent |
-| Not sent (no verified peer, connect failure, stopping run) | not applied | not applied | still owed |
-| Written without a verified reply | possibly applied | possibly held | possibly sent |
+| Blocked | ended | WMI route | still owed |
+| Failed | ended, may be applied | possibly held | possibly sent |
+| Refused (`success: false`) | ended, may be applied | possibly held | possibly sent |
+| Not sent (no verified peer, connect failure, stopping run) | ended, not applied | ended, not applied | still owed |
+| Written without a verified reply | ended, may be applied | possibly held | possibly sent |
 
-"Not applied" reports `Unsupported` and "possibly" reports
-`PossiblySubmitted`. A possibly held usage is released once when the run
-resets, as managed neutralizes it; a possibly sent release is never sent
-again. A stopping run withdraws a press or a keyboard step before its write,
-but still sends a release.
+"Ended" reports `Unsupported` and the run goes on; "may be applied" is the
+Service's doubt to resolve, and the Agent never resends the step. A possibly
+held usage is released at once, as managed
+`TryNeutralizeIndeterminatePressAsync` does, and the run goes on once that
+release is confirmed. A release that was not sent stays owed to the key's
+release and then the run's reset, and its repeats refresh nothing meanwhile.
+A possibly sent release is never sent again, and retires the run. A stopping
+run withdraws a press or a keyboard step before its write, but still sends a
+release.
 
 ### Display brightness
 
@@ -361,9 +381,10 @@ Two choices are stricter than managed, which checks neither:
   The read that resolves it restores what the step found: a manual hold stays
   and nothing is scheduled, and without one automation resumes. (After a
   restart the record no longer shows which pause was the step's, so that read
-  resumes as after a manual write.) The action reports `PossiblySubmitted`,
-  so the hook run retires uncleanly. A poisoned recovery or gate lock fails
-  the step the same way.
+  resumes as after a manual write.) The action reports `Unsupported` and
+  ends that press's repeats; the hook run goes on, because the pause, not the
+  hook, holds the doubt. A poisoned recovery or gate lock or a lost worker
+  fails the step the same way, and every later write with it.
 
 The rest follow managed:
 
@@ -375,7 +396,10 @@ The rest follow managed:
   checkpoint.
 - Typematic repeats are coalesced into the running action of the same key
   (`function_row_hook`), so a held key never fills the 32-slot queue while a
-  step runs. The next repeat after the step queues the next step; managed's
+  step runs. A key held behind another key's slow action queues its repeats
+  only while twelve slots stay free, one for each row key's release; the rest
+  are dropped, as managed's full pump drops them, and carry no pairing
+  obligation. The next repeat after the step queues the next step; managed's
   16-slot pump queues repeats behind it and drops them when full, so the
   native rate is the same up to one typematic interval per step. Managed
   still runs the repeats it queued after the key is released, up to 16 more
@@ -504,11 +528,9 @@ data directory and run the managed test.
   [Ownership](#ownership)).
 - The PageUp, Home, PageDown, End and Insert actions managed's executor also
   maps. Only RZ09-0484's Fn source produces them, and that row stays refused.
-- Two choices differ from managed. A press is not sent to a Service whose
-  status does not report the display usage Available, so it takes the WMI
-  route at once; managed asks and falls back on Blocked. A keyboard brightness
-  step written without a verified reply retires the hook run, where managed's
-  pump logs the error and goes on.
+- A press is not sent to a Service whose status does not report the display
+  usage Available, so it takes the WMI route at once; managed asks and falls
+  back on Blocked.
 - The performance shortcut notification, which needs the Fn+P decoder.
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior. The recorded default profile does not exercise it.
@@ -519,9 +541,15 @@ data directory and run the managed test.
 ## Known limits
 
 - No permanent retirement latch. A run that retires uncleanly blocks further
-  installs only for that supervisor. If a stop exceeds its two-second bound,
-  the role returns `TimedOut` and abandons the supervisor thread, which ends
-  when its OS calls return. A later role run starts a new supervisor; the
+  installs only for that supervisor. A stop withdraws every request not yet
+  written except a release, and waits for a written one. Its bound, 36
+  seconds, covers the worst wait: a written press, its neutralizing and key
+  releases failing to connect, and the reset's written release (two
+  exchanges of two plus thirteen seconds and two connections), plus two
+  seconds for the drain, the unhook and the reset. Beyond it the role returns
+  `TimedOut` and abandons the supervisor thread, which ends when its OS calls
+  return. The `canceled` store that withdraws requests is wiring between
+  the stop and the worker that only a live run exercises. A later role run starts a new supervisor; the
   in-process hook slot still refuses a second hook while the first holds it.
 - Idle cost. While the role runs, it re-verifies the origin every 500 ms and the
   supervisor wakes every 100 ms and checks the preference file's length and

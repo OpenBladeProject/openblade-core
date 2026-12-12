@@ -145,14 +145,17 @@ impl Reply {
 }
 
 /// Managed `StepKeyboardBrightnessAsync` with `EnsureAccepted`: Stored and
-/// Applied are done. Any answer, a refusal and an unsent request end the step
-/// there, as managed's pump goes on after the error. Only a request that may
-/// have been applied without an answer is `PossiblySubmitted`.
+/// Applied are done. Anything else ends the step there with its notice, and
+/// the run goes on, as managed's pump does after the error. That includes a
+/// Failed or refused answer and a written request with no verified reply,
+/// which the Service may have applied: a step leaves nothing held, and the
+/// Service owns and latches its own doubt about a write. Nothing is retried.
 pub(crate) fn keyboard_brightness(reply: Reply) -> (EffectOutcome<()>, Option<NotApplied>) {
     let outcome = match reply {
         Reply::Answered(STORED | APPLIED) => EffectOutcome::Confirmed(()),
-        Reply::Uncertain(_) => EffectOutcome::PossiblySubmitted,
-        Reply::Answered(_) | Reply::Refused | Reply::NotSent(_) => EffectOutcome::Unsupported,
+        Reply::Answered(_) | Reply::Refused | Reply::NotSent(_) | Reply::Uncertain(_) => {
+            EffectOutcome::Unsupported
+        }
     };
     (
         outcome,
@@ -276,10 +279,12 @@ impl Service for Unreachable {
 
 /// Run `work` with the installed Service as this thread's port, for the
 /// length of one hook run. The generation is acquired up front, so the first
-/// key does not hash the installed package inside its own budget.
+/// key does not hash the installed package inside its own budget; `primed`
+/// is told once that is done, so the hook can start routing after it.
 pub(crate) fn serve<R>(
     origin: &Arc<Origin>,
     canceled: Arc<AtomicBool>,
+    primed: impl FnOnce(),
     work: impl FnOnce(&mut dyn Service) -> R,
 ) -> R {
     let authority = WindowsInstalledServiceAuthority::from_agent(Arc::clone(origin));
@@ -291,12 +296,16 @@ pub(crate) fn serve<R>(
             let mut channel = ReportChannel::new(Some(&authority));
             // A Service that is not running yet is acquired by the first request.
             let _ = channel.prime();
+            primed();
             work(&mut Installed {
                 runtime,
                 channel,
                 canceled,
             })
         }
-        (Err(error), _) | (_, Err(error)) => work(&mut Unreachable(error.kind())),
+        (Err(error), _) | (_, Err(error)) => {
+            primed();
+            work(&mut Unreachable(error.kind()))
+        }
     }
 }

@@ -261,9 +261,12 @@ fn a_refused_step_is_unsupported_and_ends_that_press() {
 }
 
 #[test]
-fn an_uncertain_step_is_possibly_submitted_and_shows_nothing() {
+fn an_uncertain_step_shows_nothing_and_leaves_its_doubt_to_the_display_endpoint() {
+    // The Display endpoint pauses every brightness write until an explicit
+    // read resolves the step, so the run goes on (Unsupported) and only this
+    // press's repeats stop.
     let mut rig = Rig::new([StepOutcome::Uncertain]);
-    assert_eq!(rig.press(Decrease), EffectOutcome::PossiblySubmitted);
+    assert_eq!(rig.press(Decrease), EffectOutcome::Unsupported);
     assert_eq!(rig.repeat(Decrease), EffectOutcome::Unsupported);
     assert!(rig.tray.posts().is_empty());
     assert_eq!(

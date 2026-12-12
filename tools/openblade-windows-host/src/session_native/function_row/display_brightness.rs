@@ -161,8 +161,12 @@ impl KeyEffects {
                     possibly_submitted: false,
                 }),
             ),
+            // The Display endpoint's recovery record pauses every brightness
+            // write until an explicit read resolves the step (a poisoned lock
+            // or a lost worker fails every later write too), so the doubt is
+            // latched there: the run goes on, and this press's repeats stop.
             StepOutcome::Uncertain => (
-                EffectOutcome::PossiblySubmitted,
+                EffectOutcome::Unsupported,
                 Some(FunctionRowNotice::DisplayBrightnessNotApplied {
                     possibly_submitted: true,
                 }),

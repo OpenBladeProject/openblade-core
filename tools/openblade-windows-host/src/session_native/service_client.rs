@@ -452,7 +452,7 @@ pub(super) struct ReportChannel<'a> {
 /// every renewal, forever, so the connect has its own two-second bound and
 /// the reply `REPORT_REPLY_BUDGET`.
 #[cfg(openblade_agent_report_channel)]
-const REPORT_CONNECT_BUDGET: Duration = Duration::from_secs(2);
+pub(super) const REPORT_CONNECT_BUDGET: Duration = Duration::from_secs(2);
 /// A report may reconcile saved intent under the Service's
 /// `RECONCILE_BUDGET`, and the Service answers a reconciliation that has run
 /// even when it finished late, so the reply wait covers that budget and one

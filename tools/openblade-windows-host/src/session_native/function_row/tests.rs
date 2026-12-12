@@ -1463,3 +1463,14 @@ fn any_driver_journal_refuses_the_windows_hook() {
     assert_eq!(missing.inspect(), Journal::Clear);
     let _ = std::fs::remove_dir_all(directory);
 }
+
+#[test]
+fn the_stop_bound_covers_the_service_exchanges_a_stop_cannot_withdraw() {
+    use crate::session_native::service_client::{REPORT_CONNECT_BUDGET, REPORT_REPLY_BUDGET};
+    // A written press, its unsent neutralizing release, the key's unsent
+    // release and the reset's written release, then the hook's own retirement.
+    let exchange = REPORT_CONNECT_BUDGET + REPORT_REPLY_BUDGET;
+    let chain = exchange + REPORT_CONNECT_BUDGET + REPORT_CONNECT_BUDGET + exchange;
+    assert!(super::Timing::INSTALLED.retire >= chain + Duration::from_secs(2));
+    assert_eq!(super::Timing::INSTALLED.retire, Duration::from_secs(36));
+}

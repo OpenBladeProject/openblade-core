@@ -338,9 +338,10 @@ fn a_refused_input_goes_on_and_a_partial_one_may_have_left_a_key_down() {
 fn keyboard_brightness_steps_through_the_service_and_maps_each_reply() {
     let keys = Keys::new();
     let mut service = Scripted::default();
-    // Managed `EnsureAccepted`: Stored and Applied are done; any other answer,
-    // a refusal and an unsent request end the step and the run goes on. Only a
-    // written request without a verified reply may have been applied.
+    // Managed `EnsureAccepted`: Stored and Applied are done. Anything else ends
+    // the step with its notice and the run goes on, as managed's pump does,
+    // including a written request without a verified reply: the Service owns
+    // that doubt, and a step leaves nothing held.
     let vectors = [
         (Reply::Answered(STORED), EffectOutcome::Confirmed(()), None),
         (Reply::Answered(APPLIED), EffectOutcome::Confirmed(()), None),
@@ -366,7 +367,7 @@ fn keyboard_brightness_steps_through_the_service_and_maps_each_reply() {
         ),
         (
             Reply::Uncertain(io::ErrorKind::TimedOut),
-            EffectOutcome::PossiblySubmitted,
+            EffectOutcome::Unsupported,
             Some(NotApplied::RequestUncertain(io::ErrorKind::TimedOut)),
         ),
     ];
@@ -727,6 +728,31 @@ async fn an_exchange_reports_where_it_stopped() {
     .await;
     assert_eq!(reply, Reply::Answered(APPLIED));
     assert_eq!(read.unwrap()["usage"], 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_written_request_whose_reply_times_out_is_uncertain() {
+    let authority = Authority::live();
+    let mut channel = ReportChannel::new(Some(&authority));
+    let canceled = std::sync::atomic::AtomicBool::new(false);
+    let (client, mut server) = duplex(16_384);
+    let exchange = service::exchange(
+        &mut channel,
+        Request::KeyboardBrightness(Increase),
+        &canceled,
+        async || Ok(client),
+        |_: &DuplexStream| Ok((PID, 0)),
+    );
+    // The server reads the request and answers only after the reply budget.
+    let serving = async move {
+        let read = read_payload(&mut server).await.ok();
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        drop(server);
+        read
+    };
+    let (reply, read) = tokio::join!(exchange, serving);
+    assert!(read.is_some());
+    assert_eq!(reply, Reply::Uncertain(io::ErrorKind::TimedOut));
 }
 
 #[tokio::test(start_paused = true)]

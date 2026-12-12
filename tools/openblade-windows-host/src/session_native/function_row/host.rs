@@ -41,6 +41,9 @@ use crate::loaded_origin::Origin;
 
 /// The wait before another install attempt after a refusal or a clean run.
 pub(crate) const RETRY: Duration = Duration::from_secs(1);
+/// How long an install waits for the action worker to acquire its Service
+/// generation before the hook starts routing.
+const PRIME_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Retirement {
@@ -119,10 +122,14 @@ impl Hooks for WindowsHooks {
             admission.display_usage(),
             Arc::clone(&canceled),
         );
+        let (primed, ready) = std::sync::mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("OpenBlade function-row actions".into())
             .spawn(move || {
-                service::serve(&origin, requests, |service| {
+                let primed = move || {
+                    let _ = primed.send(());
+                };
+                service::serve(&origin, requests, primed, |service| {
                     let mut effects = StageEffects::new(
                         record,
                         Box::new(SendInputInjector),
@@ -136,6 +143,11 @@ impl Hooks for WindowsHooks {
                 });
             })
             .inspect_err(|_| admission.detach())?;
+        // Route keys only once the worker holds its Service generation, so the
+        // package check does not hold the queue while presses arrive. Past
+        // this bound the hook routes anyway, and the queue holds presses
+        // until the worker is ready.
+        let _ = ready.recv_timeout(PRIME_WAIT);
         let hook = match thread::Builder::new()
             .name("OpenBlade function-row hook".into())
             .spawn(move || hook.run(startup))
