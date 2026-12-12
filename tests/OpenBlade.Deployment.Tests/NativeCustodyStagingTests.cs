@@ -85,6 +85,39 @@ public sealed partial class ManagedMailboxCorrectionTests
         finally { holder?.Dispose(); RemoveFixture(files, root); }
     }
 
+    // A hold on Begin's first publication, package.bin, also fails Begin as
+    // bounded contention, but nothing in what it leaves names the package, so
+    // the preparation stays fenced until explicit recovery (#1062).
+    [Fact]
+    public async Task HeldPackageRecordInBeginLeavesAPreparationThatStillFences()
+    {
+        var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string root = files.Root;
+        AttributeOnlyOplock? holder = null;
+        try
+        {
+            using var package = await WindowsNativeEpochTests.Package(files);
+            int publications = 0;
+            files.RenamingForTests = temporary => { if (++publications == 1) { holder = new AttributeOnlyOplock(temporary, readHandle: true); } };
+            Exception? error = HeldOpen(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()));
+            files.RenamingForTests = null;
+            Assert.True(holder!.BreakRequested);
+            Exception failure = error is AggregateException aggregate ? aggregate.InnerExceptions[0] : error!;
+            Assert.StartsWith("The record was not published because a holder did not acknowledge an oplock break in time: ", failure.Message);
+            holder.Dispose();
+            string abandoned = Directory.EnumerateDirectories(root).Single(p => Path.GetFileName(p) != "owner");
+            Assert.False(File.Exists(Path.Combine(abandoned, "package.bin")));
+            Assert.True(File.Exists(Path.Combine(abandoned, "release.sig")));
+            var before = Directory.EnumerateFiles(abandoned, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
+            Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory,
+                Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())).Reason);
+            Assert.Null(files.ReadCurrent());
+            Assert.Equal(before.Keys.Order(StringComparer.Ordinal), Directory.EnumerateFiles(abandoned, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal));
+            foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
+        }
+        finally { holder?.Dispose(); RemoveFixture(files, root); }
+    }
+
     // Before its record's DACL is written, only a privileged principal can
     // open a staged file. Writing that DACL breaks such a holder's oplock as
     // the rename does, and is bounded the same way: the publication fails as

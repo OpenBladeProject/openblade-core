@@ -31,9 +31,11 @@ internal static class WindowsNativeRecoveryState
     // Caller retains the root and exclusive epoch writer. Null current is not an
     // invitation to reset counters, reservations, mappings or unknown history.
     // With an incoming package that needs no mailbox handoff, a first install's
-    // abandoned preparations of that identical package which stopped before
-    // their frontier write do not count as history (#1062): they are kept
-    // as they are, nothing reads them as authority, and they fence nothing.
+    // abandoned preparations of that identical package which stopped after
+    // package.bin and before their frontier write do not fence Begin or
+    // Setup's preflight (#1062). They are kept as they are and nothing reads
+    // them as authority, but managed custody still refuses them as unretired
+    // preparations (RequireSafe), as it does a folder an upgrade left behind.
     internal static NativeInstallationInspection Inspect(WindowsNativeEpochFiles files, IAuthenticatedNativePackage? incoming = null)
     {
         byte[]? selected = files.ReadCurrent();

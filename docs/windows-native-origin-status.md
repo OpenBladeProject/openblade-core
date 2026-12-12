@@ -399,9 +399,19 @@ checked read handle opens before the writer closes, and the handle
 owner, DACL, path, link and reparse checks as before, and `RetainEvidence`
 checks the kept handles again instead of reopening the files by name. A user
 can still read these files while Begin runs, but cannot open one sharing
-nothing. Only the published records (`package.bin`, `startup-owner.bin`,
-`startup-policy.bin`, `attempts\custody.lock`, `origin.bin`, `Provisional.bin`)
-can still fail Begin, as bounded contention.
+nothing.
+
+The published records `RetainEvidence` keeps (`package.bin`,
+`startup-owner.bin`, `origin.bin`) are opened right after their publication,
+and the `app` folder is pinned right after it is created, all before the
+frontier write. `RetainEvidence` runs after the frontier write and opens
+nothing by name, so a hold can no longer fail Begin once the frontier or
+selection exists. A user can still make Begin fail before then: by holding
+the epoch or `app` folder when Begin creates it, by holding one of those
+records in the short time between its publication and Begin's open, or by
+holding any publication (`package.bin`, `startup-owner.bin`,
+`startup-policy.bin`, `attempts\custody.lock`, `origin.bin`,
+`Provisional.bin`) as bounded contention.
 
 What a later Begin does with an abandoned preparation depends on where it
 stopped:
@@ -413,11 +423,12 @@ stopped:
   predecessor), a later Begin and Setup's preflight pass it. The folder and its
   reservation are kept as they are; nothing selects or reads them as
   authority, because they have no frontier and no selection. So a retry after
-  a held publication now succeeds. Anything else still refuses with
-  `UnknownBootstrapHistory` until explicit recovery: a different package, an
-  unknown or partial file, a reservation without its folder, or a preparation
-  that stopped before `package.bin` (including one that stopped right after
-  reserving its folder), since nothing in it names the package.
+  a hold that came once `package.bin` was published now succeeds. Anything
+  else still refuses with `UnknownBootstrapHistory` until explicit recovery:
+  a different package, an unknown or partial file, a reservation without its
+  folder, or a preparation that stopped before `package.bin`, since nothing
+  in it names the package. That includes a hold on the epoch or `app` folder
+  when Begin creates it and a held `package.bin` publication.
 - Before its frontier write, on an upgrade: unchanged, a later Begin succeeds
   and leaves the abandoned folder in the root.
 - With the mailbox handoff: unchanged, still fenced ("Native preparation has

@@ -1698,8 +1698,11 @@ public sealed class WindowsNativeEpochTests
     // The reviewer's experiment on #1062: readers that open Begin's evidence
     // files for read sharing nothing. Each file is held by Begin from its
     // creation, so they can never open one while Begin runs, and Begin never
-    // fails through them. Published records are not opened here; a held one
-    // still fails its publication as bounded contention (742).
+    // fails through them. Published records and the epoch and app folders are
+    // not opened here: a hold on one of them can still fail Begin before its
+    // frontier write. After package.bin a same-package retry supersedes that
+    // preparation; before it (the folders at creation, or the package.bin
+    // publication itself) the preparation still needs explicit recovery.
     [Fact]
     public async Task ReadersSharingNothingCannotFailBeginThroughItsEvidence()
     {
