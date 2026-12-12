@@ -13,7 +13,8 @@ use std::{
 };
 
 use openblade_domain::function_row::{
-    Backend, Device, Event, Lifecycle, Observation, Phase, PrimaryMode, Status, Stroke, WindowsHook,
+    Actions, Backend, Device, Event, Lifecycle, Observation, Phase, PrimaryMode, Status, Stroke,
+    WindowsHook,
 };
 
 pub mod executor;
@@ -80,11 +81,16 @@ struct AdmissionSnapshot {
     word: AtomicU64,
 }
 
-const OBSERVATION_BITS: u32 = 8;
+/// The observation's low bits: device, backend, Driver mode, Fn, primary mode
+/// and the 12-bit performable set. The rest hold the expiry in microseconds
+/// since the snapshot was made (2^44 us, about 203 days); a later expiry
+/// saturates, so the snapshot then reads unknown and every key passes.
+const OBSERVATION_BITS: u32 = 20;
 const BACKEND_BIT: u64 = 1 << 2;
 const DRIVER_MODE_BIT: u64 = 1 << 3;
 const FN_SHIFT: u32 = 4;
 const PRIMARY_SHIFT: u32 = 6;
+const PERFORMABLE_SHIFT: u32 = 8;
 const TWO_BITS: u64 = 0b11;
 
 impl Default for AdmissionSnapshot {
@@ -131,7 +137,8 @@ impl AdmissionSnapshot {
             | backend
             | driver_mode
             | (function << FN_SHIFT)
-            | (primary << PRIMARY_SHIFT);
+            | (primary << PRIMARY_SHIFT)
+            | (u64::from(observation.performable.bits()) << PERFORMABLE_SHIFT);
         self.word.store(word, SeqCst);
     }
 
@@ -163,6 +170,7 @@ impl AdmissionSnapshot {
                 _ => None,
             },
             lifecycle: Lifecycle::Active,
+            performable: Actions::from_bits((word >> PERFORMABLE_SHIFT) as u16),
         }
     }
 }
@@ -239,6 +247,7 @@ const UNKNOWN: Observation = Observation {
     fn_pressed: None,
     primary_mode: None,
     lifecycle: Lifecycle::Active,
+    performable: Actions::NONE,
 };
 
 #[derive(Clone)]
@@ -356,8 +365,8 @@ impl HookActions {
 }
 
 /// Run on a dedicated current-user message thread. The native Agent role
-/// `agent-function-row-v1` runs it on RZ09-0581; packaging still refuses that
-/// role.
+/// `agent-function-row-v1` runs it on RZ09-0581 and RZ09-0528; packaging still
+/// refuses that role.
 pub struct FunctionRowHook {
     shared: Arc<Shared>,
     sender: SyncSender<Delivery>,

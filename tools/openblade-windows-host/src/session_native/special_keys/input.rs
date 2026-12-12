@@ -9,6 +9,10 @@
 //! - the keyboard's Fn-layer HID reports, which name M3, M4, M5 and, with Fn,
 //!   M1 and M2. A report cannot be swallowed, so those keys are observe-only.
 //!
+//! Fn itself is the shared observer's (`function_key`), which the function
+//! row reads too: this stage asks for it while its sink is wanted and reads it,
+//! but decodes no Fn of its own.
+//!
 //! The Raw Input sink is the platform crate's shared one (one registration for
 //! the process, shared with the reactive lighting role), and the hook has a
 //! thread and an owner token of its own, so neither a stall in one nor in the
@@ -53,7 +57,6 @@ use std::{
 
 use openblade_domain::{
     function_row::Device,
-    reactive_key_map::KeyboardModel,
     special_keys::{
         SLOT_COUNT, Slot, Suppression, VK_PAGE_DOWN, VK_PAGE_UP, fn_layer_trigger,
         raw_keyboard_trigger, should_override, supports_device,
@@ -70,7 +73,10 @@ use tokio::{
 };
 
 use super::{Feed, feed::Refused, source::Bound};
-use crate::session_native::feature_lifetime::stopped;
+use crate::session_native::{
+    feature_lifetime::stopped,
+    function_key::{FunctionKey, Reader, classify},
+};
 
 /// Managed `FailureRetryDelay`: how long a part that failed or ended waits
 /// before it is started again.
@@ -91,12 +97,6 @@ const REINSTALL_SPACING: Duration = Duration::from_secs(1);
 const LATCH_EXPIRY_MS: i32 = 5000;
 /// `RI_KEY_BREAK`.
 const KEY_BREAK: u16 = 0x01;
-/// The function report of the Fn layer, whose second byte carries Fn.
-const FUNCTION_REPORT: u8 = 0x04;
-
-const RELEASED: u8 = 0;
-const PRESSED: u8 = 1;
-const UNKNOWN: u8 = 2;
 
 const NO_LATCH: u8 = 0;
 const PASSED: u8 = 1;
@@ -132,13 +132,6 @@ const fn page_slot(virtual_key: u32) -> Option<Slot> {
         VK_PAGE_UP => Some(Slot::M1),
         VK_PAGE_DOWN => Some(Slot::M2),
         _ => None,
-    }
-}
-
-fn device_of(model: KeyboardModel) -> Device {
-    match model {
-        KeyboardModel::Rz09_0581 => Device::Rz09_0581,
-        KeyboardModel::Rz09_0528 => Device::Rz09_0528,
     }
 }
 
@@ -207,8 +200,8 @@ type Reinstall = Arc<dyn Fn() + Send + Sync>;
 
 /// What the Raw Input sink and the hook share.
 pub(super) struct Shared {
-    /// The Fn key of the internal keyboard: released, pressed or unknown.
-    fn_state: AtomicU8,
+    /// The Fn key of the internal keyboard, as the shared observer reads it.
+    function_key: Arc<FunctionKey>,
     /// Managed `specialKeyPressed`, one bit per slot.
     pressed: AtomicU8,
     ring: Ring,
@@ -222,10 +215,10 @@ pub(super) struct Shared {
     reinstalled: Mutex<Option<std::time::Instant>>,
 }
 
-impl Default for Shared {
-    fn default() -> Self {
+impl Shared {
+    pub(super) fn new(function_key: Arc<FunctionKey>) -> Self {
         Self {
-            fn_state: AtomicU8::new(UNKNOWN),
+            function_key,
             pressed: AtomicU8::new(0),
             ring: Ring::new(),
             latches: std::array::from_fn(|_| AtomicU64::new(0)),
@@ -234,15 +227,10 @@ impl Default for Shared {
             reinstalled: Mutex::new(None),
         }
     }
-}
 
-impl Shared {
+    /// Fn known held. An unknown Fn reads as released, so it swallows nothing.
     fn fn_pressed(&self) -> bool {
-        self.fn_state.load(Acquire) == PRESSED
-    }
-
-    fn set_fn(&self, state: u8) {
-        self.fn_state.store(state, Release);
+        self.function_key.pressed()
     }
 
     /// Update the pressed slots with a pure function of them. It runs again if
@@ -265,24 +253,21 @@ impl Shared {
         }
     }
 
-    /// A fresh sink starts with Fn released and nothing held.
+    /// A fresh sink starts with nothing held.
     fn sink_started(&self) {
         self.pressed.store(0, Release);
-        self.set_fn(RELEASED);
     }
 
-    /// Nothing is known of Fn while no sink reports it, so nothing is swallowed.
+    /// Nothing is held while no sink reports keys, and no swallowed press goes on.
     fn sink_gone(&self) {
-        self.set_fn(UNKNOWN);
         self.pressed.store(0, Release);
         self.clear_latches();
     }
 
-    /// Nothing known before a session change, a console switch or a resume holds:
+    /// Nothing held before a session change, a console switch or a resume holds:
     /// keys went up or down while another desktop or the sleeping machine had
-    /// the keyboard.
+    /// the keyboard. Fn is the observer's, which resets itself.
     fn session_changed(&self) {
-        self.set_fn(UNKNOWN);
         self.pressed.store(0, Release);
         self.clear_latches();
     }
@@ -497,19 +482,15 @@ pub(super) fn sink_event(shared: &Shared, feed: &Feed, bound: &Bound, event: Eve
             }
         }
         Event::Hid(hid) => {
-            let report = hid.report.bytes();
+            // A function report carries its own Fn, which the decoder reads; a
+            // keyboard report reads the observer's, which has seen every
+            // earlier report by now (the sink hands each packet to every
+            // subscriber before the next).
             let fn_pressed = shared.fn_pressed();
-            let (trigger, fn_now) = shared.update(|pressed| {
+            let trigger = shared.update(|pressed| {
                 let mut fn_now = fn_pressed;
-                let trigger = fn_layer_trigger(Some(hid.device), report, &mut fn_now, pressed);
-                (trigger, fn_now)
+                fn_layer_trigger(Some(hid.device), hid.report.bytes(), &mut fn_now, pressed)
             });
-            if report.len() < 3 {
-                // Managed: a report too short to read invalidates Fn.
-                shared.set_fn(UNKNOWN);
-            } else if report[0] == FUNCTION_REPORT {
-                shared.set_fn(if fn_now { PRESSED } else { RELEASED });
-            }
             if let Some(slot) = trigger {
                 publish(feed, bound, hid.device, slot);
             }
@@ -518,8 +499,7 @@ pub(super) fn sink_event(shared: &Shared, feed: &Feed, bound: &Bound, event: Eve
         // Managed keeps the held keys across a failed packet and a device change:
         // a press is not repeated on a guess, and a release that was missed is
         // the session change's concern, which forgets them.
-        Event::Reset(Reset::PacketFailed | Reset::DeviceChanged) => shared.set_fn(UNKNOWN),
-        Event::Ended => (),
+        Event::Reset(Reset::PacketFailed | Reset::DeviceChanged) | Event::Ended => (),
     }
 }
 
@@ -554,12 +534,7 @@ impl Starter for Windows {
         publish: Box<dyn Fn(Event<Device>) + Send>,
         opened: Box<dyn FnOnce(Result<(), u32>) + Send>,
     ) -> Result<Watch, u32> {
-        watch_input(
-            Interest::KEYS_AND_HID,
-            |path| KeyboardModel::from_device_path(path).map(device_of),
-            publish,
-            opened,
-        )
+        watch_input(Interest::KEYS_AND_HID, classify, publish, opened)
     }
 
     fn hook(
@@ -632,6 +607,14 @@ impl<H> Part<H> {
     }
 }
 
+struct Unwant<'a>(&'a FunctionKey);
+
+impl Drop for Unwant<'_> {
+    fn drop(&mut self) {
+        self.0.want(Reader::SpecialKeys, false);
+    }
+}
+
 /// Keep the sink and the hook running exactly while the feed and the
 /// bindings want them. `stop` ends the supervisor and drops what it started.
 /// A part that cannot start, or ends before it is stopped, is reported once
@@ -649,11 +632,15 @@ pub(super) async fn supervise<S: Starter>(
     let (signals, mut received) = mpsc::unbounded_channel::<(Which, u64, Signal)>();
     let mut input = Part::<S::Input>::new();
     let mut hook = Part::<S::Hook>::new();
+    // However the supervisor ends, it no longer wants Fn.
+    let _unwant = Unwant(&shared.function_key);
     loop {
         feed_changes.borrow_and_update();
         bound_changes.borrow_and_update();
         let now = Instant::now();
         let want = wanted(feed, bound);
+        // Fn is observed while the sink is wanted; the hook needs no more.
+        shared.function_key.want(Reader::SpecialKeys, want.input);
         if !want.hook {
             if hook.handle.is_some() {
                 shared.hook_gone();

@@ -9,8 +9,8 @@
 //! native outcome; every other case must match managed exactly. The status
 //! rows are read by the Agent's own tests.
 use openblade_domain::function_row::{
-    Action, Backend, Device, Event, Lifecycle, Observation, Phase, PrimaryMode, Status, Stroke,
-    WindowsHook,
+    Action, Actions, Backend, Device, Event, Lifecycle, Observation, Phase, PrimaryMode, Status,
+    Stroke, WindowsHook,
 };
 use serde_json::{Map, Value};
 
@@ -282,6 +282,8 @@ impl Current {
             fn_pressed: self.fn_pressed,
             primary_mode: self.primary,
             lifecycle: Lifecycle::Active,
+            // Managed performs every action.
+            performable: Actions::ALL,
         }
     }
 }

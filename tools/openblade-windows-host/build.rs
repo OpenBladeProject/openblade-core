@@ -10,6 +10,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_endpoint)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_lighting)");
     println!("cargo::rustc-check-cfg=cfg(openblade_function_row_brightness)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_agent_function_key)");
     for name in ["OPENBLADE_NATIVE_BUILD_NONCE", "OPENBLADE_NATIVE_SOURCE"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -156,6 +157,11 @@ fn main() {
         || has("agent-display-color-write-v1")
     {
         println!("cargo::rustc-cfg=openblade_display_write");
+    }
+    // The internal keyboard's Fn key, one observer for every role that reads
+    // it: the function row and the special keys.
+    if has("agent-function-row-v1") || has("agent-special-keys-v1") {
+        println!("cargo::rustc-cfg=openblade_agent_function_key");
     }
     // The function row's display brightness keys step the panel through the
     // manual brightness write, so they exist only beside it.

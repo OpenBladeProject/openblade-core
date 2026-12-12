@@ -59,6 +59,9 @@ pub enum Event {
     /// One special-key step failed, as the managed special-key pump reports
     /// its failures.
     SpecialKeys(SpecialKeysNotice),
+    /// The Fn observer that the function row and the special keys share could
+    /// not read the keyboard's Fn reports.
+    FunctionKey(FunctionKeyNotice),
 }
 
 /// The failed step of one Windows power-mode apply. Win32 codes only.
@@ -189,6 +192,16 @@ pub enum SpecialKeysNotice {
     HookFailed(u32),
     /// The hook ended before it was stopped.
     HookEnded,
+}
+
+/// Why the shared Fn observer reads no Fn report. Fn is unknown meanwhile, so
+/// neither role acts on it. Each is recorded once while it repeats.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum FunctionKeyNotice {
+    /// Its Raw Input subscription could not start; Win32 code.
+    InputFailed(u32),
+    /// Its Raw Input subscription ended before it was stopped.
+    InputEnded,
 }
 
 /// Why a bound action failed.

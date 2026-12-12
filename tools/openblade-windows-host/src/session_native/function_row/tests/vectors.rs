@@ -5,7 +5,9 @@
 //! Driver-mode knowledge and primary mode its hook reads, beside the status
 //! members as the IPC codec writes them (`wire`). Here those members replace
 //! the v92 fixture's and the Agent's projection must agree. This role admits
-//! RZ09-0581 only, so every other recorded device projects to none. Each
+//! RZ09-0581 and RZ09-0528, the models managed `FunctionRowKeyboardHookProcessor`
+//! serves; every other recorded device projects to none (RZ09-0484's Windows-hook
+//! function row is a separate managed input that is not ported). Each
 //! preference row is a `functionRowBackend` value and the backend managed
 //! `UiPreferenceStore.LoadInputPreferencesAsync` reads from a file holding only
 //! that member. The hook cases are read by the domain's `function_row_vectors`
@@ -149,6 +151,7 @@ fn the_agent_projects_each_managed_status_as_the_managed_hook_reads_it() {
         let projection = Projection::of(&snapshot(row["wire"].as_object().unwrap()));
         let device = match expect["device"].as_str() {
             Some("Rz09_0581") => Some(Device::Rz09_0581),
+            Some("Rz09_0528") => Some(Device::Rz09_0528),
             _ => None,
         };
         let driver_mode = match expect["driverMode"].as_str() {

@@ -22,7 +22,8 @@
 //!   its own, so neither a slow Service nor a slow disk holds up the other, and
 //!   neither holds up a press.
 //! - `input`: the input stage that names a press: the keyboard hook, Raw Input
-//!   and the Fn-layer reports, over the platform crate's shared sink.
+//!   and the Fn-layer reports, over the platform crate's shared sink. Fn is
+//!   the Agent's one observer (`function_key`), shared with the function row.
 use std::{io, sync::Arc, time::Duration};
 
 use openblade_platform_windows::agent_diagnostics::{
@@ -90,6 +91,7 @@ pub(in crate::session_native) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
     feed: Arc<Feed>,
+    function_key: Arc<super::function_key::FunctionKey>,
 ) -> io::Result<()> {
     verify_origin(&origin)?;
     let path = super::user_environment::local_app_data()?
@@ -107,7 +109,7 @@ pub(in crate::session_native) async fn run(
             retired.clone(),
         );
         async move {
-            let shared = Arc::new(input::Shared::default());
+            let shared = Arc::new(input::Shared::new(function_key));
             tokio::select! {
                 result = input::supervise(
                     &feed,

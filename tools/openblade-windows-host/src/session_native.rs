@@ -22,6 +22,10 @@ mod display_query;
 pub(crate) mod exit;
 #[cfg(openblade_agent_endpoint)]
 mod feature_lifetime;
+#[cfg(openblade_agent_function_key)]
+#[cfg_attr(test, allow(dead_code))]
+// The production subscription is built only by the non-test installed monitor.
+mod function_key;
 #[cfg(feature = "agent-function-row-v1")]
 #[cfg_attr(test, allow(dead_code))]
 // The production hooks are built only by the non-test installed monitor.

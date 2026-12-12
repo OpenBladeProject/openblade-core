@@ -94,22 +94,30 @@ overrides. Nothing else queues a press.
   PID), which maps 02E0 to RZ09-0581 and 02C6 to RZ09-0528, as managed's
   `ClassifyPath` does for those two models. A report or a key of another model
   than the one the status admitted is dropped.
-- **Fn.** The keyboard's function report (`04 0A ..` pressed, `04 00 ..`
-  released) tracks Fn. A fresh sink starts with Fn released. A report shorter
-  than three bytes, a packet that failed to read, a session change (lock,
-  unlock, console or remote connect or disconnect) or a resume from sleep, or a
-  device that arrived or left makes Fn unknown, and Fn stays unknown until the
-  next function report; a keyboard report never changes it. A device change is
-  reported only when the device is one the role names (the internal keyboard
-  collections), not for every mouse or headset. A failed packet and a device
-  change keep the held keys, as managed does; a session change and the end of
-  the sink forget them and the swallow latches, because a key can go up on
-  another desktop or while the machine sleeps. The sink's window registers for
-  session and resume notifications on a best-effort basis (`WTSRegisterSessionNotification`,
+- **Fn.** Fn is the Agent's one Fn observer (`session_native/function_key.rs`,
+  see [the function row guide](windows-native-agent-function-row.md#fn)),
+  which the function row reads too. The role asks for it while its sink is
+  wanted; the observer is its own subscriber of the shared sink, which hands
+  each packet to every subscriber before the next, so a keyboard report is
+  decided against an Fn that has seen every earlier report. The keyboard's
+  function report (`04 0A ..` pressed, `04 00 ..` released) sets Fn. A new
+  subscription starts with Fn released. A function report shorter than three
+  bytes or a packet that failed to read makes Fn unknown until the next
+  readable function report; a keyboard report, an empty report or another id
+  never changes it. A device that arrived or left, a session change (lock,
+  unlock, console or remote connect or disconnect) and a resume from sleep
+  release Fn. A device change is reported only when the device is one the role
+  names (the internal keyboard collections), not for every mouse or headset. A
+  failed packet and a device change keep the held keys, as managed does; a
+  session change and the end of the sink forget them and the swallow latches,
+  because a key can go up on another desktop or while the machine sleeps. The
+  sink's window registers for session and resume notifications on a
+  best-effort basis (`WTSRegisterSessionNotification`,
   `RegisterSuspendResumeNotification`), and a refusal leaves the sink as it
   was; delivery to the message-only window needs attended validation. While Fn
-  is unknown nothing is swallowed and no key is named. Dropping the sink makes
-  Fn unknown, so the hook cannot act on a state nobody reports.
+  is unknown nothing is swallowed and no key is named, and Fn is unknown while
+  no observer subscription runs, so the hook cannot act on a state nobody
+  reports.
 - **Raw HID.** `fn_layer_trigger` names M3, M4 and M5 from function reports and
   M1 and M2 from keyboard reports while Fn is held. These keys cannot be
   swallowed, so they are observe-only: the key still reaches Windows.
@@ -213,12 +221,14 @@ overrides. Nothing else queues a press.
   press from before the reconnect.
 - The hook and the Raw Input sink do not share a window or a lock with the
   function-row hook. Managed runs one hook for all of its roles.
-- Fn is tracked from the Raw HID function report only, and becomes unknown on a
-  failed packet, a device change, a session change or a resume until the next
-  function report. Managed's special-key Fn ignores a report shorter than three
-  bytes and is never invalidated (`SpecialKeyRawInput`); the short-report
-  invalidation belongs to its function-row observation. This role applies it to
-  its own Fn on purpose, since a short report cannot be read.
+- Fn is the shared observer's, which follows managed's
+  `FunctionKeyObservation` (the Razer-driver backend's observer): a short
+  function report or a failed packet makes it unknown, and a device change, a
+  session change or a resume releases it.
+  Managed's special-key Fn ignores a short report and is never invalidated or
+  reset (`SpecialKeyRawInput`). With the function row built too, a status that
+  does not confirm Driver mode active also releases it, which only lets keys
+  through.
 - The hook is installed only while a key it could swallow is admitted and
   overridden. Managed keeps its hook for the life of its source.
 - The hook health check ignores a miss within a second of the last
@@ -252,8 +262,12 @@ request against `press`; pass-through while the status is unknown; and stop and
 cleanup on every path; every condition of the hook decision alone, the held
 decision, Fn tracking, the M4 override, the health check and the supervisor's
 start, retry and stop. CI lanes: `session_native::special_keys`,
-`special_keys::input`, `service_client::tests::stream`, `native_package` and `feature_lifetime` with
-`agent-special-keys-v1`, plus the domain vector test in the workspace run.
+`special_keys::input`, `session_native::function_key`,
+`service_client::tests::stream`, `native_package` and `feature_lifetime` with
+`agent-special-keys-v1`; `session_native::function_key`,
+`session_native::function_row` and `session_native::special_keys` with
+`agent-function-row-v1,agent-special-keys-v1`, where both roles read one
+observer; plus the domain vector test in the workspace run.
 
 ## Not validated
 

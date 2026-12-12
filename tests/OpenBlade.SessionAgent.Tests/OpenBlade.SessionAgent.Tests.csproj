@@ -30,6 +30,7 @@
              Link="WindowsRegistryReader.cs" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\..\tools\openblade-windows-host\tests\data\function-key-vectors.json" Link="function-key-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\function-row-hook-vectors.json" Link="function-row-hook-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\session-power-relay-vectors.json" Link="session-power-relay-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\session-event-vectors.json" Link="session-event-vectors.json" CopyToOutputDirectory="PreserveNewest" />

@@ -49,12 +49,18 @@ agent-application-reporter-v1 = ["native-agent-entry-compile-check", "openblade-
 # retained-handle backend (identity and integrity recheck on the held handle;
 # an unconfirmed force close is reported in that request only).
 agent-gpu-v1 = ["native-agent-entry-compile-check", "openblade-platform-windows/gpu-close"]
-# Current-user function-row Windows hook on exact RZ09-0581, driven by the
-# Service's confirmed keyboard Driver mode. It issues no Service command. With
-# agent-display-brightness-write-v1 its display brightness keys step the panel
-# through that manual write and broadcast the Tray brightness message; alone it
-# admits no action effect. Packaging refuses an image that carries it.
-agent-function-row-v1 = ["native-agent-entry-compile-check", "openblade-platform-windows/tray-message"]
+# Current-user function-row Windows hook on exact RZ09-0581 and RZ09-0528,
+# driven by the Service's confirmed keyboard Driver mode and the keyboard's Fn
+# reports, which it reads through the shared keyboard Raw Input sink. It issues
+# no Service command. With agent-display-brightness-write-v1 its display
+# brightness keys step the panel through that manual write and broadcast the
+# Tray brightness message; alone it admits no action effect. Packaging refuses
+# an image that carries it.
+agent-function-row-v1 = [
+    "native-agent-entry-compile-check",
+    "openblade-platform-windows/lighting-reactive-input",
+    "openblade-platform-windows/tray-message",
+]
 # Current-user Windows power-mode automation (managed
 # ServicePowerModeAutomationLoop with WindowsPowerModeAutomationCoordinator): a
 # confirmed performance preset applies its profiles.windowsPowerModes
