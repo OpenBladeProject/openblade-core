@@ -658,6 +658,15 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         finally { alongside?.Dispose(); }
     }
 
+    // The same checks on the leaf of a directory lease the caller holds.
+    internal void VerifyHeldDirectory(DirectoryLease lease, string path)
+    {
+        RequireInRoot(path);
+        SafeFileHandle leaf = lease.Handles[^1];
+        RequireExactEntry(leaf, path, directory: true);
+        VerifyAccess(leaf, directory: true, path, privateCustody: false, legacyCustody: false);
+    }
+
     // Repeats OpenChecked's checks on a handle the caller already holds:
     // exact non-reparse path, a single-link file, and its owner and DACL.
     internal void VerifyHeldFile(FileStream file, string path)

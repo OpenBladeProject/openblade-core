@@ -1742,6 +1742,86 @@ public sealed class WindowsNativeEpochTests
         }
     }
 
+    // The review's follow-up on #1062: a holder that keeps a record
+    // RetainEvidence retains (package.bin, startup-owner.bin, origin.bin), or
+    // the app folder once the package is written, open sharing nothing. Begin
+    // opened those by name after its frontier write, so a hold left an
+    // interrupted publication that needed explicit recovery. Now it holds
+    // each from its creation or right after its publication, before the
+    // frontier: a holder that wins that short race fails Begin with no
+    // frontier or selection, and otherwise cannot open the entry at all.
+    // After a failure, the same package passes the preparation when
+    // package.bin was published, and it stays fenced when it was not.
+    [Theory]
+    [InlineData("package.bin")]
+    [InlineData("startup-owner.bin")]
+    [InlineData("origin.bin")]
+    [InlineData("app")]
+    public async Task HoldersSharingNothingCannotFailBeginAfterItsFrontier(string target)
+    {
+        using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await Package(source);
+        for (int run = 0; run < 5; run++)
+        {
+            using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+            SeedRoot(files);
+            using var stop = new CancellationTokenSource();
+            IDisposable? held = null;
+            var holder = Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested && held is null)
+                {
+                    string[] epochs;
+                    try { epochs = Directory.GetDirectories(files.Root); }
+                    catch (IOException) { continue; }
+                    foreach (string epoch in epochs.Where(p => Path.GetFileName(p) != "owner"))
+                    {
+                        // Begin itself needs the app folder until its images are written.
+                        if (target == "app" && !File.Exists(Path.Combine(epoch, "startup-owner.bin"))) { continue; }
+                        string path = Path.Combine(epoch, target);
+                        try
+                        {
+                            held = target == "app"
+                                ? ManagedMailboxCorrectionTests.HoldDirectory(path, "share-none")
+                                : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                            break;
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                    }
+                }
+            });
+            Exception? failure = null;
+            try
+            {
+                using var tx = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
+                Assert.Equal(1, tx.Record.Ordinal);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or AggregateException) { failure = error; }
+            finally
+            {
+                stop.Cancel();
+                await holder;
+                held?.Dispose();
+            }
+            if (failure is null) { continue; }
+            Assert.Null(files.ReadCurrent());
+            Assert.Empty(Directory.EnumerateFiles(files.Root, "selection-*.bin"));
+            var before = AbandonedPreparation(files, out string abandoned);
+            if (File.Exists(Path.Combine(files.Root, abandoned, "package.bin")))
+            {
+                using var retry = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
+                Assert.NotEqual(abandoned, retry.Record.Epoch);
+                Assert.Equal(1, retry.Record.Ordinal);
+            }
+            else
+            {
+                Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory,
+                    Assert.Throws<NativeRecoveryException>(() => WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())).Reason);
+            }
+            Preserved(files, abandoned, before);
+        }
+    }
+
     [Fact]
     public void CrossLanguageCanonicalEpochVectorIsExactAndRejectsTrailingOrPhaseMutation()
     {
