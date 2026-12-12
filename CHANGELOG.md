@@ -5,6 +5,12 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Experimental Razer-driver media keys and SnapTap now recover on their own after most helper failures, instead of staying off until you switch the input method or restart Windows. Before, several kinds of failure left them off, for example a second freeze right after the laptop recovered from one. This affects Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528), Blade 18 (2023, RZ09-0484) and other laptops with Razer-driver SnapTap. ([#1075](https://github.com/OpenBladeProject/openblade-core/pull/1075))
+
+## [0.84.2-nightly.122] - 2026-12-12
+
 ### Added
 
 - **Export diagnostics** now includes how your laptop's built-in Razer keyboard reports its keys, on every supported Blade. This helps add **Function key behavior** to models where Razer's files don't show it. ([#1066](https://github.com/OpenBladeProject/openblade-core/pull/1066))
@@ -15,6 +21,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - GPU clock offsets now work with every NVIDIA GPU the driver supports, including the RTX 5070 Ti and RTX 5080 versions of the Blade 16 (2025, RZ09-0528) and Blade 16 (2026, RZ09-0581). Before, only the RTX 5090 was accepted on these laptops, and leaving HyperBoost with saved GPU offsets left performance and fan controls unavailable with "GPU clock tuning is unavailable". **Retry saved HyperBoost restore** now finishes a restore that is still waiting. ([#1070](https://github.com/OpenBladeProject/openblade-core/pull/1070))
 - The cooling pad page no longer shows your saved fan and lighting modes as running after OpenBlade stops controlling the pad, for example when the pad is disconnected or can't be handed back before sleep. The page now shows no mode until you choose one, which applies it together with your other saved mode, or you release control. ([#1063](https://github.com/OpenBladeProject/openblade-core/pull/1063))
 - Experimental Razer-driver media keys and SnapTap no longer stop working until you click a window, for example after closing the last window or after a display change, on Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528), Blade 18 (2023, RZ09-0484) and other laptops with Razer-driver SnapTap. ([#1061](https://github.com/OpenBladeProject/openblade-core/pull/1061))
+- Experimental Razer-driver media keys and SnapTap no longer stay off until you restart Windows or switch the input method after the laptop briefly freezes, as can happen after it has been idle. This affects Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528), Blade 18 (2023, RZ09-0484) and other laptops with Razer-driver SnapTap. ([#1072](https://github.com/OpenBladeProject/openblade-core/pull/1072))
 - Keyboard lighting that turns off with the display now comes back on after waking from sleep, even when OpenBlade cannot identify the power adapter right away. Before, the keyboard could stay off until the OpenBlade service restarted. Reported on the Blade 16 (2026, RZ09-0581). ([#1058](https://github.com/OpenBladeProject/openblade-core/pull/1058))
 - Settings and lighting no longer stay locked until the OpenBlade service restarts on laptops with experimental fan Stop, such as the Blade 16 (2026, RZ09-0581). This happened after you plugged in a power adapter that OpenBlade couldn't identify right away, or after OpenBlade briefly lost contact with the laptop's controls. ([#1068](https://github.com/OpenBladeProject/openblade-core/pull/1068))
 - Fixed speed and fan curves now start from Automatic on the Blade 15 Advanced (Mid 2021, RZ09-0409) and other source-reviewed Blade laptops when the fan speeds the laptop had stored were outside the supported range. Before, they failed with "OpenBlade couldn’t complete that action." Physical validation is pending. ([#1059](https://github.com/OpenBladeProject/openblade-core/pull/1059))
@@ -1382,7 +1389,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.83.0-nightly.121...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.84.2-nightly.122...HEAD
+[0.84.2-nightly.122]: https://github.com/OpenBladeProject/openblade-core/compare/v0.83.0-nightly.121...v0.84.2-nightly.122
 [0.83.0-nightly.121]: https://github.com/OpenBladeProject/openblade-core/compare/v0.79.5-nightly.120...v0.83.0-nightly.121
 [0.79.5-nightly.120]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...v0.79.5-nightly.120
 [0.78.1-nightly.119]: https://github.com/OpenBladeProject/openblade-core/compare/v0.77.1...v0.78.1-nightly.119
