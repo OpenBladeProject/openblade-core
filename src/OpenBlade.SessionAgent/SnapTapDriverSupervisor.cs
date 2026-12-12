@@ -230,7 +230,23 @@ internal static class SnapTapDriverSupervisor
                     File.Delete(RazerKeyboardOwnedHookEvidence.PathFor(Environment.ProcessId));
                     progress?.Reset();
                     DateTimeOffset workerStartedAt = DateTimeOffset.UtcNow;
-                    worker = StartWorker(start, job, shouldStop);
+                    try
+                    {
+                        worker = StartWorker(start, job, shouldStop);
+                    }
+                    catch (Exception exception) when (exception is System.ComponentModel.Win32Exception
+                        or InvalidOperationException && !shouldStop())
+                    {
+                        // No worker ran, and every earlier worker's hooks are already
+                        // reconciled, so only the shared budget and backoff apply.
+                        DiagnosticTrace.TraceException("OpenBlade.SessionAgent.SnapTapDriverSupervisor", "LaunchWorker", exception);
+                        if (AwaitRecovery(recoveryRearms, Environment.TickCount64, shouldStop, () => true, Thread.Sleep) is null)
+                        {
+                            rearming = true;
+                            continue;
+                        }
+                        throw;
+                    }
                     startGate.Set();
                     long lastHeartbeat = Environment.TickCount64;
                     bool started = false;
@@ -416,8 +432,7 @@ internal static class SnapTapDriverSupervisor
                     {
                         return PublishTerminal(endpoint.Profile,
                             exitCode == 3 ? SnapTapRuntimeState.Unavailable : SnapTapRuntimeState.Failed,
-                            WithRecovery(WithWorkerSummary(observedWorkerFailure,
-                                MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt)), recovery), exitCode);
+                            WithRecovery(WithWorkerSummary(observedWorkerFailure, workerReported), recovery), exitCode);
                     }
                     return exitCode;
                 }
