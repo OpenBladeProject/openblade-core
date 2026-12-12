@@ -12,7 +12,7 @@ use openblade_platform_windows::{
 };
 use tokio::sync::watch;
 
-use super::{FunctionKey, RETRY, Reader, Source, supervise};
+use super::{FunctionKey, RETRY, Reader, Source, classify, supervise};
 
 mod vectors;
 
@@ -188,6 +188,32 @@ fn the_listener_hears_the_current_state_and_then_each_change_once() {
         *heard.lock().unwrap(),
         [None, Some(false), Some(true), None, Some(false), None]
     );
+}
+
+#[test]
+fn both_internal_keyboards_are_named_and_nothing_else() {
+    for (path, device) in [
+        (
+            r"\\?\HID#VID_1532&PID_02E0&MI_01&Col01#8&1&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+            Some(Device::Rz09_0581),
+        ),
+        (
+            r"\\?\HID#VID_1532&PID_02C6&MI_01&Col01#8&1&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+            Some(Device::Rz09_0528),
+        ),
+        // Another collection of the same keyboard, and another Razer laptop.
+        (
+            r"\\?\HID#VID_1532&PID_02C6&MI_02&Col01#8&1&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+            None,
+        ),
+        (
+            r"\\?\HID#VID_1532&PID_02A0&MI_01&Col01#8&1&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+            None,
+        ),
+        ("", None),
+    ] {
+        assert_eq!(classify(path), device, "{path}");
+    }
 }
 
 #[test]
@@ -398,4 +424,83 @@ async fn a_subscription_that_fails_its_setup_or_ends_leaves_fn_unknown_until_the
         *notices.lock().unwrap(),
         [Notice::InputFailed(7), Notice::InputEnded]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_replaced_subscription_says_late_changes_nothing() {
+    let key = Arc::new(FunctionKey::default());
+    let (script, notices) = (Arc::<Script>::default(), Arc::default());
+    key.want(Reader::FunctionRow, true);
+    run(&key, &script, &notices, async {
+        settle().await;
+        // The first ends before its setup reported; the second takes its place.
+        script.publish(0, Event::Ended);
+        settle().await;
+        tokio::time::advance(RETRY).await;
+        settle().await;
+        assert_eq!((script.starts(), script.live()), (2, 1));
+        script.open(1, Ok(()));
+        script.publish(1, hid(Device::Rz09_0581, &FN_DOWN));
+        // The first one's setup fails late, and it ends again: the second is
+        // not hurt.
+        script.open(0, Err(9));
+        script.publish(0, Event::Ended);
+        settle().await;
+        assert_eq!((script.starts(), script.live()), (2, 1));
+        assert_eq!(key.read(), Some(true));
+    })
+    .await;
+    assert_eq!(*notices.lock().unwrap(), [Notice::InputEnded]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_notice_is_reported_again_after_a_successful_open() {
+    let key = Arc::new(FunctionKey::default());
+    let (script, notices) = (Arc::<Script>::default(), Arc::default());
+    key.want(Reader::FunctionRow, true);
+    run(&key, &script, &notices, async {
+        for run in 0..2 {
+            settle().await;
+            script.open(run, Ok(()));
+            script.publish(run, Event::Ended);
+            settle().await;
+            tokio::time::advance(RETRY).await;
+        }
+        settle().await;
+    })
+    .await;
+    assert_eq!(
+        *notices.lock().unwrap(),
+        [Notice::InputEnded, Notice::InputEnded]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reader_returning_starts_at_once_and_reports_afresh() {
+    let key = Arc::new(FunctionKey::default());
+    let (script, notices) = (Arc::<Script>::default(), Arc::default());
+    script.failure.store(5, SeqCst);
+    key.want(Reader::SpecialKeys, true);
+    run(&key, &script, &notices, async {
+        settle().await;
+        assert_eq!(*notices.lock().unwrap(), [Notice::InputFailed(5)]);
+        // Unwanted and wanted again within the retry delay: no stale delay
+        // holds the new start back, and its failure is a new report.
+        key.want(Reader::SpecialKeys, false);
+        settle().await;
+        key.want(Reader::SpecialKeys, true);
+        settle().await;
+        assert_eq!(
+            *notices.lock().unwrap(),
+            [Notice::InputFailed(5), Notice::InputFailed(5)]
+        );
+        key.want(Reader::SpecialKeys, false);
+        settle().await;
+        script.failure.store(0, SeqCst);
+        key.want(Reader::SpecialKeys, true);
+        settle().await;
+        assert_eq!(script.starts(), 1);
+        assert_eq!(key.read(), Some(false));
+    })
+    .await;
 }

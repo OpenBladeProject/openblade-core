@@ -156,6 +156,8 @@ impl FunctionKey {
     #[cfg_attr(not(feature = "agent-function-row-v1"), allow(dead_code))]
     pub(in crate::session_native) fn listen(&self, listener: Listener) {
         let mut inner = self.inner();
+        // One reader takes changes: the function row's admission.
+        debug_assert!(inner.listener.is_none(), "a second Fn listener");
         listener(self.read());
         inner.listener = Some(listener);
     }
