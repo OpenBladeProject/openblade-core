@@ -408,13 +408,12 @@ remaining uncertainty.
      - Only a same-boot journal whose own identified supervisor was terminated
        before cleanup may be released automatically, through that owner's
        worker evidence and the verified cleanup and released-input checks. A
-       live supervisor that had to terminate its own stalled worker may rearm,
-       or close its journal on stop, under the same checks and within the
-       bounded stall-rearm budget. So may a worker that stopped after a
-       function-row media action, its reset, or the Fn source failed, or whose
-       function-row stop failed after a stall or focus loss, while its keyboard
-       output and final native-brightness reset stayed certain and no forwarded
-       key was down.
+       live supervisor may rearm after any exit of its own worker, or close its
+       journal on stop, once it has proved the worker exited, cleared and read
+       back exactly that worker's evidenced hooks, and Windows reports an
+       active console session with no key or button down, within the bounded
+       recovery budget. Changed hook ownership, unconfirmed cleanup, a worker
+       that does not exit, and an exhausted budget still latch.
      - A separate, explicitly user-initiated elevated helper may install each
        of the seven reviewed models' separately pinned complete stack after
        exact host, topology, package hash, and Windows catalog verification.
