@@ -230,8 +230,7 @@ internal static class SnapTapDriverSupervisor
                     File.Delete(RazerKeyboardOwnedHookEvidence.PathFor(Environment.ProcessId));
                     progress?.Reset();
                     DateTimeOffset workerStartedAt = DateTimeOffset.UtcNow;
-                    worker = Process.Start(start) ?? throw new InvalidOperationException("The keyboard worker could not start.");
-                    job.Assign(worker);
+                    worker = StartWorker(start, job, shouldStop);
                     startGate.Set();
                     long lastHeartbeat = Environment.TickCount64;
                     bool started = false;
@@ -363,20 +362,22 @@ internal static class SnapTapDriverSupervisor
                             observedWorkerFailure = SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Supervisor,
                                 "SuperviseWorker", "WorkerExit", "UnrequestedExit", processExitCode: 0);
                         }
+                        // Every exit has a cause by now: the exit-code check after the worker
+                        // exited, the context pause, or the unrequested-exit record above.
                         Trace.TraceInformation("SnapTap worker exit reconciled; recovering: {0}",
-                            WithWorkerSummary(observedWorkerFailure ?? SnapTapDiagnosticFailure.Create(
-                                SnapTapDiagnosticFailure.Supervisor, "SuperviseWorker", "WorkerExit", "UnexpectedExit",
-                                processExitCode: worker.ExitCode), workerReported));
-                        PublishStatus(endpoint.Profile, SnapTapRuntimeState.WaitingForRelease, null);
+                            WithWorkerSummary(observedWorkerFailure!, workerReported));
+                        PublishStatus(endpoint.Profile, SnapTapRuntimeState.Starting, null);
+                        bool uncertainOutput = observedWorkerFailure!.MayHaveSubmitted || workerReported?.MayHaveSubmitted == true;
                         recovery = AwaitRecovery(recoveryRearms, Environment.TickCount64, shouldStop,
                             () => WindowsRazerSnapTapDriverDiscovery.HasActiveConsoleSession() && SnapTapDriverLoop.AllReleased(),
-                            Thread.Sleep);
+                            Thread.Sleep, uncertainOutput ? UncertainOutputQuietMilliseconds : 0,
+                            () => PublishStatus(endpoint.Profile, SnapTapRuntimeState.WaitingForRelease, null));
                         if (recovery is null)
                         {
                             if (ClearJournalLatch(journal))
                             {
+                                // The next launch deletes this supervisor's evidence file before it starts.
                                 Trace.TraceInformation("SnapTap worker exit recovered; rearming.");
-                                File.Delete(ownEvidence);
                                 clean = false;
                                 rearming = true;
                                 continue;
@@ -386,20 +387,18 @@ internal static class SnapTapDriverSupervisor
                     }
                     if (shouldStop())
                     {
-                        if (!clean && SnapTapDriverLoop.AllReleased())
+                        switch (DecideStop(clean, worker.ExitCode, observedWorkerFailure, workerReported,
+                            IsCleanPause(worker.ExitCode, finalStatus, worker.Id, workerStartedAt),
+                            !clean && SnapTapDriverLoop.AllReleased()))
                         {
-                            // The same proof closes the journal on a stop.
-                            clean = true;
-                            File.Delete(ownEvidence);
-                            return 0;
+                            case StopOutcome.Close:
+                                clean = true;
+                                File.Delete(ownEvidence);
+                                return 0;
+                            case StopOutcome.Latch:
+                                recovery ??= "Stopped";
+                                break;
                         }
-                        if (clean && worker.ExitCode != 3
-                            && (observedWorkerFailure is null || observedWorkerFailure.Reason == "HeartbeatTimeout"))
-                        {
-                            // A clean stop, or a stall resolved by a clean worker exit, needs no report.
-                            return 0;
-                        }
-                        recovery ??= "Stopped";
                     }
                     if (recovery is not null)
                     {
@@ -417,8 +416,8 @@ internal static class SnapTapDriverSupervisor
                     {
                         return PublishTerminal(endpoint.Profile,
                             exitCode == 3 ? SnapTapRuntimeState.Unavailable : SnapTapRuntimeState.Failed,
-                            WithWorkerSummary(observedWorkerFailure,
-                                MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt)), exitCode);
+                            WithRecovery(WithWorkerSummary(observedWorkerFailure,
+                                MatchingTerminalFailure(finalStatus, worker.Id, workerStartedAt)), recovery), exitCode);
                     }
                     return exitCode;
                 }
@@ -567,26 +566,103 @@ internal static class SnapTapDriverSupervisor
     // backoff it waits, without a time limit, until ready() reports an active console
     // session and no key or button down: no OpenBlade hook exists meanwhile, so the
     // keyboard works normally, and a key left pressed clears when the user presses it.
+    // waiting runs once, when the backoff is over but input is not yet ready.
     internal static string? AwaitRecovery(Queue<long> recent, long now, Func<bool> shouldStop, Func<bool> ready,
-        Action<int> sleep)
+        Action<int> sleep, int minimumDelayMilliseconds = 0, Action? waiting = null)
     {
         if (!TryAdmitRecoveryRearm(recent, now))
         {
             return "BudgetExhausted";
         }
         const int Poll = 50;
-        for (int waited = 0, delay = RecoveryDelayMilliseconds(recent.Count); waited < delay; waited += Poll)
+        int delay = Math.Max(RecoveryDelayMilliseconds(recent.Count), minimumDelayMilliseconds);
+        for (int waited = 0; waited < delay; waited += Poll)
         {
             if (shouldStop()) { return "Stopped"; }
             sleep(Poll);
         }
+        bool announced = false;
         while (!shouldStop())
         {
             if (ready()) { return null; }
+            if (!announced)
+            {
+                announced = true;
+                waiting?.Invoke();
+            }
             sleep(Poll);
         }
         return "Stopped";
     }
+
+    // After a worker that may have submitted output, wait at least this long before the
+    // released-input check, so any key event already queued behind it lands first.
+    internal const int UncertainOutputQuietMilliseconds = 5000;
+
+    internal enum StopOutcome { Close, Report, Latch }
+
+    // A stop after verified reconciliation. Close: close the journal and report nothing.
+    // Report: publish the worker's failure; the journal closes because the exit was clean.
+    // Latch: an uncertain exit with a key or button still down, or off this desktop.
+    internal static StopOutcome DecideStop(bool clean, int exitCode, DiagnosticFailure? observed,
+        DiagnosticFailure? workerReported, bool cleanPauseStatus, bool released)
+    {
+        if (!clean)
+        {
+            // A clean-pause exit with its own fresh Paused status is certain even after a
+            // stall made the supervisor mark it uncertain.
+            return cleanPauseStatus || released ? StopOutcome.Close : StopOutcome.Latch;
+        }
+        if (exitCode == 3) { return StopOutcome.Report; }
+        return observed is null
+            || (observed.Component == SnapTapDiagnosticFailure.Supervisor
+                && observed.Reason is "HeartbeatTimeout" or "UnrequestedExit" && workerReported is null)
+            ? StopOutcome.Close : StopOutcome.Report;
+    }
+
+    // A starved system can fail process creation or job assignment, as in the stalls that
+    // end workers. The child waits on the start gate before any other work, so one that
+    // started but could not be contained is ended before it can act.
+    internal const int LaunchAttempts = 3;
+
+    private static Process StartWorker(ProcessStartInfo start, SnapTapWorkerJob job, Func<bool> shouldStop)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            Process? child = null;
+            try
+            {
+                child = Process.Start(start) ?? throw new InvalidOperationException("The keyboard worker could not start.");
+                job.Assign(child);
+                return child;
+            }
+            catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                if (child is not null)
+                {
+                    try
+                    {
+                        child.Kill();
+                        child.WaitForExit(1500);
+                    }
+                    catch (Exception killFailure) when (killFailure is System.ComponentModel.Win32Exception
+                        or InvalidOperationException or NotSupportedException)
+                    {
+                        DiagnosticTrace.TraceException("OpenBlade.SessionAgent.SnapTapDriverSupervisor", "EndUncontainedWorker", killFailure);
+                    }
+                    child.Dispose();
+                }
+                if (attempt >= LaunchAttempts || shouldStop()) { throw; }
+                DiagnosticTrace.TraceException("OpenBlade.SessionAgent.SnapTapDriverSupervisor", "StartWorker", exception);
+                Thread.Sleep(1000);
+            }
+        }
+    }
+
+    // A refusal reason goes first so LimitDetails never cuts it.
+    internal static DiagnosticFailure WithRecovery(DiagnosticFailure failure, string? recovery) =>
+        recovery is null ? failure
+            : (failure with { Context = $"Recovery={recovery}" + (failure.Context is null ? "" : "; " + failure.Context) }).LimitDetails();
 
     // A supervisor-observed cause, such as a heartbeat timeout, hides why the
     // worker itself exited; keep both for diagnostics.
@@ -693,8 +769,8 @@ internal static class SnapTapDriverSupervisor
         return true;
     }
 
-    // The stall gates treat any failure this worker published, terminal or not, as its
-    // own claim, except the two fixed clean-pause failures that IsCleanPause admits.
+    // Diagnostics and the stop decision treat any failure this worker published, terminal
+    // or not, as its own claim, except the two fixed clean-pause failures IsCleanPause admits.
     internal static DiagnosticFailure? MatchingWorkerFailure(
         SnapTapRuntimeStatus? status, int processId, DateTimeOffset startedAt) =>
         MatchingTerminalFailure(status, processId, startedAt)

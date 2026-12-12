@@ -12,7 +12,7 @@ internal static class SnapTapDriverLoop
     internal const int CleanPauseExitCode = 8;
 
     // The function-row context failed with keyboard output still certain. The supervisor
-    // latches before cleanup as for any failure, then rearms only under the stall budget.
+    // latches before cleanup as for any failure, then recovers under the shared recovery budget.
     internal const int FunctionRowContextPauseExitCode = 9;
 
     internal static int Run(int parentId, Func<bool> shouldStop,

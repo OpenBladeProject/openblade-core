@@ -404,16 +404,19 @@ remaining uncertainty.
        uncertain-output recovery. The runtime must not load the Synapse mapping
        engine, acquire the service's HID handle, or install or bundle drivers.
        Backend failures stay visible; never automatically select another
-       backend or bypass an uncertain ownership or output recovery gate.
+       backend or bypass an uncertain ownership or output recovery gate,
+       except through the supervisor recovery in the next bullet.
      - Only a same-boot journal whose own identified supervisor was terminated
        before cleanup may be released automatically, through that owner's
        worker evidence and the verified cleanup and released-input checks. A
-       live supervisor may rearm after any exit of its own worker, or close its
-       journal on stop, once it has proved the worker exited, cleared and read
-       back exactly that worker's evidenced hooks, and Windows reports an
-       active console session with no key or button down, within the bounded
-       recovery budget. Changed hook ownership, unconfirmed cleanup, a worker
-       that does not exit, and an exhausted budget still latch.
+       live supervisor may rearm after any exit of its own worker, once it has
+       proved the worker exited, cleared and read back exactly that worker's
+       evidenced hooks, waited out a backoff, and Windows reports an active
+       console session with no key or button down, within the bounded
+       recovery budget. On a stop it may close its journal under the same
+       proof without the console or budget checks. Changed hook ownership,
+       unconfirmed cleanup, a worker that does not exit, an exhausted budget
+       after an uncertain exit, and a stop with a key down still latch.
      - A separate, explicitly user-initiated elevated helper may install each
        of the seven reviewed models' separately pinned complete stack after
        exact host, topology, package hash, and Windows catalog verification.

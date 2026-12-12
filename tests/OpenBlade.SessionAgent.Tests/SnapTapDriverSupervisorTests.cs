@@ -405,7 +405,7 @@ public sealed class SnapTapDriverSupervisorTests
     [Fact]
     public void RecoveryWaitsOutTheBackoffThenForReadyInputWithoutATimeLimit()
     {
-        // The 2026-12-12 shape: an input-loop stall, then a replacement killed before its
+        // Backoff and wait as after the 2026-12-12 input-loop stall and the replacement killed before its
         // first heartbeat. Both recover after the backoff once input is released.
         var recent = new Queue<long>();
         long slept = 0;
@@ -447,6 +447,72 @@ public sealed class SnapTapDriverSupervisorTests
             SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: false), -1, null, "BudgetExhausted");
         Assert.Equal("WorkerStartup", failure.Cause?.Stage);
         Assert.StartsWith("Recovery=BudgetExhausted; WorkerReason=None;", failure.Context);
+    }
+
+    [Fact]
+    public void RecoveryWaitsLongerAfterUncertainOutputAndAnnouncesTheInputWaitOnce()
+    {
+        var recent = new Queue<long>();
+        long slept = 0;
+        int announced = 0;
+        int polls = 0;
+        Assert.Null(SnapTapDriverSupervisor.AwaitRecovery(recent, 0, () => false,
+            () => { Assert.Equal(SnapTapDriverSupervisor.UncertainOutputQuietMilliseconds, slept - 50 * polls); return ++polls > 3; },
+            ms => slept += ms, SnapTapDriverSupervisor.UncertainOutputQuietMilliseconds, () => announced++));
+        Assert.Equal(1, announced);
+        Assert.Equal(SnapTapDriverSupervisor.UncertainOutputQuietMilliseconds + 3 * 50, slept);
+
+        // Ready at once: nothing to announce.
+        announced = 0;
+        Assert.Null(SnapTapDriverSupervisor.AwaitRecovery(recent, 1, () => false, () => true, _ => { }, 0, () => announced++));
+        Assert.Equal(0, announced);
+    }
+
+    [Fact]
+    public void StopAfterReconciliationClosesOnlyWithCertainOutputOrReleasedInput()
+    {
+        DiagnosticFailure inputStall = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: true);
+        DiagnosticFailure startupStall = SnapTapDriverSupervisor.HeartbeatTimeoutFailure(started: false);
+        DiagnosticFailure unrequested = SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Supervisor,
+            "SuperviseWorker", "WorkerExit", "UnrequestedExit", processExitCode: 0);
+        DiagnosticFailure workerFailed = SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Worker, "Run", "InputLoop", "SendTimedOut", true);
+        SnapTapDriverSupervisor.StopOutcome Decide(bool clean, int code, DiagnosticFailure? observed,
+            DiagnosticFailure? reported = null, bool pause = false, bool released = false) =>
+            SnapTapDriverSupervisor.DecideStop(clean, code, observed, reported, pause, released);
+        var close = SnapTapDriverSupervisor.StopOutcome.Close;
+        var report = SnapTapDriverSupervisor.StopOutcome.Report;
+        var latch = SnapTapDriverSupervisor.StopOutcome.Latch;
+
+        // An uncertain exit, killed or faulted, closes only once Windows reports nothing down.
+        Assert.Equal(latch, Decide(false, -1, startupStall));
+        Assert.Equal(close, Decide(false, -1, startupStall, released: true));
+        Assert.Equal(latch, Decide(false, 1, workerFailed, workerFailed));
+        Assert.Equal(close, Decide(false, 1, workerFailed, workerFailed, released: true));
+        // A stall that ended in the clean-pause exit with its own fresh Paused status is certain.
+        Assert.Equal(close, Decide(false, SnapTapDriverLoop.CleanPauseExitCode, inputStall, pause: true));
+
+        // Clean exits close silently unless the worker or its admission has something to report.
+        Assert.Equal(close, Decide(true, 0, null));
+        Assert.Equal(close, Decide(true, 0, inputStall));
+        Assert.Equal(close, Decide(true, 0, startupStall));
+        Assert.Equal(close, Decide(true, 0, unrequested));
+        Assert.Equal(report, Decide(true, 0, inputStall, workerFailed));
+        Assert.Equal(report, Decide(true, 0, workerFailed, workerFailed));
+        Assert.Equal(report, Decide(true, 3, SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Supervisor,
+            "SuperviseWorker", "WorkerExit", "WorkerAdmissionUnavailable", processExitCode: 3)));
+        Assert.Equal(report, Decide(true, 0, inputStall with { Component = SnapTapDiagnosticFailure.Worker }));
+    }
+
+    [Fact]
+    public void RecoveryReasonLeadsTheReportedContext()
+    {
+        DiagnosticFailure failure = SnapTapDiagnosticFailure.Create(SnapTapDiagnosticFailure.Supervisor,
+            "SuperviseWorker", "WorkerExit", "WorkerAdmissionUnavailable", processExitCode: 3);
+        Assert.Same(failure, SnapTapDriverSupervisor.WithRecovery(failure, null));
+        Assert.Equal("Recovery=BudgetExhausted", SnapTapDriverSupervisor.WithRecovery(failure, "BudgetExhausted").Context);
+        DiagnosticFailure summarized = SnapTapDriverSupervisor.WithRecovery(failure with { Context = new string('x', 20_000) }, "Stopped");
+        Assert.StartsWith("Recovery=Stopped; xxx", summarized.Context);
+        Assert.True(summarized.Context!.Length <= 8192);
     }
 
     [Fact]
