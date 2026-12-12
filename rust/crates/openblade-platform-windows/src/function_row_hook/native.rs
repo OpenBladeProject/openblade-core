@@ -340,6 +340,7 @@ mod tests {
                 fn_pressed: Some(false),
                 primary_mode: Some(PrimaryMode::MultimediaKeys),
                 lifecycle: Lifecycle::Active,
+                performable: openblade_domain::function_row::Actions::ALL,
             },
             now + Duration::from_secs(1),
         );

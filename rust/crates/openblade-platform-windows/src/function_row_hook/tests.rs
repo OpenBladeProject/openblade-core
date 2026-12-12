@@ -1,5 +1,5 @@
 use super::*;
-use openblade_domain::function_row::{Action, PrimaryMode};
+use openblade_domain::function_row::{Action, Actions, PrimaryMode};
 
 const ADMITTED: StartupAdmission = StartupAdmission {
     requested_backend: Some(Backend::WindowsHook),
@@ -16,6 +16,7 @@ const ACTIVE: Observation = Observation {
     fn_pressed: Some(false),
     primary_mode: Some(PrimaryMode::MultimediaKeys),
     lifecycle: Lifecycle::Active,
+    performable: Actions::ALL,
 };
 
 struct Fake<F> {
@@ -441,15 +442,23 @@ fn atomic_admission_retains_exact_layer_and_expiry_together() {
                 Some(PrimaryMode::FunctionKeys),
                 Some(PrimaryMode::MultimediaKeys),
             ] {
-                let observation = Observation {
-                    exact_device,
-                    fn_pressed,
-                    primary_mode,
-                    ..ACTIVE
-                };
-                snapshot.publish(observation, expiry);
-                assert_eq!(snapshot.read(before), observation);
-                assert_eq!(snapshot.read(expiry), UNKNOWN);
+                for performable in [
+                    Actions::NONE,
+                    Actions::ALL,
+                    Actions::NONE.with(Action::DisplayBrightnessDown),
+                    Actions::NONE.with(Action::PrintScreen),
+                ] {
+                    let observation = Observation {
+                        exact_device,
+                        fn_pressed,
+                        primary_mode,
+                        performable,
+                        ..ACTIVE
+                    };
+                    snapshot.publish(observation, expiry);
+                    assert_eq!(snapshot.read(before), observation);
+                    assert_eq!(snapshot.read(expiry), UNKNOWN);
+                }
             }
         }
     }

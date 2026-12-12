@@ -55,6 +55,10 @@ pub struct Observation {
     pub fn_pressed: Option<bool>,
     pub primary_mode: Option<PrimaryMode>,
     pub lifecycle: Lifecycle,
+    /// The actions the host can perform now. A new press of any other key
+    /// passes through, because suppressing it would leave the user with
+    /// neither the action nor the key. Managed performs every action.
+    pub performable: Actions,
 }
 
 impl Observation {
@@ -113,6 +117,33 @@ pub enum Action {
     KeyboardBrightnessDown,
     KeyboardBrightnessUp,
     PrintScreen,
+}
+
+/// A set of actions, one bit per `Action`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Actions(u16);
+
+impl Actions {
+    pub const NONE: Self = Self(0);
+    pub const ALL: Self = Self((1 << ROW.len()) - 1);
+
+    pub const fn with(self, action: Action) -> Self {
+        Self(self.0 | 1 << action as u16)
+    }
+
+    pub const fn contains(self, action: Action) -> bool {
+        self.0 & 1 << action as u16 != 0
+    }
+
+    /// The set as `ROW.len()` low bits, for a packed snapshot.
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
+    /// The set from `bits`; bits beyond the row are dropped.
+    pub const fn from_bits(bits: u16) -> Self {
+        Self(bits & Self::ALL.0)
+    }
 }
 
 impl Action {
@@ -275,7 +306,9 @@ impl WindowsHook {
             stroke.down,
             // If the hook starts mid-press, the original down may already be
             // visible to Windows. Keep the first observed repeat and up paired.
-            !was_down && observation.admits_media(Backend::WindowsHook),
+            !was_down
+                && observation.admits_media(Backend::WindowsHook)
+                && observation.performable.contains(ROW[index].1),
             observation.lifecycle == Lifecycle::Active,
         );
         HookDecision {
@@ -408,7 +441,9 @@ impl RazerDriver {
         let (event, suppress) = self.keys[index].handle(
             index,
             stroke.down,
-            !self.draining && observation.admits_media(Backend::RazerDriver),
+            !self.draining
+                && observation.admits_media(Backend::RazerDriver)
+                && observation.performable.contains(ROW[index].1),
             !self.draining && observation.admits_actions(Backend::RazerDriver),
         );
 

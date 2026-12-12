@@ -1,6 +1,7 @@
 use openblade_domain::function_row::{
-    Action, Backend, Device, DriverFailure, DriverOutput, DriverProgress, Event, HookDecision,
-    Lifecycle, Observation, Phase, PrimaryMode, RazerDriver, Status, Stroke, WindowsHook,
+    Action, Actions, Backend, Device, DriverFailure, DriverOutput, DriverProgress, Event,
+    HookDecision, Lifecycle, Observation, Phase, PrimaryMode, RazerDriver, Status, Stroke,
+    WindowsHook,
 };
 
 fn firmware(device: Device, backend: Backend) -> Observation {
@@ -11,6 +12,69 @@ fn firmware(device: Device, backend: Backend) -> Observation {
         fn_pressed: Some(false),
         primary_mode: Some(PrimaryMode::MultimediaKeys),
         lifecycle: Lifecycle::Active,
+        performable: Actions::ALL,
+    }
+}
+
+const ROW: [(u16, Action); 12] = [
+    (0x3b, Action::VolumeMute),
+    (0x3c, Action::VolumeDown),
+    (0x3d, Action::VolumeUp),
+    (0x3e, Action::Project),
+    (0x3f, Action::PreviousTrack),
+    (0x40, Action::PlayPause),
+    (0x41, Action::NextTrack),
+    (0x42, Action::DisplayBrightnessDown),
+    (0x43, Action::DisplayBrightnessUp),
+    (0x44, Action::KeyboardBrightnessDown),
+    (0x57, Action::KeyboardBrightnessUp),
+    (0x58, Action::PrintScreen),
+];
+
+#[test]
+fn a_key_whose_action_cannot_be_performed_passes_with_its_repeats_and_release() {
+    for (scan, action) in ROW {
+        for performable in [Actions::NONE, Actions::ALL, Actions::NONE.with(action)] {
+            let observation = Observation {
+                performable,
+                ..firmware(Device::Rz09_0581, Backend::WindowsHook)
+            };
+            let mut hook = WindowsHook::default();
+            let down = hook.handle(stroke(scan, true), false, observation);
+            let repeat = hook.handle(stroke(scan, true), true, observation);
+            let up = hook.handle(stroke(scan, false), true, observation);
+            let suppressed = performable.contains(action);
+            assert_eq!(down.suppress, suppressed, "{action:?} {performable:?}");
+            assert_eq!(
+                down.event.map(|event| event.action),
+                suppressed.then_some(action)
+            );
+            assert_eq!(repeat.suppress, suppressed, "{action:?}");
+            assert_eq!(up.suppress, suppressed, "{action:?}");
+        }
+        // Every other action performable is not enough.
+        let others = ROW
+            .iter()
+            .filter(|(_, other)| *other != action)
+            .fold(Actions::NONE, |set, (_, other)| set.with(*other));
+        let observation = Observation {
+            performable: others,
+            ..firmware(Device::Rz09_0528, Backend::WindowsHook)
+        };
+        let decision = WindowsHook::default().handle(stroke(scan, true), false, observation);
+        assert!(!decision.suppress && decision.event.is_none(), "{action:?}");
+    }
+}
+
+#[test]
+fn an_action_set_round_trips_its_bits_and_drops_others() {
+    assert_eq!(Actions::ALL.bits(), 0x0fff);
+    assert_eq!(Actions::from_bits(0xffff), Actions::ALL);
+    for (_, action) in ROW {
+        let one = Actions::NONE.with(action);
+        assert_eq!(Actions::from_bits(one.bits()), one);
+        assert!(one.contains(action) && Actions::ALL.contains(action));
+        assert!(!Actions::NONE.contains(action));
     }
 }
 
