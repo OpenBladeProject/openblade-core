@@ -17,6 +17,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-journal-vectors.json" Link="fan-stop-journal-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-mailbox-vectors.json" Link="fan-stop-mailbox-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\OpenBlade.Capture\OpenBlade.Capture.csproj" />
     <ProjectReference Include="..\OpenBlade.Guardian.TestHost\OpenBlade.Guardian.TestHost.csproj" />
   </ItemGroup>

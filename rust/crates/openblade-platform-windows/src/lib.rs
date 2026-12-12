@@ -1,0 +1,29 @@
+//! Windows platform adapters for the current-user desktop.
+#![cfg(windows)]
+
+pub mod agent_diagnostics;
+pub mod application;
+pub mod battery_report;
+pub mod brightness;
+pub mod color_profile;
+#[cfg(feature = "control-hid-feature-report")]
+pub mod control_hid;
+pub mod controller_presence;
+pub mod display;
+#[cfg(feature = "fan-stop-admission")]
+pub mod fan_stop_admission;
+#[cfg(feature = "fan-stop-port")]
+pub mod fan_stop_port;
+pub mod function_row_hook;
+pub mod gpu_apps;
+#[cfg(feature = "lighting-input")]
+pub mod lighting_input;
+mod process_query;
+mod process_snapshot;
+#[cfg(feature = "lighting-reactive-input")]
+pub mod reactive_input;
+pub mod snap_tap;
+#[cfg(feature = "special-key-hook")]
+pub mod special_key_hook;
+#[cfg(feature = "tray-message")]
+pub mod tray_message;

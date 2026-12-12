@@ -1,0 +1,448 @@
+# Native Agent function row
+
+The managed Session Agent turns the RZ09-0581 and RZ09-0528 function row into
+media, brightness and Project keys while the Service confirms keyboard Driver
+mode (`WindowsReactiveKeyboardSource` with `FunctionRowKeyboardHookProcessor`).
+The native Agent candidate runs the Windows-hook backend of that role, with the
+keyboard's Fn reports, when it is built with `agent-function-row-v1`. The feature is off by default. Its build
+records the marker `session-function-row-v1`, and both package readers refuse
+an image that carries the feature or the marker by name until a packaging stage
+admits it.
+
+This stage observes the Service only. It sends no Service command. Only the
+display brightness keys have an effect, and only in a build that also selects
+`agent-display-brightness-write-v1` (see [Effects](#effects)).
+
+AGENTS.md architecture rule 1 still holds: the Service alone owns Driver mode,
+and the Agent consumes its confirmed status. Any unknown status passes every key
+through.
+
+## What the build contains
+
+| Layer | Owns |
+| --- | --- |
+| `openblade-domain::function_row` | The hook policy: admission of a new press, latching, repeats, stale releases and missed-edge recovery. |
+| `openblade-platform-windows::function_row_hook` | The `WH_KEYBOARD_LL` adapter, its single expiring admission word, the bounded action queue and the action worker. |
+| `openblade-domain::special_keys::fn_report` | The one decoder of the keyboard's Fn report. |
+| `session_native/function_key.rs` | The Agent's one Fn observer and its Raw Input subscription, shared with the special keys. |
+| `session_native/function_row/admission.rs` | Verified status and Fn to the hook's observation, with expiry and invalidation. |
+| `session_native/function_row/preference.rs` | The per-user backend preference. |
+| `session_native/function_row/ownership.rs` | The Razer-driver journal guard. |
+| `session_native/function_row/host.rs` | The hook and worker threads, their retirement and the proof required before installing again. |
+| `session_native/function_row/effects.rs` | The action effects of this stage. |
+| `session_native/function_row/display_brightness.rs` | The display brightness keys and the Tray brightness OSD. |
+| `session_native/display_query/brightness_port.rs` | The Display endpoint's route to its brightness write. |
+| `openblade-platform-windows::tray_message` | One registered Tray window message and its broadcast post. |
+| `openblade_windows_host::session_events` | The managed Tray message names and the performance notification encoding. |
+| `session_native/function_row.rs` | The role lifetime and the admission renewal. |
+
+The installed monitor hands every status update to the admission in the same
+status watcher as the other roles, and runs the role and the Fn observer as
+supervised features.
+
+## Status
+
+The admission reads three status members, all only while `deviceVerified` is
+true, as managed `ServiceReactiveLightingLoop.ObserveStatus` does:
+
+- `firmware.modelNumber` must be exactly `RZ09-0581` or `RZ09-0528`, the two
+  models `FunctionRowKeyboardHookProcessor` serves
+  (`RazerBladeFunctionRowMediaInput.SupportsDevice`). Managed also classifies
+  RZ09-0484, RZ09-0530 and RZ09-0529; this role refuses them, so they project
+  to no device and every key passes through. RZ09-0484's Windows-hook function
+  row is a separate managed input with its own Fn reports
+  (`Blade18DefaultFnInputState`), which is not ported.
+- `keyboardDriverModeActive` is Active for `true`, Inactive for `false`, and
+  Unknown for `null`, an absent member or any other JSON value. Only Active
+  lets a new press be intercepted.
+- `functionKeyPrimary` is FunctionKeys for `0` and MultimediaKeys for `1`;
+  anything else is unknown. Each verified status replaces the last mode, so a
+  status without one makes the mode unknown again and keys pass through.
+  Managed keeps the last mode it read when neither the status nor its profile
+  fallback names one; native's choice is the pass-through direction.
+
+An unverified status makes all three unknown. A reconnect, a failed origin
+check or a stale status (older than the two-second status budget) invalidates
+the admission at once, before the error ends the status watcher.
+
+## Admission and expiry
+
+The hook reads one packed atomic word holding the observation and its expiry,
+and never takes a lock. Each verified status publishes it until that status
+stops being fresh, two seconds (the status budget) after it arrived. While the
+role runs, a 500 ms tick re-verifies the Agent's origin and extends the expiry
+to one second after the tick. After a suspend the tick runs once on resume,
+not once for every period missed.
+
+Freshness is therefore a lease on the open subscription, not a limit on the
+status's age. The Service sends no heartbeat, so a quiet subscription's last
+status may be minutes old and still current; managed assumes the same and
+keeps the last status while its subscription stays open. If the runtime
+stalls, the renewal stops and the admission expires one second after the last
+renewal or two seconds after the last status, whichever is later.
+
+The idle subscription checks its Service generation and pipe peer every
+500 ms. A failed read is reported as a reconnect, which invalidates the
+admission at once. A changed generation or peer ends the status watcher
+instead; the role stops with it, and its stop invalidates the admission. Stop
+always invalidates the admission before the supervisor can see it and retire
+the hook.
+
+## Hook lifetime
+
+The supervisor installs the hook only when all of these hold, rechecked for
+each install:
+
+- the per-user preference selects WindowsHook;
+- no Razer-driver ownership journal exists (see [Ownership](#ownership));
+- the Agent's session is the active console session;
+- a fresh, verified status names RZ09-0581 or RZ09-0528.
+
+A later unknown status does not remove the hook; it passes keys through, as the
+managed hook stays installed. Driver mode gates which presses the hook may
+admit, not whether it is installed.
+
+The first press of each key after every install passes through. The hook did
+not see that key go down, so it treats the first down as a press that may have
+started before it and keeps that press's repeats and release paired with it.
+
+A preference change or stop retires the hook. The admission drops the backend
+first, so no new press is admitted. Then the hook drains held keys for at most
+250 ms, which stays below the 300 ms `LowLevelHooksTimeout`, unhooks, and the
+worker resets. Another hook is installed only after the previous run retired
+cleanly (`HookControl::retired_cleanly`). A run that ends uncleanly or with a
+native failure leaves ownership uncertain, and the role installs no other hook
+while it runs (see [Known limits](#known-limits)). A stop waits at most two
+seconds for the threads.
+
+## Fn
+
+The policy needs Fn: in multimedia mode a key is the media layer with Fn up and
+the F-key layer with Fn down, and the reverse in function-key mode. Managed's
+Windows-hook backend reads the two-state `performanceFunctionKeyPressed` of
+`WindowsReactiveKeyboardSource` (:122, passed to the hook at :762), which
+`RazerBladeSpecialKeyRawHidInput.TryCreateTrigger` updates in `ProcessHid`. It
+starts released, keeps its value across a report too short to read, and is
+never reset. `FunctionKeyObservation`, beside it in `ProcessHid`, is the
+Razer-driver backend's observer (`FunctionRowDriverContext`).
+
+Native deliberately gives the Windows hook the stricter observer,
+`FunctionKeyObservation`'s rules, because a hook that suppresses a key on a
+stale Fn takes the key from the user: an Fn transition hidden in an unreadable
+report or a failed packet leaves Fn unknown, so every key passes through
+until the next readable report. The native Agent has one Fn observer,
+`session_native/function_key.rs`, which the function row and the special keys
+both read:
+
+- It is one more subscriber of the platform crate's shared Raw Input sink
+  (`watch_input` with `Interest::KEYS_AND_HID`), which keeps one registration
+  for the process. It classifies devices as the special keys do
+  (`KeyboardModel::from_device_path`, the `&MI_01` collection of 02E0 or
+  02C6).
+- It decodes only through `special_keys::fn_report`: a report with id `04`
+  from RZ09-0581 or RZ09-0528 sets Fn, held when its second byte is `0A`. A
+  function report shorter than three bytes makes Fn unknown, and an empty
+  report or another id changes nothing, as `FunctionKeyObservation.Observe`
+  does.
+- A subscription starts with Fn released (managed's initial state). A failed
+  packet makes Fn unknown (`Invalidate`). A device that arrived or left is a
+  source reset and releases Fn (`ResetFunctionPInput`, `AssumeReleased`).
+- It runs while a reader wants Fn: the function row while its hook is
+  selected, the special keys while their sink is wanted. A subscription that
+  cannot start or ends is reported once (`FunctionKeyNotice`) and started
+  again after one second; meanwhile, and whenever no subscription runs, Fn is
+  unknown.
+- Every change is handed to the admission at once, so the hook's packed word
+  carries it like any other observation member. A status that does not
+  confirm Driver mode active, unverified ones included, assumes Fn released,
+  as managed `SetDriverModeConfirmed(false)` and `SetDriverModeUnknown` do; a
+  reconnect, a failed read and a stop do not, as managed passes
+  `resetInput: false` there.
+
+Two further choices differ from managed's observer:
+
+- A session change and a resume release Fn. Managed's keyboard source has no
+  session notification and keeps its last value.
+- Managed decodes the Fn report and decides the hook edge on one thread, in
+  report order. Native reads the report on the Raw Input sink's worker and
+  decides the edge on the hook thread, so a key pressed within the same
+  instant as Fn can be decided against the previous Fn state. The hook's
+  first-press and latching rules still pair each press with its repeats and
+  release.
+
+## Preference
+
+The backend is the `functionRowBackend` member of
+`%LOCALAPPDATA%\OpenBlade\preferences.json`, read as managed
+`UiPreferenceStore.LoadInputPreferencesAsync` and
+`KeyboardInputBackendJsonConverter` read it: a missing file or member is
+WindowsHook, the file is bounded at 1 MiB and may start with a BOM, and members
+match case-insensitively. A string is read as `Enum.TryParse(ignoreCase: true)`
+reads it: leading white space is skipped, text starting with a digit or sign is
+one integer with optional trailing ASCII white space, and anything else is
+comma-joined names. A number must be a 32-bit integer. A failed read keeps the
+last value. The `preference` vectors pin 68 values. These choices differ from
+managed:
+
+- Before the first successful read the backend is unknown, so no hook is
+  installed. Managed starts at WindowsHook.
+- Other members are not validated.
+- Two members whose names differ only in case fail the read. Managed takes the
+  last one.
+- The file is polled every second by its length and write time. Managed also
+  watches the directory.
+
+## Ownership
+
+Managed `WindowsFunctionRowOwnershipGuard` parses
+`function-row-driver-ownership.json` and `snaptap-driver-ownership.json` and
+still admits the hook when a journal excludes the function row or comes from an
+earlier Windows boot. The native guard is stricter: any journal that exists, or
+whose existence cannot be observed, refuses installation. It never reads,
+changes or deletes a journal. Ownership is also bounded by:
+
+- the stop-event singleton, which admits one native Agent per installed image
+  path in the session;
+- the in-process hook slot, which refuses a second hook with `AlreadyOwned`;
+- the clean-retirement proof before any reinstall.
+
+The stop event does not exclude a managed Agent. Managed `CreateShutdownEvent`
+opens an existing event of the same name without failing, and the managed
+Agent's real singleton is its session pipes. A managed Agent can therefore run
+its own hook beside a native build whose only role is the function row, and
+nothing makes such a build exclusive (`installed_monitor`). Windows calls the
+most recently installed hook first, and a hook acts only by suppressing the
+key it is called for, so a key is acted on at most once: by the native hook
+when it suppresses it, otherwise by the managed hook after it. The native hook
+suppresses only the display brightness keys, and only while this Agent's
+Display endpoint holds the managed Display pipe (see below), which a managed
+Agent beside it cannot then hold; so beside a managed Agent it passes every
+key on. An explicit cross-Agent claim remains a packaging prerequisite for the
+role (see [Not matched yet](#not-matched-yet)).
+
+The display brightness keys cannot double-post. Their route exists only while
+the native Display endpoint holds the managed Display pipe
+(`OpenBlade.Session.Display.v1.<suffix>`), which it creates as the first pipe
+instance. Managed `TryAcquireStartupOwnership` owns that same pipe, so either
+the native endpoint holds it and no managed Agent starts, or the managed Agent
+holds it and the native Display role exits on the claim conflict without
+publishing the route. In the second case the native hook passes the keys on
+and posts nothing; only the managed Agent acts on them and posts the OSD.
+
+## Effects
+
+Managed `FunctionRowActionExecutor` sends media keys and Win+P through
+`SendInput`, steps keyboard brightness and holds the display-brightness usage
+through Service commands, and falls back to WMI brightness with the Tray OSD.
+The native Agent has no media sender, and Service commands are not admitted in
+this stage. Every other action therefore returns `Unsupported` and records
+one diagnostic per action.
+
+### Display brightness
+
+Without `agent-display-brightness-write-v1` the display usage reports
+`Unsupported`, never `NotSubmitted`, so the executor selects no WMI route.
+
+With it, the build cfg `openblade_function_row_brightness` gives the display
+keys managed's WMI fallback. Managed steps through WMI only when the Service
+refuses the usage; the native Agent sends no Service command, so the usage is
+never submitted and every press and repeat takes the WMI route:
+
+- One step moves ten points and selects the nearest supported level, as
+  managed `WmiDisplayBrightnessController.SelectAdjacentLevel` does
+  (`brightness::select_level`). At either end of the range nothing is
+  submitted and nothing is shown.
+- The step uses the Display endpoint's brightness write, not a second WMI
+  writer: the same `BrightnessOwner` worker, write gate, recovery checkpoint,
+  fresh power and fence admission, confirming readback and reply query as
+  `setBrightness`. It holds the display operation gate (`write::step`), as
+  every endpoint query and write does with or without display automation, so
+  a step never overlaps another display operation.
+- The step is not a manual operation. Managed steps outside
+  `DisplayAutomationCoordinator`, so native records no manual hold, keeps
+  automation's baseline, ownership, last source and pause, cancels no
+  transition and waits for a running one at the gate. The next transition
+  applies its own target over the step, as managed does. While the step may
+  submit, the checkpoint also records `AutomaticWritesPaused` and
+  `UncertainBrightness`, so a restart after a crash mid-step loads paused
+  with brightness unresolved, as after a manual write.
+- A confirmed step stays confirmed when the power context moves after its
+  admission, as managed's step checks none. A source the step recorded but
+  no longer matches is dropped where a record without a source is admitted.
+- With no power source on record, a confirmed source becomes the record's
+  source, as managed observation of that status records it. Under manual
+  external power with no source on record, a record without a hold is not
+  admitted, so the key is refused and nothing changes.
+- The Display endpoint publishes its writer to the role through
+  `BrightnessPort` after it claims the Display pipe, and withdraws it before
+  draining the worker (`display_query::lifetime`). Without a published route
+  the hook passes the key through, and a press admitted just before the
+  withdrawal reports `Unsupported`. The endpoint sets its stop on every serving
+  exit before the withdrawal, so a step that copied the route just before it
+  is refused by the write fence, and the withdrawal waits up to eight seconds
+  for such a step before the drain.
+
+Two choices are stricter than managed, which checks neither:
+
+- A key needs a trusted manual power context, as `setBrightness` does.
+- A step that may have been submitted without confirmation pauses automatic
+  writes and every brightness write, the keys included, until an explicit
+  read, as an unconfirmed `setBrightness` does, but without a manual hold.
+  The read that resolves it restores what the step found: a manual hold stays
+  and nothing is scheduled, and without one automation resumes. (After a
+  restart the record no longer shows which pause was the step's, so that read
+  resumes as after a manual write.) The action reports `PossiblySubmitted`,
+  so the hook run retires uncleanly. A poisoned recovery or gate lock fails
+  the step the same way.
+
+The rest follow managed:
+
+- A failed step ends that press's repeats, as managed drops its route when the
+  controller throws. The next press steps again. A step refused before any
+  submission (paused, no trusted power, an unsaved record, a stale fence)
+  reports `Unsupported`, so the hook run goes on as managed's pump does after
+  the error. A step refused before its record reads no reply and writes no
+  checkpoint.
+- Typematic repeats are coalesced into the running action of the same key
+  (`function_row_hook`), so a held key never fills the 32-slot queue while a
+  step runs. The next repeat after the step queues the next step; managed's
+  16-slot pump queues repeats behind it and drops them when full, so the
+  native rate is the same up to one typematic interval per step. Managed
+  still runs the repeats it queued after the key is released, up to 16 more
+  steps; native coalesces them, so at most the one repeat queued between two
+  steps follows the release.
+- Only a confirmed change shows the OSD, with the readback level. Failures are
+  recorded once per run of repeated failures.
+
+A no-op behind a suppressed key would swallow it, leaving neither the action
+nor the key. So the policy suppresses a new press only when the build can
+perform its action now (`Observation::performable`). `effects::performable`
+is the one place that says which: nothing without the brightness write, and
+with it the two display brightness keys exactly while the Display endpoint
+publishes its route (`BrightnessPort::watch` tells the admission of each
+publication and withdrawal). Every other key, media, keyboard brightness and
+Project included, passes through untouched. A press admitted just before its
+route is withdrawn still reaches the `Unsupported` effect; a withdrawal
+happens only when the Display endpoint stops.
+
+## Tray notifications
+
+Managed `SessionAgentEventEndpoint.Create` names two registered window
+messages for the Tray: `OpenBlade.SessionAgent.DisplayBrightnessChanged.<suffix>`
+and `OpenBlade.SessionAgent.PerformanceShortcutNotification.<suffix>`. The
+suffix is the uppercase hex of the first 16 bytes of SHA-256 over the UTF-8
+text `<user SID>|<session id>`, the same suffix the session pipes use.
+`session_events` derives both names, and `pipe::session_pipe_path` now uses
+the same function.
+
+- **Brightness OSD.** The function row registers the brightness message from
+  the process token's user and session, as managed `Program` does, and posts
+  `PostMessage(HWND_BROADCAST, message, level, 0)` with the level 0 to 100.
+  A failed registration is recorded and leaves the null OSD, as managed
+  `CreateBestEffort` does. A failed post is recorded and never fails the
+  action. A level above 100 is never posted; managed throws there, and no
+  readback can produce one.
+- **Performance shortcut.** `PerformanceSignal::encode` matches managed
+  `PerformanceShortcutNotificationSignal.Encode`: the kind in the low byte and
+  the preset plus one above it, with presets at or above 10 refused. Managed
+  posts it only for Fn+P (`ServiceReactiveLightingLoop` through
+  `QueuePerformanceShortcut`), and the dedicated performance button posts
+  nothing. Native has no Fn+P path and its special-keys role covers only the
+  dedicated button, so nothing posts this message yet.
+
+`tools/openblade-windows-host/tests/data/session-event-vectors.json` is
+recorded by `SessionAgentEventNativeVectorTests`, which also verifies it: four
+endpoint rows and every kind with no preset, each preset, and refused presets.
+To regenerate, set `OPENBLADE_REGENERATE_NATIVE_SESSION_EVENT_VECTORS` and run
+the managed test.
+
+## Managed parity vectors
+
+`tools/openblade-windows-host/tests/data/function-row-hook-vectors.json` is
+recorded by `ServiceReactiveLightingLoopTests.NativeFunctionRowVectors`, which
+also verifies it:
+
+- `cases` replay `FunctionRowKeyboardHookProcessor` (a hook edge) and
+  `FunctionRowHookRecovery` (a Raw Input edge the hook missed). They cover every
+  Driver-mode knowledge, backend, Fn state and primary mode, every key,
+  RZ09-0528, RZ09-0484 and an unsupported device, latching, stale releases and
+  missed edges.
+- `status` rows drive `ServiceReactiveLightingLoop` and record what its hook
+  reads, beside the status members as the IPC codec writes them, including
+  `keyboardDriverModeActive` true, false and null.
+- `preference` rows hold one `functionRowBackend` value each and the backend
+  `UiPreferenceStore` reads from a file holding only that member.
+- `malformed` rows must be refused by every reader.
+
+`tools/openblade-windows-host/tests/data/function-key-vectors.json` is
+recorded by `FunctionKeyObservationNativeVectorTests`, which also verifies it:
+eleven step sequences for each managed device kind, each a Raw HID report,
+`assumeReleased` or `invalidate` on a fresh `FunctionKeyObservation`, with
+`Read()` after each step. The Agent test `function_key::tests::vectors`
+replays them on the native observer, `assumeReleased` once as a device change
+and once as a session change and `invalidate` as a failed packet. Native has
+no device kind for RZ09-0530, RZ09-0529 or an unsupported keyboard, so those
+rows are replayed as reports of a model without this Fn report; there are no
+differences. To regenerate, set
+`OPENBLADE_REGENERATE_NATIVE_FUNCTION_KEY_VECTORS` to the data directory and
+run the managed test.
+
+The domain test `function_row_vectors` replays the cases, and the Agent test
+`function_row::tests::vectors` projects the status rows and parses the
+preference rows. Native differs in two
+cases, both listed in the domain test:
+
+- `sequence/started-mid-press`: a first edge that Windows already reports as
+  down may have reached the application before the hook started, so native
+  passes the whole press.
+- `fn/unknown`: managed's hook reads its two-state Fn
+  (`performanceFunctionKeyPressed`), which is never unknown; native admits no
+  press while Fn is unknown. Fn is unknown before the observer's first start,
+  after a subscription that failed to open or ended until its retry one second
+  later starts, after a short function report or a failed packet until the
+  next readable one, and whenever no reader wants it.
+
+To regenerate, set `OPENBLADE_REGENERATE_NATIVE_FUNCTION_ROW_VECTORS` to the
+data directory and run the managed test.
+
+## Not matched yet
+
+- The RZ09-0484 function row, whose Windows hook reads its own collection-bound
+  Fn source in managed (`Blade18DefaultFnInputState`); it stays refused.
+- A native Service status feed that carries Driver mode on every status. Since
+  S12 every publication, subscription refreshes included, carries the
+  Service's `deviceVerified`, so the unverified-status gap of S11 is closed.
+  The mode itself still comes only from a Service built with the unadmitted
+  read or ownership feature, only for RZ09-0581, and only in a status built
+  from a fresh read job (`with_keyboard_driver_mode` in `mailbox_read.rs`); a
+  refresh copies it only while that read is fresh and is `null` otherwise
+  (see
+  [Keyboard Driver mode](windows-rust-development-service.md#keyboard-driver-mode-read-only)
+  and
+  [Keyboard Driver mode ownership](windows-rust-development-service.md#keyboard-driver-mode-ownership)).
+  With a native Service every key therefore passes through between reads, and
+  always on RZ09-0528.
+- An explicit cross-Agent claim, so a native function row cannot run beside a
+  managed Agent's hook. It is a prerequisite for packaging the role; this
+  stage relies on the Display pipe for the only key it suppresses (see
+  [Ownership](#ownership)).
+- Every effect except the display brightness keys, including the Service
+  commands. The display keys always take the WMI route because the Service
+  display-brightness usage is not admitted.
+- The performance shortcut notification, which needs the Fn+P decoder.
+- The managed fallback from an absent `functionKeyPrimary` to the active
+  profile's laptop behavior. The recorded default profile does not exercise it.
+- The function-row status the managed loop publishes to the Tray.
+- The Razer-driver backend and its handoff.
+- Live Windows validation of the installed hook.
+
+## Known limits
+
+- No permanent retirement latch. A run that retires uncleanly blocks further
+  installs only for that supervisor. If a stop exceeds its two-second bound,
+  the role returns `TimedOut` and abandons the supervisor thread, which ends
+  when its OS calls return. A later role run starts a new supervisor; the
+  in-process hook slot still refuses a second hook while the first holds it.
+- Idle cost. While the role runs, it re-verifies the origin every 500 ms and the
+  supervisor wakes every 100 ms and checks the preference file's length and
+  write time every second, even when no hook is installed.

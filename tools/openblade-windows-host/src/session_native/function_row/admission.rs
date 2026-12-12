@@ -1,0 +1,315 @@
+//! Verified Service status to the hook's single expiring observation.
+//!
+//! Managed `ServiceReactiveLightingLoop.ObserveStatus` keeps Driver-mode
+//! knowledge as Unknown, Inactive or Active, and only Active lets the hook
+//! intercept a new press. Here every verified, fresh status replaces the
+//! projection, and a reconnect, a stale or unverifiable status and stop make it
+//! unknown at once. The hook reads one packed atomic and never takes this lock.
+//!
+//! Fn comes from the Agent's one Fn observer (`function_key`), which hands
+//! every change here as it happens. The observer runs while the hook is
+//! selected; without it Fn is unknown and the policy admits no press.
+use std::{
+    io,
+    sync::{Arc, Mutex, MutexGuard, Weak},
+    time::{Duration, Instant},
+};
+
+use openblade_domain::function_row::{
+    Actions, Backend, Device, Lifecycle, Observation, PrimaryMode, Status,
+};
+use openblade_platform_windows::function_row_hook::HookControl;
+
+use crate::{
+    service_status::Snapshot,
+    session_native::{
+        function_key::{FunctionKey, Reader},
+        service_client::StatusUpdate,
+    },
+};
+
+/// The models managed `FunctionRowKeyboardHookProcessor` serves
+/// (`RazerBladeFunctionRowMediaInput.SupportsDevice`), by the status's exact
+/// model number. RZ09-0484 is refused: its Windows-hook function row is managed
+/// `Blade18DefaultFnInputState` with its own Fn reports, which is not ported.
+pub(crate) const ADMITTED_MODELS: [(&str, Device); 2] = [
+    ("RZ09-0581", Device::Rz09_0581),
+    ("RZ09-0528", Device::Rz09_0528),
+];
+
+/// How long one renewal keeps the projection admitted. The renewal leases the
+/// open subscription, not the status's age: the Service sends no heartbeat.
+/// The idle subscription checks its Service generation and pipe peer every
+/// 500 ms; a failed read reconnects and a changed identity ends the watcher,
+/// and either invalidates the admission. A renewal that stops (a stalled
+/// runtime) lets the admission expire one lease after the last renewal, or
+/// up to two seconds after a status arrived (its `fresh_until`), whichever
+/// is later.
+pub(crate) const LEASE: Duration = Duration::from_secs(1);
+
+/// Managed `KeyboardDriverModeKnowledge`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DriverMode {
+    Unknown,
+    Inactive,
+    Active,
+}
+
+/// What one verified status says about the function row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Projection {
+    pub(crate) device: Option<Device>,
+    pub(crate) driver_mode: DriverMode,
+    pub(crate) primary: Option<PrimaryMode>,
+}
+
+impl Projection {
+    pub(crate) fn of(snapshot: &Snapshot) -> Self {
+        let model = snapshot.verified_model_number();
+        let device = ADMITTED_MODELS
+            .iter()
+            .find(|(name, _)| model == Some(*name))
+            .map(|(_, device)| *device);
+        Self {
+            device,
+            driver_mode: match snapshot.keyboard_driver_mode_active() {
+                Some(true) => DriverMode::Active,
+                Some(false) => DriverMode::Inactive,
+                None => DriverMode::Unknown,
+            },
+            // Managed falls back to the active profile's laptop behavior when
+            // the Service omits FunctionKeyPrimary. That fallback is not ported:
+            // an absent value stays unknown, which passes keys through.
+            primary: snapshot.function_key_primary(),
+        }
+    }
+
+    pub(crate) fn observation(
+        self,
+        backend: Option<Backend>,
+        fn_pressed: Option<bool>,
+        performable: Actions,
+    ) -> Observation {
+        Observation {
+            exact_device: self.device,
+            selected_backend: backend,
+            status: match self.driver_mode {
+                DriverMode::Active => Status::FirmwareDriverMode { active: true },
+                DriverMode::Inactive => Status::FirmwareDriverMode { active: false },
+                DriverMode::Unknown => Status::Unknown,
+            },
+            fn_pressed,
+            primary_mode: self.primary,
+            lifecycle: Lifecycle::Active,
+            performable,
+        }
+    }
+}
+
+/// Where the admission goes: the running hook's control in production.
+pub(crate) trait Sink: Send {
+    fn publish(&self, observation: Observation, valid_until: Instant);
+    fn invalidate(&self);
+}
+
+impl Sink for HookControl {
+    fn publish(&self, observation: Observation, valid_until: Instant) {
+        HookControl::publish(self, observation, valid_until);
+    }
+
+    fn invalidate(&self) {
+        HookControl::invalidate(self);
+    }
+}
+
+#[derive(Default)]
+struct State {
+    status: Option<Projection>,
+    valid_until: Option<Instant>,
+    /// The effective backend after the preference and ownership guard.
+    backend: Option<Backend>,
+    /// The Fn observer's last word: unknown until it reports.
+    fn_pressed: Option<bool>,
+    /// What the effects can perform now (`effects::performable`); none until
+    /// they say.
+    performable: Actions,
+    sink: Option<Box<dyn Sink>>,
+}
+
+impl State {
+    fn push(&self) {
+        let Some(sink) = &self.sink else {
+            return;
+        };
+        match (self.status, self.valid_until) {
+            (Some(status), Some(until)) => {
+                sink.publish(
+                    status.observation(self.backend, self.fn_pressed, self.performable),
+                    until,
+                );
+            }
+            _ => sink.invalidate(),
+        }
+    }
+}
+
+/// Shared by the status watcher, the renewal tick, the supervisor and the Fn
+/// observer. One without an observer keeps Fn unknown.
+#[derive(Default)]
+pub(crate) struct Admission {
+    state: Mutex<State>,
+    function_key: Option<Arc<FunctionKey>>,
+}
+
+impl Admission {
+    /// An admission that reads Fn from `function_key` and asks for it while
+    /// the hook is selected.
+    pub(crate) fn observing(function_key: Arc<FunctionKey>) -> Arc<Self> {
+        let admission = Arc::new(Self {
+            state: Mutex::default(),
+            function_key: Some(Arc::clone(&function_key)),
+        });
+        // Weak: the observer outlives no role, and a cycle would keep both.
+        let listener: Weak<Self> = Arc::downgrade(&admission);
+        function_key.listen(Box::new(move |pressed| {
+            if let Some(admission) = listener.upgrade() {
+                admission.observe_fn(pressed);
+            }
+        }));
+        admission
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// A verified status, admitted until it stops being fresh.
+    pub(crate) fn observe(&self, projection: Projection, fresh_until: Instant) {
+        {
+            let mut state = self.state();
+            state.status = Some(projection);
+            state.valid_until = Some(fresh_until);
+            state.push();
+        }
+        // Managed `SetDriverModeConfirmed(false)` and `SetDriverModeUnknown`
+        // (`ServiceReactiveLightingLoop.ObserveStatus`) assume Fn released for
+        // every status that does not confirm Driver mode active, unverified
+        // included. A reconnect, a failed read and a stop do not
+        // (`resetInput: false`), and neither does `invalidate`. Outside the
+        // lock: the observer calls back into it.
+        if projection.driver_mode != DriverMode::Active
+            && let Some(function_key) = &self.function_key
+        {
+            function_key.assume_released();
+        }
+    }
+
+    /// Nothing is known: every key passes through.
+    pub(crate) fn invalidate(&self) {
+        let mut state = self.state();
+        state.status = None;
+        state.valid_until = None;
+        state.push();
+    }
+
+    /// The subscription is still open: extend the lease from `now`.
+    pub(crate) fn renew(&self, now: Instant) {
+        let mut state = self.state();
+        if state.status.is_none() {
+            return;
+        }
+        let lease = now + LEASE;
+        if state.valid_until.is_none_or(|until| until < lease) {
+            state.valid_until = Some(lease);
+            state.push();
+        }
+    }
+
+    pub(crate) fn select(&self, backend: Option<Backend>) {
+        {
+            let mut state = self.state();
+            state.backend = backend;
+            state.push();
+        }
+        // Outside the lock: the observer calls back into it.
+        if let Some(function_key) = &self.function_key {
+            function_key.want(Reader::FunctionRow, backend == Some(Backend::WindowsHook));
+        }
+    }
+
+    /// Hand the admission to a new hook before it reads its startup snapshot.
+    pub(crate) fn attach(&self, sink: Box<dyn Sink>) {
+        let mut state = self.state();
+        state.sink = Some(sink);
+        state.push();
+    }
+
+    pub(crate) fn detach(&self) {
+        let mut state = self.state();
+        if let Some(sink) = state.sink.take() {
+            sink.invalidate();
+        }
+    }
+
+    /// A hook may start: the latest status names an admitted laptop and is
+    /// still admitted. Driver mode is not required; the hook passes keys
+    /// through until it is confirmed.
+    pub(crate) fn admits_install(&self, now: Instant) -> bool {
+        let state = self.state();
+        state.status.is_some_and(|status| status.device.is_some())
+            && state.valid_until.is_some_and(|until| now < until)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fn_pressed(&self) -> Option<bool> {
+        self.state().fn_pressed
+    }
+
+    /// What the effects can perform now. Every other key passes through.
+    pub(crate) fn set_performable(&self, performable: Actions) {
+        let mut state = self.state();
+        if state.performable != performable {
+            state.performable = performable;
+            state.push();
+        }
+    }
+
+    /// Fn as the observer last reported it.
+    pub(crate) fn observe_fn(&self, pressed: Option<bool>) {
+        let mut state = self.state();
+        state.fn_pressed = pressed;
+        state.push();
+    }
+}
+
+/// Hand a status update to the admission. A failed origin check or a stale
+/// status invalidates it before the error ends the watcher, as does a
+/// reconnect: a new Service generation must prove itself again.
+pub(crate) fn publish_status(
+    admission: &Admission,
+    update: &StatusUpdate,
+    verify: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    let result = (|| match update {
+        StatusUpdate::Opened(initial) => {
+            verify()?;
+            let until = initial.fresh_until()?;
+            admission.observe(Projection::of(initial.snapshot()), until);
+            Ok(())
+        }
+        StatusUpdate::Event(observation) => {
+            verify()?;
+            let until = observation.fresh_until()?;
+            admission.observe(Projection::of(&observation.snapshot), until);
+            Ok(())
+        }
+        StatusUpdate::Reconnecting => {
+            admission.invalidate();
+            Ok(())
+        }
+    })();
+    if result.is_err() {
+        admission.invalidate();
+    }
+    result
+}

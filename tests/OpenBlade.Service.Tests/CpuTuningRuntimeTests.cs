@@ -304,6 +304,19 @@ public sealed partial class CpuTuningRuntimeTests : IDisposable
         Assert.True(result.CpuTuning!.RestorePending);
     }
 
+    // The runtime starts the classification worker inside its lock and stores
+    // it before releasing the lock, so a read can enter before the worker is
+    // stored. Taking the same lock waits for the store.
+    private static Task? StartedClassification(ServiceControlRuntime runtime)
+    {
+        const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        object sync = typeof(ServiceControlRuntime).GetField("cpuPowerClassificationSync", Private)!.GetValue(runtime)!;
+        lock (sync)
+        {
+            return typeof(ServiceControlRuntime).GetField("cpuPowerClassification", Private)!.GetValue(runtime) as Task;
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -330,8 +343,7 @@ public sealed partial class CpuTuningRuntimeTests : IDisposable
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            worker = Assert.IsAssignableFrom<Task>(typeof(ServiceControlRuntime).GetField("cpuPowerClassification",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(context.Runtime));
+            worker = Assert.IsAssignableFrom<Task>(StartedClassification(context.Runtime));
             if (callerCancels)
             {
                 cancellation.Cancel();
@@ -413,8 +425,7 @@ public sealed partial class CpuTuningRuntimeTests : IDisposable
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            worker = Assert.IsAssignableFrom<Task>(typeof(ServiceControlRuntime).GetField("cpuPowerClassification",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(context.Runtime));
+            worker = Assert.IsAssignableFrom<Task>(StartedClassification(context.Runtime));
             ControlOperationResult result = await observation.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.True(classifierToken.IsCancellationRequested);
             Assert.False(outer.IsCancellationRequested);
@@ -1110,6 +1121,7 @@ public sealed partial class CpuTuningRuntimeTests : IDisposable
             hub, provider, new DiagnosticHistory(), gate,
             new FakePresenceMonitor(), new FakeFirmwareSource(),
             static (_, _) => Task.CompletedTask, ProfileSetValidator.CreateUnverifiedSafeDefaults(),
+            NativeHandbackStore.Unbound,
             cpuTuningController: controllerFactory?.Invoke(source) ?? new CpuTuningController(source,
                 legacyStore,
                 admittedSavedBackend && !defaultSavedBackend ? safety => new FakeSavedBackend(source, safety) : null,
