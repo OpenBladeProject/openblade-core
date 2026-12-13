@@ -1347,6 +1347,7 @@ public sealed partial class ServiceReactiveLightingLoopTests
         private readonly Func<SpecialKeySlot, bool> isSpecialKeyInputAdmitted;
         private readonly Action<Blade18FnShortcut> publishBlade18FnShortcut;
         private readonly Func<bool> isBlade18FnInputAdmitted;
+        private readonly Func<SynapseDefaultFnLayerProfile?> readDefaultFnLayerProfile;
         private readonly Func<bool> isBlade18DriverFunctionRowAdmitted;
         private readonly Action resetFunctionRowInput;
 
@@ -1368,6 +1369,7 @@ public sealed partial class ServiceReactiveLightingLoopTests
             isSpecialKeyInputAdmitted = options.IsSpecialKeyInputAdmitted;
             publishBlade18FnShortcut = options.PublishBlade18FnShortcut;
             isBlade18FnInputAdmitted = options.IsBlade18FnInputAdmitted;
+            readDefaultFnLayerProfile = options.ReadDefaultFnLayerProfile;
             isBlade18DriverFunctionRowAdmitted = options.IsBlade18DriverFunctionRowAdmitted;
             resetFunctionRowInput = options.ResetFunctionRowInput;
         }
@@ -1424,6 +1426,8 @@ public sealed partial class ServiceReactiveLightingLoopTests
             publishBlade18FnShortcut(shortcut);
 
         public bool IsBlade18FnInputAdmitted() => isBlade18FnInputAdmitted();
+
+        public SynapseDefaultFnLayerProfile? ReadDefaultFnLayerProfile() => readDefaultFnLayerProfile();
 
         public bool IsBlade18DriverFunctionRowAdmitted() => isBlade18DriverFunctionRowAdmitted();
 

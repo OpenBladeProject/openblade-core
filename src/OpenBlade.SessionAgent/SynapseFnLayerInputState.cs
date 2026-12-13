@@ -10,9 +10,27 @@ internal enum Blade18FnReportObservation
     Released,
 }
 
-// Product 672: report 4 is a fifteen-slot key-ID set, not an edge packet.
-// See docs/blade18-fn-decoder.md for the pinned parser and SDK mappings.
-internal sealed class Rz090484FnInputState
+/// <summary>
+/// Identifies whether a Raw Input HID packet comes from the verified model's
+/// exact default Fn-layer keyboard, and which report geometry it admits.
+/// <paramref name="ProfiledKeyboard"/> marks any profiled model's keyboard,
+/// verified or not: its report 4 is never another model's input.
+/// </summary>
+internal readonly record struct SynapseFnLayerDevice(
+    SynapseDefaultFnLayerProfile? Profile,
+    bool ProfiledKeyboard = false)
+{
+    public static SynapseFnLayerDevice None => default;
+
+    public bool Matches => Profile is not null;
+
+    public bool OwnsRazerKeyReport => Matches || ProfiledKeyboard;
+}
+
+// Every admitted product maps report 4 to razerKeyReportID: a snapshot of held
+// Razer key IDs, not an edge packet. See docs/synapse-default-fn-layer.md and
+// docs/blade18-fn-decoder.md for the pinned parser and SDK mappings.
+internal sealed class SynapseFnLayerInputState
 {
     private nint collection;
     private bool ambiguous;
@@ -65,29 +83,28 @@ internal sealed class Rz090484FnInputState
         collection != 0 && collection == sourceCollection;
 
     public Blade18FnReportObservation ObserveHid(
-        RazerBladeInputDeviceKind deviceKind,
+        SynapseFnLayerDevice device,
         nint sourceCollection,
         ReadOnlySpan<byte> report,
         bool admitted)
     {
-        if (!admitted)
+        if (!admitted || device.Profile is not { } profile)
+        {
+            // An unverified profiled keyboard leaves Fn unknown.
+            Invalidate();
+            return Blade18FnReportObservation.None;
+        }
+        if (report.IsEmpty || !profile.AcceptsReportLength(report.Length) || sourceCollection == 0)
         {
             Invalidate();
             return Blade18FnReportObservation.None;
         }
-        if (deviceKind != RazerBladeInputDeviceKind.Rz09_0484)
+        if (report[0] != SynapseRazerKeyReport.ReportId)
         {
             return Blade18FnReportObservation.None;
         }
-        if (report.IsEmpty || report.Length != 16 || sourceCollection == 0)
-        {
-            Invalidate();
-            return Blade18FnReportObservation.None;
-        }
-        if (report[0] != 4)
-        {
-            return Blade18FnReportObservation.None;
-        }
+        // Report IDs are unique within one interface only. Bind the first
+        // collection that reports Fn snapshots; a second one is ambiguous.
         if (collection != 0 && collection != sourceCollection)
         {
             ambiguous = true;
@@ -100,7 +117,7 @@ internal sealed class Rz090484FnInputState
         collection = sourceCollection;
         bool wasObserved = reportObserved;
         bool wasHeld = FunctionHeld;
-        FunctionHeld = report[1..].ContainsAny((byte)0x0A, (byte)0x0B);
+        FunctionHeld = SynapseRazerKeyReport.IsFunctionHeld(report);
         reportObserved = true;
         Volatile.Write(ref observation, new(collection, FunctionHeld));
         if (!wasObserved)

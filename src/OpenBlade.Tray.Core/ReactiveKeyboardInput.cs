@@ -406,7 +406,6 @@ public static class Rz09_0581PerformanceShortcutRawHidInput
 {
     private const byte FunctionReportId = 0x04;
     private const byte KeyboardReportId = 0x01;
-    private const byte FunctionPressedValue = 0x0A;
     private const byte DedicatedPerformanceValue = 0xD3;
     private const byte PUsage = 0x13;
     private const ushort PScanCode = 0x19;
@@ -426,9 +425,11 @@ public static class Rz09_0581PerformanceShortcutRawHidInput
 
         if (report[0] == FunctionReportId)
         {
-            bool functionNow = report[1] == FunctionPressedValue;
-            bool dedicatedNow = report[1] == DedicatedPerformanceValue
-                || functionNow && report[2] == DedicatedPerformanceValue;
+            bool functionNow = SynapseRazerKeyReport.IsFunctionHeld(report);
+            // Report 4 is an unordered snapshot of held Razer key IDs.
+            bool dedicatedNow = SynapseRazerKeyReport.ContainsKey(
+                report,
+                DedicatedPerformanceValue);
             bool trigger = dedicatedNow && !dedicatedButtonPressed;
             dedicatedButtonPressed = dedicatedNow;
             functionKeyPressed = functionNow;

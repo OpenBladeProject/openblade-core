@@ -1,0 +1,75 @@
+# Synapse default Fn layer
+
+Static review on 2026-12-13 established the default Fn (Hypershift) layer for
+every admitted Blade from each model's own Synapse product. The pinned files,
+hashes, offsets and per-product mapping lists are in
+[`evidence/source-reviewed-blades/2026-12-13-synapse-default-fn-layer.json`](../evidence/source-reviewed-blades/2026-12-13-synapse-default-fn-layer.json).
+All sources were read as data. No recording, capture, hardware write or
+physical validation was used. Tracking: issue #593.
+
+## What every product shares
+
+Each of the 24 admitted products:
+
+- maps report `4` to `razerKeyReportID` and report `5` to
+  `hardwareEventReportID`, declares category `SYSTEM`, and supplies no
+  `bluetoothLE` or `keyIdToKeyInput` override;
+- builds its defaults through the shared runtime's
+  `setDefaultMappings(..., DeviceInfo.category)`, whose Fn factory selects
+  Razer key IDs **`0x0A` and `0x0B`** for `SYSTEM` devices
+  (`{KEYBOARD:[1],SYSTEM:[10,11]}`);
+- defines the same F-row and arrow defaults: mute, volume down/up, projection,
+  previous/play/next, display brightness down/up, keyboard brightness down/up,
+  Print Screen, and Page Up, Home, Page Down, End.
+
+The pinned native mapping engine (see
+[Blade 18 Fn decoder](blade18-fn-decoder.md#native-decoder)) skips the report-ID
+byte and treats every remaining nonzero byte as a held key ID, in any slot and
+for any report length. Report 4 is therefore an unordered snapshot: Fn is held
+while the set contains `0x0A` or `0x0B`.
+
+## Per-product shortcuts
+
+| Products | Models | Fn+P / R / T | Fn+Delete → Insert | Not implemented |
+| --- | --- | --- | --- | --- |
+| 564–623, 633 | RZ09-0287, -0301, -0300, -0314, -0330, -0328, -0351, -0369, -0406 | No | No | — |
+| 624, 630 | RZ09-0370, -0409 | No | Yes | — |
+| 650–652, 669, 671, 672 | RZ09-0421, -0423, -0427, -0482, -0483, -0484 | Yes | Yes | — |
+| 694–696 | RZ09-0508, -0510, -0509 | Yes | Yes | Fn+B |
+| 709 | RZ09-0530 | Yes | Yes | Fn+B, Fn+Left Shift, Fn+Copilot, Fn+Page Up/Down |
+| 711 | RZ09-0529 | Yes | No | Fn+B, Fn+V, Fn+Copilot, Fn+Page Up/Down |
+
+Fn+P selects the next performance mode, Fn+R the next fixed refresh rate, and
+Fn+T toggles the touchpad. On products 709 and 711, Synapse also maps
+Fn+Copilot to the Menu key and disables Fn+Page Up and Fn+Page Down. Keys a
+product does not assign, and the assignments OpenBlade does not implement,
+pass through unchanged. Under architecture
+rule 9 the unimplemented toggles stay recorded here and in the evidence file.
+
+Products 710 (RZ09-0528) and 736 (RZ09-0581) define the same report, factory
+and 709-style assignments, but keyboard Driver mode owns their function row and their own Fn+P
+decoder does not suppress keys. They use the shared report decoder only.
+
+## Runtime
+
+`SynapseDefaultFnLayerCatalog` binds each profile to its exact model number,
+Razer USB product ID and Synapse product. The Session Agent admits the layer
+only for the verified model's profile, and only for Raw Input devices whose
+path names exactly that product ID. RZ09-0484 keeps its established 16-byte
+report length; other profiles accept report-4 snapshots of 2 to 64 bytes.
+The first collection that reports them is bound for the input lifecycle, and
+a second collection makes Fn unknown until reset.
+
+Everything else follows the existing Blade 18 path described in
+[Runtime admission and verification](blade18-fn-decoder.md#runtime-admission-and-verification):
+local session, exclusive built-in keyboard, hook and Raw Input correlation,
+cancellation on loss of admission, and the existing typed executors. The Fn
+action executor rechecks that the verified model's profile assigns the action.
+
+## Remaining tests
+
+Physical validation is pending on every model. It must establish that report 4
+arrives through the registered Generic Desktop or Consumer collections without
+Synapse, that Fn reports precede ordinary key events, and that firmware does
+not perform the same F-row action itself. If report 4 never arrives, Fn stays
+unknown and keys pass through.

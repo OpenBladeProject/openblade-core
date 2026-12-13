@@ -178,6 +178,36 @@ internal sealed class Blade18DefaultFnInputState
         return true;
     }
 
+    /// <summary>
+    /// True when the exact model's Synapse defaults assign this key, or when
+    /// the key has no default-layer action at all.
+    /// </summary>
+    internal static bool ProfileAssigns(
+        SynapseDefaultFnLayerProfile? profile,
+        uint scanCode,
+        bool extended)
+    {
+        if (profile is null)
+        {
+            return false;
+        }
+        if (!TryMap(scanCode, extended, out Blade18DefaultFnAction action))
+        {
+            return true;
+        }
+        return profile.Allows(action switch
+        {
+            Blade18DefaultFnAction.Performance => SynapseDefaultFnShortcuts.Performance,
+            Blade18DefaultFnAction.RefreshRate => SynapseDefaultFnShortcuts.RefreshRate,
+            Blade18DefaultFnAction.Touchpad => SynapseDefaultFnShortcuts.Touchpad,
+            Blade18DefaultFnAction.PageUp or Blade18DefaultFnAction.Home
+                or Blade18DefaultFnAction.PageDown or Blade18DefaultFnAction.End =>
+                SynapseDefaultFnShortcuts.Navigation,
+            Blade18DefaultFnAction.Insert => SynapseDefaultFnShortcuts.Insert,
+            _ => SynapseDefaultFnShortcuts.FunctionRow,
+        });
+    }
+
     private static bool TryMap(
         uint scanCode,
         bool extended,

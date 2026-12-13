@@ -146,12 +146,10 @@ public sealed class Blade18KeyboardTopologyTests
                 Failure != "remote", ReadDevices, Resolve);
         }
 
-        private RazerBladeInputDeviceKind? Resolve(nint device)
+        private bool? Resolve(nint device)
         {
             Resolutions++;
-            return Failure == "unknown-device" ? null
-                : device == 1 ? RazerBladeInputDeviceKind.Rz09_0484
-                : RazerBladeInputDeviceKind.Unsupported;
+            return Failure == "unknown-device" ? null : device == 1;
         }
 
         private uint ReadDevices(DeviceEntry[]? devices, ref uint count, uint size)
