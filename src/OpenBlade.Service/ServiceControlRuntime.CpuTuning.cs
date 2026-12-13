@@ -57,9 +57,14 @@ public sealed partial class ServiceControlRuntime
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            diagnostic?.Check(false, workerToken.IsCancellationRequested
-                ? "runtime fresh power source (10-second classification deadline elapsed; caller not canceled)"
-                : "runtime fresh power source (classification canceled independently; caller and deadline not canceled)");
+            // Name the stage the retained worker is still in, as a curve or power
+            // observation timeout does: either deadline may fire first.
+            if (diagnostic is not null)
+            {
+                diagnostic.Check(false, workerToken.IsCancellationRequested
+                    ? $"runtime fresh power source (10-second classification deadline elapsed; caller not canceled{diagnostic.ActiveStageDetail()})"
+                    : "runtime fresh power source (classification canceled independently; caller and deadline not canceled)");
+            }
             return false;
         }
     }
