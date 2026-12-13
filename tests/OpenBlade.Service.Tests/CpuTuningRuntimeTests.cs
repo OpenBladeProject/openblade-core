@@ -341,7 +341,8 @@ public sealed partial class CpuTuningRuntimeTests : IDisposable
             {
                 var timedOut = await operation.WaitAsync(TimeSpan.FromSeconds(15));
                 Assert.Equal(ControlOperationStatus.Blocked, timedOut.Status);
-                Assert.EndsWith("Admission failed at: runtime fresh power source (10-second classification deadline elapsed; caller not canceled).", timedOut.Message);
+                Assert.Matches(@"Admission failed at: runtime fresh power source \(10-second classification deadline elapsed; caller not canceled; "
+                    + @"active stage power adapter read sample 1 of 5 \(open/exchange/dispose\); elapsed \d+ ms\)\.$", timedOut.Message);
                 Assert.True(elapsed.Elapsed >= TimeSpan.FromSeconds(9));
                 Assert.False(cancellation.IsCancellationRequested);
             }
@@ -422,6 +423,8 @@ public sealed partial class CpuTuningRuntimeTests : IDisposable
             Assert.Equal(ControlOperationStatus.Blocked, result.Status);
             Assert.Null(result.CpuTuning);
             Assert.Contains("prior classification still running", result.Message);
+            // The curve and classification deadlines are both 10 seconds, so either
+            // may cancel first; both reasons name the retained read stage.
             Assert.Contains("power adapter read sample 1 of 5 (open/exchange/dispose); elapsed ", result.Message);
             Assert.Empty(live.Curve.Sent); Assert.Equal(0, live.CurveStore!.Writes);
         }
