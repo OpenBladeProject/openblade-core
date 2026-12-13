@@ -55,6 +55,13 @@ public sealed record ReactiveKeyboardSourceOptions(
 
     public Func<bool> IsBlade18FnInputAdmitted { get; init; } = () => false;
 
+    /// <summary>
+    /// The verified model's exact Synapse default Fn layer, or null when the
+    /// model has none on the Windows-hook path. The Blade18 names below
+    /// predate this shared layer; they now serve every profiled model.
+    /// </summary>
+    public Func<SynapseDefaultFnLayerProfile?> ReadDefaultFnLayerProfile { get; init; } = () => null;
+
     public Func<bool> IsBlade18DriverFunctionRowAdmitted { get; init; } = () => false;
 
     public Action ResetFunctionRowInput { get; init; } = () => { };
@@ -158,6 +165,7 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
     private int verifiedInputDeviceKind;
     private int writableSpecialKeySlots;
     private int blade18FnInputAdmitted;
+    private SynapseDefaultFnLayerProfile? defaultFnLayerProfile;
     private int disposed;
 
     public ServiceReactiveLightingLoop(
@@ -429,6 +437,7 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
                         }
                     },
                     IsBlade18FnInputAdmitted = IsBlade18FnInputAdmitted,
+                    ReadDefaultFnLayerProfile = ReadDefaultFnLayerProfile,
                     IsBlade18DriverFunctionRowAdmitted = IsBlade18DriverFunctionRowAdmitted,
                     ReadBlade18KeyboardLayoutId = ReadBlade18KeyboardLayoutId,
                     ReadBlade14KeyboardEdition = ReadBlade14KeyboardEdition,
@@ -469,9 +478,9 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
                 SnapTapRuntimeState state = SnapTapRuntimeState.Paused;
                 if (Volatile.Read(ref source) is { } current && !current.Completion.IsCompleted)
                 {
-                    if (deviceKind == RazerBladeInputDeviceKind.Rz09_0484 && IsBlade18FnInputAdmitted())
+                    if (ReadDefaultFnLayerProfile() is not null && IsBlade18FnInputAdmitted())
                     {
-                        // Blade 18 uses the Windows hook for its default Fn shortcuts.
+                        // The default Fn layer uses the Windows hook for its shortcuts.
                         // Only the Razer backend applies its saved primary-mode preference.
                         state = SnapTapRuntimeState.Off;
                     }
@@ -548,9 +557,13 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
             OneShotLaptopControl.GamingMode) is true;
         Interlocked.Exchange(ref hostManagedGamingMode, hostGaming ? 1 : 0);
         bool blade18Admitted = IsBlade18FnInputAdmitted(status);
+        SynapseDefaultFnLayerProfile? fnLayerProfile = status.DeviceVerified
+            ? SynapseDefaultFnLayerCatalog.Find(status.Firmware?.ModelNumber)
+            : null;
         bool resetBlade18Input = previousControlAccess != status.ControlAccess
             || previousPowerSource != status.ActivePowerSource
-            || blade18Admitted != (Volatile.Read(ref blade18FnInputAdmitted) != 0);
+            || blade18Admitted != (Volatile.Read(ref blade18FnInputAdmitted) != 0)
+            || fnLayerProfile != Volatile.Read(ref defaultFnLayerProfile);
         if (!blade18Admitted)
         {
             Interlocked.Exchange(ref blade18FnInputAdmitted, 0);
@@ -561,6 +574,9 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
         }
         previousControlAccess = status.ControlAccess;
         previousPowerSource = status.ActivePowerSource;
+        // Publish the profile after the reset, which cancels work the previous
+        // profile queued, and before admission, which the hook reads with it.
+        Volatile.Write(ref defaultFnLayerProfile, fnLayerProfile);
         if (blade18Admitted)
         {
             Interlocked.Exchange(ref blade18FnInputAdmitted, 1);
@@ -616,7 +632,9 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
                 Interlocked.Exchange(ref functionKeyPrimaryMode, (int)primaryMode);
             }
 
-            bool blade18Input = IsBlade18Model(status);
+            // The default Fn layer reads the keyboard through its own hook, so a
+            // Driver-mode change does not invalidate its held-key state.
+            bool blade18Input = fnLayerProfile is not null;
             if (status.KeyboardDriverModeActive is { } active)
             {
                 SetDriverModeConfirmed(active, resetInput: !blade18Input);
@@ -746,8 +764,7 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
 
     internal void ResetFunctionPInput()
     {
-        bool resetBlade18Performance = ReadVerifiedInputDeviceKind()
-            == RazerBladeInputDeviceKind.Rz09_0484;
+        bool resetBlade18Performance = ReadDefaultFnLayerProfile() is not null;
         Interlocked.Exchange(ref blade18FnInputAdmitted, 0);
         Volatile.Read(ref source)?.ResetFunctionPInput();
         CancelBlade18FnActions();
@@ -789,10 +806,7 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
         && (!IsPowerClassificationUnavailable(status)
                 && status.ActivePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
             || status.ExternalPowerPresent)
-        && string.Equals(
-            status.Firmware?.ModelNumber,
-            "RZ09-0484",
-            StringComparison.OrdinalIgnoreCase);
+        && SynapseDefaultFnLayerCatalog.Find(status.Firmware?.ModelNumber) is not null;
 
     private static bool IsPowerClassificationUnavailable(ServiceStatusSnapshot status) =>
         status.ActivePowerSource == PowerSource.ExternalUnknown
@@ -945,6 +959,9 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
         }
     }
 
+    private SynapseDefaultFnLayerProfile? ReadDefaultFnLayerProfile() =>
+        Volatile.Read(ref defaultFnLayerProfile);
+
     private RazerBladeInputDeviceKind ReadVerifiedInputDeviceKind() =>
         (RazerBladeInputDeviceKind)Volatile.Read(ref verifiedInputDeviceKind);
 
@@ -1004,7 +1021,7 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
     private void QueuePerformanceShortcut(PerformanceShortcutSource source)
     {
         bool blade18FnPerformance = source == PerformanceShortcutSource.FunctionP
-            && ReadVerifiedInputDeviceKind() == RazerBladeInputDeviceKind.Rz09_0484;
+            && ReadDefaultFnLayerProfile() is not null;
         if (blade18FnPerformance && !IsBlade18FnInputAdmitted())
         {
             ReportBlade18FnDiagnostic(new(

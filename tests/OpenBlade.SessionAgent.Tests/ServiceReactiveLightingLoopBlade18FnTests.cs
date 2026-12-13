@@ -334,14 +334,56 @@ public sealed partial class ServiceReactiveLightingLoopTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
     }
 
+    [Theory]
+    [InlineData("RZ09-0483", true)]
+    [InlineData("RZ09-0287", true)]
+    [InlineData("RZ09-0581", false)]
+    [InlineData("RZ09-0528", false)]
+    public async Task DefaultFnLayerAdmissionFollowsTheVerifiedModelsProfile(
+        string modelNumber,
+        bool profiled)
+    {
+        var client = new WatchClient();
+        var factory = new RecordingSourceFactory();
+        await using var loop = new ServiceReactiveLightingLoop(
+            client,
+            factory,
+            new ServiceReactiveLightingLoopOptions(
+                ExecuteFunctionRowInputAsync: (_, _) => Task.CompletedTask,
+                ResetFunctionRowInputAsync: _ => Task.CompletedTask,
+                ExecuteBlade18FnShortcutAsync: (_, _) => Task.CompletedTask));
+        using var cancellation = new CancellationTokenSource();
+        Task running = loop.RunAsync(cancellation.Token);
+
+        client.Publish(Blade18Status(modelNumber: modelNumber));
+        await WaitUntilAsync(() => factory.Last is not null);
+        await WaitUntilAsync(() => factory.Last!.ReadDefaultFnLayerProfile() is not null == profiled);
+        Assert.Equal(profiled, factory.Last!.IsBlade18FnInputAdmitted());
+        if (profiled)
+        {
+            Assert.Equal(modelNumber, factory.Last.ReadDefaultFnLayerProfile()!.ModelNumber);
+        }
+
+        client.Publish(Blade18Status(revision: 2, modelNumber: modelNumber) with
+        {
+            DeviceVerified = false,
+        });
+        await WaitUntilAsync(() => factory.Last.ReadDefaultFnLayerProfile() is null
+            && !factory.Last.IsBlade18FnInputAdmitted());
+
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
+
     private static ServiceStatusSnapshot Blade18Status(
         long revision = 1,
-        PowerSource powerSource = PowerSource.PluggedIn) =>
+        PowerSource powerSource = PowerSource.PluggedIn,
+        string modelNumber = RazerBladeModelCatalog.Rz090484ModelNumber) =>
         Status(LightingRendererOwnershipState.Static) with
         {
             Revision = revision,
             ActivePowerSource = powerSource,
-            Firmware = Firmware(RazerBladeModelCatalog.Rz090484ModelNumber),
+            Firmware = Firmware(modelNumber),
             ControlAccess = SessionControlAccess.Active,
         };
 

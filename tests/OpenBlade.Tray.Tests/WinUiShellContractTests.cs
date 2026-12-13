@@ -2481,8 +2481,8 @@ public sealed class WinUiShellContractTests
         Assert.Contains("readBlade14KeyboardEdition()", source, StringComparison.Ordinal);
         Assert.Contains("GetRawInputHeader", source, StringComparison.Ordinal);
         Assert.Contains("EnsureRawInputBuffer", source, StringComparison.Ordinal);
-        Assert.Contains("stackalloc byte[blade18 ? 16 : 3]", source, StringComparison.Ordinal);
-        Assert.Contains("blade18 && reportSize != 16", source, StringComparison.Ordinal);
+        Assert.Contains("stackalloc byte[SynapseRazerKeyReport.MaximumLength]", source, StringComparison.Ordinal);
+        Assert.Contains("!profile.AcceptsReportLength(", source, StringComparison.Ordinal);
         Assert.Contains("blade18Correlation.TryConsume(", source, StringComparison.Ordinal);
         Assert.Contains("EmitAndRouteConfirmedBlade18Shortcut(", source, StringComparison.Ordinal);
         Assert.Contains("ConfirmBlade18Input);", source, StringComparison.Ordinal);

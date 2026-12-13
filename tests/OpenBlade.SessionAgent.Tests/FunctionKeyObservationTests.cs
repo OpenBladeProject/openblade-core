@@ -54,11 +54,12 @@ public sealed class FunctionKeyObservationTests
         var state = new FunctionKeyObservation();
         if (fnHeld is null) { state.Invalidate(); }
         else { state.Observe(RazerBladeInputDeviceKind.Rz09_0581, [0x04, fnHeld.Value ? (byte)0x0A : (byte)0, 0]); }
-        var blade18 = new Rz090484FnInputState();
+        var blade18 = new SynapseFnLayerInputState();
         byte[] report = new byte[16];
         report[0] = 4;
         report[15] = 0x0A;
-        blade18.ObserveHid(RazerBladeInputDeviceKind.Rz09_0484, 1, report, true);
+        blade18.ObserveHid(
+            new SynapseFnLayerDevice(SynapseDefaultFnLayerCatalog.Find("RZ09-0484")), 1, report, true);
         Assert.True(blade18.Read());
 
         WindowsReactiveKeyboardSource.ResetFunctionKeyKnowledge(state, blade18);
