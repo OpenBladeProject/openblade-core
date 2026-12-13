@@ -1581,7 +1581,10 @@
         "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
         "RIGHT_ARROW=key:KEY_END,modifiers:[]",
         "DELETE=key:KEY_INSERT,modifiers:[]",
-        "LEFT_SHIFT=toggle"
+        "LEFT_SHIFT=toggle",
+        "PAGE_UP=disabled",
+        "PAGE_DOWN=disabled",
+        "DKM_D2=key:KEY_APPLICATION"
       ],
       "openBladeShortcutGroups": [
         "Legacy (F1-F12, arrows)",
@@ -1591,6 +1594,9 @@
         "Insert"
       ],
       "notImplementedAssignments": [
+        "PAGE_UP (disabled)",
+        "PAGE_DOWN (disabled)",
+        "DKM_D2",
         "B",
         "LEFT_SHIFT"
       ],
@@ -1665,10 +1671,16 @@
         "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
         "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
         "RIGHT_ARROW=key:KEY_END,modifiers:[]",
-        "LEFT_SHIFT=toggle"
+        "LEFT_SHIFT=toggle",
+        "PAGE_UP=disabled",
+        "PAGE_DOWN=disabled",
+        "DKM_D2=key:KEY_APPLICATION"
       ],
       "openBladeShortcutGroups": [],
       "notImplementedAssignments": [
+        "PAGE_UP (disabled)",
+        "PAGE_DOWN (disabled)",
+        "DKM_D2",
         "B",
         "LEFT_SHIFT"
       ],
@@ -1743,7 +1755,10 @@
         "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
         "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
         "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
-        "RIGHT_ARROW=key:KEY_END,modifiers:[]"
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "PAGE_UP=disabled",
+        "PAGE_DOWN=disabled",
+        "DKM_D2=key:KEY_APPLICATION"
       ],
       "openBladeShortcutGroups": [
         "Legacy (F1-F12, arrows)",
@@ -1752,6 +1767,9 @@
         "Touchpad"
       ],
       "notImplementedAssignments": [
+        "PAGE_UP (disabled)",
+        "PAGE_DOWN (disabled)",
+        "DKM_D2",
         "B",
         "V"
       ],
@@ -1826,10 +1844,16 @@
         "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
         "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
         "RIGHT_ARROW=key:KEY_END,modifiers:[]",
-        "LEFT_SHIFT=toggle"
+        "LEFT_SHIFT=toggle",
+        "PAGE_UP=disabled",
+        "PAGE_DOWN=disabled",
+        "DKM_D2=key:KEY_APPLICATION"
       ],
       "openBladeShortcutGroups": [],
       "notImplementedAssignments": [
+        "PAGE_UP (disabled)",
+        "PAGE_DOWN (disabled)",
+        "DKM_D2",
         "B",
         "LEFT_SHIFT"
       ],
