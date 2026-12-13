@@ -5,6 +5,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.85.0-nightly.123] - 2026-12-13
+
 ### Added
 
 - Source-reviewed Blade laptops now have Razer's default Fn shortcuts for their model. All of them get Fn+F1–F12 and Fn+arrows, and many get Fn+Delete for Insert. 2022 and later models also get Fn+P for the next performance mode, Fn+R for the next refresh rate and Fn+T to turn the touchpad on or off. Before, only the Blade 18 (2023, RZ09-0484) had them. They work while the built-in keyboard is the only keyboard connected. Experimental; physical validation is pending. ([#1077](https://github.com/OpenBladeProject/openblade-core/pull/1077))
@@ -1393,7 +1395,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.84.2-nightly.122...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.85.0-nightly.123...HEAD
+[0.85.0-nightly.123]: https://github.com/OpenBladeProject/openblade-core/compare/v0.84.2-nightly.122...v0.85.0-nightly.123
 [0.84.2-nightly.122]: https://github.com/OpenBladeProject/openblade-core/compare/v0.83.0-nightly.121...v0.84.2-nightly.122
 [0.83.0-nightly.121]: https://github.com/OpenBladeProject/openblade-core/compare/v0.79.5-nightly.120...v0.83.0-nightly.121
 [0.79.5-nightly.120]: https://github.com/OpenBladeProject/openblade-core/compare/v0.78.1-nightly.119...v0.79.5-nightly.120
