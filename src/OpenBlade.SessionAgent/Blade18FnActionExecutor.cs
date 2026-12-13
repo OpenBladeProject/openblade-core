@@ -19,8 +19,6 @@ public interface IBladeTouchpadController
 
 public sealed class Blade18FnActionExecutor
 {
-    private const string ModelNumber = "RZ09-0484";
-
     private readonly IServiceClient serviceClient;
     private readonly IDisplayProfileApplier displayProfileApplier;
     private readonly IBladeTouchpadController touchpadController;
@@ -49,13 +47,13 @@ public sealed class Blade18FnActionExecutor
         if (shortcut == Blade18FnShortcut.Performance)
         {
             throw new InvalidOperationException(
-                "Blade 18 performance shortcuts must use the performance shortcut pump.");
+                "Fn performance shortcuts must use the performance shortcut pump.");
         }
 
         ServiceStatusSnapshot status = await serviceClient
             .GetStatusAsync(cancellationToken)
             .ConfigureAwait(false);
-        ValidateAdmission(status);
+        ValidateAdmission(status, shortcut);
 
         if (shortcut == Blade18FnShortcut.RefreshRate)
         {
@@ -108,23 +106,33 @@ public sealed class Blade18FnActionExecutor
         EnsureSucceeded(result, "The display refresh rate could not be changed.");
     }
 
-    private static void ValidateAdmission(ServiceStatusSnapshot status)
+    private static void ValidateAdmission(
+        ServiceStatusSnapshot status,
+        Blade18FnShortcut shortcut)
     {
+        // The shortcut must be in the verified model's own Synapse default layer.
         if (!status.DeviceVerified
             || status.WritesBlocked
             || status.ControlAccess != SessionControlAccess.Active
-            || !string.Equals(
-                status.Firmware?.ModelNumber,
-                ModelNumber,
-                StringComparison.OrdinalIgnoreCase)
+            || SynapseDefaultFnLayerCatalog.Find(status.Firmware?.ModelNumber) is not { } profile
+            || !profile.Allows(ToLayerShortcut(shortcut))
             || !(status.ObservationReason != DeviceObservationReason.RetainedPowerSource
                     && status.ActivePowerSource is PowerSource.PluggedIn or PowerSource.Battery or PowerSource.UsbC
                 || status.ExternalPowerPresent))
         {
             throw new InvalidOperationException(
-                "Blade 18 Fn shortcut control is not currently available.");
+                "Fn shortcut control is not currently available.");
         }
     }
+
+    internal static SynapseDefaultFnShortcuts ToLayerShortcut(Blade18FnShortcut shortcut) =>
+        shortcut switch
+        {
+            Blade18FnShortcut.Performance => SynapseDefaultFnShortcuts.Performance,
+            Blade18FnShortcut.RefreshRate => SynapseDefaultFnShortcuts.RefreshRate,
+            Blade18FnShortcut.Touchpad => SynapseDefaultFnShortcuts.Touchpad,
+            _ => throw new ArgumentOutOfRangeException(nameof(shortcut)),
+        };
 
     private static void EnsureSucceeded(
         SessionDisplayExecutionResult result,

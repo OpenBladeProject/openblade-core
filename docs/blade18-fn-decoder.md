@@ -1,5 +1,9 @@
 # Blade 18 Fn decoder recovery
 
+The same report and default layer apply to every admitted Blade; see
+[Synapse default Fn layer](synapse-default-fn-layer.md) for the per-model
+sources and shortcuts. This page keeps the original Blade 18 recovery.
+
 Static review on 2026-10-18 recovered the wired RZ09-0484 (`1532:02A0`)
 Razer-key decoder from Synapse's exact product configuration, shared mapping
 SDK, and native mapping engine. No recording is required to establish
@@ -110,9 +114,10 @@ result readback in OpenBlade; actual Windows touchpad behavior remains untested.
 
 ## Runtime admission and verification
 
-PR #786 now implements these defaults experimentally. The Session Agent accepts
-only the verified RZ09-0484 host and PID 02A0 input identity, with 16-byte report-4
-snapshots. It pins one report-4 collection during that input lifecycle; a
+PR #786 implemented these defaults experimentally for RZ09-0484. The shared
+[default Fn layer](synapse-default-fn-layer.md#runtime) now applies the same path
+to each verified model's own profile and exact USB product ID. On RZ09-0484 it
+keeps the PID 02A0 input identity and 16-byte report-4 snapshots. It pins one report-4 collection during that input lifecycle; a
 second collection makes Fn ambiguous until lifecycle reset. It does not assume
 the older models' MI_01 collection or keyboard Driver mode.
 

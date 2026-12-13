@@ -7,6 +7,8 @@ namespace OpenBlade.SessionAgent.Tests;
 public sealed class Blade18FunctionRowDriverTests
 {
     private const RazerBladeInputDeviceKind Device = RazerBladeInputDeviceKind.Rz09_0484;
+    private static readonly SynapseFnLayerDevice FnDevice =
+        new(SynapseDefaultFnLayerCatalog.Find("RZ09-0484"));
 
     [Theory]
     [InlineData(FunctionKeyPrimaryMode.FunctionKeys, false, false)]
@@ -32,7 +34,7 @@ public sealed class Blade18FunctionRowDriverTests
     [InlineData(true, false)]
     public void LostAdmissionOrCollectionRequiresAnotherExactFnReport(bool admitted, bool collectionCurrent)
     {
-        var fn = new Rz090484FnInputState();
+        var fn = new SynapseFnLayerInputState();
         Observe(fn, 1, 0);
         Assert.False(fn.Read());
         Assert.Null(fn.ReadAdmitted(_ => admitted && collectionCurrent));
@@ -46,7 +48,7 @@ public sealed class Blade18FunctionRowDriverTests
     [Fact]
     public void UnknownFnPassesEntirePressThroughEvenAfterKnowledgeReturns()
     {
-        var fn = new Rz090484FnInputState();
+        var fn = new SynapseFnLayerInputState();
         List<SnapTapKeyStroke> sent = [];
         List<FunctionRowInputEvent> actions = [];
         var processor = new FunctionRowDriverInputProcessor(sent.Add, actions.Add, () => { });
@@ -76,7 +78,7 @@ public sealed class Blade18FunctionRowDriverTests
     [Fact]
     public void RetiredSourceCannotPublishNewSnapshotUnderThePreviousCollectionIdentity()
     {
-        var fn = new Rz090484FnInputState();
+        var fn = new SynapseFnLayerInputState();
         Observe(fn, 1, 0);
         Assert.Null(fn.ReadAdmitted(collection =>
         {
@@ -93,7 +95,7 @@ public sealed class Blade18FunctionRowDriverTests
     [InlineData(true)]
     public void FailedProbeCannotClearNewerFnReport(bool changeCollection)
     {
-        var fn = new Rz090484FnInputState();
+        var fn = new SynapseFnLayerInputState();
         Observe(fn, 1, 0);
         nint currentCollection = changeCollection ? 2 : 1;
 
@@ -115,23 +117,23 @@ public sealed class Blade18FunctionRowDriverTests
     [Fact]
     public void FnMetadataRejectsOtherModelsMalformedReportsAndAmbiguousCollections()
     {
-        var fn = new Rz090484FnInputState();
+        var fn = new SynapseFnLayerInputState();
         byte[] report = new byte[16];
         report[0] = 4;
         report[15] = 11;
-        fn.ObserveHid(RazerBladeInputDeviceKind.Rz09_0581, 1, report, true);
+        fn.ObserveHid(SynapseFnLayerDevice.None, 1, report, true);
         Assert.Null(fn.Read());
-        fn.ObserveHid(Device, 1, report, true);
+        fn.ObserveHid(FnDevice, 1, report, true);
         Assert.True(fn.Read());
-        fn.ObserveHid(Device, 1, [4, 11, 0], true);
+        fn.ObserveHid(FnDevice, 1, [4, 11, 0], true);
         Assert.Null(fn.Read());
-        fn.ObserveHid(Device, 1, report, true);
-        fn.ObserveHid(Device, 2, report, true);
+        fn.ObserveHid(FnDevice, 1, report, true);
+        fn.ObserveHid(FnDevice, 2, report, true);
         Assert.Null(fn.Read());
-        fn.ObserveHid(Device, 1, report, true);
+        fn.ObserveHid(FnDevice, 1, report, true);
         Assert.Null(fn.Read());
         fn.Reset();
-        fn.ObserveHid(Device, 2, report, true);
+        fn.ObserveHid(FnDevice, 2, report, true);
         Assert.True(fn.Read());
     }
 
@@ -243,11 +245,11 @@ public sealed class Blade18FunctionRowDriverTests
         Assert.Equal(requested, SnapTapDriverSupervisor.AdmitFeatures(requested, profile));
     }
 
-    private static void Observe(Rz090484FnInputState fn, nint collection, byte key)
+    private static void Observe(SynapseFnLayerInputState fn, nint collection, byte key)
     {
         byte[] report = new byte[16];
         report[0] = 4;
         report[15] = key;
-        fn.ObserveHid(Device, collection, report, true);
+        fn.ObserveHid(FnDevice, collection, report, true);
     }
 }

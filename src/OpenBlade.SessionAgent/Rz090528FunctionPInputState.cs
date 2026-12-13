@@ -46,7 +46,7 @@ internal sealed class Rz090528FunctionPInputState
             return;
         }
 
-        functionPressed = report[1] == 0x0A;
+        functionPressed = SynapseRazerKeyReport.IsFunctionHeld(report);
         // Keep the physical P edge latched until key-up, even if Fn is
         // released and pressed again while P is held.
     }

@@ -270,9 +270,10 @@ Battery Saver and Battery Balanced on battery power.
 - Blade 18 Gaming Mode can block the Windows key and Alt+Tab while
   OpenBlade is running. Blocking applies to all keyboards. See the
   [source recovery notes](blade18-source-feature-recovery.md) for remaining gaps.
-- Blade 18 (2023) offers the [default Synapse Fn shortcuts](blade18-fn-decoder.md#default-shortcuts):
-  performance, refresh rate, touchpad, F1–F12, arrows and Delete. The decoder and
-  actions are source-backed; behavior on the laptop still needs testing.
+- Every laptop on this page offers its own [default Synapse Fn shortcuts](synapse-default-fn-layer.md#per-product-shortcuts):
+  F1–F12 and the arrows on all of them, Fn+Delete on many, and Fn+P
+  (performance), Fn+R (refresh rate) and Fn+T (touchpad) on 2022 and later
+  models. These are source-backed; behavior on each laptop still needs testing.
   OpenBlade handles these shortcuts only while the built-in keyboard is the only
   keyboard connected.
 - Blade 14 (2023), Blade 16 (2023) and Blade 16 (2024) offer HyperBoost on

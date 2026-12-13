@@ -92,8 +92,11 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private readonly Func<SpecialKeySlot, bool> readSpecialKeyInputAdmitted;
     private readonly Action<Blade18FnShortcut>? publishBlade18FnShortcut;
     private readonly Func<bool> isBlade18FnInputAdmitted;
+    // The Blade18 names predate the shared layer: these fields now serve the
+    // verified model's exact Synapse default Fn-layer profile.
+    private readonly Func<SynapseDefaultFnLayerProfile?> readDefaultFnLayerProfile;
     private readonly Action<Blade18FnDiagnostic> reportBlade18FnDiagnostic;
-    private readonly Rz090484FnInputState blade18Fn = new();
+    private readonly SynapseFnLayerInputState blade18Fn = new();
     private readonly Blade18DefaultFnInputState blade18Keyboard = new();
     private readonly Blade18FnHookCorrelation blade18Correlation = new();
     private readonly HashSet<(uint ScanCode, bool Extended)> blade18ConfirmedPresses = [];
@@ -113,7 +116,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private readonly TaskCompletionSource completion =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Thread messageThread;
-    private readonly ConcurrentDictionary<nint, RazerBladeInputDeviceKind>
+    private readonly ConcurrentDictionary<nint, InputDeviceIdentity>
         inputDevices = new();
     private nint rawInputBuffer;
     private int rawInputBufferCapacity;
@@ -165,6 +168,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         observeOnly = options.ObserveOnly;
         publishBlade18FnShortcut = options.PublishBlade18FnShortcut;
         isBlade18FnInputAdmitted = options.IsBlade18FnInputAdmitted ?? (() => false);
+        readDefaultFnLayerProfile = options.ReadDefaultFnLayerProfile ?? (() => null);
         reportBlade18FnDiagnostic = options.ReportBlade18FnDiagnostic;
         keyboardHooks = new WindowsKeyboardHookLifetime(CreateKeyboardHook, ReleaseKeyboardHook);
         messageThread = new Thread(RunMessageWindow)
@@ -256,7 +260,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     // resets and keeps a held Fn. RZ09-0484 binds Fn to the collection that
     // first reports it, so it has no collection to seed and stays unknown.
     internal static void ResetFunctionKeyKnowledge(FunctionKeyObservation functionKey,
-        Rz090484FnInputState blade18)
+        SynapseFnLayerInputState blade18)
     {
         functionKey.AssumeReleased();
         blade18.InvalidateKnowledge();
@@ -269,7 +273,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             blade18Fn.Reset();
             CancelBlade18Input();
         }
-        bool admitted = readVerifiedInputDeviceKind() == RazerBladeInputDeviceKind.Rz09_0484
+        bool admitted = readDefaultFnLayerProfile() is not null
             && isBlade18FnInputAdmitted();
         if (!admitted)
         {
@@ -312,15 +316,15 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     }
 
     internal static Blade18FnReportObservation ObserveBlade18FnReport(
-        Rz090484FnInputState state,
-        RazerBladeInputDeviceKind deviceKind,
+        SynapseFnLayerInputState state,
+        SynapseFnLayerDevice device,
         nint collection,
         ReadOnlySpan<byte> report,
         bool admitted,
         Action<Blade18FnDiagnostic> reportDiagnostic)
     {
         Blade18FnReportObservation observation = state.ObserveHid(
-            deviceKind,
+            device,
             collection,
             report,
             admitted);
@@ -729,16 +733,19 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                 bool keyWasAlreadyDown = keyDown
                     && (GetAsyncKeyState(checked((int)input.VirtualKey)) & 0x8000) != 0;
                 bool blade18Admitted = owner.ReadBlade18Admission();
+                bool extendedKey = (input.Flags & 0x01) != 0;
                 bool blade18Suppressed = ProcessBlade18KeyboardInput(
                     owner.blade18Keyboard,
                     input.ScanCode,
-                    extended: (input.Flags & 0x01) != 0,
+                    extended: extendedKey,
                     keyDown,
                     keyWasAlreadyDown,
                     owner.blade18Fn.FunctionHeld,
                     blade18Admitted && AllowsBlade18DefaultFunctionRow(
-                        input.ScanCode, owner.readFunctionRowBackend()),
-                    HasExclusiveBlade18Keyboard,
+                        input.ScanCode, owner.readFunctionRowBackend())
+                        && Blade18DefaultFnInputState.ProfileAssigns(
+                            owner.readDefaultFnLayerProfile(), input.ScanCode, extendedKey),
+                    owner.HasExclusiveDefaultFnLayerKeyboard,
                     owner.CancelBlade18InputForTopology,
                     out Blade18DefaultFnInputEvent? blade18Event);
                 Volatile.Write(ref owner.blade18FunctionRowHeld,
@@ -831,14 +838,26 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         CancelBlade18Input();
     }
 
-    private static bool HasExclusiveBlade18Keyboard() => HasExclusiveBlade18Keyboard(
-        IsLocalInputSession(), GetRawInputDeviceList, TryResolveInputDevice,
-        static reason => Trace.TraceInformation("Blade 18 Fn interception paused: {0}", reason));
+    private bool HasExclusiveDefaultFnLayerKeyboard()
+    {
+        SynapseDefaultFnLayerProfile? profile = readDefaultFnLayerProfile();
+        return profile is not null && HasExclusiveBlade18Keyboard(
+            IsLocalInputSession(),
+            GetRawInputDeviceList,
+            handle => TryResolveInputIdentity(handle) is { } identity
+                ? identity.IsDefaultFnLayerDevice(profile)
+                : null,
+            static reason => Trace.TraceInformation("Default Fn layer interception paused: {0}", reason));
+    }
 
+    /// <param name="isLaptopKeyboard">
+    /// True for the verified model's exact keyboard, false for any other
+    /// device, and null when the identity could not be read.
+    /// </param>
     internal static bool HasExclusiveBlade18Keyboard(
         bool localSession,
         RawInputDeviceListReader readDevices,
-        Func<nint, RazerBladeInputDeviceKind?> resolveDevice,
+        Func<nint, bool?> isLaptopKeyboard,
         Action<string>? reportUnavailable = null)
     {
         // RDP devices are omitted from GetRawInputDeviceList, so a confirmed
@@ -874,7 +893,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                 continue;
             }
             if (device.Device == 0
-                || resolveDevice(device.Device) != RazerBladeInputDeviceKind.Rz09_0484)
+                || isLaptopKeyboard(device.Device) != true)
             {
                 reportUnavailable?.Invoke("Another keyboard is present or a keyboard identity could not be verified.");
                 return false;
@@ -883,7 +902,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         }
         if (!foundKeyboard)
         {
-            reportUnavailable?.Invoke("No Blade 18 keyboard was found in the Raw Input device list.");
+            reportUnavailable?.Invoke("No laptop keyboard was found in the Raw Input device list.");
         }
         return foundKeyboard;
     }
@@ -941,9 +960,13 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             return;
         }
 
-        bool targetDevice = TryGetInputDeviceKind(
-            header.Device,
-            out RazerBladeInputDeviceKind deviceKind);
+        _ = TryGetInputIdentity(header.Device, out InputDeviceIdentity identity);
+        RazerBladeInputDeviceKind deviceKind = identity.Kind;
+        SynapseDefaultFnLayerProfile? fnProfile = readDefaultFnLayerProfile();
+        var fnLayerDevice = new SynapseFnLayerDevice(
+            identity.IsDefaultFnLayerDevice(fnProfile) ? fnProfile : null,
+            SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId(identity.RazerProductId));
+        bool targetDevice = deviceKind != RazerBladeInputDeviceKind.Unsupported || fnLayerDevice.Matches;
         // Every keyboard packet must consume its exact hook observation. If
         // non-target keyboards left observations behind, an identical target
         // edge could falsely make a missing hook appear healthy.
@@ -999,12 +1022,11 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                     Trace.TraceWarning("Keyboard input observer failed: {0}", exception.GetType().Name);
                 }
             }
-            ProcessKeyboard(buffer, headerSize, receivedSize, deviceKind, messageTime);
+            ProcessKeyboard(buffer, headerSize, receivedSize, deviceKind, fnLayerDevice, messageTime);
         }
-        else if (receivedHeader.Type == RawInputTypeHid
-            && deviceKind != RazerBladeInputDeviceKind.Unsupported)
+        else if (receivedHeader.Type == RawInputTypeHid && targetDevice)
         {
-            ProcessHid(buffer, headerSize, receivedSize, deviceKind, receivedHeader.Device);
+            ProcessHid(buffer, headerSize, receivedSize, deviceKind, fnLayerDevice, receivedHeader.Device);
         }
     }
 
@@ -1038,12 +1060,13 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         uint headerSize,
         uint receivedSize,
         RazerBladeInputDeviceKind deviceKind,
+        SynapseFnLayerDevice fnLayerDevice,
         uint messageTime)
     {
         int keyboardSize = Marshal.SizeOf<RawKeyboard>();
         if (receivedSize < headerSize + keyboardSize)
         {
-            if (deviceKind == RazerBladeInputDeviceKind.Rz09_0484)
+            if (fnLayerDevice.Matches)
             {
                 InvalidateBlade18Packet();
             }
@@ -1073,14 +1096,14 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         bool correlated = blade18Correlation.TryConsume(
             keyboard.MakeCode, extended, keyDown, messageTime,
             out Blade18DefaultFnInputEvent? blade18Event);
-        if (correlated && !HasExclusiveBlade18Keyboard())
+        if (correlated && !HasExclusiveDefaultFnLayerKeyboard())
         {
             CancelBlade18InputForTopology();
             blade18Admitted = false;
         }
         if (correlated)
         {
-            if (deviceKind == RazerBladeInputDeviceKind.Rz09_0484 && blade18Admitted)
+            if (fnLayerDevice.Matches && blade18Admitted)
             {
                 if (blade18Event is { } confirmed)
                 {
@@ -1099,7 +1122,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             }
         }
         else if (!observedByHook
-            && deviceKind == RazerBladeInputDeviceKind.Rz09_0484
+            && fnLayerDevice.Matches
             && ReconcileBlade18PassedThroughEdge(
                 blade18Keyboard, keyboard.MakeCode, extended, keyDown, readFunctionRowBackend(),
                 out Blade18DefaultFnInputEvent? release, out bool reinstallBlade18Hook))
@@ -1193,10 +1216,14 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         uint headerSize,
         uint receivedSize,
         RazerBladeInputDeviceKind deviceKind,
+        SynapseFnLayerDevice fnLayerDevice,
         nint collection)
     {
         // Malformed target packets cancel held shortcuts before any action.
-        bool blade18 = deviceKind == RazerBladeInputDeviceKind.Rz09_0484;
+        // Route by keyboard identity, not only by verified status: before the
+        // model is verified, a profiled keyboard's report 4 is dropped here
+        // instead of reaching another model's special-key decoders below.
+        bool blade18 = fnLayerDevice.OwnsRazerKeyReport;
         bool blade18Admitted = ReadBlade18Admission();
         bool boundBlade18Collection = blade18 && blade18Fn.IsBoundCollection(collection);
         const int rawHidHeaderSize = sizeof(uint) * 2;
@@ -1236,7 +1263,8 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         }
 
         nint reports = nint.Add(hid, rawHidHeaderSize);
-        if (blade18 && reportSize != 16)
+        if (fnLayerDevice.Profile is { } profile
+            && !profile.AcceptsReportLength(checked((int)Math.Min(reportSize, int.MaxValue))))
         {
             if (boundBlade18Collection)
             {
@@ -1245,9 +1273,10 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             }
             return;
         }
-        Span<byte> report = stackalloc byte[blade18 ? 16 : 3];
+        // Copy the whole Razer-key snapshot: Synapse scans every slot.
+        Span<byte> report = stackalloc byte[SynapseRazerKeyReport.MaximumLength];
         report.Clear();
-        int inspectedBytes = Math.Min(report.Length, checked((int)reportSize));
+        int inspectedBytes = (int)Math.Min((uint)report.Length, reportSize);
         for (uint index = 0; index < reportCount; index++)
         {
             nint reportAddress = nint.Add(
@@ -1259,11 +1288,14 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             }
             if (blade18)
             {
+                // A profiled model's keyboard: its report 4 belongs to the
+                // shared default Fn layer, never to another model's
+                // special-key or performance decoder below.
                 ObserveBlade18FnReport(
                     blade18Fn,
-                    deviceKind,
+                    fnLayerDevice,
                     collection,
-                    report,
+                    report[..inspectedBytes],
                     blade18Admitted,
                     reportBlade18FnDiagnostic);
                 if (blade18Fn.IsAmbiguous)
@@ -1396,35 +1428,37 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         long observedTimestamp) =>
         new(pulse.MatrixSlot, observedTimestamp);
 
-    private bool TryGetInputDeviceKind(
+    private bool TryGetInputIdentity(
         nint deviceHandle,
-        out RazerBladeInputDeviceKind deviceKind)
+        out InputDeviceIdentity identity)
     {
-        if (inputDevices.TryGetValue(deviceHandle, out deviceKind))
+        if (inputDevices.TryGetValue(deviceHandle, out identity))
         {
-            return deviceKind != RazerBladeInputDeviceKind.Unsupported;
+            return true;
         }
 
-        RazerBladeInputDeviceKind? resolved = TryResolveInputDevice(deviceHandle);
-        if (resolved is not { } kind)
+        if (TryResolveInputIdentity(deviceHandle) is not { } resolved)
         {
             // A failed identity query is not evidence that the device is
             // unsupported. Retry on its next packet instead of permanently
             // caching a transient setup/resume failure.
-            deviceKind = RazerBladeInputDeviceKind.Unsupported;
+            identity = InputDeviceIdentity.Unknown;
             return false;
         }
 
-        inputDevices.TryAdd(deviceHandle, kind);
-        deviceKind = kind;
-        return kind != RazerBladeInputDeviceKind.Unsupported;
+        inputDevices.TryAdd(deviceHandle, resolved);
+        identity = resolved;
+        return true;
     }
 
-    private static RazerBladeInputDeviceKind? TryResolveInputDevice(nint deviceHandle)
+    private static RazerBladeInputDeviceKind? TryResolveInputDevice(nint deviceHandle) =>
+        TryResolveInputIdentity(deviceHandle)?.Kind;
+
+    private static InputDeviceIdentity? TryResolveInputIdentity(nint deviceHandle)
     {
         if (deviceHandle == 0)
         {
-            return RazerBladeInputDeviceKind.Unsupported;
+            return InputDeviceIdentity.Unknown;
         }
 
         uint characterCount = 0;
@@ -1439,7 +1473,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         }
         if (characterCount > 4096)
         {
-            return RazerBladeInputDeviceKind.Unsupported;
+            return InputDeviceIdentity.Unknown;
         }
 
         var name = new StringBuilder(checked((int)characterCount));
@@ -1450,7 +1484,26 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             ref characterCount);
         return result == uint.MaxValue
             ? null
-            : RazerBladeReactiveInputDevice.ClassifyPath(name.ToString());
+            : InputDeviceIdentity.FromPath(name.ToString());
+    }
+
+    /// <param name="Kind">The model-specific lighting and input classification.</param>
+    /// <param name="RazerProductId">The exact Razer USB product, for any collection.</param>
+    internal readonly record struct InputDeviceIdentity(
+        RazerBladeInputDeviceKind Kind,
+        string? RazerProductId)
+    {
+        public static InputDeviceIdentity Unknown => new(RazerBladeInputDeviceKind.Unsupported, null);
+
+        public static InputDeviceIdentity FromPath(string path) => new(
+            RazerBladeReactiveInputDevice.ClassifyPath(path),
+            SynapseDefaultFnLayerCatalog.TryReadRazerProductId(path, out string productId)
+                ? productId
+                : null);
+
+        public bool IsDefaultFnLayerDevice(SynapseDefaultFnLayerProfile? profile) =>
+            profile is not null
+            && string.Equals(RazerProductId, profile.UsbProductId, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void RegisterRawInput(nint target, uint flags)

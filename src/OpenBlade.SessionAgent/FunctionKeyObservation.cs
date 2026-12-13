@@ -39,7 +39,7 @@ internal sealed class FunctionKeyObservation
             Invalidate();
             return;
         }
-        Volatile.Write(ref state, report[1] == 0x0A ? 1 : 0);
+        Volatile.Write(ref state, SynapseRazerKeyReport.IsFunctionHeld(report) ? 1 : 0);
     }
 
     internal void AssumeReleased() => Volatile.Write(ref state, 0);

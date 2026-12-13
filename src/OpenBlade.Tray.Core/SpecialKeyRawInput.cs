@@ -359,7 +359,6 @@ internal static class RazerBladeFnLayerSpecialKeyInput
 {
     private const byte FunctionReportId = 0x04;
     private const byte KeyboardReportId = 0x01;
-    private const byte FunctionPressedValue = 0x0A;
     private const byte M1Usage = 0x4B;
     private const byte M2Usage = 0x4E;
     private const byte M3Usage = 0x03;
@@ -382,15 +381,12 @@ internal static class RazerBladeFnLayerSpecialKeyInput
 
         if (report[0] == FunctionReportId)
         {
-            functionKeyPressed = report[1] == FunctionPressedValue;
-            SpecialKeySlot? current = functionKeyPressed
-                ? report[2] switch
-                {
-                    M3Usage => SpecialKeySlot.M3,
-                    M4Usage => SpecialKeySlot.M4,
-                    M5Usage => SpecialKeySlot.M5,
-                    _ => null,
-                }
+            // Report 4 is an unordered snapshot of held Razer key IDs.
+            functionKeyPressed = SynapseRazerKeyReport.IsFunctionHeld(report);
+            SpecialKeySlot? current = !functionKeyPressed ? null
+                : SynapseRazerKeyReport.ContainsKey(report, M3Usage) ? SpecialKeySlot.M3
+                : SynapseRazerKeyReport.ContainsKey(report, M4Usage) ? SpecialKeySlot.M4
+                : SynapseRazerKeyReport.ContainsKey(report, M5Usage) ? SpecialKeySlot.M5
                 : null;
             return UpdatePressedState(current, keyPressed, out slot);
         }

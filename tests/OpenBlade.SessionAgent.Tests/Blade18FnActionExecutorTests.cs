@@ -188,6 +188,36 @@ public sealed class Blade18FnActionExecutorTests
         Assert.Equal(1, touchpad.ToggleCalls);
     }
 
+    [Theory]
+    [InlineData("RZ09-0483", true)]
+    [InlineData("RZ09-0421", true)]
+    [InlineData("RZ09-0370", false)]
+    [InlineData("RZ09-0287", false)]
+    [InlineData("RZ09-0581", false)]
+    public async Task ShortcutRunsOnlyWhereTheModelsSynapseLayerAssignsIt(
+        string modelNumber,
+        bool assigned)
+    {
+        var client = new RecordingServiceClient(Status(modelNumber: modelNumber));
+        var touchpad = new RecordingTouchpadController();
+        var executor = new Blade18FnActionExecutor(
+            client,
+            new RecordingDisplayProfileApplier(DisplayState("fixed-60")),
+            touchpad);
+
+        Task run = executor.ExecuteAsync(Blade18FnShortcut.Touchpad, CancellationToken.None);
+        if (assigned)
+        {
+            await run;
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => run);
+        }
+
+        Assert.Equal(assigned ? 1 : 0, touchpad.ToggleCalls);
+    }
+
     private static Blade18FnActionExecutor CreateExecutor(
         RecordingDisplayProfileApplier applier) => new(
             new RecordingServiceClient(Status()),
@@ -195,7 +225,8 @@ public sealed class Blade18FnActionExecutorTests
             new RecordingTouchpadController());
 
     private static ServiceStatusSnapshot Status(
-        PowerSource powerSource = PowerSource.PluggedIn)
+        PowerSource powerSource = PowerSource.PluggedIn,
+        string modelNumber = "RZ09-0484")
     {
         ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
         return new ServiceStatusSnapshot(
@@ -226,7 +257,7 @@ public sealed class Blade18FnActionExecutorTests
             FanOverride: null,
             LightingOverride: null,
             FullChargeOverride: false,
-            Firmware: Firmware("RZ09-0484"),
+            Firmware: Firmware(modelNumber),
             ControlAccess: SessionControlAccess.Active);
     }
 

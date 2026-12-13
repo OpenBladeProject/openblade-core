@@ -5,6 +5,42 @@ namespace OpenBlade.SessionAgent.Tests;
 
 public sealed class Blade18DefaultFnInputStateTests
 {
+    [Theory]
+    [InlineData("RZ09-0483", 0x19u, false, true)] // P
+    [InlineData("RZ09-0483", 0x13u, false, true)] // R
+    [InlineData("RZ09-0483", 0x14u, false, true)] // T
+    [InlineData("RZ09-0483", 0x53u, true, true)]  // Delete
+    [InlineData("RZ09-0287", 0x19u, false, false)]
+    [InlineData("RZ09-0287", 0x13u, false, false)]
+    [InlineData("RZ09-0287", 0x14u, false, false)]
+    [InlineData("RZ09-0287", 0x53u, true, false)]
+    [InlineData("RZ09-0287", 0x3Bu, false, true)] // F1
+    [InlineData("RZ09-0287", 0x48u, true, true)]  // Up
+    [InlineData("RZ09-0370", 0x53u, true, true)]
+    [InlineData("RZ09-0529", 0x53u, true, false)]
+    [InlineData("RZ09-0529", 0x19u, false, true)]
+    public void HookHandlesOnlyTheModelsOwnSynapseAssignments(
+        string modelNumber,
+        uint scanCode,
+        bool extended,
+        bool assigned)
+    {
+        Assert.Equal(
+            assigned,
+            Blade18DefaultFnInputState.ProfileAssigns(
+                SynapseDefaultFnLayerCatalog.Find(modelNumber),
+                scanCode,
+                extended));
+    }
+
+    [Fact]
+    public void HookHandlesNothingWithoutAProfile()
+    {
+        Assert.False(Blade18DefaultFnInputState.ProfileAssigns(null, 0x3B, false));
+        Assert.False(Blade18DefaultFnInputState.ProfileAssigns(
+            SynapseDefaultFnLayerCatalog.Find("RZ09-0581"), 0x19, false));
+    }
+
     public static TheoryData<uint, bool, int> Mappings => new()
     {
         { 0x19, false, (int)Blade18DefaultFnAction.Performance },
