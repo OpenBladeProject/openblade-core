@@ -7,7 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Source-reviewed Blade laptops now have Razer's default Fn shortcuts for their model. All of them get Fn+F1–F12 and Fn+arrows, and most get Fn+Delete for Insert. 2022 and later models also get Fn+P for the next performance mode, Fn+R for the next refresh rate and Fn+T to turn the touchpad on or off. Before, only the Blade 18 (2023, RZ09-0484) had them. They work while the built-in keyboard is the only keyboard connected. Experimental; physical validation is pending. ([#1077](https://github.com/OpenBladeProject/openblade-core/pull/1077))
+- Source-reviewed Blade laptops now have Razer's default Fn shortcuts for their model. All of them get Fn+F1–F12 and Fn+arrows, and many get Fn+Delete for Insert. 2022 and later models also get Fn+P for the next performance mode, Fn+R for the next refresh rate and Fn+T to turn the touchpad on or off. Before, only the Blade 18 (2023, RZ09-0484) had them. They work while the built-in keyboard is the only keyboard connected. Experimental; physical validation is pending. ([#1077](https://github.com/OpenBladeProject/openblade-core/pull/1077))
 
 ### Fixed
 

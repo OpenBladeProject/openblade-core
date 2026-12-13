@@ -36,16 +36,18 @@ while the set contains `0x0A` or `0x0B`.
 | 624, 630 | RZ09-0370, -0409 | No | Yes | — |
 | 650–652, 669, 671, 672 | RZ09-0421, -0423, -0427, -0482, -0483, -0484 | Yes | Yes | — |
 | 694–696 | RZ09-0508, -0510, -0509 | Yes | Yes | Fn+B |
-| 709 | RZ09-0530 | Yes | Yes | Fn+B, Fn+Left Shift |
-| 711 | RZ09-0529 | Yes | No | Fn+B, Fn+V |
+| 709 | RZ09-0530 | Yes | Yes | Fn+B, Fn+Left Shift, Fn+Copilot, Fn+Page Up/Down |
+| 711 | RZ09-0529 | Yes | No | Fn+B, Fn+V, Fn+Copilot, Fn+Page Up/Down |
 
 Fn+P selects the next performance mode, Fn+R the next fixed refresh rate, and
-Fn+T toggles the touchpad. Keys a product does not assign, and the assignments
-OpenBlade does not implement, pass through unchanged. Under architecture
+Fn+T toggles the touchpad. On products 709 and 711, Synapse also maps
+Fn+Copilot to the Menu key and disables Fn+Page Up and Fn+Page Down. Keys a
+product does not assign, and the assignments OpenBlade does not implement,
+pass through unchanged. Under architecture
 rule 9 the unimplemented toggles stay recorded here and in the evidence file.
 
-Products 710 (RZ09-0528) and 736 (RZ09-0581) define the same report and
-factory, but keyboard Driver mode owns their function row and their own Fn+P
+Products 710 (RZ09-0528) and 736 (RZ09-0581) define the same report, factory
+and 709-style assignments, but keyboard Driver mode owns their function row and their own Fn+P
 decoder does not suppress keys. They use the shared report decoder only.
 
 ## Runtime
