@@ -964,7 +964,8 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         RazerBladeInputDeviceKind deviceKind = identity.Kind;
         SynapseDefaultFnLayerProfile? fnProfile = readDefaultFnLayerProfile();
         var fnLayerDevice = new SynapseFnLayerDevice(
-            identity.IsDefaultFnLayerDevice(fnProfile) ? fnProfile : null);
+            identity.IsDefaultFnLayerDevice(fnProfile) ? fnProfile : null,
+            SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId(identity.RazerProductId));
         bool targetDevice = deviceKind != RazerBladeInputDeviceKind.Unsupported || fnLayerDevice.Matches;
         // Every keyboard packet must consume its exact hook observation. If
         // non-target keyboards left observations behind, an identical target
@@ -1219,7 +1220,10 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         nint collection)
     {
         // Malformed target packets cancel held shortcuts before any action.
-        bool blade18 = fnLayerDevice.Matches;
+        // Route by keyboard identity, not only by verified status: before the
+        // model is verified, a profiled keyboard's report 4 is dropped here
+        // instead of reaching another model's special-key decoders below.
+        bool blade18 = fnLayerDevice.OwnsRazerKeyReport;
         bool blade18Admitted = ReadBlade18Admission();
         bool boundBlade18Collection = blade18 && blade18Fn.IsBoundCollection(collection);
         const int rawHidHeaderSize = sizeof(uint) * 2;
@@ -1284,8 +1288,8 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             }
             if (blade18)
             {
-                // The verified model's exact keyboard: its report 4 belongs
-                // to the shared default Fn layer, never to another model's
+                // A profiled model's keyboard: its report 4 belongs to the
+                // shared default Fn layer, never to another model's
                 // special-key or performance decoder below.
                 ObserveBlade18FnReport(
                     blade18Fn,

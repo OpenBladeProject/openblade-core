@@ -150,6 +150,16 @@ public sealed class SynapseDefaultFnLayerTests
     }
 
     [Fact]
+    public void ProfiledUsbProductIdsExcludeSeparatelyOwnedKeyboards()
+    {
+        Assert.True(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("029F"));
+        Assert.True(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("02a0"));
+        Assert.False(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("02E0"));
+        Assert.False(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("02C6"));
+        Assert.False(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId(null));
+    }
+
+    [Fact]
     public void ProfileDevicePathMatchesOnlyThatProfilesProduct()
     {
         SynapseDefaultFnLayerProfile blade16 = SynapseDefaultFnLayerCatalog.Find("RZ09-0483")!;

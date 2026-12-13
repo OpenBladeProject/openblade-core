@@ -13,12 +13,18 @@ internal enum Blade18FnReportObservation
 /// <summary>
 /// Identifies whether a Raw Input HID packet comes from the verified model's
 /// exact default Fn-layer keyboard, and which report geometry it admits.
+/// <paramref name="ProfiledKeyboard"/> marks any profiled model's keyboard,
+/// verified or not: its report 4 is never another model's input.
 /// </summary>
-internal readonly record struct SynapseFnLayerDevice(SynapseDefaultFnLayerProfile? Profile)
+internal readonly record struct SynapseFnLayerDevice(
+    SynapseDefaultFnLayerProfile? Profile,
+    bool ProfiledKeyboard = false)
 {
     public static SynapseFnLayerDevice None => default;
 
     public bool Matches => Profile is not null;
+
+    public bool OwnsRazerKeyReport => Matches || ProfiledKeyboard;
 }
 
 // Every admitted product maps report 4 to razerKeyReportID: a snapshot of held
@@ -82,13 +88,10 @@ internal sealed class SynapseFnLayerInputState
         ReadOnlySpan<byte> report,
         bool admitted)
     {
-        if (!admitted)
+        if (!admitted || device.Profile is not { } profile)
         {
+            // An unverified profiled keyboard leaves Fn unknown.
             Invalidate();
-            return Blade18FnReportObservation.None;
-        }
-        if (device.Profile is not { } profile)
-        {
             return Blade18FnReportObservation.None;
         }
         if (report.IsEmpty || !profile.AcceptsReportLength(report.Length) || sourceCollection == 0)

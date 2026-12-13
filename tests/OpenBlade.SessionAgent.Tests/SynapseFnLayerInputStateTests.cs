@@ -217,6 +217,22 @@ public sealed class SynapseFnLayerInputStateTests
         Assert.False(state.FunctionHeld);
     }
 
+    [Fact]
+    public void UnverifiedProfiledKeyboard_LeavesFnUnknown()
+    {
+        var state = Held();
+        byte[] report = new byte[16];
+        report[0] = 4;
+        report[1] = 10;
+        Assert.Equal(
+            Blade18FnReportObservation.None,
+            state.ObserveHid(new SynapseFnLayerDevice(null, ProfiledKeyboard: true), 1, report, true));
+        Assert.False(state.FunctionHeld);
+        Assert.Null(state.Read());
+        Assert.True(new SynapseFnLayerDevice(null, ProfiledKeyboard: true).OwnsRazerKeyReport);
+        Assert.False(SynapseFnLayerDevice.None.OwnsRazerKeyReport);
+    }
+
     private static SynapseFnLayerInputState Held()
     {
         var state = new SynapseFnLayerInputState();

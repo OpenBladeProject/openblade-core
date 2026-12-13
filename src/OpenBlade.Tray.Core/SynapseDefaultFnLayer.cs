@@ -172,6 +172,16 @@ public static class SynapseDefaultFnLayerCatalog
     /// USB product. Every collection and interface of that product is the
     /// laptop keyboard; Synapse's report-ID map is device-wide.
     /// </summary>
+    /// <summary>
+    /// True when the USB product is any profiled model's laptop keyboard.
+    /// Its report 4 belongs to this layer even before status verifies the
+    /// model, so it must never reach another model's decoder.
+    /// </summary>
+    public static bool IsProfiledUsbProductId(string? productId) =>
+        productId is not null
+        && Profiles.Any(profile => string.Equals(
+            profile.UsbProductId, productId, StringComparison.OrdinalIgnoreCase));
+
     public static bool IsProfileDevicePath(string? path, SynapseDefaultFnLayerProfile? profile) =>
         profile is not null
         && TryReadRazerProductId(path, out string productId)
