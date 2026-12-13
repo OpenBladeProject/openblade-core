@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- Every supported Blade now has its own Razer default Fn shortcuts. All models get Fn+F1–F12 and Fn+arrows, and most get Fn+Delete for Insert. 2022 and later models also get Fn+P for the next performance mode, Fn+R for the next refresh rate and Fn+T to turn the touchpad on or off. Before, only the Blade 18 (2023, RZ09-0484) had them. They work while the built-in keyboard is the only keyboard connected. Experimental; physical validation is pending. ([#1077](https://github.com/OpenBladeProject/openblade-core/pull/1077))
+
 ### Fixed
 
 - Experimental Razer-driver media keys and SnapTap now recover on their own after most helper failures, instead of staying off until you switch the input method or restart Windows. Before, several kinds of failure left them off, for example a second freeze right after the laptop recovered from one. This affects Blade 16 (2026, RZ09-0581), Blade 16 (2025, RZ09-0528), Blade 18 (2023, RZ09-0484) and other laptops with Razer-driver SnapTap. ([#1075](https://github.com/OpenBladeProject/openblade-core/pull/1075))
