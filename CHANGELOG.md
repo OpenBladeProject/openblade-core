@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Default Fn shortcuts now work on Blade laptops with Intel processors. Their built-in hotkey devices no longer count as a second keyboard, which had turned the shortcuts off. On the Blade 16 (2026, RZ09-0581) and Blade 16 (2025, RZ09-0528), Fn+P no longer also types P, and Fn+R, Fn+T and the Fn+arrow keys now work too. With another keyboard connected, Fn+P, Fn+R and Fn+T still work but also type their letter. Experimental; physical validation is pending. ([#1080](https://github.com/OpenBladeProject/openblade-core/pull/1080))
+
 ## [0.85.0-nightly.123] - 2026-12-13
 
 ### Added
