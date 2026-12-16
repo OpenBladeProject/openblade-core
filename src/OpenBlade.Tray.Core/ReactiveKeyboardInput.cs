@@ -397,104 +397,47 @@ public static class ReactiveRawKeyboardInput
     }
 }
 
-/// <summary>
-/// Recognizes only the two performance shortcut report sequences captured from
-/// the RZ09-0581 MI_01 collection. The parser emits a source identity and keeps
-/// no key text, foreground-app, or user activity history.
+//// <summary>
+/// Recognizes the RZ09-0581 dedicated performance button in its MI_01
+/// Razer-key report. Fn+P runs through the shared default Fn layer. The
+/// parser emits a source identity and keeps no key text, foreground-app, or
+/// user activity history.
 /// </summary>
 public static class Rz09_0581PerformanceShortcutRawHidInput
 {
     private const byte FunctionReportId = 0x04;
-    private const byte KeyboardReportId = 0x01;
     private const byte DedicatedPerformanceValue = 0xD3;
-    private const byte PUsage = 0x13;
-    private const ushort PScanCode = 0x19;
 
     public static bool TryCreateTrigger(
         ReadOnlySpan<byte> report,
         ref bool functionKeyPressed,
         ref bool dedicatedButtonPressed,
-        ref bool functionPPressed,
         out PerformanceShortcutSource source)
     {
         source = default;
-        if (report.Length < 3)
+        if (report.Length < 3 || report[0] != FunctionReportId)
         {
             return false;
         }
 
-        if (report[0] == FunctionReportId)
-        {
-            bool functionNow = SynapseRazerKeyReport.IsFunctionHeld(report);
-            // Report 4 is an unordered snapshot of held Razer key IDs.
-            bool dedicatedNow = SynapseRazerKeyReport.ContainsKey(
-                report,
-                DedicatedPerformanceValue);
-            bool trigger = dedicatedNow && !dedicatedButtonPressed;
-            dedicatedButtonPressed = dedicatedNow;
-            functionKeyPressed = functionNow;
-            if (!functionNow)
-            {
-                functionPPressed = false;
-            }
-
-            if (trigger)
-            {
-                source = PerformanceShortcutSource.DedicatedButton;
-                return true;
-            }
-
-            return false;
-        }
-
-        if (report[0] != KeyboardReportId)
-        {
-            return false;
-        }
-
-        bool functionPNow = functionKeyPressed
-            && report[1] == 0
-            && report[2] == PUsage;
-        bool functionPTrigger = functionPNow && !functionPPressed;
-        functionPPressed = functionPNow;
-        if (functionPTrigger)
-        {
-            source = PerformanceShortcutSource.FunctionP;
-            return true;
-        }
-
-        return false;
-    }
-
-    public static bool TryCreateFunctionPTrigger(
-        ushort makeCode,
-        ushort flags,
-        bool functionKeyPressed,
-        ref bool functionPPressed,
-        out PerformanceShortcutSource source)
-    {
-        source = default;
-        if (makeCode != PScanCode
-            || (flags & ReactiveRawKeyboardInput.ExtendedE1Flag) != 0)
-        {
-            return false;
-        }
-
-        bool functionPNow = functionKeyPressed
-            && (flags & ReactiveRawKeyboardInput.KeyBreakFlag) == 0;
-        bool trigger = functionPNow && !functionPPressed;
-        functionPPressed = functionPNow;
+        // Report 4 is an unordered snapshot of held Razer key IDs.
+        functionKeyPressed = SynapseRazerKeyReport.IsFunctionHeld(report);
+        bool dedicatedNow = SynapseRazerKeyReport.ContainsKey(
+            report,
+            DedicatedPerformanceValue);
+        bool trigger = dedicatedNow && !dedicatedButtonPressed;
+        dedicatedButtonPressed = dedicatedNow;
         if (!trigger)
         {
             return false;
         }
 
-        source = PerformanceShortcutSource.FunctionP;
+        source = PerformanceShortcutSource.DedicatedButton;
         return true;
     }
 }
 
-/// <summary>
+// <summary>
 /// Recognizes only the Fn+P sequence captured from PID 02C6. In particular,
 /// 04/0A/D3 is M4 on this model and must never be treated as a dedicated
 /// performance shortcut.

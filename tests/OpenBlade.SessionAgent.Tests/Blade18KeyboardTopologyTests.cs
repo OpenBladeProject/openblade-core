@@ -1,5 +1,6 @@
 using OpenBlade.Tray;
 using DeviceEntry = OpenBlade.SessionAgent.WindowsReactiveKeyboardSource.RawInputDeviceListEntry;
+using Role = OpenBlade.SessionAgent.WindowsReactiveKeyboardSource.KeyboardTopologyRole;
 
 namespace OpenBlade.SessionAgent.Tests;
 
@@ -112,6 +113,41 @@ public sealed class Blade18KeyboardTopologyTests
     }
 
     [Fact]
+    public void BuiltInPlatformKeyboardsDoNotCountAsAnotherKeyboard()
+    {
+        var topology = new Topology { PlatformKeyboard = true };
+        Assert.True(topology.Read());
+
+        topology.ForeignKeyboard = true;
+        Assert.False(topology.Read());
+
+        // A platform device never stands in for the laptop keyboard itself.
+        topology.ForeignKeyboard = false;
+        topology.Failure = "no-keyboard";
+        Assert.False(topology.Read());
+    }
+
+    [Fact]
+    public void SingleLaptopWithPlatformKeyboardStillSuppressesFnShortcut()
+    {
+        var topology = new Topology { PlatformKeyboard = true };
+        var state = new Blade18DefaultFnInputState();
+        Assert.True(Process(state, topology, 0x19, true, false, () => Assert.Fail(), out var down));
+        Assert.Equal(FunctionRowInputPhase.Down, down?.Phase);
+    }
+
+    [Fact]
+    public void ForeignKeyboardLeavesFnShortcutForRawInputConfirmation()
+    {
+        var topology = new Topology { ForeignKeyboard = true };
+        var state = new Blade18DefaultFnInputState();
+        Assert.False(Process(state, topology, 0x19, true, false, () => { }, out var down));
+        Assert.Null(down);
+        Assert.True(state.TryTakeFreshPassThrough(0x19, false, out Blade18DefaultFnAction action));
+        Assert.Equal(Blade18DefaultFnAction.Performance, action);
+    }
+
+    [Fact]
     public void EnumerationUsesReturnedEntriesAndIgnoresOtherRawDeviceTypes()
     {
         var topology = new Topology { Capacity = 5 };
@@ -134,6 +170,7 @@ public sealed class Blade18KeyboardTopologyTests
     private sealed class Topology
     {
         public bool ForeignKeyboard { get; set; }
+        public bool PlatformKeyboard { get; set; }
         public string? Failure { get; set; }
         public uint Capacity { get; set; } = 3;
         public int Queries { get; private set; }
@@ -146,10 +183,13 @@ public sealed class Blade18KeyboardTopologyTests
                 Failure != "remote", ReadDevices, Resolve);
         }
 
-        private bool? Resolve(nint device)
+        private Role? Resolve(nint device)
         {
             Resolutions++;
-            return Failure == "unknown-device" ? null : device == 1;
+            return Failure == "unknown-device" ? null
+                : device == 1 ? Role.LaptopKeyboard
+                : device == 3 && PlatformKeyboard ? Role.PlatformDevice
+                : Role.Other;
         }
 
         private uint ReadDevices(DeviceEntry[]? devices, ref uint count, uint size)
@@ -178,7 +218,7 @@ public sealed class Blade18KeyboardTopologyTests
                 Type = Failure == "no-keyboard" ? 2u : 1u,
             };
             devices[1] = new() { Device = 2, Type = ForeignKeyboard ? 1u : 0u };
-            devices[2] = new() { Device = 3, Type = 2 };
+            devices[2] = new() { Device = 3, Type = PlatformKeyboard ? 1u : 2u };
             // Deliberately leave count at its allocated capacity, as USER32 may.
             return 3;
         }

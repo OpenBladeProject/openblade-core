@@ -238,7 +238,7 @@ public sealed partial class ServiceReactiveLightingLoopTests
     }
 
     [Fact]
-    public async Task OtherModelCannotPublishBlade18FnAction()
+    public async Task UnprofiledModelCannotPublishBlade18FnAction()
     {
         var client = new WatchClient();
         var factory = new RecordingSourceFactory();
@@ -257,14 +257,13 @@ public sealed partial class ServiceReactiveLightingLoopTests
 
         client.Publish(Status(LightingRendererOwnershipState.Static) with
         {
-            Firmware = Firmware(RazerBladeModelCatalog.OpenBladeTargetModelNumber),
+            Firmware = Firmware("RZ09-9999"),
             ControlAccess = SessionControlAccess.Active,
         });
-        await WaitUntilAsync(
-            () => factory.Last?.ReadVerifiedInputDeviceKind()
-                == RazerBladeInputDeviceKind.Rz09_0581);
+        await WaitUntilAsync(() => factory.Last is not null);
 
-        Assert.False(factory.Last!.IsBlade18FnInputAdmitted());
+        Assert.Null(factory.Last!.ReadDefaultFnLayerProfile());
+        Assert.False(factory.Last.IsBlade18FnInputAdmitted());
         factory.Last.PublishBlade18FnShortcut(Blade18FnShortcut.RefreshRate);
         await Task.Delay(50);
         Assert.Empty(actions);
@@ -337,8 +336,9 @@ public sealed partial class ServiceReactiveLightingLoopTests
     [Theory]
     [InlineData("RZ09-0483", true)]
     [InlineData("RZ09-0287", true)]
-    [InlineData("RZ09-0581", false)]
-    [InlineData("RZ09-0528", false)]
+    [InlineData("RZ09-0581", true)]
+    [InlineData("RZ09-0528", true)]
+    [InlineData("RZ09-9999", false)]
     public async Task DefaultFnLayerAdmissionFollowsTheVerifiedModelsProfile(
         string modelNumber,
         bool profiled)

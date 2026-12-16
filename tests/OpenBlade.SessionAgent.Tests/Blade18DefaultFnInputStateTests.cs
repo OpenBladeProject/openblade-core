@@ -19,6 +19,14 @@ public sealed class Blade18DefaultFnInputStateTests
     [InlineData("RZ09-0370", 0x53u, true, true)]
     [InlineData("RZ09-0529", 0x53u, true, false)]
     [InlineData("RZ09-0529", 0x19u, false, true)]
+    [InlineData("RZ09-0581", 0x19u, false, true)]
+    [InlineData("RZ09-0581", 0x13u, false, true)]
+    [InlineData("RZ09-0581", 0x53u, true, false)]
+    [InlineData("RZ09-0581", 0x48u, true, true)]
+    [InlineData("RZ09-0581", 0x3Bu, false, false)] // Driver mode owns F1-F12
+    [InlineData("RZ09-0581", 0x58u, false, false)]
+    [InlineData("RZ09-0528", 0x14u, false, true)]
+    [InlineData("RZ09-0528", 0x3Cu, false, false)]
     public void HookHandlesOnlyTheModelsOwnSynapseAssignments(
         string modelNumber,
         uint scanCode,
@@ -38,7 +46,38 @@ public sealed class Blade18DefaultFnInputStateTests
     {
         Assert.False(Blade18DefaultFnInputState.ProfileAssigns(null, 0x3B, false));
         Assert.False(Blade18DefaultFnInputState.ProfileAssigns(
-            SynapseDefaultFnLayerCatalog.Find("RZ09-0581"), 0x19, false));
+            SynapseDefaultFnLayerCatalog.Find("RZ09-9999"), 0x19, false));
+    }
+
+    [Fact]
+    public void FreshPassThroughIsTakenOncePerPhysicalPress()
+    {
+        var state = new Blade18DefaultFnInputState();
+        // Fn held but not admitted for suppression: the key goes through.
+        Assert.False(state.Process(0x19, false, true, false, functionHeld: true, admitted: false, out _));
+        Assert.True(state.TryTakeFreshPassThrough(0x19, false, out Blade18DefaultFnAction action));
+        Assert.Equal(Blade18DefaultFnAction.Performance, action);
+        Assert.False(state.TryTakeFreshPassThrough(0x19, false, out _));
+        // A held repeat is not a fresh press.
+        Assert.False(state.Process(0x19, false, true, true, functionHeld: true, admitted: false, out _));
+        Assert.False(state.TryTakeFreshPassThrough(0x19, false, out _));
+        Assert.False(state.Process(0x19, false, false, false, functionHeld: true, admitted: false, out _));
+        Assert.False(state.TryTakeFreshPassThrough(0x19, false, out _));
+    }
+
+    [Fact]
+    public void SuppressedAndAlreadyHeldPressesAreNeverFreshPassThrough()
+    {
+        var state = new Blade18DefaultFnInputState();
+        Assert.True(state.Process(0x13, false, true, false, functionHeld: true, admitted: true, out _));
+        Assert.False(state.TryTakeFreshPassThrough(0x13, false, out _));
+        // A key first seen while already held keeps its unknown start.
+        Assert.False(state.Process(0x14, false, true, true, functionHeld: true, admitted: false, out _));
+        Assert.False(state.TryTakeFreshPassThrough(0x14, false, out _));
+        // Topology loss before the Raw Input packet keeps the press passing through.
+        Assert.False(state.Process(0x19, false, true, false, functionHeld: true, admitted: false, out _));
+        state.PassThroughAllPresses();
+        Assert.True(state.TryTakeFreshPassThrough(0x19, false, out _));
     }
 
     public static TheoryData<uint, bool, int> Mappings => new()

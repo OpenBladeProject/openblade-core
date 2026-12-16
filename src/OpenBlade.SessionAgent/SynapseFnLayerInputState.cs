@@ -16,9 +16,14 @@ internal enum Blade18FnReportObservation
 /// <paramref name="ProfiledKeyboard"/> marks any profiled model's keyboard,
 /// verified or not: its report 4 is never another model's input.
 /// </summary>
+/// <param name="SharesReportWithModelDecoders">
+/// The keyboard's own profile leaves report 4 to its M-key, Gaming Mode,
+/// microphone and performance-button decoders too (Driver-mode models).
+/// </param>
 internal readonly record struct SynapseFnLayerDevice(
     SynapseDefaultFnLayerProfile? Profile,
-    bool ProfiledKeyboard = false)
+    bool ProfiledKeyboard = false,
+    bool SharesReportWithModelDecoders = false)
 {
     public static SynapseFnLayerDevice None => default;
 

@@ -16,6 +16,7 @@ public enum Blade18FnDiagnosticStage
     ExecutorCompleted,
     ExecutorCanceled,
     ExecutorFailed,
+    PassThroughRawInputConfirmed,
 }
 
 public sealed record Blade18FnDiagnostic(
@@ -478,10 +479,12 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
                 SnapTapRuntimeState state = SnapTapRuntimeState.Paused;
                 if (Volatile.Read(ref source) is { } current && !current.Completion.IsCompleted)
                 {
-                    if (ReadDefaultFnLayerProfile() is not null && IsBlade18FnInputAdmitted())
+                    if (ReadDefaultFnLayerProfile()?.Allows(SynapseDefaultFnShortcuts.FunctionRow) == true
+                        && IsBlade18FnInputAdmitted())
                     {
-                        // The default Fn layer uses the Windows hook for its shortcuts.
+                        // The default Fn layer uses the Windows hook for its F-row shortcuts.
                         // Only the Razer backend applies its saved primary-mode preference.
+                        // Driver-mode models keep their function row on the path below.
                         state = SnapTapRuntimeState.Off;
                     }
                     else if (RazerBladeFunctionRowMediaInput.SupportsDevice(deviceKind)
@@ -772,7 +775,9 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
         functionRowInputPump?.Reset();
         if (resetBlade18Performance)
         {
-            CancelPendingPerformanceShortcut();
+            // Only Fn+P depends on the reset input state; a pending dedicated
+            // performance-button press stays queued.
+            CancelPendingPerformanceShortcut(PerformanceShortcutSource.FunctionP);
         }
     }
 
@@ -1079,9 +1084,9 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
         }
     }
 
-    private void CancelPendingPerformanceShortcut()
+    private void CancelPendingPerformanceShortcut(PerformanceShortcutSource? source = null)
     {
-        if (shortcutPump.ClearPending() is { } discarded)
+        if (shortcutPump.ClearPending(source) is { } discarded)
         {
             CancelPerformanceShortcut(discarded);
         }

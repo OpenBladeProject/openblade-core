@@ -92,7 +92,8 @@ internal sealed class Blade18DefaultFnInputState
         // is unknown. Latch pass-through so pressing Fn later cannot activate
         // a shortcut in the middle of that physical press.
         bool consume = !keyWasAlreadyDown && functionHeld && admitted;
-        activePresses.Add(key, new(action, consume, Canceled: false));
+        activePresses.Add(key, new(action, consume, Canceled: false,
+            FreshPassThrough: !consume && !keyWasAlreadyDown));
         if (consume)
         {
             inputEvent = new(scanCode, action, FunctionRowInputPhase.Down);
@@ -107,6 +108,27 @@ internal sealed class Blade18DefaultFnInputState
         (activePresses.TryGetValue(new(scanCode, extended), out ActivePress press) && press.Consume)
         || (keyDown && !keyWasAlreadyDown && functionHeld && admitted
             && TryMap(scanCode, extended, out _));
+
+    /// <summary>
+    /// Takes the hook's pass-through decision for a new physical press, once.
+    /// Raw Input then identifies the keyboard, so an Fn shortcut can still act
+    /// while the key reaches its target. Repeats and held keys never qualify.
+    /// </summary>
+    public bool TryTakeFreshPassThrough(
+        uint scanCode,
+        bool extended,
+        out Blade18DefaultFnAction action)
+    {
+        action = default;
+        var key = new KeyIdentity(scanCode, extended);
+        if (!activePresses.TryGetValue(key, out ActivePress press) || !press.FreshPassThrough)
+        {
+            return false;
+        }
+        activePresses[key] = press with { FreshPassThrough = false };
+        action = press.Action;
+        return !press.Consume;
+    }
 
     public void PassThroughAllPresses()
     {
@@ -270,5 +292,6 @@ internal sealed class Blade18DefaultFnInputState
     private readonly record struct ActivePress(
         Blade18DefaultFnAction Action,
         bool Consume,
-        bool Canceled);
+        bool Canceled,
+        bool FreshPassThrough = false);
 }
