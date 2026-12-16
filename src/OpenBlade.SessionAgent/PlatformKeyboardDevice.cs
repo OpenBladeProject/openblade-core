@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
 namespace OpenBlade.SessionAgent;
@@ -12,6 +13,13 @@ internal static class PlatformKeyboardDevice
 {
     private const int CrSuccess = 0;
     private const int MaximumDepth = 16;
+    private const int MaximumCachedDevices = 32;
+
+    // The topology check runs inside the low-level keyboard hook. A present
+    // device instance keeps its ancestry, so confirmed answers are cached by
+    // interface path; failures are never cached.
+    private static readonly ConcurrentDictionary<string, bool> Classified =
+        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// True when <paramref name="ancestors"/>, starting with the keyboard's own
@@ -72,6 +80,24 @@ internal static class PlatformKeyboardDevice
     /// null when the device or any ancestor cannot be read.
     /// </summary>
     internal static bool? IsPlatformDevice(string? interfacePath)
+    {
+        if (interfacePath is not null && Classified.TryGetValue(interfacePath, out bool cached))
+        {
+            return cached;
+        }
+        bool? classified = ReadPlatformDevice(interfacePath);
+        if (classified is { } known && interfacePath is not null)
+        {
+            if (Classified.Count >= MaximumCachedDevices)
+            {
+                Classified.Clear();
+            }
+            Classified[interfacePath] = known;
+        }
+        return classified;
+    }
+
+    private static bool? ReadPlatformDevice(string? interfacePath)
     {
         if (TryGetInstanceId(interfacePath) is not { } instanceId
             || CM_Locate_DevNode(out uint node, instanceId, 0) != CrSuccess)

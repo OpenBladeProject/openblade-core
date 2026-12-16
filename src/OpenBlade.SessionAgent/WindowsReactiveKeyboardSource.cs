@@ -1214,8 +1214,14 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                 ReinstallKeyboardHook();
             }
         }
+        // Check the packet's keyboard and admission before taking the hook's
+        // pass-through decision, so another keyboard's packet with the same
+        // scan code cannot use it up.
         if (!correlated
             && keyDown
+            && fnLayerDevice.Profile is not null
+            && blade18Admitted
+            && blade18Fn.FunctionHeld
             && blade18Keyboard.TryTakeFreshPassThrough(
                 keyboard.MakeCode, extended, out Blade18DefaultFnAction passedAction)
             && TryCreatePassThroughFnShortcut(

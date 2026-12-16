@@ -636,8 +636,13 @@ public sealed class ServiceReactiveLightingLoop : IAsyncDisposable
             }
 
             // The default Fn layer reads the keyboard through its own hook, so a
-            // Driver-mode change does not invalidate its held-key state.
-            bool blade18Input = fnLayerProfile is not null;
+            // Driver-mode change does not invalidate its held-key state. Where
+            // Driver mode owns the function row, losing it still resets the
+            // driver helper's Fn assumption and held F-row input, once, so the
+            // layer's admission is not cleared on every status update.
+            bool blade18Input = fnLayerProfile is { DriverModeOwnsFunctionRow: false }
+                || fnLayerProfile is { DriverModeOwnsFunctionRow: true }
+                    && Volatile.Read(ref driverModeKnowledge) != (int)KeyboardDriverModeKnowledge.Active;
             if (status.KeyboardDriverModeActive is { } active)
             {
                 SetDriverModeConfirmed(active, resetInput: !blade18Input);

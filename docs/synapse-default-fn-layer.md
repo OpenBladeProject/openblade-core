@@ -49,7 +49,7 @@ rule 9 the unimplemented toggles stay recorded here and in the evidence file.
 
 Products 710 (RZ09-0528) and 736 (RZ09-0581) define the same report and
 factory, and the arrows, Fn+P, Fn+R and Fn+T, without Fn+Delete. Keyboard Driver
-mode owns their function row, so their profiles leave Fn+F1â€“F12 to the
+mode owns their function row, so their profiles leave Fn+F1–F12 to the
 function-row backend, and the layer acts only while Driver mode is confirmed.
 Their report 4 also still feeds their own M-key, Gaming Mode, microphone and
 performance-button decoders. On the RZ09-0581 the report arrives on the

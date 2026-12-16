@@ -92,8 +92,11 @@ internal sealed class Blade18DefaultFnInputState
         // is unknown. Latch pass-through so pressing Fn later cannot activate
         // a shortcut in the middle of that physical press.
         bool consume = !keyWasAlreadyDown && functionHeld && admitted;
+        // Only a press the hook saw with Fn held may act through pass-through,
+        // so Fn arriving between the hook and Raw Input cannot add a shortcut
+        // to a key that was already typed.
         activePresses.Add(key, new(action, consume, Canceled: false,
-            FreshPassThrough: !consume && !keyWasAlreadyDown));
+            FreshPassThrough: !consume && !keyWasAlreadyDown && functionHeld));
         if (consume)
         {
             inputEvent = new(scanCode, action, FunctionRowInputPhase.Down);

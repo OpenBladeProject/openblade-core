@@ -397,7 +397,7 @@ public static class ReactiveRawKeyboardInput
     }
 }
 
-//// <summary>
+/// <summary>
 /// Recognizes the RZ09-0581 dedicated performance button in its MI_01
 /// Razer-key report. Fn+P runs through the shared default Fn layer. The
 /// parser emits a source identity and keeps no key text, foreground-app, or
@@ -437,8 +437,10 @@ public static class Rz09_0581PerformanceShortcutRawHidInput
     }
 }
 
-// <summary>
-/// Recognizes only the Fn+P sequence captured from PID 02C6. In particular,
+/// <summary>
+/// Recognizes only the Fn+P sequence captured from PID 02C6, for the
+/// developer special-key probe. The Session Agent runs Fn+P on this model
+/// through the shared default Fn layer. In particular,
 /// 04/0A/D3 is M4 on this model and must never be treated as a dedicated
 /// performance shortcut.
 /// </summary>

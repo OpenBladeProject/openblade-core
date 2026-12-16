@@ -1676,7 +1676,12 @@
         "PAGE_DOWN=disabled",
         "DKM_D2=key:KEY_APPLICATION"
       ],
-      "openBladeShortcutGroups": [],
+      "openBladeShortcutGroups": [
+        "Navigation (arrows)",
+        "Performance",
+        "RefreshRate",
+        "Touchpad"
+      ],
       "notImplementedAssignments": [
         "PAGE_UP (disabled)",
         "PAGE_DOWN (disabled)",
@@ -1849,7 +1854,12 @@
         "PAGE_DOWN=disabled",
         "DKM_D2=key:KEY_APPLICATION"
       ],
-      "openBladeShortcutGroups": [],
+      "openBladeShortcutGroups": [
+        "Navigation (arrows)",
+        "Performance",
+        "RefreshRate",
+        "Touchpad"
+      ],
       "notImplementedAssignments": [
         "PAGE_UP (disabled)",
         "PAGE_DOWN (disabled)",

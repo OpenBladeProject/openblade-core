@@ -78,6 +78,11 @@ public sealed class Blade18DefaultFnInputStateTests
         Assert.False(state.Process(0x19, false, true, false, functionHeld: true, admitted: false, out _));
         state.PassThroughAllPresses();
         Assert.True(state.TryTakeFreshPassThrough(0x19, false, out _));
+        // A press the hook saw without Fn stays a plain key even if Fn's
+        // report arrives before its Raw Input packet.
+        Assert.False(state.Process(0x13, false, false, false, functionHeld: true, admitted: true, out _));
+        Assert.False(state.Process(0x13, false, true, false, functionHeld: false, admitted: false, out _));
+        Assert.False(state.TryTakeFreshPassThrough(0x13, false, out _));
     }
 
     public static TheoryData<uint, bool, int> Mappings => new()
