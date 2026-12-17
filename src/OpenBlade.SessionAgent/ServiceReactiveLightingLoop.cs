@@ -7,7 +7,7 @@ namespace OpenBlade.SessionAgent;
 public enum Blade18FnDiagnosticStage
 {
     FnReportObserved,
-    HookRawInputConfirmed,
+    HookConfirmed,
     ActionBlocked,
     ActionQueued,
     PendingActionsReset,

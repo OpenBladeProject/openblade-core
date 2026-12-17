@@ -2483,9 +2483,11 @@ public sealed class WinUiShellContractTests
         Assert.Contains("EnsureRawInputBuffer", source, StringComparison.Ordinal);
         Assert.Contains("stackalloc byte[SynapseRazerKeyReport.MaximumLength]", source, StringComparison.Ordinal);
         Assert.Contains("!profile.AcceptsReportLength(", source, StringComparison.Ordinal);
-        Assert.Contains("blade18Correlation.TryConsume(", source, StringComparison.Ordinal);
+        // A hook-blocked edge produces no Raw Input packet, so the hook routes
+        // its own confirmed edge instead of waiting for one.
+        Assert.DoesNotContain("blade18Correlation", source, StringComparison.Ordinal);
         Assert.Contains("EmitAndRouteConfirmedBlade18Shortcut(", source, StringComparison.Ordinal);
-        Assert.Contains("ConfirmBlade18Input);", source, StringComparison.Ordinal);
+        Assert.Contains("owner.ConfirmBlade18Input);", source, StringComparison.Ordinal);
         Assert.Contains("readSpecialKeyInputAdmitted", source, StringComparison.Ordinal);
         Assert.Contains(
             "readSpecialKeyInputAdmitted(specialKey)",

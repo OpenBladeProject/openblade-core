@@ -28,24 +28,19 @@ public sealed class Blade18KeyboardTopologyTests
     [Theory]
     [InlineData(0x19)]
     [InlineData(0x3C)]
-    public void TopologyLossClearsConsumedLatchAndPendingAction(uint scanCode)
+    public void TopologyLossClearsConsumedLatchBeforeTheRelease(uint scanCode)
     {
         var topology = new Topology();
         var state = new Blade18DefaultFnInputState();
-        var pending = new Blade18FnHookCorrelation();
         int canceled = 0;
-        void Cancel()
-        {
-            canceled++;
-            pending.Clear();
-        }
+        void Cancel() => canceled++;
 
         Assert.True(Process(state, topology, scanCode, true, false, Cancel, out var down));
-        Assert.True(pending.Record(scanCode, false, true, 1, down));
+        Assert.Equal(FunctionRowInputPhase.Down, down?.Phase);
         topology.ForeignKeyboard = true;
         Assert.False(Process(state, topology, scanCode, true, true, Cancel, out var repeat));
         Assert.Null(repeat);
-        Assert.False(pending.TryConsume(scanCode, false, true, 1, out _));
+        // No release event follows, so Fn+P/R/T, which act on release, never act.
         // The newly connected keyboard must also get its matching release.
         Assert.False(Process(state, topology, scanCode, false, false, Cancel, out var up));
         Assert.Null(up);

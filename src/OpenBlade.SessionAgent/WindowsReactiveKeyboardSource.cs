@@ -98,7 +98,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private readonly Action<Blade18FnDiagnostic> reportBlade18FnDiagnostic;
     private readonly SynapseFnLayerInputState blade18Fn = new();
     private readonly Blade18DefaultFnInputState blade18Keyboard = new();
-    private readonly Blade18FnHookCorrelation blade18Correlation = new();
     private readonly HashSet<(uint ScanCode, bool Extended)> blade18ConfirmedPresses = [];
     private readonly Action resetFunctionRowInput;
     private readonly Action<ushort, ushort>? observeKeyboardInput;
@@ -287,7 +286,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private void CancelBlade18Input()
     {
         blade18Keyboard.Cancel();
-        blade18Correlation.Clear();
         if (blade18ConfirmedPresses.Count > 0)
         {
             blade18ConfirmedPresses.Clear();
@@ -355,7 +353,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             ReportBlade18FnDiagnostic(
                 reportDiagnostic,
                 new(
-                    Blade18FnDiagnosticStage.HookRawInputConfirmed,
+                    Blade18FnDiagnosticStage.HookConfirmed,
                     shortcut,
                     input.Phase));
         }
@@ -785,11 +783,17 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                     owner.blade18Keyboard.HasActiveFunctionRowKeys ? 1 : 0);
                 if (blade18Suppressed)
                 {
-                    if (!owner.blade18Correlation.Record(
-                        input.ScanCode, (input.Flags & 0x01) != 0,
-                        keyDown, input.Time, blade18Event))
+                    // Windows sends no Raw Input packet for an edge a
+                    // low-level hook blocks, so the hook edge is the only
+                    // confirmation there will be. The fresh exclusive-keyboard
+                    // check made before suppressing it ties it to the laptop.
+                    if (blade18Event is { } confirmed)
                     {
-                        owner.CancelBlade18Input();
+                        EmitAndRouteConfirmedBlade18Shortcut(
+                            confirmed,
+                            extendedKey,
+                            owner.reportBlade18FnDiagnostic,
+                            owner.ConfirmBlade18Input);
                     }
                     return 1;
                 }
@@ -1167,35 +1171,8 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             messageTime);
         bool extended = (keyboard.Flags & 0x02) != 0;
         bool blade18Admitted = ReadBlade18Admission();
-        bool correlated = blade18Correlation.TryConsume(
-            keyboard.MakeCode, extended, keyDown, messageTime,
-            out Blade18DefaultFnInputEvent? blade18Event);
-        if (correlated && !HasExclusiveDefaultFnLayerKeyboard())
-        {
-            CancelBlade18InputForTopology();
-            blade18Admitted = false;
-        }
-        if (correlated)
-        {
-            if (fnLayerDevice.Matches && blade18Admitted)
-            {
-                if (blade18Event is { } confirmed)
-                {
-                    EmitAndRouteConfirmedBlade18Shortcut(
-                        confirmed,
-                        extended,
-                        reportBlade18FnDiagnostic,
-                        ConfirmBlade18Input);
-                }
-            }
-            else
-            {
-                // A hook has no keyboard identity. Never execute its tentative
-                // action until the matching Raw Input packet confirms it.
-                CancelBlade18Input();
-            }
-        }
-        else if (!observedByHook
+        // Suppressed hook edges produce no packet here; the hook routes them.
+        if (!observedByHook
             && fnLayerDevice.Matches
             && ReconcileBlade18PassedThroughEdge(
                 blade18Keyboard, keyboard.MakeCode, extended, keyDown, readFunctionRowBackend(),
@@ -1217,8 +1194,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         // Check the packet's keyboard and admission before taking the hook's
         // pass-through decision, so another keyboard's packet with the same
         // scan code cannot use it up.
-        if (!correlated
-            && keyDown
+        if (keyDown
             && fnLayerDevice.Profile is not null
             && blade18Admitted
             && blade18Fn.FunctionHeld
@@ -1480,7 +1456,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             throw;
         }
         hookHealth.Clear();
-        blade18Correlation.Clear();
         Trace.TraceWarning(
             "OpenBlade restored a missing function-row keyboard hook from target-device Raw Input.");
     }

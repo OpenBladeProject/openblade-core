@@ -67,7 +67,8 @@ a second collection makes Fn unknown until reset.
 
 Everything else follows the existing Blade 18 path described in
 [Runtime admission and verification](blade18-fn-decoder.md#runtime-admission-and-verification):
-local session, exclusive built-in keyboard, hook and Raw Input correlation,
+local session, exclusive built-in keyboard checked before each suppressed
+edge, hook-confirmed actions (a blocked edge never reaches Raw Input),
 cancellation on loss of admission, and the existing typed executors. The Fn
 action executor rechecks that the verified model's profile assigns the action.
 
