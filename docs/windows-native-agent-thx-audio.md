@@ -34,13 +34,26 @@ Native paths, all under
   map and the mutation pause follow managed.
 - `admission.rs`, `admission/driver_api.rs`, `admission/windows.rs`: managed
   `ThxAudioCompatibility`, `WindowsThxAudioAdmissionSource.Check` and
-  `WindowsThxDriverApiDiscovery` for the V4 stacks. `windows.rs` is the only
-  part that reads Windows.
-- `helper.rs`, `helper/client.rs`, `helper/command.rs`, `helper/windows.rs`:
-  the helper. The client starts, bounds and retires one helper at a time; the
-  command runs inside the helper; `windows.rs` is the process, pipe, job and
-  vendor client loader.
-- `profiles.rs`: managed `ThxAudioApplicationProfileCatalog` (231 rows).
+  `WindowsThxDriverApiDiscovery` for the V4 stacks. `windows.rs` holds the
+  Win32 primitives (process walk, image and parent reads, the pinned client
+  file) and builds in tests too; `windows/host.rs` composes them with the
+  registry, SCM, driver-store and catalog reads of `driver_trust::windows`.
+  These two are the only parts that read Windows.
+- `helper.rs`, `helper/client.rs`, `helper/command.rs`,
+  `helper/system_effects.rs`, `helper/windows.rs`: the helper. The client
+  starts, bounds and retires one helper at a time; the command runs inside the
+  helper; `system_effects.rs` is managed `ReadSystemEffectsDisabled`'s
+  matching; `windows.rs` is the process, pipe, job, vendor client loader and
+  the Windows suppliers.
+- `profiles.rs`: managed `ThxAudioApplicationProfileCatalog` (231 rows,
+  strictly ordinal, pinned to a recorded managed dump).
+
+Shared platform code in `rust/crates/openblade-platform-windows`:
+`process_snapshot::visit_processes` is the one Toolhelp walker (it ends only
+on `ERROR_NO_MORE_FILES`), and `default_render_output` (feature
+`default-render-output`, over the crate's `core_audio` COM boundary that the
+lighting input adapters also use) is managed `WindowsThxActiveOutput`'s
+read-only default output observation.
 
 ## What this stage does
 
@@ -57,7 +70,9 @@ Native paths, all under
   exclusion reason; a present exact USB identity and exact codec hardware ID;
   no competing Razer or THX process; then the components. Components are the
   pinned native client (`ThxV4Native_v1.1.1.0.dll`, the downloaded artifact's
-  exact size and SHA-256, held without write or delete sharing), and the
+  exact size and SHA-256, held without write or delete sharing, every path
+  component from the drive root refused if it is a link or reparse point), and
+  the
   installed service and APO API packages bound to present SWC devnodes under
   the exact codec, each verified against exactly one top-level DriverStore
   catalog under the Microsoft Windows Hardware Compatibility Publisher, and
@@ -66,18 +81,23 @@ Native paths, all under
   changes after an update, and no build is allowlisted (AGENTS.md, API-based
   driver compatibility). An admitted V4 stack reports `AvailableReadOnly`.
 - **Helper.** A helper is this Agent image started with exactly
-  `--thx-audio-helper <pipe> <parent>`; the arguments are checked before the
-  Agent origin is acquired, and no other argument selects helper mode. The
-  Agent creates a one-instance pipe named for its process ID and a random
-  nonce under the current user's protected ACL, assigns the helper to a
-  kill-on-close job before any exchange, checks the pipe client's process ID,
-  and authorizes the client identity. The helper restricts its DLL search to
-  System32, connects at identification level within 5 s, and requires that
-  the pipe server is its Toolhelp parent and runs its own image. Each request
-  has 8 s. A timeout, cancellation, malformed or invalid reply, or abnormal
-  exit terminates the helper; any other non-success closes it gracefully
-  within 2 s. A helper whose exit cannot be confirmed blocks every later
-  request until it is seen to have exited.
+  `--thx-audio-helper <pipe> <parent>`; the entry checks the arguments first,
+  a helper never acquires the Agent origin, and no other argument selects
+  helper mode. The Agent creates a one-instance pipe named for its process ID
+  and a random nonce under the current user's protected ACL, as the first
+  instance of that name, and assigns the helper to its own kill-on-close job
+  before any exchange. When the helper connects, the Agent checks the pipe
+  client's process ID before it writes the first request, and authorizes the
+  client identity once, after the first reply is read, because Windows cannot
+  impersonate a pipe client before data has been read from it; the reply is
+  used only after that check. The helper restricts its DLL search to System32,
+  connects at identification level within 5 s, and requires that the pipe
+  server is its Toolhelp parent and runs its own image. Each request has 8 s.
+  A timeout, cancellation, malformed or invalid reply, or abnormal exit
+  terminates the helper's whole job, as managed
+  `Kill(entireProcessTree: true)` does, and confirms its exit; any other
+  non-success closes it gracefully within 2 s. A helper whose exit cannot be
+  confirmed blocks every later request until it is seen to have exited.
 - **Reads.** The helper reruns full admission for every request and loads the
   vendor client only when a read reaches it. Each output is registered once
   per helper as `{"productId":…,"endpointId":…}` and unregistered on exit in
@@ -88,7 +108,14 @@ Native paths, all under
   read survives an update. State follows managed `ReadState`: the RZ09-0581
   speakers show seven bands, levels round half away from zero, the
   application catalog lists what the vendor's preset list offers, and every
-  vendor value is bounded as managed bounds it.
+  vendor value is bounded as managed bounds it. After a successful read the
+  helper observes `systemEffectsDisabled` for the requested output only, as
+  managed `WindowsThxActiveOutput.ReadSystemEffectsDisabled` does: the
+  multimedia and console default render endpoints must be the same active
+  device whose THX product and endpoint properties name this product and
+  output, and its `FxProperties` value `{1da5d803-…},5` in the 64-bit
+  registry reads 0 or 1. Anything else, or any failure, is `null`. This is a
+  Core Audio and registry read; it activates no audio control interface.
 - **Mutations.** A mutation is parsed and validated as managed validates it
   and passes the dispatcher's checks (a confirmed read of that output, no
   pause, the preset and application profile from that read). The helper
@@ -110,9 +137,14 @@ Native paths, all under
   "This native Session Agent does not serve the legacy THX backend yet."
 - **No automation.** Nothing dispatches an automatic request, and
   `applicationAutomationPaused` is always `false`.
-- **No optional observations.** Discovery never carries the `baseAudio`
-  diagnostic proof, and `systemEffectsDisabled` is always `null`. Managed
-  omits the first without its provider and the second without its reader.
+- **No base-audio proof.** Discovery never carries the `baseAudio`
+  diagnostic proof. Managed attaches it on RZ09-0528, RZ09-0530 and
+  RZ09-0581 from `WindowsThxBaseAudioAdmission` through the dispatcher's
+  sanitizer; it is diagnostic only and gates no read, but the Tray shows a
+  native Agent's discovery without it. Porting it needs the pinned
+  `ThxBaseAudioPackage` recipe, the inbox servicing-catalog trust and the
+  managed inventory digest and redaction rules, which are left to a later
+  stage.
 - **The helper protocol is private.** One `{"version":2,"endpoint":N}` line
   per read and one `ThxAudioHelperResponse`-shaped line back, bounded at
   64 KiB in bytes rather than UTF-16 units. Managed's typed mutation lines
@@ -137,9 +169,16 @@ Each vector file is recorded from the real managed code under
   real `SessionAudioRequestDispatcher` with a scripted admission and worker,
   covering the discovery availability matrix, confirmation, the mutation
   pause and the dispatcher's own refusals.
-- `thx-helper-read-vectors.json` (`ThxAudioHelperNativeVectorTests`): 26 cases
-  through the real `ThxAudioHelperCommand` over a scripted vendor client and
-  admission, recording each response line and the registration calls.
+- `thx-helper-read-vectors.json` (`ThxAudioHelperNativeVectorTests`): 29 cases
+  through the real `ThxAudioHelperCommand` over a scripted vendor client,
+  admission and `readSystemEffectsDisabled` supplier (including one that
+  throws), recording each response line and the registration and supplier
+  calls.
+- `thx-application-profile-catalog.json`
+  (`ThxAudioApplicationProfileCatalogNativeVectorTests`): every managed
+  catalog row in ordinal order and `MaximumProfiles`. The Rust rows must equal
+  it, stay strictly ascending for `resolve`'s binary search, and resolve each
+  row and mode exactly.
 
 Managed `Check` and `WindowsThxDriverApiDiscovery.Evaluate` read Windows or
 the file system directly, so their order, messages and binding rules are
@@ -149,8 +188,11 @@ start and containment failures, crash, hang, cancellation, malformed and
 abnormal replies, the unresolved-child block, mutation refusal and shutdown.
 The helper command is tested for malformed and oversized lines, parent loss
 (EOF), a client that cannot be loaded, a vendor fault mid-read and a new
-helper after an update. None of these tests starts a process, opens a pipe or
-loads the vendor client.
+helper after an update. None of these tests starts a process or loads the
+vendor client. The Win32 primitives of `admission/windows.rs` build in tests,
+and a few read-only tests run them on the runner: the Toolhelp walk to its
+`ERROR_NO_MORE_FILES` end, and this process's parent and image. The shared
+pipe has a test that a second first-instance create of a name fails.
 
 CI runs the role's tests alone (`session_native::thx_audio`, `driver_trust`,
 `native_package`, `feature_lifetime`), checks the installed Agent build alone
@@ -158,21 +200,22 @@ and beside every other Agent role, and lints both.
 
 ## Not validated
 
-Nothing in `admission/windows.rs` or `helper/windows.rs` has run on a laptop:
-the SetupAPI and configuration manager inventory, the SCM service binary,
-the Toolhelp process scan, the helper process, its pipe, job and parent
-checks, and the vendor client load and calls. Before a packaging stage admits
-the feature, an attended run on RZ09-0581, RZ09-0528 and RZ09-0530 with their
-THX stacks installed needs to confirm discovery's availability, a read of
-both outputs, refusal while Synapse runs, a fresh read after a THX driver
-update, and that no helper outlives the Agent. Reads change no audio setting,
-so this needs no write authorization.
+Nothing in `admission/windows/host.rs` or `helper/windows.rs` has run on a
+laptop: the SetupAPI and configuration manager inventory, the SCM service
+binary, the helper process, its pipe, job and parent checks, the vendor client
+load and calls, and the default output and `FxProperties` reads. Before a
+packaging stage admits the feature, an attended run on RZ09-0581, RZ09-0528
+and RZ09-0530 with their THX stacks installed needs to confirm discovery's
+availability, a read of both outputs with `systemEffectsDisabled`, refusal
+while Synapse runs, a fresh read after a THX driver update, and that no helper
+outlives the Agent. Reads change no audio setting, so this needs no write
+authorization.
 
 ## Later stages
 
 Writes (managed `SetProperty` and `SelectPreset` with readback), profile
-automation, the legacy COM backend, the base-audio diagnostic proof and the
-Windows-effects observation are not implemented. Their seams are the
-`Vendor` trait (read calls only), `HelperRequest::Mutation` and the client's
-in-process refusal, `Profile::MUTATION_ALLOWED`, and the dispatcher's
-explicit-only dispatch.
+automation, the legacy COM backend and the base-audio diagnostic proof are not
+implemented. Their seams are the `Vendor` trait (read calls only),
+`HelperRequest::Mutation` and the client's in-process refusal,
+`Profile::MUTATION_ALLOWED`, the dispatcher's explicit-only dispatch, and the
+dispatcher's discovery response for `baseAudio`.
