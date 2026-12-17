@@ -183,7 +183,9 @@ impl Executor {
                         return Err(ActionFailure::PossiblySubmitted);
                     }
                 }
-                // This repeats the held service usage to refresh its watchdog.
+                // The same request again: the Service answers Applied and writes
+                // nothing while the usage remains asserted (it has no watchdog to
+                // refresh), and asserts it afresh if it no longer is.
                 hold.state = NativeState::PressUncertain;
                 match effects.display_brightness_usage(DisplayBrightnessUsage::Held(direction)) {
                     EffectOutcome::PossiblySubmitted => self.neutralize(effects),

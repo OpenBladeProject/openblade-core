@@ -331,6 +331,60 @@ fn an_unconfirmed_neutralization_keeps_the_release_owed_and_never_replays_the_pr
 }
 
 #[test]
+fn a_refresh_that_may_have_been_applied_is_neutralized_like_a_press() {
+    use Call::Native;
+    // The usage is held and confirmed when the refresh goes out, so the
+    // neutralizing release is owed whatever the refresh did. Not sent: the
+    // run goes on, a further repeat refreshes nothing, and the key's release
+    // sends the owed one.
+    let mut script = Script::new([
+        (Native(Held(Decrease)), Confirmed(0)),
+        (Native(Held(Decrease)), PossiblySubmitted),
+        (Native(Released), NotSubmitted),
+        (Native(Released), Confirmed(0)),
+    ]);
+    let (result, control, slot) = run(
+        [
+            (0x42, true, false),
+            (0x42, true, true),
+            (0x42, true, true),
+            (0x42, false, false),
+        ],
+        &mut script,
+    );
+    assert_eq!(result, CLEAN);
+    assert!(!control.needs_recovery(Recovery::OutputUncertain));
+    assert!(!control.needs_recovery(Recovery::ReleaseLost));
+    assert!(control.retired_cleanly());
+    assert!(!slot.load(SeqCst));
+    // A neutralizing release that may itself have been sent is never sent
+    // again: the run is left owning the unresolved hold.
+    let mut script = Script::new([
+        (Native(Held(Decrease)), Confirmed(0)),
+        (Native(Held(Decrease)), PossiblySubmitted),
+        (Native(Released), PossiblySubmitted),
+    ]);
+    let (result, control, slot) = run(
+        [
+            (0x42, true, false),
+            (0x42, true, true),
+            (0x42, false, false),
+        ],
+        &mut script,
+    );
+    assert_eq!(
+        result,
+        WorkerReport {
+            action_failure: Some(ActionFailure::PossiblySubmitted),
+            reset: Err(ActionFailure::PossiblySubmitted),
+        }
+    );
+    assert!(control.needs_recovery(Recovery::OutputUncertain));
+    assert!(control.needs_recovery(Recovery::ReleaseLost));
+    assert!(!control.retired_cleanly());
+    assert!(slot.load(SeqCst));
+}
+#[test]
 fn failed_release_does_not_switch_routes_and_only_proven_non_submission_can_reset() {
     use Call::Native;
     for outcome in [NotSubmitted, PossiblySubmitted, NoOp, Unsupported] {

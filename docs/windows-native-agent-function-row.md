@@ -118,8 +118,18 @@ first, so no new press is admitted. Then the hook drains held keys for at most
 worker resets. Another hook is installed only after the previous run retired
 cleanly (`HookControl::retired_cleanly`). A run that ends uncleanly or with a
 native failure leaves ownership uncertain, and the role installs no other hook
-while it runs (see [Known limits](#known-limits)). A stop waits at most two
-seconds for the threads.
+while it runs (see [Known limits](#known-limits)). A stop waits at most 8.5
+seconds for the threads, and a Service that never answers does not lengthen
+that.
+
+After the supervisor decides to install, the hook thread waits for the action
+worker to acquire its Service generation, for at most two seconds, and only
+then installs the hook. Until then no hook exists, so every key reaches Windows
+unsuppressed; that pass-through window is up to two seconds after each install
+and ends sooner when the worker is ready. The hook reads its startup admission
+after the wait, so nothing is suppressed before the Fn state and the admission
+are known. The supervisor is not blocked by the wait: a stop or a preference
+change during it cancels the install.
 
 ## Fn
 
@@ -325,8 +335,11 @@ What a request came to is decided from where its exchange stopped:
 Service's doubt to resolve, and the Agent never resends the step. A possibly
 held usage is released at once, as managed
 `TryNeutralizeIndeterminatePressAsync` does, and the run goes on once that
-release is confirmed. A release that was not sent stays owed to the key's
-release and then the run's reset, and its repeats refresh nothing meanwhile.
+release is confirmed. A refresh that may have been applied is neutralized the
+same way, but the usage it refreshed was already held, so that release is owed
+whether or not the refresh took effect. A release that was not sent stays
+owed to the key's release and then the run's reset, and its repeats refresh
+nothing meanwhile.
 A possibly sent release is never sent again, and retires the run. A stopping
 run withdraws a press or a keyboard step before its write, but still sends a
 release.
@@ -402,12 +415,15 @@ The rest follow managed:
   step runs. A key held behind another key's slow action queues its repeats
   only while twelve slots stay free, one for each row key's release; the rest
   are dropped, as managed's full pump drops them, and carry no pairing
-  obligation. The next repeat after the step queues the next step; managed's
-  16-slot pump queues repeats behind it and drops them when full, so the
-  native rate is the same up to one typematic interval per step. Managed
-  still runs the repeats it queued after the key is released, up to 16 more
-  steps; native coalesces them, so at most the one repeat queued between two
-  steps follows the release.
+  obligation. A new press is admitted only while the slots left after its own
+  still cover a release for every key then suppressed; otherwise it passes
+  unsuppressed, as a key whose action cannot be performed does, so a release
+  already owed is never dropped. The next repeat after the step queues the
+  next step; managed's 16-slot pump queues repeats behind it and drops them
+  when full, so the native rate is the same up to one typematic interval per
+  step. Managed still runs the repeats it queued after the key is released, up
+  to 16 more steps; native coalesces them, so at most the one repeat queued
+  between two steps follows the release.
 - Only a confirmed change shows the OSD, with the readback level. Failures are
   recorded once per run of repeated failures.
 
@@ -545,11 +561,16 @@ data directory and run the managed test.
 
 - No permanent retirement latch. A run that retires uncleanly blocks further
   installs only for that supervisor. A stop withdraws every request not yet
-  written except a release, and waits for a written one. Its bound, 36
-  seconds, covers the worst wait: a written press, its neutralizing and key
-  releases failing to connect, and the reset's written release (two
-  exchanges of two plus thirteen seconds and two connections), plus two
-  seconds for the drain, the unhook and the reset. Beyond it the role returns
+  written except a release, and waits at most a quarter of a second for the
+  reply to a written one: that request ends uncertain and is never sent again,
+  and the hook's cleanup and the Up neutralization still run. Its bound, 8.5
+  seconds, covers the worst wait: a written press cut short, its neutralizing
+  and key releases failing to connect, and the reset's written release cut
+  short (three two-second connections and two quarter-second waits), plus two
+  seconds for the drain, the unhook and the reset. That is under the ten
+  seconds the installed relaunch waits for the Agent to exit. A Service that
+  is hung while the Agent verifies its installed package is not cut short,
+  because that check is not a reply wait. Beyond the bound the role returns
   `TimedOut` and abandons the supervisor thread, which ends when its OS calls
   return. The `canceled` store that withdraws requests is wiring between
   the stop and the worker that only a live run exercises. A later role run starts a new supervisor; the
