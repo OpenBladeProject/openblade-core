@@ -15,6 +15,7 @@ use super::{
     vectors::{named, vectors},
     *,
 };
+use crate::session_native::service_client::{StatusObservation, StatusUpdate, SubscriptionInitial};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -540,10 +541,11 @@ async fn a_reset_waits_for_the_running_application_so_its_late_result_cannot_pau
         until(|| applied.get() == 1).await;
         coordinator.pause_for_manual_operation();
         // The explicit read succeeded while the canceled application is
-        // still finishing; its late Indeterminate must not survive the reset.
+        // still finishing; its late Indeterminate must not survive the reset,
+        // which waits for it.
         coordinator.reset_after_explicit_read().await;
+        sleep(Duration::from_millis(100)).await;
         assert!(!coordinator.is_paused());
-        sleep(Duration::from_millis(10)).await;
         coordinator.retire();
     };
     let runner = coordinator.run(async |_, cancel: Cancel| {
@@ -589,7 +591,7 @@ async fn a_reset_overtaken_by_another_manual_operation_stays_paused() {
 
 #[test]
 fn published_statuses_follow_the_managed_loop() {
-    use crate::session_native::service_client::{StatusUpdate, tests::fixture_initial};
+    use crate::session_native::service_client::tests::fixture_initial;
     let automation = Automation::new();
     let (_streams, initial) = fixture_initial().unwrap();
     // The fixture's unverified status applies nothing, and is accepted.
@@ -607,7 +609,7 @@ fn published_statuses_follow_the_managed_loop() {
 
 #[test]
 fn a_refused_status_withdraws_the_destination() {
-    use crate::session_native::service_client::{StatusUpdate, tests::fixture_initial};
+    use crate::session_native::service_client::tests::fixture_initial;
     let automation = Automation::new();
     let coordinator = automation.coordinator().clone();
     let settings = named(&vectors(), &json!("base"));
@@ -690,4 +692,189 @@ fn the_preference_watch_reports_changes_and_failed_reads() {
     assert_eq!(watch.poll(&path), Some(false));
     assert!(!preference::read(&path));
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_destination_changed_during_an_uncertain_application_waits_for_an_explicit_read() {
+    let coordinator = Coordinator::default();
+    let rig = Rig::new([], None);
+    coordinator.set_integration_enabled(true);
+    coordinator.observe(Some(rig.settings.clone()));
+    coordinator.observe_foreground(Some("game.exe"), Some(Endpoint::Speakers));
+    let applied = RefCell::new(Vec::new());
+    coordinator
+        .settle(async |target: Arc<Target>, _| {
+            applied.borrow_mut().push(target.executable.clone());
+            // The foreground moves on while this application is uncertain.
+            coordinator.observe_foreground(Some("notepad.exe"), Some(Endpoint::Speakers));
+            Status::Indeterminate
+        })
+        .await;
+    assert_eq!(*applied.borrow(), ["game.exe"]);
+    assert!(coordinator.is_paused());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_application_canceled_while_it_waits_for_the_dispatcher_is_uncertain() {
+    // An explicit Connect holds the dispatcher in the helper until released.
+    let rig = Rig::new(
+        [failed(
+            2,
+            4,
+            "The THX helper timed out while reading state.",
+        )],
+        Some(0),
+    );
+    let session = Session::ready();
+    let (release, cancel) = Cancel::new();
+    let connect = async {
+        let body =
+            format!(r#"{{"operation":"connect","version":2,"requestId":"{ID}","endpoint":0}}"#);
+        let request = Request::parse(body.as_bytes()).unwrap();
+        rig.operations.dispatch(&request, &cancel).await.unwrap()
+    };
+    let script = async {
+        until(|| rig.requests.borrow().len() == 1).await;
+        rig.ready("game.exe");
+        until(|| rig.coordinator.snapshot().1).await;
+        sleep(Duration::from_millis(10)).await;
+        // The status is lost while the application waits for the dispatcher:
+        // it is canceled at once, and managed reads the canceled gate wait as
+        // Indeterminate.
+        rig.coordinator.mark_unavailable();
+        until(|| !rig.coordinator.snapshot().1).await;
+        assert!(rig.coordinator.is_paused());
+        assert_eq!(rig.operations(), ["read"]);
+        release.send_replace(true);
+    };
+    let runner = async {
+        rig.coordinator
+            .run(async |target, cancel| rig.operations.automate(&target, &session, &cancel).await)
+            .await;
+    };
+    let retire = async {
+        script.await;
+        rig.coordinator.retire();
+    };
+    let (response, (), ()) = tokio::join!(connect, retire, runner);
+    assert_eq!(response.status, Status::Failed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fatal_endpoint_error_ends_the_role_and_retires_the_automation() {
+    let rig = Rig::new([], None);
+    let session = Session::ready();
+    let (_signal, mut stop) = tokio::sync::watch::channel(false);
+    let served = serve_endpoint(
+        &mut stop,
+        &rig.operations,
+        &session,
+        pending(),
+        || async { Err::<tokio::io::DuplexStream, _>(io::Error::other("the listener failed")) },
+        |_| Ok(()),
+        || Ok(()),
+    );
+    let result = tokio::time::timeout(Duration::from_secs(60), served)
+        .await
+        .expect("the role did not end");
+    assert!(result.is_err());
+    rig.ready("game.exe");
+    rig.settle(&session).await;
+    assert!(rig.operations().is_empty());
+}
+
+#[tokio::test]
+async fn sources_that_end_without_reporting_a_failure_fail_the_role() {
+    // A panicking sources thread drops its report unsent.
+    let (report, ended) = tokio::sync::oneshot::channel::<io::Error>();
+    drop(report);
+    assert_eq!(sources_failure(ended).await.kind(), io::ErrorKind::Other);
+    let (report, failed) = tokio::sync::oneshot::channel();
+    report
+        .send(io::Error::from(io::ErrorKind::BrokenPipe))
+        .unwrap();
+    assert_eq!(
+        sources_failure(failed).await.kind(),
+        io::ErrorKind::BrokenPipe
+    );
+}
+
+/// The admitted status of the managed vectors, received at `received_at`.
+fn admitted(received_at: tokio::time::Instant) -> StatusObservation {
+    StatusObservation::received(snapshot_of(&vectors()["statuses"][0]["wire"]), received_at)
+}
+
+fn stale() -> tokio::time::Instant {
+    tokio::time::Instant::now()
+        .checked_sub(Duration::from_secs(3))
+        .unwrap()
+}
+
+/// Whether game.exe on the speakers, with the preference on, is applied.
+fn applies(automation: &Automation) -> bool {
+    let coordinator = automation.coordinator();
+    coordinator.set_integration_enabled(true);
+    coordinator.observe_foreground(Some("game.exe"), Some(Endpoint::Speakers));
+    let applied = Cell::new(false);
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(coordinator.settle(async |_, _| {
+            applied.set(true);
+            Status::Succeeded
+        }));
+    applied.get()
+}
+
+#[test]
+fn fresh_verified_statuses_apply_and_a_reconnect_withdraws_them() {
+    let now = tokio::time::Instant::now;
+    let opened = Automation::new();
+    let initial = StatusUpdate::Opened(SubscriptionInitial::of(admitted(now())));
+    publish_status(&opened, &initial, || Ok(())).unwrap();
+    assert!(applies(&opened));
+    let event = Automation::new();
+    publish_status(&event, &StatusUpdate::Event(admitted(now())), || Ok(())).unwrap();
+    assert!(applies(&event));
+    let reconnected = Automation::new();
+    publish_status(&reconnected, &StatusUpdate::Event(admitted(now())), || {
+        Ok(())
+    })
+    .unwrap();
+    publish_status(&reconnected, &StatusUpdate::Reconnecting, || Ok(())).unwrap();
+    assert!(!applies(&reconnected));
+}
+
+#[test]
+fn stale_or_unverified_statuses_are_refused() {
+    let updates = [
+        (
+            StatusUpdate::Opened(SubscriptionInitial::of(admitted(stale()))),
+            io::ErrorKind::TimedOut,
+            true,
+        ),
+        (
+            StatusUpdate::Event(admitted(stale())),
+            io::ErrorKind::TimedOut,
+            true,
+        ),
+        (
+            StatusUpdate::Event(admitted(tokio::time::Instant::now())),
+            io::ErrorKind::PermissionDenied,
+            false,
+        ),
+    ];
+    for (update, kind, origin) in updates {
+        let automation = Automation::new();
+        let verify = || {
+            if origin {
+                Ok(())
+            } else {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            }
+        };
+        let error = publish_status(&automation, &update, verify).unwrap_err();
+        assert_eq!(error.kind(), kind);
+        assert!(!applies(&automation));
+    }
 }

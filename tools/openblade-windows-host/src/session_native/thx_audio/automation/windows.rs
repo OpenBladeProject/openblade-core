@@ -111,14 +111,13 @@ impl Sources {
         })
     }
 
-    /// Resolves with the sources' failure; never when they end without one.
+    /// Resolves with the sources' failure, including a thread that ended
+    /// without reporting one before `stop`; resolves only once.
     pub(in crate::session_native::thx_audio) async fn failed(&mut self) -> io::Error {
-        if let Some(failed) = self.failed.take()
-            && let Ok(error) = failed.await
-        {
-            return error;
+        match self.failed.take() {
+            Some(report) => super::sources_failure(report).await,
+            None => pending().await,
         }
-        pending().await
     }
 
     /// Stop the sources and join their thread, which releases the hooks and

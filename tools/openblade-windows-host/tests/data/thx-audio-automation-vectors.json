@@ -1,5 +1,5 @@
 {
-  "comment": "Recorded by ThxAudioAutomationNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_AUTOMATION_VECTORS set to this directory. settings: named thxAudio members as the Service status writes them. statuses: wire holds the status members the automation reads (the capabilities and firmware members whole, and each power profile's thxAudio); the coordinator is ready for game.exe on the speakers, and applied is the target it applied, or null. coordinator: each step is integration, foreground, settings (an admitted plugged-in status with these settings, or null for none), unavailable, manual or reset; each application takes the next results entry (default Succeeded); after each step the coordinator is idle and the record lists the targets applied during it and whether it is paused. controller: one application of a target; sessions, integrations and outputs are consumed in order by the session checks (defaults true, true and the target's endpoint; 'throw' fails the output read); each dispatch takes the next responses entry ('throw' fails it, 'cancel' cancels the application first); requests are the request frames sent, with the fixed request ID. operations: one dispatcher, coordinator and controller wired as Program.cs wires them, an active session whose output is the foreground endpoint and whose preference is the integration step; request steps are explicit requests answered by the next worker entry, and each step records the reply, the helper lines the worker received and whether automation is paused. outputs: Classify(name, container). preferences: the content of preferences.json (null for none, bom for a UTF-8 byte order mark, PAD for a mebibyte of x) and the integration preference the controller reads.",
+  "comment": "Recorded by ThxAudioAutomationNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_AUTOMATION_VECTORS set to this directory. settings: named thxAudio members as the Service status writes them. statuses: wire holds the status members the automation reads (the capabilities and firmware members whole, and each power profile's thxAudio); the coordinator is ready for game.exe on the speakers, and applied is the target it applied, or null. coordinator: each step is integration, foreground, settings (an admitted plugged-in status with these settings, or null for none), unavailable, manual or reset; each application takes the next results entry (default Succeeded); after each step the coordinator is idle and the record lists the targets applied during it and whether it is paused. controller: one application of a target; sessions, integrations and outputs are consumed in order by the session checks (defaults true, true and the target's endpoint; 'throw' fails the output read); each dispatch takes the next responses entry ('throw' fails it, 'cancel' cancels the application first); requests are the request frames sent, with the fixed request ID. operations: one dispatcher, coordinator and controller wired as Program.cs wires them, an active session whose output is the foreground endpoint and whose preference is the integration step; request steps are explicit requests and automatic steps requests the automation sends through the dispatcher it holds, each answered by the next worker entry, and each step records the reply, the helper lines the worker received and whether automation is paused. outputs: Classify(name, container). preferences: the content of preferences.json (null for none, bom for a UTF-8 byte order mark, PAD for a mebibyte of x) and the integration preference the controller reads.",
   "settings": {
     "base": {
       "applicationRoutingEnabled": true,
@@ -899,6 +899,147 @@
         {
           "executableName": "voice.exe",
           "output": 3
+        }
+      ]
+    },
+    "foldedRule": {
+      "applicationRoutingEnabled": true,
+      "speakers": {
+        "spatialEnabled": false,
+        "equalizerEnabled": true,
+        "selectedPreset": 2,
+        "equalizerCurves": {
+          "game": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "movie": [
+            2,
+            2,
+            2,
+            2,
+            2,
+            2,
+            2
+          ],
+          "music": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "voice": [
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5
+          ],
+          "custom": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3
+          ]
+        },
+        "voiceClarity": {
+          "enabled": true,
+          "levelPercent": 35
+        },
+        "soundNormalization": {
+          "enabled": false,
+          "levelPercent": 55
+        }
+      },
+      "headphones": {
+        "spatialEnabled": true,
+        "equalizerEnabled": false,
+        "selectedPreset": 0,
+        "equalizerCurves": {
+          "game": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "movie": [
+            2,
+            2,
+            2,
+            2,
+            2,
+            2,
+            2,
+            2,
+            2,
+            2
+          ],
+          "music": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "voice": [
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5,
+            -1.5
+          ],
+          "custom": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3
+          ]
+        },
+        "voiceClarity": {
+          "enabled": false,
+          "levelPercent": 0
+        },
+        "soundNormalization": null
+      },
+      "applicationRules": [
+        {
+          "executableName": "σ.exe",
+          "output": 5
         }
       ]
     }
@@ -10353,6 +10494,120 @@
           "paused": false
         }
       ]
+    },
+    {
+      "case": "another executable without a rule applies again",
+      "results": [],
+      "steps": [
+        {
+          "step": {
+            "integration": true
+          },
+          "applied": [],
+          "paused": false
+        },
+        {
+          "step": {
+            "settings": "base"
+          },
+          "applied": [],
+          "paused": false
+        },
+        {
+          "step": {
+            "foreground": {
+              "executable": "game.exe",
+              "endpoint": 0
+            }
+          },
+          "applied": [
+            {
+              "executable": "game.exe",
+              "endpoint": 0,
+              "settings": "base",
+              "rule": {
+                "executableName": "game.exe",
+                "output": 1
+              }
+            }
+          ],
+          "paused": false
+        },
+        {
+          "step": {
+            "foreground": {
+              "executable": "notepad.exe",
+              "endpoint": 0
+            }
+          },
+          "applied": [
+            {
+              "executable": "notepad.exe",
+              "endpoint": 0,
+              "settings": "base",
+              "rule": null
+            }
+          ],
+          "paused": false
+        },
+        {
+          "step": {
+            "foreground": {
+              "executable": "calc.exe",
+              "endpoint": 0
+            }
+          },
+          "applied": [
+            {
+              "executable": "calc.exe",
+              "endpoint": 0,
+              "settings": "base",
+              "rule": null
+            }
+          ],
+          "paused": false
+        }
+      ]
+    },
+    {
+      "case": "a rule matches its executable ignoring case",
+      "results": [],
+      "steps": [
+        {
+          "step": {
+            "integration": true
+          },
+          "applied": [],
+          "paused": false
+        },
+        {
+          "step": {
+            "settings": "foldedRule"
+          },
+          "applied": [],
+          "paused": false
+        },
+        {
+          "step": {
+            "foreground": {
+              "executable": "ς.exe",
+              "endpoint": 0
+            }
+          },
+          "applied": [
+            {
+              "executable": "ς.exe",
+              "endpoint": 0,
+              "settings": "foldedRule",
+              "rule": {
+                "executableName": "σ.exe",
+                "output": 5
+              }
+            }
+          ],
+          "paused": false
+        }
+      ]
     }
   ],
   "controller": [
@@ -10860,6 +11115,606 @@
       ],
       "requests": [
         "{\"operation\":\"read\",\"endpoint\":0,\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}"
+      ],
+      "status": 0
+    },
+    {
+      "case": "a selected preset with other gains selects it again",
+      "target": {
+        "executable": "game.exe",
+        "endpoint": 0,
+        "settings": "base",
+        "rule": {
+          "executableName": "game.exe",
+          "output": 1
+        }
+      },
+      "sessions": [],
+      "integrations": [],
+      "outputs": [],
+      "responses": [
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": true,
+            "selectedPresetId": "movie",
+            "presets": [
+              {
+                "id": "game",
+                "name": "Game"
+              },
+              {
+                "id": "movie",
+                "name": "Movie"
+              },
+              {
+                "id": "music",
+                "name": "Music"
+              },
+              {
+                "id": "voice",
+                "name": "Voice"
+              },
+              {
+                "id": "custom",
+                "name": "Custom"
+              }
+            ],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [
+              {
+                "frequencyHz": 250,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 500,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 1000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 2000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 4000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 8000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 16000,
+                "gainDb": 0
+              }
+            ],
+            "factoryPresetCurves": [],
+            "soundNormalization": {
+              "enabled": false,
+              "levelPercent": 55
+            },
+            "voiceClarity": {
+              "enabled": true,
+              "levelPercent": 35
+            },
+            "applicationProfiles": 0,
+            "applicationProfileCatalog": [
+              {
+                "executableName": "r5apex.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              },
+              {
+                "executableName": "valorant.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              }
+            ],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": true,
+            "selectedPresetId": "movie",
+            "presets": [
+              {
+                "id": "game",
+                "name": "Game"
+              },
+              {
+                "id": "movie",
+                "name": "Movie"
+              },
+              {
+                "id": "music",
+                "name": "Music"
+              },
+              {
+                "id": "voice",
+                "name": "Voice"
+              },
+              {
+                "id": "custom",
+                "name": "Custom"
+              }
+            ],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [
+              {
+                "frequencyHz": 250,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 500,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 1000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 2000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 4000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 8000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 16000,
+                "gainDb": 2
+              }
+            ],
+            "factoryPresetCurves": [],
+            "soundNormalization": {
+              "enabled": false,
+              "levelPercent": 55
+            },
+            "voiceClarity": {
+              "enabled": true,
+              "levelPercent": 35
+            },
+            "applicationProfiles": 0,
+            "applicationProfileCatalog": [
+              {
+                "executableName": "r5apex.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              },
+              {
+                "executableName": "valorant.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              }
+            ],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "requests": [
+        "{\"operation\":\"read\",\"endpoint\":0,\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}",
+        "{\"operation\":\"selectPreset\",\"endpoint\":0,\"presetId\":\"movie\",\"gainsDb\":[2,2,2,2,2,2,2],\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}"
+      ],
+      "status": 0
+    },
+    {
+      "case": "matching gains under another preset select it",
+      "target": {
+        "executable": "game.exe",
+        "endpoint": 0,
+        "settings": "base",
+        "rule": {
+          "executableName": "game.exe",
+          "output": 1
+        }
+      },
+      "sessions": [],
+      "integrations": [],
+      "outputs": [],
+      "responses": [
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": true,
+            "selectedPresetId": "music",
+            "presets": [
+              {
+                "id": "game",
+                "name": "Game"
+              },
+              {
+                "id": "movie",
+                "name": "Movie"
+              },
+              {
+                "id": "music",
+                "name": "Music"
+              },
+              {
+                "id": "voice",
+                "name": "Voice"
+              },
+              {
+                "id": "custom",
+                "name": "Custom"
+              }
+            ],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [
+              {
+                "frequencyHz": 250,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 500,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 1000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 2000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 4000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 8000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 16000,
+                "gainDb": 2
+              }
+            ],
+            "factoryPresetCurves": [],
+            "soundNormalization": {
+              "enabled": false,
+              "levelPercent": 55
+            },
+            "voiceClarity": {
+              "enabled": true,
+              "levelPercent": 35
+            },
+            "applicationProfiles": 0,
+            "applicationProfileCatalog": [
+              {
+                "executableName": "r5apex.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              },
+              {
+                "executableName": "valorant.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              }
+            ],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": true,
+            "selectedPresetId": "movie",
+            "presets": [
+              {
+                "id": "game",
+                "name": "Game"
+              },
+              {
+                "id": "movie",
+                "name": "Movie"
+              },
+              {
+                "id": "music",
+                "name": "Music"
+              },
+              {
+                "id": "voice",
+                "name": "Voice"
+              },
+              {
+                "id": "custom",
+                "name": "Custom"
+              }
+            ],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [
+              {
+                "frequencyHz": 250,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 500,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 1000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 2000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 4000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 8000,
+                "gainDb": 2
+              },
+              {
+                "frequencyHz": 16000,
+                "gainDb": 2
+              }
+            ],
+            "factoryPresetCurves": [],
+            "soundNormalization": {
+              "enabled": false,
+              "levelPercent": 55
+            },
+            "voiceClarity": {
+              "enabled": true,
+              "levelPercent": 35
+            },
+            "applicationProfiles": 0,
+            "applicationProfileCatalog": [
+              {
+                "executableName": "r5apex.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              },
+              {
+                "executableName": "valorant.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              }
+            ],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "requests": [
+        "{\"operation\":\"read\",\"endpoint\":0,\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}",
+        "{\"operation\":\"selectPreset\",\"endpoint\":0,\"presetId\":\"movie\",\"gainsDb\":[2,2,2,2,2,2,2],\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}"
+      ],
+      "status": 0
+    },
+    {
+      "case": "a catalog entry matches its rule ignoring case",
+      "target": {
+        "executable": "ς.exe",
+        "endpoint": 0,
+        "settings": "foldedRule",
+        "rule": {
+          "executableName": "σ.exe",
+          "output": 5
+        }
+      },
+      "sessions": [],
+      "integrations": [],
+      "outputs": [],
+      "responses": [
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": false,
+            "equalizerEnabled": true,
+            "selectedPresetId": "music",
+            "presets": [
+              {
+                "id": "game",
+                "name": "Game"
+              },
+              {
+                "id": "movie",
+                "name": "Movie"
+              },
+              {
+                "id": "music",
+                "name": "Music"
+              },
+              {
+                "id": "voice",
+                "name": "Voice"
+              },
+              {
+                "id": "custom",
+                "name": "Custom"
+              }
+            ],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [
+              {
+                "frequencyHz": 250,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 500,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 1000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 2000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 4000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 8000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 16000,
+                "gainDb": 0
+              }
+            ],
+            "factoryPresetCurves": [],
+            "soundNormalization": {
+              "enabled": false,
+              "levelPercent": 55
+            },
+            "voiceClarity": {
+              "enabled": true,
+              "levelPercent": 35
+            },
+            "applicationProfiles": 0,
+            "applicationProfileCatalog": [
+              {
+                "executableName": "ς.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              },
+              {
+                "executableName": "valorant.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              }
+            ],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": true,
+            "selectedPresetId": "music",
+            "presets": [
+              {
+                "id": "game",
+                "name": "Game"
+              },
+              {
+                "id": "movie",
+                "name": "Movie"
+              },
+              {
+                "id": "music",
+                "name": "Music"
+              },
+              {
+                "id": "voice",
+                "name": "Voice"
+              },
+              {
+                "id": "custom",
+                "name": "Custom"
+              }
+            ],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [
+              {
+                "frequencyHz": 250,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 500,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 1000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 2000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 4000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 8000,
+                "gainDb": 0
+              },
+              {
+                "frequencyHz": 16000,
+                "gainDb": 0
+              }
+            ],
+            "factoryPresetCurves": [],
+            "soundNormalization": {
+              "enabled": false,
+              "levelPercent": 55
+            },
+            "voiceClarity": {
+              "enabled": true,
+              "levelPercent": 35
+            },
+            "applicationProfiles": 0,
+            "applicationProfileCatalog": [
+              {
+                "executableName": "r5apex.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              },
+              {
+                "executableName": "valorant.exe",
+                "supportsImmersive": true,
+                "supportsCompetitive": false
+              }
+            ],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "requests": [
+        "{\"operation\":\"read\",\"endpoint\":0,\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}",
+        "{\"operation\":\"applyApplicationProfile\",\"endpoint\":0,\"executableName\":\"\\u03C3.exe\",\"mode\":0,\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}"
       ],
       "status": 0
     },
@@ -17235,6 +18090,974 @@
           "paused": false
         }
       ]
+    },
+    {
+      "case": "an automatic read or connect is refused while an uncertain write pauses",
+      "admission": {
+        "availability": 4,
+        "error": null,
+        "model": "RZ09-0581"
+      },
+      "steps": [
+        {
+          "step": {
+            "request": {
+              "operation": "read",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": {
+                  "endpoint": 0,
+                  "spatialEnabled": false,
+                  "equalizerEnabled": true,
+                  "selectedPresetId": "music",
+                  "presets": [
+                    {
+                      "id": "game",
+                      "name": "Game"
+                    },
+                    {
+                      "id": "movie",
+                      "name": "Movie"
+                    },
+                    {
+                      "id": "music",
+                      "name": "Music"
+                    },
+                    {
+                      "id": "voice",
+                      "name": "Voice"
+                    },
+                    {
+                      "id": "custom",
+                      "name": "Custom"
+                    }
+                  ],
+                  "equalizer": 0,
+                  "selectedNativeProfileId": null,
+                  "equalizerBands": [
+                    {
+                      "frequencyHz": 250,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 500,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 1000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 2000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 4000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 8000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 16000,
+                      "gainDb": 0
+                    }
+                  ],
+                  "factoryPresetCurves": [],
+                  "soundNormalization": {
+                    "enabled": false,
+                    "levelPercent": 55
+                  },
+                  "voiceClarity": {
+                    "enabled": true,
+                    "levelPercent": 35
+                  },
+                  "applicationProfiles": 0,
+                  "applicationProfileCatalog": [
+                    {
+                      "executableName": "r5apex.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    },
+                    {
+                      "executableName": "valorant.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    }
+                  ],
+                  "applicationAutomationPaused": false,
+                  "systemEffectsDisabled": null
+                }
+              }
+            ]
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":true,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"}],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":0},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":0},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":0},{\"frequencyHz\":16000,\"gainDb\":0}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":0,\"applicationProfileCatalog\":[{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false},{\"executableName\":\"valorant.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false}],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": false
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "setSpatial",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0,
+              "enabled": true
+            },
+            "workers": [
+              {
+                "status": 3,
+                "availability": 4,
+                "error": "The THX helper timed out after a possible mutation. Read state before retrying.",
+                "state": null
+              }
+            ]
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":3,\"availability\":4,\"error\":\"The THX helper timed out after a possible mutation. Read state before retrying.\",\"state\":null}",
+          "workerRequests": [
+            "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": true
+        },
+        {
+          "step": {
+            "automatic": {
+              "operation": "read",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": []
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":1,\"availability\":4,\"error\":\"An explicit THX read is required after an uncertain write.\",\"state\":null}",
+          "workerRequests": [],
+          "paused": true
+        },
+        {
+          "step": {
+            "automatic": {
+              "operation": "connect",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": []
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":1,\"availability\":4,\"error\":\"An explicit THX read is required after an uncertain write.\",\"state\":null}",
+          "workerRequests": [],
+          "paused": true
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "read",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": {
+                  "endpoint": 0,
+                  "spatialEnabled": false,
+                  "equalizerEnabled": true,
+                  "selectedPresetId": "music",
+                  "presets": [
+                    {
+                      "id": "game",
+                      "name": "Game"
+                    },
+                    {
+                      "id": "movie",
+                      "name": "Movie"
+                    },
+                    {
+                      "id": "music",
+                      "name": "Music"
+                    },
+                    {
+                      "id": "voice",
+                      "name": "Voice"
+                    },
+                    {
+                      "id": "custom",
+                      "name": "Custom"
+                    }
+                  ],
+                  "equalizer": 0,
+                  "selectedNativeProfileId": null,
+                  "equalizerBands": [
+                    {
+                      "frequencyHz": 250,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 500,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 1000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 2000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 4000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 8000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 16000,
+                      "gainDb": 0
+                    }
+                  ],
+                  "factoryPresetCurves": [],
+                  "soundNormalization": {
+                    "enabled": false,
+                    "levelPercent": 55
+                  },
+                  "voiceClarity": {
+                    "enabled": true,
+                    "levelPercent": 35
+                  },
+                  "applicationProfiles": 0,
+                  "applicationProfileCatalog": [
+                    {
+                      "executableName": "r5apex.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    },
+                    {
+                      "executableName": "valorant.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    }
+                  ],
+                  "applicationAutomationPaused": false,
+                  "systemEffectsDisabled": null
+                }
+              }
+            ]
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":true,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"}],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":0},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":0},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":0},{\"frequencyHz\":16000,\"gainDb\":0}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":0,\"applicationProfileCatalog\":[{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false},{\"executableName\":\"valorant.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false}],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": false
+        },
+        {
+          "step": {
+            "automatic": {
+              "operation": "read",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": {
+                  "endpoint": 0,
+                  "spatialEnabled": false,
+                  "equalizerEnabled": true,
+                  "selectedPresetId": "music",
+                  "presets": [
+                    {
+                      "id": "game",
+                      "name": "Game"
+                    },
+                    {
+                      "id": "movie",
+                      "name": "Movie"
+                    },
+                    {
+                      "id": "music",
+                      "name": "Music"
+                    },
+                    {
+                      "id": "voice",
+                      "name": "Voice"
+                    },
+                    {
+                      "id": "custom",
+                      "name": "Custom"
+                    }
+                  ],
+                  "equalizer": 0,
+                  "selectedNativeProfileId": null,
+                  "equalizerBands": [
+                    {
+                      "frequencyHz": 250,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 500,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 1000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 2000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 4000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 8000,
+                      "gainDb": 0
+                    },
+                    {
+                      "frequencyHz": 16000,
+                      "gainDb": 0
+                    }
+                  ],
+                  "factoryPresetCurves": [],
+                  "soundNormalization": {
+                    "enabled": false,
+                    "levelPercent": 55
+                  },
+                  "voiceClarity": {
+                    "enabled": true,
+                    "levelPercent": 35
+                  },
+                  "applicationProfiles": 0,
+                  "applicationProfileCatalog": [
+                    {
+                      "executableName": "r5apex.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    },
+                    {
+                      "executableName": "valorant.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    }
+                  ],
+                  "applicationAutomationPaused": false,
+                  "systemEffectsDisabled": null
+                }
+              }
+            ]
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":true,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"}],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":0},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":0},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":0},{\"frequencyHz\":16000,\"gainDb\":0}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":0,\"applicationProfileCatalog\":[{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false},{\"executableName\":\"valorant.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false}],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": false
+        }
+      ]
+    },
+    {
+      "case": "connect, discovery and a read without a state neither pause nor resume",
+      "admission": {
+        "availability": 4,
+        "error": null,
+        "model": "RZ09-0581"
+      },
+      "steps": [
+        {
+          "step": {
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": {
+                  "endpoint": 0,
+                  "spatialEnabled": true,
+                  "equalizerEnabled": true,
+                  "selectedPresetId": "movie",
+                  "presets": [
+                    {
+                      "id": "game",
+                      "name": "Game"
+                    },
+                    {
+                      "id": "movie",
+                      "name": "Movie"
+                    },
+                    {
+                      "id": "music",
+                      "name": "Music"
+                    },
+                    {
+                      "id": "voice",
+                      "name": "Voice"
+                    },
+                    {
+                      "id": "custom",
+                      "name": "Custom"
+                    }
+                  ],
+                  "equalizer": 0,
+                  "selectedNativeProfileId": null,
+                  "equalizerBands": [
+                    {
+                      "frequencyHz": 250,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 500,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 1000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 2000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 4000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 8000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 16000,
+                      "gainDb": 2
+                    }
+                  ],
+                  "factoryPresetCurves": [],
+                  "soundNormalization": {
+                    "enabled": false,
+                    "levelPercent": 55
+                  },
+                  "voiceClarity": {
+                    "enabled": true,
+                    "levelPercent": 35
+                  },
+                  "applicationProfiles": 0,
+                  "applicationProfileCatalog": [
+                    {
+                      "executableName": "r5apex.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    },
+                    {
+                      "executableName": "valorant.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    }
+                  ],
+                  "applicationAutomationPaused": false,
+                  "systemEffectsDisabled": null
+                }
+              }
+            ]
+          },
+          "response": null,
+          "workerRequests": [],
+          "paused": false
+        },
+        {
+          "step": {
+            "integration": true
+          },
+          "response": null,
+          "workerRequests": [],
+          "paused": false
+        },
+        {
+          "step": {
+            "settings": "base"
+          },
+          "response": null,
+          "workerRequests": [],
+          "paused": false
+        },
+        {
+          "step": {
+            "foreground": {
+              "executable": "game.exe",
+              "endpoint": 0
+            }
+          },
+          "response": null,
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": false
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "connect",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": {
+                  "endpoint": 0,
+                  "spatialEnabled": true,
+                  "equalizerEnabled": true,
+                  "selectedPresetId": "movie",
+                  "presets": [
+                    {
+                      "id": "game",
+                      "name": "Game"
+                    },
+                    {
+                      "id": "movie",
+                      "name": "Movie"
+                    },
+                    {
+                      "id": "music",
+                      "name": "Music"
+                    },
+                    {
+                      "id": "voice",
+                      "name": "Voice"
+                    },
+                    {
+                      "id": "custom",
+                      "name": "Custom"
+                    }
+                  ],
+                  "equalizer": 0,
+                  "selectedNativeProfileId": null,
+                  "equalizerBands": [
+                    {
+                      "frequencyHz": 250,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 500,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 1000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 2000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 4000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 8000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 16000,
+                      "gainDb": 2
+                    }
+                  ],
+                  "factoryPresetCurves": [],
+                  "soundNormalization": {
+                    "enabled": false,
+                    "levelPercent": 55
+                  },
+                  "voiceClarity": {
+                    "enabled": true,
+                    "levelPercent": 35
+                  },
+                  "applicationProfiles": 0,
+                  "applicationProfileCatalog": [
+                    {
+                      "executableName": "r5apex.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    },
+                    {
+                      "executableName": "valorant.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    }
+                  ],
+                  "applicationAutomationPaused": false,
+                  "systemEffectsDisabled": null
+                }
+              }
+            ]
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":true,\"selectedPresetId\":\"movie\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"}],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":2},{\"frequencyHz\":500,\"gainDb\":2},{\"frequencyHz\":1000,\"gainDb\":2},{\"frequencyHz\":2000,\"gainDb\":2},{\"frequencyHz\":4000,\"gainDb\":2},{\"frequencyHz\":8000,\"gainDb\":2},{\"frequencyHz\":16000,\"gainDb\":2}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":0,\"applicationProfileCatalog\":[{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false},{\"executableName\":\"valorant.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false}],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": false
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "read",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 2,
+                "availability": 4,
+                "error": "The THX helper timed out while reading state.",
+                "state": null
+              }
+            ]
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":2,\"availability\":4,\"error\":\"The THX helper timed out while reading state.\",\"state\":null}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": true
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "connect",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": {
+                  "endpoint": 0,
+                  "spatialEnabled": true,
+                  "equalizerEnabled": true,
+                  "selectedPresetId": "movie",
+                  "presets": [
+                    {
+                      "id": "game",
+                      "name": "Game"
+                    },
+                    {
+                      "id": "movie",
+                      "name": "Movie"
+                    },
+                    {
+                      "id": "music",
+                      "name": "Music"
+                    },
+                    {
+                      "id": "voice",
+                      "name": "Voice"
+                    },
+                    {
+                      "id": "custom",
+                      "name": "Custom"
+                    }
+                  ],
+                  "equalizer": 0,
+                  "selectedNativeProfileId": null,
+                  "equalizerBands": [
+                    {
+                      "frequencyHz": 250,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 500,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 1000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 2000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 4000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 8000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 16000,
+                      "gainDb": 2
+                    }
+                  ],
+                  "factoryPresetCurves": [],
+                  "soundNormalization": {
+                    "enabled": false,
+                    "levelPercent": 55
+                  },
+                  "voiceClarity": {
+                    "enabled": true,
+                    "levelPercent": 35
+                  },
+                  "applicationProfiles": 0,
+                  "applicationProfileCatalog": [
+                    {
+                      "executableName": "r5apex.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    },
+                    {
+                      "executableName": "valorant.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    }
+                  ],
+                  "applicationAutomationPaused": false,
+                  "systemEffectsDisabled": null
+                }
+              }
+            ]
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":true,\"selectedPresetId\":\"movie\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"}],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":2},{\"frequencyHz\":500,\"gainDb\":2},{\"frequencyHz\":1000,\"gainDb\":2},{\"frequencyHz\":2000,\"gainDb\":2},{\"frequencyHz\":4000,\"gainDb\":2},{\"frequencyHz\":8000,\"gainDb\":2},{\"frequencyHz\":16000,\"gainDb\":2}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":0,\"applicationProfileCatalog\":[{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false},{\"executableName\":\"valorant.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false}],\"applicationAutomationPaused\":true,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": true
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "discover",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e"
+            },
+            "workers": []
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null}",
+          "workerRequests": [],
+          "paused": true
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "read",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": null
+              }
+            ]
+          },
+          "response": null,
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": true
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "read",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": {
+                  "endpoint": 1,
+                  "spatialEnabled": false,
+                  "equalizerEnabled": true,
+                  "selectedPresetId": "music",
+                  "presets": [
+                    {
+                      "id": "game",
+                      "name": "Game"
+                    },
+                    {
+                      "id": "movie",
+                      "name": "Movie"
+                    },
+                    {
+                      "id": "music",
+                      "name": "Music"
+                    },
+                    {
+                      "id": "voice",
+                      "name": "Voice"
+                    },
+                    {
+                      "id": "custom",
+                      "name": "Custom"
+                    }
+                  ],
+                  "equalizer": 0,
+                  "selectedNativeProfileId": null,
+                  "equalizerBands": [],
+                  "factoryPresetCurves": [],
+                  "soundNormalization": null,
+                  "voiceClarity": {
+                    "enabled": true,
+                    "levelPercent": 35
+                  },
+                  "applicationProfiles": 0,
+                  "applicationProfileCatalog": [
+                    {
+                      "executableName": "r5apex.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    },
+                    {
+                      "executableName": "valorant.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    }
+                  ],
+                  "applicationAutomationPaused": false,
+                  "systemEffectsDisabled": null
+                }
+              }
+            ]
+          },
+          "response": null,
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": true
+        },
+        {
+          "step": {
+            "request": {
+              "operation": "read",
+              "version": 2,
+              "requestId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "endpoint": 0
+            },
+            "workers": [
+              {
+                "status": 0,
+                "availability": 4,
+                "error": null,
+                "state": {
+                  "endpoint": 0,
+                  "spatialEnabled": true,
+                  "equalizerEnabled": true,
+                  "selectedPresetId": "movie",
+                  "presets": [
+                    {
+                      "id": "game",
+                      "name": "Game"
+                    },
+                    {
+                      "id": "movie",
+                      "name": "Movie"
+                    },
+                    {
+                      "id": "music",
+                      "name": "Music"
+                    },
+                    {
+                      "id": "voice",
+                      "name": "Voice"
+                    },
+                    {
+                      "id": "custom",
+                      "name": "Custom"
+                    }
+                  ],
+                  "equalizer": 0,
+                  "selectedNativeProfileId": null,
+                  "equalizerBands": [
+                    {
+                      "frequencyHz": 250,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 500,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 1000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 2000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 4000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 8000,
+                      "gainDb": 2
+                    },
+                    {
+                      "frequencyHz": 16000,
+                      "gainDb": 2
+                    }
+                  ],
+                  "factoryPresetCurves": [],
+                  "soundNormalization": {
+                    "enabled": false,
+                    "levelPercent": 55
+                  },
+                  "voiceClarity": {
+                    "enabled": true,
+                    "levelPercent": 35
+                  },
+                  "applicationProfiles": 0,
+                  "applicationProfileCatalog": [
+                    {
+                      "executableName": "r5apex.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    },
+                    {
+                      "executableName": "valorant.exe",
+                      "supportsImmersive": true,
+                      "supportsCompetitive": false
+                    }
+                  ],
+                  "applicationAutomationPaused": false,
+                  "systemEffectsDisabled": null
+                }
+              }
+            ]
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":true,\"selectedPresetId\":\"movie\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"}],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":2},{\"frequencyHz\":500,\"gainDb\":2},{\"frequencyHz\":1000,\"gainDb\":2},{\"frequencyHz\":2000,\"gainDb\":2},{\"frequencyHz\":4000,\"gainDb\":2},{\"frequencyHz\":8000,\"gainDb\":2},{\"frequencyHz\":16000,\"gainDb\":2}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":0,\"applicationProfileCatalog\":[{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false},{\"executableName\":\"valorant.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false}],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ],
+          "paused": false
+        }
+      ]
     }
   ],
   "outputs": [
@@ -17337,6 +19160,16 @@
       "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx(Realtek Audio Jack)",
       "container": "00000000-0000-0000-ffff-ffffffffffff",
       "endpoint": null
+    },
+    {
+      "name": "Speakers (Realtek Audio Jack)\n\n",
+      "container": "00000000-0000-0000-ffff-ffffffffffff",
+      "endpoint": null
+    },
+    {
+      "name": "Speakers (٢- Realtek Audio Jack)",
+      "container": "00000000-0000-0000-ffff-ffffffffffff",
+      "endpoint": 0
     }
   ],
   "preferences": [
@@ -17421,6 +19254,66 @@
     {
       "case": "over a mebibyte",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"x\":\"PAD\"}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "a repeated member, enabled first",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"thxAudioIntegrationEnabled\":false}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "a case-variant repeat",
+      "content": "{\"thxAudioIntegrationEnabled\":false,\"ThxAudioIntegrationEnabled\":true}",
+      "bom": false,
+      "enabled": true
+    },
+    {
+      "case": "a case-variant repeat, enabled first",
+      "content": "{\"ThxAudioIntegrationEnabled\":true,\"thxAudioIntegrationEnabled\":false}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "an unknown member",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"futureMember\":{\"a\":[1,\"b\"]}}",
+      "bom": false,
+      "enabled": true
+    },
+    {
+      "case": "valid other members",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"snapTapEnabled\":true,\"theme\":\"Dark\",\"dashboardCards\":[{\"kind\":\"Fans\",\"isPinned\":true}]}",
+      "bom": false,
+      "enabled": true
+    },
+    {
+      "case": "a malformed other member",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"snapTapEnabled\":\"yes\"}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "an undefined enum name",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"theme\":\"Purple\"}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "a malformed date",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"updateCheckRetryAfter\":\"tomorrow\"}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "a wrong-typed nested item",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"dashboardCards\":[{\"kind\":\"Fans\",\"isPinned\":\"yes\"}]}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "a wrong-typed nested list",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"dashboardCards\":{\"kind\":\"Fans\"}}",
       "bom": false,
       "enabled": false
     }

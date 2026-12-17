@@ -113,6 +113,18 @@ impl StatusObservation {
     }
 }
 
+// The THX automation's status tests build observations directly.
+#[cfg(all(test, feature = "agent-thx-audio-v1"))]
+impl StatusObservation {
+    /// A status received at `received_at`, as the watcher records one.
+    pub(crate) fn received(snapshot: Snapshot, received_at: Instant) -> Self {
+        Self {
+            snapshot,
+            received_at,
+        }
+    }
+}
+
 pub(crate) struct PerformanceObservation(StatusObservation);
 
 impl PerformanceObservation {
@@ -124,6 +136,13 @@ impl PerformanceObservation {
 
 // Only a verified SubscribeStatus response can establish a new subscription.
 pub(crate) struct SubscriptionInitial(StatusObservation);
+
+#[cfg(all(test, feature = "agent-thx-audio-v1"))]
+impl SubscriptionInitial {
+    pub(crate) fn of(observation: StatusObservation) -> Self {
+        Self(observation)
+    }
+}
 
 impl SubscriptionInitial {
     pub(super) fn require_fresh(&self) -> io::Result<()> {

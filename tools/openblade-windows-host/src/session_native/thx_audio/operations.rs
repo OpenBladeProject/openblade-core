@@ -44,8 +44,14 @@ impl<A: AdmissionSource, W: Worker> Operations<A, W> {
         }
         let mut dispatcher = self.lock(cancel).await?;
         let mut response = dispatcher.dispatch(request, cancel).await;
-        // Only a confirmed explicit Read, or a confirmed write, succeeds.
-        if manual && response.status == Status::Succeeded {
+        // Managed `ManualOperationSucceeded` follows any succeeded write, and
+        // `ExplicitReadSucceeded` only a Read that confirmed its output's state.
+        let confirmed = match request.operation {
+            Operation::Mutation(_) => response.status == Status::Succeeded,
+            Operation::Read(_) => response.status == Status::Succeeded && response.state.is_some(),
+            Operation::Discover | Operation::Connect(_) => false,
+        };
+        if confirmed {
             self.coordinator.reset_after_explicit_read().await;
         }
         if let Some(state) = &mut response.state {
@@ -76,6 +82,15 @@ impl<A: AdmissionSource, W: Worker> Operations<A, W> {
             () = cancel.cancelled() => None,
             dispatcher = self.dispatcher.lock() => Some(dispatcher),
         }
+    }
+
+    /// One automatic request through the held dispatcher, keeping its ID.
+    #[cfg(test)]
+    pub(super) async fn dispatch_automatic(&self, request: &Request, cancel: &Cancel) -> Response {
+        let mut dispatcher = self.dispatcher.lock().await;
+        dispatcher
+            .dispatch_automatic(&request.request_id, &request.operation, cancel)
+            .await
     }
 
     pub(super) fn coordinator(&self) -> &Coordinator {

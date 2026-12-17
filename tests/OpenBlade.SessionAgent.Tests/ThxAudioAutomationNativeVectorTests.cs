@@ -37,8 +37,9 @@ public sealed class ThxAudioAutomationNativeVectorTests
         + "takes the next responses entry ('throw' fails it, 'cancel' cancels the application first); requests "
         + "are the request frames sent, with the fixed request ID. operations: one dispatcher, coordinator and "
         + "controller wired as Program.cs wires them, an active session whose output is the foreground endpoint "
-        + "and whose preference is the integration step; request steps are explicit requests answered by the "
-        + "next worker entry, and each step records the reply, the helper lines the worker received and "
+        + "and whose preference is the integration step; request steps are explicit requests and automatic steps "
+        + "requests the automation sends through the dispatcher it holds, each answered by the next worker "
+        + "entry, and each step records the reply, the helper lines the worker received and "
         + "whether automation is paused. outputs: Classify(name, container). preferences: the content of "
         + "preferences.json (null for none, bom for a UTF-8 byte order mark, PAD for a mebibyte of x) and the integration preference "
         + "the controller reads.";
@@ -98,6 +99,12 @@ public sealed class ThxAudioAutomationNativeVectorTests
         }),
         ("noRules", Base with { ApplicationRules = [] }),
         ("spatialSpeakers", Base with { Speakers = Base.Speakers with { SpatialEnabled = true } }),
+        // A rule whose name equals another only ignoring ordinal case: the final sigma
+        // U+03C2 and the sigma U+03C3 both fold to U+03A3.
+        ("foldedRule", Base with
+        {
+            ApplicationRules = [new ThxApplicationAudioRule("\u03c3.exe", ThxApplicationAudioOutput.Immersive)],
+        }),
     ];
 
     private static ThxAudioProfileSettings Named(string name) => Settings.Single(row => row.Name == name).Settings;
@@ -164,6 +171,12 @@ public sealed class ThxAudioAutomationNativeVectorTests
         new("a preset rule selects, then spatial", "base", "game.exe", 0,
             [Ok(Speakers), Ok(SpeakerState(preset: "movie", bands: MovieBands7)), Ok(SpeakersMovie)]),
         new("an applied rule reads only", "base", "GAME.EXE", 0, [Ok(SpeakersMovie)]),
+        new("a selected preset with other gains selects it again", "base", "game.exe", 0,
+            [Ok(SpeakerState(spatial: true, preset: "movie")), Ok(SpeakersMovie)]),
+        new("matching gains under another preset select it", "base", "game.exe", 0,
+            [Ok(SpeakerState(spatial: true, bands: MovieBands7)), Ok(SpeakersMovie)]),
+        new("a catalog entry matches its rule ignoring case", "foldedRule", "\u03c2.exe", 0,
+            [Ok(Speakers.Replace("r5apex.exe", "\u03c2.exe")), Ok(SpeakerState(spatial: true))]),
         new("an immersive rule applies the profile", "base", "r5apex.exe", 0,
             [Ok(Speakers), Ok(SpeakerState(spatial: true))]),
         new("an unsupported competitive rule", "base", "valorant.exe", 0, [Ok(Speakers)]),
@@ -270,6 +283,10 @@ public sealed class ThxAudioAutomationNativeVectorTests
             [.. Ready, Unavailable, Reset, SettingsStep("base")]),
         ("a reset without a destination resumes", [],
             [Integration(true), Manual, Reset, SettingsStep("base"), Foreground("game.exe", 0)]),
+        ("another executable without a rule applies again", [],
+            [.. Ready, Foreground("notepad.exe", 0), Foreground("calc.exe", 0)]),
+        ("a rule matches its executable ignoring case", [],
+            [Integration(true), SettingsStep("foldedRule"), Foreground("\u03c2.exe", 0)]),
     ];
 
     // Operations: explicit requests through the dispatcher.
@@ -280,7 +297,14 @@ public sealed class ThxAudioAutomationNativeVectorTests
 
     private static string Workers(params string[] workers) => "{'workers':[" + string.Join(",", workers) + "]}";
 
+    // A request the automation sends through the dispatcher it holds.
+    private static string Automatic(string body, params string[] workers) =>
+        "{'automatic':" + body + ",'workers':[" + string.Join(",", workers) + "]}";
+
     private static string ReadRequest(int endpoint) => "{'operation':'read'," + Head + ",'endpoint':" + endpoint + "}";
+
+    private static string ConnectRequest(int endpoint) =>
+        "{'operation':'connect'," + Head + ",'endpoint':" + endpoint + "}";
 
     private static string SpatialRequest(bool enabled) =>
         "{'operation':'setSpatial'," + Head + ",'endpoint':0,'enabled':" + (enabled ? "true" : "false") + "}";
@@ -327,6 +351,22 @@ public sealed class ThxAudioAutomationNativeVectorTests
             Workers(Ok(Speakers)), Foreground("notepad.exe", 0)]),
         ("a withdrawn preference applies nothing", [
             Integration(true), SettingsStep("base"), Integration(false), Foreground("game.exe", 0)]),
+        ("an automatic read or connect is refused while an uncertain write pauses", [
+            Request(ReadRequest(0), Ok(Speakers)),
+            Request(SpatialRequest(true), Result(3, 4, "The THX helper timed out after a possible mutation. Read state before retrying.")),
+            Automatic(ReadRequest(0)),
+            Automatic(ConnectRequest(0)),
+            Request(ReadRequest(0), Ok(Speakers)),
+            Automatic(ReadRequest(0), Ok(Speakers))]),
+        ("connect, discovery and a read without a state neither pause nor resume", [
+            Workers(Ok(SpeakersMovie)), .. Ready,
+            Request(ConnectRequest(0), Ok(SpeakersMovie)),
+            Request(ReadRequest(0), Result(2, 4, "The THX helper timed out while reading state.")),
+            Request(ConnectRequest(0), Ok(SpeakersMovie)),
+            Request("{'operation':'discover'," + Head + "}"),
+            Request(ReadRequest(0), Result(0, 4, null)),
+            Request(ReadRequest(0), Ok(SpeakerState(endpoint: 1, normalization: null, bands: "[]"))),
+            Request(ReadRequest(0), Ok(SpeakersMovie))]),
     ];
 
     private static readonly (string Name, string? Container, int? Expect)[] OutputNames =
@@ -351,6 +391,8 @@ public sealed class ThxAudioAutomationNativeVectorTests
         ("(Realtek Audio Jack)" + new string('x', 1004), "00000000-0000-0000-ffff-ffffffffffff", null),
         (new string('x', 1004) + "(Realtek Audio Jack)", "00000000-0000-0000-ffff-ffffffffffff", null),
         (new string('x', 1005) + "(Realtek Audio Jack)", "00000000-0000-0000-ffff-ffffffffffff", null),
+        ("Speakers (Realtek Audio Jack)\n\n", "00000000-0000-0000-ffff-ffffffffffff", null),
+        ("Speakers (\u0662- Realtek Audio Jack)", "00000000-0000-0000-ffff-ffffffffffff", null),
     ];
 
     // PAD in a content stands for a mebibyte of x, so the file exceeds the limit.
@@ -372,6 +414,16 @@ public sealed class ThxAudioAutomationNativeVectorTests
         ("a repeated member", "{'thxAudioIntegrationEnabled':false,'thxAudioIntegrationEnabled':true}", false),
         ("empty", "", false),
         ("over a mebibyte", "{'thxAudioIntegrationEnabled':true,'x':'PAD'}", false),
+        ("a repeated member, enabled first", "{'thxAudioIntegrationEnabled':true,'thxAudioIntegrationEnabled':false}", false),
+        ("a case-variant repeat", "{'thxAudioIntegrationEnabled':false,'ThxAudioIntegrationEnabled':true}", false),
+        ("a case-variant repeat, enabled first", "{'ThxAudioIntegrationEnabled':true,'thxAudioIntegrationEnabled':false}", false),
+        ("an unknown member", "{'thxAudioIntegrationEnabled':true,'futureMember':{'a':[1,'b']}}", false),
+        ("valid other members", "{'thxAudioIntegrationEnabled':true,'snapTapEnabled':true,'theme':'Dark','dashboardCards':[{'kind':'Fans','isPinned':true}]}", false),
+        ("a malformed other member", "{'thxAudioIntegrationEnabled':true,'snapTapEnabled':'yes'}", false),
+        ("an undefined enum name", "{'thxAudioIntegrationEnabled':true,'theme':'Purple'}", false),
+        ("a malformed date", "{'thxAudioIntegrationEnabled':true,'updateCheckRetryAfter':'tomorrow'}", false),
+        ("a wrong-typed nested item", "{'thxAudioIntegrationEnabled':true,'dashboardCards':[{'kind':'Fans','isPinned':'yes'}]}", false),
+        ("a wrong-typed nested list", "{'thxAudioIntegrationEnabled':true,'dashboardCards':{'kind':'Fans'}}", false),
     ];
 
     [Fact]
@@ -790,23 +842,17 @@ public sealed class ThxAudioAutomationNativeVectorTests
             }
             if (value["request"] is { } body)
             {
-                byte[] payload = Encoding.UTF8.GetBytes(body.ToJsonString());
-                var input = new MemoryStream();
-                input.Write(BitConverter.GetBytes(payload.Length));
-                input.Write(payload);
-                input.Position = 0;
-                SessionAudioRequest request = await SessionAudioIpcCodec.ReadRequestAsync(input);
-                SessionAudioResponse response = await dispatcher.DispatchAsync(request, CancellationToken.None);
-                var frame = new MemoryStream();
-                try
-                {
-                    await SessionAudioIpcCodec.WriteResponseAsync(frame, response);
-                    reply = Encoding.UTF8.GetString(frame.ToArray(), 4, (int)frame.Length - 4);
-                }
-                catch (InvalidDataException)
-                {
-                    // The server fails the write and closes the connection without a reply.
-                }
+                SessionAudioRequest request = await ReadRequestAsync(body);
+                reply = await WriteResponseAsync(await dispatcher.DispatchAsync(request, CancellationToken.None));
+            }
+            else if (value["automatic"] is { } automatic)
+            {
+                // Managed `RunAutomationAsync` around `DispatchAutomationAsync`, as
+                // the controller sends it; the reply is recorded as a frame would carry it.
+                SessionAudioRequest request = await ReadRequestAsync(automatic);
+                SessionAudioResponse response = await dispatcher.RunAutomationAsync(
+                    token => dispatcher.DispatchAutomationAsync(request, token), CancellationToken.None);
+                reply = await WriteResponseAsync(response);
             }
             else if (value.Count == 1 && !value.ContainsKey("workers"))
             {
@@ -824,6 +870,32 @@ public sealed class ThxAudioAutomationNativeVectorTests
         Assert.Empty(worker.Results);
         Assert.False(worker.Unscripted);
         return recorded;
+    }
+
+    private static async Task<SessionAudioRequest> ReadRequestAsync(JsonNode body)
+    {
+        byte[] payload = Encoding.UTF8.GetBytes(body.ToJsonString());
+        var input = new MemoryStream();
+        input.Write(BitConverter.GetBytes(payload.Length));
+        input.Write(payload);
+        input.Position = 0;
+        return await SessionAudioIpcCodec.ReadRequestAsync(input);
+    }
+
+    // The reply body, or null when the server would fail the write and close the
+    // connection without a reply.
+    private static async Task<string?> WriteResponseAsync(SessionAudioResponse response)
+    {
+        var frame = new MemoryStream();
+        try
+        {
+            await SessionAudioIpcCodec.WriteResponseAsync(frame, response);
+            return Encoding.UTF8.GetString(frame.ToArray(), 4, (int)frame.Length - 4);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
     }
 
     // UiPreferenceStore.LoadAsync as the controller reads it: a failed read is false.

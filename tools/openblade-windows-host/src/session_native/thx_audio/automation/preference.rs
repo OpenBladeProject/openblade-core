@@ -7,18 +7,22 @@
 //! not a JSON boolean are all `false`, as is a file that cannot be read (the
 //! controller's catch, and `PreferencesObserved(null)`). The file may start
 //! with a UTF-8 BOM, and the member matches case-insensitively
-//! (`JsonSerializerDefaults.Web`).
+//! (`JsonSerializerDefaults.Web`). Of repeated members, whether their names
+//! differ in case or not, the last one is read, and any one that is not a
+//! boolean fails the read, as `System.Text.Json` binds each in turn.
 //!
 //! Deliberate differences:
 //! - Other members are not validated. Managed falls back to its defaults, and
 //!   so to `false`, when any member of the whole preference record is
-//!   malformed.
-//! - Two members whose names differ only in case read as `false`.
+//!   malformed; the managed vectors name each such case.
 //! - The watcher polls the file every second by its length and write time.
 //!   Managed uses a directory watcher with the same one-second fallback.
-use serde_json::Value;
+use serde::{
+    Deserialize, Deserializer,
+    de::{IgnoredAny, MapAccess, Visitor},
+};
 use std::{
-    fs,
+    fmt, fs,
     io::{self, Read},
     path::Path,
     time::SystemTime,
@@ -39,15 +43,37 @@ pub(in crate::session_native::thx_audio) fn parse(content: Option<&[u8]>) -> boo
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
         bytes = rest;
     }
-    let Ok(Value::Object(object)) = serde_json::from_slice(bytes) else {
-        return false;
-    };
-    let mut matching = object
-        .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case(MEMBER));
-    match (matching.next(), matching.next()) {
-        (Some((_, Value::Bool(enabled))), None) => *enabled,
-        _ => false,
+    serde_json::from_slice(bytes).is_ok_and(|Integration(enabled)| enabled)
+}
+
+/// The member of a preference object, read in file order: the last member
+/// whose name matches it, `false` without one, and a failed read when any
+/// matching one is not a boolean.
+struct Integration(bool);
+
+impl<'de> Deserialize<'de> for Integration {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members;
+        impl<'de> Visitor<'de> for Members {
+            type Value = Integration;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a preference object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut members: M) -> Result<Integration, M::Error> {
+                let mut enabled = false;
+                while let Some(name) = members.next_key::<String>()? {
+                    if name.eq_ignore_ascii_case(MEMBER) {
+                        enabled = members.next_value()?;
+                    } else {
+                        members.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(Integration(enabled))
+            }
+        }
+        deserializer.deserialize_map(Members)
     }
 }
 

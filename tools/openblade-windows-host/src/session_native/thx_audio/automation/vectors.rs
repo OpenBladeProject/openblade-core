@@ -163,7 +163,7 @@ async fn the_managed_coordinator_s_sequences_replay_alike() {
         }
         assert!(results.borrow().is_empty(), "{name}: unused result");
     }
-    assert_eq!(steps, 75);
+    assert_eq!(steps, 83);
 }
 
 /// The controller's session, consumed in order as managed's delegates are.
@@ -274,7 +274,7 @@ async fn the_managed_controller_s_applications_replay_alike() {
         assert_eq!(port.operations, requests, "{name}");
         assert!(port.responses.is_empty(), "{name}: unused response");
     }
-    assert_eq!(rows.len(), 36);
+    assert_eq!(rows.len(), 39);
 }
 
 /// A recorded request body with its discriminator first, as managed writes
@@ -284,6 +284,15 @@ fn operation_first(body: &Value) -> String {
     let operation = members.remove("operation").unwrap();
     let rest = serde_json::to_string(&members).unwrap();
     format!("{{\"operation\":{operation},{}", &rest[1..])
+}
+
+/// A reply as its frame carries it, or `None` when the server would refuse to
+/// write it.
+fn carried(response: &Response) -> Option<Value> {
+    response
+        .frame()
+        .ok()
+        .map(|frame| normalized(serde_json::from_slice(&frame[4..]).unwrap()))
 }
 
 /// The operations section's session: active, with the stepped preference and
@@ -337,11 +346,11 @@ async fn the_managed_operations_replay_alike() {
             if let Some(body) = value.get("request") {
                 let request = Request::parse(operation_first(body).as_bytes()).unwrap();
                 let (_sender, cancel) = Cancel::new();
-                let response = operations.dispatch(&request, &cancel).await.unwrap();
-                reply = response
-                    .frame()
-                    .ok()
-                    .map(|frame| normalized(serde_json::from_slice(&frame[4..]).unwrap()));
+                reply = carried(&operations.dispatch(&request, &cancel).await.unwrap());
+            } else if let Some(body) = value.get("automatic") {
+                let request = Request::parse(operation_first(body).as_bytes()).unwrap();
+                let (_sender, cancel) = Cancel::new();
+                reply = carried(&operations.dispatch_automatic(&request, &cancel).await);
             } else if value.get("workers").is_none() {
                 if let Some(foreground) = value.get("foreground") {
                     session.output.set(endpoint(&foreground["endpoint"]));
@@ -374,8 +383,12 @@ async fn the_managed_operations_replay_alike() {
             "{name}: unused worker result"
         );
     }
-    assert_eq!(steps, 50);
+    assert_eq!(steps, 67);
 }
+
+/// Output names managed numbers in a digit outside ASCII, which `\d` matches;
+/// the native match refuses them (see `output::product_endpoint`).
+const NON_ASCII_NUMBERING: [&str; 1] = ["Speakers (\u{662}- Realtek Audio Jack)"];
 
 #[test]
 fn the_managed_output_classification_replays_alike() {
@@ -386,20 +399,38 @@ fn the_managed_output_classification_replays_alike() {
         let container = row["container"]
             .as_str()
             .map(|text| u128::from_str_radix(&text.replace('-', ""), 16).unwrap());
+        let managed = endpoint(&row["endpoint"]);
+        let refused = NON_ASCII_NUMBERING.contains(&name);
+        assert!(
+            !refused || managed.is_some(),
+            "{name:?}: managed refuses it too"
+        );
         assert_eq!(
             output::classify(Some(name), container),
-            endpoint(&row["endpoint"]),
+            managed.filter(|_| !refused),
             "{name:?} {container:?}"
         );
     }
-    assert_eq!(rows.len(), 20);
+    assert_eq!(rows.len(), 22);
 }
+
+/// Rows where managed falls back to its default preferences because another
+/// member of the record is malformed; the native read takes only the THX
+/// member (see `preference`), so it reads these as enabled.
+const OTHER_MEMBERS_UNVALIDATED: [&str; 5] = [
+    "a malformed other member",
+    "an undefined enum name",
+    "a malformed date",
+    "a wrong-typed nested item",
+    "a wrong-typed nested list",
+];
 
 #[test]
 fn the_managed_preference_reads_replay_alike() {
     let vectors = vectors();
     let rows = vectors["preferences"].as_array().unwrap();
     for row in rows {
+        let case = row["case"].as_str().unwrap();
         let content = row["content"].as_str().map(|content| {
             let mut bytes = Vec::new();
             if row["bom"].as_bool().unwrap() {
@@ -408,12 +439,17 @@ fn the_managed_preference_reads_replay_alike() {
             bytes.extend_from_slice(content.replace("PAD", &"x".repeat(1024 * 1024)).as_bytes());
             bytes
         });
+        let managed = row["enabled"].as_bool().unwrap();
+        let unvalidated = OTHER_MEMBERS_UNVALIDATED.contains(&case);
+        assert!(
+            !(unvalidated && managed),
+            "{case}: managed no longer refuses it"
+        );
         assert_eq!(
             preference::parse(content.as_deref()),
-            row["enabled"].as_bool().unwrap(),
-            "{}",
-            row["case"]
+            managed || unvalidated,
+            "{case}"
         );
     }
-    assert_eq!(rows.len(), 14);
+    assert_eq!(rows.len(), 24);
 }

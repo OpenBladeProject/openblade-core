@@ -47,6 +47,7 @@ use std::{
     io,
     sync::{Arc, Mutex, PoisonError},
 };
+use tokio::sync::oneshot;
 
 /// The automation the status watcher, the sources and the endpoint share.
 #[derive(Clone, Default)]
@@ -108,6 +109,16 @@ pub(crate) fn publish_status(
             Err(error)
         }
     }
+}
+
+/// The failure the sources' thread reports. Before it is stopped the thread
+/// ends only with a failure, so one that ended without reporting it, as a
+/// panic does, is a failure too: the role must not continue with a frozen
+/// foreground.
+async fn sources_failure(report: oneshot::Receiver<io::Error>) -> io::Error {
+    report
+        .await
+        .unwrap_or_else(|_| io::Error::other("The THX automation sources ended unexpectedly."))
 }
 
 /// Managed `ThxAudioAutomationTarget`: well-formed settings with application
