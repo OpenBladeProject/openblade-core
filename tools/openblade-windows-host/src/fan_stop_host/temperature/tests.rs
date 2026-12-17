@@ -707,13 +707,17 @@ fn the_test_builds_compile_no_real_supplier() {
 
 /// The shared readers are private modules of the two crate roots that host
 /// a process, behind that process's features, and of nothing else: a copy
-/// compiled anywhere else would not carry its own crate's test stubs.
+/// compiled anywhere else would not carry its own crate's test stubs. The
+/// driver trust module is also a private module of the Agent's crate root,
+/// behind the THX audio feature, whose helper verifies the client the same
+/// way.
 #[test]
 fn the_shared_readers_are_private_to_the_two_process_hosts() {
     let sources = sources();
     let guardian = "#[cfg(all(windows, feature = \"service-fan-stop-guardian-host-v1\"))]\n";
     let library = &sources["src/lib.rs"];
     let service = &sources["src/installed_main.rs"];
+    let agent = &sources["src/installed_agent_main.rs"];
     for module in ["driver_trust", "gpu_sampler", "nvml_library", "pawnio"] {
         let declaration = format!("mod {module};");
         let declared = sources
@@ -724,11 +728,16 @@ fn the_shared_readers_are_private_to_the_two_process_hosts() {
             })
             .map(|(file, _)| file.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(
-            declared,
-            ["src/installed_main.rs", "src/lib.rs"],
-            "{module}"
-        );
+        let expected: &[&str] = if module == "driver_trust" {
+            &[
+                "src/installed_agent_main.rs",
+                "src/installed_main.rs",
+                "src/lib.rs",
+            ]
+        } else {
+            &["src/installed_main.rs", "src/lib.rs"]
+        };
+        assert_eq!(declared, expected, "{module}");
         for root in [library, service] {
             assert_eq!(root.matches(&declaration).count(), 1, "{module}");
             assert!(root.contains(&format!("\nmod {module};")), "{module}");
@@ -744,6 +753,12 @@ fn the_shared_readers_are_private_to_the_two_process_hosts() {
     // The dead-code allowance is the only line between the guardian's gate
     // and its trust module.
     assert!(library.contains(&format!("{guardian}#[allow(dead_code)]\nmod driver_trust;")));
+    assert_eq!(agent.matches("mod driver_trust;").count(), 1);
+    assert!(agent.contains(
+        "#[cfg(all(windows, feature = \"agent-thx-audio-v1\"))]\n\
+         #[allow(dead_code)] // Shared with the Service's driver API backends.\n\
+         mod driver_trust;"
+    ));
     for module in ["gpu_sampler", "nvml_library", "pawnio"] {
         assert!(
             library.contains(&format!("{guardian}mod {module};")),
