@@ -510,7 +510,9 @@ fn thx_rule(json: &Json) -> Decoded<ThxApplicationRule> {
     })
 }
 
-fn thx_audio(json: &Json) -> Decoded<ThxAudio> {
+/// A managed `ThxAudioProfileSettings`, as a power profile's `thxAudio` member
+/// carries it. Callers check `validate::thx_is_well_formed`.
+pub fn thx_audio(json: &Json) -> Decoded<ThxAudio> {
     let object = Object::of(
         json,
         &[

@@ -37,6 +37,7 @@
     <None Include="..\..\tools\openblade-windows-host\tests\data\performance-shortcut-composition-vectors.json" Link="performance-shortcut-composition-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\session-power-relay-vectors.json" Link="session-power-relay-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\session-audio-vectors.json" Link="session-audio-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\data\thx-audio-automation-vectors.json" Link="thx-audio-automation-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\thx-helper-read-vectors.json" Link="thx-helper-read-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\thx-helper-write-vectors.json" Link="thx-helper-write-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\thx-helper-client-vectors.json" Link="thx-helper-client-vectors.json" CopyToOutputDirectory="PreserveNewest" />

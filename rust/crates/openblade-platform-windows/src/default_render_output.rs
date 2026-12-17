@@ -8,7 +8,8 @@
 //! form factor are advisory, and a failure to read one leaves it absent.
 
 use crate::core_audio::{
-    Apartment, CONSOLE, Enumerator, MULTIMEDIA, PropertyKey, PropertyStore, RENDER,
+    Apartment, CONSOLE, DeviceNotifier, ENDPOINT_CHANGE, Enumerator, MULTIMEDIA, PropertyKey,
+    PropertyStore, RENDER,
 };
 use windows_sys::Win32::Foundation::RPC_E_CHANGED_MODE;
 
@@ -89,4 +90,91 @@ fn observe() -> Result<Option<DefaultRenderOutput>, u32> {
 /// Managed `ReadOptionalString`: missing advisory metadata is absent.
 fn optional_text(properties: &PropertyStore, key: &PropertyKey) -> Option<String> {
     properties.value(key).ok()?.text(MAXIMUM_TEXT)
+}
+
+/// A registration of managed `WindowsThxActiveOutput.Subscribe`'s Core Audio
+/// notifications on this thread. It must be dropped on the thread that made
+/// it, which unregisters it before the thread leaves its apartment.
+pub struct Changes {
+    // Field order is drop order: unregister, release the enumerator, then
+    // leave the apartment.
+    _registration: Registration,
+    _apartment: Option<Apartment>,
+}
+
+struct Registration {
+    enumerator: Enumerator,
+    notifier: DeviceNotifier,
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.enumerator.unregister(&self.notifier);
+    }
+}
+
+/// Call `changed` after every endpoint state, addition, removal and property
+/// change, and every render default change for the multimedia or console
+/// role: whatever can change [`read`]'s answer. It runs on a Core Audio
+/// thread and must not block. Fails with the `HRESULT` of the step that
+/// failed.
+pub fn watch(changed: impl Fn() + Send + Sync + 'static) -> Result<Changes, u32> {
+    let apartment = match Apartment::enter() {
+        Ok(apartment) => Some(apartment),
+        Err(code) if code == RPC_E_CHANGED_MODE as u32 => None,
+        Err(code) => return Err(code),
+    };
+    let notifier = DeviceNotifier::every(move |flow, role| {
+        if (flow, role) == ENDPOINT_CHANGE || is_output_default(flow, role) {
+            changed();
+        }
+    });
+    let enumerator = Enumerator::create()?;
+    enumerator.register(&notifier)?;
+    Ok(Changes {
+        _registration: Registration {
+            enumerator,
+            notifier,
+        },
+        _apartment: apartment,
+    })
+}
+
+/// Managed `Notification.OnDefaultDeviceChanged` without `defaultMultimediaOnly`.
+fn is_output_default(flow: i32, role: i32) -> bool {
+    flow == RENDER && (role == MULTIMEDIA || role == CONSOLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_render_multimedia_and_console_defaults_change_the_output() {
+        assert!(is_output_default(RENDER, MULTIMEDIA));
+        assert!(is_output_default(RENDER, CONSOLE));
+        assert!(!is_output_default(RENDER, 2));
+        assert!(!is_output_default(1, MULTIMEDIA));
+        assert!(!is_output_default(1, CONSOLE));
+    }
+
+    #[test]
+    fn the_every_notifier_reports_endpoint_changes_and_defaults() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&seen);
+        let notifier =
+            DeviceNotifier::every(move |flow, role| sink.lock().unwrap().push((flow, role)));
+        // `default_changed` also raises the four endpoint notifications.
+        notifier.default_changed(RENDER, CONSOLE);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                (RENDER, CONSOLE),
+                ENDPOINT_CHANGE,
+                ENDPOINT_CHANGE,
+                ENDPOINT_CHANGE,
+                ENDPOINT_CHANGE
+            ]
+        );
+    }
 }
