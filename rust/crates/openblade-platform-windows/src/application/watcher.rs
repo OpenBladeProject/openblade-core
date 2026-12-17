@@ -1,6 +1,11 @@
 //! Opt-in foreground lifecycle. The callback thread only records evidence.
 //! The owner drives resolution, reporting time, and typed transport.
+mod executables;
 mod native;
+
+pub use executables::{
+    ForegroundExecutables, Resample, WindowsForegroundExecutables, active_input_session,
+};
 
 #[cfg(any(test, feature = "foreground-watcher-replay"))]
 pub mod replay;
@@ -106,6 +111,85 @@ struct Worker {
     handle: JoinHandle<Result<()>>,
 }
 
+impl Worker {
+    /// Start the registration thread. It registers, reports its start once,
+    /// and pumps until `cancellation` is set or the registration ends.
+    fn spawn<R: Registration>(
+        cancellation: &Arc<AtomicBool>,
+        register: impl FnOnce(Callbacks, &AtomicBool) -> Result<R> + Send + 'static,
+    ) -> Result<Self> {
+        let callbacks = Callbacks::new();
+        let exit = WorkerExit(callbacks.clone());
+        let worker_callbacks = callbacks.clone();
+        let (ready, started) = sync_channel(1);
+        let stop = Arc::clone(cancellation);
+        let handle = thread::Builder::new()
+            .name("OpenBlade foreground".into())
+            .spawn(move || {
+                if stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                let mut registration = match register(worker_callbacks, &stop) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let _ = ready.send(Err(error));
+                        return Ok(());
+                    }
+                };
+                let _exit = exit;
+                if stop.load(Ordering::Acquire) || ready.send(Ok(())).is_err() {
+                    return Ok(());
+                }
+                while !stop.load(Ordering::Acquire) && registration.pump()? {}
+                Ok(())
+            })?;
+        Ok(Self {
+            callbacks,
+            started,
+            handle,
+        })
+    }
+
+    /// Wait for the registration thread's start while `running` holds. On an
+    /// error the caller must request cancellation: this never joins a thread
+    /// still inside a native registration call.
+    fn wait_started(&self, timeout: Duration, mut running: impl FnMut() -> bool) -> Result<()> {
+        let start = Instant::now();
+        while running() {
+            let remaining = timeout.saturating_sub(start.elapsed());
+            match self
+                .started
+                .recv_timeout(remaining.min(Duration::from_millis(10)))
+            {
+                Ok(Ok(())) if running() => return Ok(()),
+                Ok(Err(error)) => return Err(error),
+                Ok(Ok(())) => break,
+                Err(RecvTimeoutError::Timeout) if start.elapsed() < timeout => continue,
+                Err(error) => {
+                    let kind = if !running() {
+                        io::ErrorKind::Interrupted
+                    } else if error == RecvTimeoutError::Timeout {
+                        io::ErrorKind::TimedOut
+                    } else {
+                        io::ErrorKind::BrokenPipe
+                    };
+                    return Err(io::Error::new(kind, "foreground worker did not start"));
+                }
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "foreground startup cancelled",
+        ))
+    }
+
+    fn join(self) -> Result<()> {
+        self.handle
+            .join()
+            .map_err(|_| io::Error::other("foreground worker panicked"))?
+    }
+}
+
 /// Native registration is explicit and never runs from workspace defaults.
 /// A current-user owner must wait for readiness, poll regularly, and join
 /// shutdown. The owner is also responsible for retiring outstanding sends.
@@ -145,38 +229,10 @@ impl<A: Desktop> ForegroundWatcher<A> {
         cancellation: Arc<AtomicBool>,
         register: impl FnOnce(Callbacks, &AtomicBool) -> Result<R> + Send + 'static,
     ) -> Result<Self> {
-        let callbacks = Callbacks::new();
-        let exit = WorkerExit(callbacks.clone());
-        let worker_callbacks = callbacks.clone();
-        let (ready, started) = sync_channel(1);
-        let stop = Arc::clone(&cancellation);
-        let handle = thread::Builder::new()
-            .name("OpenBlade foreground".into())
-            .spawn(move || {
-                if stop.load(Ordering::Acquire) {
-                    return Ok(());
-                }
-                let mut registration = match register(worker_callbacks, &stop) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let _ = ready.send(Err(error));
-                        return Ok(());
-                    }
-                };
-                let _exit = exit;
-                if stop.load(Ordering::Acquire) || ready.send(Ok(())).is_err() {
-                    return Ok(());
-                }
-                while !stop.load(Ordering::Acquire) && registration.pump()? {}
-                Ok(())
-            })?;
+        let worker = Worker::spawn(&cancellation, register)?;
         Ok(Self {
             binding: Binding::new(api, version, instance, cancellation),
-            worker: Some(Worker {
-                callbacks,
-                started,
-                handle,
-            }),
+            worker: Some(worker),
             ready: false,
             consumed: 0,
             window: 0,
@@ -189,45 +245,21 @@ impl<A: Desktop> ForegroundWatcher<A> {
     /// A failed or timed-out startup requests cancellation immediately. This
     /// method never joins a thread still inside a native registration call.
     pub fn wait_ready(&mut self, timeout: Duration) -> Result<()> {
-        let start = Instant::now();
-        while self.binding.running() {
-            if self.ready {
-                return Ok(());
+        if self.ready && self.binding.running() {
+            return Ok(());
+        }
+        let worker = self.worker.as_ref().expect("owned worker");
+        let binding = &mut self.binding;
+        match worker.wait_started(timeout, || binding.running()) {
+            Ok(()) => {
+                self.ready = true;
+                Ok(())
             }
-            let remaining = timeout.saturating_sub(start.elapsed());
-            let worker = self.worker.as_ref().expect("owned worker");
-            match worker
-                .started
-                .recv_timeout(remaining.min(Duration::from_millis(10)))
-            {
-                Ok(Ok(())) if self.binding.running() => {
-                    self.ready = true;
-                    return Ok(());
-                }
-                Ok(Err(error)) => {
-                    self.stop();
-                    return Err(error);
-                }
-                Ok(Ok(())) => break,
-                Err(RecvTimeoutError::Timeout) if start.elapsed() < timeout => continue,
-                Err(error) => {
-                    let kind = if !self.binding.running() {
-                        io::ErrorKind::Interrupted
-                    } else if error == RecvTimeoutError::Timeout {
-                        io::ErrorKind::TimedOut
-                    } else {
-                        io::ErrorKind::BrokenPipe
-                    };
-                    self.stop();
-                    return Err(io::Error::new(kind, "foreground worker did not start"));
-                }
+            Err(error) => {
+                self.stop();
+                Err(error)
             }
         }
-        self.stop();
-        Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "foreground startup cancelled",
-        ))
     }
 
     /// Call `wake` after every foreground or desktop notice and when the
@@ -376,12 +408,7 @@ impl<A: Desktop> ForegroundWatcher<A> {
     /// Join the registration thread after retiring local process evidence.
     pub fn shutdown(mut self) -> Result<()> {
         self.stop();
-        self.worker
-            .take()
-            .expect("owned worker")
-            .handle
-            .join()
-            .map_err(|_| io::Error::other("foreground worker panicked"))?
+        self.worker.take().expect("owned worker").join()
     }
 }
 

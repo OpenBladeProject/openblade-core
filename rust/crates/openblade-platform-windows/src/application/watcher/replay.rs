@@ -15,10 +15,11 @@ use std::{
 
 use openblade_application_reporter::{Guid, ProcessIdentity};
 
-use super::{Callbacks, Desktop, ForegroundWatcher, Notice, Registration};
+use super::{Callbacks, Desktop, ForegroundExecutables, ForegroundWatcher, Notice, Registration};
 use crate::application::{Lifetime, Owner, process_identity};
 
 pub type ScriptedWatcher = ForegroundWatcher<ScriptedDesktop>;
+pub type ScriptedExecutables = ForegroundExecutables<ScriptedDesktop>;
 
 pub struct ScriptedDesktop(Rc<RefCell<State>>);
 
@@ -117,6 +118,19 @@ impl Script {
         Ok(watcher)
     }
 
+    /// The executable sampler over this script, as `start` builds the watcher.
+    pub fn start_executables(&mut self, stop: Arc<AtomicBool>) -> io::Result<ScriptedExecutables> {
+        let registration = Arc::clone(&self.registration);
+        let sampler = ForegroundExecutables::spawn(
+            ScriptedDesktop(Rc::clone(&self.state)),
+            stop,
+            move |_, _| Ok(ScriptedRegistration::new(registration)),
+        )?;
+        self.state.borrow_mut().callbacks =
+            Some(sampler.worker.as_ref().unwrap().callbacks.clone());
+        Ok(sampler)
+    }
+
     pub fn process(&self, window: usize, pid: u32, generation: u64, path: &str) -> ProcessProbe {
         let probe = ProcessProbe(Rc::new(ProcessState {
             identity: process_identity(pid, generation).expect("scripted process identity"),
@@ -134,6 +148,11 @@ impl Script {
     pub fn focus(&self, window: usize) {
         self.state.borrow_mut().window = window;
         self.announce(window);
+    }
+
+    /// The OS changes the foreground while its callback is still in transit.
+    pub fn transition(&self, window: usize) {
+        self.state.borrow_mut().window = window;
     }
 
     pub fn announce(&self, window: usize) {

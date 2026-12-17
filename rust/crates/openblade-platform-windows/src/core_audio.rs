@@ -607,6 +607,40 @@ unsafe extern "system" fn ignore_property(_: Raw, _: *const u16, _: PropertyKey)
     S_OK
 }
 
+/// The flow and role an `every` notifier's sink receives for a state, addition,
+/// removal or property change of any endpoint.
+#[cfg(feature = "default-render-output")]
+pub(super) const ENDPOINT_CHANGE: (i32, i32) = (-1, -1);
+
+#[cfg(feature = "default-render-output")]
+fn endpoint_changed(this: Raw) -> i32 {
+    // SAFETY: `this` is an `Object<NotifySink>` kept alive by Core Audio's reference.
+    let object = unsafe { &*this.cast::<Object<NotifySink>>() };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        (object.sink)(ENDPOINT_CHANGE.0, ENDPOINT_CHANGE.1);
+    }));
+    S_OK
+}
+
+#[cfg(feature = "default-render-output")]
+unsafe extern "system" fn on_device_state_changed(this: Raw, _: *const u16, _: u32) -> i32 {
+    endpoint_changed(this)
+}
+
+#[cfg(feature = "default-render-output")]
+unsafe extern "system" fn on_device(this: Raw, _: *const u16) -> i32 {
+    endpoint_changed(this)
+}
+
+#[cfg(feature = "default-render-output")]
+unsafe extern "system" fn on_property_value_changed(
+    this: Raw,
+    _: *const u16,
+    _: PropertyKey,
+) -> i32 {
+    endpoint_changed(this)
+}
+
 static VOLUME_CALLBACK: VolumeCallbackVtable = VolumeCallbackVtable {
     unknown: unknown::<VolumeSink>(),
     on_notify,
@@ -619,6 +653,16 @@ static NOTIFICATION_CLIENT: NotificationClientVtable = NotificationClientVtable 
     on_device_removed: ignore_device,
     on_default_device_changed,
     on_property_value_changed: ignore_property,
+};
+
+#[cfg(feature = "default-render-output")]
+static EVERY_NOTIFICATION_CLIENT: NotificationClientVtable = NotificationClientVtable {
+    unknown: unknown::<NotifySink>(),
+    on_device_state_changed,
+    on_device_added: on_device,
+    on_device_removed: on_device,
+    on_default_device_changed,
+    on_property_value_changed,
 };
 
 /// The `IAudioEndpointVolumeCallback` Core Audio calls with each volume or
@@ -658,6 +702,18 @@ impl DeviceNotifier {
         let sink: NotifySink = Box::new(sink);
         Self(new_object(
             (&raw const NOTIFICATION_CLIENT).cast(),
+            IID_MM_NOTIFICATION_CLIENT,
+            sink,
+        ))
+    }
+
+    /// A notifier whose sink also receives [`ENDPOINT_CHANGE`] for every
+    /// endpoint state, addition, removal and property change.
+    #[cfg(feature = "default-render-output")]
+    pub(super) fn every(sink: impl Fn(i32, i32) + Send + Sync + 'static) -> Self {
+        let sink: NotifySink = Box::new(sink);
+        Self(new_object(
+            (&raw const EVERY_NOTIFICATION_CLIENT).cast(),
             IID_MM_NOTIFICATION_CLIENT,
             sink,
         ))
