@@ -843,3 +843,58 @@ async fn a_stop_cuts_the_wait_for_a_hung_service_to_a_grace_and_never_resends() 
         "{elapsed:?}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_release_after_the_stop_is_written_after_a_slow_connect_and_then_cut() {
+    use std::time::Duration;
+    let grace = service::STOP_REPLY_GRACE;
+    let connect_delay = Duration::from_secs(1);
+    // The grace runs from the write, not the stop: a slow connect does not
+    // cut a release unsent. A press or step is withdrawn at its write.
+    for (request, sent) in [
+        (Request::DisplayUsage(Released), true),
+        (Request::DisplayUsage(Held(Increase)), false),
+        (Request::KeyboardBrightness(Decrease), false),
+    ] {
+        let authority = Authority::live();
+        let mut channel = ReportChannel::new(Some(&authority));
+        let canceled = std::sync::atomic::AtomicBool::new(true);
+        let (client, mut server) = duplex(16_384);
+        let started = tokio::time::Instant::now();
+        let exchange = async {
+            let reply = service::exchange(
+                &mut channel,
+                request,
+                &canceled,
+                async || {
+                    tokio::time::sleep(connect_delay).await;
+                    Ok(client)
+                },
+                |_: &DuplexStream| Ok((PID, 0)),
+            )
+            .await;
+            (reply, started.elapsed())
+        };
+        let serving = async move {
+            let read = read_payload(&mut server).await.is_ok();
+            if read {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+            }
+            drop(server);
+            read
+        };
+        let ((reply, elapsed), read) = tokio::join!(exchange, serving);
+        assert_eq!(read, sent, "{request:?}");
+        if sent {
+            assert_eq!(reply, Reply::Uncertain(io::ErrorKind::Interrupted));
+            assert!(
+                elapsed >= connect_delay + grace
+                    && elapsed < connect_delay + grace + Duration::from_millis(100),
+                "{elapsed:?}"
+            );
+        } else {
+            assert_eq!(reply, Reply::NotSent(io::ErrorKind::Interrupted));
+            assert!(elapsed >= connect_delay, "{elapsed:?}");
+        }
+    }
+}

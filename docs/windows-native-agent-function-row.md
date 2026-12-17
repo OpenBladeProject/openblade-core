@@ -563,18 +563,26 @@ data directory and run the managed test.
   installs only for that supervisor. A stop withdraws every request not yet
   written except a release, and waits at most a quarter of a second for the
   reply to a written one: that request ends uncertain and is never sent again,
-  and the hook's cleanup and the Up neutralization still run. Its bound, 8.5
+  and the hook's cleanup and the Up neutralization still run. A preference
+  change retires the hook the same way, so a slow reply then also ends
+  uncertain and the supervisor stays blocked until the role restarts. Its
+  bound, 8.5
   seconds, covers the worst wait: a written press cut short, its neutralizing
   and key releases failing to connect, and the reset's written release cut
   short (three two-second connections and two quarter-second waits), plus two
   seconds for the drain, the unhook and the reset. That is under the ten
-  seconds the installed relaunch waits for the Agent to exit. A Service that
-  is hung while the Agent verifies its installed package is not cut short,
-  because that check is not a reply wait. Beyond the bound the role returns
+  seconds the installed relaunch waits for the Agent to exit. It bounds the
+  waits, not every step: verifying the installed package before a request
+  and priming the worker are synchronous and not cut short, and in a build
+  with `agent-display-brightness-write-v1` a WMI brightness step already in
+  flight is not either, because `canceled` is checked only before its
+  submission. Beyond the bound the role returns
   `TimedOut` and abandons the supervisor thread, which ends when its OS calls
   return. The `canceled` store that withdraws requests is wiring between
-  the stop and the worker that only a live run exercises. A later role run starts a new supervisor; the
-  in-process hook slot still refuses a second hook while the first holds it.
+  the stop and the worker, and the hook thread's wait for the worker's prime
+  is wiring between the worker and the hook; only a live run exercises
+  either. A later role run starts a new supervisor; the in-process hook slot
+  still refuses a second hook while the first holds it.
 - Idle cost. While the role runs, it re-verifies the origin every 500 ms and the
   supervisor wakes every 100 ms and checks the preference file's length and
   write time every second, even when no hook is installed.

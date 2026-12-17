@@ -237,7 +237,7 @@ pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
         Err(error) => return Reply::NotSent(error.kind()),
     };
     let written = Cell::new(false);
-    let exchange = channel.exchange_on(
+    let attempt = channel.exchange_on(
         &payload,
         || {
             if request.withdrawable() && canceled.load(Acquire) {
@@ -252,7 +252,7 @@ pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     );
     let result = tokio::select! {
         biased;
-        result = exchange => result,
+        result = attempt => result,
         () = stop_grace(canceled, &written) => Err(io::ErrorKind::Interrupted.into()),
     };
     match result {

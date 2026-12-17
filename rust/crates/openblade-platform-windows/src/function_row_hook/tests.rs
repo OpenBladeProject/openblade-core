@@ -668,6 +668,7 @@ fn the_callback_neither_allocates_nor_blocks_when_a_delivery_is_lost() {
     assert!(control.needs_recovery(Recovery::ReleaseLost));
     assert!(!control.retired_cleanly());
 }
+
 #[test]
 fn routing_to_a_parked_worker_does_not_allocate() {
     // Production's worker waits in `recv`, so every send wakes it.
@@ -767,4 +768,52 @@ fn a_stopping_hook_waits_no_longer_than_the_drain_limit() {
     assert_eq!(messages.calls.last(), Some(&"uninstall"));
     assert!(control.needs_recovery(Recovery::KeysHeld));
     assert!(SLOT.load(SeqCst));
+}
+
+#[test]
+fn a_press_is_admitted_only_if_its_own_slot_leaves_every_release_a_slot() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    // Capacity 3: with A held, B's delivery would leave two slots for two
+    // owed releases only if the press itself were not counted.
+    let (hook, control, actions) = FunctionRowHook::with_capacity(3);
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        assert!(callback.route(key(0x3c, true), false, now));
+        assert!(!callback.route(key(0x3d, true), false, now));
+        assert!(callback.route(key(0x3c, false), false, now));
+        assert!(!callback.route(key(0x3d, false), false, now));
+        control.stop();
+        Ok(true)
+    });
+    control.publish(ACTIVE, messages.now + Duration::from_secs(1));
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    expect_actions(
+        actions,
+        &[
+            (Action::VolumeDown, Phase::Down),
+            (Action::VolumeDown, Phase::Up),
+        ],
+    );
+    assert!(!control.needs_recovery(Recovery::ReleaseLost));
+    assert!(control.retired_cleanly());
+}
+
+#[test]
+fn a_release_arriving_after_a_delivery_loss_is_flagged_lost() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let (hook, control, actions) = FunctionRowHook::new();
+    let shared = Arc::clone(&control.0);
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        assert!(callback.route(key(0x3c, true), false, now));
+        // A loss with no release in it: the queue is closed to every event.
+        shared.flag(Recovery::DeliveryLost);
+        assert!(!control.needs_recovery(Recovery::ReleaseLost));
+        // The suppressed key's release is swallowed but cannot be queued.
+        assert!(callback.route(key(0x3c, false), false, now));
+        Ok(true)
+    });
+    control.publish(ACTIVE, messages.now + Duration::from_secs(1));
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    drop(actions);
+    assert!(control.needs_recovery(Recovery::ReleaseLost));
+    assert!(!control.retired_cleanly());
 }

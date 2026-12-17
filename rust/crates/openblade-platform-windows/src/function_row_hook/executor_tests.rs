@@ -384,6 +384,7 @@ fn a_refresh_that_may_have_been_applied_is_neutralized_like_a_press() {
     assert!(!control.retired_cleanly());
     assert!(slot.load(SeqCst));
 }
+
 #[test]
 fn failed_release_does_not_switch_routes_and_only_proven_non_submission_can_reset() {
     use Call::Native;
