@@ -123,7 +123,6 @@ public sealed class RazerBladeModelCatalogTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("RZ09-9999")]
-    [InlineData("RZ09-0313")]
     [InlineData("RZ09-0329")]
     public void Find_RejectsMissingOrUnsupportedModels(string? modelNumber)
     {

@@ -225,7 +225,7 @@
     },
     {
       "modelNumber": "RZ09-0313",
-      "productName": "Razer Blade 15 Advanced",
+      "productName": "Razer Blade 15 Advanced (2019)",
       "usbIdentity": {
         "vid": "1532",
         "pid": "024B"
@@ -422,7 +422,7 @@
           "evidence": "https://apps.razer.com/synapse/products/587/mw/manifest.json",
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
-          "reason": "The complete cataloged stack targets a different exact model and PID. Product 588 declares its own PID 024C driver carrier at version 0.1.2.0; shared BladeNative or common files do not establish whole-stack applicability."
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 587 declares its own PID 024B driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
         }
       ]
     },
@@ -614,7 +614,7 @@
           "evidence": "https://apps.razer.com/synapse/products/587/mw/manifest.json",
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
-          "reason": "The complete cataloged stack targets a different exact model and PID. Product 588 declares its own PID 024C driver carrier at version 0.1.2.0; shared BladeNative or common files do not establish whole-stack applicability."
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 587 declares its own PID 024B driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
         }
       ]
     },

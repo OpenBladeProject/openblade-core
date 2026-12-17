@@ -32,6 +32,13 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.Equal(new LightingEffect[] { LightingEffect.Off, LightingEffect.Static, LightingEffect.Spectrum,
                 LightingEffect.Breathing, LightingEffect.Wave }.Concat(ReviewedMcuFrameEffects).Order(), capabilities.LightingEffects.Order());
         }
+        else if (product == 0x024B)
+        {
+            // Intent-only built-in effects (Synapse 587 + pinned OpenRazer),
+            // no host frames and no effect readback, as on RZ09-0370.
+            Assert.Equal(new LightingEffect[] { LightingEffect.Off, LightingEffect.Static, LightingEffect.Spectrum,
+                LightingEffect.Breathing, LightingEffect.Wave }.Order(), capabilities.LightingEffects.Order());
+        }
         else { Assert.Empty(capabilities.LightingEffects); }
         LogoLightingMode[] expectedLogo = IsLegacyAdvanced(product)
             ? [LogoLightingMode.Off, LogoLightingMode.Static, LogoLightingMode.Breathing]
@@ -39,10 +46,16 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal(expectedLogo.Order(), capabilities.LogoLightingModes.Order());
         Assert.True(capabilities.SupportsIndependentLightingControls);
         Assert.False(capabilities.SupportsBreathingColorSelection);
-        Assert.Equal((product == 0x0245 ? Enum.GetValues<BreathingColorMode>() : [BreathingColorMode.Random]).Order(), capabilities.SupportedBreathingColorModes!.Order());
-        Assert.Equal(product == 0x0245, capabilities.SupportsWaveDirectionSelection);
+        Assert.Equal((product is 0x0245 or 0x024B ? Enum.GetValues<BreathingColorMode>() : [BreathingColorMode.Random]).Order(), capabilities.SupportedBreathingColorModes!.Order());
+        Assert.Equal(product is 0x0245 or 0x024B, capabilities.SupportsWaveDirectionSelection);
         Assert.Empty(capabilities.OneShotLaptopControls);
-        Assert.Empty(capabilities.HostManagedLaptopControls);
+        // RZ09-0313: host-managed Gaming Mode only (587 declares the profile
+        // defaults; no firmware gaming-mode surface). Function Key Primary
+        // stays driver-gated and unadmitted.
+        Assert.Equal((product == 0x024B
+                ? new[] { OneShotLaptopControl.GamingMode }
+                : Array.Empty<OneShotLaptopControl>()).Order(),
+            capabilities.HostManagedLaptopControls.Order());
         Assert.Null(capabilities.HyperBoostAccess);
         Assert.Null(capabilities.ThxAudio);
         Assert.True(capabilities.SupportsKeyboardBrightness);
