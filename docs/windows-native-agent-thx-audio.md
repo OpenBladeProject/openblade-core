@@ -267,7 +267,8 @@ order, pause and reset:
   is read freshly before every request and polled every second for the
   coordinator. A missing, unreadable, oversized or malformed file, or a
   member that is not a JSON boolean, is off. Of repeated members the last
-  one counts, as managed reads them.
+  one counts, as managed reads them, and arrays or objects nested deeper
+  than managed's `MaxDepth` of 64 (counting the root object) are off.
 - **Stop.** Stop, a lost Origin, a fatal endpoint error or a source failure
   (including a sources thread that ends without reporting one, as a panic
   does) ends the endpoint, waits for its started dispatch, then retires the
@@ -282,10 +283,14 @@ order, pause and reset:
   profiles keep managed's `MutationAllowed`, but no request reaches a helper.
 - **Automation sources.** The automation reads only the camelCase status
   members the Service writes. The preference read takes only
-  `thxAudioIntegrationEnabled`: managed falls back to its defaults, and so to
-  off, when any other member of the preference record is malformed (a wrong
-  JSON type, an undefined enum name or a malformed date, at any depth), and
-  the native read does not; the vectors name each such case. The file is
+  `thxAudioIntegrationEnabled`, and other members are not validated. Managed
+  falls back to its defaults, and so to off, when any member of the
+  preference record does not bind, at any depth: for example a wrong JSON
+  type, `null` or an undefined name for an enum such as `theme`, a number
+  out of range, a malformed date, or a lone surrogate in a known string such
+  as `customAccentColor`. The vectors pin five such cases. Full parity is
+  deferred to a shared fail-closed preference validator for THX, the
+  function row and special keys, which comes before cutover. The file is
   polled every second by length and write time instead of managed's
   directory watcher with its one-second fallback; the controller still reads
   it freshly before every request. The active input session also requires
@@ -400,9 +405,10 @@ Each vector file is recorded from the real managed code under
   the helper lines and the pause (including automatic reads and Connect
   refused during a write pause, and Connect, discovery and a read without a
   state, none of which pauses or resumes); 22 output names through
-  `WindowsThxActiveOutput.Classify`; and 24 preference files through
-  `UiPreferenceStore.LoadAsync`, including repeated members and malformed
-  other members.
+  `WindowsThxActiveOutput.Classify`; and 31 preference files through
+  `UiPreferenceStore.LoadAsync`, including repeated members, a non-boolean
+  member before an enabled one, nesting at and past the depth limit,
+  unknown members managed skips unread, and malformed other members.
 - `thx-application-profile-catalog.json`
   (`ThxAudioApplicationProfileCatalogNativeVectorTests`): every managed
   catalog row in ordinal order and `MaximumProfiles`. The Rust rows must equal
@@ -442,7 +448,8 @@ application and resolves the uncertainty it left; stop, a source failure, a
 sources thread that ends without reporting one and a fatal endpoint error
 retire the automation; a reset waits for the running application and loses
 to a newer manual request; a destination that changes during an uncertain
-application waits for an explicit read; an application canceled while it
+application waits for an explicit read; an application sends nothing
+while an explicit write is uncertain; an application canceled while it
 waits for the dispatcher is uncertain; a stale, unverified or reconnected
 Service status applies nothing; and the preference poll and the foreground
 file name. The foreground sampler's tests in `openblade-platform-windows`
