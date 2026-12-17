@@ -4,8 +4,11 @@ The managed Session Agent turns three physical shortcuts into a performance
 mode change: the RZ09-0581 (`02E0`) performance button, RZ09-0581 Fn+P and
 RZ09-0528 (`02C6`) Fn+P (`WindowsReactiveKeyboardSource` and
 `ServiceReactiveLightingLoop`). The native Agent candidate builds the same role
-with `agent-performance-shortcut-v1`. The feature is off by default. Its build
-records the marker `session-performance-shortcut-v1`, and both package readers
+with `agent-performance-shortcut-v1`, which builds `agent-special-keys-v1` too:
+managed decodes both in one keyboard source, and an M4 press the special keys
+override is theirs, not the performance button's. The feature is off by
+default. Its build records the marker `session-performance-shortcut-v1`, and
+both package readers
 (`native_package::capabilities` and `NativeArtifact.Inspect`) refuse an image
 that carries the feature or the marker by name until a packaging stage admits
 it (the `WindowsNativeEpochTests` row covers the managed reader). No stage
@@ -52,24 +55,33 @@ Native paths:
   life of the role, as managed's source runs for the life of its loop. Each
   packet is routed by the exact keyboard the sink classified, in managed
   `ProcessHid` and `ProcessKeyboard` order: an Fn-layer report feeds the
-  RZ09-0528 Fn correlator, then the M4 check, then (RZ09-0581 only) the
+  RZ09-0528 Fn correlator, then the special-key decoder, which sets the
+  RZ09-0581 Fn and finds M4, then the M4 check, then (RZ09-0581 only) the
   performance decoder for the button (0xD3) and Fn+P; a key feeds the
   RZ09-0528 Fn+P correlator, then the RZ09-0581 Fn+P key path. A press of the
   same shortcut on the report and the key is one press. A sink that ends or
   cannot start is reported once and started again after the retry delay with
   fresh decoders.
+- **Fn.** The RZ09-0581's Fn is the input stage's own, as managed's
+  `performanceFunctionKeyPressed` is: every readable function report sets it,
+  before the M4 check can end the packet, and the keyboard report and the key
+  read it. Nothing resets it, so Fn+P works while Fn is held whatever the
+  Service publishes.
 - **Admission.** The RZ09-0581 paths need none, as in managed: the Service
   decides the request. RZ09-0528 Fn+P is admitted only while the verified status
   names exactly RZ09-0528 and confirms Driver mode active (managed
   `IsRz090528FunctionPAdmitted`); its correlator forgets Fn whenever it is not.
-- **M4.** With `agent-special-keys-v1` built too, an RZ09-0581 Fn+button press
-  is M4, and a packet whose M4 press the special keys override ends there, as
-  managed's `continue` does; the special keys act on it instead.
+  The native Service publishes Driver mode only for RZ09-0581, as managed's
+  Service does, so RZ09-0528 Fn+P cannot fire against any current native
+  Service.
+- **M4.** An RZ09-0581 Fn+button press is M4, and a packet whose M4 press the
+  special keys override ends there, as managed's `continue` does; the special
+  keys act on it instead.
 - **Resets.** At managed's `ResetFunctionPInput` points (the control access or
   the power source changed, an unverified status, a status that does not
   confirm Driver mode active, a reconnect) the shared Fn observer assumes Fn
-  released and the RZ09-0528 correlator resets. A reset cancels no queued
-  press, as in managed.
+  released and the RZ09-0528 correlator resets. The RZ09-0581's own Fn is not
+  reset, as in managed. A reset cancels no queued press, as in managed.
 - **Selection.** Each press selects the next preset from the latest verified,
   writable status: the classified cycle for the active power source, or, on
   unclassified external power, the ordinary cycle with managed's Custom intent
@@ -92,9 +104,13 @@ Native paths:
 - **Transport.** Sends and previews run on their own thread with one report
   channel each, so a preview never waits behind an override. Previews from the
   input thread go through a queue of 32; a full queue skips that preview and
-  reports it. The role verifies the Service origin before each send and ends on
-  a mismatch. At a stop the pending press is canceled, the clears it leaves are
-  sent for at most 2 s, and a send in flight is dropped, never resent.
+  reports it. The role verifies the Agent's own loaded origin before each send
+  and ends on a mismatch. The role ends with its transport: when the transport
+  thread cannot start, the Service authority is refused, the origin changes or
+  the transport fails, the input stops too, so no press is shown that nothing
+  would send, and the transport's error is the role's. At a stop the pending
+  press is canceled, the clears it leaves are sent for at most 2 s, and a send
+  in flight is dropped, never resent.
 
 ## Deviations from managed
 
@@ -105,16 +121,8 @@ Native paths:
   reports `Unsupported` and takes managed's refresh-failed branch, so an
   uncertain or refused send always shows the failure for the latest press. It
   is not replaced with `getStatus`, which carries no fresh readback.
-- **Fn source.** The RZ09-0581's Fn comes from its function report itself and,
-  for the keyboard report and the key, from the Agent's one Fn observer, which
-  follows managed's `FunctionKeyObservation`: a short function report or a
-  failed packet makes it unknown, and a device change, a session change or a
-  resume releases it. Managed's `performanceFunctionKeyPressed` is never
-  invalidated. An unknown Fn presses nothing.
 - **Session change.** A session change also resets the RZ09-0528 correlator and
   the M4 state; managed has no such reset.
-- **M4 without the special keys.** A build without `agent-special-keys-v1` has
-  no override, so the Fn+button press is always the performance button.
 - **M4 state.** The M4 check keeps its own pressed state over the same reports
   rather than reading the special keys' decoder, so the two can differ across a
   restart of one subscription and not the other.
@@ -128,26 +136,35 @@ Native paths:
 
 The Agent tests script the sink, the clock, the Service and the Tray window,
 and register no Raw Input device, open no pipe and post no message. They cover
-the routing, the M4 skip, the RZ09-0528 admission and every reset, the sink's
-restart and stop, the burst and its quiet period, the cycle fallback, a Service
-that is down, an uncertain override settled only by its readback, Blocked and
-Failed replies, a power-source change before the send, a reconnect that
+the routing, the RZ09-0581's own Fn across short reports, an overridden M4
+packet and every reset, Fn+P while Fn is held through statuses that do not
+confirm Driver mode active (the real `observe` reset), the M4 skip, the
+RZ09-0528 admission and every reset, the sink's restart and stop, the burst
+and its quiet period, the cycle fallback, a Service that is down, an uncertain
+override settled only by its readback, Blocked and Failed replies, a hung
+send, a hung refresh, a stop during a send, a stop drain that runs out, a full
+preview queue, a power-source change before the send, a reconnect that
 withdraws admission and keeps the pending press, a stop in the quiet period, a
-failed origin check, and the 29 recorded managed compositions. CI lanes:
-`session_native::performance_shortcut`, `service_client::tests::stream`,
-`native_package`, `feature_lifetime` and `session_native::function_key` with
-`agent-performance-shortcut-v1`; `session_native::performance_shortcut`,
-`session_native::special_keys`, `session_native::function_key` and
-`session_native::function_row` with all three key roles; plus the domain vector
-test `performance_shortcut_vectors` in the workspace run.
+failed origin check, a transport that ends the role, and the 29 recorded
+managed compositions. The domain vector test `performance_shortcut_vectors`
+replays the input vectors with the decoders' own Fn, through managed's resets,
+and checks it against managed's before each step. CI lanes:
+`session_native::performance_shortcut`, `session_native::special_keys`,
+`service_client::tests::stream`, `native_package`, `feature_lifetime` and
+`session_native::function_key` with `agent-performance-shortcut-v1`;
+`session_native::performance_shortcut`, `session_native::special_keys`,
+`session_native::function_key` and `session_native::function_row` with all
+three key roles; plus the domain vector test in the workspace run.
 
 ## Not validated
 
 Nothing here has registered Raw Input or reached a real Service. End-to-end
 validation needs a native Service built with `service-thermal-mutation-v1` and
-`service-performance-shortcut-v1` and an attended session on RZ09-0581 and
-RZ09-0528: press each shortcut once and in a burst on each power source,
-including unclassified external power, confirm the Tray notification and the
-preview, unplug during the quiet period, stop the Service during a send, and
-run the special keys and the function row beside it with M4 overridden and
-not.
+`service-performance-shortcut-v1` and an attended session on RZ09-0581: press
+the button and Fn+P once and in a burst on each power source, including
+unclassified external power, hold Fn across a status refresh and press P
+again, confirm the Tray notification and the preview, unplug during the quiet
+period, stop the Service during a send, and run the special keys and the
+function row beside it with M4 overridden and not. RZ09-0528 Fn+P needs a
+native Service that publishes its Driver mode, which none does yet; until
+then it is validated only against the recorded managed vectors.

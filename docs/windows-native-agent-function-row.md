@@ -236,10 +236,12 @@ when it suppresses it, otherwise by the managed hook after it. Beside a managed
 Agent the native hook therefore acts on a media, Project, Print Screen or
 keyboard brightness key in place of the managed one, never in addition to it.
 Its own injected keys reach neither hook as a press: both skip injected input.
-Exclusion from a managed Agent comes with packaging, not with this role: the
-packaging stage's sign-in lease owns the managed first-instance endpoint set
-for the SID and session (`SignInBindings::claim` in `session_native.rs`), so
-no managed Agent can start beside a packaged native one (see
+Exclusion from a managed Agent comes with packaging, not with this role. The
+packaging stage's contract is a sign-in lease that owns the managed
+first-instance endpoint set for the SID and session, so no managed Agent can
+start beside a packaged native one; `SignInBindings::claim` in
+`session_native.rs` states that contract, but it is test-only
+(`#[cfg(test)]`) today and nothing ships it yet (see
 [Not matched yet](#not-matched-yet)).
 
 The display brightness keys cannot double-post. Their WMI route exists only while
@@ -544,11 +546,12 @@ data directory and run the managed test.
   [Keyboard Driver mode ownership](windows-rust-development-service.md#keyboard-driver-mode-ownership)).
   With a native Service every key therefore passes through between reads, and
   always on RZ09-0528.
-- Exclusion from a managed Agent's hook. It comes with the packaging stage's
-  sign-in lease, which owns the managed first-instance endpoint set for the
-  SID and session (`SignInBindings::claim` in `session_native.rs`), not with
-  a claim of this role's own; until then this stage relies on the Display
-  pipe for the only key it suppresses (see [Ownership](#ownership)).
+- Exclusion from a managed Agent's hook. It is the packaging stage's
+  contract, a sign-in lease that owns the managed first-instance endpoint set
+  for the SID and session (`SignInBindings::claim` in `session_native.rs`,
+  test-only today), not a claim of this role's own; until it ships this stage
+  relies on the Display pipe for the only key it suppresses (see
+  [Ownership](#ownership)).
 - The PageUp, Home, PageDown, End and Insert actions managed's executor also
   maps. Only RZ09-0484's Fn source produces them, and that row stays refused.
 - A press is not sent to a Service whose status does not report the display
