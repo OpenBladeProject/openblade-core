@@ -117,14 +117,17 @@ public sealed class RazerBladeFunctionRowInputState
     public bool HasActiveKeys => suppressedKeys.Count != 0 || passedThroughKeys.Count != 0;
 
     /// <summary>
-    /// Clears a press whose release was never observed before Windows reports
-    /// a new physical key-down. A held-key repeat keeps the existing latch.
+    /// Clears a passed-through press whose release was never observed before
+    /// Windows reports a new physical key-down. A held-key repeat keeps the
+    /// existing latch. Windows never sets the async key-down bit for a key a
+    /// low-level hook swallowed, so a suppressed press's repeats look fresh;
+    /// only its release ends it.
     /// </summary>
     public FunctionRowInputEvent? PrepareKeyDown(
         uint scanCode,
         bool keyWasAlreadyDown)
     {
-        if (keyWasAlreadyDown)
+        if (keyWasAlreadyDown || suppressedKeys.ContainsKey(scanCode))
         {
             return null;
         }

@@ -100,8 +100,10 @@ public sealed class FunctionRowKeyboardHookProcessorTests
     }
 
     [Fact]
-    public void NewPhysicalDownClosesStaleSuppressionBeforeNextAction()
+    public void SwallowedRepeatWithoutTheHeldBitStaysOnePress()
     {
+        // Windows never sets the async key-down bit for a key a low-level hook
+        // swallowed, so its repeats arrive looking like fresh downs.
         var state = new RazerBladeFunctionRowInputState();
         var published = new List<FunctionRowInputEvent>();
 
@@ -111,10 +113,13 @@ public sealed class FunctionRowKeyboardHookProcessorTests
             keyDown: true,
             published.Add,
             keyWasAlreadyDown: false));
+        Assert.True(Process(state, keyDown: false, published.Add));
+        Assert.True(Process(state, keyDown: true, published.Add));
 
         Assert.Equal(
             [
                 FunctionRowInputPhase.Down,
+                FunctionRowInputPhase.Repeat,
                 FunctionRowInputPhase.Up,
                 FunctionRowInputPhase.Down,
             ],
