@@ -317,6 +317,10 @@ pub(super) fn run(
             features.push(feature(|feature_stop| {
                 super::gpu::run(origin.clone(), feature_stop)
             }));
+            #[cfg(feature = "agent-thx-audio-v1")]
+            features.push(feature(|feature_stop| {
+                super::thx_audio::run(origin.clone(), feature_stop)
+            }));
             #[cfg(feature = "agent-function-row-v1")]
             features.push(feature(|feature_stop| {
                 super::function_row::run(

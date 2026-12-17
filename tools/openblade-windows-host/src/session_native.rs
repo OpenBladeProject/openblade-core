@@ -70,6 +70,10 @@ pub(crate) mod service_client;
 #[cfg_attr(test, allow(dead_code, unused_imports))]
 // The production transport is built only by the non-test installed monitor.
 mod special_keys;
+#[cfg(feature = "agent-thx-audio-v1")]
+#[cfg_attr(test, allow(dead_code))]
+// The production endpoint and helper are built only by the non-test entry.
+pub(crate) mod thx_audio;
 mod token;
 #[cfg(any(
     feature = "agent-application-reporter-v1",

@@ -45,6 +45,7 @@ pub use response::{Connection, MAX_WRITE_BYTES};
 const PIPE_BUFFER_BYTES: u32 = 8192;
 const DISPLAY_PREFIX: &str = "OpenBlade.Session.Display.v1";
 const GPU_PREFIX: &str = "OpenBlade.Session.Gpu.v2";
+const AUDIO_PREFIX: &str = "OpenBlade.Session.Audio.v2";
 
 /// Managed `SessionAgentPipeEndpoint.Create`: the prefix, then the upper-case
 /// hex of the first 16 bytes of SHA-256 over `"{sid}|{session}"`.
@@ -102,6 +103,11 @@ impl Endpoint {
     /// Fixed managed Gpu.v2 endpoint (`SessionAgentPipeEndpoint.CreateGpu`).
     pub fn current_user_gpu() -> io::Result<Self> {
         Self::current_user_session(GPU_PREFIX, "")
+    }
+
+    /// Fixed managed Audio.v2 endpoint (`SessionAgentPipeEndpoint.CreateAudio`).
+    pub fn current_user_audio() -> io::Result<Self> {
+        Self::current_user_session(AUDIO_PREFIX, "")
     }
 
     fn current_user_session(prefix: &'static str, suffix: &'static str) -> io::Result<Self> {
