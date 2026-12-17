@@ -10,7 +10,6 @@
 //! `LegacyComponentsUnavailable`, because the legacy COM backend is a later
 //! stage.
 pub(super) mod driver_api;
-#[cfg(not(test))]
 pub(super) mod windows;
 
 use super::wire::Availability;

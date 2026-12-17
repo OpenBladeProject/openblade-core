@@ -18,6 +18,7 @@ struct ScriptedHost {
     service: Result<Option<String>, Fault>,
     nodes: Vec<Node>,
     catalog_fault: Option<Fault>,
+    inventory_fault: Option<Fault>,
     identity_checks: Cell<usize>,
 }
 
@@ -75,6 +76,7 @@ fn admitted() -> ScriptedHost {
             ),
         ],
         catalog_fault: None,
+        inventory_fault: None,
         identity_checks: Cell::new(0),
     }
 }
@@ -125,7 +127,10 @@ impl Host for ScriptedHost {
     }
 
     fn driver_inventory(&self) -> Result<Vec<Node>, Fault> {
-        Ok(self.nodes.clone())
+        match &self.inventory_fault {
+            Some(fault) => Err(fault.clone()),
+            None => Ok(self.nodes.clone()),
+        }
     }
 }
 
@@ -277,6 +282,19 @@ fn component_failures_name_the_missing_part() {
     assert_eq!(
         refused(&check(&host)).1,
         "THX service thx_rznb11_service is not running."
+    );
+    // Managed reads no inventory for a stopped service, so an unreadable
+    // inventory cannot mask its absence.
+    host.inventory_fault = Some(Fault::Win32(5));
+    assert_eq!(
+        refused(&check(&host)).1,
+        "THX service thx_rznb11_service is not running."
+    );
+    let mut host = admitted();
+    host.inventory_fault = Some(Fault::Win32(5));
+    assert_eq!(
+        refused(&check(&host)).1,
+        "The installed THX API packages could not be verified (Win32 error 5 (0x00000005))."
     );
 
     let mut host = admitted();

@@ -61,15 +61,20 @@ pub(super) fn full_or_self(path: &str) -> String {
 
 /// Managed `Capture`.
 pub(super) fn capture(host: &impl Host, profile: &Profile) -> Evidence {
-    let inputs = host
-        .running_service_binary(profile.service_name)
-        .and_then(|binary| Ok((binary, host.driver_inventory()?)));
+    // Managed reads the inventory only for a running service, so its
+    // absence wins over an inventory failure.
+    let inputs =
+        host.running_service_binary(profile.service_name)
+            .and_then(|binary| match binary {
+                None => Ok(None),
+                Some(binary) => Ok(Some((binary, host.driver_inventory()?))),
+            });
     match inputs {
-        Ok((None, _)) => Evidence::rejected(format!(
+        Ok(None) => Evidence::rejected(format!(
             "THX service {} is not running.",
             profile.service_name
         )),
-        Ok((Some(binary), nodes)) => evaluate(host, profile, &nodes, &binary),
+        Ok(Some((binary, nodes))) => evaluate(host, profile, &nodes, &binary),
         Err(fault) => Evidence::rejected(format!(
             "The installed THX API packages could not be verified ({}).",
             fault.describe()

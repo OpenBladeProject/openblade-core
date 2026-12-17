@@ -2,16 +2,18 @@
 //! `WindowsThxAudioAdmissionSource`, `WindowsThxAdmissionQueries` and
 //! `WindowsThxDriverApiDiscovery.ReadInventory`. Every call takes a fresh
 //! Windows snapshot and none opens the audio backend or loads native code.
+//! This module holds the Win32 primitives, which also build in tests;
+//! `host` composes them into the admission source.
 #![allow(unsafe_code)]
 
-use super::driver_api::{MAXIMUM_DEVICES, Node, PackageFiles};
-use super::{Admission, AdmissionSource, Fault, Host, HostNames, NativeComponent, Profile};
-use crate::driver_trust::{
-    MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER,
-    package::{Machine as _, Registry},
-    paths::{self, eq_ci, starts_with_ci},
-    windows::{Machine, verify_catalog_members},
-};
+#[cfg(not(test))]
+mod host;
+#[cfg(not(test))]
+pub(crate) use host::Source;
+
+use super::Fault;
+use crate::driver_trust::paths::{self, eq_ci, starts_with_ci};
+use openblade_platform_windows::process_snapshot::visit_processes;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
@@ -24,14 +26,12 @@ use std::{
 use windows_sys::Win32::{
     Devices::{
         DeviceAndDriverInstallation::{
-            CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CR_NO_SUCH_VALUE, CR_SUCCESS,
-            DIGCF_ALLCLASSES, DIGCF_PRESENT, HDEVINFO, SP_DEVINFO_DATA,
-            SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
-            SetupDiGetDeviceInstanceIdW, SetupDiGetDevicePropertyW,
+            CM_Get_DevNode_PropertyW, CR_NO_SUCH_VALUE, CR_SUCCESS, DIGCF_ALLCLASSES,
+            DIGCF_PRESENT, HDEVINFO, SP_DEVINFO_DATA, SetupDiDestroyDeviceInfoList,
+            SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW,
+            SetupDiGetDevicePropertyW,
         },
-        Properties::{
-            DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_HardwareIds, DEVPKEY_Device_Parent,
-        },
+        Properties::DEVPKEY_Device_HardwareIds,
     },
     Foundation::{
         CloseHandle, DEVPROPKEY, ERROR_ACCESS_DENIED, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND,
@@ -39,15 +39,11 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_READ},
     System::{
-        Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-            TH32CS_SNAPPROCESS,
-        },
         Services::{
-            CloseServiceHandle, GetServiceKeyNameW, OpenSCManagerW, OpenServiceW,
-            QUERY_SERVICE_CONFIGW, QueryServiceConfigW, QueryServiceStatus, QueryServiceStatusEx,
-            SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_CONFIG,
-            SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW,
+            QueryServiceConfigW, QueryServiceStatus, QueryServiceStatusEx, SC_HANDLE,
+            SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_RUNNING, SERVICE_STATUS,
+            SERVICE_STATUS_PROCESS,
         },
         Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
     },
@@ -58,35 +54,11 @@ use windows_sys::Win32::{
 pub(crate) const COMPONENT_NAME: &str = "ThxV4Native_v1.1.1.0.dll";
 const COMPONENT_LENGTH: u64 = 13_684_872;
 const COMPONENT_SHA256: &str = "8E8F6923624762935D70B72F58BEC00808DB84DF740340047919B53331130A0A";
-const BIOS_KEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
-const SYSTEM_INFORMATION_KEY: &str = r"SYSTEM\CurrentControlSet\Control\SystemInformation";
-/// Managed `IsCompetingControllerRunning`'s process names.
-const COMPETING_PROCESSES: [&str; 8] = [
-    "RazerAppEngine",
-    "Razer Synapse Service",
-    "RazerSynapseService",
-    "THXSpatialAudioControl",
-    "thxspatialaudiosrv",
-    "thxsahelper",
-    "thxsahelper-discovery",
-    "THXSpatialAudioClient",
-];
 const MAXIMUM_DEVICE_ID: usize = 200;
 const MAXIMUM_PROPERTY: usize = 65_536;
 const MAXIMUM_SERVICE_CONFIGURATION: u32 = 8192;
 const STRING_LIST: u32 = 0x2012;
 const STRING: u32 = 0x12;
-
-/// Managed `WindowsThxAudioAdmissionSource`.
-pub(crate) struct Source;
-
-impl AdmissionSource for Source {
-    fn check(&self) -> Admission {
-        super::check(&Windows)
-    }
-}
-
-struct Windows;
 
 fn invalid() -> Fault {
     Fault::Other("InvalidDataException")
@@ -295,28 +267,6 @@ fn relevant(instance_id: &str, ids: &[String]) -> bool {
         })
 }
 
-/// Managed `WindowsThxBaseAudioAdmission.ResolveStoreInf`.
-fn resolve_store_inf(published: &str) -> Result<String, Fault> {
-    if paths::file_name(published) != published || !paths::ends_with_ci(published, ".inf") {
-        return Err(invalid());
-    }
-    let machine = Machine;
-    let windows = machine.windows().map_err(|error| io_fault(&error))?;
-    let path = machine
-        .store_location(&paths::combine(&paths::combine(&windows, "INF"), published))
-        .map_err(|error| io_fault(&error))?;
-    let store = format!(
-        r"{}\System32\DriverStore\FileRepository\",
-        windows.trim_end_matches('\\')
-    );
-    let full = paths::full_path(&path).ok_or_else(invalid)?;
-    if !starts_with_ci(&full, &store) {
-        return Err(invalid());
-    }
-    paths::ensure_no_reparse_points(&path, is_reparse_point).map_err(|error| io_fault(&error))?;
-    Ok(path)
-}
-
 struct Service(SC_HANDLE);
 
 impl Drop for Service {
@@ -501,39 +451,31 @@ fn running_from(service: &Service, binary: &str) -> Result<bool, Fault> {
     })
 }
 
-/// Toolhelp's process names, each without a final `.exe`.
+/// A Toolhelp image name as managed `Process.ProcessName` gives it: up to
+/// the first NUL, without a final `.exe`.
+fn process_name(image: &[u16]) -> String {
+    let end = image
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(image.len());
+    let name = String::from_utf16_lossy(&image[..end]);
+    match paths::ends_with_ci(&name, ".exe") {
+        true => name[..name.len() - 4].to_owned(),
+        false => name,
+    }
+}
+
+/// Every running process's name, from one complete shared Toolhelp walk.
+/// An incomplete walk is managed's process enumeration failure.
 fn process_names() -> Result<Vec<String>, Fault> {
-    // SAFETY: a process snapshot of the whole system.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return Err(last_win32());
-    }
-    let _owned = OwnedHandle(snapshot);
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
     let mut names = Vec::new();
-    // SAFETY: the snapshot is open and the entry's size is set.
-    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
-    while more {
-        let end = entry
-            .szExeFile
-            .iter()
-            .position(|unit| *unit == 0)
-            .unwrap_or(entry.szExeFile.len());
-        let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-        names.push(match paths::ends_with_ci(&name, ".exe") {
-            true => name[..name.len() - 4].to_owned(),
-            false => name,
-        });
-        // SAFETY: as above.
-        more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
-    }
-    // SAFETY: reads this thread's last-error value.
-    match unsafe { GetLastError() } {
-        ERROR_NO_MORE_ITEMS => Ok(names),
-        error => Err(Fault::Win32(error)),
+    if visit_processes(|entry| {
+        names.push(process_name(&entry.szExeFile));
+        true
+    }) {
+        Ok(names)
+    } else {
+        Err(Fault::Other("InvalidOperationException"))
     }
 }
 
@@ -551,6 +493,17 @@ fn component_paths() -> Result<[PathBuf; 2], Fault> {
     ])
 }
 
+/// Managed `ThxNativeComponentPackage.EnsureNoReparsePoints`: the path and
+/// every directory above it, the drive root included. A component that does
+/// not exist is no link; opening the file then reports it missing.
+fn ensure_component_unlinked(path: &str) -> io::Result<()> {
+    paths::ensure_protected_components(path, |component| match is_reparse_point(component) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        other => other,
+    })
+    .map_err(|_| io::Error::other("THX component paths cannot contain links or reparse points."))
+}
+
 /// Managed `OpenVerifiedRead`: no reparse point before or after the open,
 /// read sharing only, and the exact pinned length and SHA-256. The caller
 /// keeps the returned file open through loading so it cannot be replaced.
@@ -558,12 +511,12 @@ pub(crate) fn open_verified_component(path: &Path) -> io::Result<File> {
     let text = path
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "non-Unicode component path"))?;
-    paths::ensure_no_reparse_points(text, is_reparse_point)?;
+    ensure_component_unlinked(text)?;
     let mut file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .open(path)?;
-    paths::ensure_no_reparse_points(text, is_reparse_point)?;
+    ensure_component_unlinked(text)?;
     if file.metadata()?.len() != COMPONENT_LENGTH {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -605,208 +558,24 @@ pub(crate) fn component_path() -> Result<PathBuf, Fault> {
     })
 }
 
-impl Host for Windows {
-    fn interactive_user(&self) -> Result<bool, Fault> {
-        let token = crate::session_native::token::process_token_evidence()
-            .map_err(|error| io_fault(&error))?;
-        Ok(token.sid != "S-1-5-18" && token.process_session > 0)
-    }
-
-    fn host_names(&self) -> Result<HostNames, Fault> {
-        let read = |key: &str, name: &str| -> Result<Option<String>, Fault> {
-            match Machine
-                .registry(key, name)
-                .map_err(|error| io_fault(&error))?
-            {
-                Registry::Text(value) => Ok(Some(value)),
-                _ => Ok(None),
-            }
-        };
-        Ok(HostNames {
-            bios_manufacturer: read(BIOS_KEY, "SystemManufacturer")?,
-            bios_product: read(BIOS_KEY, "SystemProductName")?,
-            system_manufacturer: read(SYSTEM_INFORMATION_KEY, "SystemManufacturer")?,
-            system_product: read(SYSTEM_INFORMATION_KEY, "SystemProductName")?,
-        })
-    }
-
-    fn device_identities(&self, profile: &Profile) -> Result<bool, Fault> {
-        let set = DeviceSet::present()?;
-        let (mut usb, mut codec) = (false, false);
-        for index in 0..MAXIMUM_DEVICES as u32 {
-            let Some(device) = set.device(index)? else {
-                return Ok(false);
-            };
-            if !usb {
-                usb = super::matches_usb(profile, &set.instance_id(&device)?);
-            }
-            if !codec && let Some(ids) = set.hardware_ids(&device)? {
-                codec = super::matches_codec(profile, ids.iter().map(String::as_str));
-            }
-            if usb && codec {
-                return Ok(true);
-            }
-        }
-        Err(invalid())
-    }
-
-    fn competing_controller(&self) -> Result<bool, Fault> {
-        let names = process_names()?;
-        if COMPETING_PROCESSES
-            .iter()
-            .any(|competing| names.iter().any(|name| eq_ci(name, competing)))
-        {
-            return Ok(true);
-        }
-        // Managed `HasCompetingService`, with its display-name alias.
-        let manager = Service::manager()?;
-        if let Some(service) = manager.open("RazerSynapseService", SERVICE_QUERY_STATUS)?
-            && service.running()?
-        {
-            return Ok(true);
-        }
-        let mut name = vec![0u16; 2048];
-        let mut length = name.len() as u32;
-        // SAFETY: the display name is terminated and the buffer is writable.
-        if unsafe {
-            GetServiceKeyNameW(
-                manager.0,
-                wide("Razer Synapse Service").as_ptr(),
-                name.as_mut_ptr(),
-                &mut length,
-            )
-        } == 0
-        {
-            // SAFETY: reads this thread's last-error value.
-            return match unsafe { GetLastError() } {
-                ERROR_SERVICE_DOES_NOT_EXIST => Ok(false),
-                error => Err(Fault::Win32(error)),
-            };
-        }
-        let key = terminated(name.get(..length as usize + 1).ok_or_else(invalid)?)?;
-        Ok(manager
-            .open(&key, SERVICE_QUERY_STATUS)?
-            .map(|service| service.running())
-            .transpose()?
-            .unwrap_or(false))
-    }
-
-    fn native_component(&self) -> NativeComponent {
-        match component_path().map(|path| open_verified_component(&path)) {
-            Ok(Ok(_)) => NativeComponent::Verified,
-            Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => NativeComponent::Missing,
-            _ => NativeComponent::Incompatible,
-        }
-    }
-
-    fn running_service_binary(&self, service: &str) -> Result<Option<String>, Fault> {
-        let manager = Service::manager()?;
-        let Some(service) = manager.open(service, SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS)?
-        else {
-            return Ok(None);
-        };
-        let binary = normalize_service_binary(&service.image_path()?);
-        Ok((!binary.is_empty() && running_from(&service, &binary)?).then_some(binary))
-    }
-
-    fn driver_inventory(&self) -> Result<Vec<Node>, Fault> {
-        let set = DeviceSet::present()?;
-        let mut nodes = Vec::new();
-        for index in 0..MAXIMUM_DEVICES as u32 {
-            let Some(device) = set.device(index)? else {
-                return Ok(nodes);
-            };
-            let id = set.instance_id(&device)?;
-            let ids = devnode_hardware_ids(device.DevInst)?;
-            if !relevant(&id, &ids) {
-                continue;
-            }
-            let (mut status, mut problem) = (0, 0);
-            // SAFETY: both outputs are writable.
-            if unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, device.DevInst, 0) }
-                != CR_SUCCESS
-            {
-                return Err(invalid());
-            }
-            let published = devnode_string(device.DevInst, &DEVPKEY_Device_DriverInfPath)?;
-            nodes.push(Node {
-                id,
-                parent: devnode_string(device.DevInst, &DEVPKEY_Device_Parent)?,
-                hardware_ids: ids,
-                status,
-                problem,
-                store_inf: if published.is_empty() {
-                    String::new()
-                } else {
-                    resolve_store_inf(&published)?
-                },
-            });
-        }
-        Err(invalid())
-    }
-}
-
-impl PackageFiles for Windows {
-    fn file_exists(&self, path: &str) -> bool {
-        std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
-    }
-
-    fn catalogs(&self, root: &str) -> Result<Vec<String>, Fault> {
-        paths::ensure_protected_components(root, is_reparse_point).map_err(|_| invalid())?;
-        let mut catalogs = Vec::new();
-        for entry in std::fs::read_dir(root).map_err(|error| io_fault(&error))? {
-            let entry = entry.map_err(|error| io_fault(&error))?;
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
-            if paths::ends_with_ci(name, ".cat")
-                && entry
-                    .file_type()
-                    .map_err(|error| io_fault(&error))?
-                    .is_file()
-            {
-                catalogs.push(paths::combine(root, name));
-            }
-        }
-        Ok(catalogs)
-    }
-
-    fn verify_catalog_members(&self, catalog: &str, members: &[&str]) -> Result<String, Fault> {
-        verify_catalog_members(
-            catalog,
-            members,
-            &[MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER],
-        )
-        .map_err(|error| io_fault(&error))
-    }
-}
-
-/// The Toolhelp parent of a process (managed `ReadCurrentParentId`).
+/// The Toolhelp parent of a process (managed `ReadCurrentParentId`): the
+/// first matching entry decides, and a walk that ends without one is `None`.
 pub(crate) fn parent_of(process_id: u32) -> Option<u32> {
-    // SAFETY: a process snapshot of the whole system.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return None;
-    }
-    let _owned = OwnedHandle(snapshot);
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: the snapshot is open and the entry's size is set.
-    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
-    let mut examined = 0;
-    while more && examined < 65_536 {
-        examined += 1;
-        if entry.th32ProcessID == process_id {
-            return (entry.th32ParentProcessID != 0).then_some(entry.th32ParentProcessID);
+    let mut parent = None;
+    visit_processes(|entry| {
+        if entry.th32ProcessID != process_id {
+            return true;
         }
-        // SAFETY: as above.
-        more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
-    }
-    None
+        parent = Some(entry.th32ParentProcessID).filter(|id| (1..=i32::MAX as u32).contains(id));
+        false
+    });
+    parent
 }
 
 /// The full image path of a process, when it can be queried.
 pub(crate) fn image_of(process_id: u32) -> Option<String> {
     process_image(process_id).ok().flatten()
 }
+
+#[cfg(test)]
+mod tests;

@@ -21,7 +21,7 @@ pub mod key_input;
 #[cfg(feature = "lighting-input")]
 pub mod lighting_input;
 mod process_query;
-mod process_snapshot;
+pub mod process_snapshot;
 #[cfg(feature = "lighting-reactive-input")]
 pub mod reactive_input;
 pub mod snap_tap;

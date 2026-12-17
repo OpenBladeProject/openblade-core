@@ -164,7 +164,6 @@ agent-performance-shortcut-v1 = [
 agent-thx-audio-v1 = [
     "native-agent-entry-compile-check",
     "driver-api-trust",
-    "windows-sys/Win32_System_Diagnostics_ToolHelp",
 ]
 native-agent-entry-compile-check = ["windows-sys/Win32_System_RemoteDesktop"]
 cpu-worker-fixture = []
