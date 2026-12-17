@@ -1,23 +1,26 @@
-# Native Agent THX audio (stage 1: reads)
+# Native Agent THX audio (stage 2: reads and explicit writes)
 
 The managed Session Agent serves THX audio to the Tray over the current-user
 Audio IPC (`SessionAudioPipeServer`, pipe `OpenBlade.Session.Audio.v2`,
 protocol 2) and runs every vendor call in an isolated helper process
 (`ThxAudioHelperProcessClient`, `ThxAudioHelperHost`, `ThxAudioHelperCommand`).
-The native Agent candidate builds the read side of that endpoint with
-`agent-thx-audio-v1`. The feature is off by default. Its build records the
-marker `session-thx-audio-v1`, and both package readers
+The native Agent candidate builds that endpoint with `agent-thx-audio-v1`.
+The feature is off by default. Its build records the marker
+`session-thx-audio-v1`, and both package readers
 (`native_package::capabilities` and `NativeArtifact.Inspect`) refuse an image
 that carries the feature or the marker by name until a packaging stage admits
 it (the `WindowsNativeEpochTests` row covers the managed reader). No stage
 selects it yet.
 
-Stage 1 serves discovery, Read and Connect for the exact admitted models with
-managed admission, and answers every mutation as managed answers it for a
-stack that allows reads only. The Tray-facing Audio IPC is unchanged: no
-member, operation or protocol version is new, no firmware command is added,
-and nothing writes an audio setting. See [THX audio](thx-audio.md) for the
-managed integration and its model scope.
+Stage 1 served discovery, Read and Connect. Stage 2 adds the five explicit
+typed writes the Tray sends, `setSpatial`, `setEqualizer`, `selectPreset`,
+`setEnhancement` and `applyApplicationProfile`, with managed's gate and
+outcomes, for exactly the stacks managed admits writes for: the V4 `rznb12`
+stack on RZ09-0581 and the V4 `rznb11` stack on RZ09-0528 and RZ09-0530. The
+Tray-facing Audio IPC is unchanged: no member, operation or protocol version
+is new, no firmware command is added, and nothing writes an audio setting on
+its own. See [THX audio](thx-audio.md) for the managed integration and its
+model scope.
 
 Native paths, all under
 `tools/openblade-windows-host/src/session_native/thx_audio/`:
@@ -30,8 +33,8 @@ Native paths, all under
   validation and the 64 KiB frame) and the typed messages.
 - `dispatcher.rs`: managed `SessionAudioRequestDispatcher` for explicit
   requests: discovery is admission only, Read and Connect go to the helper
-  client, and mutations pass the dispatcher's own checks first. The confirmed
-  map and the mutation pause follow managed.
+  client, and a write passes the dispatcher's own checks before it becomes a
+  helper request. The confirmed map and the write pause follow managed.
 - `admission.rs`, `admission/driver_api.rs`, `admission/windows.rs`: managed
   `ThxAudioCompatibility`, `WindowsThxAudioAdmissionSource.Check` and
   `WindowsThxDriverApiDiscovery` for the V4 stacks. `windows.rs` holds the
@@ -39,10 +42,14 @@ Native paths, all under
   file) and builds in tests too; `windows/host.rs` composes them with the
   registry, SCM, driver-store and catalog reads of `driver_trust::windows`.
   These two are the only parts that read Windows.
-- `helper.rs`, `helper/client.rs`, `helper/command.rs`,
-  `helper/system_effects.rs`, `helper/windows.rs`: the helper. The client
-  starts, bounds and retires one helper at a time; the command runs inside the
-  helper; `system_effects.rs` is managed `ReadSystemEffectsDisabled`'s
+- `helper.rs`, `helper/client.rs`, `helper/command.rs`, `helper/curves.rs`,
+  `helper/system_effects.rs`, `helper/vendor_json.rs`, `helper/windows.rs`:
+  the helper. `helper.rs` is managed `ThxAudioHelperRequest` and
+  `ThxAudioHelperResponse` and the readback match; the client starts, bounds
+  and retires one helper at a time; the command runs inside the helper;
+  `curves.rs` is managed's factory equalizer curves; `vendor_json.rs` reads
+  the vendor client's values and writes a gain or level as .NET writes a
+  double; `system_effects.rs` is managed `ReadSystemEffectsDisabled`'s
   matching; `windows.rs` is the process, pipe, job, vendor client loader and
   the Windows suppliers.
 - `profiles.rs`: managed `ThxAudioApplicationProfileCatalog` (231 rows,
@@ -59,7 +66,7 @@ read-only default output observation.
 
 - **Endpoint.** Frames are an `i32` little-endian length of 1 to 65,536 and
   a UTF-8 JSON body. A frame is read within 2 s and a reply written within
-  2 s. Discovery, Read and Connect have 10 s and mutations 15 s; a stop, the
+  2 s. Discovery, Read and Connect have 10 s and writes 15 s; a stop, the
   deadline or origin loss cancels the dispatch, waits for it to end and writes
   no reply. A malformed frame, a refused peer or a response that fails
   managed validation closes the connection without a reply, as managed does.
@@ -72,14 +79,15 @@ read-only default output observation.
   pinned native client (`ThxV4Native_v1.1.1.0.dll`, the downloaded artifact's
   exact size and SHA-256, held without write or delete sharing, every path
   component from the drive root refused if it is a link or reparse point), and
-  the
-  installed service and APO API packages bound to present SWC devnodes under
-  the exact codec, each verified against exactly one top-level DriverStore
-  catalog under the Microsoft Windows Hardware Compatibility Publisher, and
-  the running service binary. Package builds are observations: their catalog
-  identities and the service path form the driver stack identity, which
-  changes after an update, and no build is allowlisted (AGENTS.md, API-based
-  driver compatibility). An admitted V4 stack reports `AvailableReadOnly`.
+  the installed service and APO API packages bound to present SWC devnodes
+  under the exact codec, each verified against exactly one top-level
+  DriverStore catalog under the Microsoft Windows Hardware Compatibility
+  Publisher, and the running service binary. Package builds are observations:
+  their catalog identities and the service path form the driver stack
+  identity, which changes after an update, and no build is allowlisted
+  (AGENTS.md, API-based driver compatibility). Each profile carries managed's
+  `MutationAllowed`; all three V4 profiles admit writes, so an admitted V4
+  stack reports `Available`.
 - **Helper.** A helper is this Agent image started with exactly
   `--thx-audio-helper <pipe> <parent>`; the entry checks the arguments first,
   a helper never acquires the Agent origin, and no other argument selects
@@ -92,67 +100,118 @@ read-only default output observation.
   is used; this order holds whether or not the client tracks its security
   context dynamically. The helper restricts its DLL search to System32,
   connects at identification level within 5 s, and requires that the pipe
-  server is its Toolhelp parent and runs its own image. Each request has 8 s.
-  A timeout, cancellation, malformed or invalid reply, or abnormal exit
-  terminates the helper's whole job, as managed
+  server is its Toolhelp parent and runs its own image. The pipe carries
+  managed's line protocol: one `ThxAudioHelperRequest` line (`operation`
+  first, then the request's members, `version` and `endpoint`) and one
+  `ThxAudioHelperResponse` line back, each bounded at 64 KiB. A read has 8 s
+  and a write 12 s. A timeout, cancellation, malformed or invalid reply, or
+  abnormal exit terminates the helper's whole job, as managed
   `Kill(entireProcessTree: true)` does, and confirms its exit; any other
   non-success closes it gracefully within 2 s. A helper whose exit cannot be
   confirmed blocks every later request until it is seen to have exited.
 - **Reads.** The helper reruns full admission for every request and loads the
-  vendor client only when a read reaches it. Each output is registered once
+  vendor client only when a request reaches it. Each output is registered once
   per helper as `{"productId":…,"endpointId":…}` and unregistered on exit in
   registration order. The first read of each V4 stack identity reads both
   outputs, as the recovered 1621 pairing check requires, without a build
   selector. A changed model or stack identity refuses the request with
   managed's "Connect again" error and ends the helper, so no registration or
   read survives an update. State follows managed `ReadState`: the RZ09-0581
-  speakers show seven bands, levels round half away from zero, the
-  application catalog lists what the vendor's preset list offers, and every
-  vendor value is bounded as managed bounds it. After a successful read the
-  helper observes `systemEffectsDisabled` for the requested output only, as
-  managed `WindowsThxActiveOutput.ReadSystemEffectsDisabled` does: the
-  multimedia and console default render endpoints must be the same active
-  device whose THX product and endpoint properties name this product and
-  output, and its `FxProperties` value `{1da5d803-…},5` in the 64-bit
-  registry reads 0 or 1. Anything else, or any failure, is `null`. This is a
-  Core Audio and registry read; it activates no audio control interface.
-- **Mutations.** A mutation is parsed and validated as managed validates it
-  and passes the dispatcher's checks (a confirmed read of that output, no
-  pause, the preset and application profile from that read). The helper
-  client then runs a fresh admission and answers `Unavailable` with
-  "This THX stack requires model-specific write validation.", or the
-  admission's own refusal, and retires an active helper as managed does after
-  a non-success. No mutation reaches a helper or the vendor client.
+  speakers show seven bands, levels round half away from zero, every vendor
+  value is bounded as managed bounds it, and a writable stack publishes the
+  factory preset curves and application profiles (`Available` when the
+  vendor's preset list offers a catalog preset, else `Unavailable`). After a
+  successful read the helper observes `systemEffectsDisabled` for the
+  requested output only, as managed
+  `WindowsThxActiveOutput.ReadSystemEffectsDisabled` does: the multimedia and
+  console default render endpoints must be the same active device whose THX
+  product and endpoint properties name this product and output, and its
+  `FxProperties` value `{1da5d803-…},5` in the 64-bit registry reads 0 or 1.
+  Anything else, or any failure, is `null`. This is a Core Audio and registry
+  read; it activates no audio control interface.
+- **Writes, in the dispatcher.** A write is parsed and validated as managed
+  validates it, then needs a confirmed read of that output with no write
+  pause, and for `setEqualizer` an available switch, for `selectPreset` the
+  preset, and for `applyApplicationProfile` the profile and mode from that
+  read. `setSpatial` and `setEqualizer` become helper `setProperty` requests
+  for `spatial_enabled` and `eq_enabled`; the others keep their members.
+- **Writes, in the helper.** In managed `Execute` order: fresh admission;
+  the exact product; a writable profile ("This THX stack requires
+  model-specific write validation."); a stack identity; for `selectPreset`,
+  seven gains on RZ09-0581 speakers and ten elsewhere; the registered
+  identity; this helper's both-endpoint read of the current stack identity
+  ("Read both THX endpoints before controlling this driver stack."); the
+  vendor client; registration and service status. Then a second fresh
+  admission must still be available and writable for the same model and
+  stack, and a full read of the output must succeed. Only then may a setter
+  run:
+  - `setProperty` calls `SetProperty(device, id, "true" | "false", null)`,
+    even when the value already matches.
+  - `selectPreset` maps `voice` to the vendor's `podcast`, needs the preset in
+    the vendor's list, does nothing if the preset is selected and every band
+    is within 0.0001 dB, else selects the preset when it differs and sets all
+    ten `eq_band_N_gain_db` values as `Float` (RZ09-0581 speakers get three
+    leading zero bands).
+  - `setEnhancement` sets the switch when it differs, then, when enabling
+    with a level, the 0..1 level as `Float` when it differs by more than
+    1e-6.
+  - `applyApplicationProfile` resolves the catalog preset, needs it in the
+    vendor's list, turns spatial audio on when it is off, and selects the
+    preset when it is not selected.
+
+  Gains and levels are written as System.Text.Json writes a double: shortest
+  round-trip digits, `1E-05` below 0.0001, `-0` for negative zero. The
+  vectors pin these texts. A setter that returns `false` stops the sequence:
+  "The THX mutation was not acknowledged." The sequence is followed by a full
+  readback without the advisory Windows-effects call; it must show the
+  requested value ("The THX mutation could not be confirmed by readback."
+  otherwise). A preset or profile the vendor does not list fails before any
+  setter runs. From the first possible submission on, every fault is
+  `Indeterminate` ("THX mutation readback failed: …"). Any non-success ends
+  the helper.
+- **Uncertain writes.** A write that times out or is canceled is
+  `Indeterminate` with "The THX helper timed out after a possible mutation.
+  Read state before retrying."; a crash, malformed or invalid reply, or
+  abnormal exit is `Indeterminate` with "The THX helper ended after a possible
+  mutation: …"; a non-success whose helper exit cannot be confirmed is
+  `Indeterminate` and blocks THX audio until that helper exits. The client
+  holds no copy of a request, so nothing is sent again. The dispatcher then
+  clears the output's confirmed state (both outputs when admission is no
+  longer available) and pauses writes and Connect until an explicit Read
+  succeeds; Connect confirms but never clears the pause. A successful write
+  keeps the previous `systemEffectsDisabled`, which only reads refresh.
 
 ## Deliberate differences from managed
 
-- **Writes are not admitted.** Managed profiles allow mutations; stage 1
-  forces every profile read-only (`Profile::MUTATION_ALLOWED`), so an admitted
-  stack reports `AvailableReadOnly`, application profiles are `ObservedOnly`,
-  and factory preset curves are empty, as managed reports a read-only stack.
-  Managed would start a helper for a mutation; stage 1 refuses it in the
-  client without one.
 - **Legacy THX is not served.** RZ09-0482, RZ09-0483 and RZ09-0484 pass host
   and controller admission and then report `LegacyComponentsUnavailable` with
-  "This native Session Agent does not serve the legacy THX backend yet."
+  "This native Session Agent does not serve the legacy THX backend yet." Their
+  profiles keep managed's `MutationAllowed`, but no request reaches a helper.
 - **No automation.** Nothing dispatches an automatic request, and
-  `applicationAutomationPaused` is always `false`.
+  `applicationAutomationPaused` is always `false`. An application profile is
+  applied only by an explicit Tray request.
 - **No base-audio proof.** Discovery never carries the `baseAudio`
   diagnostic proof. Managed attaches it on RZ09-0528, RZ09-0530 and
   RZ09-0581 from `WindowsThxBaseAudioAdmission` through the dispatcher's
-  sanitizer; it is diagnostic only and gates no read, but the Tray shows a
-  native Agent's discovery without it. Porting it needs the pinned
+  sanitizer; it is diagnostic only and gates no read or write, but the Tray
+  shows a native Agent's discovery without it. Porting it needs the pinned
   `ThxBaseAudioPackage` recipe, the inbox servicing-catalog trust and the
   managed inventory digest and redaction rules, which are left to the THX setup
   stage.
-- **The helper protocol is private.** One `{"version":2,"endpoint":N}` line
-  per read and one `ThxAudioHelperResponse`-shaped line back, bounded at
-  64 KiB in bytes rather than UTF-16 units. Managed's typed mutation lines
-  have no counterpart.
+- **The helper line reader is stricter.** The native helper writes and reads
+  managed's request lines byte for byte (the vectors compare them), and
+  refuses what managed refuses: a foreign version, a member the request does
+  not declare, a missing member (a nullable one included), a discriminator
+  that is not first, and every request `Validate` refuses. Managed's reader
+  uses `JsonSerializerDefaults.Web`, so it also accepts member names in another
+  case and numbers in quotes; the native reader refuses those. Only the
+  helper's own parent writes this pipe, and neither client writes such a
+  line. The bound is 64 KiB in bytes rather than UTF-16 units.
 - **JSON text.** Replies are written by `serde_json`, not System.Text.Json:
   member order matches, but whole doubles are written with a fraction
   (`1.0`) and non-ASCII text is not escaped. Both read identically, which the
-  vectors compare.
+  vectors compare. Values passed to the vendor client and request lines use
+  .NET's text exactly.
 - **Failures as results.** The helper client reports every failure as a
   result, as the managed client does, so managed's dispatcher handlers for a
   throwing worker have no counterpart. Error texts name the managed exception
@@ -165,15 +224,42 @@ Each vector file is recorded from the real managed code under
 
 - `session-audio-vectors.json` (`SessionAudioNativeVectorTests`): 34 request
   bodies through `SessionAudioIpcCodec.ReadRequestAsync`, 19 response bodies
-  through `ReadResponseAsync`, and 11 request sequences (44 steps) through the
+  through `ReadResponseAsync`, and 20 request sequences (89 steps) through the
   real `SessionAudioRequestDispatcher` with a scripted admission and worker,
-  covering the discovery availability matrix, confirmation, the mutation
-  pause and the dispatcher's own refusals.
+  covering the discovery availability matrix, confirmation, every write
+  operation's helper request and outcome, readback mismatch and an
+  indeterminate helper result (the pause until an explicit Read), a write
+  after Connect only, invalidation of one or both outputs, and the
+  dispatcher's own refusals. Each step compares the exact helper request
+  lines.
 - `thx-helper-read-vectors.json` (`ThxAudioHelperNativeVectorTests`): 29 cases
   through the real `ThxAudioHelperCommand` over a scripted vendor client,
   admission and `readSystemEffectsDisabled` supplier (including one that
   throws), recording each response line and the registration and supplier
   calls.
+- `thx-helper-write-vectors.json` (`ThxAudioHelperWriteNativeVectorTests`): 51
+  cases through the real `ThxAudioHelperCommand` over a stateful scripted
+  vendor client whose setters change what later reads return, recording each
+  response line and every admission, registration, getter, setter (with its
+  value text and type) and selection call: each operation's success and
+  skipped setters, the gain and level texts, gain counts per model and output,
+  unknown presets and executables, refused, ignored and throwing setters and
+  selections, readback faults, a fault in the pre-write read, a read-only
+  stack, a write before or without the endpoint probe, an identity change
+  before the write and at the second admission (stack, model, competing
+  controller, withdrawn write admission), an unavailable admission, a service
+  that is not ready, successive writes on one helper, and invalid lines.
+- `thx-helper-client-vectors.json` (`ThxAudioHelperClientNativeVectorTests`):
+  20 cases through the real `ThxAudioHelperProcessClient` over scripted
+  children (100 ms read and 150 ms write bounds), recording every result and
+  every start, assignment, exchange line, close, exit confirmation and
+  termination: writes reusing the read's helper, a write timeout that is never
+  resent, a read timeout, a crash, abnormal and clean exits as a write is
+  answered, invalid answers, a read-only answer, the helper's own
+  indeterminate answer and refusal, unconfirmed exits after a write and a
+  read, a graceful close that falls back to termination, unconfirmed
+  termination after a timeout and a crash, and start and containment
+  failures.
 - `thx-application-profile-catalog.json`
   (`ThxAudioApplicationProfileCatalogNativeVectorTests`): every managed
   catalog row in ordinal order and `MaximumProfiles`. The Rust rows must equal
@@ -183,16 +269,22 @@ Each vector file is recorded from the real managed code under
 Managed `Check` and `WindowsThxDriverApiDiscovery.Evaluate` read Windows or
 the file system directly, so their order, messages and binding rules are
 ported as Rust unit tests over a scripted host and in-memory package files
-rather than recorded. The helper client is tested over scripted children:
-start and containment failures, crash, hang, cancellation, malformed and
-abnormal replies, the unresolved-child block, mutation refusal and shutdown.
-The helper command is tested for malformed and oversized lines, parent loss
-(EOF), a client that cannot be loaded, a vendor fault mid-read and a new
-helper after an update. None of these tests starts a process or loads the
-vendor client. The Win32 primitives of `admission/windows.rs` build in tests,
-and a few read-only tests run them on the runner: the Toolhelp walk to its
-`ERROR_NO_MORE_FILES` end, and this process's parent and image. The shared
-pipe has a test that a second first-instance create of a name fails.
+rather than recorded. Native tests add: a hung write bounded by the 12 s
+write timeout and never resent; a write canceled by a stop; a write whose
+helper dies, for each fault kind; the dispatcher over the real client, where
+a write lost with its helper pauses writes and Connect without starting a
+helper until an explicit Read; a parent lost while the helper answers a write,
+which ends the helper with its devices unregistered and the queued write not
+run; a fault in the setter sequence before its first setter, which is
+indeterminate; managed member order for every request kind; and the .NET
+double text. The helper command is also tested for malformed and oversized
+lines, parent loss (EOF), a client that cannot be loaded, a vendor fault
+mid-read and a new helper after an update. None of these tests starts a
+process, loads the vendor client or calls a setter on a device. The Win32
+primitives of `admission/windows.rs` build in tests, and a few read-only tests
+run them on the runner: the Toolhelp walk to its `ERROR_NO_MORE_FILES` end,
+and this process's parent and image. The shared pipe has a test that a second
+first-instance create of a name fails.
 
 CI runs the role's tests alone (`session_native::thx_audio`, `driver_trust`,
 `native_package`, `feature_lifetime`), checks the installed Agent build alone
@@ -203,19 +295,37 @@ and beside every other Agent role, and lints both.
 Nothing in `admission/windows/host.rs` or `helper/windows.rs` has run on a
 laptop: the SetupAPI and configuration manager inventory, the SCM service
 binary, the helper process, its pipe, job and parent checks, the vendor client
-load and calls, and the default output and `FxProperties` reads. Before a
-packaging stage admits the feature, an attended run on RZ09-0581, RZ09-0528
-and RZ09-0530 with their THX stacks installed needs to confirm discovery's
-availability, a read of both outputs with `systemEffectsDisabled`, refusal
-while Synapse runs, a fresh read after a THX driver update, and that no helper
-outlives the Agent. Reads change no audio setting, so this needs no write
-authorization.
+load and calls (the setters included), and the default output and
+`FxProperties` reads. The setter ABI follows managed `ThxAudioNativeAdapter`
+(`SetProperty(device, id, value, type)` with a null type for a switch, and
+`SelectPreset(device, group, preset)`, cdecl, UTF-8, one-byte boolean
+result); no native setter has been called. RZ09-0528, RZ09-0530 and the
+recovered 1621 runtime stay experimental under the managed integration's own
+terms.
+
+Before a packaging stage admits the feature, an attended run on RZ09-0581,
+RZ09-0528 and RZ09-0530 with their THX stacks installed, with the user's
+authorization for these reversible audio writes, needs to confirm:
+
+1. Reads: discovery's availability, a read of both outputs with
+   `systemEffectsDisabled`, refusal while Synapse runs, a fresh read after a
+   THX driver update, and that no helper outlives the Agent.
+2. Baseline: Read both outputs and save each one's spatial switch, equalizer
+   switch, selected preset and gains, sound normalization (speakers) and
+   voice clarity with their levels, and the selected native profile.
+3. One value at a time, per output: send one write through the Tray (spatial
+   off or on, equalizer switch, a different preset with its curve, one
+   enhancement level, an application profile), confirm the reply's state and
+   a fresh Read show it, then restore the saved value with the same typed
+   write (the saved preset with its saved gains; for an application profile,
+   the saved preset and spatial switch) and confirm the restoration by Read.
+   RZ09-0581 speakers take seven gains.
+4. If a write is indeterminate or a restoration cannot be confirmed, stop
+   writing, Read, record the state and report it; do not repeat the write.
 
 ## Later stages
 
-Writes (managed `SetProperty` and `SelectPreset` with readback), profile
-automation, the legacy COM backend and the base-audio diagnostic proof are not
-implemented. Their seams are the `Vendor` trait (read calls only),
-`HelperRequest::Mutation` and the client's in-process refusal,
-`Profile::MUTATION_ALLOWED`, the dispatcher's explicit-only dispatch, and the
-dispatcher's discovery response for `baseAudio`.
+Profile automation, the legacy COM backend and the base-audio diagnostic
+proof are not implemented. Their seams are the dispatcher's explicit-only
+dispatch and `applicationAutomationPaused`, the legacy profiles' refusal in
+admission, and the dispatcher's discovery response for `baseAudio`.
