@@ -344,6 +344,93 @@ public sealed class Blade18DefaultFnInputStateTests
         Assert.Equal(FunctionRowInputPhase.Down, down?.Phase);
     }
 
+    // Windows never sets the async key-down bit for a key a low-level hook
+    // swallowed, so the hook sees a consumed press's repeats as fresh downs.
+    [Theory]
+    [InlineData(0x3B, false, null)]
+    [InlineData(0x19, false, null)]
+    [InlineData(0x3D, false, FunctionRowInputPhase.Repeat)]
+    [InlineData(0x48, true, FunctionRowInputPhase.Repeat)]
+    public void SwallowedRepeatsWithoutTheHeldBitStayOnePress(
+        uint scanCode,
+        bool extended,
+        FunctionRowInputPhase? repeatPhase)
+    {
+        var state = new Blade18DefaultFnInputState();
+        Assert.True(ProcessDown(state, scanCode, extended, true, out Blade18DefaultFnInputEvent? down));
+        Assert.Equal(FunctionRowInputPhase.Down, down?.Phase);
+
+        for (int repeat = 0; repeat < 3; repeat++)
+        {
+            Assert.True(Process(
+                state,
+                scanCode,
+                extended,
+                keyDown: true,
+                keyWasAlreadyDown: false,
+                functionHeld: true,
+                admitted: true,
+                out Blade18DefaultFnInputEvent? repeated));
+            Assert.Equal(repeatPhase, repeated?.Phase);
+        }
+
+        Assert.True(Process(
+            state,
+            scanCode,
+            extended,
+            keyDown: false,
+            keyWasAlreadyDown: false,
+            functionHeld: true,
+            admitted: true,
+            out Blade18DefaultFnInputEvent? up));
+        Assert.Equal(down?.Action, up?.Action);
+        Assert.Equal(FunctionRowInputPhase.Up, up?.Phase);
+    }
+
+    [Fact]
+    public void SwallowedPressStaysSwallowedAfterFnReleaseAndActsOnRelease()
+    {
+        var state = new Blade18DefaultFnInputState();
+        Assert.True(ProcessDown(state, 0x19, functionHeld: true, out _));
+
+        Assert.True(Process(
+            state,
+            0x19,
+            extended: false,
+            keyDown: true,
+            keyWasAlreadyDown: false,
+            functionHeld: false,
+            admitted: true,
+            out Blade18DefaultFnInputEvent? repeat));
+        Assert.Null(repeat);
+        Assert.True(ProcessUp(state, 0x19, out Blade18DefaultFnInputEvent? up));
+        Assert.Equal(
+            new Blade18DefaultFnInputEvent(0x19, Blade18DefaultFnAction.Performance, FunctionRowInputPhase.Up),
+            up);
+    }
+
+    [Fact]
+    public void CanceledSwallowedPressDoesNotActAgainOnItsRepeat()
+    {
+        var state = new Blade18DefaultFnInputState();
+        Assert.True(ProcessDown(state, 0x3B, functionHeld: true, out _));
+
+        state.Cancel();
+
+        Assert.True(Process(
+            state,
+            0x3B,
+            extended: false,
+            keyDown: true,
+            keyWasAlreadyDown: false,
+            functionHeld: true,
+            admitted: true,
+            out Blade18DefaultFnInputEvent? repeat));
+        Assert.Null(repeat);
+        Assert.True(ProcessUp(state, 0x3B, out Blade18DefaultFnInputEvent? up));
+        Assert.Null(up);
+    }
+
     [Fact]
     public void UnknownScanCodePassesThroughWithoutLatch()
     {

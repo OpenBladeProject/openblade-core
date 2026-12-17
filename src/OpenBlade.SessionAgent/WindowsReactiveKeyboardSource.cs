@@ -789,11 +789,23 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                     // check made before suppressing it ties it to the laptop.
                     if (blade18Event is { } confirmed)
                     {
-                        EmitAndRouteConfirmedBlade18Shortcut(
-                            confirmed,
-                            extendedKey,
-                            owner.reportBlade18FnDiagnostic,
-                            owner.ConfirmBlade18Input);
+                        try
+                        {
+                            EmitAndRouteConfirmedBlade18Shortcut(
+                                confirmed,
+                                extendedKey,
+                                owner.reportBlade18FnDiagnostic,
+                                owner.ConfirmBlade18Input);
+                        }
+                        catch (Exception exception)
+                        {
+                            // An exception must not unwind out of the hook.
+                            // Drop the press's action; the key stays swallowed.
+                            owner.CancelBlade18Input();
+                            Trace.TraceError(
+                                "Default Fn layer action routing failed: {0}",
+                                exception.GetType().Name);
+                        }
                     }
                     return 1;
                 }

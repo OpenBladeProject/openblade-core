@@ -65,13 +65,11 @@ internal sealed class Blade18DefaultFnInputState
             return released.Consume;
         }
 
-        if (!keyWasAlreadyDown)
-        {
-            // A fresh physical down proves any old latch for this identity is
-            // stale. Choose again from the current Fn and admission state.
-            activePresses.Remove(key);
-        }
-        else if (activePresses.TryGetValue(key, out ActivePress repeated))
+        // Windows never sets the async key-down bit for a key a low-level hook
+        // swallowed, so a consumed press's own repeats look like fresh downs.
+        // Only its release ends a consumed press.
+        if (activePresses.TryGetValue(key, out ActivePress repeated)
+            && (keyWasAlreadyDown || repeated.Consume))
         {
             if (repeated.Consume
                 && !repeated.Canceled
@@ -81,6 +79,13 @@ internal sealed class Blade18DefaultFnInputState
             }
 
             return repeated.Consume;
+        }
+
+        if (!keyWasAlreadyDown)
+        {
+            // A fresh physical down of a passed-through key proves its old
+            // latch is stale. Choose again from the current Fn and admission state.
+            activePresses.Remove(key);
         }
 
         if (!TryMap(scanCode, extended, out Blade18DefaultFnAction action))
