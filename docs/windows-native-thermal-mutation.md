@@ -1600,7 +1600,9 @@ A Service built with `service-performance-shortcut-v1` serves
 `CyclePerformanceShortcutAsync` and `SetPerformanceShortcutPreviewAsync`. The
 feature implies `service-fan-mutation-v2`, so a cycle under manual fans uses
 managed's Stored reply. It adds no firmware command: every destination a
-cycle selects is one of the preset recipes and the Custom recipe above.
+cycle selects is one of the preset recipes and the Custom recipe above. The
+native Agent sends them from its performance-shortcut role
+([Native Agent performance shortcuts](windows-native-agent-performance-shortcut.md)).
 
 A cycle is an explicit performance request whose override is staged inside
 `RequestPermit::resolve`, after the fresh 07/8C class and 0D/82 reading and

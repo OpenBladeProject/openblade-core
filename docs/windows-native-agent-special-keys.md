@@ -187,8 +187,9 @@ overrides. Nothing else queues a press.
 
 - **The default Fn+P and function-row inputs of the RZ09-0581.** The Raw HID
   decoders that publish the performance shortcut, the default Game mode and
-  microphone keys, and the function row are other roles'. Only the five special
-  keys are decoded here.
+  microphone keys, and the function row are other roles'. The performance
+  shortcut is [its own role](windows-native-agent-performance-shortcut.md).
+  Only the five special keys are decoded here.
 - **Local actions.** Every action that is not a Service request is a known gap
   and fails with a fixed notice, with no effect, as a managed effect that throws
   does: typed shortcuts and text, mouse, media keys, launching an application
