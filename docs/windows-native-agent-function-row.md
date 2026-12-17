@@ -148,7 +148,8 @@ both read:
 - It decodes only through `special_keys::fn_report`: a report with id `04`
   from RZ09-0581 or RZ09-0528 sets Fn, held when any byte after the id is
   `0A` or `0B` (`SynapseRazerKeyReport.IsFunctionHeld`: report 4 is an
-  unordered snapshot of held keys, and one longer than 64 bytes holds none). A
+  unordered snapshot of held keys; the sink keeps the first 64 bytes of a
+  report, as managed `ProcessHid` copies, and the decoder refuses longer). A
   function report shorter than three bytes makes Fn unknown, and an empty
   report or another id changes nothing, as `FunctionKeyObservation.Observe`
   does.
@@ -478,7 +479,7 @@ also verifies it:
 
 `tools/openblade-windows-host/tests/data/function-key-vectors.json` is
 recorded by `FunctionKeyObservationNativeVectorTests`, which also verifies it:
-eleven step sequences for each managed device kind, each a Raw HID report,
+fourteen step sequences for each managed device kind, each a Raw HID report,
 `assumeReleased` or `invalidate` on a fresh `FunctionKeyObservation`, with
 `Read()` after each step. The Agent test `function_key::tests::vectors`
 replays them on the native observer, `assumeReleased` once as a device change

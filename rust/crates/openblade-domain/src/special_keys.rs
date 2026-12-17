@@ -462,7 +462,9 @@ pub enum FnReport {
 
 /// Managed `SynapseRazerKeyReport`: the held Razer key IDs after a function
 /// report's id. Report 4 is an unordered snapshot, so a key may sit in any
-/// slot; a report longer than [`RAZER_KEY_REPORT_MAX`] holds none.
+/// slot. The decoder refuses a report longer than [`RAZER_KEY_REPORT_MAX`],
+/// as managed `IsReport` does; the Raw Input sink, like managed
+/// `ProcessHid`, hands it at most the first that many bytes of a report.
 fn razer_keys(report: &[u8]) -> &[u8] {
     match report {
         [FUNCTION_REPORT, keys @ ..] if report.len() <= RAZER_KEY_REPORT_MAX => keys,

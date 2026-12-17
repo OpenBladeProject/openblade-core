@@ -98,10 +98,13 @@ const ABORTED: Code = 995;
 /// A Raw Input device handle. Zero is no device: a packet from `SendInput`.
 type Device = usize;
 
-/// The most bytes of one Raw HID report an event carries: managed copies the
-/// whole Razer-key snapshot (`SynapseRazerKeyReport.MaximumLength`), because
-/// the Fn-layer decoders scan every slot of it.
-pub const REPORT_BYTES: usize = 64;
+/// The most bytes of one Raw HID report an event carries: the first ones of a
+/// longer report, as managed `ProcessHid` copies the whole Razer-key
+/// snapshot (`SynapseRazerKeyReport.MaximumLength`) because the Fn-layer
+/// decoders scan every slot of it. It is the decoders' own bound, so no
+/// report reaches them longer than they accept.
+pub const REPORT_BYTES: usize = openblade_domain::special_keys::RAZER_KEY_REPORT_MAX;
+const _: () = assert!(REPORT_BYTES <= u8::MAX as usize);
 
 /// The first bytes of one Raw HID report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

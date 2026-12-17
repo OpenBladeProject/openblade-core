@@ -1430,7 +1430,10 @@ fn the_names_are_resolved_once_for_all_subscribers() {
 #[test]
 fn a_report_keeps_its_first_bytes_only() {
     let long: Vec<u8> = (0..80).collect();
-    assert_eq!(Report::new(&long).bytes(), &long[..super::REPORT_BYTES]);
+    assert_eq!(super::REPORT_BYTES, 64);
+    assert_eq!(Report::new(&long).bytes(), &long[..64]);
+    assert_eq!(Report::new(&long[..64]).bytes(), &long[..64]);
+    assert_eq!(Report::new(&long[..65]).bytes(), &long[..64]);
     assert_eq!(Report::new(&[4, 10]).bytes(), [4, 10]);
     assert!(Report::new(&[]).bytes().is_empty());
 }

@@ -100,7 +100,8 @@ overrides. Nothing else queues a press.
   wanted; the observer is its own subscriber of the shared sink, which hands
   each packet to every subscriber before the next, so a keyboard report is
   decided against an Fn that has seen every earlier report. The keyboard's
-  function report (`04 0A ..` pressed, `04 00 ..` released) sets Fn. A new
+  function report sets Fn: held when any byte after the id is `0A` or `0B`,
+  because report 4 is an unordered snapshot of held keys. A new
   subscription starts with Fn released. A function report shorter than three
   bytes or a packet that failed to read makes Fn unknown until the next
   readable function report; a keyboard report, an empty report or another id
@@ -118,8 +119,9 @@ overrides. Nothing else queues a press.
   is unknown nothing is swallowed and no key is named, and Fn is unknown while
   no observer subscription runs, so the hook cannot act on a state nobody
   reports.
-- **Raw HID.** `fn_layer_trigger` names M3, M4 and M5 from function reports and
-  M1 and M2 from keyboard reports while Fn is held. These keys cannot be
+- **Raw HID.** `fn_layer_trigger` names M3, M4 and M5 from function reports,
+  wherever the snapshot holds them and in that order when it holds several,
+  and M1 and M2 from keyboard reports while Fn is held. These keys cannot be
   swallowed, so they are observe-only: the key still reaches Windows.
 - **The hook.** Fn+Page Up (M1) and Fn+Page Down (M2) are swallowed by a
   `WH_KEYBOARD_LL` hook, with managed's suppression latch (`Suppression::edge`:

@@ -362,6 +362,23 @@ fn the_fn_layer_names_m3_m4_and_m5_and_m1_with_fn() {
 }
 
 #[test]
+fn the_fn_layer_reads_a_later_slot_of_a_full_snapshot() {
+    // Report 4 is an unordered snapshot: Fn and an M key may sit in any slot,
+    // up to the last of 64 bytes, and travel through the shared sink.
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.bind(BIND_M4);
+    let mut snapshot = [0; 64];
+    snapshot[0] = 0x04;
+    snapshot[62] = 0xD3;
+    snapshot[63] = 0x0B;
+    rig.report(Device::Rz09_0581, &snapshot);
+    assert_eq!(rig.drained(), [Slot::M4]);
+    rig.report(Device::Rz09_0581, &FN_UP);
+    rig.report(Device::Rz09_0581, &[0x04, 0xD3, 0x0A]);
+    assert_eq!(rig.drained(), [Slot::M4]);
+}
+
+#[test]
 fn a_report_key_without_an_override_is_not_queued() {
     // M4 has no binding that overrides it on the RZ09-0581.
     let rig = Rig::new(Device::Rz09_0581, ALL);
