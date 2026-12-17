@@ -116,7 +116,31 @@ pub(in crate::session_native) async fn run(
     let transport = transport_thread::host("OpenBlade performance shortcuts", move || {
         transport(origin, stop, shortcuts, queued, session)
     });
-    let (input, transport) = tokio::join!(input, transport);
+    with_transport(input, transport).await
+}
+
+/// Run the input only while the transport runs. A transport that ends,
+/// cleanly or not (its thread or runtime did not start, it panicked, the
+/// Service authority was refused, the origin changed), ends the input with
+/// it, so no press is queued, previewed or shown that nothing will send; its
+/// error is the role's.
+async fn with_transport(
+    input: impl Future<Output = io::Result<()>>,
+    transport: impl Future<Output = io::Result<()>>,
+) -> io::Result<()> {
+    let (retire, mut retired) = watch::channel(false);
+    let transport = async {
+        let result = transport.await;
+        let _ = retire.send(true);
+        result
+    };
+    let input = async {
+        tokio::select! {
+            result = input => result,
+            () = stopped(&mut retired) => Ok(()),
+        }
+    };
+    let (transport, input) = tokio::join!(transport, input);
     transport.and(input)
 }
 

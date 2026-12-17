@@ -30,6 +30,7 @@ use super::{
     notify::Notifier,
     serve,
     wire::Override,
+    with_transport,
 };
 use crate::{service_status::Snapshot, session_native::function_key::FunctionKey};
 
@@ -621,6 +622,43 @@ fn a_status_reset_keeps_the_rz09_0581_fn_p_working_while_fn_is_held() {
         h.stop.send(true).unwrap();
         server.await.unwrap().unwrap();
     });
+}
+
+/// A transport that ends, cleanly or not, ends the input with it and is the
+/// role's result: no press is taken that nothing would send.
+#[test]
+fn the_role_ends_with_its_transport() {
+    struct Dropped(Rc<RefCell<bool>>);
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            *self.0.borrow_mut() = true;
+        }
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    for failed in [true, false] {
+        let dropped = Rc::new(RefCell::new(false));
+        let input = {
+            let guard = Dropped(Rc::clone(&dropped));
+            async move {
+                let _guard = guard;
+                std::future::pending::<io::Result<()>>().await
+            }
+        };
+        let transport = async move {
+            if failed {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(())
+            }
+        };
+        let result = runtime.block_on(with_transport(input, transport));
+        assert_eq!(result.is_err(), failed);
+        assert!(*dropped.borrow());
+    }
 }
 
 /// What the native composition does with each native Service status the
