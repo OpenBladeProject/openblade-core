@@ -123,20 +123,17 @@ public sealed class RazerBladeFunctionRowInputState
     /// low-level hook swallowed, so a suppressed press's repeats look fresh;
     /// only its release ends it.
     /// </summary>
-    public FunctionRowInputEvent? PrepareKeyDown(
+    public void PrepareKeyDown(
         uint scanCode,
         bool keyWasAlreadyDown)
     {
         if (keyWasAlreadyDown || suppressedKeys.ContainsKey(scanCode))
         {
-            return null;
+            return;
         }
 
         passedThroughKeys.Remove(scanCode);
         passThroughReleases.Remove(scanCode);
-        return suppressedKeys.Remove(scanCode, out FunctionRowAction suppressed)
-            ? new(scanCode, suppressed, FunctionRowInputPhase.Up)
-            : null;
     }
 
     public bool Process(

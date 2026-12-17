@@ -126,6 +126,37 @@ public sealed class FunctionRowKeyboardHookProcessorTests
             published.Select(inputEvent => inputEvent.Phase));
     }
 
+    [Fact]
+    public void HeldOneShotKeyActsOnceWithoutTheHeldBit()
+    {
+        var state = new RazerBladeFunctionRowInputState();
+        var published = new List<FunctionRowInputEvent>();
+
+        for (int edge = 0; edge < 4; edge++)
+        {
+            Assert.True(ProcessMute(keyDown: true));
+        }
+        Assert.True(ProcessMute(keyDown: false));
+
+        Assert.Equal(
+            [
+                new FunctionRowInputEvent(0x3B, FunctionRowAction.VolumeMute, FunctionRowInputPhase.Down),
+                new FunctionRowInputEvent(0x3B, FunctionRowAction.VolumeMute, FunctionRowInputPhase.Up),
+            ],
+            published);
+
+        bool ProcessMute(bool keyDown) => FunctionRowKeyboardHookProcessor.Process(
+            state,
+            RazerBladeInputDeviceKind.Rz09_0581,
+            scanCode: 0x3B,
+            keyDown,
+            keyWasAlreadyDown: false,
+            functionKeyPressed: false,
+            FunctionKeyPrimaryMode.MultimediaKeys,
+            driverModeActive: true,
+            published.Add);
+    }
+
     private static bool Process(
         RazerBladeFunctionRowInputState state,
         bool keyDown,
