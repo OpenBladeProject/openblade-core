@@ -4,12 +4,12 @@ namespace OpenBlade.Protocol.Tests;
 
 public sealed partial class SourceReviewedBladeModelTests
 {
-    private static readonly int[] LegacyAdvancedProductIds = [0x0234, 0x024C, 0x0245, 0x0253];
+    private static readonly int[] LegacyAdvancedProductIds = [0x0234, 0x024B, 0x024C, 0x0245, 0x0253];
 
     private static bool IsLegacyAdvanced(int product) => LegacyAdvancedProductIds.Contains(product);
 
-    public static TheoryData<int> LegacyProducts => new() { 0x024C, 0x0234, 0x0245, 0x0246, 0x0253, 0x0268, 0x026F };
-    public static TheoryData<int> LegacyAdvancedProducts => new() { 0x024C, 0x0234, 0x0245, 0x0253 };
+    public static TheoryData<int> LegacyProducts => new() { 0x024B, 0x024C, 0x0234, 0x0245, 0x0246, 0x0253, 0x0268, 0x026F };
+    public static TheoryData<int> LegacyAdvancedProducts => new() { 0x024B, 0x024C, 0x0234, 0x0245, 0x0253 };
     public static TheoryData<int> LegacyBaseProducts => new() { 0x0246, 0x0268, 0x026F };
 
     [Theory]

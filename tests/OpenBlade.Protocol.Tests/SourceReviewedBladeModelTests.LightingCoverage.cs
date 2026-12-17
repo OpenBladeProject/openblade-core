@@ -10,6 +10,7 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x0245, true },
         { 0x0246, false },
         { 0x024C, true },
+        { 0x024B, true },
         { 0x0253, true },
         { 0x0268, false },
         { 0x026F, false },

@@ -76,6 +76,7 @@ Blade 14, 15, 16, 17, 18 and Pro 17 models. Available controls vary by model.
 | Razer Blade 15 Base (2019) | `RZ09-0300` |
 | Razer Blade Pro 17 (2019) | `RZ09-0287` |
 | Razer Blade Pro 17 (Late 2019) | `RZ09-0314` |
+| Razer Blade 15 Advanced (Late 2019) | `RZ09-0313` |
 
 See [features and testing by model](docs/experimental-blade-support.md).
 

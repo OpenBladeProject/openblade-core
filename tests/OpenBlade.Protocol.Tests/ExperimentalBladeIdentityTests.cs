@@ -86,6 +86,7 @@ public sealed class ExperimentalBladeIdentityTests
     [Theory]
     [InlineData(0x0234, "Blade Pro 17 (2019)")]
     [InlineData(0x024C, "Blade Pro 17 (Fall 2019)")]
+    [InlineData(0x024B, "Blade 15 Advanced Model - Late 2019")]
     [InlineData(0x0276, "Blade 15 Advanced Model (Mid 2021) - RZ09-0409")]
     [InlineData(0x0279, "Blade 17 (Mid 2021) - RZ09-0406")]
     [InlineData(0x0270, "Blade 14 - RZ09-0370")]

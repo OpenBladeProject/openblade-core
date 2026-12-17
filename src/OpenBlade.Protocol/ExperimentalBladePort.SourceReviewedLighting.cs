@@ -6,7 +6,7 @@ internal sealed partial class ExperimentalBladePort
     // 03/03 for brightness, separately from its unreadable 03/0A matrix effect.
     // See evidence/source-reviewed-blades/2026-11-13-lighting-coverage.json.
     internal static bool SupportsIndependentLighting(ExperimentalBladeModel model) =>
-        model.ProductId is 0x0234 or 0x0245 or 0x0246 or 0x024C or 0x0253
+        model.ProductId is 0x0234 or 0x0245 or 0x0246 or 0x024B or 0x024C or 0x0253
             or 0x0268 or 0x026F or 0x0270 or 0x0276 or 0x0279 or 0x02B6 || SupportsReviewedMcuLighting(model);
 
     // Seven separately reviewed MCU images implement a bounded active 0F/82
