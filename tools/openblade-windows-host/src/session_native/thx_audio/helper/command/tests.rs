@@ -2,12 +2,15 @@
 //! managed-recorded reads and writes, then the native line protocol's own
 //! bounds. No vendor client is loaded and no setter reaches a device.
 use super::super::super::test_json::normalized;
-use super::super::super::{admission::PROFILES, wire::Mutation};
+use super::super::super::{
+    admission::{Backend, PROFILES},
+    wire::Mutation,
+};
 use super::*;
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -48,10 +51,14 @@ fn admission(value: &Value) -> Admission {
 }
 
 /// The recorded vendor client: every property, list and result is a fixed
-/// text; an absent property throws as managed's scripted client does.
+/// text; an absent property throws as managed's scripted client does. Each
+/// call is recorded with its device, and a call on a device that is not
+/// registered is a test failure, so a read sent to the wrong output cannot
+/// pass.
 struct ScriptedVendor {
     row: Value,
     calls: Rc<RefCell<Vec<String>>>,
+    registered: Registered,
     fail: Option<&'static str>,
 }
 
@@ -60,8 +67,13 @@ impl ScriptedVendor {
         Self {
             row,
             calls: calls.clone(),
+            registered: Registered::default(),
             fail: None,
         }
+    }
+
+    fn record(&self, call: String) {
+        self.calls.borrow_mut().push(call);
     }
 
     fn text(&self, value: &Value) -> Result<String, &'static str> {
@@ -75,33 +87,63 @@ impl ScriptedVendor {
     }
 }
 
+/// The devices a scripted vendor has registered.
+#[derive(Default)]
+struct Registered(BTreeSet<String>);
+
+impl Registered {
+    fn add(&mut self, device: &str) {
+        self.0.insert(device.into());
+    }
+
+    fn remove(&mut self, device: &str) {
+        self.check(device);
+        self.0.remove(device);
+    }
+
+    /// Fails the test for a device the command has not registered.
+    fn check<'a>(&self, device: &'a str) -> &'a str {
+        assert!(self.0.contains(device), "unregistered device {device}");
+        device
+    }
+}
+
 impl Vendor for ScriptedVendor {
     fn add_device(&mut self, device: &str) -> Result<bool, &'static str> {
-        self.calls.borrow_mut().push(format!("add:{device}"));
-        Ok(self.row["addDevice"].as_bool().unwrap())
+        self.record(format!("add:{device}"));
+        let added = self.row["addDevice"].as_bool().unwrap();
+        if added {
+            self.registered.add(device);
+        }
+        Ok(added)
     }
 
     fn check_status(&mut self, device: &str) -> Result<bool, &'static str> {
-        self.calls.borrow_mut().push(format!("check:{device}"));
+        self.record(format!("check:{}", self.registered.check(device)));
         Ok(self.row["checkStatus"].as_bool().unwrap())
     }
 
     fn remove_device(&mut self, device: &str) -> Result<bool, &'static str> {
-        self.calls.borrow_mut().push(format!("remove:{device}"));
+        self.record(format!("remove:{device}"));
+        self.registered.remove(device);
         Ok(true)
     }
 
-    fn get_property(&mut self, _: &str, property: &str) -> Result<String, &'static str> {
+    fn get_property(&mut self, device: &str, property: &str) -> Result<String, &'static str> {
+        self.record(format!("get:{}:{property}", self.registered.check(device)));
         self.text(&self.row["properties"][property])
     }
 
-    fn get_preset_list(&mut self, _: &str, group: &str) -> Result<String, &'static str> {
-        assert_eq!(group, PRESET_GROUP);
+    fn get_preset_list(&mut self, device: &str, group: &str) -> Result<String, &'static str> {
+        self.record(format!("list:{}:{group}", self.registered.check(device)));
         self.text(&self.row["presetList"])
     }
 
-    fn get_selected_preset(&mut self, _: &str, group: &str) -> Result<String, &'static str> {
-        assert_eq!(group, PRESET_GROUP);
+    fn get_selected_preset(&mut self, device: &str, group: &str) -> Result<String, &'static str> {
+        self.record(format!(
+            "selected:{}:{group}",
+            self.registered.check(device)
+        ));
         self.text(&self.row["selectedPreset"])
     }
 
@@ -227,36 +269,49 @@ fn row() -> Value {
 }
 
 #[test]
-fn a_malformed_or_foreign_request_line_is_refused_and_ends_the_helper() {
-    for line in [
-        &b"{\"operation\":\"read\",\"version\":1,\"endpoint\":0}\n"[..],
-        b"{\"operation\":\"read\",\"version\":2,\"endpoint\":2}\n",
-        // Stage 1's private read line.
-        b"{\"version\":2,\"endpoint\":0}\n",
-        b"{\"operation\":\"read\",\"version\":2,\"endpoint\":0,\"extra\":0}\n",
-        // The Tray's operation is not a helper operation.
-        b"{\"operation\":\"setSpatial\",\"version\":2,\"endpoint\":0,\"enabled\":true}\n",
-        // A nullable member is still required.
-        b"{\"operation\":\"setEnhancement\",\"kind\":1,\"enabled\":true,\"version\":2,\"endpoint\":0}\n",
-        b"{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":1,\"version\":2,\"endpoint\":0}\n",
-        b"{\"operation\":\"applyApplicationProfile\",\"executableName\":\"r5apex.exe\",\"mode\":2,\"version\":2,\"endpoint\":0}\n",
-        b"not json\n",
-        b"\n",
-    ] {
-        let admission = sequenced([admitted("stack"), admitted("stack")]);
-        let mut command = Command::new(&admission, unloadable, unobserved);
-        let mut input = line.to_vec();
-        input.extend(request_lines([0]));
-        let mut output = Vec::new();
-        command.run(&mut input.as_slice(), &mut output).unwrap();
-        let responses = lines(&output);
-        assert_eq!(responses.len(), 1, "{line:?}");
-        assert_eq!(responses[0]["status"], json!(2));
-        assert_eq!(responses[0]["availability"], json!(2));
-        assert_eq!(
-            responses[0]["error"],
-            "THX helper failed: InvalidDataException."
-        );
+fn a_legacy_profile_never_reaches_the_v4_client() {
+    // Admission refuses the legacy backend today; the helper still refuses
+    // it on its own, before the vendor client is loaded.
+    let legacy: Vec<_> = PROFILES
+        .iter()
+        .filter(|profile| profile.backend == Backend::Legacy265)
+        .collect();
+    assert!(!legacy.is_empty());
+    for profile in legacy {
+        for request in [
+            HelperRequest::read(Endpoint::Speakers),
+            HelperRequest::from(&Mutation::SetSpatial {
+                endpoint: Endpoint::Speakers,
+                enabled: true,
+            }),
+        ] {
+            let admission = sequenced([Admission {
+                availability: Availability::Available,
+                profile: Some(profile),
+                mutation_allowed: true,
+                ..admitted("stack")
+            }]);
+            let mut command = Command::new(&admission, unloadable, unobserved);
+            let response = command.execute(&request);
+            assert_eq!(
+                response.status,
+                Status::Unavailable,
+                "{}",
+                profile.model_number
+            );
+            assert_eq!(response.availability, Availability::ComponentsUnavailable);
+            assert_eq!(
+                response.error.as_deref(),
+                Some("The THX product identity is unverified.")
+            );
+        }
+    }
+    // Every V4 profile is one of managed's exact tuples.
+    for profile in PROFILES
+        .iter()
+        .filter(|profile| profile.backend == Backend::V4)
+    {
+        assert!(V4_PRODUCTS.contains(&(profile.product_id, profile.model_number)));
     }
 }
 
@@ -346,6 +401,7 @@ fn a_vendor_fault_mid_read_fails_and_unregisters() {
         [
             r#"add:{"productId":"rznb11","endpointId":"speakers"}"#,
             r#"check:{"productId":"rznb11","endpointId":"speakers"}"#,
+            r#"get:{"productId":"rznb11","endpointId":"speakers"}:spatial_enabled"#,
             r#"remove:{"productId":"rznb11","endpointId":"speakers"}"#,
         ]
     );
@@ -404,26 +460,30 @@ fn writable(value: &Value) -> Admission {
 }
 
 /// Managed `StatefulVendor`: setters change the properties and selection
-/// later reads return, unless the row scripts them to refuse, ignore or
-/// throw. A scripted property fails once anything was submitted.
+/// later reads of the same device return, unless the row scripts them to
+/// refuse, ignore or throw. Each device starts from the row's state and keeps
+/// its own across a removal. A scripted property fails once anything was
+/// submitted. Calls are recorded with their device, and a call on a device
+/// that is not registered is a test failure.
 struct StatefulVendor {
-    properties: BTreeMap<String, String>,
-    selected: String,
+    devices: BTreeMap<String, DeviceState>,
+    registered: Registered,
     submitted: bool,
     row: Value,
     calls: Arc<Mutex<Vec<String>>>,
 }
 
+/// One device's properties and selected preset.
+struct DeviceState {
+    properties: BTreeMap<String, String>,
+    selected: String,
+}
+
 impl StatefulVendor {
     fn new(row: &Value, calls: &Arc<Mutex<Vec<String>>>) -> Self {
         Self {
-            properties: row["properties"]
-                .as_object()
-                .unwrap()
-                .iter()
-                .map(|(id, value)| (id.clone(), value.as_str().unwrap().to_owned()))
-                .collect(),
-            selected: row["selectedPreset"].as_str().unwrap().to_owned(),
+            devices: BTreeMap::new(),
+            registered: Registered::default(),
             submitted: false,
             row: row.clone(),
             calls: calls.clone(),
@@ -432,6 +492,23 @@ impl StatefulVendor {
 
     fn record(&self, call: String) {
         self.calls.lock().unwrap().push(call);
+    }
+
+    /// The registered device's state, first scripted by the row.
+    fn state(&mut self, device: &str) -> &mut DeviceState {
+        self.registered.check(device);
+        let row = &self.row;
+        self.devices
+            .entry(device.into())
+            .or_insert_with(|| DeviceState {
+                properties: row["properties"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(id, value)| (id.clone(), value.as_str().unwrap().to_owned()))
+                    .collect(),
+                selected: row["selectedPreset"].as_str().unwrap().to_owned(),
+            })
     }
 
     /// The scripted behaviour of a setter: `Some` ends the call.
@@ -449,25 +526,28 @@ impl StatefulVendor {
 impl Vendor for StatefulVendor {
     fn add_device(&mut self, device: &str) -> Result<bool, &'static str> {
         self.record(format!("add:{device}"));
+        self.registered.add(device);
         Ok(true)
     }
 
     fn check_status(&mut self, device: &str) -> Result<bool, &'static str> {
-        self.record(format!("check:{device}"));
+        self.record(format!("check:{}", self.registered.check(device)));
         Ok(self.row["checkStatus"].as_bool().unwrap())
     }
 
     fn remove_device(&mut self, device: &str) -> Result<bool, &'static str> {
         self.record(format!("remove:{device}"));
+        self.registered.remove(device);
         Ok(true)
     }
 
-    fn get_property(&mut self, _: &str, property: &str) -> Result<String, &'static str> {
-        self.record(format!("get:{property}"));
+    fn get_property(&mut self, device: &str, property: &str) -> Result<String, &'static str> {
+        self.record(format!("get:{}:{property}", self.registered.check(device)));
         if self.submitted && self.row["failAfterSubmission"].as_str() == Some(property) {
             return Err("InvalidOperationException");
         }
-        self.properties
+        self.state(device)
+            .properties
             .get(property)
             .cloned()
             .ok_or("InvalidOperationException")
@@ -475,40 +555,54 @@ impl Vendor for StatefulVendor {
 
     fn set_property(
         &mut self,
-        _: &str,
+        device: &str,
         property: &str,
         value: &str,
         property_type: Option<&str>,
     ) -> Result<bool, &'static str> {
         self.record(format!(
-            "set:{property}={value}:{}",
+            "set:{}:{property}={value}:{}",
+            self.registered.check(device),
             property_type.unwrap_or("null")
         ));
         let behaviour = self.row["set"][property].clone();
         if let Some(result) = self.scripted(&behaviour) {
             return result;
         }
-        self.properties.insert(property.into(), value.into());
+        self.state(device)
+            .properties
+            .insert(property.into(), value.into());
         Ok(true)
     }
 
-    fn get_preset_list(&mut self, _: &str, group: &str) -> Result<String, &'static str> {
-        self.record(format!("list:{group}"));
+    fn get_preset_list(&mut self, device: &str, group: &str) -> Result<String, &'static str> {
+        self.record(format!("list:{}:{group}", self.registered.check(device)));
         Ok(self.row["presetList"].as_str().unwrap().to_owned())
     }
 
-    fn get_selected_preset(&mut self, _: &str, group: &str) -> Result<String, &'static str> {
-        self.record(format!("selected:{group}"));
-        Ok(self.selected.clone())
+    fn get_selected_preset(&mut self, device: &str, group: &str) -> Result<String, &'static str> {
+        self.record(format!(
+            "selected:{}:{group}",
+            self.registered.check(device)
+        ));
+        Ok(self.state(device).selected.clone())
     }
 
-    fn select_preset(&mut self, _: &str, group: &str, preset: &str) -> Result<bool, &'static str> {
-        self.record(format!("select:{group}={preset}"));
+    fn select_preset(
+        &mut self,
+        device: &str,
+        group: &str,
+        preset: &str,
+    ) -> Result<bool, &'static str> {
+        self.record(format!(
+            "select:{}:{group}={preset}",
+            self.registered.check(device)
+        ));
         let behaviour = self.row["select"].clone();
         if let Some(result) = self.scripted(&behaviour) {
             return result;
         }
-        self.selected = preset.into();
+        self.state(device).selected = preset.into();
         Ok(true)
     }
 }
@@ -574,12 +668,12 @@ fn the_managed_helper_s_recorded_writes_replay_alike() {
         // The native lines are managed's lines, member for member.
         for line in case["lines"].as_array().unwrap() {
             let line = line.as_str().unwrap();
-            if let Some(request) = HelperRequest::parse(line.as_bytes()) {
+            if let Ok(request) = HelperRequest::parse(line.as_bytes()) {
                 assert_eq!(serde_json::to_string(&request).unwrap(), line, "{name}");
             }
         }
     }
-    assert_eq!(cases.len(), 51);
+    assert_eq!(cases.len(), 79);
 }
 
 /// A vendor whose preset list fails from its second call on, after the
@@ -706,7 +800,7 @@ fn every_valid_request_round_trips_in_managed_member_order() {
         ),
     ] {
         assert_eq!(serde_json::to_string(&request).unwrap(), line);
-        assert_eq!(HelperRequest::parse(line.as_bytes()), Some(request));
+        assert_eq!(HelperRequest::parse(line.as_bytes()), Ok(request));
     }
 }
 

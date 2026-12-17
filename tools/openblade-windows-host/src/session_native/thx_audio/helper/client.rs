@@ -21,6 +21,9 @@ pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(8);
 pub(super) const MUTATION_TIMEOUT: Duration = Duration::from_secs(12);
 /// Managed's graceful exit confirmation after the connection closes.
 pub(super) const GRACEFUL_EXIT: Duration = Duration::from_secs(2);
+/// Managed `TerminationTimeout`: a terminated helper's exit is confirmed within
+/// this bound.
+pub(super) const TERMINATION: Duration = Duration::from_secs(2);
 
 const BLOCKED: &str = "A previous THX helper has not exited. THX audio remains blocked.";
 const UNCONFIRMED_EXIT: &str =
@@ -38,7 +41,7 @@ pub(crate) trait Child {
     /// Close the private connection so the helper sees EOF.
     fn close_connection(&mut self);
     fn confirm_exit(&mut self, within: Duration) -> impl Future<Output = bool>;
-    /// Terminate and confirm the exit within managed's 2 s.
+    /// Terminate and confirm the exit within [`TERMINATION`].
     fn terminate_and_confirm_exit(&mut self) -> impl Future<Output = bool>;
 }
 
@@ -154,14 +157,14 @@ impl<F: Factory> Client<F> {
                 };
             }
             Some(reply) => reply.and_then(|bytes| {
+                // Managed reads the reply before it checks the exit code.
+                let response = ResponseLine::read(&bytes)?;
                 if child.has_exited() && child.exit_code() != Some(0) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "The THX helper exited abnormally.",
                     ));
                 }
-                let response: ResponseLine = serde_json::from_slice(&bytes)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                 response.validate()?;
                 Ok(response)
             }),
@@ -255,9 +258,14 @@ fn available_if(stopped: bool) -> Availability {
     }
 }
 
-/// The managed exception a failed exchange surfaces as.
+/// The managed exception a failed exchange surfaces as: serde_json's error
+/// stands for System.Text.Json's `JsonException`.
 fn exception_name(error: &io::Error) -> &'static str {
+    let json = error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<serde_json::Error>());
     match error.kind() {
+        io::ErrorKind::InvalidData if json => "JsonException",
         io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => "InvalidDataException",
         _ => "IOException",
     }

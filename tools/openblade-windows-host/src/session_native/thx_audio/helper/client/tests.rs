@@ -333,15 +333,29 @@ async fn crashes_and_malformed_replies_fail_the_read_and_retire_the_helper() {
             "InvalidDataException",
         ),
         (Reply::Fail(io::ErrorKind::BrokenPipe), None, "IOException"),
-        (
-            Reply::Line(b"not json".to_vec()),
-            None,
-            "InvalidDataException",
-        ),
+        // Managed's reader refuses an empty line and a null reply itself;
+        // System.Text.Json refuses the rest.
+        (Reply::Line(Vec::new()), None, "InvalidDataException"),
+        (Reply::Line(b"null".to_vec()), None, "InvalidDataException"),
+        (Reply::Line(b"not json".to_vec()), None, "JsonException"),
         (
             Reply::Line(
                 br#"{"version":2,"status":0,"availability":5,"error":null,"state":null,"extra":1}"#
                     .to_vec(),
+            ),
+            None,
+            "JsonException",
+        ),
+        // A nullable member is still required.
+        (
+            Reply::Line(br#"{"version":2,"status":2,"availability":2,"error":"x"}"#.to_vec()),
+            None,
+            "JsonException",
+        ),
+        // Managed reads an undefined status, then refuses it.
+        (
+            Reply::Line(
+                br#"{"version":2,"status":4,"availability":2,"error":"x","state":null}"#.to_vec(),
             ),
             None,
             "InvalidDataException",
@@ -370,6 +384,8 @@ async fn crashes_and_malformed_replies_fail_the_read_and_retire_the_helper() {
             Some(3),
             "InvalidDataException",
         ),
+        // Managed reads the reply before it checks the exit code.
+        (Reply::Line(b"not json".to_vec()), Some(3), "JsonException"),
     ];
     for (reply, exit_code, name) in cases {
         let log = Rc::new(RefCell::new(Vec::new()));
@@ -600,11 +616,7 @@ async fn a_write_whose_helper_dies_is_indeterminate_whatever_the_fault() {
             None,
             "InvalidDataException",
         ),
-        (
-            Reply::Line(b"not json".to_vec()),
-            None,
-            "InvalidDataException",
-        ),
+        (Reply::Line(b"not json".to_vec()), None, "JsonException"),
         (
             succeeded(Endpoint::Speakers),
             Some(3),
@@ -722,4 +734,20 @@ async fn a_write_lost_with_its_helper_pauses_writes_until_an_explicit_read() {
         Status::Succeeded
     );
     assert_eq!(events(&log), ["assign", READ_0, WRITE]);
+}
+
+#[test]
+fn the_helper_bounds_are_managed_s_and_fit_inside_the_dispatch_bounds() {
+    use super::super::super::{MUTATION_DISPATCH_TIMEOUT, READ_DISPATCH_TIMEOUT};
+    assert_eq!(READ_TIMEOUT, Duration::from_secs(8));
+    assert_eq!(MUTATION_TIMEOUT, Duration::from_secs(12));
+    assert_eq!(GRACEFUL_EXIT, Duration::from_secs(2));
+    assert_eq!(TERMINATION, Duration::from_secs(2));
+    assert_eq!(READ_DISPATCH_TIMEOUT, Duration::from_secs(10));
+    assert_eq!(MUTATION_DISPATCH_TIMEOUT, Duration::from_secs(15));
+    // A hung exchange times out and its termination is confirmed before the
+    // pipe server stops waiting for the dispatch, so its reply is the
+    // client's own and never the server's.
+    assert!(MUTATION_TIMEOUT + TERMINATION <= MUTATION_DISPATCH_TIMEOUT);
+    assert!(READ_TIMEOUT + TERMINATION <= READ_DISPATCH_TIMEOUT);
 }

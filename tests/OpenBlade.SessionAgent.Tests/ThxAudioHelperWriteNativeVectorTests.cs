@@ -20,16 +20,18 @@ public sealed class ThxAudioHelperWriteNativeVectorTests
     private const string Regenerate = "OPENBLADE_REGENERATE_THX_HELPER_WRITE_VECTORS";
     private const string Comment =
         "Recorded by ThxAudioHelperWriteNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_HELPER_WRITE_VECTORS "
-        + "set to this directory. Each case runs ThxAudioHelperCommand over a stateful scripted vendor client: "
-        + "properties maps a property ID to the JSON text GetProperty returns (an absent ID throws "
-        + "InvalidOperationException) and SetProperty stores its value text there; presetList is the GetPresetList "
-        + "text; selectedPreset the GetSelectedPreset text, which SelectPreset replaces with the bare preset ID. "
+        + "set to this directory. Each case runs ThxAudioHelperCommand over a stateful scripted vendor client that "
+        + "keeps each device's state apart: properties maps a property ID to the JSON text GetProperty first "
+        + "returns for every device (an absent ID throws InvalidOperationException) and SetProperty stores its value "
+        + "text for its device; presetList is the GetPresetList text; selectedPreset the first GetSelectedPreset "
+        + "text, which SelectPreset replaces for its device with the bare preset ID. "
         + "set maps a property ID to refuse (returns false), ignore (returns true and stores nothing) or throws; "
         + "select is the same for SelectPreset; failAfterSubmission names a property whose GetProperty throws once "
         + "any setter ran; checkStatus is CheckStatus's result. lines are the helper request lines, as the parent "
         + "serializes ThxAudioHelperRequest. admissions are consumed one per admission check, the last repeating "
         + "(model, availability, error, mutationAllowed, requiresEndpointProbe, stack). responses are the command's "
-        + "output lines; calls every admission check and vendor call in order.";
+        + "output lines; calls every admission check and vendor call, with its device, in order. A vendor call on a "
+        + "device that is not registered throws.";
 
     private static readonly JsonSerializerOptions HelperJson = new(JsonSerializerDefaults.Web)
     {
@@ -146,6 +148,21 @@ public sealed class ThxAudioHelperWriteNativeVectorTests
         Case("RZ09-0581 speakers refuse ten gains", [Read(S), Preset(S, "game", CurrentGains)],
             admissions: [Admission("RZ09-0581")]),
         Case("RZ09-0528 speakers refuse seven gains", [Read(S), Preset(S, "game", 1, 2, 3, 4, 5, 6, 7)]),
+        Case("RZ09-0530 reads carry its factory curves", [Read(S), Read(H)],
+            admissions: [Admission("RZ09-0530")]),
+        Case("gains within 0.0001 dB of the current gains change nothing", [
+            Read(S), Preset(S, "music", 0.0001, 1.0001, -2.5, 3, 0, 0, 4.25, 0, -12, 12),
+        ]),
+        Case("a gain just beyond 0.0001 dB sets the gains", [
+            Read(S), Preset(S, "music", 0.00010001, 1, -2.5, 3, 0, 0, 4.25, 0, -12, 12),
+        ]),
+        // 0.400001 - 0.4 is just under 0.000001 as doubles.
+        Case("a level within 0.000001 of the current level sets nothing", [
+            Read(H), Enhancement(H, ThxAudioEnhancementKind.VoiceClarity, true, 40),
+        ], properties: Properties().Also(p => p["voice_clarity_level"] = "0.400001")),
+        Case("a level just beyond 0.000001 of the current level sets the level", [
+            Read(H), Enhancement(H, ThxAudioEnhancementKind.VoiceClarity, true, 40),
+        ], properties: Properties().Also(p => p["voice_clarity_level"] = "0.4000011")),
         Case("voice selects the podcast preset", [Read(H), Preset(H, "voice", CurrentGains)]),
         Case("a preset the device does not list", [Read(S), Preset(S, "movie", CurrentGains)],
             presetList: "[\"music\",\"game\"]"),
@@ -244,7 +261,45 @@ public sealed class ThxAudioHelperWriteNativeVectorTests
         Case("a foreign protocol version is refused", [
             new ThxHelperSetPropertyRequest(1, S, "spatial_enabled", true),
         ]),
+        Malformed("a discriminator that is not first", "{\"version\":2,\"operation\":\"read\",\"endpoint\":0}"),
+        Malformed("a read carrying another operation's member",
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0,\"propertyId\":\"spatial_enabled\"}"),
+        Malformed("a member no request declares", "{\"operation\":\"read\",\"version\":2,\"endpoint\":0,\"extra\":0}"),
+        Malformed("a line without a discriminator", "{\"version\":2,\"endpoint\":0}"),
+        Malformed("the Tray's operation is not a helper operation",
+            "{\"operation\":\"setSpatial\",\"version\":2,\"endpoint\":0,\"enabled\":true}"),
+        Malformed("a missing nullable member",
+            "{\"operation\":\"setEnhancement\",\"kind\":1,\"enabled\":true,\"version\":2,\"endpoint\":0}"),
+        Malformed("a member of the wrong type",
+            "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":1,\"version\":2,\"endpoint\":0}"),
+        Malformed("an undefined endpoint", "{\"operation\":\"read\",\"version\":2,\"endpoint\":2}"),
+        Malformed("a foreign read version", "{\"operation\":\"read\",\"version\":1,\"endpoint\":0}"),
+        Malformed("an undefined enhancement", "{\"operation\":\"setEnhancement\",\"kind\":9,\"enabled\":true,"
+            + "\"levelPercent\":null,\"version\":2,\"endpoint\":0}"),
+        Malformed("an undefined application mode", "{\"operation\":\"applyApplicationProfile\","
+            + "\"executableName\":\"r5apex.exe\",\"mode\":2,\"version\":2,\"endpoint\":0}"),
+        Malformed("a missing member fails before an undefined enhancement",
+            "{\"operation\":\"setEnhancement\",\"kind\":9,\"enabled\":true,\"version\":2,\"endpoint\":0}"),
+        Malformed("a foreign member fails before a foreign version",
+            "{\"operation\":\"read\",\"version\":1,\"endpoint\":0,\"value\":true}"),
+        Malformed("a version beyond int", "{\"operation\":\"read\",\"version\":2147483648,\"endpoint\":0}"),
+        Malformed("a read carrying another operation's nullable member",
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0,\"levelPercent\":null}"),
+        Malformed("an empty object", "{}"),
+        Malformed("a padded object without a discriminator", " { \"version\":2 }"),
+        Malformed("a line that is not JSON", "not json"),
+        Malformed("an array line", "[]"),
+        Malformed("a null line", "null"),
+        Malformed("a padded null line", " null "),
+        Malformed("a blank line", "  "),
+        Malformed("an empty line", ""),
     ];
+
+    // One raw request line, then a read the helper never serves once the line
+    // fails.
+    private static JsonObject Malformed(string name, string line) =>
+        Case(name, [Read(S)]).Also(row => row["lines"] = new JsonArray(
+            JsonValue.Create(line), JsonValue.Create(JsonSerializer.Serialize(Read(S), HelperJson))));
 
     [Fact]
     public async Task NativeThxHelperWriteVectors_MatchTheManagedCommand()
@@ -319,43 +374,48 @@ public sealed class ThxAudioHelperWriteNativeVectorTests
         }
     }
 
+    // Each device keeps its own properties and selection, first scripted by the
+    // row and kept across a removal. A call on a device the command has not
+    // registered throws, so a call sent to the wrong output cannot pass.
     private sealed class StatefulVendor(JsonObject row, List<string> calls) : IThxAudioNativeAdapter
     {
-        private readonly JsonObject properties = row["properties"]!.DeepClone().AsObject();
-        private string selected = (string)row["selectedPreset"]!;
+        private readonly HashSet<string> registered = [];
+        private readonly Dictionary<string, DeviceState> devices = [];
         private bool submitted;
 
         public bool AddDevice(string deviceJson)
         {
             calls.Add("add:" + deviceJson);
+            registered.Add(deviceJson);
             return true;
         }
 
         public bool CheckStatus(string deviceJson)
         {
-            calls.Add("check:" + deviceJson);
+            calls.Add("check:" + Registered(deviceJson));
             return (bool)row["checkStatus"]!;
         }
 
         public bool RemoveDevice(string deviceJson)
         {
-            calls.Add("remove:" + deviceJson);
+            calls.Add("remove:" + Registered(deviceJson));
+            registered.Remove(deviceJson);
             return true;
         }
 
         public string GetProperty(string deviceJson, string propertyId)
         {
-            calls.Add("get:" + propertyId);
+            calls.Add($"get:{Registered(deviceJson)}:{propertyId}");
             if (submitted && propertyId == (string?)row["failAfterSubmission"])
             {
                 throw new InvalidOperationException("The scripted readback failed.");
             }
-            return (string?)properties[propertyId] ?? throw new InvalidOperationException();
+            return (string?)State(deviceJson).Properties[propertyId] ?? throw new InvalidOperationException();
         }
 
         public bool SetProperty(string deviceJson, string propertyId, string jsonValue, string? propertyType)
         {
-            calls.Add($"set:{propertyId}={jsonValue}:{propertyType ?? "null"}");
+            calls.Add($"set:{Registered(deviceJson)}:{propertyId}={jsonValue}:{propertyType ?? "null"}");
             submitted = true;
             switch ((string?)row["set"]![propertyId])
             {
@@ -366,25 +426,25 @@ public sealed class ThxAudioHelperWriteNativeVectorTests
                 case "throws":
                     throw new InvalidOperationException("The scripted setter failed.");
             }
-            properties[propertyId] = jsonValue;
+            State(deviceJson).Properties[propertyId] = jsonValue;
             return true;
         }
 
         public string GetPresetList(string deviceJson, string presetGroupId)
         {
-            calls.Add("list:" + presetGroupId);
+            calls.Add($"list:{Registered(deviceJson)}:{presetGroupId}");
             return (string)row["presetList"]!;
         }
 
         public string GetSelectedPreset(string deviceJson, string presetGroupId)
         {
-            calls.Add("selected:" + presetGroupId);
-            return selected;
+            calls.Add($"selected:{Registered(deviceJson)}:{presetGroupId}");
+            return State(deviceJson).Selected;
         }
 
         public bool SelectPreset(string deviceJson, string presetGroupId, string presetId)
         {
-            calls.Add($"select:{presetGroupId}={presetId}");
+            calls.Add($"select:{Registered(deviceJson)}:{presetGroupId}={presetId}");
             submitted = true;
             switch ((string?)row["select"])
             {
@@ -395,12 +455,33 @@ public sealed class ThxAudioHelperWriteNativeVectorTests
                 case "throws":
                     throw new InvalidOperationException("The scripted selection failed.");
             }
-            selected = presetId;
+            State(deviceJson).Selected = presetId;
             return true;
         }
 
         public void Dispose()
         {
+        }
+
+        private string Registered(string deviceJson) => registered.Contains(deviceJson)
+            ? deviceJson
+            : throw new InvalidOperationException("The scripted device is not registered.");
+
+        private DeviceState State(string deviceJson)
+        {
+            if (!devices.TryGetValue(deviceJson, out DeviceState? state))
+            {
+                state = new DeviceState(row["properties"]!.DeepClone().AsObject(), (string)row["selectedPreset"]!);
+                devices.Add(deviceJson, state);
+            }
+            return state;
+        }
+
+        private sealed class DeviceState(JsonObject properties, string selected)
+        {
+            public JsonObject Properties { get; } = properties;
+
+            public string Selected { get; set; } = selected;
         }
     }
 }

@@ -42,6 +42,12 @@ const PRESETS: [(&str, &str, &str); 6] = [
     ("custom", "custom", "Custom"),
     ("default", "default", "Default"),
 ];
+/// Managed `Execute`'s exact V4 `(productId, modelNumber)` tuples.
+const V4_PRODUCTS: [(&str, &str); 3] = [
+    ("rznb12", "RZ09-0581"),
+    ("rznb11", "RZ09-0528"),
+    ("rznb11", "RZ09-0530"),
+];
 
 const WRITE_VALIDATION: &str = "This THX stack requires model-specific write validation.";
 const UNKNOWN_PRESET: &str = "The preset ID was not returned by the current THX device.";
@@ -82,8 +88,13 @@ struct Identity {
 }
 
 impl Identity {
+    /// The admitted profile's identity, only for one of managed's exact V4
+    /// product tuples: the V4 client never registers a device for another
+    /// profile, a legacy one included, even if admission were to pass it.
     fn of(admission: &Admission) -> Option<Self> {
-        let profile = admission.profile?;
+        let profile = admission
+            .profile
+            .filter(|profile| V4_PRODUCTS.contains(&(profile.product_id, profile.model_number)))?;
         Some(Self {
             product_id: profile.product_id,
             model_number: profile.model_number,
@@ -202,11 +213,11 @@ where
                 return Ok(());
             };
             let response = match HelperRequest::parse(&line) {
-                Some(request) => self.execute(&request),
-                None => ResponseLine::new(
+                Ok(request) => self.execute(&request),
+                Err(exception) => ResponseLine::new(
                     Status::Failed,
                     Availability::ComponentsUnavailable,
-                    Some("THX helper failed: InvalidDataException.".into()),
+                    Some(format!("THX helper failed: {exception}.")),
                 ),
             };
             let mut bytes = serde_json::to_vec(&response).map_err(io::Error::other)?;

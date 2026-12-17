@@ -2,7 +2,7 @@
 //! `WindowsThxAudioHelperChildFactory` and `WindowsThxAudioHelperChild`), the
 //! helper-mode entry (managed `ThxAudioHelperHost` with its channel connector
 //! and parent verifier) and the vendor client loader (managed
-//! `ThxAudioNativeAdapter`, read calls only).
+//! `ThxAudioNativeAdapter`, its setters included).
 //!
 //! None of this runs in development: tests drive `client` and `command`
 //! through scripted children and vendors.
@@ -10,7 +10,7 @@
 
 use super::super::admission::windows::{Source, component_path, open_verified_component};
 use super::super::wire;
-use super::client::{Child, Factory};
+use super::client::{Child, Factory, TERMINATION};
 use super::command::{Command, Vendor};
 use super::{COMMAND_SWITCH, MAXIMUM_LINE, pipe_name, system_effects};
 use crate::driver_trust::{
@@ -52,8 +52,6 @@ use windows_sys::Win32::{
     },
 };
 
-/// Managed `TerminationTimeout`.
-const TERMINATION: Duration = Duration::from_secs(2);
 /// Managed `ConnectTimeout`.
 const CONNECT: Duration = Duration::from_secs(5);
 const EXIT_POLL: Duration = Duration::from_millis(25);
@@ -291,8 +289,8 @@ impl Child for WindowsChild {
     }
 }
 
-/// The helper-mode entry: verify the parent, connect, serve reads until EOF
-/// or the first non-success. Exit code 2 refuses an unverified parent, as
+/// The helper-mode entry: verify the parent, connect, serve requests until
+/// EOF or the first non-success. Exit code 2 refuses an unverified parent, as
 /// managed does.
 pub(crate) fn entry(pipe: &str, parent: u32) -> u8 {
     // SAFETY: restricts this process's DLL search to System32.

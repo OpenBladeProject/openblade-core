@@ -22,7 +22,7 @@ use super::{
     },
 };
 use openblade_windows_host::json_object;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde::{Deserialize, Serialize, Serializer};
 use std::io;
 
 /// Managed `ThxAudioHelperProtocol.Version`.
@@ -37,22 +37,13 @@ const PIPE_PREFIX: &str = "OpenBlade.Thx.Helper.v2";
 pub(super) const SPATIAL: &str = "spatial_enabled";
 pub(super) const EQUALIZER: &str = "eq_enabled";
 
-/// The `version` member: it reads and writes managed's version only.
+/// The `version` member of a request: managed's version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct V2;
 
 impl Serialize for V2 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_i32(VERSION)
-    }
-}
-
-impl<'de> Deserialize<'de> for V2 {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match i32::deserialize(deserializer)? {
-            VERSION => Ok(Self),
-            _ => Err(de::Error::custom("foreign THX helper protocol version")),
-        }
     }
 }
 
@@ -99,17 +90,24 @@ pub(super) enum HelperRequest {
     },
 }
 
+/// The exceptions managed's reader throws for a line it refuses.
+const INVALID_DATA: &str = "InvalidDataException";
+const JSON_EXCEPTION: &str = "JsonException";
+const NOT_SUPPORTED: &str = "NotSupportedException";
+
 /// Every member a helper line may carry. Managed requires each member its
 /// request type declares, a nullable one included, and refuses any other
 /// (`RespectRequiredConstructorParameters`, unmapped members disallowed). A
 /// flat struct, because serde's internally tagged enum buffers a fractional
-/// number in serde_json's private map form (see `json_object`).
+/// number in serde_json's private map form (see `json_object`). Managed reads
+/// the version and every enum as any `int` and refuses an undefined one only
+/// in `Validate`, so they are read as `i32` here too.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Line {
     operation: String,
-    version: V2,
-    endpoint: Endpoint,
+    version: i32,
+    endpoint: i32,
     #[serde(default, deserialize_with = "wire::present")]
     property_id: Option<String>,
     #[serde(default, deserialize_with = "wire::present")]
@@ -119,7 +117,7 @@ struct Line {
     #[serde(default, deserialize_with = "wire::present")]
     gains_db: Option<Vec<f64>>,
     #[serde(default, deserialize_with = "wire::present")]
-    kind: Option<EnhancementKind>,
+    kind: Option<i32>,
     #[serde(default, deserialize_with = "wire::present")]
     enabled: Option<bool>,
     #[serde(default, deserialize_with = "wire::present")]
@@ -127,12 +125,14 @@ struct Line {
     #[serde(default, deserialize_with = "wire::present")]
     executable_name: Option<String>,
     #[serde(default, deserialize_with = "wire::present")]
-    mode: Option<ApplicationMode>,
+    mode: Option<i32>,
 }
 
 impl Line {
-    /// The request whose members are exactly the ones present.
-    fn request(self) -> Option<HelperRequest> {
+    /// The request whose members are exactly the ones present. A missing or
+    /// foreign member fails as managed's deserialization does, before an
+    /// undefined version or enum fails as its `Validate` does.
+    fn request(self) -> Result<HelperRequest, &'static str> {
         let Self {
             operation,
             version,
@@ -147,58 +147,101 @@ impl Line {
             executable_name,
             mode,
         } = self;
-        let switch = property_id.is_some() || value.is_some();
-        let preset = preset_id.is_some() || gains_db.is_some();
-        let enhancement = kind.is_some() || enabled.is_some() || level_percent.is_some();
-        let application = executable_name.is_some() || mode.is_some();
-        let only = |declared: [bool; 4]| declared == [switch, preset, enhancement, application];
-        Some(match operation.as_str() {
-            "read" if only([false; 4]) => HelperRequest::Read { version, endpoint },
-            "setProperty" if only([true, false, false, false]) => HelperRequest::SetProperty {
-                property_id: property_id?,
-                value: value?,
+        // Each optional member, in declaration order, and whether it is present.
+        let present = [
+            ("propertyId", property_id.is_some()),
+            ("value", value.is_some()),
+            ("presetId", preset_id.is_some()),
+            ("gainsDb", gains_db.is_some()),
+            ("kind", kind.is_some()),
+            ("enabled", enabled.is_some()),
+            ("levelPercent", level_percent.is_some()),
+            ("executableName", executable_name.is_some()),
+            ("mode", mode.is_some()),
+        ];
+        let declared: &[&str] = match operation.as_str() {
+            "read" => &[],
+            "setProperty" => &["propertyId", "value"],
+            "selectPreset" => &["presetId", "gainsDb"],
+            "setEnhancement" => &["kind", "enabled", "levelPercent"],
+            "applyApplicationProfile" => &["executableName", "mode"],
+            _ => return Err(JSON_EXCEPTION),
+        };
+        let named = present
+            .iter()
+            .filter(|(_, present)| *present)
+            .map(|(name, _)| name);
+        if !named.eq(declared) {
+            return Err(JSON_EXCEPTION);
+        }
+        let version = (version == VERSION).then_some(V2).ok_or(INVALID_DATA)?;
+        let endpoint = defined(endpoint)?;
+        Ok(match operation.as_str() {
+            "setProperty" => HelperRequest::SetProperty {
+                property_id: member(property_id)?,
+                value: member(value)?,
                 version,
                 endpoint,
             },
-            "selectPreset" if only([false, true, false, false]) => HelperRequest::SelectPreset {
-                preset_id: preset_id?,
-                gains_db: gains_db?,
+            "selectPreset" => HelperRequest::SelectPreset {
+                preset_id: member(preset_id)?,
+                gains_db: member(gains_db)?,
                 version,
                 endpoint,
             },
-            "setEnhancement" if only([false, false, true, false]) => {
-                HelperRequest::SetEnhancement {
-                    kind: kind?,
-                    enabled: enabled?,
-                    level_percent: level_percent?,
-                    version,
-                    endpoint,
-                }
-            }
-            "applyApplicationProfile" if only([false, false, false, true]) => {
-                HelperRequest::ApplyApplicationProfile {
-                    executable_name: executable_name?,
-                    mode: mode?,
-                    version,
-                    endpoint,
-                }
-            }
-            _ => return None,
+            "setEnhancement" => HelperRequest::SetEnhancement {
+                kind: defined(member(kind)?)?,
+                enabled: member(enabled)?,
+                level_percent: member(level_percent)?,
+                version,
+                endpoint,
+            },
+            "applyApplicationProfile" => HelperRequest::ApplyApplicationProfile {
+                executable_name: member(executable_name)?,
+                mode: defined(member(mode)?)?,
+                version,
+                endpoint,
+            },
+            _ => HelperRequest::Read { version, endpoint },
         })
     }
 }
 
+/// A member [`Line::request`] found present.
+fn member<T>(value: Option<T>) -> Result<T, &'static str> {
+    value.ok_or(JSON_EXCEPTION)
+}
+
+/// Managed `Enum.IsDefined`.
+fn defined<T: TryFrom<u8>>(value: i32) -> Result<T, &'static str> {
+    u8::try_from(value)
+        .ok()
+        .and_then(|value| T::try_from(value).ok())
+        .ok_or(INVALID_DATA)
+}
+
 impl HelperRequest {
-    /// Managed `ReadBoundedLineAsync`'s deserialization, discriminator
-    /// first, then `Validate`. `None` is managed's `InvalidDataException`.
-    pub(super) fn parse(line: &[u8]) -> Option<Self> {
-        if !wire::operation_first(line) {
-            return None;
+    /// Managed `RunAsync`'s reading of one line: the request, or the name of
+    /// the exception managed's reader, deserializer or `Validate` throws for
+    /// it. An empty line and the JSON `null` are `InvalidDataException`; an
+    /// object whose first member is not the discriminator is
+    /// `NotSupportedException` (managed cannot create the abstract request);
+    /// any other unreadable line is `JsonException`.
+    pub(super) fn parse(line: &[u8]) -> Result<Self, &'static str> {
+        if line.is_empty() || line.trim_ascii() == b"null" {
+            return Err(INVALID_DATA);
         }
-        json_object::from_slice::<Line>(line)
-            .ok()?
-            .request()
-            .filter(Self::is_valid)
+        if line.trim_ascii_start().starts_with(b"{") && !wire::operation_first(line) {
+            return Err(NOT_SUPPORTED);
+        }
+        let request = json_object::from_slice::<Line>(line)
+            .map_err(|_| JSON_EXCEPTION)?
+            .request()?;
+        if request.is_valid() {
+            Ok(request)
+        } else {
+            Err(INVALID_DATA)
+        }
     }
 
     pub(super) fn read(endpoint: Endpoint) -> Self {
@@ -305,8 +348,11 @@ impl HelperRequest {
     }
 }
 
-/// Managed writes each gain as .NET writes a double, so a native line is
-/// managed's line byte for byte.
+/// Managed writes each gain as .NET writes a double, and so does this. The
+/// line is managed's line byte for byte whenever each gain reached the Agent
+/// with at most 15 significant digits, which serde_json reads exactly; a
+/// longer gain can read one unit in the last place away (the crate does not
+/// enable `float_roundtrip`), and its text then differs by that unit.
 fn dotnet_doubles<S: Serializer>(gains: &[f64], serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(gains.iter().map(|gain| {
         serde_json::value::RawValue::from_string(vendor_json::number(*gain))
@@ -389,14 +435,28 @@ impl WorkerResult {
 }
 
 /// Managed `ThxAudioHelperResponse`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct ResponseLine {
     pub(super) version: i32,
     pub(super) status: Status,
     pub(super) availability: Availability,
     pub(super) error: Option<String>,
     pub(super) state: Option<State>,
+}
+
+/// A reply line as managed deserializes it: every member required, a
+/// nullable one included, no other member, and the enums as any `int`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Reply {
+    version: i32,
+    status: i32,
+    availability: i32,
+    #[serde(deserialize_with = "wire::present")]
+    error: Option<Option<String>>,
+    #[serde(deserialize_with = "wire::present")]
+    state: Option<Option<State>>,
 }
 
 impl ResponseLine {
@@ -408,6 +468,27 @@ impl ResponseLine {
             error,
             state: None,
         }
+    }
+
+    /// Managed `ExchangeAsync`'s reading of a reply line. An empty line or
+    /// JSON `null` fails as `InvalidDataException`; an unreadable line
+    /// carries serde_json's error, which the client names as managed's
+    /// `JsonException`. An undefined status or availability fails as
+    /// `ValidateResponse` does.
+    pub(super) fn read(line: &[u8]) -> io::Result<Self> {
+        let invalid = || wire::invalid("The THX helper response is invalid.");
+        if line.is_empty() || line.trim_ascii() == b"null" {
+            return Err(invalid());
+        }
+        let reply: Reply = serde_json::from_slice(line)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        Ok(Self {
+            version: reply.version,
+            status: defined(reply.status).map_err(|_| invalid())?,
+            availability: defined(reply.availability).map_err(|_| invalid())?,
+            error: reply.error.flatten(),
+            state: reply.state.flatten(),
+        })
     }
 
     /// Managed `ThxAudioHelperProcessClient.ValidateResponse`, plus the
