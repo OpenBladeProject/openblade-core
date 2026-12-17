@@ -18,6 +18,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Release},
+        mpsc::{Receiver, sync_channel},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -41,9 +42,27 @@ use crate::loaded_origin::Origin;
 
 /// The wait before another install attempt after a refusal or a clean run.
 pub(crate) const RETRY: Duration = Duration::from_secs(1);
-/// How long an install waits for the action worker to acquire its Service
+/// How long the hook thread waits for the action worker to acquire its Service
 /// generation before the hook starts routing.
 const PRIME_WAIT: Duration = Duration::from_secs(2);
+
+/// The worker's notice that it holds its Service generation, and the wait for
+/// it. The notice is sent once, on every path through `service::serve`.
+pub(super) fn prime_signal() -> (impl FnOnce() + Send + 'static, Receiver<()>) {
+    let (sender, ready) = sync_channel(1);
+    (
+        move || {
+            let _ = sender.send(());
+        },
+        ready,
+    )
+}
+
+/// Run `then` once the worker has signaled, or after `wait` without it.
+pub(super) fn after_prime<T>(ready: &Receiver<()>, wait: Duration, then: impl FnOnce() -> T) -> T {
+    let _ = ready.recv_timeout(wait);
+    then()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Retirement {
@@ -122,13 +141,10 @@ impl Hooks for WindowsHooks {
             admission.display_usage(),
             Arc::clone(&canceled),
         );
-        let (primed, ready) = std::sync::mpsc::sync_channel(1);
+        let (primed, ready) = prime_signal();
         let worker = thread::Builder::new()
             .name("OpenBlade function-row actions".into())
             .spawn(move || {
-                let primed = move || {
-                    let _ = primed.send(());
-                };
                 service::serve(&origin, requests, primed, |service| {
                     let mut effects = StageEffects::new(
                         record,
@@ -143,14 +159,15 @@ impl Hooks for WindowsHooks {
                 });
             })
             .inspect_err(|_| admission.detach())?;
-        // Route keys only once the worker holds its Service generation, so the
-        // package check does not hold the queue while presses arrive. Past
-        // this bound the hook routes anyway, and the queue holds presses
+        // The hook thread installs the hook only once the worker holds its
+        // Service generation, so the package check does not hold the queue
+        // while presses arrive. Until then no hook exists and every key
+        // passes, and the supervisor stays free to stop the run. Past
+        // `PRIME_WAIT` the hook routes anyway, and the queue holds presses
         // until the worker is ready.
-        let _ = ready.recv_timeout(PRIME_WAIT);
         let hook = match thread::Builder::new()
             .name("OpenBlade function-row hook".into())
-            .spawn(move || hook.run(startup))
+            .spawn(move || after_prime(&ready, PRIME_WAIT, || hook.run(startup)))
         {
             Ok(hook) => hook,
             Err(error) => {

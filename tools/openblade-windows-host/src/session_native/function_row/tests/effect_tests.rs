@@ -770,3 +770,76 @@ async fn a_service_that_cannot_be_reached_is_sent_nothing() {
     .await;
     assert_eq!(reply, Reply::NotSent(io::ErrorKind::NotFound));
 }
+
+/// A Service that reads a request and never answers it, for as long as the
+/// test runs. Returns the reply, the time the exchange took and whether the
+/// request was read. `stop_after` is when the run is canceled, if at all.
+async fn exchange_with_hung_service(
+    request: Request,
+    stop_after: Option<std::time::Duration>,
+) -> (Reply, std::time::Duration, bool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let authority = Authority::live();
+    let mut channel = ReportChannel::new(Some(&authority));
+    let canceled =
+        std::sync::atomic::AtomicBool::new(stop_after == Some(std::time::Duration::ZERO));
+    let (client, mut server) = duplex(16_384);
+    let started = tokio::time::Instant::now();
+    let exchange = async {
+        let reply = service::exchange(
+            &mut channel,
+            request,
+            &canceled,
+            async || Ok(client),
+            |_: &DuplexStream| Ok((PID, 0)),
+        )
+        .await;
+        (reply, started.elapsed())
+    };
+    let serving = async move {
+        let read = read_payload(&mut server).await.is_ok();
+        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+        drop(server);
+        read
+    };
+    let stopping = async {
+        if let Some(after) = stop_after {
+            tokio::time::sleep(after).await;
+            canceled.store(true, SeqCst);
+        }
+    };
+    let ((reply, elapsed), read, ()) = tokio::join!(exchange, serving, stopping);
+    (reply, elapsed, read)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_cuts_the_wait_for_a_hung_service_to_a_grace_and_never_resends() {
+    let grace = service::STOP_REPLY_GRACE;
+    let slack = std::time::Duration::from_millis(100);
+    // Written before the stop: the wait ends one grace after it, uncertain.
+    let stop = std::time::Duration::from_secs(1);
+    for request in [
+        Request::DisplayUsage(Held(Increase)),
+        Request::DisplayUsage(Released),
+        Request::KeyboardBrightness(Decrease),
+    ] {
+        let (reply, elapsed, read) = exchange_with_hung_service(request, Some(stop)).await;
+        assert!(read, "{request:?} was not written");
+        assert_eq!(reply, Reply::Uncertain(io::ErrorKind::Interrupted));
+        assert!(elapsed >= stop + grace && elapsed < stop + grace + slack);
+    }
+    // A release after the stop is still written, and waits one grace.
+    let release = Request::DisplayUsage(Released);
+    let (reply, elapsed, read) =
+        exchange_with_hung_service(release, Some(std::time::Duration::ZERO)).await;
+    assert!(read);
+    assert_eq!(reply, Reply::Uncertain(io::ErrorKind::Interrupted));
+    assert!(elapsed >= grace && elapsed < grace + slack);
+    // Without a stop the wait is the reply budget, as before.
+    let (reply, elapsed, _) = exchange_with_hung_service(release, None).await;
+    assert_eq!(reply, Reply::Uncertain(io::ErrorKind::TimedOut));
+    assert!(
+        elapsed >= crate::session_native::service_client::REPORT_REPLY_BUDGET,
+        "{elapsed:?}"
+    );
+}

@@ -73,24 +73,21 @@ struct Timing {
     retire: Duration,
 }
 
-/// One Service exchange: its connection and its reply.
-const EXCHANGE: Duration = Duration::from_secs(
-    super::service_client::REPORT_CONNECT_BUDGET.as_secs()
-        + super::service_client::REPORT_REPLY_BUDGET.as_secs(),
-);
-
 impl Timing {
     const INSTALLED: Self = Self {
         renew: Duration::from_millis(500),
         tick: Duration::from_millis(100),
         // A stop withdraws a request that is not written yet, except a
-        // release, and waits for one that is. At worst it waits for a written
-        // display press and then its releases: the neutralizing one and the
-        // key's may each fail to connect, and the reset's waits for its reply.
-        // That is two exchanges and two connections, plus two seconds for the
-        // hook's 250 ms drain, the unhook and the rest of the reset.
-        retire: Duration::from_secs(
-            2 + 2 * EXCHANGE.as_secs() + 2 * super::service_client::REPORT_CONNECT_BUDGET.as_secs(),
+        // release, and cuts the wait for the reply to a written one at
+        // `STOP_REPLY_GRACE`. At worst a written display press is cut, the
+        // neutralizing release and the key's release each fail to connect, and
+        // the reset's is written and cut: three connections and two graces,
+        // plus two seconds for the hook's 250 ms drain, the unhook and the
+        // rest of the reset. That stays under the ten seconds the installed
+        // relaunch waits for the Agent to exit.
+        retire: Duration::from_millis(
+            2000 + 3 * super::service_client::REPORT_CONNECT_BUDGET.as_millis() as u64
+                + 2 * service::STOP_REPLY_GRACE.as_millis() as u64,
         ),
     };
 }

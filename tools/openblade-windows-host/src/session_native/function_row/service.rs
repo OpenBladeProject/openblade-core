@@ -19,6 +19,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering::Acquire},
     },
+    time::Duration,
 };
 
 use openblade_platform_windows::{
@@ -29,7 +30,7 @@ use openblade_windows_host::reporter_pipe::Response;
 use serde::Serialize;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    time::Instant,
+    time::{Instant, sleep},
 };
 
 use crate::{
@@ -47,6 +48,14 @@ use crate::{
 pub(crate) const STORED: u8 = 0;
 pub(crate) const APPLIED: u8 = 1;
 pub(crate) const BLOCKED: u8 = 2;
+
+/// After a stop, how long one exchange may still wait for its reply. A healthy
+/// Service answers in milliseconds; one that is hung or reconciling would hold
+/// the stop for the whole reply budget. The wait then ends as uncertain, and
+/// the request is never sent again.
+pub(super) const STOP_REPLY_GRACE: Duration = Duration::from_millis(250);
+/// How often a waiting exchange looks for the stop.
+const STOP_POLL: Duration = Duration::from_millis(25);
 
 /// Managed `OverrideLifetime.UntilPowerSourceChange`, the lifetime managed's
 /// keyboard brightness keys step with.
@@ -202,8 +211,20 @@ impl<S: Service + ?Sized> Service for &mut S {
     }
 }
 
+/// Resolves `STOP_REPLY_GRACE` after the run is canceled and the request is
+/// written, whichever came last. Before the write only the connect budget
+/// bounds an exchange.
+async fn stop_grace(canceled: &AtomicBool, written: &Cell<bool>) {
+    while !(canceled.load(Acquire) && written.get()) {
+        sleep(STOP_POLL).await;
+    }
+    sleep(STOP_REPLY_GRACE).await;
+}
+
 /// One exchange over `channel`. A `canceled` run withdraws a request that is
-/// not a release right up to its write.
+/// not a release right up to its write, and once stopped waits no longer than
+/// `STOP_REPLY_GRACE` for the reply to a written one: that request is
+/// `Uncertain` and never sent again.
 pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut ReportChannel<'_>,
     request: Request,
@@ -216,21 +237,24 @@ pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
         Err(error) => return Reply::NotSent(error.kind()),
     };
     let written = Cell::new(false);
-    let result = channel
-        .exchange_on(
-            &payload,
-            || {
-                if request.withdrawable() && canceled.load(Acquire) {
-                    return Err(io::ErrorKind::Interrupted.into());
-                }
-                // Called after the peer verified, immediately before the write.
-                written.set(true);
-                Ok(Instant::now() + REPORT_REPLY_BUDGET)
-            },
-            connect,
-            peer,
-        )
-        .await;
+    let exchange = channel.exchange_on(
+        &payload,
+        || {
+            if request.withdrawable() && canceled.load(Acquire) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            // Called after the peer verified, immediately before the write.
+            written.set(true);
+            Ok(Instant::now() + REPORT_REPLY_BUDGET)
+        },
+        connect,
+        peer,
+    );
+    let result = tokio::select! {
+        biased;
+        result = exchange => result,
+        () = stop_grace(canceled, &written) => Err(io::ErrorKind::Interrupted.into()),
+    };
     match result {
         Ok(reply) => {
             match Response::decode(&reply, &request_id).and_then(Response::mutation_status) {

@@ -23,7 +23,7 @@ use super::{
     Retire, Signals, Timing,
     admission::{Admission, DriverMode, LEASE, Projection, Sink, publish_status},
     effects,
-    host::{Hooks, RETRY, Retirement, Running, Supervisor},
+    host::{Hooks, RETRY, Retirement, Running, Supervisor, after_prime, prime_signal},
     ownership::{Guard, Journal, JournalGuard},
     preference::{FilePreference, Preference, Unreadable, parse},
     serve,
@@ -1466,11 +1466,52 @@ fn any_driver_journal_refuses_the_windows_hook() {
 
 #[test]
 fn the_stop_bound_covers_the_service_exchanges_a_stop_cannot_withdraw() {
-    use crate::session_native::service_client::{REPORT_CONNECT_BUDGET, REPORT_REPLY_BUDGET};
-    // A written press, its unsent neutralizing release, the key's unsent
-    // release and the reset's written release, then the hook's own retirement.
-    let exchange = REPORT_CONNECT_BUDGET + REPORT_REPLY_BUDGET;
-    let chain = exchange + REPORT_CONNECT_BUDGET + REPORT_CONNECT_BUDGET + exchange;
+    use super::service::STOP_REPLY_GRACE;
+    use crate::session_native::service_client::REPORT_CONNECT_BUDGET;
+    // A written press is cut, the neutralizing release and the key's release
+    // are not sent, and the reset's release is written and cut, then the
+    // hook's own retirement.
+    let chain = 3 * REPORT_CONNECT_BUDGET + 2 * STOP_REPLY_GRACE;
     assert!(super::Timing::INSTALLED.retire >= chain + Duration::from_secs(2));
-    assert_eq!(super::Timing::INSTALLED.retire, Duration::from_secs(36));
+    // The installed relaunch waits ten seconds for the Agent to exit.
+    assert_eq!(super::Timing::INSTALLED.retire, Duration::from_millis(8500));
+    assert!(super::Timing::INSTALLED.retire < Duration::from_secs(10));
+}
+
+#[test]
+fn the_hook_installs_only_after_the_worker_signals_that_it_is_primed() {
+    let (primed, ready) = prime_signal();
+    let installed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook = std::thread::spawn({
+        let installed = Arc::clone(&installed);
+        move || {
+            after_prime(&ready, Duration::from_secs(60), || {
+                installed.store(true, SeqCst);
+            });
+        }
+    });
+    // The pass-through window lasts as long as the worker is not primed: no
+    // hook exists, so no key is suppressed, and nothing else waits for it.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!installed.load(SeqCst));
+    primed();
+    hook.join().unwrap();
+    assert!(installed.load(SeqCst));
+}
+
+#[test]
+fn the_hook_installs_after_the_prime_wait_without_a_signal_or_with_a_lost_worker() {
+    // No signal: the wait is the bound of the pass-through window.
+    let (primed, ready) = prime_signal();
+    let started = Instant::now();
+    let wait = Duration::from_millis(150);
+    assert!(after_prime(&ready, wait, || true));
+    assert!(started.elapsed() >= wait);
+    drop(primed);
+    // A worker that ended without signaling does not hold the hook for the wait.
+    let (primed, ready) = prime_signal();
+    drop(primed);
+    let started = Instant::now();
+    assert!(after_prime(&ready, Duration::from_secs(60), || true));
+    assert!(started.elapsed() < Duration::from_secs(5));
 }
