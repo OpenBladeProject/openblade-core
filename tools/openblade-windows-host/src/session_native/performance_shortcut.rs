@@ -8,8 +8,9 @@
 //!
 //! The parts:
 //! - `input`: the Raw Input sink and the two models' decoders, each routed by
-//!   the exact keyboard the sink classified; Fn is the Agent's one observer
-//!   (`function_key`).
+//!   the exact keyboard the sink classified. The RZ09-0581 Fn is the
+//!   decoders' own state, as managed's; the shared observer (`function_key`)
+//!   is only released at managed's reset points.
 //! - `status`: what a verified status says, decoded once per status.
 //! - `composition`: managed's chain, coalescing, previews, sends, refresh
 //!   and notifications, over a Service port.

@@ -768,7 +768,9 @@ fn a_full_preview_queue_skips_the_preview_and_keeps_the_press() {
             .filter(|call| matches!(call, Call::Preview(_, Some(_))))
             .count();
         assert_eq!(previews, PREVIEWS);
-        // The last press is still sent, and its preview cleared.
+        // The last press is still sent. Its clear names generation 33, whose
+        // preview was skipped, so the Service keeps generation 32's preview
+        // until the next press: the overflow policy skips the newest.
         assert_eq!(
             calls
                 .iter()
@@ -813,7 +815,13 @@ fn the_role_ends_with_its_transport() {
                 Ok(())
             }
         };
-        let result = runtime.block_on(with_transport(input, transport));
+        // A regression to a plain join would park on the pending input, so
+        // the timeout turns it into a failure instead of a hung job.
+        let result = runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), with_transport(input, transport)).await
+            })
+            .expect("the role ends with its transport");
         assert_eq!(result.is_err(), failed);
         assert!(*dropped.borrow());
     }

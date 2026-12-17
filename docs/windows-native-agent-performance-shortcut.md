@@ -71,9 +71,10 @@ Native paths:
   decides the request. RZ09-0528 Fn+P is admitted only while the verified status
   names exactly RZ09-0528 and confirms Driver mode active (managed
   `IsRz090528FunctionPAdmitted`); its correlator forgets Fn whenever it is not.
-  The native Service publishes Driver mode only for RZ09-0581, as managed's
-  Service does, so RZ09-0528 Fn+P cannot fire against any current native
-  Service.
+  The native Service publishes Driver mode only for RZ09-0581, so RZ09-0528
+  Fn+P cannot fire against any current native Service. Managed's Service
+  maintains and publishes Driver mode on RZ09-0528 too, so this is a gap of the
+  native Service, not a managed rule.
 - **M4.** An RZ09-0581 Fn+button press is M4, and a packet whose M4 press the
   special keys override ends there, as managed's `continue` does; the special
   keys act on it instead.
@@ -123,6 +124,9 @@ Native paths:
   is not replaced with `getStatus`, which carries no fresh readback.
 - **Session change.** A session change also resets the RZ09-0528 correlator and
   the M4 state; managed has no such reset.
+  The RZ09-0581 Fn is kept, as managed keeps it across every reset: a Fn held
+  when the session locks or the laptop sleeps stays held until the next
+  function report, so a plain P until then is Fn+P, exactly as in managed.
 - **M4 state.** The M4 check keeps its own pressed state over the same reports
   rather than reading the special keys' decoder, so the two can differ across a
   restart of one subscription and not the other.
