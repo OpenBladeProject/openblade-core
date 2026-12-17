@@ -783,12 +783,15 @@ async fn a_fatal_endpoint_error_ends_the_role_and_retires_the_automation() {
     assert!(rig.operations().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn sources_that_end_without_reporting_a_failure_fail_the_role() {
     // A panicking sources thread drops its report unsent.
     let (report, ended) = tokio::sync::oneshot::channel::<io::Error>();
     drop(report);
-    assert_eq!(sources_failure(ended).await.kind(), io::ErrorKind::Other);
+    let ended = tokio::time::timeout(Duration::from_secs(60), sources_failure(ended))
+        .await
+        .expect("the role waited for sources that had ended");
+    assert_eq!(ended.kind(), io::ErrorKind::Other);
     let (report, failed) = tokio::sync::oneshot::channel();
     report
         .send(io::Error::from(io::ErrorKind::BrokenPipe))
