@@ -1,0 +1,1482 @@
+{
+  "comment": "Recorded by ThxAudioHelperClientNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_HELPER_CLIENT_VECTORS set to this directory. children are started in order (null: Start throws InvalidOperationException); each assigns to the lifetime owner as assign says, answers its exchanges with replies in order (a helper response object, \"hang\" until cancelled, or \"throws\" an IOException), exits with exitCode as it replies when exitCode is set, exits on a graceful close when gracefulExit and on termination when terminates. requests are the helper requests in order; exitBefore marks every started child exited before that request. results are the worker results and events the client's calls on its children: start:N, assign, exchange:<request line>, close, confirm, terminate.",
+  "cases": [
+    {
+      "case": "a write is exchanged on the helper that read",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            },
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            },
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"selectPreset\",\"presetId\":\"game\",\"gainsDb\":[0,1.5,0,0,0,0,0,0,0,-12],\"version\":2,\"endpoint\":1}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "exchange:{\"operation\":\"selectPreset\",\"presetId\":\"game\",\"gainsDb\":[0,1.5,0,0,0,0,0,0,0,-12],\"version\":2,\"endpoint\":1}"
+      ]
+    },
+    {
+      "case": "a write that times out is indeterminate and never replayed",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            },
+            "hang"
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        },
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        },
+        {
+          "status": 3,
+          "availability": 4,
+          "error": "The THX helper timed out after a possible mutation. Read state before retrying.",
+          "state": null
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "terminate",
+        "start:1",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ]
+    },
+    {
+      "case": "a read that times out fails",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            "hang"
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 2,
+          "availability": 4,
+          "error": "The THX helper timed out while reading state.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "terminate"
+      ]
+    },
+    {
+      "case": "a helper that crashes mid-write",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            },
+            "throws"
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        },
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"selectPreset\",\"presetId\":\"game\",\"gainsDb\":[0,1.5,0,0,0,0,0,0,0,-12],\"version\":2,\"endpoint\":1}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        },
+        {
+          "status": 3,
+          "availability": 4,
+          "error": "The THX helper ended after a possible mutation: IOException.",
+          "state": null
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "exchange:{\"operation\":\"selectPreset\",\"presetId\":\"game\",\"gainsDb\":[0,1.5,0,0,0,0,0,0,0,-12],\"version\":2,\"endpoint\":1}",
+        "terminate",
+        "start:1",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ]
+    },
+    {
+      "case": "a helper that exits abnormally as it answers a write",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": 3,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 4,
+          "error": "The THX helper ended after a possible mutation: InvalidDataException.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ]
+    },
+    {
+      "case": "a helper that exits cleanly as it answers a write",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": 0,
+          "gracefulExit": true,
+          "terminates": true
+        },
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "start:1",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ]
+    },
+    {
+      "case": "an invalid answer to a write",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": "Unexpected.",
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 4,
+          "error": "The THX helper ended after a possible mutation: InvalidDataException.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "terminate"
+      ]
+    },
+    {
+      "case": "a succeeded answer without state",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": null
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 4,
+          "error": "The THX helper ended after a possible mutation: InvalidDataException.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "terminate"
+      ]
+    },
+    {
+      "case": "an answer with an undefined status",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 4,
+              "availability": 4,
+              "error": "Undefined.",
+              "state": null
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 4,
+          "error": "The THX helper ended after a possible mutation: InvalidDataException.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "terminate"
+      ]
+    },
+    {
+      "case": "a read-only answer to a write",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 5,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 0,
+          "availability": 5,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ]
+    },
+    {
+      "case": "the helper's own indeterminate answer retires it",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 3,
+              "availability": 4,
+              "error": "The THX mutation could not be confirmed by readback.",
+              "state": null
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        },
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 4,
+          "error": "The THX mutation could not be confirmed by readback.",
+          "state": null
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "close",
+        "confirm",
+        "start:1",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ]
+    },
+    {
+      "case": "the helper's refusal of a write retires it",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 1,
+              "availability": 5,
+              "error": "This THX stack requires model-specific write validation.",
+              "state": null
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 1,
+          "availability": 5,
+          "error": "This THX stack requires model-specific write validation.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "close",
+        "confirm"
+      ]
+    },
+    {
+      "case": "an unconfirmed exit after a write blocks until it exits",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 3,
+              "availability": 4,
+              "error": "The THX mutation was not acknowledged.",
+              "state": null
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": false,
+          "terminates": false
+        },
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": true
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 2,
+          "error": "The THX helper exit could not be confirmed. THX audio remains blocked.",
+          "state": null
+        },
+        {
+          "status": 1,
+          "availability": 2,
+          "error": "A previous THX helper has not exited. THX audio remains blocked.",
+          "state": null
+        },
+        {
+          "status": 1,
+          "availability": 2,
+          "error": "A previous THX helper has not exited. THX audio remains blocked.",
+          "state": null
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "close",
+        "confirm",
+        "terminate",
+        "start:1",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ]
+    },
+    {
+      "case": "an unconfirmed exit after a failed read",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 2,
+              "availability": 4,
+              "error": "The THX service is not ready.",
+              "state": null
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": false,
+          "terminates": false
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 2,
+          "availability": 2,
+          "error": "The THX helper exit could not be confirmed. THX audio remains blocked.",
+          "state": null
+        },
+        {
+          "status": 1,
+          "availability": 2,
+          "error": "A previous THX helper has not exited. THX audio remains blocked.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "close",
+        "confirm",
+        "terminate"
+      ]
+    },
+    {
+      "case": "a graceful close that fails falls back to termination",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 3,
+              "availability": 4,
+              "error": "THX mutation readback failed: SEHException.",
+              "state": null
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": false,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 4,
+          "error": "THX mutation readback failed: SEHException.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "close",
+        "confirm",
+        "terminate"
+      ]
+    },
+    {
+      "case": "a timed-out write whose termination is unconfirmed",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            "hang"
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": false
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 2,
+          "error": "The THX helper timed out after a possible mutation. Read state before retrying.",
+          "state": null
+        },
+        {
+          "status": 1,
+          "availability": 2,
+          "error": "A previous THX helper has not exited. THX audio remains blocked.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "terminate"
+      ]
+    },
+    {
+      "case": "a crash whose termination is unconfirmed",
+      "children": [
+        {
+          "assign": true,
+          "replies": [
+            "throws"
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": false
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"selectPreset\",\"presetId\":\"game\",\"gainsDb\":[0,1.5,0,0,0,0,0,0,0,-12],\"version\":2,\"endpoint\":1}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 3,
+          "availability": 2,
+          "error": "The THX helper ended after a possible mutation: IOException.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "exchange:{\"operation\":\"selectPreset\",\"presetId\":\"game\",\"gainsDb\":[0,1.5,0,0,0,0,0,0,0,-12],\"version\":2,\"endpoint\":1}",
+        "terminate"
+      ]
+    },
+    {
+      "case": "a helper that cannot be started",
+      "children": [
+        null,
+        {
+          "assign": true,
+          "replies": [
+            {
+              "version": 2,
+              "status": 0,
+              "availability": 4,
+              "error": null,
+              "state": {
+                "endpoint": 0,
+                "spatialEnabled": true,
+                "equalizerEnabled": false,
+                "selectedPresetId": null,
+                "presets": [],
+                "equalizer": 0,
+                "selectedNativeProfileId": null,
+                "equalizerBands": [],
+                "factoryPresetCurves": [],
+                "soundNormalization": null,
+                "voiceClarity": null,
+                "applicationProfiles": 2,
+                "applicationProfileCatalog": [],
+                "applicationAutomationPaused": false,
+                "systemEffectsDisabled": null
+              }
+            }
+          ],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 2,
+          "availability": 2,
+          "error": "The THX helper could not be started: InvalidOperationException.",
+          "state": null
+        },
+        {
+          "status": 0,
+          "availability": 4,
+          "error": null,
+          "state": {
+            "endpoint": 0,
+            "spatialEnabled": true,
+            "equalizerEnabled": false,
+            "selectedPresetId": null,
+            "presets": [],
+            "equalizer": 0,
+            "selectedNativeProfileId": null,
+            "equalizerBands": [],
+            "factoryPresetCurves": [],
+            "soundNormalization": null,
+            "voiceClarity": null,
+            "applicationProfiles": 2,
+            "applicationProfileCatalog": [],
+            "applicationAutomationPaused": false,
+            "systemEffectsDisabled": null
+          }
+        }
+      ],
+      "events": [
+        "start:0",
+        "start:1",
+        "assign",
+        "exchange:{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ]
+    },
+    {
+      "case": "a helper that cannot be contained",
+      "children": [
+        {
+          "assign": false,
+          "replies": [],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": true
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 2,
+          "availability": 2,
+          "error": "The THX helper could not be assigned to its lifetime owner.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "terminate"
+      ]
+    },
+    {
+      "case": "a helper that cannot be contained or stopped",
+      "children": [
+        {
+          "assign": false,
+          "replies": [],
+          "exitCode": null,
+          "gracefulExit": true,
+          "terminates": false
+        }
+      ],
+      "requests": [
+        {
+          "line": "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        },
+        {
+          "line": "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+          "exitBefore": false
+        }
+      ],
+      "results": [
+        {
+          "status": 2,
+          "availability": 2,
+          "error": "The THX helper lifetime could not be contained or confirmed.",
+          "state": null
+        },
+        {
+          "status": 1,
+          "availability": 2,
+          "error": "A previous THX helper has not exited. THX audio remains blocked.",
+          "state": null
+        }
+      ],
+      "events": [
+        "start:0",
+        "assign",
+        "terminate"
+      ]
+    }
+  ]
+}

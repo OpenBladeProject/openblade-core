@@ -4,8 +4,11 @@
 //! observation. Nothing here loads the native client or opens the audio
 //! backend; discovery and the helper both run it before every operation.
 //!
-//! Stage 1 admits reads only: every profile is read-only, so an admitted
-//! stack reports `AvailableReadOnly`. The legacy 2.6.5 profiles are
+//! Each profile admits the typed writes managed declares for it (every V4
+//! profile does), so an admitted V4 stack reports `Available`. Admission
+//! is a gate only: the helper reruns it before every request and again
+//! immediately before a write's first possible submission. The legacy 2.6.5
+//! profiles are
 //! recognized for host and controller admission and then refused with
 //! `LegacyComponentsUnavailable`, because the legacy COM backend is a later
 //! stage.
@@ -35,11 +38,8 @@ pub(super) struct Profile {
     /// managed stack's declared order.
     pub(super) apo_members: &'static [&'static str],
     pub(super) backend: Backend,
-}
-
-impl Profile {
-    /// Stage 1 admits no write on any model.
-    pub(super) const MUTATION_ALLOWED: bool = false;
+    /// Managed `MutationAllowed`: whether the typed writes are admitted.
+    pub(super) mutation_allowed: bool,
 }
 
 /// Sonya12's signed extension INF speaker child hardware IDs
@@ -95,6 +95,7 @@ const fn v4(
             RZNB11_APO_MEMBERS
         },
         backend: Backend::V4,
+        mutation_allowed: true,
     }
 }
 
@@ -114,6 +115,9 @@ const fn legacy(
         service_executable: "VSSrv.exe",
         apo_members: &[],
         backend: Backend::Legacy265,
+        // As managed declares it; this Agent refuses the legacy backend
+        // before availability is decided.
+        mutation_allowed: true,
     }
 }
 
@@ -431,14 +435,14 @@ fn admit(host: &impl Host, found: &mut Option<&'static Profile>) -> Result<Admis
         }
     };
     Ok(Admission {
-        availability: if Profile::MUTATION_ALLOWED {
+        availability: if profile.mutation_allowed {
             Availability::Available
         } else {
             Availability::AvailableReadOnly
         },
         error: None,
         profile: Some(profile),
-        mutation_allowed: Profile::MUTATION_ALLOWED,
+        mutation_allowed: profile.mutation_allowed,
         requires_endpoint_probe: profile.backend == Backend::V4,
         driver_stack_identity: identity,
     })

@@ -1,8 +1,14 @@
-//! Managed `Matches` and `SupportsApplicationProfile` edges the recorded
+//! Managed `Matches` (the helper request's readback check) and
+//! `SupportsApplicationProfile` edges the recorded
 //! dispatcher vectors do not reach.
 use super::*;
-use crate::session_native::thx_audio::wire::{ApplicationProfile, EqualizerBand};
+use crate::session_native::thx_audio::wire::{ApplicationProfile, EnhancementKind, EqualizerBand};
 use serde_json::json;
+
+/// The dispatcher's `Matches`, which the helper request carries.
+fn matches(mutation: &Mutation, state: &State) -> bool {
+    HelperRequest::from(mutation).matches(state)
+}
 
 fn state() -> State {
     serde_json::from_value(json!({

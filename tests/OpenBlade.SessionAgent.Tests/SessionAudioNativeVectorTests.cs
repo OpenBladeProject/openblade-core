@@ -25,7 +25,7 @@ public sealed class SessionAudioNativeVectorTests
         + "SessionAudioIpcCodec.ReadRequestAsync accepts it. responses: the same for ReadResponseAsync. dispatch: "
         + "each step sends request to one SessionAudioRequestDispatcher; admission (availability, error, model) is "
         + "what discovery observes, worker the next scripted worker result (state is ThxAudioState JSON), response "
-        + "the reply frame's JSON and workerRequests the helper requests the worker received, as operation:endpoint.";
+        + "the reply frame's JSON and workerRequests the helper requests the worker received, as the helper request lines the client writes.";
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -164,6 +164,10 @@ public sealed class SessionAudioNativeVectorTests
         new("{'operation':'setSpatial'," + Head + ",'endpoint':0,'enabled':" + (enabled ? "true" : "false") + "}",
             Worker: worker);
 
+    private static Step HeadphonesClarity(string? worker = null) =>
+        new("{'operation':'setEnhancement'," + Head + ",'endpoint':1,'kind':1,'enabled':true,'levelPercent':35}",
+            Worker: worker);
+
     private static string Result(int status, int availability, string? error, string? state) =>
         "{'status':" + status + ",'availability':" + availability + ",'error':"
         + (error is null ? "null" : "'" + error + "'") + ",'state':" + (state ?? "null") + "}";
@@ -240,6 +244,78 @@ public sealed class SessionAudioNativeVectorTests
             Spatial(true, Result(2, 4, null, null)),
             Read(0, ReadSpeakers),
             Spatial(true, Result(2, 5, "The THX mutation was not acknowledged.", null)),
+        ]),
+        ("every operation is sent as its typed helper request and confirmed", [
+            Read(0, ReadSpeakers),
+            new("{'operation':'setEqualizer'," + Head + ",'endpoint':0,'enabled':false}",
+                Worker: Result(0, 4, null, Speakers.Replace("'equalizerEnabled':true", "'equalizerEnabled':false"))),
+            new("{'operation':'selectPreset'," + Head + ",'endpoint':0,'presetId':'game','gainsDb':[0,1.5,0,0,-2,0,0]}",
+                Worker: Result(0, 4, null, Speakers.Replace("'selectedPresetId':'music'", "'selectedPresetId':'game'"))),
+            new("{'operation':'setEnhancement'," + Head + ",'endpoint':0,'kind':0,'enabled':true,'levelPercent':55}",
+                Worker: Result(0, 4, null, Speakers.Replace(
+                    "'soundNormalization':{'enabled':false,", "'soundNormalization':{'enabled':true,"))),
+            new("{'operation':'setEnhancement'," + Head + ",'endpoint':0,'kind':1,'enabled':false,'levelPercent':null}",
+                Worker: Result(0, 4, null, Speakers.Replace(
+                    "'voiceClarity':{'enabled':true,", "'voiceClarity':{'enabled':false,"))),
+            new("{'operation':'applyApplicationProfile'," + Head + ",'endpoint':0,'executableName':'r5apex.exe','mode':0}",
+                Worker: Result(0, 4, null, SpeakersSpatial)),
+            Spatial(false, Result(0, 4, null, Speakers)),
+        ]),
+        ("a readback that does not match pauses until an explicit read", [
+            Read(0, ReadSpeakers),
+            Read(1, Result(0, 4, null, Headphones)),
+            new("{'operation':'setEqualizer'," + Head + ",'endpoint':0,'enabled':false}", Worker: ReadSpeakers),
+            HeadphonesClarity(),
+            Connect(1),
+            Read(0, ReadSpeakers),
+            HeadphonesClarity(Result(0, 4, null, Headphones.Replace(
+                "'voiceClarity':{'enabled':false,'levelPercent':0}", "'voiceClarity':{'enabled':true,'levelPercent':35}"))),
+        ]),
+        ("a readback of the other endpoint is indeterminate", [
+            Read(0, ReadSpeakers),
+            Spatial(true, Result(0, 4, null, Headphones)),
+            Spatial(true),
+        ]),
+        ("a failed write keeps the other endpoint", [
+            Read(0, ReadSpeakers),
+            Read(1, Result(0, 4, null, Headphones)),
+            Spatial(true, Result(2, 4, "The THX service is not ready.", null)),
+            HeadphonesClarity(Result(2, 4, "The preset ID was not returned by the current THX device.", null)),
+            Spatial(true),
+        ]),
+        ("an unavailable write clears both endpoints", [
+            Read(0, ReadSpeakers),
+            Read(1, Result(0, 4, null, Headphones)),
+            Spatial(true, Result(1, 2,
+                "The THX device or driver stack identity changed. Connect again before controlling audio.", null)),
+            HeadphonesClarity(),
+        ]),
+        ("a read-only refusal of a write clears both endpoints", [
+            Read(0, ReadSpeakers),
+            Read(1, Result(0, 4, null, Headphones)),
+            Spatial(true, Result(1, 5, WriteValidation, null)),
+            HeadphonesClarity(),
+        ]),
+        ("a write after Connect only reaches the worker", [
+            Connect(0, ReadSpeakers),
+            Spatial(true, Result(0, 4, null, Speakers.Replace("'spatialEnabled':false", "'spatialEnabled':true"))),
+        ]),
+        ("an indeterminate write keeps the helper's error until an explicit read", [
+            Read(0, ReadSpeakers),
+            Spatial(true, Result(3, 4, "The THX helper timed out after a possible mutation. Read state before retrying.", null)),
+            Spatial(true),
+            Connect(0),
+            Read(0, ReadSpeakers),
+            Spatial(true, Result(0, 4, null, Speakers.Replace("'spatialEnabled':false", "'spatialEnabled':true"))),
+        ]),
+        ("an unconfirmed helper exit after a write clears both and pauses", [
+            Read(0, ReadSpeakers),
+            Read(1, Result(0, 4, null, Headphones)),
+            Spatial(true, Result(3, 2, "The THX helper exit could not be confirmed. THX audio remains blocked.", null)),
+            Read(0, Result(1, 2, "A previous THX helper has not exited. THX audio remains blocked.", null)),
+            HeadphonesClarity(),
+            Read(1, Result(0, 4, null, Headphones)),
+            HeadphonesClarity(Result(2, 4, "The THX service is not ready.", null)),
         ]),
     ];
 
@@ -375,16 +451,7 @@ public sealed class SessionAudioNativeVectorTests
             ThxAudioHelperRequest request,
             CancellationToken cancellationToken)
         {
-            string operation = request switch
-            {
-                ThxHelperReadRequest => "read",
-                ThxHelperSetPropertyRequest property => property.PropertyId == "spatial_enabled" ? "setSpatial" : "setEqualizer",
-                ThxHelperSelectPresetRequest => "selectPreset",
-                ThxHelperSetEnhancementRequest => "setEnhancement",
-                ThxHelperApplyApplicationProfileRequest => "applyApplicationProfile",
-                _ => "unknown",
-            };
-            Requests.Add($"{operation}:{(int)request.Endpoint}");
+            Requests.Add(JsonSerializer.Serialize(request, Options));
             JsonNode value = Next ?? throw new InvalidOperationException("The worker was not scripted.");
             Next = null;
             JsonNode? state = value["state"];

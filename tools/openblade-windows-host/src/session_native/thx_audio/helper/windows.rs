@@ -386,11 +386,16 @@ fn trusted_parent(parent: u32) -> bool {
 
 type DeviceCall = unsafe extern "C" fn(*const c_char) -> u8;
 type GetValueCall = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_char;
+/// `SetProperty(device, id, value, type)`; a null type for a switch.
+type SetValueCall =
+    unsafe extern "C" fn(*const c_char, *const c_char, *const c_char, *const c_char) -> u8;
+/// `SelectPreset(device, group, preset)`.
+type SelectPresetCall = unsafe extern "C" fn(*const c_char, *const c_char, *const c_char) -> u8;
 type FreeMallocCall = unsafe extern "C" fn(*mut c_char);
 /// What `GetProcAddress` returns before it is given its reviewed signature.
 type Export = unsafe extern "system" fn() -> isize;
 
-/// Managed `ThxAudioNativeAdapter`'s read surface over the pinned client.
+/// Managed `ThxAudioNativeAdapter` over the pinned client.
 /// The image stays pinned for the helper's life: the client can leave
 /// worker threads running after `RemoveDevice`.
 struct NativeClient {
@@ -398,8 +403,10 @@ struct NativeClient {
     check_status: DeviceCall,
     remove_device: DeviceCall,
     get_property: GetValueCall,
+    set_property: SetValueCall,
     get_preset_list: GetValueCall,
     get_selected_preset: GetValueCall,
+    select_preset: SelectPresetCall,
     free_malloc: FreeMallocCall,
 }
 
@@ -445,10 +452,6 @@ impl NativeClient {
             let address: FARPROC = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
             address.ok_or("EntryPointNotFoundException")
         };
-        // The whole managed ABI must be present, setters included, though
-        // stage 1 never resolves a setter for a call.
-        export("SetProperty")?;
-        export("SelectPreset")?;
         // SAFETY: each export has the reviewed cdecl signature of managed
         // `ThxAudioNativeAdapter`; x64 has one calling convention.
         unsafe {
@@ -457,11 +460,15 @@ impl NativeClient {
                 check_status: std::mem::transmute::<Export, DeviceCall>(export("CheckStatus")?),
                 remove_device: std::mem::transmute::<Export, DeviceCall>(export("RemoveDevice")?),
                 get_property: std::mem::transmute::<Export, GetValueCall>(export("GetProperty")?),
+                set_property: std::mem::transmute::<Export, SetValueCall>(export("SetProperty")?),
                 get_preset_list: std::mem::transmute::<Export, GetValueCall>(export(
                     "GetPresetList",
                 )?),
                 get_selected_preset: std::mem::transmute::<Export, GetValueCall>(export(
                     "GetSelectedPreset",
+                )?),
+                select_preset: std::mem::transmute::<Export, SelectPresetCall>(export(
+                    "SelectPreset",
                 )?),
                 free_malloc: std::mem::transmute::<Export, FreeMallocCall>(export("FreeMalloc")?),
             })
@@ -520,5 +527,45 @@ impl Vendor for NativeClient {
     }
     fn get_selected_preset(&mut self, device: &str, group: &str) -> Result<String, &'static str> {
         self.get(self.get_selected_preset, device, group)
+    }
+    fn set_property(
+        &mut self,
+        device: &str,
+        property: &str,
+        value: &str,
+        property_type: Option<&str>,
+    ) -> Result<bool, &'static str> {
+        let device = CString::new(device).map_err(|_| "ArgumentException")?;
+        let property = CString::new(property).map_err(|_| "ArgumentException")?;
+        let value = CString::new(value).map_err(|_| "ArgumentException")?;
+        let property_type = property_type
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| "ArgumentException")?;
+        // SAFETY: every argument is a terminated UTF-8 string that outlives
+        // the call; a switch passes a null type, as managed does.
+        Ok(unsafe {
+            (self.set_property)(
+                device.as_ptr(),
+                property.as_ptr(),
+                value.as_ptr(),
+                property_type
+                    .as_ref()
+                    .map_or(std::ptr::null(), |value| value.as_ptr()),
+            )
+        } != 0)
+    }
+    fn select_preset(
+        &mut self,
+        device: &str,
+        group: &str,
+        preset: &str,
+    ) -> Result<bool, &'static str> {
+        let device = CString::new(device).map_err(|_| "ArgumentException")?;
+        let group = CString::new(group).map_err(|_| "ArgumentException")?;
+        let preset = CString::new(preset).map_err(|_| "ArgumentException")?;
+        // SAFETY: every argument is a terminated UTF-8 string that outlives
+        // the call.
+        Ok(unsafe { (self.select_preset)(device.as_ptr(), group.as_ptr(), preset.as_ptr()) } != 0)
     }
 }

@@ -143,11 +143,11 @@ fn refused(admission: &Admission) -> (Availability, &str, Option<&str>) {
 }
 
 #[test]
-fn an_admitted_v4_stack_is_read_only_with_a_stack_identity() {
+fn an_admitted_v4_stack_is_writable_with_a_stack_identity() {
     let admission = check(&admitted());
     assert!(admission.is_available());
-    assert_eq!(admission.availability, Availability::AvailableReadOnly);
-    assert!(!admission.mutation_allowed);
+    assert_eq!(admission.availability, Availability::Available);
+    assert!(admission.mutation_allowed);
     assert!(admission.requires_endpoint_probe);
     assert_eq!(admission.profile.unwrap().model_number, "RZ09-0528");
     assert_eq!(admission.driver_stack_identity.len(), 64);

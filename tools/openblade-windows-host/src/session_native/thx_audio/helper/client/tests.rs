@@ -1,18 +1,16 @@
-//! The helper client over scripted children: start and containment
-//! failures, crash, hang, malformed and abnormal replies, the unresolved
-//! child block, mutation refusal and shutdown. No process is started.
+//! The helper client over scripted children: the managed-recorded
+//! outcomes, then start and containment failures, crash, hang, malformed and
+//! abnormal replies, the unresolved child block, writes that may have been
+//! submitted, and shutdown. No process is started.
 use super::super::super::{
-    admission::{Admission, PROFILES},
+    test_json::normalized,
     wire::{Endpoint, Mutation, State},
 };
 use super::*;
-use serde_json::json;
-use std::{
-    cell::RefCell,
-    collections::VecDeque,
-    rc::Rc,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use serde_json::{Value, json};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+
+const VECTORS: &str = include_str!("../../../../../tests/data/thx-helper-client-vectors.json");
 
 /// What a scripted exchange does.
 enum Reply {
@@ -123,37 +121,11 @@ impl Factory for Children {
     }
 }
 
-/// The mutation refusal's fresh admission, counted.
-struct Fixed(Admission, AtomicUsize);
-
-impl AdmissionSource for Fixed {
-    fn check(&self) -> Admission {
-        self.1.fetch_add(1, Ordering::SeqCst);
-        self.0.clone()
-    }
-}
-
-fn admitted() -> Admission {
-    Admission {
-        availability: Availability::AvailableReadOnly,
-        error: None,
-        profile: Some(&PROFILES[0]),
-        mutation_allowed: false,
-        requires_endpoint_probe: true,
-        driver_stack_identity: "stack".into(),
-    }
-}
-
-fn make_client(
-    starts: impl IntoIterator<Item = Result<Script, &'static str>>,
-    admission: Admission,
-) -> (Client<Children, Fixed>, Arc<Fixed>) {
-    let admission = Arc::new(Fixed(admission, AtomicUsize::new(0)));
-    let factory = Children {
+fn make_client(starts: impl IntoIterator<Item = Result<Script, &'static str>>) -> Client<Children> {
+    Client::new(Children {
         queue: starts.into_iter().collect(),
         starts: 0,
-    };
-    (Client::new(factory, admission.clone()), admission)
+    })
 }
 
 fn state(endpoint: Endpoint) -> State {
@@ -177,17 +149,30 @@ fn succeeded(endpoint: Endpoint) -> Reply {
     line(&response)
 }
 
-async fn read(client: &mut Client<Children, Fixed>, endpoint: Endpoint) -> WorkerResult {
+async fn read(client: &mut Client<Children>, endpoint: Endpoint) -> WorkerResult {
     let (_sender, cancel) = Cancel::new();
-    client.execute(HelperRequest::Read(endpoint), &cancel).await
+    client.execute(HelperRequest::read(endpoint), &cancel).await
+}
+
+fn spatial() -> HelperRequest {
+    HelperRequest::from(&Mutation::SetSpatial {
+        endpoint: Endpoint::Speakers,
+        enabled: true,
+    })
+}
+
+async fn write(client: &mut Client<Children>) -> WorkerResult {
+    let (_sender, cancel) = Cancel::new();
+    client.execute(spatial(), &cancel).await
 }
 
 fn events(events: &Rc<RefCell<Vec<String>>>) -> Vec<String> {
     events.borrow_mut().drain(..).collect()
 }
 
-const READ_0: &str = r#"exchange:{"version":2,"endpoint":0}"#;
-const READ_1: &str = r#"exchange:{"version":2,"endpoint":1}"#;
+const READ_0: &str = r#"exchange:{"operation":"read","version":2,"endpoint":0}"#;
+const READ_1: &str = r#"exchange:{"operation":"read","version":2,"endpoint":1}"#;
+const WRITE: &str = r#"exchange:{"operation":"setProperty","propertyId":"spatial_enabled","value":true,"version":2,"endpoint":0}"#;
 
 #[tokio::test]
 async fn a_helper_is_started_once_and_reused_for_successful_reads() {
@@ -199,7 +184,7 @@ async fn a_helper_is_started_once_and_reused_for_successful_reads() {
             succeeded(Endpoint::Headphones),
         ],
     );
-    let (mut client, _) = make_client([Ok(script)], admitted());
+    let mut client = make_client([Ok(script)]);
     let first = read(&mut client, Endpoint::Speakers).await;
     assert_eq!(first.status, Status::Succeeded);
     assert_eq!(first.availability, Availability::AvailableReadOnly);
@@ -218,7 +203,7 @@ async fn a_helper_that_exited_is_replaced() {
     let first = Script::new(&log, [succeeded(Endpoint::Speakers)]);
     let exited = first.exited.clone();
     let second = Script::new(&log, [succeeded(Endpoint::Speakers)]);
-    let (mut client, _) = make_client([Ok(first), Ok(second)], admitted());
+    let mut client = make_client([Ok(first), Ok(second)]);
     read(&mut client, Endpoint::Speakers).await;
     *exited.borrow_mut() = true;
     let result = read(&mut client, Endpoint::Speakers).await;
@@ -228,7 +213,7 @@ async fn a_helper_that_exited_is_replaced() {
 
 #[tokio::test]
 async fn start_and_containment_failures_are_component_failures() {
-    let (mut client, _) = make_client([Err("Win32Exception")], admitted());
+    let mut client = make_client([Err("Win32Exception")]);
     let result = read(&mut client, Endpoint::Speakers).await;
     assert_eq!(
         result,
@@ -242,7 +227,7 @@ async fn start_and_containment_failures_are_component_failures() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut uncontained = Script::new(&log, []);
     uncontained.assign = false;
-    let (mut client, _) = make_client([Ok(uncontained)], admitted());
+    let mut client = make_client([Ok(uncontained)]);
     let result = read(&mut client, Endpoint::Speakers).await;
     assert_eq!(
         result.error.as_deref(),
@@ -260,19 +245,13 @@ async fn an_unconfirmed_exit_blocks_every_later_request_until_it_is_seen() {
     stuck.terminates = false;
     let exited = stuck.exited.clone();
     let next = Script::new(&log, [succeeded(Endpoint::Speakers)]);
-    let (mut client, admission) = make_client([Ok(stuck), Ok(next)], admitted());
+    let mut client = make_client([Ok(stuck), Ok(next)]);
     let result = read(&mut client, Endpoint::Speakers).await;
     assert_eq!(
         result.error.as_deref(),
         Some("The THX helper lifetime could not be contained or confirmed.")
     );
-    for request in [
-        HelperRequest::Read(Endpoint::Headphones),
-        HelperRequest::Mutation(Mutation::SetSpatial {
-            endpoint: Endpoint::Speakers,
-            enabled: true,
-        }),
-    ] {
+    for request in [HelperRequest::read(Endpoint::Headphones), spatial()] {
         let (_sender, cancel) = Cancel::new();
         let blocked = client.execute(request, &cancel).await;
         assert_eq!(
@@ -285,7 +264,6 @@ async fn an_unconfirmed_exit_blocks_every_later_request_until_it_is_seen() {
         );
     }
     assert_eq!(client.factory().starts, 1);
-    assert_eq!(admission.1.load(Ordering::SeqCst), 0);
     *exited.borrow_mut() = true;
     let result = read(&mut client, Endpoint::Speakers).await;
     assert_eq!(result.status, Status::Succeeded);
@@ -296,7 +274,7 @@ async fn an_unconfirmed_exit_blocks_every_later_request_until_it_is_seen() {
 async fn a_hung_helper_times_out_and_is_terminated() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let hung = Script::new(&log, [Reply::Hang]);
-    let (mut client, _) = make_client([Ok(hung)], admitted());
+    let mut client = make_client([Ok(hung)]);
     let begun = tokio::time::Instant::now();
     let result = read(&mut client, Endpoint::Speakers).await;
     assert!(begun.elapsed() >= READ_TIMEOUT);
@@ -313,8 +291,8 @@ async fn a_hung_helper_times_out_and_is_terminated() {
     // A hung helper that cannot be terminated blocks what follows.
     let mut stuck = Script::new(&log, [Reply::Hang]);
     stuck.terminates = false;
-    let (client, _) = make_client([Ok(stuck)], admitted());
-    let mut client = client.with_read_timeout(Duration::from_millis(10));
+    let mut client =
+        make_client([Ok(stuck)]).with_timeouts(Duration::from_millis(10), MUTATION_TIMEOUT);
     let result = read(&mut client, Endpoint::Speakers).await;
     assert_eq!(result.availability, Availability::ComponentsUnavailable);
     let blocked = read(&mut client, Endpoint::Speakers).await;
@@ -325,10 +303,10 @@ async fn a_hung_helper_times_out_and_is_terminated() {
 async fn cancellation_retires_the_helper_like_a_timeout() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let hung = Script::new(&log, [Reply::Hang]);
-    let (mut client, _) = make_client([Ok(hung)], admitted());
+    let mut client = make_client([Ok(hung)]);
     let (sender, cancel) = Cancel::new();
     let (result, ()) = tokio::join!(
-        client.execute(HelperRequest::Read(Endpoint::Speakers), &cancel),
+        client.execute(HelperRequest::read(Endpoint::Speakers), &cancel),
         async {
             tokio::task::yield_now().await;
             sender.send(true).unwrap();
@@ -397,7 +375,7 @@ async fn crashes_and_malformed_replies_fail_the_read_and_retire_the_helper() {
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut script = Script::new(&log, [reply]);
         script.exits_on_reply = exit_code;
-        let (mut client, _) = make_client([Ok(script)], admitted());
+        let mut client = make_client([Ok(script)]);
         let result = read(&mut client, Endpoint::Speakers).await;
         assert_eq!(
             result,
@@ -426,7 +404,7 @@ async fn a_non_success_reply_passes_through_and_closes_the_helper_gracefully() {
         Some("Razer Synapse is active.".into()),
     );
     let script = Script::new(&log, [line(&refused)]);
-    let (mut client, _) = make_client([Ok(script)], admitted());
+    let mut client = make_client([Ok(script)]);
     let result = read(&mut client, Endpoint::Headphones).await;
     assert_eq!(
         result,
@@ -442,7 +420,7 @@ async fn a_non_success_reply_passes_through_and_closes_the_helper_gracefully() {
     let mut stuck = Script::new(&log, [line(&refused)]);
     stuck.graceful_exit = false;
     stuck.terminates = false;
-    let (mut client, _) = make_client([Ok(stuck)], admitted());
+    let mut client = make_client([Ok(stuck)]);
     let result = read(&mut client, Endpoint::Headphones).await;
     assert_eq!(
         result,
@@ -459,82 +437,289 @@ async fn a_non_success_reply_passes_through_and_closes_the_helper_gracefully() {
 }
 
 #[tokio::test]
-async fn mutations_are_refused_without_reaching_a_helper() {
-    let spatial = HelperRequest::Mutation(Mutation::SetSpatial {
-        endpoint: Endpoint::Speakers,
-        enabled: true,
-    });
-    // Admitted: the read-only stack refuses the write.
-    let log = Rc::new(RefCell::new(Vec::new()));
-    let script = Script::new(&log, [succeeded(Endpoint::Speakers)]);
-    let (mut client, admission) = make_client([Ok(script)], admitted());
-    read(&mut client, Endpoint::Speakers).await;
-    events(&log);
-    let (_sender, cancel) = Cancel::new();
-    let result = client.execute(spatial.clone(), &cancel).await;
-    assert_eq!(
-        result,
-        WorkerResult::refused(
-            Status::Unavailable,
-            Availability::AvailableReadOnly,
-            WRITE_VALIDATION
-        )
-    );
-    assert_eq!(admission.1.load(Ordering::SeqCst), 1);
-    // The active helper is retired as after any non-success.
-    assert_eq!(events(&log), ["close", "confirm"]);
-    assert_eq!(client.factory().starts, 1);
-
-    // Refused admission answers with its own availability and error.
-    let mut refused = admitted();
-    refused.availability = Availability::ControllerActive;
-    refused.error = Some("Razer Synapse is active.".into());
-    let (mut client, _) = make_client([], refused);
-    let result = client.execute(spatial.clone(), &cancel).await;
-    assert_eq!(
-        result,
-        WorkerResult::refused(
-            Status::Unavailable,
-            Availability::ControllerActive,
-            "Razer Synapse is active.",
-        )
-    );
-    let mut unverified = admitted();
-    unverified.profile = None;
-    let (mut client, _) = make_client([], unverified);
-    let result = client.execute(spatial, &cancel).await;
-    assert_eq!(
-        result,
-        WorkerResult::refused(
-            Status::Unavailable,
-            Availability::AvailableReadOnly,
-            "THX audio is unavailable.",
-        )
-    );
-    assert_eq!(client.factory().starts, 0);
-}
-
-#[tokio::test]
 async fn shutdown_terminates_an_unresolved_helper() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut stuck = Script::new(&log, []);
     stuck.assign = false;
     stuck.terminates = false;
-    let (mut client, _) = make_client([Ok(stuck)], admitted());
+    let mut client = make_client([Ok(stuck)]);
     read(&mut client, Endpoint::Speakers).await;
     events(&log);
     client.shutdown().await;
     assert_eq!(events(&log), ["terminate"]);
 }
 
-#[test]
-fn the_request_line_is_the_private_read_shape() {
-    let line = ReadLine {
-        version: VERSION,
-        endpoint: Endpoint::Headphones,
-    };
+/// Managed `ScriptedFactory` of the client vectors: children start in order
+/// and every start is recorded; a missing child fails to start.
+struct VectorChildren {
+    events: Rc<RefCell<Vec<String>>>,
+    queue: VecDeque<Option<Script>>,
+    started: Vec<Rc<RefCell<bool>>>,
+}
+
+impl Factory for VectorChildren {
+    type Child = Script;
+
+    fn start(&mut self) -> Result<Script, &'static str> {
+        self.events
+            .borrow_mut()
+            .push(format!("start:{}", self.started.len()));
+        let child = self.queue.pop_front().expect("a scripted start");
+        self.started.push(
+            child
+                .as_ref()
+                .map_or_else(|| Rc::new(RefCell::new(true)), |child| child.exited.clone()),
+        );
+        child.ok_or("InvalidOperationException")
+    }
+}
+
+fn vector_child(events: &Rc<RefCell<Vec<String>>>, value: &Value) -> Script {
+    let replies = value["replies"].as_array().unwrap().iter().map(|reply| {
+        match reply.as_str() {
+            Some("hang") => Reply::Hang,
+            // Managed's scripted child throws an IOException.
+            Some("throws") => Reply::Fail(io::ErrorKind::BrokenPipe),
+            _ => Reply::Line(serde_json::to_vec(reply).unwrap()),
+        }
+    });
+    let mut child = Script::new(events, replies);
+    child.assign = value["assign"].as_bool().unwrap();
+    child.exits_on_reply = value["exitCode"].as_u64().map(|code| code as u32);
+    child.graceful_exit = value["gracefulExit"].as_bool().unwrap();
+    child.terminates = value["terminates"].as_bool().unwrap();
+    child
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_managed_client_s_recorded_outcomes_replay_alike() {
+    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+    let cases = vectors["cases"].as_array().unwrap();
+    for case in cases {
+        let name = case["case"].as_str().unwrap();
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let factory = VectorChildren {
+            events: log.clone(),
+            queue: case["children"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|child| (!child.is_null()).then(|| vector_child(&log, child)))
+                .collect(),
+            started: Vec::new(),
+        };
+        // Managed recorded these with a 100 ms read and 150 ms write bound.
+        let mut client = Client::new(factory)
+            .with_timeouts(Duration::from_millis(100), Duration::from_millis(150));
+        let mut results = Vec::new();
+        for request in case["requests"].as_array().unwrap() {
+            if request["exitBefore"].as_bool().unwrap() {
+                for exited in &client.factory().started {
+                    *exited.borrow_mut() = true;
+                }
+            }
+            let line = request["line"].as_str().unwrap();
+            let (_sender, cancel) = Cancel::new();
+            let result = client
+                .execute(HelperRequest::parse(line.as_bytes()).unwrap(), &cancel)
+                .await;
+            results.push(json!({
+                "status": result.status as u8,
+                "availability": result.availability as u8,
+                "error": result.error,
+                "state": result.state,
+            }));
+        }
+        let expected: Vec<Value> = case["results"].as_array().unwrap().clone();
+        assert_eq!(
+            results.into_iter().map(normalized).collect::<Vec<_>>(),
+            expected.into_iter().map(normalized).collect::<Vec<_>>(),
+            "{name}"
+        );
+        let expected: Vec<_> = case["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(*log.borrow(), expected, "{name}");
+    }
+    assert_eq!(cases.len(), 20);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hung_write_is_bounded_by_the_mutation_timeout_and_never_resent() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let hung = Script::new(&log, [Reply::Hang]);
+    let next = Script::new(&log, [succeeded(Endpoint::Speakers)]);
+    let mut client = make_client([Ok(hung), Ok(next)]);
+    let begun = tokio::time::Instant::now();
+    let result = write(&mut client).await;
+    assert_eq!(begun.elapsed(), MUTATION_TIMEOUT);
     assert_eq!(
-        serde_json::to_string(&line).unwrap(),
-        r#"{"version":2,"endpoint":1}"#
+        result,
+        WorkerResult::refused(
+            Status::Indeterminate,
+            Availability::Available,
+            "The THX helper timed out after a possible mutation. Read state before retrying.",
+        )
     );
+    assert_eq!(events(&log), ["assign", WRITE, "terminate"]);
+    // The next request is the caller's read on a new helper; the client
+    // holds no copy of the write to send again.
+    assert_eq!(
+        read(&mut client, Endpoint::Speakers).await.status,
+        Status::Succeeded
+    );
+    assert_eq!(events(&log), ["assign", READ_0]);
+}
+
+#[tokio::test]
+async fn a_write_canceled_by_stop_is_indeterminate_and_retires_the_helper() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let hung = Script::new(&log, [Reply::Hang]);
+    let mut client = make_client([Ok(hung)]);
+    let (sender, cancel) = Cancel::new();
+    let (result, ()) = tokio::join!(client.execute(spatial(), &cancel), async {
+        tokio::task::yield_now().await;
+        sender.send(true).unwrap();
+    });
+    assert_eq!(result.status, Status::Indeterminate);
+    assert_eq!(result.availability, Availability::Available);
+    assert_eq!(events(&log), ["assign", WRITE, "terminate"]);
+    client.shutdown().await;
+    assert!(events(&log).is_empty());
+}
+
+#[tokio::test]
+async fn a_write_whose_helper_dies_is_indeterminate_whatever_the_fault() {
+    for (reply, exit_code, name) in [
+        (Reply::Fail(io::ErrorKind::BrokenPipe), None, "IOException"),
+        (
+            Reply::Fail(io::ErrorKind::UnexpectedEof),
+            None,
+            "InvalidDataException",
+        ),
+        (
+            Reply::Line(b"not json".to_vec()),
+            None,
+            "InvalidDataException",
+        ),
+        (
+            succeeded(Endpoint::Speakers),
+            Some(3),
+            "InvalidDataException",
+        ),
+    ] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut script = Script::new(&log, [reply]);
+        script.exits_on_reply = exit_code;
+        let mut client = make_client([Ok(script)]);
+        assert_eq!(
+            write(&mut client).await,
+            WorkerResult::refused(
+                Status::Indeterminate,
+                Availability::Available,
+                &format!("The THX helper ended after a possible mutation: {name}."),
+            ),
+            "{name} {exit_code:?}"
+        );
+    }
+}
+
+/// Discovery's admission, which these dispatches never reach.
+struct NoDiscovery;
+
+impl super::super::super::admission::AdmissionSource for NoDiscovery {
+    fn check(&self) -> super::super::super::admission::Admission {
+        panic!("no discovery in this sequence")
+    }
+}
+
+fn written(endpoint: Endpoint, spatial_enabled: bool) -> Reply {
+    let mut response = ResponseLine::new(Status::Succeeded, Availability::Available, None);
+    response.state = Some(State {
+        spatial_enabled,
+        ..state(endpoint)
+    });
+    line(&response)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_lost_with_its_helper_pauses_writes_until_an_explicit_read() {
+    use super::super::super::{dispatcher::Dispatcher, wire::Request};
+    const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let request = |body: &str| {
+        Request::parse(
+            format!(r#"{{"operation":{body},"version":2,"requestId":"{ID}","endpoint":0}}"#)
+                .as_bytes(),
+        )
+        .unwrap()
+    };
+    let read_request = request(r#""read""#);
+    let connect_request = request(r#""connect""#);
+    let write_request = request(r#""setSpatial","enabled":true"#);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let first = Script::new(&log, [succeeded(Endpoint::Speakers), Reply::Hang]);
+    let second = Script::new(
+        &log,
+        [
+            succeeded(Endpoint::Speakers),
+            written(Endpoint::Speakers, true),
+        ],
+    );
+    let mut dispatcher = Dispatcher::new(
+        std::sync::Arc::new(NoDiscovery),
+        make_client([Ok(first), Ok(second)]),
+    );
+    let (_sender, cancel) = Cancel::new();
+    let dispatch = async |dispatcher: &mut Dispatcher<_, _>, request| {
+        let response = dispatcher.dispatch(request, &cancel).await;
+        (response.status, response.error)
+    };
+
+    assert_eq!(
+        dispatch(&mut dispatcher, &read_request).await.0,
+        Status::Succeeded
+    );
+    // The write's helper hangs: the result is uncertain and its helper is
+    // terminated, never asked again.
+    assert_eq!(
+        dispatch(&mut dispatcher, &write_request).await,
+        (
+            Status::Indeterminate,
+            Some(
+                "The THX helper timed out after a possible mutation. Read state before retrying."
+                    .into()
+            )
+        )
+    );
+    assert_eq!(events(&log), ["assign", READ_0, WRITE, "terminate"]);
+    // Writes and Connect pause without reaching a helper.
+    assert_eq!(
+        dispatch(&mut dispatcher, &write_request).await,
+        (
+            Status::Unavailable,
+            Some("Read THX state before changing it.".into())
+        )
+    );
+    assert_eq!(
+        dispatch(&mut dispatcher, &connect_request).await,
+        (
+            Status::Unavailable,
+            Some("An explicit THX read is required after an uncertain write.".into())
+        )
+    );
+    assert!(events(&log).is_empty());
+    // An explicit successful read on a new helper lifts the pause; the next
+    // write is the caller's own new request.
+    assert_eq!(
+        dispatch(&mut dispatcher, &read_request).await.0,
+        Status::Succeeded
+    );
+    assert_eq!(
+        dispatch(&mut dispatcher, &write_request).await.0,
+        Status::Succeeded
+    );
+    assert_eq!(events(&log), ["assign", READ_0, WRITE]);
 }
