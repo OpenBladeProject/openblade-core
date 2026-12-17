@@ -7,8 +7,9 @@
 //! - a subscription starts with Fn released, because the keyboard reports Fn
 //!   only when it changes and a new observer cannot see a hold that began
 //!   earlier;
-//! - a readable function report of RZ09-0581 or RZ09-0528 sets it, 0x0A for
-//!   held (`special_keys::fn_report`, the one decoder of that bit);
+//! - a readable function report of RZ09-0581 or RZ09-0528 sets it, held when
+//!   any slot holds 0x0A or 0x0B (`special_keys::fn_report`, the one decoder
+//!   of that bit);
 //! - a function report too short to read and a packet that failed may hide a
 //!   transition, so they make Fn unknown until the next readable report;
 //! - a device that arrived or left and a session change are a source reset,

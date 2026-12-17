@@ -437,7 +437,11 @@ pub fn raw_keyboard_trigger(
 
 const FUNCTION_REPORT: u8 = 0x04;
 const KEYBOARD_REPORT: u8 = 0x01;
-const FUNCTION_PRESSED: u8 = 0x0A;
+const FUNCTION_KEY: u8 = 0x0A;
+const ALTERNATE_FUNCTION_KEY: u8 = 0x0B;
+/// Managed `SynapseRazerKeyReport.MaximumLength`: a full-speed USB HID input
+/// report is at most 64 bytes, so a longer one is not this report.
+pub const RAZER_KEY_REPORT_MAX: usize = 64;
 const M1_USAGE: u8 = 0x4B;
 const M2_USAGE: u8 = 0x4E;
 const M3_USAGE: u8 = 0x03;
@@ -456,8 +460,24 @@ pub enum FnReport {
     Unreadable,
 }
 
+/// Managed `SynapseRazerKeyReport`: the held Razer key IDs after a function
+/// report's id. Report 4 is an unordered snapshot, so a key may sit in any
+/// slot; a report longer than [`RAZER_KEY_REPORT_MAX`] holds none.
+fn razer_keys(report: &[u8]) -> &[u8] {
+    match report {
+        [FUNCTION_REPORT, keys @ ..] if report.len() <= RAZER_KEY_REPORT_MAX => keys,
+        _ => &[],
+    }
+}
+
+/// Managed `SynapseRazerKeyReport.ContainsKey`.
+fn holds_key(report: &[u8], key: u8) -> bool {
+    razer_keys(report).contains(&key)
+}
+
 /// Managed `FunctionKeyObservation.Observe`: the Fn bit of a function report
-/// (0x04) of a named model, 0x0A for held. Every other report, and any report
+/// (0x04) of a named model, held when the snapshot holds 0x0A or 0x0B
+/// (`SynapseRazerKeyReport.IsFunctionHeld`). Every other report, and any report
 /// of another device, says nothing about Fn. Managed gates it on
 /// `RazerBladeFunctionRowMediaInput.SupportsDevice`, which names the same two
 /// models as [`supports_device`]. The special-key decoders read Fn through it
@@ -468,13 +488,15 @@ pub fn fn_report(device: Option<Device>, report: &[u8]) -> FnReport {
     } else if report.len() < 3 {
         FnReport::Unreadable
     } else {
-        FnReport::Fn(report[1] == FUNCTION_PRESSED)
+        let keys = razer_keys(report);
+        FnReport::Fn(keys.contains(&FUNCTION_KEY) || keys.contains(&ALTERNATE_FUNCTION_KEY))
     }
 }
 
 /// Managed `RazerBladeSpecialKeyRawHidInput`: one report of the keyboard's
 /// Fn-layer collection. A function report (0x04) sets Fn and, while Fn is
-/// held, names M3, M4 or M5; a keyboard report (0x01) names M1 or M2 while Fn
+/// held, names M3, M4 or M5 in that order of precedence wherever the snapshot
+/// holds them; a keyboard report (0x01) names M1 or M2 at its third byte while Fn
 /// is held. A slot triggers when it newly becomes the one pressed. A device
 /// that is not named decodes nothing and keeps the caller's state.
 pub fn fn_layer_trigger(
@@ -489,13 +511,14 @@ pub fn fn_layer_trigger(
     let current = match report[0] {
         FUNCTION_REPORT => {
             *fn_pressed = fn_report(device, report) == FnReport::Fn(true);
-            if *fn_pressed {
-                match report[2] {
-                    M3_USAGE => Some(Slot::M3),
-                    M4_USAGE => Some(Slot::M4),
-                    M5_USAGE => Some(Slot::M5),
-                    _ => None,
-                }
+            if !*fn_pressed {
+                None
+            } else if holds_key(report, M3_USAGE) {
+                Some(Slot::M3)
+            } else if holds_key(report, M4_USAGE) {
+                Some(Slot::M4)
+            } else if holds_key(report, M5_USAGE) {
+                Some(Slot::M5)
             } else {
                 None
             }

@@ -146,7 +146,9 @@ both read:
   (`KeyboardModel::from_device_path`, the `&MI_01` collection of 02E0 or
   02C6).
 - It decodes only through `special_keys::fn_report`: a report with id `04`
-  from RZ09-0581 or RZ09-0528 sets Fn, held when its second byte is `0A`. A
+  from RZ09-0581 or RZ09-0528 sets Fn, held when any byte after the id is
+  `0A` or `0B` (`SynapseRazerKeyReport.IsFunctionHeld`: report 4 is an
+  unordered snapshot of held keys, and one longer than 64 bytes holds none). A
   function report shorter than three bytes makes Fn unknown, and an empty
   report or another id changes nothing, as `FunctionKeyObservation.Observe`
   does.

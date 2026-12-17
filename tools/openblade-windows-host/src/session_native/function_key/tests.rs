@@ -56,9 +56,11 @@ fn a_function_report_presses_and_releases_fn_on_both_models() {
         assert_eq!(key.read(), Some(true), "{device:?}");
         key.observe(generation, &hid(device, &FN_UP));
         assert_eq!(key.read(), Some(false), "{device:?}");
-        // Any second byte but 0x0A is released.
-        key.observe(generation, &hid(device, &[0x04, 0x0A, 0x00]));
-        key.observe(generation, &hid(device, &[0x04, 0x0B, 0x00]));
+        // Report 4 is an unordered snapshot: 0x0A or 0x0B in any slot is
+        // held, and a snapshot without either is released.
+        key.observe(generation, &hid(device, &[0x04, 0x03, 0x0B]));
+        assert_eq!(key.read(), Some(true), "{device:?}");
+        key.observe(generation, &hid(device, &[0x04, 0x09, 0x03]));
         assert_eq!(key.read(), Some(false), "{device:?}");
     }
 }

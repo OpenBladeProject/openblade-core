@@ -28,6 +28,15 @@ public sealed class FunctionKeyObservationNativeVectorTests
         ("held Fn-layer keys", ["040A03", "040AD3", "040A00"]),
         ("value other than A", ["040B00", "040900", "040A00", "041000"]),
         ("long reports", ["040A0300000000000000", "040000000000"]),
+        ("Fn in a later slot", ["04030A", "04D3000A00", "0400000A", "040300"]),
+        ("alternate Fn key", ["04000B", "040000", "040B0A", "04D300"]),
+        // The last slot of a full 64-byte snapshot. The Raw Input source
+        // hands Observe at most 64 bytes, so no longer report reaches it.
+        ("full snapshot", [
+            "04" + new string('0', 124) + "0A",
+            "040000",
+            "04" + new string('0', 124) + "0B",
+        ]),
         ("short reports", ["040A00", "04", "040A00", "040A", "040000"]),
         ("empty and other reports", ["040A00", "", "01", "0100", "01004B", "020A00", "050A00", "00"]),
         ("keyboard reports alone", ["01004B", "010000"]),

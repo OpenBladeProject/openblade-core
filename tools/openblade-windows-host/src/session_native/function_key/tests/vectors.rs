@@ -51,7 +51,7 @@ fn the_observer_reads_every_managed_sequence_as_managed_does() {
             .all(|name| name == "comment" || name == "sequences")
     );
     let rows = root["sequences"].as_array().unwrap();
-    assert_eq!(rows.len(), 66);
+    assert_eq!(rows.len(), 84);
     let mut held = 0;
     for reset in [Reset::DeviceChanged, Reset::Session] {
         for row in rows {

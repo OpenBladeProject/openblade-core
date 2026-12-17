@@ -225,7 +225,17 @@ fn fn_report_tells_a_short_function_report_from_any_other() {
             FnReport::Fn(true)
         );
         assert_eq!(fn_report(device, &[0x04, 0x00, 0x00]), FnReport::Fn(false));
-        assert_eq!(fn_report(device, &[0x04, 0x0B, 0x00]), FnReport::Fn(false));
+        // Report 4 is an unordered snapshot: Fn may sit in any slot, as
+        // 0x0A or 0x0B, and a report longer than 64 bytes holds no key.
+        assert_eq!(fn_report(device, &[0x04, 0x0B, 0x00]), FnReport::Fn(true));
+        assert_eq!(fn_report(device, &[0x04, 0x03, 0x0A]), FnReport::Fn(true));
+        assert_eq!(fn_report(device, &[0x04, 0x09, 0x00]), FnReport::Fn(false));
+        let mut snapshot = [0; 65];
+        snapshot[0] = 0x04;
+        snapshot[63] = 0x0A;
+        assert_eq!(fn_report(device, &snapshot[..64]), FnReport::Fn(true));
+        snapshot[64] = 0x0A;
+        assert_eq!(fn_report(device, &snapshot), FnReport::Fn(false));
         assert_eq!(fn_report(device, &[0x04]), FnReport::Unreadable);
         assert_eq!(fn_report(device, &[0x04, 0x0A]), FnReport::Unreadable);
         for other in [

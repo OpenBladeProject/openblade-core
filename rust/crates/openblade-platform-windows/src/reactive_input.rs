@@ -98,9 +98,10 @@ const ABORTED: Code = 995;
 /// A Raw Input device handle. Zero is no device: a packet from `SendInput`.
 type Device = usize;
 
-/// The most bytes of one Raw HID report an event carries. The Fn-layer
-/// decoders read the first three; managed inspects no more.
-pub const REPORT_BYTES: usize = 16;
+/// The most bytes of one Raw HID report an event carries: managed copies the
+/// whole Razer-key snapshot (`SynapseRazerKeyReport.MaximumLength`), because
+/// the Fn-layer decoders scan every slot of it.
+pub const REPORT_BYTES: usize = 64;
 
 /// The first bytes of one Raw HID report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

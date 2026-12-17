@@ -678,6 +678,13 @@ public sealed partial class SpecialKeyActionExecutorTests
             ("long report", ["040A03000000000000", "040A00000000000000"]),
             ("other report ids", ["020A03", "030A03", "050A03", "00"]),
             ("Fn value other than A", ["040B03", "040903", "040003"]),
+            ("M keys in later slots", ["04000A03", "04D30A", "040AD4D3", "0403D40A", "04D40A"]),
+            ("M key before Fn", ["04030A", "040300", "04D40B"]),
+            ("snapshot bounds", [
+                "04" + new string('0', 122) + "0A03",
+                "040AD3" + new string('0', 124),
+                "04" + new string('0', 122) + "0AD4",
+            ]),
             ("whole sequence", ["040A00", "040AFF", "01004B", "010000", "040A03", "040A00"]),
         ];
         var rows = new JsonArray();
