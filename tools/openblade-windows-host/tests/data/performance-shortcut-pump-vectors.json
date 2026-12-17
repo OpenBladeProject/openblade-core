@@ -1,15 +1,15 @@
 {
 "comment":"Recorded by PerformanceShortcutPumpNativeVectorTests; regenerate with OPENBLADE_REGENERATE_NATIVE_PERFORMANCE_SHORTCUT_PUMP_VECTORS set to this directory. Each schedule drives a fresh PerformanceShortcutTriggerPump with quietMs: at its time in milliseconds an event is press (TryEnqueue of the press numbered id), clear (ClearPending) or release (the send in progress returns). With hold false every send returns at once. expect lists the ids the pump sent, in order.",
-"quietMs":200,
+"quietMs":400,
 "schedules":[
 {"name":"one press","hold":false,"events":["0:press:1"],"expect":[1]},
-{"name":"a burst sends its last press","hold":false,"events":["0:press:1","60:press:2","120:press:3"],"expect":[3]},
-{"name":"a press in the second quiet period","hold":false,"events":["0:press:1","120:press:2","330:press:3"],"expect":[3]},
-{"name":"separate presses","hold":false,"events":["0:press:1","500:press:2"],"expect":[1,2]},
-{"name":"a press after the take","hold":false,"events":["0:press:1","300:press:2"],"expect":[1,2]},
-{"name":"presses during a send","hold":true,"events":["0:press:1","300:press:2","360:press:3","500:release","900:release"],"expect":[1,3]},
-{"name":"a cleared press","hold":false,"events":["0:press:1","100:clear","400:press:2"],"expect":[2]},
-{"name":"a press after a clear","hold":false,"events":["0:press:1","60:clear","120:press:2"],"expect":[2]},
-{"name":"a clear during a send","hold":true,"events":["0:press:1","300:press:2","360:clear","500:release"],"expect":[1]}
+{"name":"a burst sends its last press","hold":false,"events":["0:press:1","120:press:2","240:press:3"],"expect":[3]},
+{"name":"a press in the second quiet period","hold":false,"events":["0:press:1","240:press:2","660:press:3"],"expect":[3]},
+{"name":"separate presses","hold":false,"events":["0:press:1","1000:press:2"],"expect":[1,2]},
+{"name":"a press after the take","hold":false,"events":["0:press:1","600:press:2"],"expect":[1,2]},
+{"name":"presses during a send","hold":true,"events":["0:press:1","600:press:2","720:press:3","1000:release","1800:release"],"expect":[1,3]},
+{"name":"a cleared press","hold":false,"events":["0:press:1","200:clear","800:press:2"],"expect":[2]},
+{"name":"a press after a clear","hold":false,"events":["0:press:1","120:clear","240:press:2"],"expect":[2]},
+{"name":"a clear during a send","hold":true,"events":["0:press:1","600:press:2","720:clear","1000:release"],"expect":[1]}
 ]
 }

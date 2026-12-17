@@ -24,7 +24,8 @@ use serde_json::{Value, json};
 use tokio::{sync::watch, task::LocalSet};
 
 use super::{
-    Answer, Preview, Service, Shortcuts, Status,
+    Answer, Preview, STOP_DRAIN, Service, Shortcuts, Status,
+    composition::{PREVIEWS, REFRESH},
     input::{Decoders, decode},
     notify::Broadcast,
     notify::Notifier,
@@ -80,6 +81,15 @@ struct Script {
     overrides: VecDeque<io::Result<Answer>>,
     cycles: VecDeque<io::Result<Answer>>,
     refreshes: VecDeque<io::Result<Status>>,
+    /// A Service that takes a request and never answers it.
+    hung_sends: bool,
+    hung_refreshes: bool,
+    hung_previews: bool,
+}
+
+/// What a hung Service never returns.
+async fn hang<T>() -> T {
+    std::future::pending().await
 }
 
 #[derive(Clone, Default)]
@@ -91,11 +101,18 @@ fn applied(message: &str) -> io::Result<Answer> {
 
 impl Service for Fake {
     async fn set_override(&mut self, value: &Override) -> io::Result<Answer> {
-        let mut script = self.0.borrow_mut();
-        script
-            .calls
-            .push(Call::Override(serde_json::to_value(value).unwrap()));
-        script
+        let hung = {
+            let mut script = self.0.borrow_mut();
+            script
+                .calls
+                .push(Call::Override(serde_json::to_value(value).unwrap()));
+            script.hung_sends
+        };
+        if hung {
+            return hang().await;
+        }
+        self.0
+            .borrow_mut()
             .overrides
             .pop_front()
             .unwrap_or_else(|| applied("Performance mode selected."))
@@ -111,19 +128,30 @@ impl Service for Fake {
     }
 
     async fn refresh(&mut self) -> io::Result<Status> {
-        let mut script = self.0.borrow_mut();
-        script.calls.push(Call::Refresh);
-        script
+        let hung = {
+            let mut script = self.0.borrow_mut();
+            script.calls.push(Call::Refresh);
+            script.hung_refreshes
+        };
+        if hung {
+            return hang().await;
+        }
+        self.0
+            .borrow_mut()
             .refreshes
             .pop_front()
             .unwrap_or_else(|| Err(io::ErrorKind::Unsupported.into()))
     }
 
     async fn preview(&mut self, generation: i64, preset: Option<i32>) -> io::Result<Answer> {
-        self.0
-            .borrow_mut()
-            .calls
-            .push(Call::Preview(generation, preset));
+        let hung = {
+            let mut script = self.0.borrow_mut();
+            script.calls.push(Call::Preview(generation, preset));
+            script.hung_previews
+        };
+        if hung {
+            return hang().await;
+        }
         applied("Performance shortcut preview was published.")
     }
 }
@@ -619,6 +647,136 @@ fn a_status_reset_keeps_the_rz09_0581_fn_p_working_while_fn_is_held() {
             .filter(|call| matches!(call, Call::Preview(_, Some(_))))
             .count();
         assert_eq!(previews, presses);
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn a_stop_during_a_send_drops_it_and_clears_its_preview() {
+    with_harness(|mut h| async move {
+        let server = h.serve();
+        h.shortcuts.observe(Some(status(|_| ())));
+        h.service.0.borrow_mut().hung_sends = true;
+        h.shortcuts.queue(Source::DedicatedButton);
+        elapse(QUIET * 2).await;
+        let calls = h.calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(matches!(calls[1], Call::Override(_)));
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        // The interrupted send is never resent, and shows no outcome.
+        assert_eq!(h.calls(), [Call::Preview(1, None)]);
+        assert_eq!(h.posts(), [current(0)]);
+        assert!(h.notices().is_empty());
+    });
+}
+
+#[test]
+fn a_hung_service_holds_the_next_press_until_the_stop() {
+    with_harness(|mut h| async move {
+        let server = h.serve();
+        h.shortcuts.observe(Some(status(|_| ())));
+        h.service.0.borrow_mut().hung_sends = true;
+        h.shortcuts.queue(Source::DedicatedButton);
+        elapse(QUIET * 2).await;
+        // The next press chains on and is shown, but waits for the send.
+        h.shortcuts.queue(Source::DedicatedButton);
+        elapse(QUIET * 10).await;
+        let calls = h.calls();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| matches!(call, Call::Override(_)))
+                .count(),
+            1
+        );
+        assert_eq!(calls.last(), Some(&Call::Preview(2, Some(2))));
+        assert_eq!(h.posts(), [current(0), current(2)]);
+        // The stop cancels the waiting press and clears both previews.
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        let mut clears = h.calls();
+        clears.sort_by_key(|call| match call {
+            Call::Preview(generation, _) => *generation,
+            _ => 0,
+        });
+        assert_eq!(clears, [Call::Preview(1, None), Call::Preview(2, None)]);
+    });
+}
+
+#[test]
+fn a_hung_refresh_ends_after_its_budget_and_shows_the_failure() {
+    with_harness(|mut h| async move {
+        let server = h.serve();
+        h.shortcuts.observe(Some(status(|_| ())));
+        {
+            let mut script = h.service.0.borrow_mut();
+            script.hung_refreshes = true;
+            script
+                .overrides
+                .push_back(Ok(Answer::Result(BLOCKED, "Not now.".into())));
+        }
+        h.shortcuts.queue(Source::DedicatedButton);
+        elapse(QUIET * 2).await;
+        assert_eq!(h.calls().last(), Some(&Call::Refresh));
+        assert_eq!(h.posts(), [current(0)]);
+        let budget = u64::try_from(REFRESH.as_millis()).unwrap();
+        elapse(budget).await;
+        assert_eq!(h.calls(), [Call::Preview(1, None)]);
+        assert_eq!(h.posts(), [FAILED_POST]);
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn the_stop_drain_ends_at_its_budget_under_a_hung_preview() {
+    with_harness(|mut h| async move {
+        let server = h.serve();
+        h.shortcuts.observe(Some(status(|_| ())));
+        h.service.0.borrow_mut().hung_previews = true;
+        h.shortcuts.queue(Source::DedicatedButton);
+        elapse(QUIET / 2).await;
+        let started = tokio::time::Instant::now();
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        assert_eq!(started.elapsed(), STOP_DRAIN);
+        // The clear was attempted once and dropped with the drain.
+        assert_eq!(
+            h.calls(),
+            [Call::Preview(1, Some(0)), Call::Preview(1, None)]
+        );
+    });
+}
+
+#[test]
+fn a_full_preview_queue_skips_the_preview_and_keeps_the_press() {
+    with_harness(|mut h| async move {
+        h.shortcuts.observe(Some(status(|_| ())));
+        // Nothing drains the queue yet.
+        for _ in 0..=PREVIEWS {
+            h.shortcuts.queue(Source::DedicatedButton);
+        }
+        assert_eq!(h.notices(), [Notice::PreviewOverflowed]);
+        assert_eq!(h.posts().len(), PREVIEWS + 1);
+        let server = h.serve();
+        elapse(QUIET * 2).await;
+        let calls = h.calls();
+        let previews = calls
+            .iter()
+            .filter(|call| matches!(call, Call::Preview(_, Some(_))))
+            .count();
+        assert_eq!(previews, PREVIEWS);
+        // The last press is still sent, and its preview cleared.
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| matches!(call, Call::Override(_)))
+                .count(),
+            1
+        );
+        assert_eq!(calls.last(), Some(&Call::Preview(33, None)));
         h.stop.send(true).unwrap();
         server.await.unwrap().unwrap();
     });

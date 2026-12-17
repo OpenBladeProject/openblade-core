@@ -8,15 +8,16 @@ namespace OpenBlade.SessionAgent.Tests;
 
 // The native Session Agent's performance-shortcut coalescing is pinned
 // against managed PerformanceShortcutTriggerPump. Each schedule runs on a
-// real pump with the vector's quiet period; every event is at least 60 ms
+// real pump with the vector's quiet period; every event is at least 120 ms
 // from any wake the pump can make, so the recorded sends do not depend on
-// timer jitter. The Rust pump tests replay the same schedules on a scripted
-// clock.
+// timer jitter, even on a loaded runner. The schedules run at once to keep
+// the test short; each waits only on its own timers.
+// The Rust pump tests replay the same schedules on a scripted clock.
 public sealed class PerformanceShortcutPumpNativeVectorTests
 {
     private const string VectorFile = "performance-shortcut-pump-vectors.json";
     private const string Regenerate = "OPENBLADE_REGENERATE_NATIVE_PERFORMANCE_SHORTCUT_PUMP_VECTORS";
-    private const int QuietPeriodMilliseconds = 200;
+    private const int QuietPeriodMilliseconds = 400;
 
     private const string Comment =
         "Recorded by PerformanceShortcutPumpNativeVectorTests; regenerate with "
@@ -29,14 +30,14 @@ public sealed class PerformanceShortcutPumpNativeVectorTests
     private static readonly (string Name, bool Hold, string[] Events)[] Schedules =
     [
         ("one press", false, ["0:press:1"]),
-        ("a burst sends its last press", false, ["0:press:1", "60:press:2", "120:press:3"]),
-        ("a press in the second quiet period", false, ["0:press:1", "120:press:2", "330:press:3"]),
-        ("separate presses", false, ["0:press:1", "500:press:2"]),
-        ("a press after the take", false, ["0:press:1", "300:press:2"]),
-        ("presses during a send", true, ["0:press:1", "300:press:2", "360:press:3", "500:release", "900:release"]),
-        ("a cleared press", false, ["0:press:1", "100:clear", "400:press:2"]),
-        ("a press after a clear", false, ["0:press:1", "60:clear", "120:press:2"]),
-        ("a clear during a send", true, ["0:press:1", "300:press:2", "360:clear", "500:release"]),
+        ("a burst sends its last press", false, ["0:press:1", "120:press:2", "240:press:3"]),
+        ("a press in the second quiet period", false, ["0:press:1", "240:press:2", "660:press:3"]),
+        ("separate presses", false, ["0:press:1", "1000:press:2"]),
+        ("a press after the take", false, ["0:press:1", "600:press:2"]),
+        ("presses during a send", true, ["0:press:1", "600:press:2", "720:press:3", "1000:release", "1800:release"]),
+        ("a cleared press", false, ["0:press:1", "200:clear", "800:press:2"]),
+        ("a press after a clear", false, ["0:press:1", "120:clear", "240:press:2"]),
+        ("a clear during a send", true, ["0:press:1", "600:press:2", "720:clear", "1000:release"]),
     ];
 
     [Fact]
