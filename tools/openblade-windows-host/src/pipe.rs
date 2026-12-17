@@ -45,6 +45,7 @@ pub use response::{Connection, MAX_WRITE_BYTES};
 const PIPE_BUFFER_BYTES: u32 = 8192;
 const DISPLAY_PREFIX: &str = "OpenBlade.Session.Display.v1";
 const GPU_PREFIX: &str = "OpenBlade.Session.Gpu.v2";
+const AUDIO_PREFIX: &str = "OpenBlade.Session.Audio.v2";
 
 /// Managed `SessionAgentPipeEndpoint.Create`: the prefix, then the upper-case
 /// hex of the first 16 bytes of SHA-256 over `"{sid}|{session}"`.
@@ -102,6 +103,11 @@ impl Endpoint {
     /// Fixed managed Gpu.v2 endpoint (`SessionAgentPipeEndpoint.CreateGpu`).
     pub fn current_user_gpu() -> io::Result<Self> {
         Self::current_user_session(GPU_PREFIX, "")
+    }
+
+    /// Fixed managed Audio.v2 endpoint (`SessionAgentPipeEndpoint.CreateAudio`).
+    pub fn current_user_audio() -> io::Result<Self> {
+        Self::current_user_session(AUDIO_PREFIX, "")
     }
 
     fn current_user_session(prefix: &'static str, suffix: &'static str) -> io::Result<Self> {
@@ -167,11 +173,22 @@ impl Endpoint {
     }
 
     pub fn listen(&self) -> io::Result<Connection> {
+        self.create(false)
+    }
+
+    /// The first instance of this name, which fails when any instance of it
+    /// already exists (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
+    pub fn listen_first(&self) -> io::Result<Connection> {
+        self.create(true)
+    }
+
+    fn create(&self, first: bool) -> io::Result<Connection> {
         let mut attributes = self.security_attributes();
         // SAFETY: the Win32 SECURITY_ATTRIBUTES and its descriptor remain valid
         // for synchronous CreateNamedPipeW. Tokio owns a successful pipe handle.
         unsafe {
             ServerOptions::new()
+                .first_pipe_instance(first)
                 .reject_remote_clients(true)
                 .max_instances(self.instances as usize)
                 .in_buffer_size(PIPE_BUFFER_BYTES)
@@ -314,5 +331,30 @@ mod tests {
             session_pipe_path(DISPLAY_PREFIX, "S-1-5-21-1-2-3-1001", 1, ".Battery.v1"),
             format!(r"\\.\pipe\OpenBlade.Session.Display.v1.{hash}.Battery.v1")
         );
+    }
+
+    /// A private one-instance pipe, as the THX helper's, is refused when its
+    /// name already exists, so no earlier server can stand in for it.
+    #[tokio::test]
+    async fn a_first_instance_is_refused_when_the_name_exists() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!(
+            r"\\.\pipe\OpenBlade.Test.First.{}.{nanos}",
+            std::process::id()
+        );
+        // Two instances are allowed, so only the first-instance flag refuses
+        // the second create; an ordinary create of the name still succeeds.
+        let endpoint = Endpoint::new(name, 2).unwrap();
+        let first = endpoint.listen_first().unwrap();
+        assert_eq!(
+            endpoint.listen_first().unwrap_err().raw_os_error(),
+            Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32)
+        );
+        drop(endpoint.listen().unwrap());
+        drop(first);
+        drop(endpoint.listen_first().unwrap());
     }
 }

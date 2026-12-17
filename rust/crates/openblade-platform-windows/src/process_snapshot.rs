@@ -1,4 +1,5 @@
-//! Bounded read-only Toolhelp traversal shared by GPU and controller inventories.
+//! Bounded read-only Toolhelp traversal shared by the GPU and controller
+//! inventories and the native Agent's THX audio admission.
 #![allow(unsafe_code)]
 
 use std::{
@@ -16,8 +17,9 @@ use windows_sys::Win32::{
 
 const MAX_ENTRIES: usize = 65_536;
 
-/// True only when Windows reports normal exhaustion. Visitors can stop early.
-pub(crate) fn visit_processes(mut visit: impl FnMut(&PROCESSENTRY32W) -> bool) -> bool {
+/// True only when Windows reports normal exhaustion (`ERROR_NO_MORE_FILES`).
+/// A visitor that returns false stops the walk, which then returns false.
+pub fn visit_processes(mut visit: impl FnMut(&PROCESSENTRY32W) -> bool) -> bool {
     // SAFETY: TH32CS_SNAPPROCESS takes a read-only system process snapshot.
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if raw == INVALID_HANDLE_VALUE {
@@ -44,4 +46,32 @@ pub(crate) fn visit_processes(mut visit: impl FnMut(&PROCESSENTRY32W) -> bool) -
     }
     // SAFETY: Check the last advance to distinguish exhaustion at the bound.
     found == 0 && unsafe { GetLastError() } == ERROR_NO_MORE_FILES
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visit_processes;
+
+    /// A read-only snapshot of this machine ends with Toolhelp's own
+    /// exhaustion code and contains this process.
+    #[test]
+    fn a_complete_walk_reports_exhaustion_and_sees_this_process() {
+        let own = std::process::id();
+        let mut seen = false;
+        assert!(visit_processes(|entry| {
+            seen |= entry.th32ProcessID == own;
+            true
+        }));
+        assert!(seen);
+    }
+
+    #[test]
+    fn a_visitor_that_stops_ends_the_walk_without_exhaustion() {
+        let mut visited = 0;
+        assert!(!visit_processes(|_| {
+            visited += 1;
+            false
+        }));
+        assert_eq!(visited, 1);
+    }
 }

@@ -1508,6 +1508,12 @@ fn a_performance_shortcut_agent_is_not_admitted_by_feature_or_marker() {
 }
 
 #[test]
+fn a_thx_audio_agent_is_not_admitted_by_feature_or_marker() {
+    // No stage selects the THX audio endpoint yet.
+    assert_unadmitted_agent_role("agent-thx-audio-v1", "session-thx-audio-v1");
+}
+
+#[test]
 fn legacy_artifact_record_and_compiled_identity_reencode_byte_exact() {
     let v = vector();
     for role in ["service", "agent"] {

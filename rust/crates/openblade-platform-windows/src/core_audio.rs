@@ -1,4 +1,5 @@
-//! The Core Audio COM boundary of the lighting input and microphone mute adapters.
+//! The Core Audio COM boundary of the lighting input and microphone mute
+//! adapters, and of the default render output the THX audio helper reads.
 //!
 //! Only the calls the adapters make are declared, with every earlier vtable
 //! slot present so the offsets match `mmdeviceapi.h` and `endpointvolume.h`.
@@ -31,6 +32,12 @@ use windows_sys::{
         },
     },
     core::GUID,
+};
+
+#[cfg(feature = "default-render-output")]
+use windows_sys::Win32::System::{
+    Com::StructuredStorage::{PROPVARIANT, PropVariantClear},
+    Variant::{VT_CLSID, VT_LPWSTR, VT_UI4},
 };
 
 pub(super) type Raw = *mut c_void;
@@ -71,6 +78,16 @@ pub(super) struct PropertyKey {
     property_id: u32,
 }
 
+#[cfg(feature = "default-render-output")]
+impl PropertyKey {
+    pub(super) const fn new(format_id: u128, property_id: u32) -> Self {
+        Self {
+            format_id: GUID::from_u128(format_id),
+            property_id,
+        }
+    }
+}
+
 /// The leading members of `AUDIO_VOLUME_NOTIFICATION_DATA`; the channel
 /// volumes that follow are never read.
 #[repr(C)]
@@ -102,9 +119,21 @@ pub(super) struct EnumeratorVtable {
 pub(super) struct DeviceVtable {
     unknown: UnknownVtable,
     activate: unsafe extern "system" fn(Raw, *const GUID, u32, *const c_void, *mut Raw) -> i32,
-    open_property_store: Slot,
+    open_property_store: unsafe extern "system" fn(Raw, u32, *mut Raw) -> i32,
     get_id: unsafe extern "system" fn(Raw, *mut *mut u16) -> i32,
-    get_state: Slot,
+    get_state: unsafe extern "system" fn(Raw, *mut u32) -> i32,
+}
+
+/// `IPropertyStore` (`propsys.h`), read through `GetValue` only.
+#[cfg(feature = "default-render-output")]
+#[repr(C)]
+pub(super) struct PropertyStoreVtable {
+    unknown: UnknownVtable,
+    get_count: Slot,
+    get_at: Slot,
+    get_value: unsafe extern "system" fn(Raw, *const PropertyKey, *mut PROPVARIANT) -> i32,
+    set_value: Slot,
+    commit: Slot,
 }
 
 #[repr(C)]
@@ -303,6 +332,110 @@ impl Device {
     pub(super) fn meter(&self) -> Result<MeterInformation, Code> {
         self.activate(&IID_AUDIO_METER_INFORMATION, CLSCTX_INPROC_SERVER)
             .map(MeterInformation)
+    }
+
+    /// `IMMDevice::GetState`: a `DEVICE_STATE_*` value.
+    #[cfg(feature = "default-render-output")]
+    pub(super) fn state(&self) -> Result<u32, Code> {
+        let mut state = 0;
+        // SAFETY: a live device and an owned output.
+        check(unsafe { (self.0.table().get_state)(self.0.raw(), &mut state) })?;
+        Ok(state)
+    }
+
+    /// `IMMDevice::OpenPropertyStore(STGM_READ)`.
+    #[cfg(feature = "default-render-output")]
+    pub(super) fn properties(&self) -> Result<PropertyStore, Code> {
+        let mut raw = null_mut();
+        // SAFETY: a live device, read access and an output the wrapper takes over.
+        let status = unsafe { (self.0.table().open_property_store)(self.0.raw(), 0, &mut raw) };
+        adopt(status, raw).map(PropertyStore)
+    }
+}
+
+/// A read-only endpoint property store.
+#[cfg(feature = "default-render-output")]
+pub(super) struct PropertyStore(Com<PropertyStoreVtable>);
+
+#[cfg(feature = "default-render-output")]
+impl PropertyStore {
+    /// `IPropertyStore::GetValue`, owned until dropped.
+    pub(super) fn value(&self, key: &PropertyKey) -> Result<PropertyValue, Code> {
+        let mut value = PropertyValue(PROPVARIANT::default());
+        // SAFETY: a live store, a key that outlives the call and an owned,
+        // empty PROPVARIANT that `value` clears on drop, also after a failure.
+        check(unsafe { (self.0.table().get_value)(self.0.raw(), key, &mut value.0) })?;
+        Ok(value)
+    }
+}
+
+/// A `PROPVARIANT` a property store filled, cleared with `PropVariantClear`.
+#[cfg(feature = "default-render-output")]
+pub(super) struct PropertyValue(PROPVARIANT);
+
+#[cfg(feature = "default-render-output")]
+impl PropertyValue {
+    fn kind(&self) -> u16 {
+        // SAFETY: every PROPVARIANT begins with its `vt` tag.
+        unsafe { self.0.Anonymous.Anonymous.vt }
+    }
+
+    /// A `VT_LPWSTR` of at most `limit` code units; `None` for any other
+    /// type, a null string or a longer one (managed `ReadString`).
+    pub(super) fn text(&self, limit: usize) -> Option<String> {
+        if self.kind() != VT_LPWSTR {
+            return None;
+        }
+        // SAFETY: a VT_LPWSTR holds a string pointer.
+        let text = unsafe { self.0.Anonymous.Anonymous.Anonymous.pwszVal };
+        if text.is_null() {
+            return None;
+        }
+        // SAFETY: the store's NUL-terminated string, read no further than
+        // its terminator or `limit` units.
+        let length = (0..=limit).find(|index| unsafe { *text.add(*index) } == 0)?;
+        // SAFETY: the `length` units just read.
+        Some(String::from_utf16_lossy(unsafe {
+            std::slice::from_raw_parts(text, length)
+        }))
+    }
+
+    /// A `VT_CLSID` as its `u128` value (managed `ReadGuid`).
+    pub(super) fn guid(&self) -> Option<u128> {
+        if self.kind() != VT_CLSID {
+            return None;
+        }
+        // SAFETY: a VT_CLSID holds a GUID pointer.
+        let guid = unsafe { self.0.Anonymous.Anonymous.Anonymous.puuid };
+        // SAFETY: a non-null pointer to the store's GUID.
+        let guid = unsafe { guid.as_ref() }?;
+        Some(guid_value(guid))
+    }
+
+    /// A `VT_UI4` (managed `ReadOptionalUInt`).
+    pub(super) fn unsigned(&self) -> Option<u32> {
+        if self.kind() != VT_UI4 {
+            return None;
+        }
+        // SAFETY: a VT_UI4 holds a ULONG.
+        Some(unsafe { self.0.Anonymous.Anonymous.Anonymous.ulVal })
+    }
+}
+
+/// The inverse of `GUID::from_u128`.
+#[cfg(feature = "default-render-output")]
+fn guid_value(guid: &GUID) -> u128 {
+    (u128::from(guid.data1) << 96)
+        | (u128::from(guid.data2) << 80)
+        | (u128::from(guid.data3) << 64)
+        | u128::from(u64::from_be_bytes(guid.data4))
+}
+
+#[cfg(feature = "default-render-output")]
+impl Drop for PropertyValue {
+    fn drop(&mut self) {
+        // SAFETY: this wrapper owns the value; clearing an empty one is a no-op.
+        unsafe { PropVariantClear(&mut self.0) };
     }
 }
 
@@ -662,5 +795,47 @@ pub(super) mod layout {
             // IMMNotificationClient: 5 methods.
             (size_of::<NotificationClientVtable>(), 3 + 5),
         ]
+    }
+}
+
+#[cfg(all(test, feature = "default-render-output"))]
+mod property_tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn the_property_store_has_its_sdk_slots() {
+        // IPropertyStore: 5 methods.
+        assert_eq!(
+            size_of::<PropertyStoreVtable>(),
+            (3 + 5) * size_of::<usize>()
+        );
+        // IMMDevice: 4 methods.
+        assert_eq!(size_of::<DeviceVtable>(), (3 + 4) * size_of::<usize>());
+    }
+
+    #[test]
+    fn a_guid_round_trips_through_its_value() {
+        let value = 0x00000000_0000_0000_ffff_ffffffffffff_u128;
+        assert_eq!(guid_value(&GUID::from_u128(value)), value);
+        let value = 0x8c7ed206_3f8a_4827_b3ab_ae9e1faefc6c_u128;
+        assert_eq!(guid_value(&GUID::from_u128(value)), value);
+    }
+
+    #[test]
+    fn a_value_reads_only_its_own_type() {
+        let empty = PropertyValue(PROPVARIANT::default());
+        assert_eq!(
+            (empty.text(4), empty.guid(), empty.unsigned()),
+            (None, None, None)
+        );
+        let mut number = PROPVARIANT::default();
+        number.Anonymous.Anonymous.vt = VT_UI4;
+        number.Anonymous.Anonymous.Anonymous.ulVal = 3;
+        let number = PropertyValue(number);
+        assert_eq!(
+            (number.text(4), number.guid(), number.unsigned()),
+            (None, None, Some(3))
+        );
     }
 }

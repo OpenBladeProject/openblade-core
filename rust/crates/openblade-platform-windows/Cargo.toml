@@ -51,6 +51,11 @@ gpu-close = ["windows-sys/Wdk_System_Threading", "windows-sys/Win32_System_Kerne
 # display sampler through GDI. They need no windows-sys feature beyond the base
 # set; the Core Audio interfaces are declared in the module.
 lighting-input = []
+# The default render output the THX audio helper reads: one read-only Core
+# Audio observation of the default endpoint and its properties, managed
+# `WindowsThxActiveOutput.ReadDefaultOutput`. It activates no audio control
+# interface.
+default-render-output = ["windows-sys/Win32_System_Com_StructuredStorage"]
 # The current-user keyboard input sink of the key-triggered lighting role: a
 # message-only window registered for observe-only keyboard Raw Input.
 lighting-reactive-input = ["windows-sys/Win32_UI_Input", "windows-sys/Win32_System_Power"]

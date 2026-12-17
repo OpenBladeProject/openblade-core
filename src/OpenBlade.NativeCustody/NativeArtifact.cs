@@ -269,6 +269,10 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // (docs/windows-native-agent-performance-shortcut.md).
         if (features.Contains("agent-performance-shortcut-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-performance-shortcut-v1" or "session-performance-shortcut-v1"))
         { throw new InvalidDataException("The performance shortcuts are not admitted for packaging."); }
+        // The THX audio endpoint loads a vendor client in a helper process of the Agent image. Its stages are unfinished,
+        // so the feature and its capability marker are refused by name (docs/windows-native-agent-thx-audio.md).
+        if (features.Contains("agent-thx-audio-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-thx-audio-v1" or "session-thx-audio-v1"))
+        { throw new InvalidDataException("The THX audio endpoint is not admitted for packaging."); }
         if (agentWrite && !agentDisplay) { throw new InvalidDataException("Brightness write requires the display query contract."); }
         if (agentHdr && !agentDisplay) { throw new InvalidDataException("HDR write requires the display query contract."); }
         if (agentRefresh && !agentDisplay) { throw new InvalidDataException("Refresh-rate write requires the display query contract."); }

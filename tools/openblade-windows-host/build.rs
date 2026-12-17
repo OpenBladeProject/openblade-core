@@ -106,6 +106,7 @@ fn main() {
             "session-display-automation-v1",
         ),
         ("agent-gpu-v1", "session-gpu-apps-v1"),
+        ("agent-thx-audio-v1", "session-thx-audio-v1"),
         ("agent-function-row-v1", "session-function-row-v1"),
         (
             "agent-power-mode-automation-v1",
@@ -131,6 +132,7 @@ fn main() {
         || has("agent-application-reporter-v1")
         || has("agent-display-query-v1")
         || has("agent-gpu-v1")
+        || has("agent-thx-audio-v1")
         || has("agent-function-row-v1")
         || has("agent-power-mode-automation-v1")
         || has("agent-session-power-relay-v1")

@@ -1134,6 +1134,18 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The THX audio endpoint (stage 1: reads only) loads a vendor client in
+    // a helper process of the Agent image. Its stages are unfinished, so it
+    // is refused by feature and marker (docs/windows-native-agent-thx-audio.md).
+    const AGENT_THX_AUDIO: &str = "agent-thx-audio-v1";
+    const AGENT_THX_AUDIO_MARKER: &str = "session-thx-audio-v1";
+    if has(AGENT_THX_AUDIO)
+        || value
+            .split(',')
+            .any(|capability| capability == AGENT_THX_AUDIO || capability == AGENT_THX_AUDIO_MARKER)
+    {
+        return Err(deny());
+    }
     if (agent_write || agent_hdr || agent_refresh || agent_color) && !agent_display {
         return Err(deny());
     }

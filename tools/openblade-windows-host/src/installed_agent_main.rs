@@ -12,6 +12,9 @@ pub(crate) mod origin_lifetime;
 
 include!(concat!(env!("OUT_DIR"), "/agent_identity.rs"));
 
+#[cfg(all(windows, feature = "agent-thx-audio-v1"))]
+#[allow(dead_code)] // Shared with the Service's driver API backends.
+mod driver_trust;
 #[cfg(windows)]
 mod loaded_origin;
 #[cfg(windows)]
@@ -43,6 +46,17 @@ mod windows_token;
 #[cfg(not(test))]
 fn main() -> std::process::ExitCode {
     std::hint::black_box(&NATIVE_ARTIFACT_IDENTITY);
+    // A THX helper of this image serves its parent and never acquires the
+    // Agent origin: only the exact helper arguments select it.
+    #[cfg(all(windows, feature = "agent-thx-audio-v1"))]
+    {
+        let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        if let Some((pipe, parent)) = session_native::thx_audio::helper::arguments(&arguments) {
+            return std::process::ExitCode::from(
+                session_native::thx_audio::helper::windows::entry(&pipe, parent),
+            );
+        }
+    }
     #[cfg(all(windows, openblade_agent_endpoint))]
     let _diagnostics = openblade_platform_windows::agent_diagnostics::register();
     #[cfg(windows)]

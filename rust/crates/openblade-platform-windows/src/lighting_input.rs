@@ -13,17 +13,17 @@
 //! - [`screen`] samples the primary display into a 17 by 6 grid, managed
 //!   `WindowsAmbientScreenSampler`.
 //!
-//! `windows-sys` supplies functions and layouts but no COM interfaces, so
-//! `com` declares the few Core Audio interfaces these adapters call, with the
-//! vtable order of the Windows SDK 10.0.26100.0 `mmdeviceapi.h` and
-//! `endpointvolume.h`, and implements the two callback objects Core Audio
+//! `windows-sys` supplies functions and layouts but no COM interfaces, so the
+//! crate's `core_audio` declares the few Core Audio interfaces these adapters
+//! call, with the vtable order of the Windows SDK 10.0.26100.0 `mmdeviceapi.h`
+//! and `endpointvolume.h`, and implements the two callback objects Core Audio
 //! calls back into.
 //!
 //! COM is initialized on the thread that uses it and released on that thread:
 //! the mute watch owns one worker thread, and a [`meter::Meter`] belongs to
 //! the thread that opened it.
 
-mod com;
+use crate::core_audio as com;
 pub mod meter;
 pub mod mute;
 pub mod screen;
