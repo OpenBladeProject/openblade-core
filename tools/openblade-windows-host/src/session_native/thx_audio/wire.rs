@@ -129,8 +129,7 @@ pub(super) enum Operation {
     Mutation(Mutation),
 }
 
-/// The five mutation requests. Stage 1 parses them so they are refused
-/// exactly as managed refuses them when writes are not admitted.
+/// The five explicit typed write requests.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Mutation {
     SetSpatial {
@@ -220,7 +219,7 @@ fn operation_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Name, D:
 
 /// Absent stays `None`; a present member is `Some`, its JSON null included
 /// where the member's own type admits null.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
@@ -348,7 +347,7 @@ const APPLICATION: [bool; 7] = [true, false, false, false, false, false, true];
 
 /// System.Text.Json polymorphism reads the discriminator only as the first
 /// member. An escaped spelling is refused (managed never writes one).
-fn operation_first(body: &[u8]) -> bool {
+pub(super) fn operation_first(body: &[u8]) -> bool {
     let rest = body.trim_ascii_start();
     rest.strip_prefix(b"{")
         .is_some_and(|rest| rest.trim_ascii_start().starts_with(b"\"operation\""))
@@ -484,7 +483,7 @@ pub(super) struct State {
 }
 
 /// `SessionAudioResponse`. The optional `baseAudio` discovery proof is not
-/// produced in stage 1 and is omitted, as managed omits it when its
+/// produced and is omitted, as managed omits it when its
 /// diagnostic provider returns nothing.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

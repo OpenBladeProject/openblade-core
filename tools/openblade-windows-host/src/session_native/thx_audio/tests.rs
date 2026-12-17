@@ -6,7 +6,7 @@ use super::test_json::normalized;
 use super::{
     admission::{Admission, PROFILES},
     helper::{HelperRequest, WorkerResult},
-    wire::{Availability, Endpoint, Mutation, Response, State, Status},
+    wire::{Availability, Endpoint, Response, State, Status},
     *,
 };
 use serde_json::{Value, json};
@@ -119,21 +119,9 @@ fn response_from(value: &Value) -> Option<Response> {
     ))
 }
 
-fn helper_name(request: &HelperRequest) -> String {
-    let (operation, endpoint) = match request {
-        HelperRequest::Read(endpoint) => ("read", *endpoint),
-        HelperRequest::Mutation(mutation) => (
-            match mutation {
-                Mutation::SetSpatial { .. } => "setSpatial",
-                Mutation::SetEqualizer { .. } => "setEqualizer",
-                Mutation::SelectPreset { .. } => "selectPreset",
-                Mutation::SetEnhancement { .. } => "setEnhancement",
-                Mutation::ApplyApplicationProfile { .. } => "applyApplicationProfile",
-            },
-            mutation.endpoint(),
-        ),
-    };
-    format!("{operation}:{}", endpoint as u8)
+/// The helper line managed's dispatcher sends, member for member.
+fn helper_line(request: &HelperRequest) -> String {
+    serde_json::to_string(request).unwrap()
 }
 
 fn vectors() -> Value {
@@ -202,7 +190,7 @@ async fn the_managed_dispatcher_s_recorded_sequences_replay_alike() {
                 .map(|text| normalized(serde_json::from_str(text).unwrap()));
             assert_eq!(reply, expected, "{name}: {request_text}");
             let worker = dispatcher.worker();
-            let requests: Vec<_> = worker.requests.iter().map(helper_name).collect();
+            let requests: Vec<_> = worker.requests.iter().map(helper_line).collect();
             let expected: Vec<_> = step["workerRequests"]
                 .as_array()
                 .unwrap()
@@ -214,7 +202,7 @@ async fn the_managed_dispatcher_s_recorded_sequences_replay_alike() {
             steps += 1;
         }
     }
-    assert_eq!(steps, 44);
+    assert_eq!(steps, 89);
 }
 
 #[test]

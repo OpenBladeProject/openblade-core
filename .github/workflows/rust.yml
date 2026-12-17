@@ -644,12 +644,13 @@ jobs:
           # Beside the function row too: the special keys and the function row
           # read the one Fn observer the performance shortcuts release.
           $performanceShortcutShared = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1,agent-performance-shortcut-v1')
-          # The THX audio endpoint, stage 1 (reads only): the Audio.v2 codec,
-          # dispatcher and server, admission over a scripted host, the driver
-          # API binding, and the helper client and command over scripted
-          # children and a scripted vendor client, with the managed-recorded
-          # codec, dispatcher and helper vectors. Its tests start no process,
-          # open no pipe and load no vendor client.
+          # The THX audio endpoint, reads and explicit writes: the Audio.v2
+          # codec, dispatcher and server, admission over a scripted host, the
+          # driver API binding, and the helper client and command over scripted
+          # children and a stateful scripted vendor client, with the
+          # managed-recorded codec, dispatcher, helper and client vectors. Its
+          # tests start no process, open no pipe, load no vendor client and call
+          # no setter on a device.
           $agentThxAudio = @('openblade-windows-agent-candidate', 'agent-thx-audio-v1')
           # The read-only keyboard Driver mode alone, and beside every Service
           # write it can publish through. The lanes without it pin that their

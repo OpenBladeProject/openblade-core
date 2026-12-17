@@ -272,11 +272,13 @@ See
 [Native Agent performance shortcuts](../docs/windows-native-agent-performance-shortcut.md).
 
 The `agent-thx-audio-v1` build (marker `session-thx-audio-v1`) serves THX
-audio discovery, Read and Connect on the managed Audio.v2 pipe for the exact
-admitted models, as managed `SessionAudioPipeServer` does, with managed
-admission and reads in an isolated helper process of the Agent image. It
-admits no write: every mutation is refused as managed refuses it for a
-read-only stack. Both package readers refuse the feature and the marker. See
+audio discovery, Read, Connect and the five explicit typed writes on the
+managed Audio.v2 pipe for the exact admitted models, as managed
+`SessionAudioPipeServer` does, with managed admission, the same write gate
+and readback, and every vendor call in an isolated helper process of the
+Agent image. An uncertain write is never replayed and pauses writes until an
+explicit read. No automation is served. Both package readers refuse the
+feature and the marker. See
 [Native Agent THX audio](../docs/windows-native-agent-thx-audio.md).
 
 Current HDR output mode, complete snapshot parity, and native display behavior

@@ -1,14 +1,16 @@
-//! Selected installed Session Audio v2 endpoint (`agent-thx-audio-v1`), stage
-//! 1: the managed `SessionAudioPipeServer` over `SessionAudioRequestDispatcher`
-//! for discovery, Read and Connect, on the managed Audio.v2 pipe name and
-//! protected one-SID ACL. Reads run in an isolated helper process of this
-//! image (`helper`), exactly as the managed Agent isolates them; discovery
-//! runs the same admission in-process and loads no native code.
+//! Selected installed Session Audio v2 endpoint (`agent-thx-audio-v1`): the
+//! managed `SessionAudioPipeServer` over `SessionAudioRequestDispatcher` for
+//! discovery, Read, Connect and the five explicit typed writes, on the
+//! managed Audio.v2 pipe name and protected one-SID ACL. Reads and writes run
+//! in an isolated helper process of this image (`helper`), exactly as the
+//! managed Agent isolates them; discovery runs the same admission in-process
+//! and loads no native code.
 //!
-//! No THX write is admitted. Every mutation request is parsed and validated
-//! as managed validates it, then answered as managed answers a mutation when
-//! the admitted profile allows reads only: the dispatcher's own checks first,
-//! then a fresh admission. Nothing reaches the helper or the vendor API.
+//! A write passes the dispatcher's checks against the last confirmed read,
+//! then the helper's fresh admission, its both-endpoint read of the same
+//! stack identity, a second admission and a full read immediately before the
+//! first possible submission, and an explicit readback. An uncertain write is
+//! never replayed: writes pause until an explicit successful Read.
 //!
 //! Deliberate differences from managed (also in
 //! `docs/windows-native-agent-thx-audio.md`):
@@ -18,7 +20,8 @@
 //! - The legacy 2.6.5 COM backend is not served: its models answer
 //!   `LegacyComponentsUnavailable` after host and controller admission.
 //! - Profile automation is not served, so `applicationAutomationPaused` is
-//!   always `false` and the Windows-effects observation is not reported.
+//!   always `false` and an application profile is applied only by an
+//!   explicit Tray request.
 pub(super) mod admission;
 mod dispatcher;
 pub(crate) mod helper;
@@ -72,10 +75,7 @@ pub(super) async fn run(
     let endpoint = Endpoint::current_user_audio().map_err(diagnostics::listener)?;
     let _claim = endpoint.claim().map_err(diagnostics::claim)?;
     let admission = std::sync::Arc::new(admission::windows::Source);
-    let client = helper::client::Client::new(
-        helper::windows::WindowsFactory::new(&origin),
-        admission.clone(),
-    );
+    let client = helper::client::Client::new(helper::windows::WindowsFactory::new(&origin));
     let mut dispatcher = Dispatcher::new(admission, client);
     let result = run_connections(
         &mut stop,

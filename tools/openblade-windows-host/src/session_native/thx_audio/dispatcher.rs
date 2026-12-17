@@ -3,7 +3,7 @@
 //! a mutation passes the dispatcher's own checks before the client answers
 //! it. The confirmed map and the mutation pause follow managed exactly.
 //!
-//! Stage 1 has no automation, so no operation is dispatched as an automatic
+//! This Agent serves no automation, so no operation is dispatched as an automatic
 //! one and `applicationAutomationPaused` is always `false` (managed without a
 //! provider). The helper client reports every failure as a result, as the
 //! managed client does, so managed's handlers for a throwing worker have no
@@ -12,10 +12,9 @@ use super::{
     Cancel,
     admission::{Admission, AdmissionSource},
     helper::{HelperRequest, WorkerResult},
-    profiles,
     wire::{
-        ApplicationMode, Availability, Endpoint, EnhancementKind, FeatureAccess, Mutation,
-        Operation, Request, Response, State, Status,
+        ApplicationMode, Availability, Endpoint, FeatureAccess, Mutation, Operation, Request,
+        Response, State, Status,
     },
 };
 use std::{future::Future, sync::Arc};
@@ -112,7 +111,7 @@ impl<A: AdmissionSource, W: Worker> Dispatcher<A, W> {
     ) -> Response {
         let result = self
             .worker
-            .execute(HelperRequest::Read(endpoint), cancel)
+            .execute(HelperRequest::read(endpoint), cancel)
             .await;
         if result.status == Status::Succeeded
             && let Some(state) = result
@@ -192,21 +191,19 @@ impl<A: AdmissionSource, W: Worker> Dispatcher<A, W> {
             }
             _ => (),
         }
-        let result = self
-            .worker
-            .execute(HelperRequest::Mutation(mutation.clone()), cancel)
-            .await;
-        self.complete(id, mutation, result)
+        let request = HelperRequest::from(mutation);
+        let result = self.worker.execute(request.clone(), cancel).await;
+        self.complete(id, &request, result)
     }
 
     /// Managed `Complete`.
-    fn complete(&mut self, id: &str, mutation: &Mutation, result: WorkerResult) -> Response {
-        let endpoint = mutation.endpoint();
+    fn complete(&mut self, id: &str, request: &HelperRequest, result: WorkerResult) -> Response {
+        let endpoint = request.endpoint();
         if result.status == Status::Succeeded
             && let Some(state) = result
                 .state
                 .as_ref()
-                .filter(|state| state.endpoint == endpoint && matches(mutation, state))
+                .filter(|state| state.endpoint == endpoint && request.matches(state))
         {
             let mut state = state.clone();
             // The Windows-effects observation is refreshed by reads only.
@@ -274,50 +271,6 @@ fn supports_application_profile(
                 ApplicationMode::Immersive => profile.supports_immersive,
                 ApplicationMode::Competitive => profile.supports_competitive,
             })
-}
-
-/// Managed `Matches`: the confirmed readback shows the requested value.
-fn matches(mutation: &Mutation, state: &State) -> bool {
-    match mutation {
-        Mutation::SetSpatial { enabled, .. } => state.spatial_enabled == *enabled,
-        Mutation::SetEqualizer { enabled, .. } => state.equalizer_enabled == *enabled,
-        Mutation::SelectPreset {
-            preset_id,
-            gains_db,
-            ..
-        } => {
-            state.selected_preset_id.as_deref() == Some(preset_id.as_str())
-                && state.equalizer_bands.len() == gains_db.len()
-                && state
-                    .equalizer_bands
-                    .iter()
-                    .zip(gains_db)
-                    .all(|(band, gain)| (band.gain_db - gain).abs() <= 0.0001)
-        }
-        Mutation::SetEnhancement {
-            kind,
-            enabled,
-            level_percent,
-            ..
-        } => match kind {
-            EnhancementKind::SoundNormalization => state.sound_normalization,
-            EnhancementKind::VoiceClarity => state.voice_clarity,
-        }
-        .is_some_and(|actual| {
-            actual.enabled == *enabled
-                && (!*enabled || level_percent.is_none_or(|level| actual.level_percent == level))
-        }),
-        Mutation::ApplyApplicationProfile {
-            executable_name,
-            mode,
-            ..
-        } => {
-            state.spatial_enabled
-                && profiles::resolve(executable_name, *mode).is_some_and(|preset| {
-                    state.selected_native_profile_id.as_deref() == Some(preset)
-                })
-        }
-    }
 }
 
 #[cfg(test)]

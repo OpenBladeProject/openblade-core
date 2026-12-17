@@ -1,27 +1,30 @@
 //! Managed `ThxAudioHelperProcessClient`: one helper at a time, started on
-//! demand, bounded by the read timeout, retired after any non-success, and
-//! blocking every later request while an earlier helper's exit is
-//! unconfirmed.
+//! demand, bounded by the read or mutation timeout, retired after any
+//! non-success, and blocking every later request while an earlier helper's
+//! exit is unconfirmed.
 //!
-//! Stage 1 admits no write. A mutation is answered here, as the managed
-//! helper answers it for a read-only stack: a fresh admission refuses it, and
-//! the helper is retired as managed retires it after a non-success. No
-//! mutation reaches a helper.
+//! A mutation that times out, is canceled, or loses its helper may have been
+//! submitted: its result is indeterminate, the helper is retired, and the
+//! request is never sent again. The dispatcher then pauses writes until an
+//! explicit successful read.
 use super::super::{
     Cancel,
-    admission::AdmissionSource,
     dispatcher::Worker,
     wire::{Availability, Status},
 };
-use super::{HelperRequest, ReadLine, ResponseLine, VERSION, WorkerResult};
-use std::{future::Future, io, sync::Arc, time::Duration};
+use super::{HelperRequest, ResponseLine, WorkerResult};
+use std::{future::Future, io, time::Duration};
 
 /// Managed `readTimeout`.
 pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(8);
+/// Managed `mutationTimeout`.
+pub(super) const MUTATION_TIMEOUT: Duration = Duration::from_secs(12);
 /// Managed's graceful exit confirmation after the connection closes.
 pub(super) const GRACEFUL_EXIT: Duration = Duration::from_secs(2);
+/// Managed `TerminationTimeout`: a terminated helper's exit is confirmed within
+/// this bound.
+pub(super) const TERMINATION: Duration = Duration::from_secs(2);
 
-const WRITE_VALIDATION: &str = "This THX stack requires model-specific write validation.";
 const BLOCKED: &str = "A previous THX helper has not exited. THX audio remains blocked.";
 const UNCONFIRMED_EXIT: &str =
     "The THX helper exit could not be confirmed. THX audio remains blocked.";
@@ -38,7 +41,7 @@ pub(crate) trait Child {
     /// Close the private connection so the helper sees EOF.
     fn close_connection(&mut self);
     fn confirm_exit(&mut self, within: Duration) -> impl Future<Output = bool>;
-    /// Terminate and confirm the exit within managed's 2 s.
+    /// Terminate and confirm the exit within [`TERMINATION`].
     fn terminate_and_confirm_exit(&mut self) -> impl Future<Output = bool>;
 }
 
@@ -49,28 +52,29 @@ pub(crate) trait Factory {
     fn start(&mut self) -> Result<Self::Child, &'static str>;
 }
 
-pub(crate) struct Client<F: Factory, A> {
+pub(crate) struct Client<F: Factory> {
     factory: F,
-    admission: Arc<A>,
     active: Option<F::Child>,
     unresolved: Option<F::Child>,
     read_timeout: Duration,
+    mutation_timeout: Duration,
 }
 
-impl<F: Factory, A: AdmissionSource> Client<F, A> {
-    pub(crate) fn new(factory: F, admission: Arc<A>) -> Self {
+impl<F: Factory> Client<F> {
+    pub(crate) fn new(factory: F) -> Self {
         Self {
             factory,
-            admission,
             active: None,
             unresolved: None,
             read_timeout: READ_TIMEOUT,
+            mutation_timeout: MUTATION_TIMEOUT,
         }
     }
 
     #[cfg(test)]
-    pub(super) fn with_read_timeout(mut self, timeout: Duration) -> Self {
-        self.read_timeout = timeout;
+    pub(super) fn with_timeouts(mut self, read: Duration, mutation: Duration) -> Self {
+        self.read_timeout = read;
+        self.mutation_timeout = mutation;
         self
     }
 
@@ -88,7 +92,9 @@ impl<F: Factory, A: AdmissionSource> Client<F, A> {
         }
     }
 
-    async fn read(&mut self, line: ReadLine, cancel: &Cancel) -> WorkerResult {
+    /// Managed `ExecuteAsync` once no unresolved helper blocks it.
+    async fn exchange(&mut self, request: &HelperRequest, cancel: &Cancel) -> WorkerResult {
+        let mutation = request.is_mutation();
         if self.active.as_ref().is_some_and(Child::has_exited) {
             self.active = None;
         }
@@ -121,31 +127,44 @@ impl<F: Factory, A: AdmissionSource> Client<F, A> {
         let Some(child) = self.active.as_mut() else {
             unreachable!("a helper was just started");
         };
-        let request = serde_json::to_vec(&line).expect("a read line serializes");
+        let line = serde_json::to_vec(request).expect("a helper request serializes");
+        let timeout = if mutation {
+            self.mutation_timeout
+        } else {
+            self.read_timeout
+        };
         let exchanged = tokio::select! {
             biased;
             _ = cancel.cancelled() => None,
-            _ = tokio::time::sleep(self.read_timeout) => None,
-            reply = child.exchange(request) => Some(reply),
+            _ = tokio::time::sleep(timeout) => None,
+            reply = child.exchange(line) => Some(reply),
         };
         let response = match exchanged {
             None => {
                 let stopped = self.retire(false).await;
-                return WorkerResult::refused(
-                    Status::Failed,
-                    available_if(stopped),
-                    "The THX helper timed out while reading state.",
-                );
+                return if mutation {
+                    WorkerResult::refused(
+                        Status::Indeterminate,
+                        available_if(stopped),
+                        "The THX helper timed out after a possible mutation. Read state before retrying.",
+                    )
+                } else {
+                    WorkerResult::refused(
+                        Status::Failed,
+                        available_if(stopped),
+                        "The THX helper timed out while reading state.",
+                    )
+                };
             }
             Some(reply) => reply.and_then(|bytes| {
+                // Managed reads the reply before it checks the exit code.
+                let response = ResponseLine::read(&bytes)?;
                 if child.has_exited() && child.exit_code() != Some(0) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "The THX helper exited abnormally.",
                     ));
                 }
-                let response: ResponseLine = serde_json::from_slice(&bytes)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                 response.validate()?;
                 Ok(response)
             }),
@@ -154,7 +173,11 @@ impl<F: Factory, A: AdmissionSource> Client<F, A> {
             Ok(response) => {
                 if response.status != Status::Succeeded && !self.retire(true).await {
                     return WorkerResult::refused(
-                        Status::Failed,
+                        if mutation {
+                            Status::Indeterminate
+                        } else {
+                            Status::Failed
+                        },
                         Availability::ComponentsUnavailable,
                         UNCONFIRMED_EXIT,
                     );
@@ -168,47 +191,22 @@ impl<F: Factory, A: AdmissionSource> Client<F, A> {
             }
             Err(error) => {
                 let stopped = self.retire(false).await;
-                WorkerResult::refused(
-                    Status::Failed,
-                    available_if(stopped),
-                    &format!("The THX helper read failed: {}.", exception_name(&error)),
-                )
+                let name = exception_name(&error);
+                if mutation {
+                    WorkerResult::refused(
+                        Status::Indeterminate,
+                        available_if(stopped),
+                        &format!("The THX helper ended after a possible mutation: {name}."),
+                    )
+                } else {
+                    WorkerResult::refused(
+                        Status::Failed,
+                        available_if(stopped),
+                        &format!("The THX helper read failed: {name}."),
+                    )
+                }
             }
         }
-    }
-
-    /// The managed helper's answer to a mutation on a read-only stack, then
-    /// managed's retirement after a non-success.
-    async fn refuse_mutation(&mut self) -> WorkerResult {
-        let admission = self.admission.clone();
-        let result = match tokio::task::spawn_blocking(move || admission.check()).await {
-            Ok(current) if !current.is_available() => WorkerResult::refused(
-                Status::Unavailable,
-                current.availability,
-                current
-                    .error
-                    .as_deref()
-                    .unwrap_or("THX audio is unavailable."),
-            ),
-            Ok(_) => WorkerResult::refused(
-                Status::Unavailable,
-                Availability::AvailableReadOnly,
-                WRITE_VALIDATION,
-            ),
-            Err(_) => WorkerResult::refused(
-                Status::Failed,
-                Availability::ComponentsUnavailable,
-                "THX helper failed: TaskCanceledException.",
-            ),
-        };
-        if !self.retire(true).await {
-            return WorkerResult::refused(
-                Status::Indeterminate,
-                Availability::ComponentsUnavailable,
-                UNCONFIRMED_EXIT,
-            );
-        }
-        result
     }
 
     /// Managed `RetireActiveChildAsync`.
@@ -260,15 +258,20 @@ fn available_if(stopped: bool) -> Availability {
     }
 }
 
-/// The managed exception a failed exchange surfaces as.
+/// The managed exception a failed exchange surfaces as: serde_json's error
+/// stands for System.Text.Json's `JsonException`.
 fn exception_name(error: &io::Error) -> &'static str {
+    let json = error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<serde_json::Error>());
     match error.kind() {
+        io::ErrorKind::InvalidData if json => "JsonException",
         io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => "InvalidDataException",
         _ => "IOException",
     }
 }
 
-impl<F: Factory, A: AdmissionSource> Worker for Client<F, A> {
+impl<F: Factory> Worker for Client<F> {
     async fn execute(&mut self, request: HelperRequest, cancel: &Cancel) -> WorkerResult {
         if !self.reconcile_unresolved() {
             return WorkerResult::refused(
@@ -277,19 +280,7 @@ impl<F: Factory, A: AdmissionSource> Worker for Client<F, A> {
                 BLOCKED,
             );
         }
-        match request {
-            HelperRequest::Read(endpoint) => {
-                self.read(
-                    ReadLine {
-                        version: VERSION,
-                        endpoint,
-                    },
-                    cancel,
-                )
-                .await
-            }
-            HelperRequest::Mutation(_) => self.refuse_mutation().await,
-        }
+        self.exchange(&request, cancel).await
     }
 }
 

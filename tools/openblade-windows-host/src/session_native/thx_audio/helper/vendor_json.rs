@@ -101,9 +101,81 @@ pub(super) fn selected_preset(json: &str) -> Parsed<Option<String>> {
     }
 }
 
+/// Managed `JsonSerializer.Serialize(double)`, the text of a `Float` setter
+/// value and of a request line's gains: .NET's shortest round-trip digits,
+/// fixed notation unless the first significant digit lies more than four
+/// places after the point or beyond the seventeenth place before it, then
+/// `E` with a sign and at least two exponent digits (`1E-05`). Whole values
+/// carry no fraction and negative zero is `-0`. Only finite values reach a
+/// setter.
+pub(super) fn number(value: f64) -> String {
+    debug_assert!(value.is_finite());
+    // `{:e}` is Rust's shortest round-trip digits: `d[.ddd]e[-]x`.
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent) = scientific.split_once('e').expect("an exponent");
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let exponent: i32 = exponent.parse().expect("a decimal exponent");
+    // .NET's `Scale`: how many digits precede the decimal point.
+    let scale = exponent + 1;
+    let mut text = String::from(if value.is_sign_negative() { "-" } else { "" });
+    if !(-3..=17).contains(&scale) {
+        text.push_str(&digits[..1]);
+        if digits.len() > 1 {
+            text.push('.');
+            text.push_str(&digits[1..]);
+        }
+        let sign = if exponent < 0 { '-' } else { '+' };
+        text.push_str(&format!("E{sign}{:02}", exponent.unsigned_abs()));
+    } else if scale <= 0 {
+        text.push_str("0.");
+        text.extend(std::iter::repeat_n('0', scale.unsigned_abs() as usize));
+        text.push_str(&digits);
+    } else {
+        let whole = scale as usize;
+        if digits.len() <= whole {
+            text.push_str(&digits);
+            text.extend(std::iter::repeat_n('0', whole - digits.len()));
+        } else {
+            text.push_str(&digits[..whole]);
+            text.push('.');
+            text.push_str(&digits[whole..]);
+        }
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_are_written_as_dotnet_writes_them() {
+        for (value, text) in [
+            (0.0, "0"),
+            (-0.0, "-0"),
+            (1.0, "1"),
+            (-12.0, "-12"),
+            (12.0, "12"),
+            (1.5, "1.5"),
+            (-2.25, "-2.25"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (0.35, "0.35"),
+            (0.07, "0.07"),
+            (0.01, "0.01"),
+            (0.0001, "0.0001"),
+            (0.00001, "1E-05"),
+            (-0.000012, "-1.2E-05"),
+            (1e-300, "1E-300"),
+            (123_456_789_012_345.0, "123456789012345"),
+            (1e15, "1000000000000000"),
+            (1e16, "10000000000000000"),
+            (1e17, "1E+17"),
+            (123_456_789_012_345_680.0, "1.2345678901234568E+17"),
+            (1.25e20, "1.25E+20"),
+        ] {
+            assert_eq!(number(value), text, "{value:e}");
+        }
+    }
 
     #[test]
     fn values_parse_as_managed_parses_them() {

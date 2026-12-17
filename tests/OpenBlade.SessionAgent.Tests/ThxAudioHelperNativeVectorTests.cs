@@ -8,8 +8,8 @@ namespace OpenBlade.SessionAgent.Tests;
 // The native Session Agent's THX helper (agent-thx-audio-v1) reads state as
 // the production managed ThxAudioHelperCommand reads it. Each case runs the
 // real command over a scripted vendor client and a scripted admission per
-// request, and records every response line and the vendor registration
-// calls in order. The Rust test the_managed_helper_s_recorded_reads_replay_alike
+// request, and records every response line and every vendor call, with its
+// device, in order. The Rust test the_managed_helper_s_recorded_reads_replay_alike
 // replays each case through the native helper command. Regenerate with
 // OPENBLADE_REGENERATE_THX_HELPER_VECTORS set to the output directory.
 public sealed class ThxAudioHelperNativeVectorTests
@@ -24,7 +24,8 @@ public sealed class ThxAudioHelperNativeVectorTests
         + "checkStatus the call results, systemEffects what the readSystemEffectsDisabled supplier returns per "
         + "output (\"throws\" throws). requests lists one read endpoint and its admission per line (model, "
         + "availability, error, requiresEndpointProbe, stack; mutations are never allowed). responses are the "
-        + "command's output lines and calls the vendor registration and supplier calls in order.";
+        + "command's output lines and calls every vendor and supplier call, with its device, in order; a vendor "
+        + "call on a device that is not registered throws.";
 
     private static JsonObject Properties(
         bool spatial = true,
@@ -222,34 +223,59 @@ public sealed class ThxAudioHelperNativeVectorTests
         }
     }
 
+    // A call on a device the command has not registered throws, so a read
+    // sent to the wrong output cannot pass.
     private sealed class ScriptedVendor(JsonObject row) : IThxAudioNativeAdapter
     {
+        private readonly HashSet<string> registered = [];
+
         public List<string> Calls { get; } = [];
 
         public bool AddDevice(string deviceJson)
         {
             Calls.Add("add:" + deviceJson);
-            return (bool)row["addDevice"]!;
+            bool added = (bool)row["addDevice"]!;
+            if (added)
+            {
+                registered.Add(deviceJson);
+            }
+            return added;
         }
 
         public bool CheckStatus(string deviceJson)
         {
-            Calls.Add("check:" + deviceJson);
+            Calls.Add("check:" + Registered(deviceJson));
             return (bool)row["checkStatus"]!;
         }
 
         public bool RemoveDevice(string deviceJson)
         {
-            Calls.Add("remove:" + deviceJson);
+            Calls.Add("remove:" + Registered(deviceJson));
+            registered.Remove(deviceJson);
             return true;
         }
 
-        public string GetProperty(string deviceJson, string propertyId) =>
-            (string?)row["properties"]![propertyId] ?? throw new InvalidOperationException();
+        public string GetProperty(string deviceJson, string propertyId)
+        {
+            Calls.Add($"get:{Registered(deviceJson)}:{propertyId}");
+            return (string?)row["properties"]![propertyId] ?? throw new InvalidOperationException();
+        }
 
-        public string GetPresetList(string deviceJson, string presetGroupId) => (string)row["presetList"]!;
+        public string GetPresetList(string deviceJson, string presetGroupId)
+        {
+            Calls.Add($"list:{Registered(deviceJson)}:{presetGroupId}");
+            return (string)row["presetList"]!;
+        }
 
-        public string GetSelectedPreset(string deviceJson, string presetGroupId) => (string)row["selectedPreset"]!;
+        public string GetSelectedPreset(string deviceJson, string presetGroupId)
+        {
+            Calls.Add($"selected:{Registered(deviceJson)}:{presetGroupId}");
+            return (string)row["selectedPreset"]!;
+        }
+
+        private string Registered(string deviceJson) => registered.Contains(deviceJson)
+            ? deviceJson
+            : throw new InvalidOperationException("The scripted device is not registered.");
 
         public bool SetProperty(string deviceJson, string propertyId, string jsonValue, string? propertyType) =>
             throw new InvalidOperationException("No write is recorded.");
