@@ -199,7 +199,7 @@ read-only default output observation.
   managed inventory digest and redaction rules, which are left to the THX setup
   stage.
 - **The helper line reader is stricter.** The native helper writes and reads
-  managed's request lines byte for byte (the vectors compare them), and
+  managed's request lines member for member (the vectors compare them), and
   refuses what managed refuses: a foreign version, a member the request does
   not declare, a missing member (a nullable one included), a discriminator
   that is not first, and every request `Validate` refuses. Managed's reader
@@ -210,8 +210,13 @@ read-only default output observation.
 - **JSON text.** Replies are written by `serde_json`, not System.Text.Json:
   member order matches, but whole doubles are written with a fraction
   (`1.0`) and non-ASCII text is not escaped. Both read identically, which the
-  vectors compare. Values passed to the vendor client and request lines use
-  .NET's text exactly.
+  vectors compare. Values passed to the vendor client and request lines are
+  written as .NET writes them. A fractional value reaches the same double and
+  so the same text whenever it arrived with at most 15 significant digits,
+  which `serde_json` reads exactly. A longer one, such as
+  `0.10000000000000005`, can read one unit in the last place away, because the
+  crate does not enable `float_roundtrip`; its text then differs in the last
+  digit, far inside the 0.0001 dB gain tolerance.
 - **Failures as results.** The helper client reports every failure as a
   result, as the managed client does, so managed's dispatcher handlers for a
   throwing worker have no counterpart. Error texts name the managed exception
@@ -235,20 +240,28 @@ Each vector file is recorded from the real managed code under
 - `thx-helper-read-vectors.json` (`ThxAudioHelperNativeVectorTests`): 29 cases
   through the real `ThxAudioHelperCommand` over a scripted vendor client,
   admission and `readSystemEffectsDisabled` supplier (including one that
-  throws), recording each response line and the registration and supplier
-  calls.
-- `thx-helper-write-vectors.json` (`ThxAudioHelperWriteNativeVectorTests`): 51
+  throws), recording each response line and every vendor and supplier call
+  with its device. The scripted client refuses a call on a device the command
+  has not registered.
+- `thx-helper-write-vectors.json` (`ThxAudioHelperWriteNativeVectorTests`): 79
   cases through the real `ThxAudioHelperCommand` over a stateful scripted
-  vendor client whose setters change what later reads return, recording each
-  response line and every admission, registration, getter, setter (with its
-  value text and type) and selection call: each operation's success and
-  skipped setters, the gain and level texts, gain counts per model and output,
+  vendor client that keeps each device's state apart and whose setters change
+  what later reads of that device return, recording each response line and
+  every admission, registration, getter, setter (with its value text and
+  type) and selection call with its device: each operation's success and
+  skipped setters, the gain and level texts, the 0.0001 dB gain and 0.000001
+  level tolerances on either side, gain counts per model and output, RZ09-0530
+  factory curves on both outputs,
   unknown presets and executables, refused, ignored and throwing setters and
   selections, readback faults, a fault in the pre-write read, a read-only
   stack, a write before or without the endpoint probe, an identity change
   before the write and at the second admission (stack, model, competing
   controller, withdrawn write admission), an unavailable admission, a service
-  that is not ready, successive writes on one helper, and invalid lines.
+  that is not ready, successive writes on one helper, and invalid lines with
+  the exception managed names for each (`JsonException`,
+  `NotSupportedException` for a discriminator that is not first, and
+  `InvalidDataException` for an empty or null line and what `Validate`
+  refuses).
 - `thx-helper-client-vectors.json` (`ThxAudioHelperClientNativeVectorTests`):
   20 cases through the real `ThxAudioHelperProcessClient` over scripted
   children (100 ms read and 150 ms write bounds), recording every result and
@@ -319,7 +332,10 @@ authorization for these reversible audio writes, needs to confirm:
    a fresh Read show it, then restore the saved value with the same typed
    write (the saved preset with its saved gains; for an application profile,
    the saved preset and spatial switch) and confirm the restoration by Read.
-   RZ09-0581 speakers take seven gains.
+   RZ09-0581 speakers take seven gains. A disabling write carries no level,
+   so restore an enhancement that was off at baseline in two writes: enable
+   it at its saved level, then disable it, and confirm both the switch and the
+   level by Read.
 4. If a write is indeterminate or a restoration cannot be confirmed, stop
    writing, Read, record the state and report it; do not repeat the write.
 
