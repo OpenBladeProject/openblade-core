@@ -519,6 +519,7 @@ foreach ($requiredContract in @(
         'Assert-OpenBladeCiSelectorHealthy',
         'Get-OpenBladeCiPlan',
         'validation-plan-json:',
+        '-ExcludeProperty ChangedPaths',
         'run-component-publish:',
         'Format-OpenBladeCiPlan',
         'uses: ./.github/workflows/build.yml')) {
