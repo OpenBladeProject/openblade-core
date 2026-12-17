@@ -362,6 +362,20 @@ jobs:
           cargo test --locked -p openblade-platform-windows --features lighting-input --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-platform-windows --features lighting-input --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The THX helper's default render output read shares the Core Audio
+      # boundary with the lighting input adapters; alone and together they
+      # build. Its tests check the property-store layout and value decoding and
+      # open no Core Audio object.
+      - name: Test and lint the default render output read
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($features in @('default-render-output', 'lighting-input,default-render-output')) {
+            cargo test --locked -p openblade-platform-windows --features $features --target ${{ matrix.target }}
+            cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
+          }
+
       # The keyboard input sink of the key-triggered lighting role: its
       # lifecycle, device filter and stop run over a scripted Win32 surface,
       # and no test creates a window or registers for Raw Input.

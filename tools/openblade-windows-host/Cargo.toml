@@ -164,6 +164,7 @@ agent-performance-shortcut-v1 = [
 agent-thx-audio-v1 = [
     "native-agent-entry-compile-check",
     "driver-api-trust",
+    "openblade-platform-windows/default-render-output",
 ]
 native-agent-entry-compile-check = ["windows-sys/Win32_System_RemoteDesktop"]
 cpu-worker-fixture = []

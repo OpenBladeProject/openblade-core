@@ -21,9 +21,10 @@ public sealed class ThxAudioHelperNativeVectorTests
         + "this directory. Each case runs ThxAudioHelperCommand over a scripted vendor client: properties maps a "
         + "property ID to the JSON text GetProperty returns (an absent ID throws InvalidOperationException), "
         + "presetList and selectedPreset are the GetPresetList and GetSelectedPreset texts, addDevice and "
-        + "checkStatus the call results. requests lists one read endpoint and its admission per line (model, "
+        + "checkStatus the call results, systemEffects what the readSystemEffectsDisabled supplier returns per "
+        + "output (\"throws\" throws). requests lists one read endpoint and its admission per line (model, "
         + "availability, error, requiresEndpointProbe, stack; mutations are never allowed). responses are the "
-        + "command's output lines and calls the vendor registration calls in order.";
+        + "command's output lines and calls the vendor registration and supplier calls in order.";
 
     private static JsonObject Properties(
         bool spatial = true,
@@ -69,6 +70,12 @@ public sealed class ThxAudioHelperNativeVectorTests
         ["admission"] = admission ?? Admission(),
     };
 
+    private static JsonObject SystemEffects(JsonNode? speakers, JsonNode? headphones) => new()
+    {
+        ["speakers"] = speakers,
+        ["headphones"] = headphones,
+    };
+
     private const string AllPresets = "[\"default\",\"custom\",\"music\",\"movie\",\"game\",\"podcast\"]";
 
     private static JsonObject Case(
@@ -78,7 +85,8 @@ public sealed class ThxAudioHelperNativeVectorTests
         string presetList = AllPresets,
         string selectedPreset = "music",
         bool addDevice = true,
-        bool checkStatus = true) => new()
+        bool checkStatus = true,
+        JsonObject? systemEffects = null) => new()
         {
             ["case"] = name,
             ["properties"] = properties ?? Properties(),
@@ -86,6 +94,7 @@ public sealed class ThxAudioHelperNativeVectorTests
             ["selectedPreset"] = selectedPreset,
             ["addDevice"] = addDevice,
             ["checkStatus"] = checkStatus,
+            ["systemEffects"] = systemEffects ?? SystemEffects(false, true),
             ["requests"] = new JsonArray(requests),
         };
 
@@ -130,6 +139,11 @@ public sealed class ThxAudioHelperNativeVectorTests
         Case("a duplicate preset list", [Request(0)], presetList: "[\"game\",\"game\"]"),
         Case("a preset list that is not an array", [Request(0)], presetList: "{\"game\":1}"),
         Case("an empty preset list", [Request(0)], presetList: "[]", selectedPreset: "null"),
+        Case("unknown system effects are null", [Request(0), Request(1)], systemEffects: SystemEffects(null, null)),
+        Case("a failing system effects reader is null", [Request(1), Request(0)],
+            systemEffects: SystemEffects("throws", false)),
+        Case("RZ09-0581 system effects name its own product", [Request(1, Admission("RZ09-0581"))],
+            systemEffects: SystemEffects(true, false)),
     ];
 
     [Fact]
@@ -169,7 +183,16 @@ public sealed class ThxAudioHelperNativeVectorTests
         string input = string.Concat(requests.Select(request =>
             $"{{\"operation\":\"read\",\"version\":2,\"endpoint\":{(int)request["endpoint"]!}}}\n"));
         using var writer = new StringWriter();
-        var command = new ThxAudioHelperCommand(() => vendor, admission, new StringReader(input), writer);
+        var command = new ThxAudioHelperCommand(() => vendor, admission, new StringReader(input), writer,
+            (productId, endpoint) =>
+            {
+                string role = endpoint == ThxAudioEndpoint.Speakers ? "speakers" : "headphones";
+                vendor.Calls.Add($"effects:{productId}:{role}");
+                JsonNode? value = row["systemEffects"]![role];
+                return value?.GetValueKind() == JsonValueKind.String
+                    ? throw new InvalidOperationException("The scripted reader failed.")
+                    : (bool?)value;
+            });
         await command.RunAsync(CancellationToken.None);
         var responses = new JsonArray(writer.ToString()
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)

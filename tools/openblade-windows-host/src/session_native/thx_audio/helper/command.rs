@@ -67,9 +67,12 @@ impl Identity {
     }
 }
 
-pub(crate) struct Command<'a, A, V, L> {
+pub(crate) struct Command<'a, A, V, L, E> {
     admission: &'a A,
     load: L,
+    /// Managed `readSystemEffectsDisabled`: an advisory observation for a
+    /// product and endpoint, `None` when it cannot be made.
+    system_effects: E,
     vendor: Option<V>,
     /// Registered devices in registration order, which managed also
     /// unregisters them in.
@@ -86,18 +89,21 @@ fn unavailable(availability: Availability, error: &str) -> ResponseLine {
     ResponseLine::new(Status::Unavailable, availability, Some(error.into()))
 }
 
-impl<'a, A, V, L> Command<'a, A, V, L>
+impl<'a, A, V, L, E> Command<'a, A, V, L, E>
 where
     A: AdmissionSource,
     V: Vendor,
     L: FnMut() -> Result<V, &'static str>,
+    E: FnMut(&str, Endpoint) -> Option<bool>,
 {
     /// `load` verifies and loads the vendor client when the first read needs
-    /// it; discovery and refused requests never call it.
-    pub(crate) fn new(admission: &'a A, load: L) -> Self {
+    /// it; discovery and refused requests never call it. `system_effects`
+    /// runs once per successful read, for the requested endpoint only.
+    pub(crate) fn new(admission: &'a A, load: L, system_effects: E) -> Self {
         Self {
             admission,
             load,
+            system_effects,
             vendor: None,
             registered_devices: Vec::with_capacity(Endpoint::ALL.len()),
             registered_identity: None,
@@ -256,7 +262,10 @@ where
             },
             None,
         );
-        response.state = Some(requested.ok_or(vendor_json::INVALID)?);
+        let mut state = requested.ok_or(vendor_json::INVALID)?;
+        // Explicit reads only, after the vendor reads, as managed.
+        state.system_effects_disabled = (self.system_effects)(identity.product_id, endpoint);
+        response.state = Some(state);
         Ok(response)
     }
 

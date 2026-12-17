@@ -1,5 +1,5 @@
 {
-  "comment": "Recorded by ThxAudioHelperNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_HELPER_VECTORS set to this directory. Each case runs ThxAudioHelperCommand over a scripted vendor client: properties maps a property ID to the JSON text GetProperty returns (an absent ID throws InvalidOperationException), presetList and selectedPreset are the GetPresetList and GetSelectedPreset texts, addDevice and checkStatus the call results. requests lists one read endpoint and its admission per line (model, availability, error, requiresEndpointProbe, stack; mutations are never allowed). responses are the command's output lines and calls the vendor registration calls in order.",
+  "comment": "Recorded by ThxAudioHelperNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_HELPER_VECTORS set to this directory. Each case runs ThxAudioHelperCommand over a scripted vendor client: properties maps a property ID to the JSON text GetProperty returns (an absent ID throws InvalidOperationException), presetList and selectedPreset are the GetPresetList and GetSelectedPreset texts, addDevice and checkStatus the call results, systemEffects what the readSystemEffectsDisabled supplier returns per output (\"throws\" throws). requests lists one read endpoint and its admission per line (model, availability, error, requiresEndpointProbe, stack; mutations are never allowed). responses are the command's output lines and calls the vendor registration and supplier calls in order.",
   "cases": [
     {
       "case": "a first V4 read registers and reads both outputs",
@@ -25,6 +25,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -58,17 +62,20 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":true}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:headphones",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -97,6 +104,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 1,
@@ -120,15 +131,17 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":true}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":true}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:headphones",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:headphones",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -157,6 +170,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -180,15 +197,17 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":true}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb12\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb12\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb12\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb12\",\"endpointId\":\"headphones\"}",
+        "effects:rznb12:speakers",
         "check:{\"productId\":\"rznb12\",\"endpointId\":\"headphones\"}",
+        "effects:rznb12:headphones",
         "remove:{\"productId\":\"rznb12\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb12\",\"endpointId\":\"headphones\"}"
       ]
@@ -217,6 +236,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 1,
@@ -240,14 +263,16 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":true}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:headphones",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}"
       ]
@@ -276,6 +301,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -309,7 +338,7 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}",
         "{\"version\":2,\"status\":1,\"availability\":2,\"error\":\"The THX device or driver stack identity changed. Connect again before controlling audio.\",\"state\":null}"
       ],
       "calls": [
@@ -317,6 +346,7 @@
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -345,6 +375,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -368,7 +402,7 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}",
         "{\"version\":2,\"status\":1,\"availability\":2,\"error\":\"The THX device or driver stack identity changed. Connect again before controlling audio.\",\"state\":null}"
       ],
       "calls": [
@@ -376,6 +410,7 @@
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -404,6 +439,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -445,6 +484,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -486,6 +529,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -527,6 +574,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -568,6 +619,10 @@
       "selectedPreset": "music",
       "addDevice": false,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -611,6 +666,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": false,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -656,6 +715,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -669,13 +732,14 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":13},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":56},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":13},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":56},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -704,6 +768,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -717,13 +785,14 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":0},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":100},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":0},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":100},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -752,6 +821,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -797,6 +870,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -842,6 +919,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -886,6 +967,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 1,
@@ -931,6 +1016,10 @@
       "selectedPreset": "podcast",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -944,13 +1033,14 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"voice\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"podcast\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"voice\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"podcast\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -979,6 +1069,10 @@
       "selectedPreset": "\"movie\"",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -992,13 +1086,14 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"movie\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"movie\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"movie\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"movie\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -1027,6 +1122,10 @@
       "selectedPreset": "null",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -1040,13 +1139,14 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -1075,6 +1175,10 @@
       "selectedPreset": "movie",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -1120,6 +1224,10 @@
       "selectedPreset": "ApexLegends_imm",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -1133,13 +1241,14 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[{\"id\":\"game\",\"name\":\"Game\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"ApexLegends_imm\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[{\"executableName\":\"apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":true},{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":true},{\"executableName\":\"r5apex_dx12.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":true}],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[{\"id\":\"game\",\"name\":\"Game\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"ApexLegends_imm\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[{\"executableName\":\"apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":true},{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":true},{\"executableName\":\"r5apex_dx12.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":true}],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
       ]
@@ -1168,6 +1277,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -1213,6 +1326,10 @@
       "selectedPreset": "music",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -1258,6 +1375,10 @@
       "selectedPreset": "null",
       "addDevice": true,
       "checkStatus": true,
+      "systemEffects": {
+        "speakers": false,
+        "headphones": true
+      },
       "requests": [
         {
           "endpoint": 0,
@@ -1271,15 +1392,201 @@
         }
       ],
       "responses": [
-        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":0,\"selectedNativeProfileId\":null,\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
       ],
       "calls": [
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
         "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
         "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
+      ]
+    },
+    {
+      "case": "unknown system effects are null",
+      "properties": {
+        "spatial_enabled": "true",
+        "eq_enabled": "false",
+        "volume_leveling_enabled": "false",
+        "volume_leveling_level": "0.55",
+        "voice_clarity_enabled": "true",
+        "voice_clarity_level": "0.35",
+        "eq_band_1_gain_db": "0",
+        "eq_band_2_gain_db": "1",
+        "eq_band_3_gain_db": "-2.5",
+        "eq_band_4_gain_db": "3",
+        "eq_band_5_gain_db": "0",
+        "eq_band_6_gain_db": "0",
+        "eq_band_7_gain_db": "4.25",
+        "eq_band_8_gain_db": "0",
+        "eq_band_9_gain_db": "-12",
+        "eq_band_10_gain_db": "12"
+      },
+      "presetList": "[\"default\",\"custom\",\"music\",\"movie\",\"game\",\"podcast\"]",
+      "selectedPreset": "music",
+      "addDevice": true,
+      "checkStatus": true,
+      "systemEffects": {
+        "speakers": null,
+        "headphones": null
+      },
+      "requests": [
+        {
+          "endpoint": 0,
+          "admission": {
+            "model": "RZ09-0528",
+            "availability": 5,
+            "error": null,
+            "requiresEndpointProbe": true,
+            "stack": "stack-a"
+          }
+        },
+        {
+          "endpoint": 1,
+          "admission": {
+            "model": "RZ09-0528",
+            "availability": 5,
+            "error": null,
+            "requiresEndpointProbe": true,
+            "stack": "stack-a"
+          }
+        }
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:speakers",
+        "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:headphones",
+        "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
+      ]
+    },
+    {
+      "case": "a failing system effects reader is null",
+      "properties": {
+        "spatial_enabled": "true",
+        "eq_enabled": "false",
+        "volume_leveling_enabled": "false",
+        "volume_leveling_level": "0.55",
+        "voice_clarity_enabled": "true",
+        "voice_clarity_level": "0.35",
+        "eq_band_1_gain_db": "0",
+        "eq_band_2_gain_db": "1",
+        "eq_band_3_gain_db": "-2.5",
+        "eq_band_4_gain_db": "3",
+        "eq_band_5_gain_db": "0",
+        "eq_band_6_gain_db": "0",
+        "eq_band_7_gain_db": "4.25",
+        "eq_band_8_gain_db": "0",
+        "eq_band_9_gain_db": "-12",
+        "eq_band_10_gain_db": "12"
+      },
+      "presetList": "[\"default\",\"custom\",\"music\",\"movie\",\"game\",\"podcast\"]",
+      "selectedPreset": "music",
+      "addDevice": true,
+      "checkStatus": true,
+      "systemEffects": {
+        "speakers": "throws",
+        "headphones": false
+      },
+      "requests": [
+        {
+          "endpoint": 1,
+          "admission": {
+            "model": "RZ09-0528",
+            "availability": 5,
+            "error": null,
+            "requiresEndpointProbe": true,
+            "stack": "stack-a"
+          }
+        },
+        {
+          "endpoint": 0,
+          "admission": {
+            "model": "RZ09-0528",
+            "availability": 5,
+            "error": null,
+            "requiresEndpointProbe": true,
+            "stack": "stack-a"
+          }
+        }
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}",
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "add:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "add:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "check:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}",
+        "effects:rznb11:headphones",
+        "check:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "effects:rznb11:speakers",
+        "remove:{\"productId\":\"rznb11\",\"endpointId\":\"speakers\"}",
+        "remove:{\"productId\":\"rznb11\",\"endpointId\":\"headphones\"}"
+      ]
+    },
+    {
+      "case": "RZ09-0581 system effects name its own product",
+      "properties": {
+        "spatial_enabled": "true",
+        "eq_enabled": "false",
+        "volume_leveling_enabled": "false",
+        "volume_leveling_level": "0.55",
+        "voice_clarity_enabled": "true",
+        "voice_clarity_level": "0.35",
+        "eq_band_1_gain_db": "0",
+        "eq_band_2_gain_db": "1",
+        "eq_band_3_gain_db": "-2.5",
+        "eq_band_4_gain_db": "3",
+        "eq_band_5_gain_db": "0",
+        "eq_band_6_gain_db": "0",
+        "eq_band_7_gain_db": "4.25",
+        "eq_band_8_gain_db": "0",
+        "eq_band_9_gain_db": "-12",
+        "eq_band_10_gain_db": "12"
+      },
+      "presetList": "[\"default\",\"custom\",\"music\",\"movie\",\"game\",\"podcast\"]",
+      "selectedPreset": "music",
+      "addDevice": true,
+      "checkStatus": true,
+      "systemEffects": {
+        "speakers": true,
+        "headphones": false
+      },
+      "requests": [
+        {
+          "endpoint": 1,
+          "admission": {
+            "model": "RZ09-0581",
+            "availability": 5,
+            "error": null,
+            "requiresEndpointProbe": true,
+            "stack": "stack-a"
+          }
+        }
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"movie\",\"name\":\"Movie\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"voice\",\"name\":\"Voice\"},{\"id\":\"custom\",\"name\":\"Custom\"},{\"id\":\"default\",\"name\":\"Default\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":31,\"gainDb\":0},{\"frequencyHz\":63,\"gainDb\":1},{\"frequencyHz\":125,\"gainDb\":-2.5},{\"frequencyHz\":250,\"gainDb\":3},{\"frequencyHz\":500,\"gainDb\":0},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":4.25},{\"frequencyHz\":4000,\"gainDb\":0},{\"frequencyHz\":8000,\"gainDb\":-12},{\"frequencyHz\":16000,\"gainDb\":12}],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":1,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":false}}"
+      ],
+      "calls": [
+        "add:{\"productId\":\"rznb12\",\"endpointId\":\"speakers\"}",
+        "check:{\"productId\":\"rznb12\",\"endpointId\":\"speakers\"}",
+        "add:{\"productId\":\"rznb12\",\"endpointId\":\"headphones\"}",
+        "check:{\"productId\":\"rznb12\",\"endpointId\":\"headphones\"}",
+        "effects:rznb12:headphones",
+        "remove:{\"productId\":\"rznb12\",\"endpointId\":\"speakers\"}",
+        "remove:{\"productId\":\"rznb12\",\"endpointId\":\"headphones\"}"
       ]
     }
   ]

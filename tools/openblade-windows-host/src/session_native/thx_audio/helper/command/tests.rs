@@ -115,6 +115,10 @@ fn request_lines(endpoints: impl IntoIterator<Item = u8>) -> Vec<u8> {
         .collect()
 }
 
+fn unobserved(_: &str, _: Endpoint) -> Option<bool> {
+    None
+}
+
 fn unloadable() -> Result<ScriptedVendor, &'static str> {
     panic!("no client is loaded for this request")
 }
@@ -133,10 +137,25 @@ fn the_managed_helper_s_recorded_reads_replay_alike() {
         );
         let calls = Rc::new(RefCell::new(Vec::new()));
         let mut loads = 0;
-        let mut command = Command::new(&admission, || {
-            loads += 1;
-            Ok(ScriptedVendor::new(case.clone(), &calls))
-        });
+        let effects = Rc::clone(&calls);
+        let mut command = Command::new(
+            &admission,
+            || {
+                loads += 1;
+                Ok(ScriptedVendor::new(case.clone(), &calls))
+            },
+            |product: &str, endpoint: Endpoint| {
+                let role = match endpoint {
+                    Endpoint::Speakers => "speakers",
+                    Endpoint::Headphones => "headphones",
+                };
+                effects
+                    .borrow_mut()
+                    .push(format!("effects:{product}:{role}"));
+                // Managed reports a throwing reader as null.
+                case["systemEffects"][role].as_bool()
+            },
+        );
         let input = request_lines(
             requests
                 .iter()
@@ -162,7 +181,7 @@ fn the_managed_helper_s_recorded_reads_replay_alike() {
         // The client is loaded only when a read reaches it.
         assert_eq!(loads, usize::from(!expected.is_empty()), "{name}");
     }
-    assert_eq!(cases.len(), 26);
+    assert_eq!(cases.len(), 29);
 }
 
 fn admitted(stack: &str) -> Admission {
@@ -192,7 +211,7 @@ fn a_malformed_or_foreign_request_line_is_refused_and_ends_the_helper() {
         b"\n",
     ] {
         let admission = sequenced([admitted("stack"), admitted("stack")]);
-        let mut command = Command::new(&admission, unloadable);
+        let mut command = Command::new(&admission, unloadable, unobserved);
         let mut input = line.to_vec();
         input.extend(request_lines([0]));
         let mut output = Vec::new();
@@ -212,7 +231,11 @@ fn a_malformed_or_foreign_request_line_is_refused_and_ends_the_helper() {
 fn request_lines_are_bounded_and_end_cleanly() {
     let admission = sequenced([admitted("stack"), admitted("stack")]);
     let calls = Rc::new(RefCell::new(Vec::new()));
-    let mut command = Command::new(&admission, || Ok(ScriptedVendor::new(row(), &calls)));
+    let mut command = Command::new(
+        &admission,
+        || Ok(ScriptedVendor::new(row(), &calls)),
+        unobserved,
+    );
     // CRLF ends a line, and EOF without a newline still serves the last.
     let input = b"{\"version\":2,\"endpoint\":0}\r\n{\"version\":2,\"endpoint\":1}".to_vec();
     let mut output = Vec::new();
@@ -221,7 +244,7 @@ fn request_lines_are_bounded_and_end_cleanly() {
     assert!(calls.borrow().last().unwrap().starts_with("remove:"));
 
     let admission = sequenced([]);
-    let mut command = Command::new(&admission, unloadable);
+    let mut command = Command::new(&admission, unloadable, unobserved);
     let mut input = vec![b' '; MAXIMUM_LINE + 1];
     input.push(b'\n');
     let mut output = Vec::new();
@@ -230,7 +253,7 @@ fn request_lines_are_bounded_and_end_cleanly() {
     assert!(output.is_empty());
 
     // A line of exactly 64 KiB is read, then refused as malformed.
-    let mut command = Command::new(&admission, unloadable);
+    let mut command = Command::new(&admission, unloadable, unobserved);
     let mut input = vec![b' '; MAXIMUM_LINE];
     input.push(b'\n');
     let mut output = Vec::new();
@@ -238,7 +261,7 @@ fn request_lines_are_bounded_and_end_cleanly() {
     assert_eq!(lines(&output).len(), 1);
 
     // Parent loss is EOF: nothing is written and nothing was registered.
-    let mut command = Command::new(&admission, unloadable);
+    let mut command = Command::new(&admission, unloadable, unobserved);
     let mut output = Vec::new();
     command.run(&mut &b""[..], &mut output).unwrap();
     assert!(output.is_empty());
@@ -247,9 +270,11 @@ fn request_lines_are_bounded_and_end_cleanly() {
 #[test]
 fn a_client_that_cannot_be_loaded_fails_without_registration() {
     let admission = sequenced([admitted("stack")]);
-    let mut command = Command::new(&admission, || -> Result<ScriptedVendor, _> {
-        Err("Win32Exception")
-    });
+    let mut command = Command::new(
+        &admission,
+        || -> Result<ScriptedVendor, _> { Err("Win32Exception") },
+        unobserved,
+    );
     let mut output = Vec::new();
     command
         .run(&mut request_lines([0]).as_slice(), &mut output)
@@ -264,11 +289,15 @@ fn a_client_that_cannot_be_loaded_fails_without_registration() {
 fn a_vendor_fault_mid_read_fails_and_unregisters() {
     let admission = sequenced([admitted("stack")]);
     let calls = Rc::new(RefCell::new(Vec::new()));
-    let mut command = Command::new(&admission, || {
-        let mut vendor = ScriptedVendor::new(row(), &calls);
-        vendor.fail = Some("SEHException");
-        Ok(vendor)
-    });
+    let mut command = Command::new(
+        &admission,
+        || {
+            let mut vendor = ScriptedVendor::new(row(), &calls);
+            vendor.fail = Some("SEHException");
+            Ok(vendor)
+        },
+        unobserved,
+    );
     let mut output = Vec::new();
     command
         .run(&mut request_lines([0, 0]).as_slice(), &mut output)
@@ -296,7 +325,11 @@ fn a_new_helper_after_an_update_registers_and_probes_afresh() {
     for stack in ["stack-a", "stack-b"] {
         let admission = sequenced([admitted(stack)]);
         let calls = Rc::new(RefCell::new(Vec::new()));
-        let mut command = Command::new(&admission, || Ok(ScriptedVendor::new(row(), &calls)));
+        let mut command = Command::new(
+            &admission,
+            || Ok(ScriptedVendor::new(row(), &calls)),
+            unobserved,
+        );
         let mut output = Vec::new();
         command
             .run(&mut request_lines([0]).as_slice(), &mut output)

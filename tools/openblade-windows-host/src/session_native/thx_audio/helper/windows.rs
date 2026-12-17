@@ -9,9 +9,14 @@
 #![allow(unsafe_code)]
 
 use super::super::admission::windows::{Source, component_path, open_verified_component};
+use super::super::wire;
 use super::client::{Child, Factory};
 use super::command::{Command, Vendor};
-use super::{COMMAND_SWITCH, MAXIMUM_LINE, pipe_name};
+use super::{COMMAND_SWITCH, MAXIMUM_LINE, pipe_name, system_effects};
+use crate::driver_trust::{
+    package::{Machine as _, Registry},
+    windows::Machine,
+};
 use openblade_windows_host::pipe::{Connection, Endpoint};
 use std::{
     ffi::{CString, c_char},
@@ -303,11 +308,28 @@ pub(crate) fn entry(pipe: &str, parent: u32) -> u8 {
     let mut input = BufReader::new(channel);
     let mut output = writer;
     let source = Source;
-    let mut command = Command::new(&source, NativeClient::load);
+    let mut command = Command::new(&source, NativeClient::load, system_effects_disabled);
     match command.run(&mut input, &mut output) {
         Ok(()) => 0,
         Err(_) => 1,
     }
+}
+
+/// Managed `WindowsThxActiveOutput.ReadSystemEffectsDisabled` over the
+/// default render output and its FxProperties value in the 64-bit registry.
+fn system_effects_disabled(product_id: &str, endpoint: wire::Endpoint) -> Option<bool> {
+    let output = openblade_platform_windows::default_render_output::read();
+    let output = output.as_ref().map(|output| system_effects::Output {
+        id: &output.id,
+        thx_product: output.thx_product.as_deref(),
+        thx_endpoint: output.thx_endpoint.as_deref(),
+    });
+    system_effects::disabled(output, product_id, endpoint, |key| {
+        match Machine.registry(key, system_effects::VALUE) {
+            Ok(Registry::Number(value)) => Some(value),
+            _ => None,
+        }
+    })
 }
 
 /// Managed `WindowsThxAudioHelperChannelConnector`: an identification-level

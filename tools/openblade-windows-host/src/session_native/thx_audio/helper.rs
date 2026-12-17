@@ -8,6 +8,7 @@
 //! bounded at 64 KiB. Mutations never cross it.
 pub(super) mod client;
 pub(super) mod command;
+mod system_effects;
 mod vendor_json;
 #[cfg(not(test))]
 pub(crate) mod windows;
