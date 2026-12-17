@@ -47,11 +47,31 @@ same `03/83`/`03/03` path. Host-rendered per-key frames are not admitted.
 Report 4 is `razerKeyReportID` and the category is SYSTEM, so the legacy
 default Fn layer applies as on the other 2019 profiles.
 
+Product 587's default profile declares `gamingMode` Windows-key, Alt+Tab and
+Alt+F4 disable flags and the owner's Synapse CUSTOMIZE tab offers Gaming Mode,
+but firmware `setGameModeState` requires `functionLighting.config.gamingMode`,
+absent from 587 `runtimeData`. Gaming Mode is therefore host-managed only, as
+on RZ09-0484, without claiming firmware readback. Function Key Primary is
+likewise host-side in Synapse (`useFunctionKeySwap`/`functionLighting` absent)
+and stays unadmitted: OpenBlade's host path needs the reviewed Razer-driver
+keyboard profile, which 024B does not have.
+
 No charge-limit, battery-protection, HyperBoost, Maximum Fans, SnapTap or THX
 surface is declared in the pinned product 587 sources, so none is admitted.
-Vendor native GPU overclocking through `BladeDLL` remains outside scope.
+Silent, Turbo, Gaming and Creator presets are absent from 587's mode list.
+Custom manual fan targets stay unadmitted: 587 declares the 4000–5300 RPM
+range, but Synapse forces Auto in Custom because the product does not enable
+`customModeSupportsMoreThanAuto` (issue-967 audit). Host-rendered per-key
+frames stay unadmitted: the LED module declares no matrix geometry or
+activation contract, although the owner's Observer bundle captured 6×16
+`03/0B` row frames; recordings corroborate but do not admit. Vendor native
+GPU overclocking through `BladeDLL` remains outside scope and is unreachable
+in current Synapse on this model (no Gaming preset, no NVIDIA-OC UI flag).
 Driver-catalog applicability is NotEstablished for every catalog artifact; no
-keyboard-driver or audio integration is admitted.
+keyboard-driver or audio integration is admitted. Battery health, battery
+power flow and CPU/GPU temperatures are model-agnostic Windows/PawnIO/NVML
+reads; fan tachometer RPM remains unavailable for every source-reviewed
+model, this one included.
 
 ## Gaps
 

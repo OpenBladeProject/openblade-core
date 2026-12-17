@@ -179,7 +179,7 @@ Physical validation is pending. See the
 | Blade 15 Advanced (Mid 2021) | `RZ09-0409` | Balanced/Custom on full-power AC; CPU Low/Medium/High/Boost, GPU Low/Medium/High; Automatic, fixed fans and curves |
 | Blade Pro 17 (2019) | `RZ09-0287` | Balanced/Custom on full-power AC; CPU/GPU Low/Medium/High; Automatic, fixed fans and curves |
 | Blade Pro 17 (Late 2019) | `RZ09-0314` | Balanced/Custom on full-power AC; CPU/GPU Low/Medium/High; Automatic, fixed fans and curves |
-| Blade 15 Advanced (Late 2019) | `RZ09-0313` | Balanced/Custom on full-power AC; CPU/GPU Low/Medium/High; Automatic, fixed fans and curves |
+| Blade 15 Advanced (Late 2019) | `RZ09-0313` | Balanced/Custom on full-power AC; CPU/GPU Low/Medium/High; Automatic, fixed fans and curves; host-managed Gaming Mode |
 
 Fixed fans and curves are available in Balanced. Preset changes from manual
 control require Automatic handback to preserve range continuity.

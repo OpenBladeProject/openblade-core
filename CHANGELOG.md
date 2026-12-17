@@ -7,7 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Blade 15 Advanced (Late 2019, RZ09-0313) is now supported: Balanced and Custom performance with CPU/GPU Low/Medium/High, Automatic and fixed fans with curves, keyboard brightness, logo lighting and Razer's default Fn shortcuts. Experimental; physical validation is pending.
+- Blade 15 Advanced (Late 2019, RZ09-0313) is now supported: Balanced and Custom performance with CPU/GPU Low/Medium/High, Automatic and fixed fans with curves, keyboard brightness, logo lighting, host-managed Gaming Mode and Razer's default Fn shortcuts. Experimental; physical validation is pending.
 
 ## [0.85.0-nightly.123] - 2026-12-13
 
