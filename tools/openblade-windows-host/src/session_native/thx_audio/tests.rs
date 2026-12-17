@@ -2,6 +2,7 @@
 //! pipes: the managed-recorded codec and dispatcher vectors, frame bounds,
 //! interruption and the connection loop. No pipe, process or vendor client
 //! is created.
+use super::test_json::normalized;
 use super::{
     admission::{Admission, PROFILES},
     helper::{HelperRequest, WorkerResult},
@@ -116,22 +117,6 @@ fn response_from(value: &Value) -> Option<Response> {
         value["error"].as_str().map(str::to_owned),
         state,
     ))
-}
-
-/// System.Text.Json writes a whole double without a fraction; numbers are
-/// compared by value.
-fn normalized(value: Value) -> Value {
-    match value {
-        Value::Number(number) => json!(number.as_f64().unwrap()),
-        Value::Array(items) => Value::Array(items.into_iter().map(normalized).collect()),
-        Value::Object(members) => Value::Object(
-            members
-                .into_iter()
-                .map(|(name, value)| (name, normalized(value)))
-                .collect(),
-        ),
-        other => other,
-    }
 }
 
 fn helper_name(request: &HelperRequest) -> String {
@@ -434,6 +419,28 @@ async fn an_unauthorized_peer_gets_no_dispatch_and_no_reply() {
     assert!(dispatcher.worker().requests.is_empty());
 }
 
+/// Managed authorizes the peer again before it writes: a peer whose identity
+/// stops verifying during the dispatch gets nothing, though the read ran.
+#[tokio::test]
+async fn a_peer_that_fails_its_second_authorization_gets_no_reply() {
+    let mut dispatcher = dispatcher(ScriptedWorker {
+        results: [read_back(Endpoint::Speakers)].into(),
+        ..ScriptedWorker::default()
+    });
+    let calls = Cell::new(0);
+    let (result, reply) = exchange(&mut dispatcher, &read(0), |_| {
+        calls.set(calls.get() + 1);
+        match calls.get() {
+            1 => Ok(()),
+            _ => Err(io::Error::from_raw_os_error(5)),
+        }
+    })
+    .await;
+    assert!(matches!(result, Err(ServeError::Connection(_))));
+    assert!(reply.is_none());
+    assert_eq!(calls.get(), 2);
+    assert_eq!(dispatcher.worker().requests.len(), 1);
+}
 #[tokio::test]
 async fn an_invalid_dispatch_result_fails_the_write_without_a_reply() {
     // Managed answers a read whose state names the other output with

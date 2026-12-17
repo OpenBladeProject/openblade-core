@@ -242,4 +242,6 @@ async fn read_frame(pipe: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>> 
 }
 
 #[cfg(test)]
+mod test_json;
+#[cfg(test)]
 mod tests;

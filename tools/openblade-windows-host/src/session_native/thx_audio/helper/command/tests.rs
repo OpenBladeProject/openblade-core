@@ -2,6 +2,7 @@
 //! managed-recorded reads, then the native line protocol's own bounds. No
 //! vendor client is loaded.
 use super::super::super::admission::PROFILES;
+use super::super::super::test_json::normalized;
 use super::*;
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Mutex};
@@ -96,22 +97,6 @@ impl Vendor for ScriptedVendor {
     fn get_selected_preset(&mut self, _: &str, group: &str) -> Result<String, &'static str> {
         assert_eq!(group, PRESET_GROUP);
         self.text(&self.row["selectedPreset"])
-    }
-}
-
-/// System.Text.Json writes a whole double without a fraction; numbers are
-/// compared by value.
-fn normalized(value: Value) -> Value {
-    match value {
-        Value::Number(number) => json!(number.as_f64().unwrap()),
-        Value::Array(items) => Value::Array(items.into_iter().map(normalized).collect()),
-        Value::Object(members) => Value::Object(
-            members
-                .into_iter()
-                .map(|(name, value)| (name, normalized(value)))
-                .collect(),
-        ),
-        other => other,
     }
 }
 
@@ -214,8 +199,8 @@ fn a_malformed_or_foreign_request_line_is_refused_and_ends_the_helper() {
         command.run(&mut input.as_slice(), &mut output).unwrap();
         let responses = lines(&output);
         assert_eq!(responses.len(), 1, "{line:?}");
-        assert_eq!(responses[0]["status"], json!(2.0));
-        assert_eq!(responses[0]["availability"], json!(2.0));
+        assert_eq!(responses[0]["status"], json!(2));
+        assert_eq!(responses[0]["availability"], json!(2));
         assert_eq!(
             responses[0]["error"],
             "THX helper failed: InvalidDataException."
@@ -270,8 +255,8 @@ fn a_client_that_cannot_be_loaded_fails_without_registration() {
         .run(&mut request_lines([0]).as_slice(), &mut output)
         .unwrap();
     let response = &lines(&output)[0];
-    assert_eq!(response["status"], json!(2.0));
-    assert_eq!(response["availability"], json!(2.0));
+    assert_eq!(response["status"], json!(2));
+    assert_eq!(response["availability"], json!(2));
     assert_eq!(response["error"], "THX helper failed: Win32Exception.");
 }
 
@@ -316,7 +301,7 @@ fn a_new_helper_after_an_update_registers_and_probes_afresh() {
         command
             .run(&mut request_lines([0]).as_slice(), &mut output)
             .unwrap();
-        assert_eq!(lines(&output)[0]["status"], json!(0.0));
+        assert_eq!(lines(&output)[0]["status"], json!(0));
         let adds = calls
             .borrow()
             .iter()
