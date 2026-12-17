@@ -1,7 +1,8 @@
 //! The physical performance shortcuts of the two models that have them:
 //! managed `Rz09_0581PerformanceShortcutRawHidInput` and
 //! `Rz090528FunctionPInputState`. Pure edge decoders; the host routes each
-//! packet by the classified device, owns Fn, admission and every reset, and
+//! packet by the classified device, keeps the RZ09-0581's Fn (managed
+//! `performanceFunctionKeyPressed`), owns admission and every reset, and
 //! publishes a trigger.
 
 use crate::{
@@ -50,17 +51,22 @@ pub struct Rz09_0581 {
 
 impl Rz09_0581 {
     /// Managed `TryCreateTrigger` for one Fn-layer report. A function report
-    /// (0x04) carries its own Fn and the performance button anywhere in its
-    /// snapshot; a keyboard report (0x01) names P at its third byte, with no
-    /// modifier, while `fn_pressed`. A report shorter than three bytes, and any
-    /// other report, changes nothing.
-    pub fn report(&mut self, report: &[u8], fn_pressed: bool) -> Option<Source> {
+    /// (0x04) sets `function_key` from its own Fn and holds the performance
+    /// button anywhere in its snapshot; a keyboard report (0x01) names P at
+    /// its third byte, with no modifier, while `function_key` is held. A report
+    /// shorter than three bytes, and any other report, changes nothing.
+    ///
+    /// `function_key` is managed's `performanceFunctionKeyPressed`: the host's
+    /// own Fn for this decoder, which the special-key decoder also sets from
+    /// every function report and nothing resets.
+    pub fn report(&mut self, report: &[u8], function_key: &mut bool) -> Option<Source> {
         if report.len() < 3 {
             return None;
         }
         match report[0] {
             FUNCTION_REPORT => {
                 let function_now = fn_report(Some(Device::Rz09_0581), report) == FnReport::Fn(true);
+                *function_key = function_now;
                 let dedicated_now = holds_key(report, DEDICATED_BUTTON);
                 let trigger = dedicated_now && !self.dedicated;
                 self.dedicated = dedicated_now;
@@ -70,7 +76,7 @@ impl Rz09_0581 {
                 trigger.then_some(Source::DedicatedButton)
             }
             KEYBOARD_REPORT => {
-                let now = fn_pressed && report[1] == 0 && report[2] == P_USAGE;
+                let now = *function_key && report[1] == 0 && report[2] == P_USAGE;
                 self.function_p_edge(now)
             }
             _ => None,
@@ -79,12 +85,12 @@ impl Rz09_0581 {
 
     /// Managed `TryCreateFunctionPTrigger` for one Raw Input key of the
     /// internal keyboard: P's scan code, not an E1 sequence, down while
-    /// `fn_pressed`.
-    pub fn key(&mut self, make_code: u16, flags: u16, fn_pressed: bool) -> Option<Source> {
+    /// `function_key` (see [`Self::report`]) is held.
+    pub fn key(&mut self, make_code: u16, flags: u16, function_key: bool) -> Option<Source> {
         if make_code != P_SCAN_CODE || flags & KEY_E1 != 0 {
             return None;
         }
-        self.function_p_edge(fn_pressed && flags & KEY_BREAK == 0)
+        self.function_p_edge(function_key && flags & KEY_BREAK == 0)
     }
 
     fn function_p_edge(&mut self, now: bool) -> Option<Source> {
@@ -158,26 +164,28 @@ mod tests {
     #[test]
     fn the_rz09_0581_button_triggers_once_per_press_in_any_slot() {
         let mut state = Rz09_0581::default();
+        let mut function_key = false;
         assert_eq!(
-            state.report(&[0x04, 0x00, 0xD3], false),
+            state.report(&[0x04, 0x00, 0xD3], &mut function_key),
             Some(Source::DedicatedButton)
         );
-        assert_eq!(state.report(&[0x04, 0xD3, 0x00], false), None);
-        assert_eq!(state.report(&[0x04, 0x00, 0x00], false), None);
+        assert_eq!(state.report(&[0x04, 0xD3, 0x00], &mut function_key), None);
+        assert_eq!(state.report(&[0x04, 0x00, 0x00], &mut function_key), None);
         assert_eq!(
-            state.report(&[0x04, 0xD3, 0x00], false),
+            state.report(&[0x04, 0xD3, 0x00], &mut function_key),
             Some(Source::DedicatedButton)
         );
         // Too short to read: nothing changes.
-        assert_eq!(state.report(&[0x04, 0x00], false), None);
+        assert_eq!(state.report(&[0x04, 0x00], &mut function_key), None);
         assert!(state.dedicated);
     }
 
     #[test]
     fn rz09_0581_fn_p_triggers_once_across_both_input_paths() {
         let mut state = Rz09_0581::default();
+        let mut function_key = true;
         assert_eq!(
-            state.report(&[0x01, 0x00, 0x13], true),
+            state.report(&[0x01, 0x00, 0x13], &mut function_key),
             Some(Source::FunctionP)
         );
         assert_eq!(state.key(0x19, 0, true), None);
@@ -185,13 +193,22 @@ mod tests {
         assert_eq!(state.key(0x19, 0, true), Some(Source::FunctionP));
         // A modifier, an E1 sequence or no Fn is not Fn+P.
         let mut state = Rz09_0581::default();
-        assert_eq!(state.report(&[0x01, 0x02, 0x13], true), None);
+        assert_eq!(state.report(&[0x01, 0x02, 0x13], &mut function_key), None);
         assert_eq!(state.key(0x19, KEY_E1, true), None);
         assert_eq!(state.key(0x19, 0, false), None);
-        // A released Fn in report 4 ends the latch.
+        // A released Fn in report 4 ends the latch and releases Fn.
         assert_eq!(state.key(0x19, 0x02, true), Some(Source::FunctionP));
-        assert_eq!(state.report(&[0x04, 0x00, 0x00], true), None);
+        assert_eq!(state.report(&[0x04, 0x00, 0x00], &mut function_key), None);
+        assert!(!function_key);
         assert_eq!(state.key(0x19, 0, true), Some(Source::FunctionP));
+        // A held Fn in report 4 holds it for the keyboard report.
+        let mut state = Rz09_0581::default();
+        assert_eq!(state.report(&[0x04, 0x0A, 0x00], &mut function_key), None);
+        assert!(function_key);
+        assert_eq!(
+            state.report(&[0x01, 0x00, 0x13], &mut function_key),
+            Some(Source::FunctionP)
+        );
     }
 
     #[test]

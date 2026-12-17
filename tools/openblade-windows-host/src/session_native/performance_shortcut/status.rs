@@ -197,7 +197,9 @@ impl Status {
     /// Managed `status.Profiles.ForPowerSource(ActivePowerSource).CustomPerformance
     /// ?? CustomPerformanceSettings.Default`, as managed sends it: the
     /// Service's levels and GPU offsets, with the members the Service omits
-    /// at managed's defaults. The Service validates what it receives.
+    /// at managed's defaults. A profile without `cpu` or `gpu` sends them as
+    /// `null`, which the Service refuses: the press fails closed rather than
+    /// guessing a level.
     pub(super) fn profile_custom(&self) -> Value {
         let Some(profile) = usize::try_from(self.active_power_source)
             .ok()

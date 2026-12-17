@@ -10,12 +10,16 @@
 //! - a key feeds the RZ09-0528 Fn+P correlator, then, for the RZ09-0581, its
 //!   Fn+P key path.
 //!
-//! The RZ09-0581's Fn comes from its function report itself and, for the
-//! keyboard report and the key, from the Agent's one Fn observer, which the
-//! function row and the special keys read too. The RZ09-0528 keeps its own
-//! Fn, as managed's correlator does, and forgets it whenever it is not
-//! admitted or a reset was requested. The special-key decoder runs here only
-//! to know when M4 was pressed: it keeps no state the special keys read.
+//! The RZ09-0581's Fn is the decoders' own, as managed's
+//! `performanceFunctionKeyPressed` is: the special-key decoder and the
+//! performance decoder set it from every function report, before the M4
+//! check can end the packet, and no status, reset or session change clears
+//! it. It is not the Agent's shared Fn observer, which managed's
+//! `ResetFunctionPInput` and the function row's admission release while Fn
+//! is still held. The RZ09-0528 keeps its own Fn, as managed's correlator
+//! does, and forgets it whenever it is not admitted or a reset was
+//! requested. The special-key decoder runs here only for Fn and to know when
+//! M4 was pressed: it keeps no state the special keys read.
 //!
 //! The sink runs for the whole life of the role, as managed's source runs for
 //! the whole loop, and a fresh sink starts with fresh decoders.
@@ -43,7 +47,7 @@ use tokio::{
 
 use crate::session_native::{
     feature_lifetime::stopped,
-    function_key::{FunctionKey, RETRY, Reader, Source},
+    function_key::{RETRY, Source},
 };
 
 /// Whether the special keys override M4 of `device` now: a press they
@@ -79,6 +83,8 @@ impl Gate {
 #[derive(Default)]
 pub(super) struct Decoders {
     rz09_0581: Rz09_0581,
+    /// Managed `performanceFunctionKeyPressed`.
+    function_key: bool,
     rz09_0528: Rz09_0528,
     /// The special-key decoder's held keys, for its M4 edge.
     special: [bool; SLOT_COUNT],
@@ -88,8 +94,7 @@ pub(super) struct Decoders {
 pub(super) fn decode(
     decoders: &mut Decoders,
     gate: &Gate,
-    function_key: &FunctionKey,
-    m4_override: Option<&M4Override>,
+    m4_override: &M4Override,
     event: &Event<Device>,
 ) -> Option<Shortcut> {
     if gate.reset.swap(false, AcqRel) {
@@ -102,17 +107,19 @@ pub(super) fn decode(
             decoders
                 .rz09_0528
                 .report(Some(hid.device), report, admitted);
-            // Only M4 matters here, and a function report carries its own Fn.
-            let mut fn_now = function_key.pressed();
-            let special =
-                fn_layer_trigger(Some(hid.device), report, &mut fn_now, &mut decoders.special);
-            if special == Some(Slot::M4)
-                && m4_override.is_some_and(|overrides| overrides(hid.device))
-            {
+            let special = fn_layer_trigger(
+                Some(hid.device),
+                report,
+                &mut decoders.function_key,
+                &mut decoders.special,
+            );
+            if special == Some(Slot::M4) && m4_override(hid.device) {
                 return None;
             }
             match hid.device {
-                Device::Rz09_0581 => decoders.rz09_0581.report(report, function_key.pressed()),
+                Device::Rz09_0581 => decoders
+                    .rz09_0581
+                    .report(report, &mut decoders.function_key),
                 Device::Rz09_0528 | Device::Rz09_0484 => None,
             }
         }
@@ -131,14 +138,15 @@ pub(super) fn decode(
                 Device::Rz09_0581 => {
                     decoders
                         .rz09_0581
-                        .key(key.make_code, key.flags, function_key.pressed())
+                        .key(key.make_code, key.flags, decoders.function_key)
                 }
                 Device::Rz09_0528 | Device::Rz09_0484 => None,
             }
         }
         // Managed resets the correlator after a failed packet and a device
         // change. A session change resets it too, and the M4 edge with it, as
-        // the special keys forget their held keys there.
+        // the special keys forget their held keys there. The RZ09-0581's Fn
+        // is never reset, as in managed.
         Event::Reset(Reset::PacketFailed | Reset::DeviceChanged) => {
             decoders.rz09_0528.reset();
             None
@@ -157,28 +165,17 @@ enum Signal {
     Ended,
 }
 
-struct Unwant<'a>(&'a FunctionKey);
-
-impl Drop for Unwant<'_> {
-    fn drop(&mut self) {
-        self.0.want(Reader::PerformanceShortcut, false);
-    }
-}
-
 /// Keep one sink running until `stop`, handing each shortcut to `publish`.
 /// A sink that cannot start, or ends before it is stopped, is reported once
 /// while it repeats and started again after [`RETRY`] with fresh decoders.
 pub(super) async fn supervise<S: Source>(
     mut source: S,
     gate: &Arc<Gate>,
-    function_key: &Arc<FunctionKey>,
-    m4_override: Option<M4Override>,
+    m4_override: &M4Override,
     publish: Arc<dyn Fn(Shortcut) + Send + Sync>,
     stop: &mut watch::Receiver<bool>,
     mut report: impl FnMut(Notice),
 ) -> io::Result<()> {
-    function_key.want(Reader::PerformanceShortcut, true);
-    let _unwant = Unwant(function_key);
     let (signals, mut received) = mpsc::unbounded_channel::<(u64, Signal)>();
     let mut handle: Option<S::Watch> = None;
     let mut generation = 0_u64;
@@ -196,10 +193,9 @@ pub(super) async fn supervise<S: Source>(
             let current = generation;
             let sink = {
                 let decoders = Mutex::new(Decoders::default());
-                let (gate, function_key, m4_override, publish, signals) = (
+                let (gate, m4_override, publish, signals) = (
                     Arc::clone(gate),
-                    Arc::clone(function_key),
-                    m4_override.clone(),
+                    Arc::clone(m4_override),
                     Arc::clone(&publish),
                     signals.clone(),
                 );
@@ -210,13 +206,7 @@ pub(super) async fn supervise<S: Source>(
                     }
                     // Only the sink's thread takes it; a panic left nothing half-done.
                     let mut decoders = decoders.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Some(shortcut) = decode(
-                        &mut decoders,
-                        &gate,
-                        &function_key,
-                        m4_override.as_ref(),
-                        &event,
-                    ) {
+                    if let Some(shortcut) = decode(&mut decoders, &gate, &m4_override, &event) {
                         publish(shortcut);
                     }
                 })

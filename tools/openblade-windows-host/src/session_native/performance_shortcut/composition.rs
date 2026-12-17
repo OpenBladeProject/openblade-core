@@ -153,7 +153,10 @@ impl Shortcuts {
         }
     }
 
-    /// Managed `QueuePerformanceShortcut`, on the input thread.
+    /// Managed `QueuePerformanceShortcut`, on the input thread. It takes the
+    /// lock twice on purpose: the press's preview is queued between choosing
+    /// the preset and enqueuing the press, as in managed, so the sends loop
+    /// cannot take the press and queue its clear before that preview.
     pub(crate) fn queue(&self, source: Source) {
         let intent = {
             let mut state = self.state();

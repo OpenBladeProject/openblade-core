@@ -24,7 +24,11 @@ use serde_json::{Value, json};
 use tokio::{sync::watch, task::LocalSet};
 
 use super::{
-    Answer, Preview, Service, Shortcuts, Status, notify::Broadcast, notify::Notifier, serve,
+    Answer, Preview, Service, Shortcuts, Status,
+    input::{Decoders, decode},
+    notify::Broadcast,
+    notify::Notifier,
+    serve,
     wire::Override,
 };
 use crate::{service_status::Snapshot, session_native::function_key::FunctionKey};
@@ -550,6 +554,72 @@ fn a_failed_verification_ends_the_sends_before_the_request() {
             h.calls(),
             [Call::Preview(1, Some(0)), Call::Preview(1, None)]
         );
+    });
+}
+
+/// Managed `ResetFunctionPInput` releases the shared Fn observation and
+/// resets the RZ09-0528 correlator; the RZ09-0581's Fn+P reads its own Fn,
+/// which no reset touches, so a held Fn keeps pressing Fn+P after statuses
+/// that do not confirm Driver mode active.
+#[test]
+fn a_status_reset_keeps_the_rz09_0581_fn_p_working_while_fn_is_held() {
+    use openblade_domain::function_row::Device;
+    use openblade_platform_windows::reactive_input::{Event as Input, Hid, Key, Report};
+    let hid = |bytes: &[u8]| {
+        Input::Hid(Hid {
+            device: Device::Rz09_0581,
+            report: Report::new(bytes),
+        })
+    };
+    let key = |flags: u16| {
+        Input::Key(Key {
+            device: Device::Rz09_0581,
+            make_code: 0x19,
+            flags,
+            virtual_key: 0x50,
+            message_time: 0,
+            observed: 0,
+        })
+    };
+    with_harness(|mut h| async move {
+        let server = h.serve();
+        let generation = h.function_key.started();
+        let no_override: super::M4Override = Arc::new(|_| false);
+        let mut decoders = Decoders::default();
+        let gate = Arc::clone(&h.shortcuts.gate);
+        // The shared sink hands each packet to the observer and the stage.
+        let mut feed = |event: Input<Device>| {
+            h.function_key.observe(generation, &event);
+            if let Some(shortcut) = decode(&mut decoders, &gate, &no_override, &event) {
+                h.shortcuts.queue(shortcut);
+            }
+        };
+        h.shortcuts.observe(Some(status(|_| ())));
+        feed(hid(&[0x04, 0x0A, 0x00]));
+        assert_eq!(h.function_key.read(), Some(true));
+        let mut presses = 0;
+        for driver_mode in [json!(null), json!(false), json!(null)] {
+            h.shortcuts.observe(Some(status(|status| {
+                status["keyboardDriverModeActive"] = driver_mode.clone();
+            })));
+            // The shared observer is released while Fn is still held.
+            assert_eq!(h.function_key.read(), Some(false), "{driver_mode}");
+            for _ in 0..2 {
+                feed(key(0));
+                feed(key(1));
+                presses += 1;
+            }
+        }
+        // Each tap was a press: its preview was queued.
+        settle().await;
+        let previews = h
+            .calls()
+            .into_iter()
+            .filter(|call| matches!(call, Call::Preview(_, Some(_))))
+            .count();
+        assert_eq!(previews, presses);
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
     });
 }
 

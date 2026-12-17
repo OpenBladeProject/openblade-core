@@ -66,9 +66,11 @@ pub(crate) fn create(function_key: Arc<FunctionKey>) -> (Arc<Shortcuts>, mpsc::R
     )
 }
 
-/// Hand a verified, fresh status to the composition. A reconnect, and a
-/// status that fails verification, reset the Fn+P input and withdraw the
-/// RZ09-0528 admission; the failure then ends the watcher with its error.
+/// Hand a verified, fresh status to the composition. A reconnect resets the
+/// Fn+P input and withdraws the RZ09-0528 admission, and so does a status that
+/// fails verification, whose error then ends the watcher. The special keys,
+/// which this feature builds, read each status first and return that error
+/// before this runs; the role then ends with the watcher.
 pub(crate) fn publish_status(
     shortcuts: &Shortcuts,
     update: &StatusUpdate,
@@ -88,8 +90,7 @@ pub(in crate::session_native) async fn run(
     stop: watch::Receiver<bool>,
     shortcuts: Arc<Shortcuts>,
     queued: mpsc::Receiver<Preview>,
-    function_key: Arc<FunctionKey>,
-    m4_override: Option<M4Override>,
+    m4_override: M4Override,
 ) -> io::Result<()> {
     verify_origin(&origin)?;
     let session = service_client::request_id_text(random_guid()?)?;
@@ -104,8 +105,7 @@ pub(in crate::session_native) async fn run(
             input::supervise(
                 function_key::Windows,
                 &gate,
-                &function_key,
-                m4_override,
+                &m4_override,
                 publish,
                 &mut stop,
                 |notice| record(Event::PerformanceShortcut(notice)),

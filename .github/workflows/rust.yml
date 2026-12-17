@@ -619,14 +619,15 @@ jobs:
           # observer over the shared Raw Input sink. Its tests script the
           # subscription and register no Raw Input device.
           $functionKeyShared = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1')
-          # The performance shortcuts alone: the two models' decoders over the
-          # shared sink, and the composition's selection, coalescing, previews,
-          # sends and failure path. Their tests script the sink, the clock, the
-          # Service and the Tray window, and register no Raw Input device, open
-          # no pipe and post no message.
+          # The performance shortcuts, which build the special keys (whose M4
+          # override they skip): the two models' decoders over the shared sink,
+          # the composition's selection, coalescing, previews, sends and failure
+          # path, and the special keys beside them. Their tests script the sink,
+          # the clock, the Service and the Tray window, and register no Raw Input
+          # device, open no pipe and post no message.
           $agentPerformanceShortcut = @('openblade-windows-agent-candidate', 'agent-performance-shortcut-v1')
-          # Beside the special keys, whose M4 override it skips, and the
-          # function row: all three read the one Fn observer.
+          # Beside the function row too: the special keys and the function row
+          # read the one Fn observer the performance shortcuts release.
           $performanceShortcutShared = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1,agent-performance-shortcut-v1')
           # The read-only keyboard Driver mode alone, and beside every Service
           # write it can publish through. The lanes without it pin that their
@@ -917,6 +918,7 @@ jobs:
               ($functionKeyShared + 'session_native::function_row'),
               ($functionKeyShared + 'session_native::special_keys'),
               ($agentPerformanceShortcut + 'session_native::performance_shortcut'),
+              ($agentPerformanceShortcut + 'session_native::special_keys'),
               ($agentPerformanceShortcut + 'service_client::tests::stream'),
               ($agentPerformanceShortcut + 'native_package'),
               ($agentPerformanceShortcut + 'feature_lifetime'),
@@ -1331,7 +1333,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
-          foreach ($features in @('agent-gpu-v1', 'agent-application-reporter-v1', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-function-row-v1', 'agent-function-row-v1,agent-display-brightness-write-v1', 'agent-function-row-v1,agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1', 'agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1', 'agent-power-mode-automation-v1', 'agent-session-power-relay-v1', 'agent-lighting-policy-v1', 'agent-lighting-input-v1', 'agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-special-keys-v1', 'agent-performance-shortcut-v1', 'agent-special-keys-v1,agent-performance-shortcut-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1')) {
+          foreach ($features in @('agent-gpu-v1', 'agent-application-reporter-v1', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-function-row-v1', 'agent-function-row-v1,agent-display-brightness-write-v1', 'agent-function-row-v1,agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1', 'agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1', 'agent-power-mode-automation-v1', 'agent-session-power-relay-v1', 'agent-lighting-policy-v1', 'agent-lighting-input-v1', 'agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-special-keys-v1', 'agent-performance-shortcut-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1')) {
             cargo check --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-agent-candidate --features $features
           }
 
@@ -1470,7 +1472,6 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-special-keys-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1'),
               @('openblade-windows-agent-candidate', 'agent-performance-shortcut-v1'),
-              @('openblade-windows-agent-candidate', 'agent-special-keys-v1,agent-performance-shortcut-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-performance-shortcut-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1'),

@@ -1,7 +1,8 @@
 //! The input stage over scripted packets and a scripted sink. No test
 //! registers Raw Input or reaches a keyboard. The decoders' own edges are
 //! pinned against managed by the domain's recorded vectors; these tests pin
-//! the routing, Fn, admission, the resets and the sink's lifetime.
+//! the routing, the RZ09-0581's own Fn, admission, the resets and the sink's
+//! lifetime.
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst},
@@ -15,7 +16,7 @@ use openblade_platform_windows::{
 use tokio::sync::watch;
 
 use super::{Decoders, Gate, M4Override, decode, supervise};
-use crate::session_native::function_key::{FunctionKey, RETRY, Reader, Source};
+use crate::session_native::function_key::{RETRY, Source};
 
 const FN_DOWN: [u8; 3] = [0x04, 0x0A, 0x00];
 const FN_UP: [u8; 3] = [0x04, 0x00, 0x00];
@@ -46,21 +47,15 @@ fn key(device: Device, flags: u16) -> Event<Device> {
     })
 }
 
-/// A started Fn observer that has seen `events`.
-fn observer(events: &[Event<Device>]) -> FunctionKey {
-    let function_key = FunctionKey::default();
-    let generation = function_key.started();
-    for event in events {
-        function_key.observe(generation, event);
-    }
-    function_key
+/// The special keys override no M4.
+fn no_override() -> M4Override {
+    Arc::new(|_| false)
 }
 
 struct Stage {
     decoders: Decoders,
     gate: Gate,
-    function_key: FunctionKey,
-    m4: Option<M4Override>,
+    m4: M4Override,
 }
 
 impl Stage {
@@ -68,23 +63,12 @@ impl Stage {
         Self {
             decoders: Decoders::default(),
             gate: Gate::default(),
-            function_key: observer(&[]),
-            m4: None,
+            m4: no_override(),
         }
     }
 
-    /// The observer sees each packet before the stage, as the shared sink
-    /// hands it to every subscriber in turn.
     fn feed(&mut self, event: Event<Device>) -> Option<Shortcut> {
-        let generation = 1;
-        self.function_key.observe(generation, &event);
-        decode(
-            &mut self.decoders,
-            &self.gate,
-            &self.function_key,
-            self.m4.as_ref(),
-            &event,
-        )
+        decode(&mut self.decoders, &self.gate, &self.m4, &event)
     }
 }
 
@@ -116,24 +100,66 @@ fn the_rz09_0581_button_and_fn_p_trigger_on_their_own_paths() {
 }
 
 #[test]
-fn an_unknown_fn_presses_no_rz09_0581_fn_p() {
+fn the_rz09_0581_fn_is_its_function_report_s_and_a_short_one_keeps_it() {
+    let mut stage = Stage::new();
+    // No Fn yet.
+    assert_eq!(stage.feed(key(Device::Rz09_0581, 0)), None);
+    stage.feed(key(Device::Rz09_0581, 1));
+    stage.feed(hid(Device::Rz09_0581, &FN_DOWN));
+    // Managed's decoders read nothing from a report shorter than three
+    // bytes, so Fn stays held.
+    stage.feed(hid(Device::Rz09_0581, &[0x04]));
+    stage.feed(hid(Device::Rz09_0581, &[0x04, 0x00]));
+    assert_eq!(
+        stage.feed(key(Device::Rz09_0581, 0)),
+        Some(Shortcut::FunctionP)
+    );
+    stage.feed(key(Device::Rz09_0581, 1));
+    // A readable report without Fn releases it.
+    stage.feed(hid(Device::Rz09_0581, &FN_UP));
+    assert_eq!(stage.feed(key(Device::Rz09_0581, 0)), None);
+}
+
+/// Managed `ResetFunctionPInput` resets the shared observation and the
+/// RZ09-0528 correlator, never `performanceFunctionKeyPressed`, and a source
+/// reset leaves it too: a held Fn keeps pressing Fn+P.
+#[test]
+fn every_reset_keeps_the_rz09_0581_fn_held() {
     let mut stage = Stage::new();
     stage.feed(hid(Device::Rz09_0581, &FN_DOWN));
-    // A short function report makes Fn unknown in the observer.
-    stage.feed(hid(Device::Rz09_0581, &[0x04]));
-    assert_eq!(stage.function_key.read(), None);
-    assert_eq!(stage.feed(key(Device::Rz09_0581, 0)), None);
-    assert_eq!(stage.feed(hid(Device::Rz09_0581, &P_REPORT)), None);
+    stage.gate.request_reset();
+    for reset in [Reset::PacketFailed, Reset::DeviceChanged, Reset::Session] {
+        stage.feed(Event::Reset(reset));
+        assert_eq!(
+            stage.feed(key(Device::Rz09_0581, 0)),
+            Some(Shortcut::FunctionP),
+            "{reset:?}"
+        );
+        assert_eq!(stage.feed(key(Device::Rz09_0581, 1)), None, "{reset:?}");
+    }
+}
+
+#[test]
+fn an_overridden_m4_packet_still_sets_the_rz09_0581_fn() {
+    let mut stage = Stage::new();
+    stage.m4 = Arc::new(|device| device == Device::Rz09_0581);
+    // Managed's special-key decoder sets Fn before the M4 check ends the
+    // packet.
+    assert_eq!(stage.feed(hid(Device::Rz09_0581, &FN_BUTTON)), None);
+    assert_eq!(
+        stage.feed(key(Device::Rz09_0581, 0)),
+        Some(Shortcut::FunctionP)
+    );
 }
 
 #[test]
 fn an_overridden_m4_press_is_the_special_keys_and_not_a_shortcut() {
     let overridden = Arc::new(AtomicUsize::new(1));
     let mut stage = Stage::new();
-    stage.m4 = Some({
+    stage.m4 = {
         let overridden = Arc::clone(&overridden);
         Arc::new(move |device| device == Device::Rz09_0581 && overridden.load(SeqCst) != 0)
-    });
+    };
     assert_eq!(stage.feed(hid(Device::Rz09_0581, &FN_BUTTON)), None);
     stage.feed(hid(Device::Rz09_0581, &FN_UP));
     // Without the override the same press is the performance button.
@@ -277,18 +303,16 @@ async fn settle() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_sink_runs_for_the_role_restarts_fresh_and_releases_fn_at_stop() {
+async fn the_sink_runs_for_the_role_and_restarts_fresh() {
     let script = Arc::new(Script::default());
     script.failure.store(5, SeqCst);
-    let function_key = Arc::new(FunctionKey::default());
     let gate = Arc::new(Gate::default());
     let published = Arc::new(Mutex::new(Vec::new()));
     let notices = Arc::new(Mutex::new(Vec::new()));
     let (stop_tx, mut stop) = watch::channel(false);
     let task = {
-        let (script, function_key, gate, published, notices) = (
+        let (script, gate, published, notices) = (
             Arc::clone(&script),
-            Arc::clone(&function_key),
             Arc::clone(&gate),
             Arc::clone(&published),
             Arc::clone(&notices),
@@ -297,8 +321,7 @@ async fn the_sink_runs_for_the_role_restarts_fresh_and_releases_fn_at_stop() {
             supervise(
                 Fake(script),
                 &gate,
-                &function_key,
-                None,
+                &no_override(),
                 Arc::new(move |shortcut| published.lock().unwrap().push(shortcut)),
                 &mut stop,
                 |notice| notices.lock().unwrap().push(notice),
@@ -307,7 +330,6 @@ async fn the_sink_runs_for_the_role_restarts_fresh_and_releases_fn_at_stop() {
         })
     };
     settle().await;
-    assert!(function_key.wanted_by(Reader::PerformanceShortcut));
     // A sink that cannot start is reported once and retried.
     tokio::time::advance(RETRY).await;
     settle().await;
@@ -339,5 +361,4 @@ async fn the_sink_runs_for_the_role_restarts_fresh_and_releases_fn_at_stop() {
     stop_tx.send(true).unwrap();
     task.await.unwrap().unwrap();
     assert_eq!(script.live.load(SeqCst), 0);
-    assert!(!function_key.wanted_by(Reader::PerformanceShortcut));
 }

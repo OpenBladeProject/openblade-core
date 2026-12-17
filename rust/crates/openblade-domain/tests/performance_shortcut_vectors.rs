@@ -5,8 +5,11 @@
 //! from the real managed decoders, routed as `WindowsReactiveKeyboardSource`
 //! routes a packet; `PerformanceShortcutPumpNativeVectorTests` records each
 //! schedule from the real managed pump. Here the domain replays them: the
-//! decoders with managed's Fn before each step (the Agent reads it from its
-//! shared Fn observer), and the pump on a scripted clock.
+//! decoders with their own Fn, which the special-key decoder and the
+//! RZ09-0581 decoder set from each function report and a reset leaves alone,
+//! checked against managed's before each step; and the pump on a scripted
+//! clock.
+use openblade_domain::special_keys::{SLOT_COUNT, fn_layer_trigger};
 use openblade_domain::{
     function_row::Device,
     performance_shortcut::{
@@ -64,12 +67,20 @@ fn the_decoders_match_the_managed_input_vectors() {
         let mut rz09_0581 = Rz09_0581::default();
         let mut rz09_0528 = Rz09_0528::default();
         let mut admitted = true;
+        // Managed `performanceFunctionKeyPressed` and the special-key
+        // decoder's held keys.
+        let mut function_key = false;
+        let mut special = [false; SLOT_COUNT];
         let steps = row["steps"].as_array().unwrap();
         let expect = row["expect"].as_array().unwrap();
         assert_eq!(steps.len(), expect.len(), "{name}");
         for (step, expect) in steps.iter().zip(expect) {
             let step = step.as_str().unwrap();
-            let fn_pressed = expect["fn"].as_bool().unwrap();
+            assert_eq!(
+                Value::Bool(function_key),
+                expect["fn"],
+                "{name} {step}: Fn before the step"
+            );
             let parts: Vec<&str> = step.split(':').collect();
             let mut trigger = None;
             match (parts[0], device) {
@@ -79,8 +90,9 @@ fn the_decoders_match_the_managed_input_vectors() {
                 ("h", Some(device)) => {
                     let report = hex(parts[1]);
                     rz09_0528.report(Some(device), &report, admitted);
+                    fn_layer_trigger(Some(device), &report, &mut function_key, &mut special);
                     if device == Device::Rz09_0581 {
-                        trigger = rz09_0581.report(&report, fn_pressed);
+                        trigger = rz09_0581.report(&report, &mut function_key);
                     }
                 }
                 ("k", Some(device)) => {
@@ -88,7 +100,7 @@ fn the_decoders_match_the_managed_input_vectors() {
                     let (make, flags, virtual_key) = (field(1), field(2), field(3));
                     trigger = rz09_0528.key(Some(device), make, flags, virtual_key, admitted);
                     if device == Device::Rz09_0581 {
-                        trigger = rz09_0581.key(make, flags, fn_pressed).or(trigger);
+                        trigger = rz09_0581.key(make, flags, function_key).or(trigger);
                     }
                 }
                 _ => (),

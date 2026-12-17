@@ -139,21 +139,18 @@ fn main() {
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
         || has("agent-special-keys-v1")
-        || has("agent-performance-shortcut-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_endpoint");
     }
     // The lighting roles share the stream channel, the report channel's
     // lighting uses and the long reply budget a keyboard-writing request waits.
     // The microphone mute indicator is a laptop control the Service writes to
-    // the keyboard controller, so its request waits as long. A performance
-    // shortcut's override reaches the thermal write before its reply.
+    // the keyboard controller, so its request waits as long.
     if has("agent-lighting-policy-v1")
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
         || has("agent-special-keys-v1")
-        || has("agent-performance-shortcut-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_lighting");
     }
@@ -167,7 +164,6 @@ fn main() {
         || has("agent-microphone-mute-v1")
         || has("agent-special-keys-v1")
         || has("agent-function-row-v1")
-        || has("agent-performance-shortcut-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_report_channel");
     }
@@ -181,11 +177,8 @@ fn main() {
         println!("cargo::rustc-cfg=openblade_display_write");
     }
     // The internal keyboard's Fn key, one observer for every role that reads
-    // it: the function row, the special keys and the performance shortcuts.
-    if has("agent-function-row-v1")
-        || has("agent-special-keys-v1")
-        || has("agent-performance-shortcut-v1")
-    {
+    // it: the function row and the special keys.
+    if has("agent-function-row-v1") || has("agent-special-keys-v1") {
         println!("cargo::rustc-cfg=openblade_agent_function_key");
     }
     // The function row's display brightness keys step the panel through the
