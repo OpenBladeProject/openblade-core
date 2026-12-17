@@ -19316,6 +19316,48 @@
       "content": "{\"thxAudioIntegrationEnabled\":true,\"dashboardCards\":{\"kind\":\"Fans\"}}",
       "bom": false,
       "enabled": false
+    },
+    {
+      "case": "a null member, then enabled",
+      "content": "{\"thxAudioIntegrationEnabled\":null,\"thxAudioIntegrationEnabled\":true}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "a number member, then enabled",
+      "content": "{\"thxAudioIntegrationEnabled\":1,\"thxAudioIntegrationEnabled\":true}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "63 nested arrays",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "bom": false,
+      "enabled": true
+    },
+    {
+      "case": "64 nested arrays",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "bom": false,
+      "enabled": false
+    },
+    {
+      "case": "brackets in a string",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"x\":\"\\\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"}",
+      "bom": false,
+      "enabled": true
+    },
+    {
+      "case": "a lone surrogate in an unknown member",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"x\":\"\\ud800\"}",
+      "bom": false,
+      "enabled": true
+    },
+    {
+      "case": "a number out of range in an unknown member",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"x\":1e999}",
+      "bom": false,
+      "enabled": true
     }
   ]
 }

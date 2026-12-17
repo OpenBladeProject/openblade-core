@@ -415,8 +415,9 @@ fn the_managed_output_classification_replays_alike() {
 }
 
 /// Rows where managed falls back to its default preferences because another
-/// member of the record is malformed; the native read takes only the THX
-/// member (see `preference`), so it reads these as enabled.
+/// member of the record does not bind; the native read does not validate other
+/// members (see `preference`), so it reads these as enabled. They are examples,
+/// not every such case.
 const OTHER_MEMBERS_UNVALIDATED: [&str; 5] = [
     "a malformed other member",
     "an undefined enum name",
@@ -451,5 +452,5 @@ fn the_managed_preference_reads_replay_alike() {
             "{case}"
         );
     }
-    assert_eq!(rows.len(), 24);
+    assert_eq!(rows.len(), 31);
 }

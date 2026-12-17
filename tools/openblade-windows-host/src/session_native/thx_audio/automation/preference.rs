@@ -9,12 +9,17 @@
 //! with a UTF-8 BOM, and the member matches case-insensitively
 //! (`JsonSerializerDefaults.Web`). Of repeated members, whether their names
 //! differ in case or not, the last one is read, and any one that is not a
-//! boolean fails the read, as `System.Text.Json` binds each in turn.
+//! boolean fails the read, as `System.Text.Json` binds each in turn. Arrays or
+//! objects nested deeper than its `MaxDepth` read `false` too.
 //!
 //! Deliberate differences:
 //! - Other members are not validated. Managed falls back to its defaults, and
-//!   so to `false`, when any member of the whole preference record is
-//!   malformed; the managed vectors name each such case.
+//!   so to `false`, when any member of the whole preference record does not
+//!   bind: a wrong JSON type, `null` or an undefined name for an enum, a
+//!   number out of range, a malformed date, or a lone surrogate in a known
+//!   string, at any depth. The managed vectors pin five such cases. Full
+//!   parity is deferred to a shared fail-closed preference validator for THX,
+//!   the function row and special keys, which comes before cutover.
 //! - The watcher polls the file every second by its length and write time.
 //!   Managed uses a directory watcher with the same one-second fallback.
 use serde::{
@@ -31,6 +36,9 @@ use std::{
 /// Managed `UiPreferenceStore.MaximumFileSizeBytes`.
 const MAXIMUM_BYTES: u64 = 1024 * 1024;
 const MEMBER: &str = "thxAudioIntegrationEnabled";
+/// Managed `JsonSerializerOptions.MaxDepth`, the `System.Text.Json` default:
+/// the root object and every array or object nested in it count.
+const MAXIMUM_DEPTH: usize = 64;
 
 /// The preference a file's content selects; `None` is a missing file.
 pub(in crate::session_native::thx_audio) fn parse(content: Option<&[u8]>) -> bool {
@@ -43,7 +51,41 @@ pub(in crate::session_native::thx_audio) fn parse(content: Option<&[u8]>) -> boo
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
         bytes = rest;
     }
-    serde_json::from_slice(bytes).is_ok_and(|Integration(enabled)| enabled)
+    within_depth(bytes) && serde_json::from_slice(bytes).is_ok_and(|Integration(enabled)| enabled)
+}
+
+/// Whether no array or object nests deeper than managed reads. This is a
+/// separate pass because a serde skip that counts depth must visit every value,
+/// and that rejects scalars managed skips unread in unknown members, such as
+/// a lone surrogate or a number out of range. Only well-formed JSON needs the
+/// right answer: the parse refuses the rest.
+fn within_depth(bytes: &[u8]) -> bool {
+    let mut depth = 0usize;
+    let mut string = false;
+    let mut escaped = false;
+    for &byte in bytes {
+        if string {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => string = false,
+                _ => (),
+            }
+            continue;
+        }
+        match byte {
+            b'"' => string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > MAXIMUM_DEPTH {
+                    return false;
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => (),
+        }
+    }
+    true
 }
 
 /// The member of a preference object, read in file order: the last member

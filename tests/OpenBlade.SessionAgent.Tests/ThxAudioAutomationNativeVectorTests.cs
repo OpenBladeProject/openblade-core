@@ -424,6 +424,13 @@ public sealed class ThxAudioAutomationNativeVectorTests
         ("a malformed date", "{'thxAudioIntegrationEnabled':true,'updateCheckRetryAfter':'tomorrow'}", false),
         ("a wrong-typed nested item", "{'thxAudioIntegrationEnabled':true,'dashboardCards':[{'kind':'Fans','isPinned':'yes'}]}", false),
         ("a wrong-typed nested list", "{'thxAudioIntegrationEnabled':true,'dashboardCards':{'kind':'Fans'}}", false),
+        ("a null member, then enabled", "{'thxAudioIntegrationEnabled':null,'thxAudioIntegrationEnabled':true}", false),
+        ("a number member, then enabled", "{'thxAudioIntegrationEnabled':1,'thxAudioIntegrationEnabled':true}", false),
+        ("63 nested arrays", "{'thxAudioIntegrationEnabled':true,'x':" + new string('[', 63) + new string(']', 63) + "}", false),
+        ("64 nested arrays", "{'thxAudioIntegrationEnabled':true,'x':" + new string('[', 64) + new string(']', 64) + "}", false),
+        ("brackets in a string", "{'thxAudioIntegrationEnabled':true,'x':'\\\"" + new string('[', 70) + "'}", false),
+        ("a lone surrogate in an unknown member", "{'thxAudioIntegrationEnabled':true,'x':'\\ud800'}", false),
+        ("a number out of range in an unknown member", "{'thxAudioIntegrationEnabled':true,'x':1e999}", false),
     ];
 
     [Fact]
