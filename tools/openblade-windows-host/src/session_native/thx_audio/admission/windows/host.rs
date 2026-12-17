@@ -42,6 +42,16 @@ impl AdmissionSource for Source {
     }
 }
 
+/// Managed `GetExactHostProfile`: the profile whose exact product name both
+/// registry sources carry, if any.
+pub(in crate::session_native::thx_audio) fn exact_host_profile()
+-> Result<Option<&'static Profile>, Fault> {
+    let names = Windows.host_names()?;
+    Ok(super::super::PROFILES
+        .iter()
+        .find(|profile| super::super::matches_host(profile, &names)))
+}
+
 struct Windows;
 
 /// Managed `WindowsThxBaseAudioAdmission.ResolveStoreInf`.

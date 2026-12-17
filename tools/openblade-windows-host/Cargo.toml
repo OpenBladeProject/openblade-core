@@ -153,18 +153,21 @@ agent-performance-shortcut-v1 = [
     "agent-special-keys-v1",
     "openblade-platform-windows/tray-message",
 ]
-# Current-user THX audio, stage 1 (managed SessionAudioPipeServer, read
-# side): discovery, Read and Connect on the managed Audio.v2 pipe for the
-# exact admitted models, with managed admission (host, USB and codec
-# identity, competing controllers, the pinned native client and the
-# catalog-trusted installed THX API packages). Reads run in an isolated,
-# job-owned helper process of the Agent image that alone loads the vendor
-# client. Every mutation is refused as managed refuses it for a read-only
-# stack; no THX write is admitted. Packaging refuses an image that carries it.
+# Current-user THX audio (managed SessionAudioPipeServer and
+# ServiceThxAudioAutomationLoop): discovery, Read, Connect and the five
+# explicit typed writes on the managed Audio.v2 pipe for the exact admitted
+# models, with managed admission (host, USB and codec identity, competing
+# controllers, the pinned native client and the catalog-trusted installed THX
+# API packages), and automatic application profiles for the foreground
+# executable through the same write path. Reads and writes run in an
+# isolated, job-owned helper process of the Agent image that alone loads the
+# vendor client. Packaging refuses an image that carries it.
 agent-thx-audio-v1 = [
     "native-agent-entry-compile-check",
     "driver-api-trust",
+    "openblade-domain/profile-set",
     "openblade-platform-windows/default-render-output",
+    "openblade-platform-windows/foreground-watcher",
 ]
 native-agent-entry-compile-check = ["windows-sys/Win32_System_RemoteDesktop"]
 cpu-worker-fixture = []

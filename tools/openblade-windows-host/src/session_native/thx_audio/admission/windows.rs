@@ -10,6 +10,8 @@
 mod host;
 #[cfg(not(test))]
 pub(crate) use host::Source;
+#[cfg(not(test))]
+pub(in crate::session_native::thx_audio) use host::exact_host_profile;
 
 use super::Fault;
 use crate::driver_trust::paths::{self, eq_ci, starts_with_ci};

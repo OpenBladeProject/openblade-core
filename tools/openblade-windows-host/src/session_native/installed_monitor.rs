@@ -96,6 +96,11 @@ pub(super) fn run(
         // or a lost Origin marks it unavailable and cancels its running apply.
         #[cfg(feature = "agent-power-mode-automation-v1")]
         let power_mode = super::power_mode::Automation::new();
+        // THX application profiles observe the same verified statuses (managed
+        // ServiceThxAudioAutomationLoop); a reconnect, a stale status or a lost
+        // Origin marks them unavailable and cancels the running application.
+        #[cfg(feature = "agent-thx-audio-v1")]
+        let thx_audio = super::thx_audio::Automation::new();
         // The lighting suppression role reads the profile's lighting power
         // policy from the same verified statuses and sends only edges; a
         // reconnect or an unreadable status discards what it has sent.
@@ -186,6 +191,10 @@ pub(super) fn run(
                 })?;
                 #[cfg(feature = "agent-power-mode-automation-v1")]
                 super::power_mode::publish_status(&power_mode, &update, || {
+                    super::verify_origin(&origin)
+                })?;
+                #[cfg(feature = "agent-thx-audio-v1")]
+                super::thx_audio::publish_status(&thx_audio, &update, || {
                     super::verify_origin(&origin)
                 })?;
                 #[cfg(feature = "agent-lighting-policy-v1")]
@@ -319,7 +328,7 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-thx-audio-v1")]
             features.push(feature(|feature_stop| {
-                super::thx_audio::run(origin.clone(), feature_stop)
+                super::thx_audio::run(origin.clone(), feature_stop, thx_audio.clone())
             }));
             #[cfg(feature = "agent-function-row-v1")]
             features.push(feature(|feature_stop| {

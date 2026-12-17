@@ -139,6 +139,7 @@ impl SubscriptionInitial {
     feature = "agent-application-reporter-v1",
     feature = "agent-function-row-v1",
     feature = "agent-power-mode-automation-v1",
+    feature = "agent-thx-audio-v1",
     openblade_agent_lighting
 ))]
 impl SubscriptionInitial {

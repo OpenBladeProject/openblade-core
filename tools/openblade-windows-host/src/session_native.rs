@@ -86,7 +86,8 @@ mod transport_thread;
 #[cfg(any(
     openblade_display_write,
     feature = "agent-function-row-v1",
-    feature = "agent-special-keys-v1"
+    feature = "agent-special-keys-v1",
+    feature = "agent-thx-audio-v1"
 ))]
 #[cfg_attr(
     any(
@@ -95,8 +96,8 @@ mod transport_thread;
     ),
     allow(dead_code)
 )]
-// The special keys read only the known folder; the session queries serve the
-// display writes and the function row.
+// The special keys and THX audio read only the known folder; the session
+// queries serve the display writes and the function row.
 // Only the non-test installed monitor resolves the user environment.
 mod user_environment;
 

@@ -1,13 +1,13 @@
-//! Managed `SessionAudioRequestDispatcher` for explicit Tray requests:
+//! Managed `SessionAudioRequestDispatcher.DispatchCoreAsync`:
 //! discovery is admission only, Read and Connect go to the helper client, and
 //! a mutation passes the dispatcher's own checks before the client answers
 //! it. The confirmed map and the mutation pause follow managed exactly.
 //!
-//! This Agent serves no automation, so no operation is dispatched as an automatic
-//! one and `applicationAutomationPaused` is always `false` (managed without a
-//! provider). The helper client reports every failure as a result, as the
-//! managed client does, so managed's handlers for a throwing worker have no
-//! native counterpart.
+//! Explicit requests and automatic profile applications both pass through
+//! here (`dispatch` and `dispatch_automatic`); `Operations` serializes them and
+//! reports the coordinator's pause in `applicationAutomationPaused`. The helper client reports every failure
+//! as a result, as the managed client does, so managed's handlers for a
+//! throwing worker have no native counterpart.
 use super::{
     Cancel,
     admission::{Admission, AdmissionSource},
@@ -53,26 +53,52 @@ impl<A: AdmissionSource, W: Worker> Dispatcher<A, W> {
         &mut self.worker
     }
 
-    /// Managed `DispatchAsync` for an explicit request.
+    /// Managed `DispatchAsync` for an explicit request without an automation
+    /// provider: `applicationAutomationPaused` is `false`. `Operations` adds
+    /// the coordinator around it.
     pub(super) async fn dispatch(&mut self, request: &Request, cancel: &Cancel) -> Response {
-        let id = request.request_id.as_str();
-        let mut response = match &request.operation {
+        let mut response = self
+            .dispatch_core(&request.request_id, &request.operation, true, cancel)
+            .await;
+        if let Some(state) = &mut response.state {
+            state.application_automation_paused = false;
+        }
+        response
+    }
+
+    /// Managed `DispatchAutomationAsync`: a Read neither clears an uncertain
+    /// write's pause nor runs while it holds, as Connect.
+    pub(super) async fn dispatch_automatic(
+        &mut self,
+        id: &str,
+        operation: &Operation,
+        cancel: &Cancel,
+    ) -> Response {
+        self.dispatch_core(id, operation, false, cancel).await
+    }
+
+    async fn dispatch_core(
+        &mut self,
+        id: &str,
+        operation: &Operation,
+        explicit: bool,
+        cancel: &Cancel,
+    ) -> Response {
+        match operation {
             Operation::Discover => self.discover(id).await,
-            Operation::Read(endpoint) => self.read(id, *endpoint, true, cancel).await,
-            Operation::Connect(_) if self.mutations_paused => Response::new(
+            Operation::Read(endpoint) if explicit => self.read(id, *endpoint, true, cancel).await,
+            Operation::Read(_) | Operation::Connect(_) if self.mutations_paused => Response::new(
                 id,
                 Status::Unavailable,
                 Availability::Available,
                 Some(PAUSED.into()),
                 None,
             ),
-            Operation::Connect(endpoint) => self.read(id, *endpoint, false, cancel).await,
+            Operation::Read(endpoint) | Operation::Connect(endpoint) => {
+                self.read(id, *endpoint, false, cancel).await
+            }
             Operation::Mutation(mutation) => self.mutate(id, mutation, cancel).await,
-        };
-        if let Some(state) = &mut response.state {
-            state.application_automation_paused = false;
         }
-        response
     }
 
     /// Discovery is observational and loads no native code.

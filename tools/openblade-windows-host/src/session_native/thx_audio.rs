@@ -1,7 +1,8 @@
 //! Selected installed Session Audio v2 endpoint (`agent-thx-audio-v1`): the
 //! managed `SessionAudioPipeServer` over `SessionAudioRequestDispatcher` for
 //! discovery, Read, Connect and the five explicit typed writes, on the
-//! managed Audio.v2 pipe name and protected one-SID ACL. Reads and writes run
+//! managed Audio.v2 pipe name and protected one-SID ACL, and the managed
+//! automatic application profiles (`automation`) through the same dispatcher. Reads and writes run
 //! in an isolated helper process of this image (`helper`), exactly as the
 //! managed Agent isolates them; discovery runs the same admission in-process
 //! and loads no native code.
@@ -19,17 +20,21 @@
 //! - Discovery never carries the optional `baseAudio` diagnostic proof.
 //! - The legacy 2.6.5 COM backend is not served: its models answer
 //!   `LegacyComponentsUnavailable` after host and controller admission.
-//! - Profile automation is not served, so `applicationAutomationPaused` is
-//!   always `false` and an application profile is applied only by an
-//!   explicit Tray request.
+//! - The automation's own differences are listed in `automation`.
 pub(super) mod admission;
+mod automation;
 mod dispatcher;
 pub(crate) mod helper;
+mod operations;
 mod profiles;
 pub(super) mod wire;
 
+#[cfg(not(test))]
+pub(crate) use automation::{Automation, publish_status};
+
 use super::feature_lifetime::stopped;
-use dispatcher::{Dispatcher, Worker};
+use dispatcher::Worker;
+use operations::Operations;
 use std::{future::Future, io, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -56,6 +61,11 @@ impl Cancel {
         (sender, Self(receiver))
     }
 
+    /// Whether cancellation was requested or its owner is gone.
+    pub(super) fn is_cancelled(&self) -> bool {
+        *self.0.borrow() || self.0.has_changed().is_err()
+    }
+
     /// Resolves once cancellation was requested or its owner is gone.
     pub(super) async fn cancelled(&self) {
         let mut receiver = self.0.clone();
@@ -63,36 +73,105 @@ impl Cancel {
     }
 }
 
-/// One listener and one serialized request, as managed serves them.
+/// Managed `UiPreferenceStore.DefaultPath`.
+#[cfg(not(test))]
+const PREFERENCES: [&str; 2] = ["OpenBlade", "preferences.json"];
+
+/// One listener and one serialized request, as managed serves them, and
+/// automatic application profiles through the same dispatcher.
 #[cfg(not(test))]
 pub(super) async fn run(
     origin: std::sync::Arc<crate::loaded_origin::Origin>,
     mut stop: watch::Receiver<bool>,
+    automation: Automation,
 ) -> io::Result<()> {
     use super::diagnostics;
     use openblade_windows_host::pipe::Endpoint;
-    super::verify_origin(&origin)?;
-    let endpoint = Endpoint::current_user_audio().map_err(diagnostics::listener)?;
-    let _claim = endpoint.claim().map_err(diagnostics::claim)?;
-    let admission = std::sync::Arc::new(admission::windows::Source);
-    let client = helper::client::Client::new(helper::windows::WindowsFactory::new(&origin));
-    let mut dispatcher = Dispatcher::new(admission, client);
-    let result = run_connections(
-        &mut stop,
-        &mut dispatcher,
-        || async {
-            let pipe = endpoint.next_listener().await?;
-            pipe.connect().await?;
-            Ok(pipe)
-        },
-        |pipe| endpoint.identity.authorize(pipe),
-        || origin.verify(),
-    )
+    let result = async {
+        super::verify_origin(&origin)?;
+        let preferences = PREFERENCES
+            .iter()
+            .fold(super::user_environment::local_app_data()?, |path, part| {
+                path.join(part)
+            });
+        let endpoint = Endpoint::current_user_audio().map_err(diagnostics::listener)?;
+        let _claim = endpoint.claim().map_err(diagnostics::claim)?;
+        let admission = std::sync::Arc::new(admission::windows::Source);
+        let client = helper::client::Client::new(helper::windows::WindowsFactory::new(&origin));
+        let operations = Operations::new(
+            dispatcher::Dispatcher::new(admission, client),
+            automation.coordinator().clone(),
+        );
+        let environment = automation::windows::Session::new(preferences.clone());
+        let mut sources =
+            automation::windows::Sources::start(automation.coordinator().clone(), preferences)?;
+        let result = serve_endpoint(
+            &mut stop,
+            &operations,
+            &environment,
+            sources.failed(),
+            || async {
+                let pipe = endpoint.next_listener().await?;
+                pipe.connect().await?;
+                Ok(pipe)
+            },
+            |pipe| endpoint.identity.authorize(pipe),
+            || origin.verify(),
+        )
+        .await;
+        sources.stop().await;
+        // Managed disposes the client with the server: the helper is closed
+        // and its exit confirmed or it is terminated.
+        operations.into_dispatcher().worker().shutdown().await;
+        result
+    }
     .await;
-    // Managed disposes the client with the server: the helper is closed and
-    // its exit confirmed or it is terminated.
-    dispatcher.worker().shutdown().await;
+    // Nothing is applied after the role ends, however it ended.
+    automation.coordinator().retire();
     result
+}
+
+/// The endpoint and the automation runner until stop, a fatal endpoint error
+/// or a source failure. Each of those ends the endpoint first, whose started
+/// dispatch is awaited, and then retires the automation, whose running
+/// application is canceled and awaited.
+async fn serve_endpoint<S, F, A, W>(
+    stop: &mut watch::Receiver<bool>,
+    operations: &Operations<A, W>,
+    environment: &impl automation::Environment,
+    failed: impl Future<Output = io::Error>,
+    accept: impl FnMut() -> F,
+    authorize: impl Fn(&S) -> io::Result<()>,
+    verify: impl Fn() -> io::Result<()>,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    F: Future<Output = io::Result<S>>,
+    A: admission::AdmissionSource,
+    W: Worker,
+{
+    let coordinator = operations.coordinator();
+    let (halt, mut halted) = watch::channel(false);
+    let mut serving = halted.clone();
+    let ended = async {
+        let failure = tokio::select! {
+            () = stopped(stop) => None,
+            () = stopped(&mut halted) => None,
+            error = failed => Some(error),
+        };
+        halt.send_replace(true);
+        failure
+    };
+    let served = async {
+        let result = run_connections(&mut serving, operations, accept, authorize, verify).await;
+        halt.send_replace(true);
+        coordinator.retire();
+        result
+    };
+    let runner = coordinator
+        .run(async |target, cancel| operations.automate(&target, environment, &cancel).await);
+    let ((), failure, result) = tokio::join!(runner, ended, served);
+    failure.map_or(result, Err)
 }
 
 #[derive(Debug)]
@@ -130,7 +209,7 @@ fn origin_fatal(error: io::Error) -> ServeError {
 /// installed-origin failures end the endpoint.
 async fn run_connections<S, F, A, W>(
     stop: &mut watch::Receiver<bool>,
-    dispatcher: &mut Dispatcher<A, W>,
+    operations: &Operations<A, W>,
     mut accept: impl FnMut() -> F,
     authorize: impl Fn(&S) -> io::Result<()>,
     verify: impl Fn() -> io::Result<()>,
@@ -151,7 +230,7 @@ where
             _ = stopped(stop) => return Ok(()),
             result = accept() => result.map_err(super::diagnostics::listener)?,
         };
-        match serve(&mut pipe, stop, dispatcher, &authorize, &verify).await {
+        match serve(&mut pipe, stop, operations, &authorize, &verify).await {
             Ok(()) => (),
             Err(ServeError::Connection(error)) => drop(error),
             Err(ServeError::Fatal(error)) => return Err(error),
@@ -166,7 +245,7 @@ where
 async fn serve<S, A, W>(
     pipe: &mut S,
     stop: &mut watch::Receiver<bool>,
-    dispatcher: &mut Dispatcher<A, W>,
+    operations: &Operations<A, W>,
     authorize: impl Fn(&S) -> io::Result<()>,
     verify: impl Fn() -> io::Result<()>,
 ) -> Result<(), ServeError>
@@ -195,7 +274,7 @@ where
         _ => READ_DISPATCH_TIMEOUT,
     };
     let (cancel_sender, cancel) = Cancel::new();
-    let work = dispatcher.dispatch(&request, &cancel);
+    let work = operations.dispatch(&request, &cancel);
     tokio::pin!(work);
     let end = tokio::select! {
         biased;
@@ -205,7 +284,9 @@ where
         response = &mut work => Some(Ok(response)),
     };
     let response = match end {
-        Some(Ok(response)) => response,
+        Some(Ok(Some(response))) => response,
+        // Only a canceled dispatch answers nothing, and only serve cancels.
+        Some(Ok(None)) => return Ok(()),
         interrupted => {
             // Every started dispatch is awaited: the helper client retires
             // its child before the next request may start one.

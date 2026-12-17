@@ -5,6 +5,7 @@
 use super::test_json::normalized;
 use super::{
     admission::{Admission, PROFILES},
+    dispatcher::Dispatcher,
     helper::{HelperRequest, WorkerResult},
     wire::{Availability, Endpoint, Response, State, Status},
     *,
@@ -25,7 +26,7 @@ const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 /// Discovery's admission, replaced by each step.
 #[derive(Default)]
-struct ScriptedAdmission(Mutex<Option<Admission>>);
+pub(super) struct ScriptedAdmission(Mutex<Option<Admission>>);
 
 impl admission::AdmissionSource for ScriptedAdmission {
     fn check(&self) -> Admission {
@@ -38,7 +39,7 @@ impl admission::AdmissionSource for ScriptedAdmission {
 }
 
 impl ScriptedAdmission {
-    fn set(&self, admission: Option<Admission>) {
+    pub(super) fn set(&self, admission: Option<Admission>) {
         *self.0.lock().unwrap() = admission;
     }
 }
@@ -46,9 +47,9 @@ impl ScriptedAdmission {
 /// The helper client: scripted results, the requests it received, and an
 /// optional hold until the dispatch is cancelled.
 #[derive(Default)]
-struct ScriptedWorker {
-    results: VecDeque<WorkerResult>,
-    requests: Vec<HelperRequest>,
+pub(super) struct ScriptedWorker {
+    pub(super) results: VecDeque<WorkerResult>,
+    pub(super) requests: Vec<HelperRequest>,
     hold: bool,
     started: Rc<Cell<bool>>,
     cancelled: Rc<Cell<bool>>,
@@ -77,7 +78,7 @@ fn enumerated<T: TryFrom<u8>>(value: &Value) -> T {
     T::try_from(number).ok().unwrap()
 }
 
-fn admission_from(value: &Value) -> Admission {
+pub(super) fn admission_from(value: &Value) -> Admission {
     let model = value["model"].as_str();
     Admission {
         availability: enumerated(&value["availability"]),
@@ -91,7 +92,7 @@ fn admission_from(value: &Value) -> Admission {
     }
 }
 
-fn result_from(value: &Value) -> WorkerResult {
+pub(super) fn result_from(value: &Value) -> WorkerResult {
     WorkerResult {
         status: enumerated(&value["status"]),
         availability: enumerated(&value["availability"]),
@@ -120,7 +121,7 @@ fn response_from(value: &Value) -> Option<Response> {
 }
 
 /// The helper line managed's dispatcher sends, member for member.
-fn helper_line(request: &HelperRequest) -> String {
+pub(super) fn helper_line(request: &HelperRequest) -> String {
     serde_json::to_string(request).unwrap()
 }
 
@@ -267,14 +268,18 @@ fn read_back(endpoint: Endpoint) -> WorkerResult {
     }
 }
 
-type TestDispatcher = Dispatcher<ScriptedAdmission, ScriptedWorker>;
+type TestOperations = Operations<ScriptedAdmission, ScriptedWorker>;
 
-fn dispatcher(worker: ScriptedWorker) -> TestDispatcher {
-    Dispatcher::new(Arc::new(ScriptedAdmission::default()), worker)
+/// Explicit requests without automation, as the endpoint serves them.
+fn dispatcher(worker: ScriptedWorker) -> TestOperations {
+    Operations::new(
+        Dispatcher::new(Arc::new(ScriptedAdmission::default()), worker),
+        Arc::default(),
+    )
 }
 
 async fn exchange(
-    dispatcher: &mut TestDispatcher,
+    dispatcher: &TestOperations,
     bytes: &[u8],
     authorize: impl Fn(&tokio::io::DuplexStream) -> io::Result<()>,
 ) -> (Result<(), ServeError>, Option<Value>) {
@@ -307,11 +312,11 @@ fn decode(reply: &[u8]) -> Option<Value> {
 
 #[tokio::test]
 async fn a_read_is_answered_in_the_managed_shape() {
-    let mut dispatcher = dispatcher(ScriptedWorker {
+    let dispatcher = dispatcher(ScriptedWorker {
         results: [read_back(Endpoint::Headphones)].into(),
         ..ScriptedWorker::default()
     });
-    let (result, reply) = exchange(&mut dispatcher, &read(1), |_| Ok(())).await;
+    let (result, reply) = exchange(&dispatcher, &read(1), |_| Ok(())).await;
     result.unwrap();
     let reply = reply.unwrap();
     assert_eq!(reply["requestId"], ID);
@@ -379,7 +384,7 @@ async fn invalid_frames_close_the_connection_before_any_dispatch() {
         vec![1, 0],
     ] {
         let mut dispatcher = dispatcher(ScriptedWorker::default());
-        let (result, reply) = exchange(&mut dispatcher, &bytes, |_| Ok(())).await;
+        let (result, reply) = exchange(&dispatcher, &bytes, |_| Ok(())).await;
         assert!(
             matches!(result, Err(ServeError::Connection(_))),
             "{bytes:?}"
@@ -396,7 +401,7 @@ async fn an_unauthorized_peer_gets_no_dispatch_and_no_reply() {
         ..ScriptedWorker::default()
     });
     let calls = Cell::new(0);
-    let (result, reply) = exchange(&mut dispatcher, &read(0), |_| {
+    let (result, reply) = exchange(&dispatcher, &read(0), |_| {
         calls.set(calls.get() + 1);
         Err(io::Error::from_raw_os_error(5))
     })
@@ -416,7 +421,7 @@ async fn a_peer_that_fails_its_second_authorization_gets_no_reply() {
         ..ScriptedWorker::default()
     });
     let calls = Cell::new(0);
-    let (result, reply) = exchange(&mut dispatcher, &read(0), |_| {
+    let (result, reply) = exchange(&dispatcher, &read(0), |_| {
         calls.set(calls.get() + 1);
         match calls.get() {
             1 => Ok(()),
@@ -433,11 +438,11 @@ async fn a_peer_that_fails_its_second_authorization_gets_no_reply() {
 async fn an_invalid_dispatch_result_fails_the_write_without_a_reply() {
     // Managed answers a read whose state names the other output with
     // Succeeded and an error, which its response validation then refuses.
-    let mut dispatcher = dispatcher(ScriptedWorker {
+    let dispatcher = dispatcher(ScriptedWorker {
         results: [read_back(Endpoint::Speakers)].into(),
         ..ScriptedWorker::default()
     });
-    let (result, reply) = exchange(&mut dispatcher, &read(1), |_| Ok(())).await;
+    let (result, reply) = exchange(&dispatcher, &read(1), |_| Ok(())).await;
     assert!(matches!(result, Err(ServeError::Connection(_))));
     assert!(reply.is_none());
 }
@@ -469,10 +474,7 @@ async fn interruption_cancels_and_joins_the_dispatch_and_writes_no_reply() {
             if mutation {
                 // Confirm the speakers first, so the mutation reaches the
                 // worker.
-                exchange(&mut dispatcher, &read(0), |_| Ok(()))
-                    .await
-                    .0
-                    .unwrap();
+                exchange(&dispatcher, &read(0), |_| Ok(())).await.0.unwrap();
                 started.set(false);
             } else {
                 dispatcher.worker().results.pop_front();
@@ -489,7 +491,7 @@ async fn interruption_cancels_and_joins_the_dispatch_and_writes_no_reply() {
                     let result = serve(
                         &mut server,
                         &mut stop,
-                        &mut dispatcher,
+                        &dispatcher,
                         |_| Ok(()),
                         || {
                             if origin_live.get() {
@@ -542,19 +544,12 @@ async fn interruption_cancels_and_joins_the_dispatch_and_writes_no_reply() {
 
 #[tokio::test(start_paused = true)]
 async fn a_stalled_frame_times_out_after_two_seconds() {
-    let mut dispatcher = dispatcher(ScriptedWorker::default());
+    let dispatcher = dispatcher(ScriptedWorker::default());
     let (mut server, mut client) = tokio::io::duplex(8192);
     client.write_all(&10_i32.to_le_bytes()).await.unwrap();
     let (_signal, mut stop) = watch::channel(false);
     let begun = tokio::time::Instant::now();
-    let result = serve(
-        &mut server,
-        &mut stop,
-        &mut dispatcher,
-        |_| Ok(()),
-        || Ok(()),
-    )
-    .await;
+    let result = serve(&mut server, &mut stop, &dispatcher, |_| Ok(()), || Ok(())).await;
     assert!(matches!(result, Err(ServeError::Connection(_))));
     assert!(begun.elapsed() >= FRAME_TIMEOUT);
     drop(client);
@@ -562,7 +557,7 @@ async fn a_stalled_frame_times_out_after_two_seconds() {
 
 #[tokio::test]
 async fn connections_are_served_in_turn_and_stop_ends_the_listener() {
-    let mut dispatcher = dispatcher(ScriptedWorker {
+    let dispatcher = dispatcher(ScriptedWorker {
         results: [
             read_back(Endpoint::Speakers),
             read_back(Endpoint::Headphones),
@@ -584,7 +579,7 @@ async fn connections_are_served_in_turn_and_stop_ends_the_listener() {
     let (result, replies) = tokio::join!(
         run_connections(
             &mut stop,
-            &mut dispatcher,
+            &dispatcher,
             || {
                 let next = servers.pop_front();
                 accepted.set(accepted.get() + usize::from(next.is_some()));
@@ -618,11 +613,11 @@ async fn connections_are_served_in_turn_and_stop_ends_the_listener() {
 
 #[tokio::test]
 async fn a_listener_or_origin_failure_ends_the_endpoint() {
-    let mut dispatcher = dispatcher(ScriptedWorker::default());
+    let dispatcher = dispatcher(ScriptedWorker::default());
     let (_signal, mut stop) = watch::channel(false);
     let result = run_connections(
         &mut stop,
-        &mut dispatcher,
+        &dispatcher,
         || async { Err::<tokio::io::DuplexStream, _>(io::Error::from_raw_os_error(231)) },
         |_| Ok(()),
         || Ok(()),
@@ -631,7 +626,7 @@ async fn a_listener_or_origin_failure_ends_the_endpoint() {
     assert!(result.is_err());
     let result = run_connections(
         &mut stop,
-        &mut dispatcher,
+        &dispatcher,
         std::future::pending::<io::Result<tokio::io::DuplexStream>>,
         |_| Ok(()),
         || Err(io::Error::from_raw_os_error(5)),

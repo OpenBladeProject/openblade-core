@@ -62,6 +62,9 @@ mod performance_shortcut;
 #[cfg(feature = "agent-special-keys-v1")]
 #[path = "service_status/special_keys.rs"]
 mod special_keys;
+#[cfg(feature = "agent-thx-audio-v1")]
+#[path = "service_status/thx_audio.rs"]
+mod thx_audio;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(crate) use lighting_ops::AMBIENT_HOLES;
 #[cfg(feature = "agent-lighting-reactive-v1")]
@@ -72,6 +75,8 @@ pub(crate) use microphone_mute::MicrophoneMuteFields;
 pub(crate) use performance_shortcut::PerformanceShortcutFields;
 #[cfg(feature = "agent-special-keys-v1")]
 pub(crate) use special_keys::SpecialKeyFields;
+#[cfg(feature = "agent-thx-audio-v1")]
+pub(crate) use thx_audio::ThxAudioAutomationFields;
 
 use openblade_windows_host::json_object::{self, nullable_object, object};
 use serde::{Deserialize, Serialize};
