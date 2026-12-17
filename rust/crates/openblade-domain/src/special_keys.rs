@@ -473,7 +473,7 @@ fn razer_keys(report: &[u8]) -> &[u8] {
 }
 
 /// Managed `SynapseRazerKeyReport.ContainsKey`.
-fn holds_key(report: &[u8], key: u8) -> bool {
+pub(crate) fn holds_key(report: &[u8], key: u8) -> bool {
     razer_keys(report).contains(&key)
 }
 
