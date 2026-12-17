@@ -24,8 +24,8 @@ active power profile's application routing on, a known foreground executable
 and the exact recognized active Realtek output, the Agent applies that
 profile's settings for the foreground application through the same
 dispatcher and helper as the Tray's writes (see [Automatic application
-profiles](#automatic-application-profiles)). See [THX audio](thx-audio.md) for the managed integration and its
-model scope.
+profiles](#automatic-application-profiles)). See [THX audio](thx-audio.md)
+for the managed integration and its model scope.
 
 Native paths, all under
 `tools/openblade-windows-host/src/session_native/thx_audio/`:
@@ -37,9 +37,10 @@ Native paths, all under
 - `wire.rs`: managed `SessionAudioIpcCodec` (request parsing, response
   validation and the 64 KiB frame) and the typed messages.
 - `dispatcher.rs`: managed `SessionAudioRequestDispatcher` for explicit
-  and automatic requests: discovery is admission only, Read and Connect go to the helper
-  client, and a write passes the dispatcher's own checks before it becomes a
-  helper request. The confirmed map and the write pause follow managed.
+  and automatic requests: discovery is admission only, Read and Connect go
+  to the helper client, and a write passes the dispatcher's own checks
+  before it becomes a helper request. The confirmed map and the write pause
+  follow managed.
 - `admission.rs`, `admission/driver_api.rs`, `admission/windows.rs`: managed
   `ThxAudioCompatibility`, `WindowsThxAudioAdmissionSource.Check` and
   `WindowsThxDriverApiDiscovery` for the V4 stacks. `windows.rs` holds the
@@ -265,9 +266,11 @@ order, pause and reset:
   (`%LOCALAPPDATA%\OpenBlade\preferences.json`, `thxAudioIntegrationEnabled`)
   is read freshly before every request and polled every second for the
   coordinator. A missing, unreadable, oversized or malformed file, or a
-  member that is not a JSON boolean, is off.
+  member that is not a JSON boolean, is off. Of repeated members the last
+  one counts, as managed reads them.
 - **Stop.** Stop, a lost Origin, a fatal endpoint error or a source failure
-  ends the endpoint, waits for its started dispatch, then retires the
+  (including a sources thread that ends without reporting one, as a panic
+  does) ends the endpoint, waits for its started dispatch, then retires the
   automation: the running application is canceled and awaited and nothing is
   applied afterwards. The helper is then closed as in stage 2.
 
@@ -280,17 +283,19 @@ order, pause and reset:
 - **Automation sources.** The automation reads only the camelCase status
   members the Service writes. The preference read takes only
   `thxAudioIntegrationEnabled`: managed falls back to its defaults, and so to
-  off, when any other member of the preference record is malformed, and the
-  native read does not; two members whose names differ only in case read as
-  off (managed takes the last). The file is polled every second by length and
-  write time instead of managed's directory watcher with its one-second
-  fallback; the controller still reads it freshly before every request. The
-  active input session also requires the console session, as the native
-  application reporter does, so the automation applies nothing in a remote
-  session where managed would. The foreground resolution is the native
-  application reporter's, which also rechecks the window owner, session and
-  process after the image read. Endpoint numbering in the output name is
-  matched in ASCII digits (`\d` also matches other Unicode digits in .NET).
+  off, when any other member of the preference record is malformed (a wrong
+  JSON type, an undefined enum name or a malformed date, at any depth), and
+  the native read does not; the vectors name each such case. The file is
+  polled every second by length and write time instead of managed's
+  directory watcher with its one-second fallback; the controller still reads
+  it freshly before every request. The active input session also requires
+  the console session, as the native application reporter does, so the
+  automation applies nothing in a remote session where managed would. The
+  foreground resolution is the native application reporter's, which also
+  rechecks the window owner, session and process after the image read.
+  Endpoint numbering in the output name is matched in ASCII digits: an
+  output numbered in other decimal digits, which managed `\d` matches, is
+  not recognized (the vectors name it).
 - **No base-audio proof.** Discovery never carries the `baseAudio`
   diagnostic proof. Managed attaches it on RZ09-0528, RZ09-0530 and
   RZ09-0581 from `WindowsThxBaseAudioAdmission` through the dispatcher's
@@ -375,24 +380,29 @@ Each vector file is recorded from the real managed code under
   termination after a timeout and a crash, and start and containment
   failures.
 - `thx-audio-automation-vectors.json` (`ThxAudioAutomationNativeVectorTests`):
-  6 named settings as the Service status writes them; 35 statuses edited on
+  7 named settings as the Service status writes them; 35 statuses edited on
   the wire and read through the managed status codec into a ready
   coordinator (each admission condition, the model and product pairs, the
-  power sources, and settings the codec refuses); 12 coordinator sequences
-  (75 steps) through the real `ThxAudioAutomationCoordinator` over a scripted
+  power sources, and settings the codec refuses); 14 coordinator sequences
+  (83 steps) through the real `ThxAudioAutomationCoordinator` over a scripted
   controller (the opt-ins, foreground changes, name normalization, edited and
-  withdrawn settings, unretried failures, and the pause after an
-  indeterminate application or a manual request until a reset); 36
+  withdrawn settings, unretried failures, rules matched ignoring ordinal
+  case, a new executable without a rule, and the pause after an
+  indeterminate application or a manual request until a reset); 39
   applications through the real `SessionThxAudioAutomationController` over a
   scripted dispatch and session, recording every request frame and the
-  outcome (each write and skip, refusals, readback faults, failures before
+  outcome (each write and skip, the preset and its gains compared apart, a
+  catalog entry matched ignoring case, refusals, readback faults, failures before
   and after a possible submission, cancellation, and the session, preference
-  and output changing between requests); 8 sequences (50 steps) through the
+  and output changing between requests); 10 sequences (67 steps) through the
   real dispatcher, coordinator and controller wired as `Program.cs` wires
-  them over a scripted worker, recording each explicit reply, the helper
-  lines and the pause; 20 output names through
-  `WindowsThxActiveOutput.Classify`; and 14 preference files through
-  `UiPreferenceStore.LoadAsync`.
+  them over a scripted worker, recording each explicit or automatic reply,
+  the helper lines and the pause (including automatic reads and Connect
+  refused during a write pause, and Connect, discovery and a read without a
+  state, none of which pauses or resumes); 22 output names through
+  `WindowsThxActiveOutput.Classify`; and 24 preference files through
+  `UiPreferenceStore.LoadAsync`, including repeated members and malformed
+  other members.
 - `thx-application-profile-catalog.json`
   (`ThxAudioApplicationProfileCatalogNativeVectorTests`): every managed
   catalog row in ordinal order and `MaximumProfiles`. The Rust rows must equal
@@ -428,11 +438,15 @@ Service status lost during an automatic write pauses and nothing is
 replayed, while one lost during the read does not pause; a helper lost
 during an automatic write pauses until a confirmed explicit read, which does
 not replay the destination; an explicit read cancels the running
-application and resolves the uncertainty it left; stop and a source failure
+application and resolves the uncertainty it left; stop, a source failure, a
+sources thread that ends without reporting one and a fatal endpoint error
 retire the automation; a reset waits for the running application and loses
-to a newer manual request; and the preference poll and the foreground file
-name. The foreground sampler's tests in `openblade-platform-windows` run over
-a scripted desktop.
+to a newer manual request; a destination that changes during an uncertain
+application waits for an explicit read; an application canceled while it
+waits for the dispatcher is uncertain; a stale, unverified or reconnected
+Service status applies nothing; and the preference poll and the foreground
+file name. The foreground sampler's tests in `openblade-platform-windows`
+run over a scripted desktop.
 
 CI runs the role's tests alone (`session_native::thx_audio`,
 `session_native::thx_audio::automation`, `driver_trust`, `native_package`,
