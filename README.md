@@ -1,30 +1,54 @@
 <div align="center">
-  <img src="src/OpenBlade.Tray/Assets/Brand/OpenBlade.png" width="128" alt="OpenBlade">
-  <h1>OpenBlade</h1>
-  <p><strong>Control your Razer Blade without Razer Synapse.</strong></p>
-  <p>
-    <a href="https://github.com/OpenBladeProject/openblade-core/releases">Download</a>
-    ·
-    <a href="https://github.com/OpenBladeProject/openblade-docs">User guide</a>
-    ·
-    <a href="CHANGELOG.md">What's new</a>
-  </p>
+  <img src="docs/images/openblade-showcase.webp" width="100%" alt="OpenBlade — Dashboard and Lighting">
+  <h1>Control your Razer Blade without Synapse</h1>
+  <p>Set your fan speed, charging limit and keyboard lighting from the Windows tray.<br>
+  OpenBlade is free and open source. No account needed.</p>
+  <p><a href="https://github.com/OpenBladeProject/openblade-core/releases/latest/download/OpenBlade-Setup.exe"><img src="docs/images/download.svg" alt="Download for Windows" width="240"></a></p>
+  <p><a href="#supported-laptops">Check your model</a> &nbsp; · &nbsp; <a href="https://openblade.sh/">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">What’s new</a></p>
+  <p>English &nbsp; · &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="README.ru-RU.md">Русский</a></p>
 </div>
 
-English | [简体中文](README.zh-CN.md) | [Русский](README.ru-RU.md)
+<a id="features"></a>
 
-OpenBlade is a free Windows tray app for Razer Blade laptops. Adjust performance,
-fans, charging, lighting, display settings, and special keys without a Synapse
-account. Profiles switch automatically between plugged-in, low-power adapter, and battery
-power, and keep working when you close the window.
+## How will you use your Blade?
 
-| Dashboard | Lighting |
-| :---: | :---: |
-| <img src="docs/images/openblade-dashboard.png" alt="OpenBlade dashboard" width="410"> | <img src="docs/images/openblade-lighting.png" alt="OpenBlade lighting controls" width="410"> |
+**At your desk.** Set a charge limit for long days plugged in. For a quieter
+workspace, choose a low fan speed or draw your own fan curve.
+
+**In a game.** Give each game its own [profile](docs/application-profiles.md).
+Have OpenBlade turn on HDR, change the refresh rate and switch to your favorite
+[keyboard lighting](docs/images/openblade-lighting.png) when you start playing.
+
+**On battery.** Set Battery Saver to kick in when you unplug.
+Check the [dashboard](docs/images/openblade-dashboard.png) for power use
+and find apps keeping the NVIDIA GPU awake.
+
+OpenBlade remembers separate settings for full-power adapters, low-power
+adapters and battery power. Profiles switch automatically even when the window is closed.
+
+<details>
+<summary><strong>Explore more controls</strong></summary>
+
+- Choose a power mode, use automatic or fixed fan speeds and adjust NVIDIA GPU clock offsets.
+  Start HyperBoost on full-power AC with or without a cooling pad.
+- Check battery health, rearrange live readings and
+  [chart temperatures, fan speeds and battery use](docs/telemetry-and-battery-history.md).
+  Save readings to CSV or view Windows battery history.
+- Customize the lid logo, reactive keyboard effects and mute indicators.
+  Load Razer `.chroma` files or share `.oblight` presets.
+- Adjust display brightness, function keys and M1–M5 shortcuts on the Fn layer.
+- Set fan speeds and temperature curves on the [Razer Laptop Cooling Pad](docs/cooling-pad.md)
+  and sync its lighting with the keyboard. Pad support is experimental.
+
+</details>
 
 ## Supported laptops
 
-OpenBlade requires Windows 11 x64, version 24H2 or later.
+OpenBlade runs on **Windows 11 x64, version 24H2 or later**. It supports select
+Blade 14, 15, 16, 17, 18 and Pro 17 models. Available controls vary by model.
+
+<details>
+<summary><strong>See all 24 supported models by year</strong></summary>
 
 | Laptop | Model number |
 | --- | --- |
@@ -53,73 +77,62 @@ OpenBlade requires Windows 11 x64, version 24H2 or later.
 | Razer Blade Pro 17 (2019) | `RZ09-0287` |
 | Razer Blade Pro 17 (Late 2019) | `RZ09-0314` |
 
-OpenBlade shows the controls available on your model. See the
-[user guide](https://github.com/OpenBladeProject/openblade-docs) for compatibility and the
-[model support guide](docs/experimental-blade-support.md) for features and testing details.
+See [features and testing by model](docs/experimental-blade-support.md).
 
-On an unlisted Razer laptop, select **Help add support** in OpenBlade, save the
-identity report, and attach it to a
-[support request](https://github.com/OpenBladeProject/openblade-core/issues/new?template=device-support.yml).
+</details>
 
-## Features
+**Don’t see your Blade?** Select **Help add support** in OpenBlade, save the
+identity report and attach it to a [support request](https://github.com/OpenBladeProject/openblade-core/issues/new?template=device-support.yml).
 
-- Power modes, automatic or fixed fan speeds, custom fan curves, and NVIDIA GPU
-  clock offsets.
-- HyperBoost on full-power AC, with or without the Razer cooling pad.
-- [Razer Laptop Cooling Pad](docs/cooling-pad.md) fan targets, temperature curves,
-  lighting and keyboard lighting sync, with experimental support based on reviewed sources.
-- Charge limits, battery health, and separate settings for each
-  power source.
-- [Application profiles](docs/application-profiles.md) for exact game or app executables,
-  including HDR and separate overrides for each power source.
-- [Telemetry charts and local CSV recording](docs/telemetry-and-battery-history.md),
-  including Windows battery history.
-- Keyboard and lid-logo effects, reactive lighting, mute indicators,
-  and support for Razer `.chroma` files and shared `.oblight` presets.
-- Display profiles, brightness controls, function-row
-  behavior, and M1 to M5 shortcuts on the Fn layer.
-- Rearrange live sensor readouts and find apps keeping the NVIDIA
-  GPU awake.
+<a id="install"></a>
 
-Each Windows user has their own profiles and preferences, with profile import
-and export. The interface supports English, Simplified Chinese, and Russian.
-Update checks are optional, with Stable and Nightly channels.
+## Get started
 
-## Install
+1. Download **OpenBlade-Setup.exe** from the [latest release](https://github.com/OpenBladeProject/openblade-core/releases/latest).
+2. Double-click the file and choose **Install**. Setup asks for administrator
+   permission when needed and offers to install .NET 10 Desktop Runtime if it’s missing.
+3. Choose **Launch OpenBlade**. Open it again from the Windows tray.
 
-1. Download `OpenBlade-Setup.exe` from the
-   [latest release](https://github.com/OpenBladeProject/openblade-core/releases/latest).
-2. Double-click it and choose **Install**. Start it normally; setup asks for
-   administrator permission when needed.
-   If .NET 10 Desktop Runtime is missing, setup offers to download and install it.
-3. Choose **Launch OpenBlade** to open the tray app.
+<a id="using-it-with-synapse"></a>
 
-Uninstall through Windows Settings > Installed apps. You can keep your saved
-profiles or choose to remove them. Nightly test builds may be unsigned and
-trigger a Windows warning.
+<details>
+<summary><strong>Can I keep Synapse for my other Razer devices?</strong></summary>
 
-## Using it with Synapse
-
-OpenBlade works on its own. To keep Synapse for other Razer devices, see
+OpenBlade works on its own. To use both, check your model and follow the
 [Synapse Blade Blocker](https://github.com/OpenBladeProject/synapse-blade-blocker)
-for current model coverage and patch instructions.
-OpenBlade checks the patch before allowing shared use; see the
-[setup and coexistence notes](docs/synapse-blade-blocker.md).
+instructions. OpenBlade checks the patch before [running alongside Synapse](docs/synapse-blade-blocker.md).
 
-Core controls work without an additional driver. The native Windows brightness
-flyout on the Blade 16 (2025 and 2026) uses the model's own Razer driver when
-already installed. Without it, brightness keys use the OpenBlade flyout. See
-the [brightness driver guide](docs/razer-brightness-driver-package.md).
+</details>
 
-## Development
+<details>
+<summary><strong>Do I need extra drivers?</strong></summary>
 
-Start with the [developer guide](docs/developer-guide.md) for architecture,
-builds, tests, and hardware tooling. Contribution rules are in
-[AGENTS.md](AGENTS.md) and [VERSIONING.md](VERSIONING.md).
+Core controls work without extra drivers. On Blade 16 (2025 and 2026), the
+brightness keys show the Windows flyout if the [matching Razer driver](docs/razer-brightness-driver-package.md)
+is installed. Otherwise, they show OpenBlade’s flyout.
 
-Related repositories: [user documentation](https://github.com/OpenBladeProject/openblade-docs) and
-[branding](https://github.com/OpenBladeProject/openblade-branding).
+</details>
 
-## License
+<details>
+<summary><strong>Profiles, languages, updates and uninstalling</strong></summary>
 
-[GNU General Public License version 3 or later](LICENSE) (`GPL-3.0-or-later`).
+Each Windows user can save, import and export their own profiles. The interface
+supports English, Simplified Chinese and Russian.
+
+Update checks are optional. Choose Stable or Nightly. Nightly test builds may
+be unsigned and trigger a Windows warning.
+
+To uninstall, go to **Windows Settings → Apps → Installed apps**. You can
+keep or remove your saved profiles.
+
+</details>
+
+<a id="development"></a>
+
+## Contribute
+
+[Developer guide](docs/developer-guide.md) · [Contribution rules](AGENTS.md) · [Versioning](VERSIONING.md) · [Documentation](https://github.com/OpenBladeProject/openblade-docs) · [Brand assets](https://github.com/OpenBladeProject/openblade-branding)
+
+<a id="license"></a>
+
+[GNU General Public License v3 or later](LICENSE)
