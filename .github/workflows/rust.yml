@@ -377,6 +377,31 @@ jobs:
             cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
 
+      # The foreground watcher and the THX automation's foreground executable
+      # sampler run over a scripted desktop; no test installs a WinEvent hook
+      # or opens a process. Beside the default render output, the every-event
+      # notifier builds and tests with it.
+      - name: Test and lint the foreground watcher and executable sampler
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($features in @('foreground-watcher', 'foreground-watcher,default-render-output')) {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $samplerOutput = cargo test --locked -p openblade-platform-windows --features $features --target ${{ matrix.target }} --lib -- application::watcher::executables
+            $samplerExit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            $samplerOutput
+            if ($samplerExit -ne 0) {
+              throw "The foreground executable sampler failed with $features (exit $samplerExit)."
+            }
+            if (-not ($samplerOutput -match '^test result: ok\. [1-9]')) {
+              throw "No foreground executable sampler tests ran with $features."
+            }
+            cargo test --locked -p openblade-platform-windows --features $features --target ${{ matrix.target }}
+            cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
+          }
+
       # The keyboard input sink of the key-triggered lighting role: its
       # lifecycle, device filter and stop run over a scripted Win32 surface,
       # and no test creates a window or registers for Raw Input.
@@ -644,13 +669,15 @@ jobs:
           # Beside the function row too: the special keys and the function row
           # read the one Fn observer the performance shortcuts release.
           $performanceShortcutShared = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1,agent-performance-shortcut-v1')
-          # The THX audio endpoint, reads and explicit writes: the Audio.v2
-          # codec, dispatcher and server, admission over a scripted host, the
-          # driver API binding, and the helper client and command over scripted
-          # children and a stateful scripted vendor client, with the
-          # managed-recorded codec, dispatcher, helper and client vectors. Its
-          # tests start no process, open no pipe, load no vendor client and call
-          # no setter on a device.
+          # The THX audio endpoint, reads, explicit writes and automatic
+          # application profiles: the Audio.v2 codec, dispatcher and server,
+          # admission over a scripted host, the driver API binding, the helper
+          # client and command over scripted children and a stateful scripted
+          # vendor client, and the automation over a scripted helper and
+          # session, with the managed-recorded codec, dispatcher, helper, client
+          # and automation vectors. Its tests start no process, open no pipe,
+          # hook no window, read no Core Audio endpoint, load no vendor client
+          # and call no setter on a device.
           $agentThxAudio = @('openblade-windows-agent-candidate', 'agent-thx-audio-v1')
           # The read-only keyboard Driver mode alone, and beside every Service
           # write it can publish through. The lanes without it pin that their
@@ -954,6 +981,7 @@ jobs:
               # rides on: the driver API trust it binds packages with, both
               # package readers and the feature lifetime.
               ($agentThxAudio + 'session_native::thx_audio'),
+              ($agentThxAudio + 'session_native::thx_audio::automation'),
               ($agentThxAudio + 'driver_trust'),
               ($agentThxAudio + 'native_package'),
               ($agentThxAudio + 'feature_lifetime'),

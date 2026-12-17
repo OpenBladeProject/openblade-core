@@ -1,4 +1,4 @@
-# Native Agent THX audio (stage 2: reads and explicit writes)
+# Native Agent THX audio (stage 3: reads, explicit writes and application profiles)
 
 The managed Session Agent serves THX audio to the Tray over the current-user
 Audio IPC (`SessionAudioPipeServer`, pipe `OpenBlade.Session.Audio.v2`,
@@ -12,14 +12,19 @@ that carries the feature or the marker by name until a packaging stage admits
 it (the `WindowsNativeEpochTests` row covers the managed reader). No stage
 selects it yet.
 
-Stage 1 served discovery, Read and Connect. Stage 2 adds the five explicit
+Stage 1 served discovery, Read and Connect. Stage 2 added the five explicit
 typed writes the Tray sends, `setSpatial`, `setEqualizer`, `selectPreset`,
 `setEnhancement` and `applyApplicationProfile`, with managed's gate and
 outcomes, for exactly the stacks managed admits writes for: the V4 `rznb12`
 stack on RZ09-0581 and the V4 `rznb11` stack on RZ09-0528 and RZ09-0530. The
 Tray-facing Audio IPC is unchanged: no member, operation or protocol version
-is new, no firmware command is added, and nothing writes an audio setting on
-its own. See [THX audio](thx-audio.md) for the managed integration and its
+is new and no firmware command is added. Stage 3 adds managed's automatic
+application profiles: with the per-user THX integration preference on, the
+active power profile's application routing on, a known foreground executable
+and the exact recognized active Realtek output, the Agent applies that
+profile's settings for the foreground application through the same
+dispatcher and helper as the Tray's writes (see [Automatic application
+profiles](#automatic-application-profiles)). See [THX audio](thx-audio.md) for the managed integration and its
 model scope.
 
 Native paths, all under
@@ -32,7 +37,7 @@ Native paths, all under
 - `wire.rs`: managed `SessionAudioIpcCodec` (request parsing, response
   validation and the 64 KiB frame) and the typed messages.
 - `dispatcher.rs`: managed `SessionAudioRequestDispatcher` for explicit
-  requests: discovery is admission only, Read and Connect go to the helper
+  and automatic requests: discovery is admission only, Read and Connect go to the helper
   client, and a write passes the dispatcher's own checks before it becomes a
   helper request. The confirmed map and the write pause follow managed.
 - `admission.rs`, `admission/driver_api.rs`, `admission/windows.rs`: managed
@@ -54,13 +59,30 @@ Native paths, all under
   the Windows suppliers.
 - `profiles.rs`: managed `ThxAudioApplicationProfileCatalog` (231 rows,
   strictly ordinal, pinned to a recorded managed dump).
+- `operations.rs`: managed `DispatchAsync` and `RunAutomationAsync` around
+  the dispatcher: explicit requests and automatic applications hold it in
+  turn, and explicit requests pause and resume the automation.
+- `automation.rs` and `automation/`: `coordinator.rs` is managed
+  `ThxAudioAutomationCoordinator`, `controller.rs` managed
+  `SessionThxAudioAutomationController.ApplyCoreAsync`, `status.rs` the
+  status half of managed `Observe`, `output.rs` managed
+  `WindowsThxActiveOutput.Classify` and the foreground executable name,
+  `preference.rs` the integration preference read, and `windows.rs` the
+  Windows sources (the foreground thread, output watch, preference poll and
+  the session checks). Only `windows.rs` reads Windows.
 
 Shared platform code in `rust/crates/openblade-platform-windows`:
 `process_snapshot::visit_processes` is the one Toolhelp walker (it ends only
 on `ERROR_NO_MORE_FILES`), and `default_render_output` (feature
 `default-render-output`, over the crate's `core_audio` COM boundary that the
 lighting input adapters also use) is managed `WindowsThxActiveOutput`'s
-read-only default output observation.
+read-only default output observation; `default_render_output::watch` reports
+every endpoint change and every render multimedia or console default change
+for the automation. `application::watcher::ForegroundExecutables` (feature
+`foreground-watcher`) is the foreground hook of the native application
+reporter resampled for the automation: it reports the current foreground
+executable path once at start, on each foreground or desktop event and on
+request, and a newer notice supersedes an unpublished one.
 
 ## What this stage does
 
@@ -181,15 +203,94 @@ read-only default output observation.
   succeeds; Connect confirms but never clears the pause. A successful write
   keeps the previous `systemEffectsDisabled`, which only reads refresh.
 
+## Automatic application profiles
+
+Stage 3 ports managed `ServiceThxAudioAutomationLoop`,
+`ThxAudioAutomationCoordinator`, `SessionThxAudioAutomationController`,
+`WindowsThxForegroundSource` and the preference read, with their conditions,
+order, pause and reset:
+
+- **Status.** The Service status watcher hands every verified, fresh status
+  to the automation and marks it unavailable on a reconnect or a status that
+  fails verification, as managed `Observe` and `MarkUnavailable`. Settings
+  apply only with a verified device, writes not blocked, Active control, no
+  potential controller or controller-detection warning, the `thxAudio`
+  capability ReadWrite for the exact model's product (RZ09-0581 with
+  `rznb12`, RZ09-0528 and RZ09-0530 with `rznb11`), a power source that is
+  PluggedIn, Battery or UsbC and was not merely retained, and that power
+  profile's THX settings. A THX member the managed status codec refuses
+  (malformed or not well-formed settings in any of the three profiles, or a
+  malformed capability, model number or observation reason) withdraws the
+  settings, as managed's refused status does.
+- **Destination.** With the integration preference on, settings whose
+  application routing is on, a known foreground executable (its file name,
+  normalized; `ApplicationFrameHost.exe` and a blank name are unknown) and a
+  recognized active output, the destination is those settings, the first rule
+  for the executable ignoring ordinal case, the output and the executable.
+  Anything else withdraws the destination and cancels a running application.
+  The active output is the multimedia default render device on the exact
+  host's V4 profile whose name ends in `(Realtek Audio Jack)` (optionally
+  numbered); the built-in container is the speakers and any other container
+  the headphones.
+- **Coordinator.** At most one application runs. A changed destination waits
+  for the running one and is then applied once; foreground changes never
+  queue a history. A destination applied once is not applied again until it
+  changes or is withdrawn, and a failed or unavailable application is not
+  retried. An application that may have submitted a write without confirming
+  it (`Indeterminate`, including any fault after a possible submission)
+  pauses the automation.
+- **Application.** One application holds the dispatcher for its whole batch.
+  It reads the output through the automatic path, which never clears a write
+  pause and is refused while one holds. It stops `Unavailable` when the
+  readback has no voice clarity, lacks sound normalization the settings need,
+  or does not offer the rule's application profile and mode or the preset.
+  Then it sends only the writes whose readback differs: the application
+  profile (Immersive and Competitive rules) or the preset with its curve,
+  spatial audio (on for every rule, else the settings' switch), the equalizer
+  switch, voice clarity and, on the speakers, sound normalization. Before
+  every request it checks cancellation, the active input session, a fresh
+  read of the integration preference, the session again and that the active
+  output is still the target's. Each helper request keeps its own fresh
+  admission, both-endpoint read and readback.
+- **Explicit requests.** A Tray Read or write pauses the automation and
+  cancels its running application before it waits for the dispatcher. A
+  confirmed Read or write resumes it after the application it found running
+  has ended, without replaying the destination; a newer manual request keeps
+  it paused. Every explicit reply with a state reports the pause in
+  `applicationAutomationPaused`. Discovery and Connect do neither.
+- **Sources.** A foreground thread samples the foreground executable once at
+  start, on each foreground or desktop switch and whenever the default output
+  or any endpoint changes, and reports it with a fresh output read unless a
+  newer notice arrived meanwhile. The preference file
+  (`%LOCALAPPDATA%\OpenBlade\preferences.json`, `thxAudioIntegrationEnabled`)
+  is read freshly before every request and polled every second for the
+  coordinator. A missing, unreadable, oversized or malformed file, or a
+  member that is not a JSON boolean, is off.
+- **Stop.** Stop, a lost Origin, a fatal endpoint error or a source failure
+  ends the endpoint, waits for its started dispatch, then retires the
+  automation: the running application is canceled and awaited and nothing is
+  applied afterwards. The helper is then closed as in stage 2.
+
 ## Deliberate differences from managed
 
 - **Legacy THX is not served.** RZ09-0482, RZ09-0483 and RZ09-0484 pass host
   and controller admission and then report `LegacyComponentsUnavailable` with
   "This native Session Agent does not serve the legacy THX backend yet." Their
   profiles keep managed's `MutationAllowed`, but no request reaches a helper.
-- **No automation.** Nothing dispatches an automatic request, and
-  `applicationAutomationPaused` is always `false`. An application profile is
-  applied only by an explicit Tray request.
+- **Automation sources.** The automation reads only the camelCase status
+  members the Service writes. The preference read takes only
+  `thxAudioIntegrationEnabled`: managed falls back to its defaults, and so to
+  off, when any other member of the preference record is malformed, and the
+  native read does not; two members whose names differ only in case read as
+  off (managed takes the last). The file is polled every second by length and
+  write time instead of managed's directory watcher with its one-second
+  fallback; the controller still reads it freshly before every request. The
+  active input session also requires the console session, as the native
+  application reporter does, so the automation applies nothing in a remote
+  session where managed would. The foreground resolution is the native
+  application reporter's, which also rechecks the window owner, session and
+  process after the image read. Endpoint numbering in the output name is
+  matched in ASCII digits (`\d` also matches other Unicode digits in .NET).
 - **No base-audio proof.** Discovery never carries the `baseAudio`
   diagnostic proof. Managed attaches it on RZ09-0528, RZ09-0530 and
   RZ09-0581 from `WindowsThxBaseAudioAdmission` through the dispatcher's
@@ -273,6 +374,25 @@ Each vector file is recorded from the real managed code under
   read, a graceful close that falls back to termination, unconfirmed
   termination after a timeout and a crash, and start and containment
   failures.
+- `thx-audio-automation-vectors.json` (`ThxAudioAutomationNativeVectorTests`):
+  6 named settings as the Service status writes them; 35 statuses edited on
+  the wire and read through the managed status codec into a ready
+  coordinator (each admission condition, the model and product pairs, the
+  power sources, and settings the codec refuses); 12 coordinator sequences
+  (75 steps) through the real `ThxAudioAutomationCoordinator` over a scripted
+  controller (the opt-ins, foreground changes, name normalization, edited and
+  withdrawn settings, unretried failures, and the pause after an
+  indeterminate application or a manual request until a reset); 36
+  applications through the real `SessionThxAudioAutomationController` over a
+  scripted dispatch and session, recording every request frame and the
+  outcome (each write and skip, refusals, readback faults, failures before
+  and after a possible submission, cancellation, and the session, preference
+  and output changing between requests); 8 sequences (50 steps) through the
+  real dispatcher, coordinator and controller wired as `Program.cs` wires
+  them over a scripted worker, recording each explicit reply, the helper
+  lines and the pause; 20 output names through
+  `WindowsThxActiveOutput.Classify`; and 14 preference files through
+  `UiPreferenceStore.LoadAsync`.
 - `thx-application-profile-catalog.json`
   (`ThxAudioApplicationProfileCatalogNativeVectorTests`): every managed
   catalog row in ordinal order and `MaximumProfiles`. The Rust rows must equal
@@ -299,17 +419,37 @@ run them on the runner: the Toolhelp walk to its `ERROR_NO_MORE_FILES` end,
 and this process's parent and image. The shared pipe has a test that a second
 first-instance create of a name fails.
 
-CI runs the role's tests alone (`session_native::thx_audio`, `driver_trust`,
-`native_package`, `feature_lifetime`), checks the installed Agent build alone
-and beside every other Agent role, and lints both.
+The automation's own tests run the real dispatcher over a scripted helper
+and session: foreground churn during an application applies only the newest
+destination after it; the output or the preference changing before a write
+submits nothing and does not pause, and after a write pauses without replay;
+a withdrawn opt-in cancels the application and applying it again works; the
+Service status lost during an automatic write pauses and nothing is
+replayed, while one lost during the read does not pause; a helper lost
+during an automatic write pauses until a confirmed explicit read, which does
+not replay the destination; an explicit read cancels the running
+application and resolves the uncertainty it left; stop and a source failure
+retire the automation; a reset waits for the running application and loses
+to a newer manual request; and the preference poll and the foreground file
+name. The foreground sampler's tests in `openblade-platform-windows` run over
+a scripted desktop.
+
+CI runs the role's tests alone (`session_native::thx_audio`,
+`session_native::thx_audio::automation`, `driver_trust`, `native_package`,
+`feature_lifetime`), checks the installed Agent build alone and beside every
+other Agent role, and lints both. The foreground sampler runs with the
+platform crate's `foreground-watcher` feature, alone and beside
+`default-render-output`.
 
 ## Not validated
 
 Nothing in `admission/windows/host.rs` or `helper/windows.rs` has run on a
 laptop: the SetupAPI and configuration manager inventory, the SCM service
 binary, the helper process, its pipe, job and parent checks, the vendor client
-load and calls (the setters included), and the default output and
-`FxProperties` reads. The setter ABI follows managed `ThxAudioNativeAdapter`
+load and calls (the setters included), the default output and
+`FxProperties` reads, and the automation's Windows sources: the foreground
+hook and sampler, the output change notifications, the preference poll and
+the session checks. The setter ABI follows managed `ThxAudioNativeAdapter`
 (`SetProperty(device, id, value, type)` with a null type for a switch, and
 `SelectPreset(device, group, preset)`, cdecl, UTF-8, one-byte boolean
 result); no native setter has been called. RZ09-0528, RZ09-0530 and the
@@ -338,10 +478,22 @@ authorization for these reversible audio writes, needs to confirm:
    level by Read.
 4. If a write is indeterminate or a restoration cannot be confirmed, stop
    writing, Read, record the state and report it; do not repeat the write.
+5. Application profiles, after the baseline of step 2, with the THX
+   integration preference and one power profile's application routing on
+   and a rule for a test executable: bring that executable to the
+   foreground on the speakers and confirm by Read that exactly the rule's
+   settings were applied once; switch quickly between several applications
+   and confirm only the last one applies; plug in and remove headphones and
+   confirm the output follows the Realtek jack; confirm nothing applies with
+   the preference off, routing off, Synapse running, an unknown or hosted
+   (`ApplicationFrameHost`) foreground, another output or a locked or
+   switched desktop. Interrupt an application with a Tray change and confirm
+   the automation pauses until the Tray reads, then does not reapply. Stop
+   the Agent during an application and confirm nothing applies after it.
+   Restore the saved baseline with typed Tray writes and confirm it by Read.
 
 ## Later stages
 
-Profile automation, the legacy COM backend and the base-audio diagnostic
-proof are not implemented. Their seams are the dispatcher's explicit-only
-dispatch and `applicationAutomationPaused`, the legacy profiles' refusal in
-admission, and the dispatcher's discovery response for `baseAudio`.
+The legacy COM backend and the base-audio diagnostic proof are not
+implemented. Their seams are the legacy profiles' refusal in admission and
+the dispatcher's discovery response for `baseAudio`.
