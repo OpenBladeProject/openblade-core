@@ -62,6 +62,48 @@ pub enum Event {
     /// The Fn observer that the function row and the special keys share could
     /// not read the keyboard's Fn reports.
     FunctionKey(FunctionKeyNotice),
+    /// One performance-shortcut step failed, as managed's shortcut
+    /// composition reports its failures to the loop's error handler.
+    PerformanceShortcut(PerformanceShortcutNotice),
+}
+
+/// How a performance-shortcut step failed. Error kinds, Win32 codes and
+/// `ControlOperationStatus` values only: no notice carries a Service message.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum PerformanceShortcutNotice {
+    /// The Raw Input sink that reads the shortcuts could not start; Win32 code.
+    InputFailed(u32),
+    /// The Raw Input sink ended before it was stopped.
+    InputEnded,
+    /// A press could not be queued because the role is stopping.
+    QueueRejected,
+    /// The shortcut ended without its mode applied or confirmed.
+    Failed(ShortcutFailure),
+    /// The read-only refresh after an unconfirmed reply did not complete.
+    RefreshFailed(io::ErrorKind),
+    /// A preview request did not complete.
+    PreviewFailed(io::ErrorKind),
+    /// The Service answered a preview with this `ControlOperationStatus`.
+    PreviewRefused(u8),
+    /// The preview queue was full, so a press's preview was skipped.
+    PreviewOverflowed,
+    /// The Tray notification message could not be registered; Win32 code.
+    NotificationUnavailable(u32),
+    /// A Tray notification could not be posted; Win32 code.
+    NotificationNotDelivered(u32),
+}
+
+/// Why a performance shortcut failed.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum ShortcutFailure {
+    /// The selected mode could not be staged from the latest status.
+    NotStaged,
+    /// The request did not complete, or its reply was uncertain.
+    RequestFailed(io::ErrorKind),
+    /// The Service refused the request.
+    Refused,
+    /// The Service answered with `Failed`.
+    NotApplied,
 }
 
 /// The failed step of one Windows power-mode apply. Win32 codes only.

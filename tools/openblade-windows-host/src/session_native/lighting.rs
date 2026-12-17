@@ -4,8 +4,6 @@
 //! (AGENTS.md architecture rules 1 and 2).
 use std::io;
 
-use openblade_windows_host::reporter_pipe::Response;
-
 use crate::service_status::Snapshot;
 use crate::session_native::service_client::StatusUpdate;
 
@@ -54,12 +52,24 @@ pub(super) fn verified(
     feature = "agent-microphone-mute-v1"
 ))]
 pub(super) fn decode_reply(reply: &[u8], request_id: &str) -> io::Result<u8> {
-    status_of(Response::decode(reply, request_id)?)
+    status_of(openblade_windows_host::reporter_pipe::Response::decode(
+        reply, request_id,
+    )?)
 }
 
 /// The `ControlOperationStatus` of a decoded mutation reply; a refusal is an
-/// error.
-pub(super) fn status_of(response: Response) -> io::Result<u8> {
+/// error. The performance shortcuts read the message too
+/// (`Response::control_result`).
+#[cfg(any(
+    feature = "agent-lighting-policy-v1",
+    feature = "agent-lighting-input-v1",
+    feature = "agent-lighting-reactive-v1",
+    feature = "agent-microphone-mute-v1",
+    feature = "agent-special-keys-v1"
+))]
+pub(super) fn status_of(
+    response: openblade_windows_host::reporter_pipe::Response,
+) -> io::Result<u8> {
     response.mutation_status()?.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,

@@ -1,5 +1,5 @@
-//! The internal keyboard's Fn key: one observer that the function row and the
-//! special keys share.
+//! The internal keyboard's Fn key: one observer that the function row, the
+//! special keys and the performance shortcuts share.
 //!
 //! The keyboard reports Fn in its own function report (0x04) on the Fn-layer
 //! collection, never as a key. Managed reads it in `WindowsReactiveKeyboardSource`
@@ -19,8 +19,9 @@
 //! The subscription is one more subscriber of the platform crate's shared Raw
 //! Input sink, which keeps one registration for the process. It runs while any
 //! reader wants Fn: the special keys while their own sink is wanted, the
-//! function row while its hook is selected. Every reader reads this one state,
-//! so a build with both roles decodes each report once.
+//! function row while its hook is selected, the performance shortcuts while
+//! they run. Every reader reads this one state, so a build with several roles
+//! decodes each report once.
 //!
 //! Reads are one atomic load. A change is stored and handed to the listener
 //! (the function row's admission) under one short lock, so the listener sees
@@ -85,6 +86,8 @@ pub(in crate::session_native) enum Reader {
     FunctionRow = 1,
     #[cfg_attr(not(feature = "agent-special-keys-v1"), allow(dead_code))]
     SpecialKeys = 2,
+    #[cfg_attr(not(feature = "agent-performance-shortcut-v1"), allow(dead_code))]
+    PerformanceShortcut = 4,
 }
 
 type Listener = Box<dyn Fn(Option<bool>) + Send + Sync>;
@@ -131,8 +134,15 @@ impl FunctionKey {
         decode(self.state.load(Acquire))
     }
 
-    /// Fn is known to be held: what the special keys read.
-    #[cfg_attr(not(feature = "agent-special-keys-v1"), allow(dead_code))]
+    /// Fn is known to be held: what the special keys and the performance
+    /// shortcuts read.
+    #[cfg_attr(
+        not(any(
+            feature = "agent-special-keys-v1",
+            feature = "agent-performance-shortcut-v1"
+        )),
+        allow(dead_code)
+    )]
     pub(in crate::session_native) fn pressed(&self) -> bool {
         self.read() == Some(true)
     }
@@ -183,9 +193,16 @@ impl FunctionKey {
     }
 
     /// Managed `FunctionKeyObservation.AssumeReleased` from outside the
-    /// subscription: the function row's Driver-mode resets. Fn stays unknown
-    /// while no subscription runs.
-    #[cfg_attr(not(feature = "agent-function-row-v1"), allow(dead_code))]
+    /// subscription: the function row's Driver-mode resets and the
+    /// performance shortcuts' `ResetFunctionPInput`. Fn stays unknown while no
+    /// subscription runs.
+    #[cfg_attr(
+        not(any(
+            feature = "agent-function-row-v1",
+            feature = "agent-performance-shortcut-v1"
+        )),
+        allow(dead_code)
+    )]
     pub(in crate::session_native) fn assume_released(&self) {
         let inner = self.inner();
         if inner.running {

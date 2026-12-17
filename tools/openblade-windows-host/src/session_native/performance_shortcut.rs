@@ -1,0 +1,229 @@
+//! Selected installed performance-shortcut role: the physical performance
+//! shortcuts of managed `WindowsReactiveKeyboardSource` and
+//! `ServiceReactiveLightingLoop`. The RZ09-0581 (`02E0`) performance button
+//! and Fn+P and the RZ09-0528 (`02C6`) Fn+P select the next performance preset
+//! from the latest verified status and stage it as the typed requests the
+//! Service already serves (AGENTS.md architecture rules 1 and 2). It touches
+//! no hardware.
+//!
+//! The parts:
+//! - `input`: the Raw Input sink and the two models' decoders, each routed by
+//!   the exact keyboard the sink classified; Fn is the Agent's one observer
+//!   (`function_key`).
+//! - `status`: what a verified status says, decoded once per status.
+//! - `composition`: managed's chain, coalescing, previews, sends, refresh
+//!   and notifications, over a Service port.
+//! - `wire` and `notify`: the requests and the Tray notification.
+//! - this module: the role. Its Service transport runs on its own thread with
+//!   one report channel for the sends and one for the previews, so a preview
+//!   never waits behind an override.
+use std::{io, sync::Arc, time::Duration};
+
+use openblade_domain::performance_shortcut::{input::Source, pump::QUIET_PERIOD_MS};
+use openblade_platform_windows::agent_diagnostics::{Event, record};
+use openblade_windows_host::reporter_pipe::Response;
+use tokio::{
+    sync::{mpsc, watch},
+    time::{Instant, timeout},
+};
+
+use super::{
+    feature_lifetime::stopped,
+    function_key::{self, FunctionKey},
+    lighting::verified,
+    origin_error,
+    scm_peer::WindowsInstalledServiceAuthority,
+    service_client::{self, REPORT_REPLY_BUDGET, ReportChannel, StatusUpdate},
+    transport_thread, verify_origin,
+};
+use crate::service_status::random_guid;
+use composition::{Answer, Preview, Service};
+
+mod composition;
+mod input;
+mod notify;
+mod status;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+pub(crate) use composition::Shortcuts;
+pub(crate) use input::M4Override;
+pub(crate) use notify::Notifier;
+pub(crate) use status::Status;
+
+/// How long a stop waits for the previews it cleared, as managed's last
+/// clears run while its client closes.
+const STOP_DRAIN: Duration = Duration::from_secs(2);
+
+/// The composition and its preview queue, for the installed monitor.
+pub(crate) fn create(function_key: Arc<FunctionKey>) -> (Arc<Shortcuts>, mpsc::Receiver<Preview>) {
+    Shortcuts::new(
+        QUIET_PERIOD_MS,
+        Notifier::current_user(record),
+        function_key,
+        Box::new(|notice| record(Event::PerformanceShortcut(notice))),
+    )
+}
+
+/// Hand a verified, fresh status to the composition. A reconnect, and a
+/// status that fails verification, reset the Fn+P input and withdraw the
+/// RZ09-0528 admission; the failure then ends the watcher with its error.
+pub(crate) fn publish_status(
+    shortcuts: &Shortcuts,
+    update: &StatusUpdate,
+    verify: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    let snapshot = verified(update, verify);
+    shortcuts.observe(match &snapshot {
+        Ok(Some(snapshot)) => Some(Status::decode(&snapshot.performance_shortcut())),
+        Ok(None) | Err(_) => None,
+    });
+    snapshot.map(drop)
+}
+
+/// The installed role.
+pub(in crate::session_native) async fn run(
+    origin: Arc<crate::loaded_origin::Origin>,
+    stop: watch::Receiver<bool>,
+    shortcuts: Arc<Shortcuts>,
+    queued: mpsc::Receiver<Preview>,
+    function_key: Arc<FunctionKey>,
+    m4_override: Option<M4Override>,
+) -> io::Result<()> {
+    verify_origin(&origin)?;
+    let session = service_client::request_id_text(random_guid()?)?;
+    let input = {
+        let (shortcuts, mut stop) = (Arc::clone(&shortcuts), stop.clone());
+        let gate = Arc::clone(&shortcuts.gate);
+        async move {
+            let publish = {
+                let shortcuts = Arc::clone(&shortcuts);
+                Arc::new(move |source: Source| shortcuts.queue(source))
+            };
+            input::supervise(
+                function_key::Windows,
+                &gate,
+                &function_key,
+                m4_override,
+                publish,
+                &mut stop,
+                |notice| record(Event::PerformanceShortcut(notice)),
+            )
+            .await
+        }
+    };
+    let transport = transport_thread::host("OpenBlade performance shortcuts", move || {
+        transport(origin, stop, shortcuts, queued, session)
+    });
+    let (input, transport) = tokio::join!(input, transport);
+    transport.and(input)
+}
+
+async fn transport(
+    origin: Arc<crate::loaded_origin::Origin>,
+    mut stop: watch::Receiver<bool>,
+    shortcuts: Arc<Shortcuts>,
+    mut queued: mpsc::Receiver<Preview>,
+    session: String,
+) -> io::Result<()> {
+    let authority =
+        WindowsInstalledServiceAuthority::from_agent(Arc::clone(&origin)).map_err(origin_error)?;
+    let mut sends_channel = ReportChannel::new(Some(&authority));
+    let mut previews_channel = ReportChannel::new(Some(&authority));
+    // A Service that is not running yet is acquired again by the first request.
+    let _ = sends_channel.prime();
+    let _ = previews_channel.prime();
+    let mut sends = Installed {
+        channel: &mut sends_channel,
+        session: &session,
+    };
+    let mut previews = Installed {
+        channel: &mut previews_channel,
+        session: &session,
+    };
+    serve(
+        &shortcuts,
+        &mut queued,
+        &mut sends,
+        &mut previews,
+        &|| verify_origin(&origin),
+        &mut stop,
+    )
+    .await
+}
+
+/// Send presses and previews until `stop` or a failed `verify`, then cancel
+/// the pending press and send the clears that leaves, for at most
+/// [`STOP_DRAIN`]. A send the stop interrupts is dropped, never resent.
+async fn serve(
+    shortcuts: &Shortcuts,
+    queued: &mut mpsc::Receiver<Preview>,
+    sends: &mut impl Service,
+    previews: &mut impl Service,
+    verify: &impl Fn() -> io::Result<()>,
+    stop: &mut watch::Receiver<bool>,
+) -> io::Result<()> {
+    let result = tokio::select! {
+        biased;
+        () = stopped(stop) => Ok(()),
+        result = shortcuts.sends(sends, verify) => result,
+        () = shortcuts.previews(queued, previews, false) => Ok(()),
+    };
+    shortcuts.stop();
+    let _ = timeout(STOP_DRAIN, shortcuts.previews(queued, previews, true)).await;
+    result
+}
+
+struct Installed<'a, 'b> {
+    channel: &'a mut ReportChannel<'b>,
+    session: &'a str,
+}
+
+impl Installed<'_, '_> {
+    /// One request over the held generation, which verifies again for it.
+    async fn send(&mut self, (request_id, payload): wire::Request) -> io::Result<Answer> {
+        let reply = self
+            .channel
+            .exchange_on(
+                &payload,
+                || Ok(Instant::now() + REPORT_REPLY_BUDGET),
+                service_client::connect_installed,
+                service_client::installed_peer,
+            )
+            .await?;
+        Ok(
+            match Response::decode(&reply, &request_id)?.control_result()? {
+                Ok((status, message)) => Answer::Result(status, message),
+                Err(error) => Answer::Refused(error),
+            },
+        )
+    }
+}
+
+impl Service for Installed<'_, '_> {
+    async fn set_override(&mut self, value: &wire::Override) -> io::Result<Answer> {
+        self.send(wire::set_override(random_guid()?, value)?).await
+    }
+
+    async fn cycle(&mut self, source: Source) -> io::Result<Answer> {
+        self.send(wire::cycle(random_guid()?, source)?).await
+    }
+
+    /// The installed Service authority does not attest that its
+    /// observation path reads performance (`InstalledObservationAuthority`),
+    /// so the Agent cannot ask for a fresh readback: managed's refresh that
+    /// failed, after which nothing confirms an unconfirmed reply.
+    async fn refresh(&mut self) -> io::Result<Status> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the installed Service offers the Agent no performance readback",
+        ))
+    }
+
+    async fn preview(&mut self, generation: i64, preset: Option<i32>) -> io::Result<Answer> {
+        let session = self.session;
+        self.send(wire::preview(random_guid()?, session, generation, preset)?)
+            .await
+    }
+}

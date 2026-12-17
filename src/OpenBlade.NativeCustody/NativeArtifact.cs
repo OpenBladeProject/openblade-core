@@ -264,6 +264,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // feature and its capability marker are refused by name (docs/windows-native-agent-special-keys.md).
         if (features.Contains("agent-special-keys-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-special-keys-v1" or "session-special-keys-v1"))
         { throw new InvalidDataException("The special keys are not admitted for packaging."); }
+        // The performance shortcuts stage a performance override for a key press as typed Service requests. No stage
+        // selects them yet, so the feature and its capability marker are refused by name
+        // (docs/windows-native-agent-performance-shortcut.md).
+        if (features.Contains("agent-performance-shortcut-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-performance-shortcut-v1" or "session-performance-shortcut-v1"))
+        { throw new InvalidDataException("The performance shortcuts are not admitted for packaging."); }
         if (agentWrite && !agentDisplay) { throw new InvalidDataException("Brightness write requires the display query contract."); }
         if (agentHdr && !agentDisplay) { throw new InvalidDataException("HDR write requires the display query contract."); }
         if (agentRefresh && !agentDisplay) { throw new InvalidDataException("Refresh-rate write requires the display query contract."); }

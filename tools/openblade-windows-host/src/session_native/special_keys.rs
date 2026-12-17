@@ -45,7 +45,7 @@ use super::{
 };
 use crate::service_status::random_guid;
 use plan::{Plan, plan};
-use source::{Bound, DiskFile, File, Outcome, Poller};
+use source::{DiskFile, File, Outcome, Poller};
 
 mod bindings;
 mod feed;
@@ -58,6 +58,23 @@ mod tests;
 mod wire;
 
 pub(crate) use feed::Feed;
+pub(crate) use source::Bound;
+
+/// Whether the special keys publish an M4 press of `device` now: the status
+/// admits M4 for that model and a binding or the model overrides it. Managed
+/// `ProcessHid` ends such a packet before the RZ09-0581 performance decoder.
+#[cfg(feature = "agent-performance-shortcut-v1")]
+pub(crate) fn overrides_m4(
+    feed: Arc<Feed>,
+    bound: Arc<Bound>,
+) -> impl Fn(openblade_domain::function_row::Device) -> bool + Send + Sync {
+    use openblade_domain::special_keys::Slot;
+    move |device| {
+        feed.device() == Some(device)
+            && feed.admits(Slot::M4)
+            && input::overrides(Some(device), Slot::M4, &bound)
+    }
+}
 
 /// Managed `UiPreferenceStore.DefaultPath`.
 const DIRECTORY: &str = "OpenBlade";
@@ -91,13 +108,13 @@ pub(in crate::session_native) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
     feed: Arc<Feed>,
+    bound: Arc<Bound>,
     function_key: Arc<super::function_key::FunctionKey>,
 ) -> io::Result<()> {
     verify_origin(&origin)?;
     let path = super::user_environment::local_app_data()?
         .join(DIRECTORY)
         .join(PREFERENCES);
-    let bound = Arc::new(Bound::default());
     // The reader ends with the transport as well as with the Agent: a role
     // that ended on its own must not leave a thread polling.
     let (retire, retired) = watch::channel(false);
