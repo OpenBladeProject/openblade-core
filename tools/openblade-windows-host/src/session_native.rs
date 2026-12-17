@@ -38,6 +38,10 @@ mod installed_monitor;
 #[cfg_attr(test, allow(dead_code))]
 // The production sources are built only by the non-test installed monitor.
 mod lighting;
+#[cfg(feature = "agent-performance-shortcut-v1")]
+#[cfg_attr(test, allow(dead_code, unused_imports))]
+// The production role is built only by the non-test installed monitor.
+mod performance_shortcut;
 #[cfg(openblade_display_write)]
 mod power_admission;
 #[cfg(feature = "agent-power-mode-automation-v1")]

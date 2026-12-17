@@ -136,6 +136,21 @@ impl Response {
             _ => Err(invalid()),
         }
     }
+
+    /// `mutation_status` with the message: the result's status and message,
+    /// or the refusal's error, which managed's client throws with.
+    pub fn control_result(self) -> io::Result<Result<(u8, String), String>> {
+        if self.status.is_some() {
+            return Err(invalid());
+        }
+        match (self.success, self.result, self.error) {
+            (true, Some(result), None) if self.error_code.is_none() && result.status <= 3 => {
+                Ok(Ok((result.status, result.message)))
+            }
+            (false, None, Some(error)) if !error.trim().is_empty() => Ok(Err(error)),
+            _ => Err(invalid()),
+        }
+    }
 }
 
 pub async fn send(mut pipe: NamedPipeClient, payload: &[u8]) -> io::Result<NamedPipeClient> {

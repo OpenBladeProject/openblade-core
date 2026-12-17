@@ -120,6 +120,20 @@ pub(super) fn run(
         // presses on a reconnect.
         #[cfg(feature = "agent-special-keys-v1")]
         let special_keys = Arc::new(super::special_keys::Feed::default());
+        #[cfg(feature = "agent-special-keys-v1")]
+        let special_key_bindings = Arc::new(super::special_keys::Bound::default());
+        // The performance shortcuts read the same statuses: the latest selects the
+        // next preset, and a reconnect or a changed control access or power source
+        // resets the Fn+P input. Their pending press survives both, as managed's
+        // does. Their feature builds the special keys, whose overridden M4 press
+        // is theirs, as in managed's one source.
+        #[cfg(feature = "agent-performance-shortcut-v1")]
+        let (performance_shortcuts, performance_previews) =
+            super::performance_shortcut::create(function_key.clone());
+        #[cfg(feature = "agent-performance-shortcut-v1")]
+        let performance_m4: super::performance_shortcut::M4Override = Arc::new(
+            super::special_keys::overrides_m4(special_keys.clone(), special_key_bindings.clone()),
+        );
         let canceled = async {
             let result = async {
                 loop {
@@ -149,11 +163,19 @@ pub(super) fn run(
                 // Special keys first: it is the role that can still start a Service
                 // request for a press the previous status admitted, so an unverified
                 // status must withdraw its admission before an earlier role's error
-                // ends the chain.
+                // ends the chain. Its error is returned at once, so with it built no
+                // later role, the performance shortcuts included, sees an unverified
+                // status: the watcher ends instead, and every role ends with it.
                 #[cfg(feature = "agent-special-keys-v1")]
                 super::special_keys::publish_status(&special_keys, &update, || {
                     super::verify_origin(&origin)
                 })?;
+                #[cfg(feature = "agent-performance-shortcut-v1")]
+                super::performance_shortcut::publish_status(
+                    &performance_shortcuts,
+                    &update,
+                    || super::verify_origin(&origin),
+                )?;
                 #[cfg(feature = "agent-application-reporter-v1")]
                 super::application::publish_status(&profiles, &update, || {
                     super::verify_origin(&origin)
@@ -355,7 +377,18 @@ pub(super) fn run(
                     origin.clone(),
                     feature_stop,
                     special_keys.clone(),
+                    special_key_bindings.clone(),
                     function_key.clone(),
+                )
+            }));
+            #[cfg(feature = "agent-performance-shortcut-v1")]
+            features.push(feature(|feature_stop| {
+                super::performance_shortcut::run(
+                    origin.clone(),
+                    feature_stop,
+                    performance_shortcuts.clone(),
+                    performance_previews,
+                    performance_m4.clone(),
                 )
             }));
             #[cfg(openblade_agent_function_key)]

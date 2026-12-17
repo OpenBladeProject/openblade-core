@@ -1120,6 +1120,20 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The performance shortcuts stage a performance override for a key press
+    // as typed Service requests. No stage selects them yet, so they are
+    // refused by feature and marker
+    // (docs/windows-native-agent-performance-shortcut.md).
+    const AGENT_PERFORMANCE_SHORTCUT: &str = "agent-performance-shortcut-v1";
+    const AGENT_PERFORMANCE_SHORTCUT_MARKER: &str = "session-performance-shortcut-v1";
+    if has(AGENT_PERFORMANCE_SHORTCUT)
+        || value.split(',').any(|capability| {
+            capability == AGENT_PERFORMANCE_SHORTCUT
+                || capability == AGENT_PERFORMANCE_SHORTCUT_MARKER
+        })
+    {
+        return Err(deny());
+    }
     if (agent_write || agent_hdr || agent_refresh || agent_color) && !agent_display {
         return Err(deny());
     }

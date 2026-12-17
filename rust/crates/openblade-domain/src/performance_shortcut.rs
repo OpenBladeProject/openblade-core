@@ -2,6 +2,14 @@
 //! performance shortcut selects. The caller admits the physical supply, the
 //! explicit action and the model's preset set; this neither classifies an
 //! adapter nor reads saved intent.
+//!
+//! The Agent's physical shortcuts add three parts: `input`, the two models'
+//! edge decoders; `chain`, the Agent-side composition of a press; and
+//! `pump`, the quiet-period coalescing of presses.
+
+pub mod chain;
+pub mod input;
+pub mod pump;
 
 /// Which managed cycle applies: `GetCycle` for a classified external source
 /// (PluggedIn or UsbC) or Battery, and `GetOrdinaryCycle` for external power

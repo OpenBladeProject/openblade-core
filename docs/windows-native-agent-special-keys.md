@@ -187,8 +187,9 @@ overrides. Nothing else queues a press.
 
 - **The default Fn+P and function-row inputs of the RZ09-0581.** The Raw HID
   decoders that publish the performance shortcut, the default Game mode and
-  microphone keys, and the function row are other roles'. Only the five special
-  keys are decoded here.
+  microphone keys, and the function row are other roles'. The performance
+  shortcut is [its own role](windows-native-agent-performance-shortcut.md).
+  Only the five special keys are decoded here.
 - **Local actions.** Every action that is not a Service request is a known gap
   and fails with a fixed notice, with no effect, as a managed effect that throws
   does: typed shortcuts and text, mouse, media keys, launching an application
@@ -229,8 +230,11 @@ overrides. Nothing else queues a press.
   session change or a resume releases it.
   Managed's special-key Fn ignores a short report and is never invalidated or
   reset (`SpecialKeyRawInput`). With the function row built too, a status that
-  does not confirm Driver mode active also releases it, which only lets keys
-  through.
+  does not confirm Driver mode active also releases it. With the performance
+  shortcuts built (their feature always builds this role), so does every one
+  of their `ResetFunctionPInput` points: that status, a changed control access
+  or power source, an unverified status and a reconnect. A release while Fn is
+  held only lets keys through until the next function report.
 - The hook is installed only while a key it could swallow is admitted and
   overridden. Managed keeps its hook for the life of its source.
 - The hook health check ignores a miss within a second of the last

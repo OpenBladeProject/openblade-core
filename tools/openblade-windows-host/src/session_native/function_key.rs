@@ -1,5 +1,7 @@
 //! The internal keyboard's Fn key: one observer that the function row and the
-//! special keys share.
+//! special keys share. The performance shortcuts read their own Fn, as
+//! managed's do, and only release this one where managed resets its
+//! `FunctionKeyObservation`.
 //!
 //! The keyboard reports Fn in its own function report (0x04) on the Fn-layer
 //! collection, never as a key. Managed reads it in `WindowsReactiveKeyboardSource`
@@ -183,9 +185,16 @@ impl FunctionKey {
     }
 
     /// Managed `FunctionKeyObservation.AssumeReleased` from outside the
-    /// subscription: the function row's Driver-mode resets. Fn stays unknown
-    /// while no subscription runs.
-    #[cfg_attr(not(feature = "agent-function-row-v1"), allow(dead_code))]
+    /// subscription: the function row's Driver-mode resets and the
+    /// performance shortcuts' `ResetFunctionPInput`. Fn stays unknown while no
+    /// subscription runs.
+    #[cfg_attr(
+        not(any(
+            feature = "agent-function-row-v1",
+            feature = "agent-performance-shortcut-v1"
+        )),
+        allow(dead_code)
+    )]
     pub(in crate::session_native) fn assume_released(&self) {
         let inner = self.inner();
         if inner.running {

@@ -117,6 +117,10 @@ fn main() {
         ("agent-lighting-reactive-v1", "session-lighting-reactive-v1"),
         ("agent-microphone-mute-v1", "session-microphone-mute-v1"),
         ("agent-special-keys-v1", "session-special-keys-v1"),
+        (
+            "agent-performance-shortcut-v1",
+            "session-performance-shortcut-v1",
+        ),
     ]
     .into_iter()
     .filter_map(|(feature, marker)| has(feature).then_some(marker))

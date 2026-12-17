@@ -29,8 +29,12 @@ const ALLOWED: &[&str] = &[
     "service_status/lighting_policy.rs",
     "service_status/microphone_mute.rs",
     "service_status/one_shot.rs",
+    "service_status/performance_shortcut.rs",
     "session_native/lighting/input/status.rs",
     "session_native/lighting/microphone/status.rs",
+    // Managed selects no preset from a writes-blocked status and leaves the
+    // choice to the Service.
+    "session_native/performance_shortcut/status.rs",
     "windows/scm/installed/mailbox_read.rs",
     "windows/scm/installed/status_source.rs",
     "windows/scm/installed/battery_mutation.rs",

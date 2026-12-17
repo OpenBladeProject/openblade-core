@@ -711,7 +711,11 @@ fn observe_before_deadline(snapshot: Snapshot, deadline: Instant) -> io::Result<
 
 /// The hyphenated text of a typed request's id. Managed `IpcMessageCodec`
 /// refuses an empty one.
-#[cfg(any(feature = "agent-function-row-v1", feature = "agent-special-keys-v1"))]
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-special-keys-v1",
+    feature = "agent-performance-shortcut-v1"
+))]
 pub(super) fn request_id_text(id: [u8; 16]) -> io::Result<String> {
     if id == [0; 16] {
         return Err(io::Error::new(

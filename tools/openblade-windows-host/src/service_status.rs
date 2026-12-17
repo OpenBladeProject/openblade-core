@@ -56,6 +56,9 @@ mod lighting_reactive;
 #[cfg(feature = "agent-microphone-mute-v1")]
 #[path = "service_status/microphone_mute.rs"]
 mod microphone_mute;
+#[cfg(feature = "agent-performance-shortcut-v1")]
+#[path = "service_status/performance_shortcut.rs"]
+mod performance_shortcut;
 #[cfg(feature = "agent-special-keys-v1")]
 #[path = "service_status/special_keys.rs"]
 mod special_keys;
@@ -65,6 +68,8 @@ pub(crate) use lighting_ops::AMBIENT_HOLES;
 pub(crate) use lighting_reactive::LightingReactiveFields;
 #[cfg(feature = "agent-microphone-mute-v1")]
 pub(crate) use microphone_mute::MicrophoneMuteFields;
+#[cfg(feature = "agent-performance-shortcut-v1")]
+pub(crate) use performance_shortcut::PerformanceShortcutFields;
 #[cfg(feature = "agent-special-keys-v1")]
 pub(crate) use special_keys::SpecialKeyFields;
 
@@ -2461,7 +2466,10 @@ impl Snapshot {
     /// or any other value is unknown, never a guessed confirmation, as managed
     /// `SetDriverModeUnknown` treats a missing readback. An unverified status
     /// is unknown too, as managed `ServiceReactiveLightingLoop` resets it.
-    #[cfg(feature = "agent-function-row-v1")]
+    #[cfg(any(
+        feature = "agent-function-row-v1",
+        feature = "agent-performance-shortcut-v1"
+    ))]
     pub(crate) fn keyboard_driver_mode_active(&self) -> Option<bool> {
         if !self.device_verified {
             return None;
@@ -2520,6 +2528,7 @@ impl Snapshot {
     #[cfg(any(
         feature = "agent-function-row-v1",
         feature = "agent-lighting-reactive-v1",
+        feature = "agent-performance-shortcut-v1",
         feature = "agent-special-keys-v1",
         feature = "service-thermal-convergence-v1"
     ))]
