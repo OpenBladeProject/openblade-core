@@ -274,6 +274,4 @@ pub(super) fn resolve(executable_name: &str, mode: ApplicationMode) -> Option<&'
 }
 
 #[cfg(test)]
-pub(super) fn rows() -> &'static [Row] {
-    PROFILES
-}
+mod tests;
