@@ -274,10 +274,16 @@ pub struct WindowsHook {
 }
 
 impl WindowsHook {
-    pub fn has_suppressed_keys(&self) -> bool {
+    /// Keys whose press was suppressed and whose release is still owed.
+    pub fn suppressed_keys(&self) -> usize {
         self.keys
             .iter()
-            .any(|press| matches!(press, Press::Suppressed { .. }))
+            .filter(|press| matches!(press, Press::Suppressed { .. }))
+            .count()
+    }
+
+    pub fn has_suppressed_keys(&self) -> bool {
+        self.suppressed_keys() != 0
     }
 
     pub fn has_active_keys(&self) -> bool {

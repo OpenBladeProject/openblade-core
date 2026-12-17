@@ -23,7 +23,9 @@ mod native;
 mod tests;
 
 const ACTION_CAPACITY: usize = 32;
-/// One pending release per row key: repeats never take these slots.
+/// One pending release per row key: repeats never take these slots, and a
+/// press is admitted only while every suppressed key keeps one (see
+/// `FunctionRowHook::has_release_room`).
 const ROW_KEYS: usize = 12;
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
 static OWNED: AtomicBool = AtomicBool::new(false);
@@ -376,9 +378,19 @@ pub struct FunctionRowHook {
     /// pending, so repeats behind a slow action leave room for a release of
     /// every row key.
     repeat_limit: usize,
+    capacity: usize,
 }
 
 impl FunctionRowHook {
+    /// A fresh press is admitted only while the slots left after its own
+    /// delivery still cover a release for every key it leaves suppressed
+    /// (`policy`'s count after the press). Taps of other keys behind a slow
+    /// action therefore cannot take the slot a held key's release needs.
+    fn has_release_room(&self, policy: &WindowsHook) -> bool {
+        let pending = self.shared.pending.load(SeqCst);
+        self.capacity.saturating_sub(pending + 1) >= policy.suppressed_keys()
+    }
+
     pub fn new() -> (Self, HookControl, HookActions) {
         Self::with_capacity(ACTION_CAPACITY)
     }
@@ -394,6 +406,7 @@ impl FunctionRowHook {
                 shared: Arc::clone(&shared),
                 sender,
                 repeat_limit: capacity.saturating_sub(ROW_KEYS),
+                capacity,
             },
             HookControl(Arc::clone(&shared)),
             HookActions(receiver, shared),
@@ -525,7 +538,22 @@ impl Callback {
         // Commit a new suppression only after queuing all its actions. A stale
         // release and the new down must succeed or fail as one batch.
         let mut candidate = self.policy.clone();
-        let decision = candidate.handle(stroke, was_down, observation);
+        let mut decision = candidate.handle(stroke, was_down, observation);
+        if decision
+            .event
+            .is_some_and(|event| event.phase == Phase::Down)
+            && !self.hook.has_release_room(&candidate)
+        {
+            // No room to owe another release: this press passes unsuppressed,
+            // as one whose action cannot be performed does, so no release
+            // already owed is dropped for it and nothing is lost.
+            candidate = self.policy.clone();
+            let refused = Observation {
+                performable: Actions::NONE,
+                ..observation
+            };
+            decision = candidate.handle(stroke, was_down, refused);
+        }
         let events = [decision.stale_release, decision.event];
         if events.iter().all(Option::is_none) {
             self.policy = candidate;

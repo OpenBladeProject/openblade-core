@@ -317,24 +317,77 @@ fn stale_release_is_delivered_before_replacement_down() {
 }
 
 #[test]
-fn saturation_passes_fresh_press_and_keeps_lost_release_visible() {
+fn a_press_without_room_for_its_release_passes_and_nothing_is_lost() {
     static SLOT: AtomicBool = AtomicBool::new(false);
-    let (hook, control, actions) = FunctionRowHook::with_capacity(1);
+    let (hook, control, actions) = FunctionRowHook::with_capacity(2);
     let mut messages = Fake::new(|callback: &mut Callback, now| {
         assert!(callback.route(key(0x3c, true), false, now));
-        assert!(!callback.route(key(0x3d, true), false, now)); // Rejected batch.
+        // One slot is left and the held key's release is owed it.
+        assert!(!callback.route(key(0x3d, true), false, now));
         assert!(!callback.route(key(0x3d, false), false, now));
         assert!(callback.route(key(0x3c, false), false, now));
+        control.stop();
         Ok(true)
     });
     control.publish(ACTIVE, messages.now + Duration::from_secs(1));
     assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
-    expect_actions(actions, &[]);
-    assert!(control.needs_recovery(Recovery::DeliveryLost));
-    assert!(control.needs_recovery(Recovery::ReleaseLost));
-    assert!(!control.needs_recovery(Recovery::OutputUncertain));
-    assert!(!control.retired_cleanly());
-    assert!(SLOT.load(SeqCst));
+    expect_actions(
+        actions,
+        &[
+            (Action::VolumeDown, Phase::Down),
+            (Action::VolumeDown, Phase::Up),
+        ],
+    );
+    assert!(!control.needs_recovery(Recovery::DeliveryLost));
+    assert!(!control.needs_recovery(Recovery::ReleaseLost));
+    assert!(control.retired_cleanly());
+}
+
+#[test]
+fn taps_of_other_keys_behind_a_slow_action_never_take_a_held_keys_release() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let (hook, control, mut actions) = FunctionRowHook::new();
+    let mut ran = Vec::new();
+    let mut refused = false;
+    let mut pumps = 0;
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        pumps += 1;
+        if pumps == 1 {
+            assert!(callback.route(key(0x44, true), false, now));
+            assert!(actions.dispatch_next(|event| {
+                ran.push((event.action, event.phase));
+                // The held key's action is slow: tap other keys until a press
+                // is refused. Repeats of the held key coalesce into its action.
+                for _ in 0..4 * ACTION_CAPACITY {
+                    assert!(callback.route(key(0x44, true), true, now));
+                    let suppressed = callback.route(key(0x3c, true), false, now);
+                    callback.route(key(0x3c, false), false, now);
+                    if !suppressed {
+                        refused = true;
+                        break;
+                    }
+                }
+                assert!(callback.route(key(0x44, false), false, now));
+                Ok(())
+            }));
+            control.stop();
+        }
+        Ok(true)
+    });
+    control.publish(ACTIVE, messages.now + Duration::from_secs(1));
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    drop(messages);
+    assert!(refused, "the queue never ran out of room");
+    assert_eq!(ran, [(Action::KeyboardBrightnessDown, Phase::Down)]);
+    assert!(!control.needs_recovery(Recovery::DeliveryLost));
+    assert!(!control.needs_recovery(Recovery::ReleaseLost));
+    let mut released = false;
+    while actions.dispatch_next(|event| {
+        released |= (event.action, event.phase) == (Action::KeyboardBrightnessDown, Phase::Up);
+        Ok(())
+    }) {}
+    assert!(released, "the held key's release was not delivered");
+    assert!(control.retired_cleanly());
 }
 
 #[test]
@@ -580,38 +633,41 @@ mod allocations {
 }
 
 #[test]
-fn the_callback_neither_allocates_nor_blocks_and_drops_on_a_full_queue() {
+fn the_callback_neither_allocates_nor_blocks_when_a_delivery_is_lost() {
     static SLOT: AtomicBool = AtomicBool::new(false);
     let (hook, control, actions) = FunctionRowHook::with_capacity(2);
     let shared = Arc::clone(&control.0);
+    let mut actions = Some(actions);
     let mut messages = Fake::new(|callback: &mut Callback, now| {
-        // A held wake lock must not stall the flag that saturation raises: a
+        // A held wake lock must not stall the flag that a loss raises: a
         // callback that waited for it would never return.
         let _wake = shared.wake.lock().unwrap();
+        let (down, heap) = allocations::during(|| callback.route(key(0x3c, true), false, now));
+        assert!(down);
+        assert_eq!(heap, 0, "the hook callback allocated");
+        // The consumer ends before the release: its send fails, the loss is
+        // flagged, and every later key passes.
+        let mut consumer = actions.take().unwrap();
+        assert!(consumer.dispatch_next(|_| Ok(())));
+        drop(consumer);
         let (routed, heap) = allocations::during(|| {
             [
-                callback.route(key(0x3c, true), false, now),
                 callback.route(key(0x3c, false), false, now),
-                // The queue is full and nothing consumes it: dropped, passed.
                 callback.route(key(0x3d, true), false, now),
                 callback.route(key(0x3d, false), false, now),
                 callback.route(key(0x01, true), false, now),
             ]
         });
-        assert_eq!(routed, [true, true, false, false, false]);
+        assert_eq!(routed, [true, false, false, false]);
         assert_eq!(heap, 0, "the hook callback allocated");
         Ok(true)
     });
     control.publish(ACTIVE, messages.now + Duration::from_secs(1));
     assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
     assert!(control.needs_recovery(Recovery::DeliveryLost));
-    assert!(!control.needs_recovery(Recovery::ReleaseLost));
-    // After a loss nothing queued runs, and the queued release is lost.
-    expect_actions(actions, &[]);
     assert!(control.needs_recovery(Recovery::ReleaseLost));
     assert!(!control.retired_cleanly());
 }
-
 #[test]
 fn routing_to_a_parked_worker_does_not_allocate() {
     // Production's worker waits in `recv`, so every send wakes it.
