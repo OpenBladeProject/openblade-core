@@ -73,7 +73,7 @@ pub(super) async fn run(
     let _claim = endpoint.claim().map_err(diagnostics::claim)?;
     let admission = std::sync::Arc::new(admission::windows::Source);
     let client = helper::client::Client::new(
-        helper::windows::WindowsFactory::new(origin.clone())?,
+        helper::windows::WindowsFactory::new(&origin),
         admission.clone(),
     );
     let mut dispatcher = Dispatcher::new(admission, client);

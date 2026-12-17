@@ -24,7 +24,6 @@ use std::{
     },
     path::PathBuf,
     process::Stdio,
-    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader as AsyncBufReader};
@@ -36,7 +35,7 @@ use windows_sys::Win32::{
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject,
+            SetInformationJobObject, TerminateJobObject,
         },
         LibraryLoader::{
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN,
@@ -54,8 +53,11 @@ const TERMINATION: Duration = Duration::from_secs(2);
 const CONNECT: Duration = Duration::from_secs(5);
 const EXIT_POLL: Duration = Duration::from_millis(25);
 
-/// The kill-on-close job every helper is assigned to. Closing it, which
-/// the Agent's exit does, ends any helper still running.
+/// One helper's kill-on-close job. The helper is assigned to it before any
+/// exchange and every process it starts joins it, so terminating the job
+/// ends the helper's whole tree, as managed `Kill(entireProcessTree: true)`
+/// does. Closing it, which dropping the child or the Agent's exit does,
+/// ends anything of that tree still running.
 struct Job(OwnedHandle);
 
 impl Job {
@@ -85,19 +87,16 @@ impl Job {
     }
 }
 
-/// Starts helpers of this image. The job is created with the first helper,
-/// as managed creates its factory on first use.
+/// Starts helpers of this image, each in its own job.
 pub(crate) struct WindowsFactory {
     image: PathBuf,
-    job: Option<Arc<Job>>,
 }
 
 impl WindowsFactory {
-    pub(crate) fn new(origin: Arc<crate::loaded_origin::Origin>) -> io::Result<Self> {
-        Ok(Self {
+    pub(crate) fn new(origin: &crate::loaded_origin::Origin) -> Self {
+        Self {
             image: origin.image.clone(),
-            job: None,
-        })
+        }
     }
 }
 
@@ -127,19 +126,12 @@ impl Factory for WindowsFactory {
     type Child = WindowsChild;
 
     fn start(&mut self) -> Result<WindowsChild, &'static str> {
-        let job = match &self.job {
-            Some(job) => job.clone(),
-            None => {
-                let job = Arc::new(Job::new().map_err(start_failure)?);
-                self.job = Some(job.clone());
-                job
-            }
-        };
+        let job = Job::new().map_err(start_failure)?;
         let parent = std::process::id();
         let name = pipe_name(parent, nonce().map_err(start_failure)?);
         // The protected one-SID ACL of the current user, one instance.
         let endpoint = Endpoint::new(format!(r"\\.\pipe\{name}"), 1).map_err(start_failure)?;
-        let pipe = endpoint.listen().map_err(start_failure)?;
+        let pipe = endpoint.listen_first().map_err(start_failure)?;
         if !self.image.is_file() {
             return Err("InvalidOperationException");
         }
@@ -153,6 +145,7 @@ impl Factory for WindowsFactory {
             .map_err(|_| "Win32Exception")?;
         Ok(WindowsChild {
             job,
+            contained: false,
             process,
             endpoint,
             pipe: Some(AsyncBufReader::new(pipe)),
@@ -162,7 +155,10 @@ impl Factory for WindowsFactory {
 }
 
 pub(crate) struct WindowsChild {
-    job: Arc<Job>,
+    job: Job,
+    /// Set once the helper is in `job`; until then only the helper itself
+    /// can be terminated.
+    contained: bool,
     process: std::process::Child,
     endpoint: Endpoint,
     pipe: Option<AsyncBufReader<Connection>>,
@@ -209,7 +205,9 @@ impl Child for WindowsChild {
 
     fn assign_to_lifetime_owner(&mut self) -> bool {
         // SAFETY: both handles are owned and open.
-        unsafe { AssignProcessToJobObject(self.job.0.as_raw_handle(), self.handle()) != 0 }
+        self.contained =
+            unsafe { AssignProcessToJobObject(self.job.0.as_raw_handle(), self.handle()) != 0 };
+        self.contained
     }
 
     async fn exchange(&mut self, mut line: Vec<u8>) -> io::Result<Vec<u8>> {
@@ -218,7 +216,8 @@ impl Child for WindowsChild {
             .pipe
             .as_mut()
             .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        if !self.authenticated {
+        let first = !self.authenticated;
+        if first {
             pipe.get_ref().connect().await?;
             let mut client = 0;
             // SAFETY: the pipe is connected and the output slot is writable.
@@ -228,8 +227,6 @@ impl Child for WindowsChild {
             {
                 return Err(invalid("The THX helper pipe client identity is invalid."));
             }
-            self.endpoint.identity.authorize(pipe.get_ref())?;
-            self.authenticated = true;
         }
         if line.len() > MAXIMUM_LINE {
             return Err(invalid("The THX helper request exceeds 64 KiB."));
@@ -241,6 +238,17 @@ impl Child for WindowsChild {
             .take(MAXIMUM_LINE as u64 + 1)
             .read_until(b'\n', &mut response)
             .await?;
+        if first {
+            // `ImpersonateNamedPipeClient` takes the client context of the
+            // last message read and fails with ERROR_CANNOT_IMPERSONATE
+            // before any, so the helper's identity is checked here, after
+            // its first reply arrived and before that reply is used. The
+            // helper connects at identification level without
+            // SECURITY_CONTEXT_TRACKING (`connect`), so static tracking makes
+            // this the token it connected with, not one it switched to later.
+            self.endpoint.identity.authorize(pipe.get_ref())?;
+            self.authenticated = true;
+        }
         if response.last() != Some(&b'\n') {
             return Err(invalid("The THX helper response is invalid."));
         }
@@ -263,7 +271,11 @@ impl Child for WindowsChild {
     }
 
     async fn terminate_and_confirm_exit(&mut self) -> bool {
-        if !self.has_exited() {
+        if self.contained {
+            // SAFETY: the job handle is owned and open. This ends the helper
+            // and every process it started.
+            unsafe { TerminateJobObject(self.job.0.as_raw_handle(), 1) };
+        } else if !self.has_exited() {
             // SAFETY: the process handle is owned and open.
             unsafe { TerminateProcess(self.handle(), 1) };
         }
@@ -307,6 +319,9 @@ fn connect(pipe: &str, parent: u32) -> io::Result<File> {
         match OpenOptions::new()
             .read(true)
             .write(true)
+            // Identification only, and static tracking (no
+            // SECURITY_CONTEXT_TRACKING): the parent checks the identity this
+            // connection was opened with.
             .security_qos_flags(SECURITY_IDENTIFICATION)
             .open(&path)
         {
