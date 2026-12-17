@@ -88,9 +88,9 @@ read-only default output observation.
   instance of that name, and assigns the helper to its own kill-on-close job
   before any exchange. When the helper connects, the Agent checks the pipe
   client's process ID before it writes the first request, and authorizes the
-  client identity once, after the first reply is read, because Windows cannot
-  impersonate a pipe client before data has been read from it; the reply is
-  used only after that check. The helper restricts its DLL search to System32,
+  client identity once, after the first reply is read and before that reply
+  is used; this order holds whether or not the client tracks its security
+  context dynamically. The helper restricts its DLL search to System32,
   connects at identification level within 5 s, and requires that the pipe
   server is its Toolhelp parent and runs its own image. Each request has 8 s.
   A timeout, cancellation, malformed or invalid reply, or abnormal exit
@@ -143,7 +143,7 @@ read-only default output observation.
   sanitizer; it is diagnostic only and gates no read, but the Tray shows a
   native Agent's discovery without it. Porting it needs the pinned
   `ThxBaseAudioPackage` recipe, the inbox servicing-catalog trust and the
-  managed inventory digest and redaction rules, which are left to a later
+  managed inventory digest and redaction rules, which are left to the THX setup
   stage.
 - **The helper protocol is private.** One `{"version":2,"endpoint":N}` line
   per read and one `ThxAudioHelperResponse`-shaped line back, bounded at

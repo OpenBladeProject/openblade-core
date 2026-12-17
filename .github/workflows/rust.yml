@@ -364,8 +364,9 @@ jobs:
 
       # The THX helper's default render output read shares the Core Audio
       # boundary with the lighting input adapters; alone and together they
-      # build. Its tests check the property-store layout and value decoding and
-      # open no Core Audio object.
+      # build. Its tests check the property-store layout and the empty and
+      # 32-bit value cases and open no Core Audio object; the output read itself
+      # is covered only by the attended validation.
       - name: Test and lint the default render output read
         if: runner.os == 'Windows' && !matrix.part
         run: |

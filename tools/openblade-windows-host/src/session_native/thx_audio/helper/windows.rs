@@ -244,13 +244,16 @@ impl Child for WindowsChild {
             .read_until(b'\n', &mut response)
             .await?;
         if first {
-            // `ImpersonateNamedPipeClient` takes the client context of the
-            // last message read and fails with ERROR_CANNOT_IMPERSONATE
-            // before any, so the helper's identity is checked here, after
-            // its first reply arrived and before that reply is used. The
-            // helper connects at identification level without
+            // The helper's identity is checked once, after its first reply
+            // arrived and before that reply is used; the request written
+            // before it went only to the process-ID-verified child. The helper
+            // connects at identification level without
             // SECURITY_CONTEXT_TRACKING (`connect`), so static tracking makes
-            // this the token it connected with, not one it switched to later.
+            // this the token it connected with, not one it switched to later,
+            // and the check would also succeed before any read. Under dynamic
+            // tracking `ImpersonateNamedPipeClient` would fail with
+            // ERROR_CANNOT_IMPERSONATE until a message was read, which this
+            // order also satisfies (`peer_token`'s precondition).
             self.endpoint.identity.authorize(pipe.get_ref())?;
             self.authenticated = true;
         }
