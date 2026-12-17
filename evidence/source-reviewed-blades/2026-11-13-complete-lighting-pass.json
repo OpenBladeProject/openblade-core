@@ -87,6 +87,10 @@
     {
       "path": "2026-12-05-rz09-0406-keyboard-effects.json",
       "sha256": "fab98548171bb7a9e0ee0a190eea4abd767cff3d858267e3c0d7591237af99d1"
+    },
+    {
+      "path": "2026-12-17-rz09-0313-keyboard-effects.json",
+      "sha256": "47d8fb9d24f15670dd854bd9b5de188eb819bed5314a13a4cff367cc2322596d"
     }
   ],
   "models": [
@@ -1040,6 +1044,39 @@
         }
       ],
       "sourcePriorityDecision": "Reuse established source proof; remaining MCU descriptor/getter gaps recorded without widening admission."
+    },
+    {
+      "model": "RZ09-0313",
+      "pid": "024B",
+      "primaryEvidence": "Exact-model Synapse independent fields; pinned OpenRazer setter cross-check after MCU inventory (OpenRGB native controller has no 024B entry)",
+      "mcuAvailabilityRecord": "2026-11-13-mcu-availability.json",
+      "upstreamReview": "2026-11-13-upstream-lighting.json",
+      "effectReview": "2026-12-17-rz09-0313-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A matrix effects from Synapse 587 and pinned OpenRazer (2026-12-17-rz09-0313-keyboard-effects.json); no host-drawn frames.",
+      "geometry": "6x16 pinned upstream (OpenRazer MATRIX_DIMS); not admitted for host frames without a restore baseline.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Independent brightness and logo fields; the keyboard effect has no getter in any source and stays OpenBlade intent, as in Synapse.",
+      "restoration": "Field-specific brightness and logo baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU located in reviewed sources.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Host-drawn frames are not admitted: no restore baseline."
+      ],
+      "physicalValidation": "Pending for these additions."
     }
   ]
 }

@@ -42,7 +42,21 @@ firmware metadata; Custom manual targets are not admitted.
 The pinned `rzDevice25LedMatrixBlade` module is normalized-identical to
 product 588's reviewed module apart from chunk identifiers, supporting
 independent keyboard brightness and logo Off/Static/Breathing through the
-same `03/83`/`03/03` path. Host-rendered per-key frames are not admitted.
+same `03/83`/`03/03` path. Built-in keyboard effects (Off, Static,
+Breathing random/single/dual, Spectrum and Wave both directions) are
+admitted through the intent-only `03/0A` matrix setter, as on RZ09-0370:
+product 587's own effect encoder declares `WAVE_DIRECTION` LeftRight and
+the same argument layouts, and pinned OpenRazer
+(`d2ef6275b0a4b8accc30df10993dd0c2ed7f26dd`) puts `024B` in its
+standard-matrix branch with a 6x16 matrix. OpenRGB's native Razer
+controller has no `024B` entry and reaches this model only through
+OpenRazer; Polychromatic and RazerGenie add no definitions. There is no
+effect getter in any source, so the effect stays OpenBlade intent, as in
+Synapse. See the
+[effect review](../evidence/source-reviewed-blades/2026-12-17-rz09-0313-keyboard-effects.json).
+Host-rendered per-key frames are not admitted: geometry and activation
+are pinned upstream, but without an effect getter there is no baseline to
+restore after host frames end.
 
 Report 4 is `razerKeyReportID` and the category is SYSTEM, so the legacy
 default Fn layer applies as on the other 2019 profiles.
@@ -62,9 +76,14 @@ Silent, Turbo, Gaming and Creator presets are absent from 587's mode list.
 Custom manual fan targets stay unadmitted: 587 declares the 4000–5300 RPM
 range, but Synapse forces Auto in Custom because the product does not enable
 `customModeSupportsMoreThanAuto` (issue-967 audit). Host-rendered per-key
-frames stay unadmitted: the LED module declares no matrix geometry or
-activation contract, although the owner's Observer bundle captured 6×16
-`03/0B` row frames; recordings corroborate but do not admit. Vendor native
+frames stay unadmitted for the restoration reason above, although the
+owner's Observer bundle captured 6×16 `03/0B` row frames; recordings
+corroborate but do not admit. The razer-laptop-control lineage was also
+mined: the original, no-dkms, WebHID and razer-ctl projects do not list
+`024B`, and the two successors that do (razer-control-revived,
+sqmagellan/razer-ctl) transcribe it untested with charge limits gated off,
+so they admit no charge limit, Maximum Fans, Creator/Silent preset or fan
+tachometer for this model. Vendor native
 GPU overclocking through `BladeDLL` remains outside scope and is unreachable
 in current Synapse on this model (no Gaming preset, no NVIDIA-OC UI flag).
 Driver-catalog applicability is NotEstablished for every catalog artifact; no
