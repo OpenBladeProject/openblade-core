@@ -881,3 +881,38 @@ fn stale_or_unverified_statuses_are_refused() {
         assert!(!applies(&automation));
     }
 }
+
+#[tokio::test]
+async fn an_application_sends_nothing_while_an_explicit_write_is_uncertain() {
+    let rig = Rig::new(
+        [confirmed(speakers(false, false)), failed(3, 4, UNCERTAIN)],
+        None,
+    );
+    assert_eq!(rig.explicit_read().await, Status::Succeeded);
+    let body = format!(
+        r#"{{"operation":"setSpatial","version":2,"requestId":"{ID}","endpoint":0,"enabled":true}}"#
+    );
+    let write = Request::parse(body.as_bytes()).unwrap();
+    let (_sender, cancel) = Cancel::new();
+    let response = rig.operations.dispatch(&write, &cancel).await.unwrap();
+    assert_eq!(response.status, Status::Indeterminate);
+    assert_eq!(rig.operations(), ["read", "setProperty"]);
+    // An application due elsewhere reaches the paused dispatcher through the
+    // production path: its read is automatic, so the dispatcher refuses it
+    // where an explicit read would have resolved the pause.
+    let coordinator = Coordinator::default();
+    coordinator.set_integration_enabled(true);
+    coordinator.observe(Some(rig.settings.clone()));
+    coordinator.observe_foreground(Some("game.exe"), Some(Endpoint::Speakers));
+    let session = Session::ready();
+    let status = RefCell::new(None);
+    coordinator
+        .settle(async |target, cancel| {
+            let applied = rig.operations.automate(&target, &session, &cancel).await;
+            *status.borrow_mut() = Some(applied);
+            applied
+        })
+        .await;
+    assert_eq!(*status.borrow(), Some(Status::Unavailable));
+    assert_eq!(rig.operations(), ["read", "setProperty"]);
+}
