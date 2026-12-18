@@ -97,9 +97,10 @@ Native paths:
   supplier, the supervisor and worker, journal writing and reconciliation,
   the rule-6 rearm budget, the delivery tracker, and the function row's
   driver selection through the one driver helper. The codec, session
-  ordering, profiles, journal reader, owner flags, driver status files and
-  endpoint admission are ported and tested offline, but no role builds them
-  yet. See the slices below.
+  ordering, driver status files and endpoint admission are ported and tested
+  offline, but no role builds them yet; the exact-model profiles, journal
+  reader and owner flags already serve the Windows-hook roles. See the slices
+  below.
 - Physical validation of the native hook: callback and SendInput order,
   typematic takeover, session and desktop transitions.
 
@@ -184,13 +185,15 @@ admission rows.
 
 ## Driver slices
 
-Ported and tested offline, built by no role yet:
+Ported:
 
 1. Shared driver-journal reader and ownership coordination between the
-   SnapTap and function-row roles, and the keyboard-driver status files.
-2. Driver protocol and admission: the RzCommon hook codec, hook-session
-   ordering, exact-model profiles and endpoint admission over package trust
-   evidence.
+   SnapTap and function-row roles, which their guards and coordinators use,
+   and the keyboard-driver status files, which no role writes yet.
+2. Driver protocol and admission: the exact-model profiles, which the
+   Windows-hook admission uses, and the RzCommon hook codec, hook-session
+   ordering and endpoint admission over package trust evidence, which no
+   role builds yet.
 
 Remaining:
 
