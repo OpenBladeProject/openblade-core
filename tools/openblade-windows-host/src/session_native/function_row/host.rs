@@ -154,7 +154,7 @@ impl Hooks for WindowsHooks {
         let hook = hook.with_exclusive(Box::new(move |profile, local| {
             topology.exclusive(profile, local)
         }));
-        let input = subscribe(hook.layer_feed(), self.origin.session);
+        let input = subscribe(hook.layer_feed(), self.origin.session, self.record);
         admission.attach(Box::new(control.clone()));
         let record = self.record;
         let canceled = Arc::new(AtomicBool::new(false));
@@ -218,11 +218,11 @@ impl Hooks for WindowsHooks {
 /// collections and every device or session change. The session was the
 /// active console when the run was admitted; a session or device change reads
 /// it again, off the hook thread.
-fn subscribe(feed: LayerFeed, session: u32) -> Option<Watch> {
+fn subscribe(feed: LayerFeed, session: u32, record: fn(Event)) -> Option<Watch> {
     feed.set_local_session(true);
     let feed = Arc::new(feed);
     let classify = Arc::clone(&feed);
-    watch_input(
+    match watch_input(
         Interest::KEYS_AND_HID,
         move |path| Some(classify.classify(path)),
         move |event| {
@@ -230,9 +230,24 @@ fn subscribe(feed: LayerFeed, session: u32) -> Option<Watch> {
                 crate::session_native::user_environment::active_console(session)
             });
         },
-        |_| {},
-    )
-    .ok()
+        move |opened| note_input(record, opened),
+    ) {
+        Ok(watch) => Some(watch),
+        Err(code) => {
+            note_input(record, Err(code));
+            None
+        }
+    }
+}
+
+/// A feed that could not start leaves Fn unknown for the run, so the layer
+/// passes every key: record why.
+pub(super) fn note_input(record: fn(Event), opened: Result<(), u32>) {
+    if let Err(code) = opened {
+        record(Event::FunctionRow(
+            FunctionRowNotice::LayerInputUnavailable(code),
+        ));
+    }
 }
 
 impl Running for WindowsRunning {
@@ -425,10 +440,17 @@ where
             error: retirement.error,
         }));
         self.previous_retired = retirement.clean;
-        // A stop or a refused start may be retried; a native failure is not.
+        // A stop, a refused start and a hook that Windows kept removing may be
+        // retried after the backoff, as managed re-creates a failed source
+        // after one second. Any other native failure is not.
         let benign = matches!(
             retirement.error,
-            None | Some(HookError::StartupRefused | HookError::Cancelled)
+            None | Some(
+                HookError::StartupRefused
+                    | HookError::Cancelled
+                    | HookError::HookLost
+                    | HookError::Replace(_)
+            )
         );
         self.phase = if retirement.clean && benign {
             Phase::Idle

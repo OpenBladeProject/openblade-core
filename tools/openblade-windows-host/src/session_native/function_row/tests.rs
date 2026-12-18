@@ -23,7 +23,7 @@ use super::{
     Retire, Signals, Timing,
     admission::{Admission, DriverMode, LEASE, Projection, Sink, publish_status},
     effects,
-    host::{Hooks, RETRY, Retirement, Running, Supervisor, after_prime, prime_signal},
+    host::{Hooks, RETRY, Retirement, Running, Supervisor, after_prime, note_input, prime_signal},
     ownership::{Guard, Journal, JournalGuard},
     preference::{FilePreference, Preference, Unreadable, parse},
     serve,
@@ -1282,6 +1282,11 @@ fn an_unclean_or_failed_run_is_never_replaced() {
                 message_loop: None,
             }),
         },
+        // A lost hook whose run still owed a release.
+        Retirement {
+            clean: false,
+            error: Some(HookError::HookLost),
+        },
     ] {
         let now = Instant::now();
         let rig = Rig::new();
@@ -1732,4 +1737,46 @@ fn the_hook_installs_after_the_prime_wait_without_a_signal_or_with_a_lost_worker
     let started = Instant::now();
     assert!(after_prime(&ready, Duration::from_secs(60), || true));
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// Managed re-creates a source whose hook could not be kept after one second
+/// (`ObserveSourceCompletionAsync`): a run that retired cleanly because
+/// Windows kept removing its hook, or because a new one could not be
+/// installed, starts again after the backoff.
+#[test]
+fn a_run_that_lost_its_hook_is_recreated_after_the_backoff() {
+    for error in [HookError::HookLost, HookError::Replace(5)] {
+        let now = Instant::now();
+        let rig = Rig::new();
+        rig.status("RZ09-0581", now);
+        let mut supervisor = rig.supervisor(local, ignore);
+        supervisor.step(now, false).unwrap();
+        rig.finish(Retirement {
+            clean: true,
+            error: Some(error),
+        });
+        supervisor.step(now, false).unwrap();
+        supervisor.step(now + RETRY / 2, false).unwrap();
+        assert_eq!(rig.starts(), 1, "{error:?}");
+        supervisor.step(now + RETRY, false).unwrap();
+        let state = rig.hooks.0.lock().unwrap();
+        assert_eq!(state.starts.len(), 2, "{error:?}");
+        assert!(state.starts[1].previous_windows_hook_retired);
+    }
+}
+
+/// A layer feed that cannot start is recorded with its Win32 error, whether
+/// the sink refused it at once or its registration failed later.
+#[test]
+fn a_feed_that_cannot_start_is_recorded() {
+    events();
+    note_input(record, Ok(()));
+    assert_eq!(events(), []);
+    note_input(record, Err(5));
+    assert_eq!(
+        events(),
+        [Event::FunctionRow(
+            FunctionRowNotice::LayerInputUnavailable(5)
+        )]
+    );
 }

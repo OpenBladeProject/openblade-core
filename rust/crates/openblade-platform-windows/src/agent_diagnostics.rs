@@ -298,6 +298,9 @@ pub enum FunctionRowNotice {
     /// A display brightness step was refused before any submission, or may
     /// have been submitted without confirmation.
     DisplayBrightnessNotApplied { possibly_submitted: bool },
+    /// The default Fn layer's Raw Input feed could not start, with the Win32
+    /// error: Fn stays unknown, so the layer passes every key for that run.
+    LayerInputUnavailable(u32),
     /// The Tray brightness message could not be registered, with the Win32
     /// error; no brightness change is shown.
     BrightnessOsdUnavailable(u32),
