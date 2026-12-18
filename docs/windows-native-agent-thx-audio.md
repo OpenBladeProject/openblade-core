@@ -632,7 +632,9 @@ Each vector file is recorded from the real managed code under
   `SpecialKeyBindingSource`: every member path of the recorded schema with
   each JSON kind and the values its type treats specially, and the grammar,
   depth, byte order marks, names, surrogates, invalid UTF-8, future-dashboard
-  and size rows. The THX, function-row and special-keys tests replay it.
+  and size rows. The THX tests replay every row through the controller's
+  fresh read and the coordinator's watch, and the function-row and
+  special-keys tests through their readers.
 - `thx-application-profile-catalog.json`
   (`ThxAudioApplicationProfileCatalogNativeVectorTests`): every managed
   catalog row in ordinal order and `MaximumProfiles`. The Rust rows must equal
