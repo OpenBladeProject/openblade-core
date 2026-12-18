@@ -24,7 +24,7 @@ through.
 
 | Layer | Owns |
 | --- | --- |
-| `openblade-domain::function_row` | The hook policy: admission of a new press, latching, repeats, stale releases and missed-edge recovery. |
+| `openblade-domain::function_row` | The hook policy: admission of a new press, latching, repeats and missed-edge recovery. |
 | `openblade-platform-windows::function_row_hook` | The `WH_KEYBOARD_LL` adapter, its single expiring admission word, the bounded action queue and the action worker. |
 | `openblade-domain::special_keys::fn_report` | The one decoder of the keyboard's Fn report. |
 | `session_native/function_key.rs` | The Agent's one Fn observer and its Raw Input subscription, shared with the special keys. |
@@ -111,6 +111,10 @@ admit, not whether it is installed.
 The first press of each key after every install passes through. The hook did
 not see that key go down, so it treats the first down as a press that may have
 started before it and keeps that press's repeats and release paired with it.
+A swallowed press stays latched until its release: Windows never sets the
+async key-down bit for a key a low-level hook swallowed, so its repeats look
+like fresh downs (managed `PrepareKeyDown`). Only a passed-through key's
+fresh down ends its latch and chooses again.
 
 A preference change or stop retires the hook. The admission drops the backend
 first, so no new press is admitted. Then the hook drains held keys for at most
@@ -172,11 +176,15 @@ both read:
   again after one second; meanwhile, and whenever no subscription runs, Fn is
   unknown.
 - Every change is handed to the admission at once, so the hook's packed word
-  carries it like any other observation member. A status that does not
-  confirm Driver mode active, unverified ones included, assumes Fn released,
-  as managed `SetDriverModeConfirmed(false)` and `SetDriverModeUnknown` do; a
-  reconnect, a failed read and a stop do not, as managed passes
-  `resetInput: false` there.
+  carries it like any other observation member. Fn is assumed released where
+  managed runs `ResetFunctionPInput` (`openblade_domain::fn_input_reset`,
+  shared with the performance shortcuts): when the control access or the
+  power source changed, when the default Fn layer's input admission or the
+  model's Fn-layer profile changed, on an unverified status, when a
+  Driver-mode model leaves confirmed Driver mode, and on a reconnect or a
+  failed status (`InvalidateBlade18FnInput`). Later statuses that do not
+  confirm Driver mode reset nothing, as managed then passes
+  `resetInput: false`.
 
 Two further choices differ from managed's observer:
 
@@ -471,8 +479,8 @@ the same function.
   the preset plus one above it, with presets at or above 10 refused. Managed
   posts it only for Fn+P (`ServiceReactiveLightingLoop` through
   `QueuePerformanceShortcut`), and the dedicated performance button posts
-  nothing. Native has no Fn+P path and its special-keys role covers only the
-  dedicated button, so nothing posts this message yet.
+  nothing. Fn+P is the shared default Fn layer's, which native does not port,
+  so nothing posts this message yet.
 
 `tools/openblade-windows-host/tests/data/session-event-vectors.json` is
 recorded by `SessionAgentEventNativeVectorTests`, which also verifies it: four
@@ -489,8 +497,8 @@ also verifies it:
 - `cases` replay `FunctionRowKeyboardHookProcessor` (a hook edge) and
   `FunctionRowHookRecovery` (a Raw Input edge the hook missed). They cover every
   Driver-mode knowledge, backend, Fn state and primary mode, every key,
-  RZ09-0528, RZ09-0484 and an unsupported device, latching, stale releases and
-  missed edges.
+  RZ09-0528, RZ09-0484 and an unsupported device, latching, swallowed
+  repeats that look fresh, a passed key that chooses again, and missed edges.
 - `status` rows drive `ServiceReactiveLightingLoop` and record what its hook
   reads, beside the status members as the IPC codec writes them, including
   `keyboardDriverModeActive` true, false and null.
@@ -557,7 +565,8 @@ data directory and run the managed test.
 - A press is not sent to a Service whose status does not report the display
   usage Available, so it takes the WMI route at once; managed asks and falls
   back on Blocked.
-- The performance shortcut notification, which needs the Fn+P decoder.
+- The performance shortcut notification, which needs the default Fn layer's
+  Fn+P.
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior. The recorded default profile does not exercise it.
 - The function-row status the managed loop publishes to the Tray.

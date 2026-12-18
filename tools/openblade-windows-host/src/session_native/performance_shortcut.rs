@@ -1,14 +1,15 @@
 //! Selected installed performance-shortcut role: the physical performance
 //! shortcuts of managed `WindowsReactiveKeyboardSource` and
 //! `ServiceReactiveLightingLoop`. The RZ09-0581 (`02E0`) performance button
-//! and Fn+P and the RZ09-0528 (`02C6`) Fn+P select the next performance preset
-//! from the latest verified status and stage it as the typed requests the
-//! Service already serves (AGENTS.md architecture rules 1 and 2). It touches
-//! no hardware.
+//! selects the next performance preset from the latest verified status and
+//! stages it as the typed requests the Service already serves (AGENTS.md
+//! architecture rules 1 and 2). It touches no hardware. Fn+P on every model
+//! is the shared default Fn layer's (managed `Blade18DefaultFnInputState`),
+//! which the Agent does not port.
 //!
 //! The parts:
-//! - `input`: the Raw Input sink and the two models' decoders, each routed by
-//!   the exact keyboard the sink classified. The RZ09-0581 Fn is the
+//! - `input`: the Raw Input sink and the performance-button decoder, routed
+//!   by the exact keyboard the sink classified. The RZ09-0581 Fn is the
 //!   decoders' own state, as managed's; the shared observer (`function_key`)
 //!   is only released at managed's reset points.
 //! - `status`: what a verified status says, decoded once per status.
@@ -68,10 +69,10 @@ pub(crate) fn create(function_key: Arc<FunctionKey>) -> (Arc<Shortcuts>, mpsc::R
 }
 
 /// Hand a verified, fresh status to the composition. A reconnect resets the
-/// Fn+P input and withdraws the RZ09-0528 admission, and so does a status that
-/// fails verification, whose error then ends the watcher. The special keys,
-/// which this feature builds, read each status first and return that error
-/// before this runs; the role then ends with the watcher.
+/// Fn input, and so does a status that fails verification, whose error then
+/// ends the watcher. The special keys, which this feature builds, read each
+/// status first and return that error before this runs; the role then ends
+/// with the watcher.
 pub(crate) fn publish_status(
     shortcuts: &Shortcuts,
     update: &StatusUpdate,
@@ -97,7 +98,6 @@ pub(in crate::session_native) async fn run(
     let session = service_client::request_id_text(random_guid()?)?;
     let input = {
         let (shortcuts, mut stop) = (Arc::clone(&shortcuts), stop.clone());
-        let gate = Arc::clone(&shortcuts.gate);
         async move {
             let publish = {
                 let shortcuts = Arc::clone(&shortcuts);
@@ -105,7 +105,6 @@ pub(in crate::session_native) async fn run(
             };
             input::supervise(
                 function_key::Windows,
-                &gate,
                 &m4_override,
                 publish,
                 &mut stop,

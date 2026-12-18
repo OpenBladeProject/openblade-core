@@ -13,9 +13,12 @@ use std::{
     time::Duration,
 };
 
-use openblade_domain::performance_shortcut::{
-    chain::{APPLIED, BLOCKED, FAILED},
-    input::Source,
+use openblade_domain::{
+    function_row::Device,
+    performance_shortcut::{
+        chain::{APPLIED, BLOCKED, FAILED},
+        input::Source,
+    },
 };
 use openblade_platform_windows::agent_diagnostics::{
     Event, PerformanceShortcutNotice as Notice, ShortcutFailure,
@@ -33,7 +36,10 @@ use super::{
     wire::Override,
     with_transport,
 };
-use crate::{service_status::Snapshot, session_native::function_key::FunctionKey};
+use crate::{
+    service_status::{Snapshot, fn_input_reset_vectors},
+    session_native::function_key::FunctionKey,
+};
 
 const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
 const QUIET: u64 = 100;
@@ -497,37 +503,21 @@ fn a_status_change_in_the_quiet_period_stages_against_the_latest_status() {
 }
 
 #[test]
-fn a_reconnect_withdraws_admission_and_keeps_the_pending_press() {
+fn a_reconnect_releases_fn_and_keeps_the_pending_press() {
     with_harness(|mut h| async move {
         let server = h.serve();
-        h.shortcuts.observe(Some(status(|status| {
-            status["firmware"] = json!({ "modelNumber": "RZ09-0528" });
-        })));
-        assert!(h.shortcuts.gate.admitted());
-        h.shortcuts.queue(Source::FunctionP);
+        let generation = h.function_key.started();
+        h.shortcuts.observe(Some(status(|_| ())));
+        h.function_key.observe(generation, &fn_held());
+        h.shortcuts.queue(Source::DedicatedButton);
         elapse(QUIET / 2).await;
         h.shortcuts.observe(None);
-        assert!(!h.shortcuts.gate.admitted());
+        assert_eq!(h.function_key.read(), Some(false));
         // Managed's reset cancels no pending shortcut: it is sent against the
         // status kept across the reconnect.
         elapse(QUIET).await;
         let calls = h.calls();
         assert!(matches!(&calls[1], Call::Override(value) if value["value"] == json!(0)));
-        // Driver mode not confirmed active withdraws it too, and so does
-        // another model.
-        for patch in [
-            json!({ "keyboardDriverModeActive": false }),
-            json!({ "keyboardDriverModeActive": null }),
-            json!({ "firmware": { "modelNumber": "RZ09-0581" } }),
-        ] {
-            h.shortcuts.observe(Some(status(|status| {
-                status["firmware"] = json!({ "modelNumber": "RZ09-0528" });
-                for (name, value) in patch.as_object().unwrap() {
-                    status[name] = value.clone();
-                }
-            })));
-            assert!(!h.shortcuts.gate.admitted(), "{patch}");
-        }
         h.stop.send(true).unwrap();
         server.await.unwrap().unwrap();
     });
@@ -586,69 +576,72 @@ fn a_failed_verification_ends_the_sends_before_the_request() {
     });
 }
 
-/// Managed `ResetFunctionPInput` releases the shared Fn observation and
-/// resets the RZ09-0528 correlator; the RZ09-0581's Fn+P reads its own Fn,
-/// which no reset touches, so a held Fn keeps pressing Fn+P after statuses
-/// that do not confirm Driver mode active.
+/// Fn held on the RZ09-0581's function report.
+fn fn_held() -> openblade_platform_windows::reactive_input::Event<Device> {
+    use openblade_platform_windows::reactive_input::{Event, Hid, Report};
+    Event::Hid(Hid {
+        device: Device::Rz09_0581,
+        report: Report::new(&[0x04, 0x0A, 0x00]),
+    })
+}
+
+/// The shared Fn observation is released exactly where the recorded managed
+/// loop runs `ResetFunctionPInput`.
 #[test]
-fn a_status_reset_keeps_the_rz09_0581_fn_p_working_while_fn_is_held() {
-    use openblade_domain::function_row::Device;
-    use openblade_platform_windows::reactive_input::{Event as Input, Hid, Key, Report};
+fn the_managed_loop_s_recorded_fn_resets_match() {
+    for row in fn_input_reset_vectors() {
+        with_harness(|h| async move {
+            let generation = h.function_key.started();
+            for (index, (snapshot, reset)) in row.steps.iter().enumerate() {
+                h.function_key.observe(generation, &fn_held());
+                h.shortcuts.observe(
+                    snapshot
+                        .as_ref()
+                        .map(|snapshot| Status::decode(&snapshot.performance_shortcut())),
+                );
+                assert_eq!(
+                    h.function_key.read(),
+                    Some(!reset),
+                    "{} step {index}",
+                    row.name
+                );
+            }
+        });
+    }
+}
+
+/// The RZ09-0581's own Fn (managed `performanceFunctionKeyPressed`) is no
+/// reset's: after a status releases the shared observation, Fn with the
+/// performance button is still M4, which the special keys may override.
+#[test]
+fn a_status_reset_keeps_the_rz09_0581_s_own_fn() {
+    use openblade_platform_windows::reactive_input::{Event as Input, Hid, Report};
     let hid = |bytes: &[u8]| {
         Input::Hid(Hid {
             device: Device::Rz09_0581,
             report: Report::new(bytes),
         })
     };
-    let key = |flags: u16| {
-        Input::Key(Key {
-            device: Device::Rz09_0581,
-            make_code: 0x19,
-            flags,
-            virtual_key: 0x50,
-            message_time: 0,
-            observed: 0,
-        })
-    };
-    with_harness(|mut h| async move {
-        let server = h.serve();
+    with_harness(|h| async move {
         let generation = h.function_key.started();
-        let no_override: super::M4Override = Arc::new(|_| false);
+        let m4_overridden: super::M4Override = Arc::new(|device| device == Device::Rz09_0581);
         let mut decoders = Decoders::default();
-        let gate = Arc::clone(&h.shortcuts.gate);
-        // The shared sink hands each packet to the observer and the stage.
         let mut feed = |event: Input<Device>| {
             h.function_key.observe(generation, &event);
-            if let Some(shortcut) = decode(&mut decoders, &gate, &no_override, &event) {
-                h.shortcuts.queue(shortcut);
-            }
+            decode(&mut decoders, &m4_overridden, &event)
         };
         h.shortcuts.observe(Some(status(|_| ())));
-        feed(hid(&[0x04, 0x0A, 0x00]));
-        assert_eq!(h.function_key.read(), Some(true));
-        let mut presses = 0;
-        for driver_mode in [json!(null), json!(false), json!(null)] {
-            h.shortcuts.observe(Some(status(|status| {
-                status["keyboardDriverModeActive"] = driver_mode.clone();
-            })));
-            // The shared observer is released while Fn is still held.
-            assert_eq!(h.function_key.read(), Some(false), "{driver_mode}");
-            for _ in 0..2 {
-                feed(key(0));
-                feed(key(1));
-                presses += 1;
-            }
-        }
-        // Each tap was a press: its preview was queued.
-        settle().await;
-        let previews = h
-            .calls()
-            .into_iter()
-            .filter(|call| matches!(call, Call::Preview(_, Some(_))))
-            .count();
-        assert_eq!(previews, presses);
-        h.stop.send(true).unwrap();
-        server.await.unwrap().unwrap();
+        feed(fn_held());
+        h.shortcuts.observe(Some(status(|status| {
+            status["keyboardDriverModeActive"] = json!(false);
+        })));
+        assert_eq!(h.function_key.read(), Some(false));
+        assert_eq!(feed(hid(&[0x04, 0x0A, 0xD3])), None);
+        feed(hid(&[0x04, 0x00, 0x00]));
+        assert_eq!(
+            feed(hid(&[0x04, 0xD3, 0x00])),
+            Some(Source::DedicatedButton)
+        );
     });
 }
 
@@ -845,10 +838,10 @@ fn the_managed_loop_s_recorded_shortcuts_match() {
         let mut frame: Value = serde_json::from_str(row["frame"].as_str().unwrap()).unwrap();
         let snapshot: Snapshot = serde_json::from_value(frame["status"].take()).unwrap();
         let status = Status::decode(&snapshot.performance_shortcut());
-        let source = match row["source"].as_u64() {
-            Some(0) => Source::DedicatedButton,
-            _ => Source::FunctionP,
-        };
+        // The managed loop records only the button: its Fn+P is the shared
+        // default Fn layer's.
+        assert_eq!(row["source"], json!(0), "{name}");
+        let source = Source::DedicatedButton;
         let presses = row["presses"].as_u64().unwrap();
         let expected = json!({
             "selected": row["selected"],

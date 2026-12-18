@@ -261,13 +261,13 @@ Both package readers refuse the feature and the marker. See
 [Native Agent special keys](../docs/windows-native-agent-special-keys.md).
 
 The `agent-performance-shortcut-v1` build (marker
-`session-performance-shortcut-v1`) turns the RZ09-0581 performance button and
-Fn+P and the RZ09-0528 Fn+P into the typed performance override, cycle and
-preview requests the Service already serves, with the Tray notification, as
-managed `WindowsReactiveKeyboardSource` and `ServiceReactiveLightingLoop` do.
-It builds the special keys too, which own an overridden M4 press. RZ09-0528
-Fn+P needs Driver mode the native Service does not publish for that model, so
-it cannot fire yet. Both package readers refuse the feature and the marker.
+`session-performance-shortcut-v1`) turns the RZ09-0581 performance button into
+the typed performance override, cycle and preview requests the Service already
+serves, with the Tray notification, as managed `WindowsReactiveKeyboardSource`
+and `ServiceReactiveLightingLoop` do. It builds the special keys too, which own
+an overridden M4 press. Managed Fn+P runs through the shared default Fn layer,
+which the native Agent does not port yet. Both package readers refuse the
+feature and the marker.
 See
 [Native Agent performance shortcuts](../docs/windows-native-agent-performance-shortcut.md).
 

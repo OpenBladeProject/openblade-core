@@ -8,7 +8,9 @@
 //!
 //! Fn comes from the Agent's one Fn observer (`function_key`), which hands
 //! every change here as it happens. The observer runs while the hook is
-//! selected; without it Fn is unknown and the policy admits no press.
+//! selected; without it Fn is unknown and the policy admits no press. Where
+//! managed runs `ResetFunctionPInput` (`fn_input_reset`), the observer is
+//! assumed released.
 use std::{
     io,
     sync::{
@@ -18,8 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use openblade_domain::function_row::{
-    Actions, Backend, Device, Lifecycle, Observation, PrimaryMode, Status,
+use openblade_domain::{
+    fn_input_reset::Resets,
+    function_row::{Actions, Backend, Device, Lifecycle, Observation, PrimaryMode, Status},
 };
 use openblade_platform_windows::function_row_hook::HookControl;
 
@@ -147,6 +150,8 @@ struct State {
     /// What the Agent performs itself now (`effects::performable`); none
     /// until the role says.
     performable: Actions,
+    /// What decides managed `ResetFunctionPInput`.
+    resets: Resets,
     sink: Option<Box<dyn Sink>>,
 }
 
@@ -206,23 +211,16 @@ impl Admission {
     }
 
     /// A verified status, admitted until it stops being fresh.
-    pub(crate) fn observe(&self, projection: Projection, fresh_until: Instant) {
-        {
+    pub(crate) fn observe(&self, snapshot: &Snapshot, fresh_until: Instant) {
+        let reset = {
             let mut state = self.state();
-            state.status = Some(projection);
+            state.status = Some(Projection::of(snapshot));
             state.valid_until = Some(fresh_until);
             state.push(&self.usage);
-        }
-        // Managed `SetDriverModeConfirmed(false)` and `SetDriverModeUnknown`
-        // (`ServiceReactiveLightingLoop.ObserveStatus`) assume Fn released for
-        // every status that does not confirm Driver mode active, unverified
-        // included. A reconnect, a failed read and a stop do not
-        // (`resetInput: false`), and neither does `invalidate`. Outside the
-        // lock: the observer calls back into it.
-        if projection.driver_mode != DriverMode::Active
-            && let Some(function_key) = &self.function_key
-        {
-            function_key.assume_released();
+            state.resets.status(&snapshot.fn_input_reset())
+        };
+        if reset {
+            self.release_fn();
         }
     }
 
@@ -232,6 +230,22 @@ impl Admission {
         state.status = None;
         state.valid_until = None;
         state.push(&self.usage);
+    }
+
+    /// A reconnect or a status that failed its checks: nothing is known, and
+    /// managed resets the Fn input (`InvalidateBlade18FnInput`).
+    fn interrupt(&self) {
+        self.invalidate();
+        self.state().resets.interrupt();
+        self.release_fn();
+    }
+
+    /// Managed `ResetFunctionPInput`'s `AssumeReleased`. Outside the lock: the
+    /// observer calls back into it.
+    fn release_fn(&self) {
+        if let Some(function_key) = &self.function_key {
+            function_key.assume_released();
+        }
     }
 
     /// The subscription is still open: extend the lease from `now`.
@@ -312,8 +326,8 @@ impl Admission {
 }
 
 /// Hand a status update to the admission. A failed origin check or a stale
-/// status invalidates it before the error ends the watcher, as does a
-/// reconnect: a new Service generation must prove itself again.
+/// status invalidates it and releases Fn before the error ends the watcher,
+/// as does a reconnect: a new Service generation must prove itself again.
 pub(crate) fn publish_status(
     admission: &Admission,
     update: &StatusUpdate,
@@ -323,22 +337,22 @@ pub(crate) fn publish_status(
         StatusUpdate::Opened(initial) => {
             verify()?;
             let until = initial.fresh_until()?;
-            admission.observe(Projection::of(initial.snapshot()), until);
+            admission.observe(initial.snapshot(), until);
             Ok(())
         }
         StatusUpdate::Event(observation) => {
             verify()?;
             let until = observation.fresh_until()?;
-            admission.observe(Projection::of(&observation.snapshot), until);
+            admission.observe(&observation.snapshot, until);
             Ok(())
         }
         StatusUpdate::Reconnecting => {
-            admission.invalidate();
+            admission.interrupt();
             Ok(())
         }
     })();
     if result.is_err() {
-        admission.invalidate();
+        admission.interrupt();
     }
     result
 }

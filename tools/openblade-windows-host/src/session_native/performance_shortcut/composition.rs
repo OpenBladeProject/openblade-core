@@ -22,13 +22,16 @@ use std::{
     time::Duration,
 };
 
-use openblade_domain::performance_shortcut::{
-    chain::{
-        BLOCKED, Chain, FAILED, Intent, Notice as Shown, Reply, Settings, outcome,
-        readback_matches, settings,
+use openblade_domain::{
+    fn_input_reset::Resets,
+    performance_shortcut::{
+        chain::{
+            BLOCKED, Chain, FAILED, Intent, Notice as Shown, Reply, Settings, outcome,
+            readback_matches, settings,
+        },
+        input::Source,
+        pump::{Pump, Step},
     },
-    input::Source,
-    pump::{Pump, Step},
 };
 use openblade_platform_windows::agent_diagnostics::{
     PerformanceShortcutNotice as Notice, ShortcutFailure,
@@ -39,7 +42,6 @@ use tokio::{
 };
 
 use super::{
-    input::Gate,
     notify::Notifier,
     status::{Status, ordinary_custom},
     wire::Override,
@@ -87,9 +89,8 @@ struct State {
     latest: Option<Status>,
     chain: Chain,
     pump: Pump<Intent>,
-    /// The control access and power source of the last status, which managed
-    /// compares to reset the Fn+P input.
-    reset_key: Option<(i32, i32)>,
+    /// What decides managed `ResetFunctionPInput`.
+    resets: Resets,
     /// The press a send is carrying, whose preview a stop clears.
     sending: Option<Intent>,
 }
@@ -100,7 +101,6 @@ pub(crate) struct Shortcuts {
     previews: mpsc::Sender<Preview>,
     notifier: Notifier,
     function_key: Arc<FunctionKey>,
-    pub(super) gate: Arc<Gate>,
     record: Box<dyn Fn(Notice) + Send + Sync>,
     epoch: Instant,
 }
@@ -119,14 +119,13 @@ impl Shortcuts {
                 latest: None,
                 chain: Chain::default(),
                 pump: Pump::new(quiet_ms),
-                reset_key: None,
+                resets: Resets::default(),
                 sending: None,
             }),
             wake: Notify::new(),
             previews,
             notifier,
             function_key,
-            gate: Arc::default(),
             record,
             epoch: Instant::now(),
         });
@@ -187,36 +186,30 @@ impl Shortcuts {
     }
 
     /// A verified status (`Some`) or none (a reconnect or a failed read).
-    /// Managed keeps the latest status across a reconnect, forgets the
-    /// optimistic preset when a status replaces it outside a chain, and
-    /// resets the Fn+P input when the control access or the power source
-    /// changed, when the status is unverified or does not confirm Driver mode
-    /// active, and on every reconnect. A reset cancels no queued shortcut.
+    /// Managed keeps the latest status across a reconnect and forgets the
+    /// optimistic preset when a status replaces it outside a chain. Where
+    /// managed runs `ResetFunctionPInput` (`fn_input_reset`), the shared Fn
+    /// observation is released. Managed's reset cancels only a pending Fn+P,
+    /// which the Agent never queues, so no queued press is canceled.
     pub(crate) fn observe(&self, status: Option<Status>) {
         let reset = {
             let mut state = self.state();
             match status {
                 Some(status) => {
-                    let key = status.reset_key();
-                    let reset =
-                        state.reset_key != Some(key) || status.driver_mode_active != Some(true);
-                    state.reset_key = Some(key);
-                    self.gate.admit(status.admits_rz09_0528());
+                    let reset = state.resets.status(&status.fn_input_reset);
                     state.latest = Some(status);
                     state.chain.status_replaced();
                     reset
                 }
                 None => {
-                    self.gate.admit(false);
+                    state.resets.interrupt();
                     true
                 }
             }
         };
         if reset {
-            // Managed `ResetFunctionPInput`. Outside the lock: the observer
-            // calls its listener.
+            // Outside the lock: the observer calls its listener.
             self.function_key.assume_released();
-            self.gate.request_reset();
         }
     }
 

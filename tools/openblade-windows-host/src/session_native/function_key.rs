@@ -185,9 +185,9 @@ impl FunctionKey {
     }
 
     /// Managed `FunctionKeyObservation.AssumeReleased` from outside the
-    /// subscription: the function row's Driver-mode resets and the
-    /// performance shortcuts' `ResetFunctionPInput`. Fn stays unknown while no
-    /// subscription runs.
+    /// subscription, where managed runs `ResetFunctionPInput`
+    /// (`openblade_domain::fn_input_reset`), from the function row and the
+    /// performance shortcuts. Fn stays unknown while no subscription runs.
     #[cfg_attr(
         not(any(
             feature = "agent-function-row-v1",

@@ -5,10 +5,11 @@ using OpenBlade.Tray;
 
 namespace OpenBlade.SessionAgent.Tests;
 
-// The native Session Agent's performance-shortcut decoders are pinned against
-// managed Rz09_0581PerformanceShortcutRawHidInput and
-// Rz090528FunctionPInputState, routed as WindowsReactiveKeyboardSource routes
-// a packet. The Rust performance_shortcut input tests read the same file.
+// The native Session Agent's performance-shortcut decoder is pinned against
+// managed Rz09_0581PerformanceShortcutRawHidInput, routed as
+// WindowsReactiveKeyboardSource routes a packet. Fn+P runs through the shared
+// default Fn layer, so no key and no keyboard report reaches this decoder.
+// The Rust performance_shortcut input tests read the same file.
 public sealed class PerformanceShortcutInputNativeVectorTests
 {
     private const string VectorFile = "performance-shortcut-input-vectors.json";
@@ -17,15 +18,14 @@ public sealed class PerformanceShortcutInputNativeVectorTests
     private const string Comment =
         "Recorded by PerformanceShortcutInputNativeVectorTests; regenerate with "
         + "OPENBLADE_REGENERATE_NATIVE_PERFORMANCE_SHORTCUT_INPUT_VECTORS set to this directory. Each "
-        + "sequence starts fresh source state for one RazerBladeInputDeviceKind, admitted, and routes "
-        + "its steps as WindowsReactiveKeyboardSource does: h:<hex> is a Raw HID report (RZ09-0528 "
-        + "ObserveHid, the special-key decoder that also tracks Fn, then for RZ09-0581 the "
-        + "performance decoder), k:<make>:<flags>:<vk> in hex is a Raw Input key (RZ09-0528 "
-        + "TryCreateTrigger, then for RZ09-0581 TryCreateFunctionPTrigger), admit and deny set the "
-        + "RZ09-0528 admission, and reset is ResetFunctionPInput's RequestReset. Other kinds reach "
-        + "neither decoder. expect holds, per step, fn (the source's Fn before the step), the "
-        + "trigger (a PerformanceShortcutSource name or null) and latches (the RZ09-0581 dedicated "
-        + "and Fn+P latches after the step).";
+        + "sequence starts fresh source state for one RazerBladeInputDeviceKind and routes its steps "
+        + "as WindowsReactiveKeyboardSource does: h:<hex> is a Raw HID report (the special-key "
+        + "decoder that also tracks Fn, then for RZ09-0581 the performance decoder), and "
+        + "k:<make>:<flags>:<vk> in hex is a Raw Input key, which reaches no performance decoder: "
+        + "Fn+P runs through the shared default Fn layer. Other kinds reach neither decoder. expect "
+        + "holds, per step, fn (the source's Fn before the step), the trigger (a "
+        + "PerformanceShortcutSource name or null) and dedicated (the RZ09-0581 dedicated-button "
+        + "latch after the step).";
 
     private static readonly (string Name, string[] Steps)[] Sequences =
     [
@@ -34,19 +34,11 @@ public sealed class PerformanceShortcutInputNativeVectorTests
         ("button in the last slot of a full snapshot", ["h:04" + new string('0', 124) + "D3", "h:040000"]),
         ("short reports", ["h:04D3", "h:04", "h:0400D3", "h:0400", "h:040000", "h:", "h:01"]),
         ("Fn+P keyboard report", ["h:040A00", "h:010013", "h:010013", "h:010000", "h:010013", "h:040000", "h:010013"]),
-        ("Fn+P with a modifier or another key", ["h:040A00", "h:010213", "h:010014", "h:010013"]),
         ("Fn+P key", ["h:040A00", "k:19:0:50", "k:19:0:50", "k:19:1:50", "k:19:0:50", "h:040000", "k:19:0:50"]),
-        ("Fn+P on both paths", ["h:040A00", "h:010013", "k:19:0:50", "h:010000", "k:19:1:50", "k:19:0:50", "h:010013"]),
-        ("key flags", ["h:040A00", "k:19:2:50", "k:19:3:50", "k:19:4:50", "k:19:0:50", "k:19:5:50", "k:19:1:50"]),
-        ("Fn released while P is held", ["h:040A00", "k:19:0:50", "h:040000", "h:040A00", "k:19:0:50", "k:19:1:50"]),
-        ("Fn in a later slot and alternate Fn", ["h:04030A", "k:19:0:50", "k:19:1:50", "h:04000B", "h:010013"]),
+        ("Fn released while the button is held", ["h:040AD3", "h:0400D3", "h:040000", "h:040AD3", "h:040A00"]),
+        ("Fn in a later slot and alternate Fn", ["h:04030A", "h:04000B", "h:0400D3", "h:040000"]),
         ("long reports", ["h:040A00000000000000000000", "h:01001300000000", "k:19:1:50", "h:04D30000000000"]),
         ("other reports", ["h:020A00", "h:05D300", "h:0100", "h:000A13"]),
-        ("admission withdrawn and returned", ["h:040A00", "k:19:0:50", "k:19:1:50", "deny", "k:19:0:50", "admit", "k:19:1:50", "k:19:0:50", "k:19:1:50", "h:040A00", "k:19:0:50"]),
-        ("reset", ["h:040A00", "reset", "k:19:0:50", "k:19:1:50", "h:040A00", "k:19:0:50", "reset", "h:040A00", "k:19:1:50", "k:19:0:50"]),
-        ("RZ09-0528 key shape", ["h:040A00", "k:19:2:50", "k:19:0:51", "k:1A:0:50", "k:19:0:50"]),
-        ("P held across Fn", ["k:19:0:50", "h:040A00", "k:19:0:50", "k:19:1:50", "k:19:0:50"]),
-        ("Fn report while denied", ["deny", "h:040A00", "admit", "k:19:0:50", "h:040A00", "k:19:0:50"]),
     ];
 
     [Fact]
@@ -103,11 +95,8 @@ public sealed class PerformanceShortcutInputNativeVectorTests
     private static JsonArray Replay(RazerBladeInputDeviceKind device, IEnumerable<string> steps)
     {
         bool routed = device is RazerBladeInputDeviceKind.Rz09_0581 or RazerBladeInputDeviceKind.Rz09_0528;
-        var rz090528 = new Rz090528FunctionPInputState();
-        bool admitted = true;
         bool functionKey = false;
         bool dedicated = false;
-        bool functionP = false;
         Span<bool> specialKeys = stackalloc bool[5];
         var results = new JsonArray();
         foreach (string step in steps)
@@ -115,60 +104,26 @@ public sealed class PerformanceShortcutInputNativeVectorTests
             bool fnBefore = functionKey;
             PerformanceShortcutSource? trigger = null;
             string[] parts = step.Split(':');
-            switch (parts[0])
+            if (parts[0] == "h" && routed)
             {
-                case "admit":
-                    admitted = true;
-                    break;
-                case "deny":
-                    admitted = false;
-                    break;
-                case "reset":
-                    rz090528.RequestReset();
-                    break;
-                case "h" when routed:
-                    {
-                        byte[] report = Convert.FromHexString(parts[1]);
-                        rz090528.ObserveHid(device, report, admitted);
-                        _ = RazerBladeSpecialKeyRawHidInput.TryCreateTrigger(
-                            device, report, ref functionKey, specialKeys, out _);
-                        if (device == RazerBladeInputDeviceKind.Rz09_0581
-                            && Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
-                                report, ref functionKey, ref dedicated, ref functionP,
-                                out PerformanceShortcutSource source))
-                        {
-                            trigger = source;
-                        }
-
-                        break;
-                    }
-                case "k" when routed:
-                    {
-                        ushort make = Convert.ToUInt16(parts[1], 16);
-                        ushort flags = Convert.ToUInt16(parts[2], 16);
-                        ushort virtualKey = Convert.ToUInt16(parts[3], 16);
-                        if (rz090528.TryCreateTrigger(device, make, flags, virtualKey, admitted))
-                        {
-                            trigger = PerformanceShortcutSource.FunctionP;
-                        }
-
-                        if (device == RazerBladeInputDeviceKind.Rz09_0581
-                            && Rz09_0581PerformanceShortcutRawHidInput.TryCreateFunctionPTrigger(
-                                make, flags, functionKey, ref functionP,
-                                out PerformanceShortcutSource source))
-                        {
-                            trigger = source;
-                        }
-
-                        break;
-                    }
+                byte[] report = Convert.FromHexString(parts[1]);
+                _ = RazerBladeSpecialKeyRawHidInput.TryCreateTrigger(
+                    device, report, ref functionKey, specialKeys, out _);
+                if (device == RazerBladeInputDeviceKind.Rz09_0581
+                    && Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
+                        report, ref functionKey, ref dedicated,
+                        out PerformanceShortcutSource source))
+                {
+                    trigger = source;
+                }
             }
 
+            // A Raw Input key (k) reaches no performance decoder.
             results.Add(new JsonObject
             {
                 ["fn"] = fnBefore,
                 ["trigger"] = trigger?.ToString(),
-                ["latches"] = new JsonArray(dedicated, functionP),
+                ["dedicated"] = dedicated,
             });
         }
 

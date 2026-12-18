@@ -1,15 +1,14 @@
 //! What the performance shortcuts read from a verified status: the members of
 //! managed `ServiceStatusSnapshot` that `BeginPerformanceShortcut`,
 //! `CreatePerformanceShortcutOverride` and `PerformanceShortcutReadbackMatches`
-//! use, the RZ09-0528 Fn+P admission, and the members whose change resets
-//! the Fn+P input.
+//! use, and the members that decide managed's `ResetFunctionPInput`.
 //!
 //! A member that is missing or malformed decodes to what admits nothing: a
 //! Custom level that is not a number becomes an undefined level, which no
 //! capability supports, so a status managed would refuse never selects
 //! Custom.
 use openblade_domain::{
-    function_row::Device,
+    fn_input_reset,
     performance_shortcut::chain::{Capabilities, Confirmed, Custom, CustomCapabilities, View},
 };
 use serde_json::{Map, Value, json};
@@ -93,10 +92,8 @@ pub(crate) struct Status {
     /// Each power profile's saved `customPerformance`, as published, in
     /// managed `PowerSource` order.
     profile_custom: [Option<Value>; 3],
-    /// The verified model, when it is one with a performance shortcut.
-    pub(super) model: Option<Device>,
-    /// Managed `KeyboardDriverModeActive`, unknown for an unverified status.
-    pub(super) driver_mode_active: Option<bool>,
+    /// What decides managed `ResetFunctionPInput`.
+    pub(super) fn_input_reset: fn_input_reset::Status,
 }
 
 impl Status {
@@ -155,12 +152,7 @@ impl Status {
                 .performance_override
                 .and_then(|record| custom(member(record, "customPerformance"))),
             profile_custom: fields.profile_custom.map(|value| value.cloned()),
-            model: match fields.model_number {
-                Some("RZ09-0581") => Some(Device::Rz09_0581),
-                Some("RZ09-0528") => Some(Device::Rz09_0528),
-                _ => None,
-            },
-            driver_mode_active: fields.keyboard_driver_mode_active,
+            fn_input_reset: fields.fn_input_reset,
         }
     }
 
@@ -216,17 +208,6 @@ impl Status {
             "maximumFans": member("maximumFans", Value::Bool(false)),
             "gpuClockOffsets": member("gpuClockOffsets", Value::Null),
         })
-    }
-
-    /// Managed `IsRz090528FunctionPAdmitted`: the verified RZ09-0528 with
-    /// Driver mode confirmed active.
-    pub(super) fn admits_rz09_0528(&self) -> bool {
-        self.model == Some(Device::Rz09_0528) && self.driver_mode_active == Some(true)
-    }
-
-    /// What managed compares between two statuses to reset the Fn+P input.
-    pub(super) const fn reset_key(&self) -> (i32, i32) {
-        (self.control_access, self.active_power_source)
     }
 }
 

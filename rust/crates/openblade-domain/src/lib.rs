@@ -162,6 +162,7 @@ pub fn apply_display<'a>(
 
 pub mod application_context;
 pub mod automation;
+pub mod fn_input_reset;
 pub mod function_row;
 pub mod lighting_policy;
 pub mod low_power_gate;

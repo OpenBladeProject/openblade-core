@@ -271,7 +271,7 @@ fn unknown_inactive_or_unselected_admission_passes_every_key_through() {
         admission.select(Some(Backend::WindowsHook));
         admission.observe_fn(Some(false));
         admission.observe(
-            Projection::of(&verified("RZ09-0581", driver.clone(), json!(1))),
+            &verified("RZ09-0581", driver.clone(), json!(1)),
             now + LEASE,
         );
         let Some(Published::Observation(observation, _)) = recorder.last() else {
@@ -282,10 +282,7 @@ fn unknown_inactive_or_unselected_admission_passes_every_key_through() {
     // Confirmed Driver mode without the selected backend, Fn or primary mode.
     let (admission, recorder) = attached();
     admission.observe_fn(Some(false));
-    admission.observe(
-        Projection::of(&verified("RZ09-0581", json!(true), json!(1))),
-        now + LEASE,
-    );
+    admission.observe(&verified("RZ09-0581", json!(true), json!(1)), now + LEASE);
     let Some(Published::Observation(observation, _)) = recorder.last() else {
         panic!("published");
     };
@@ -298,7 +295,7 @@ fn unknown_inactive_or_unselected_admission_passes_every_key_through() {
     assert!(passes_every_key(observation));
     admission.observe_fn(Some(false));
     admission.observe(
-        Projection::of(&verified("RZ09-0581", json!(true), Value::Null)),
+        &verified("RZ09-0581", json!(true), Value::Null),
         now + LEASE,
     );
     let Some(Published::Observation(observation, _)) = recorder.last() else {
@@ -317,7 +314,7 @@ fn no_press_is_admitted_while_fn_is_unknown() {
                 let (admission, recorder) = attached();
                 admission.select(Some(Backend::WindowsHook));
                 admission.observe(
-                    Projection::of(&verified(model, driver.clone(), primary.clone())),
+                    &verified(model, driver.clone(), primary.clone()),
                     now + LEASE,
                 );
                 let Some(Published::Observation(observation, _)) = recorder.last() else {
@@ -345,10 +342,7 @@ fn active_driver_mode_admits(model: &str, device: Device) {
     let (admission, recorder) = attached();
     admission.select(Some(Backend::WindowsHook));
     admission.observe_fn(Some(false));
-    admission.observe(
-        Projection::of(&verified(model, json!(true), json!(1))),
-        now + LEASE,
-    );
+    admission.observe(&verified(model, json!(true), json!(1)), now + LEASE);
     assert!(admission.admits_install(now));
     let Some(Published::Observation(observation, until)) = recorder.last() else {
         panic!("published");
@@ -387,10 +381,7 @@ fn active_driver_mode_admits(model: &str, device: Device) {
 
     // The same status from RZ09-0484 names no admitted device.
     admission.observe_fn(Some(false));
-    admission.observe(
-        Projection::of(&verified("RZ09-0484", json!(true), json!(1))),
-        now + LEASE,
-    );
+    admission.observe(&verified("RZ09-0484", json!(true), json!(1)), now + LEASE);
     let Some(Published::Observation(observation, _)) = recorder.last() else {
         panic!("published");
     };
@@ -446,8 +437,8 @@ fn reconnect_origin_loss_and_stale_status_invalidate() {
 fn freshness_bounds_the_admission_and_renewal_extends_only_a_known_status() {
     let start = Instant::now();
     let (admission, recorder) = attached();
-    let projection = Projection::of(&verified("RZ09-0581", json!(true), json!(1)));
-    admission.observe(projection, start + Duration::from_millis(10));
+    let projection = verified("RZ09-0581", json!(true), json!(1));
+    admission.observe(&projection, start + Duration::from_millis(10));
     assert!(admission.admits_install(start));
     // Expired: the hook reads UNKNOWN after this instant, and no install starts.
     assert!(!admission.admits_install(start + Duration::from_millis(10)));
@@ -455,7 +446,7 @@ fn freshness_bounds_the_admission_and_renewal_extends_only_a_known_status() {
     assert_eq!(
         recorder.last(),
         Some(Published::Observation(
-            projection.observation(None, None, Actions::ALL),
+            Projection::of(&projection).observation(None, None, Actions::ALL),
             start + Duration::from_millis(5) + LEASE
         ))
     );
@@ -467,7 +458,7 @@ fn freshness_bounds_the_admission_and_renewal_extends_only_a_known_status() {
     admission.invalidate();
     admission.detach();
     recorder.take();
-    admission.observe(projection, start + LEASE);
+    admission.observe(&projection, start + LEASE);
     assert!(recorder.take().is_empty());
 }
 
@@ -589,7 +580,7 @@ impl Rig {
     }
     fn status(&self, model: &str, now: Instant) {
         self.admission.observe(
-            Projection::of(&verified(model, json!(true), json!(1))),
+            &verified(model, json!(true), json!(1)),
             now + Duration::from_secs(60),
         );
     }
@@ -728,33 +719,40 @@ fn fn_decides_the_brightness_key(performable: Actions, performed: bool) {
     assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
     function_key.observe(generation, &Input::Reset(Reset::DeviceChanged));
     assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), admitted);
-    // A status that does not confirm Driver mode active assumes Fn released,
-    // as managed does; an active one and an invalidation keep it.
+    // Fn is assumed released where managed resets the Fn input: leaving
+    // confirmed Driver mode (and the next status, which admits the layer's
+    // input again) and a reconnect. The same status again and later statuses
+    // without Driver mode keep it.
     let observe = |driver: Value| {
-        rig.admission.observe(
-            Projection::of(&verified("RZ09-0528", driver, json!(1))),
-            now + LEASE,
-        );
+        rig.admission
+            .observe(&verified("RZ09-0528", driver, json!(1)), now + LEASE);
     };
-    function_key.observe(generation, &report(&[0x04, 0x0A, 0x00]));
-    observe(json!(true));
-    assert_eq!(function_key.read(), Some(true));
-    for driver in [json!(false), json!(null)] {
+    let held = |expected: Option<bool>, driver: Value| {
         function_key.observe(generation, &report(&[0x04, 0x0A, 0x00]));
         observe(driver.clone());
-        assert_eq!(function_key.read(), Some(false), "{driver}");
-        assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
-    }
+        assert_eq!(function_key.read(), expected, "{driver}");
+    };
+    held(Some(true), json!(true));
+    held(Some(false), json!(false));
+    assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
+    held(Some(false), json!(false));
+    held(Some(true), json!(null));
+    held(Some(true), json!(false));
+    publish_status(&rig.admission, &StatusUpdate::Reconnecting, || Ok(())).unwrap();
+    assert_eq!(function_key.read(), Some(false));
+    held(Some(false), json!(true));
+    // An invalidation keeps Fn.
     function_key.observe(generation, &report(&[0x04]));
     rig.admission.invalidate();
     assert_eq!(function_key.read(), None);
-    observe(json!(false));
     observe(json!(true));
+    assert_eq!(function_key.read(), None);
+    function_key.observe(generation, &report(&[0x04, 0x00, 0x00]));
     assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), admitted);
-    // The observer ends: unknown again, and a status cannot assume otherwise.
+    // The observer ends: unknown again, and a reset cannot assume otherwise.
     function_key.gone();
     assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
-    observe(json!(false));
+    publish_status(&rig.admission, &StatusUpdate::Reconnecting, || Ok(())).unwrap();
     observe(json!(true));
     assert_eq!(function_key.read(), None);
     assert_eq!(hook_decides(&rig, DISPLAY_BRIGHTNESS_UP), (false, None));
@@ -762,6 +760,38 @@ fn fn_decides_the_brightness_key(performable: Actions, performed: bool) {
     // Deselecting the hook no longer asks for Fn.
     rig.admission.select(None);
     assert!(!function_key.wanted_by(Reader::FunctionRow));
+}
+
+/// The shared Fn observation is released exactly where the recorded managed
+/// loop runs `ResetFunctionPInput`.
+#[test]
+fn the_managed_loop_s_recorded_fn_resets_match() {
+    use openblade_platform_windows::reactive_input::{Event as Input, Hid, Report};
+    let held = Input::Hid(Hid {
+        device: Device::Rz09_0581,
+        report: Report::new(&[0x04, 0x0A, 0x00]),
+    });
+    let now = Instant::now();
+    for row in crate::service_status::fn_input_reset_vectors() {
+        let function_key = Arc::new(FunctionKey::default());
+        let admission = Admission::observing(Arc::clone(&function_key));
+        let generation = function_key.started();
+        for (index, (snapshot, reset)) in row.steps.iter().enumerate() {
+            function_key.observe(generation, &held);
+            match snapshot {
+                Some(snapshot) => admission.observe(snapshot, now + LEASE),
+                None => {
+                    publish_status(&admission, &StatusUpdate::Reconnecting, || Ok(())).unwrap();
+                }
+            }
+            assert_eq!(
+                function_key.read(),
+                Some(!reset),
+                "{} step {index}",
+                row.name
+            );
+        }
+    }
 }
 
 const ROW: [(u16, Action); 12] = [
@@ -805,7 +835,7 @@ fn only_performable_keys_suppress_serving(
                 ("functionKeyPrimary", Some(primary.clone())),
             ];
             members.extend_from_slice(served);
-            admission.observe(Projection::of(&snapshot(&members)), now + LEASE);
+            admission.observe(&snapshot(&members), now + LEASE);
             let Some(Published::Observation(observation, _)) = recorder.last() else {
                 panic!("published");
             };
@@ -1169,7 +1199,7 @@ fn stop_passes_every_key_through_before_the_supervisor_can_see_it() {
         let admission = Arc::new(Admission::default());
         let seen = Arc::new(Mutex::new(Vec::new()));
         admission.observe(
-            Projection::of(&verified("RZ09-0581", json!(true), json!(1))),
+            &verified("RZ09-0581", json!(true), json!(1)),
             Instant::now() + Duration::from_secs(60),
         );
         admission.attach(Box::new(StopWitness(
@@ -1208,7 +1238,7 @@ async fn the_role_renews_while_running_and_invalidates_then_retires_on_stop() {
     let rig = Rig::new();
     // Short enough that every renewal extends it.
     rig.admission.observe(
-        Projection::of(&verified("RZ09-0581", json!(true), json!(1))),
+        &verified("RZ09-0581", json!(true), json!(1)),
         Instant::now() + Duration::from_millis(500),
     );
     let (stop_tx, stop) = watch::channel(false);

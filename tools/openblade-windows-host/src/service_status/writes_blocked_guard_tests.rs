@@ -25,6 +25,10 @@ const ALLOWED: &[&str] = &[
     "runtime.rs",
     "service_status.rs",
     "service_status/fan_stop.rs",
+    // Managed `IsBlade18FnInputAdmitted` admits no Fn-layer input from a
+    // writes-blocked status; the flag only decides where Fn is assumed
+    // released.
+    "service_status/fn_input_reset.rs",
     "service_status/lighting_input.rs",
     "service_status/lighting_policy.rs",
     "service_status/microphone_mute.rs",

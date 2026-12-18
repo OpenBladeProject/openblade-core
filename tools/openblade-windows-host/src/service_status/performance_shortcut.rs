@@ -25,10 +25,8 @@ pub(crate) struct PerformanceShortcutFields<'a> {
     /// `customPerformance` of the PluggedIn, Battery and UsbC profiles, in
     /// managed `PowerSource` order.
     pub(crate) profile_custom: [Option<&'a Value>; 3],
-    /// The verified laptop's `firmware.modelNumber`.
-    pub(crate) model_number: Option<&'a str>,
-    /// Managed `KeyboardDriverModeActive` of a verified status.
-    pub(crate) keyboard_driver_mode_active: Option<bool>,
+    /// What decides managed `ResetFunctionPInput`.
+    pub(crate) fn_input_reset: openblade_domain::fn_input_reset::Status,
 }
 
 impl Snapshot {
@@ -47,8 +45,7 @@ impl Snapshot {
             members: &self.feature_fields,
             profile_custom: [&profiles.plugged_in, &profiles.battery, &profiles.usb_c]
                 .map(|profile| profile.feature_fields.get("customPerformance")),
-            model_number: self.verified_model_number(),
-            keyboard_driver_mode_active: self.keyboard_driver_mode_active(),
+            fn_input_reset: self.fn_input_reset(),
         }
     }
 }

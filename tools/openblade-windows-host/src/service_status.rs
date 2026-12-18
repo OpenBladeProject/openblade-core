@@ -50,9 +50,23 @@ pub(crate) use lighting_idle::LightingIdleFields;
 mod lighting_input;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(crate) use lighting_input::LightingInputFields;
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-performance-shortcut-v1"
+))]
+#[path = "service_status/fn_input_reset.rs"]
+mod fn_input_reset;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 #[path = "service_status/lighting_reactive.rs"]
 mod lighting_reactive;
+#[cfg(all(
+    test,
+    any(
+        feature = "agent-function-row-v1",
+        feature = "agent-performance-shortcut-v1"
+    )
+))]
+pub(crate) use fn_input_reset::fn_input_reset_vectors;
 #[cfg(feature = "agent-microphone-mute-v1")]
 #[path = "service_status/microphone_mute.rs"]
 mod microphone_mute;

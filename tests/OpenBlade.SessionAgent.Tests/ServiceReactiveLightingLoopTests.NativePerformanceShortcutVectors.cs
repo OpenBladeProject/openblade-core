@@ -24,7 +24,8 @@ public sealed partial class ServiceReactiveLightingLoopTests
         + "OPENBLADE_REGENERATE_NATIVE_PERFORMANCE_SHORTCUT_COMPOSITION_VECTORS set to this directory. "
         + "Each row's frame is the first special-key-native-subscription-frames.json frame (a native "
         + "Service RZ09-0581 status) with the row's patch. The real ServiceReactiveLightingLoop receives "
-        + "it, takes presses shortcuts from source (0 the dedicated button, 1 Fn+P) inside one quiet "
+        + "it, takes presses from source (always 0, the dedicated button: Fn+P runs through the "
+        + "shared default Fn layer, which the native Agent does not port) inside one quiet "
         + "period, and every reply is Applied with the message Applied. selected lists the presets "
         + "ShowSelected showed, applied the ShowApplied messages, failed the ShowFailed count, request "
         + "the one override (value, lifetime, customPerformance) or cycle (source) sent, and previews "
@@ -224,9 +225,8 @@ public sealed partial class ServiceReactiveLightingLoopTests
             + "'desiredState':{'performance':{'value':1,'source':1}},"
             + "'confirmedState':{'performance':1,'fans':0,'hyperBoostActive':false}}";
         var rows = new JsonArray();
-        for (int index = 0; index < NativePerformanceShortcutRows.Length; index++)
+        foreach ((string name, int presses, string patch) in NativePerformanceShortcutRows)
         {
-            (string name, int presses, string patch) = NativePerformanceShortcutRows[index];
             JsonObject frame = JsonNode.Parse(baseFrame)!.AsObject();
             JsonObject status = frame["status"]!.AsObject();
             Merge(status, JsonNode.Parse(Writable.Replace('\'', '"'))!.AsObject());
@@ -234,7 +234,7 @@ public sealed partial class ServiceReactiveLightingLoopTests
             rows.Add(new JsonObject
             {
                 ["name"] = name,
-                ["source"] = index % 2,
+                ["source"] = (int)PerformanceShortcutSource.DedicatedButton,
                 ["presses"] = presses,
                 ["frame"] = frame.ToJsonString(),
             });

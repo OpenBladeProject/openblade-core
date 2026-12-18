@@ -2,18 +2,18 @@
 //! coalescing.
 //!
 //! `PerformanceShortcutInputNativeVectorTests` records each input sequence
-//! from the real managed decoders, routed as `WindowsReactiveKeyboardSource`
+//! from the real managed decoder, routed as `WindowsReactiveKeyboardSource`
 //! routes a packet; `PerformanceShortcutPumpNativeVectorTests` records each
 //! schedule from the real managed pump. Here the domain replays them: the
-//! decoders with their own Fn, which the special-key decoder and the
-//! RZ09-0581 decoder set from each function report and a reset leaves alone,
-//! checked against managed's before each step; and the pump on a scripted
-//! clock.
+//! decoder with its own Fn, which the special-key decoder and the RZ09-0581
+//! decoder set from each function report, checked against managed's before
+//! each step; and the pump on a scripted clock. A Raw Input key reaches no
+//! performance decoder: Fn+P is the shared default Fn layer's.
 use openblade_domain::special_keys::{SLOT_COUNT, fn_layer_trigger};
 use openblade_domain::{
     function_row::Device,
     performance_shortcut::{
-        input::{Rz09_0528, Rz09_0581, Source},
+        input::{Rz09_0581, Source},
         pump::{Pump, Step},
     },
 };
@@ -31,8 +31,8 @@ fn rows(text: &str, member: &str) -> Vec<Value> {
     root[member].as_array().expect(member).clone()
 }
 
-/// The device the Agent's classifier names: only the two models with
-/// shortcuts. Every other kind reaches neither decoder.
+/// The device the Agent's classifier names: only the two models whose
+/// reports reach the decoders. Every other kind reaches neither.
 fn device(name: &str) -> Option<Device> {
     match name {
         "Rz09_0581" => Some(Device::Rz09_0581),
@@ -60,13 +60,11 @@ fn source_name(source: Option<Source>) -> Value {
 #[test]
 fn the_decoders_match_the_managed_input_vectors() {
     let sequences = rows(INPUT, "sequences");
-    assert_eq!(sequences.len(), 6 * 18, "every kind and sequence");
+    assert_eq!(sequences.len(), 6 * 10, "every kind and sequence");
     for row in sequences {
         let name = format!("{} {}", row["device"], row["name"]);
         let device = device(row["device"].as_str().unwrap());
         let mut rz09_0581 = Rz09_0581::default();
-        let mut rz09_0528 = Rz09_0528::default();
-        let mut admitted = true;
         // Managed `performanceFunctionKeyPressed` and the special-key
         // decoder's held keys.
         let mut function_key = false;
@@ -83,32 +81,17 @@ fn the_decoders_match_the_managed_input_vectors() {
             );
             let parts: Vec<&str> = step.split(':').collect();
             let mut trigger = None;
-            match (parts[0], device) {
-                ("admit", _) => admitted = true,
-                ("deny", _) => admitted = false,
-                ("reset", _) => rz09_0528.reset(),
-                ("h", Some(device)) => {
-                    let report = hex(parts[1]);
-                    rz09_0528.report(Some(device), &report, admitted);
-                    fn_layer_trigger(Some(device), &report, &mut function_key, &mut special);
-                    if device == Device::Rz09_0581 {
-                        trigger = rz09_0581.report(&report, &mut function_key);
-                    }
+            if let ("h", Some(device)) = (parts[0], device) {
+                let report = hex(parts[1]);
+                fn_layer_trigger(Some(device), &report, &mut function_key, &mut special);
+                if device == Device::Rz09_0581 {
+                    trigger = rz09_0581.report(&report, &mut function_key);
                 }
-                ("k", Some(device)) => {
-                    let field = |index: usize| u16::from_str_radix(parts[index], 16).unwrap();
-                    let (make, flags, virtual_key) = (field(1), field(2), field(3));
-                    trigger = rz09_0528.key(Some(device), make, flags, virtual_key, admitted);
-                    if device == Device::Rz09_0581 {
-                        trigger = rz09_0581.key(make, flags, function_key).or(trigger);
-                    }
-                }
-                _ => (),
             }
             assert_eq!(source_name(trigger), expect["trigger"], "{name} {step}");
             assert_eq!(
-                serde_json::json!([rz09_0581.dedicated, rz09_0581.function_p]),
-                expect["latches"],
+                Value::Bool(rz09_0581.dedicated),
+                expect["dedicated"],
                 "{name} {step}"
             );
         }

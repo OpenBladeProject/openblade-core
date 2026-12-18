@@ -1,8 +1,7 @@
 //! The input stage over scripted packets and a scripted sink. No test
 //! registers Raw Input or reaches a keyboard. The decoders' own edges are
 //! pinned against managed by the domain's recorded vectors; these tests pin
-//! the routing, the RZ09-0581's own Fn, admission, the resets and the sink's
-//! lifetime.
+//! the routing, the RZ09-0581's own Fn, the resets and the sink's lifetime.
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst},
@@ -15,7 +14,7 @@ use openblade_platform_windows::{
 };
 use tokio::sync::watch;
 
-use super::{Decoders, Gate, M4Override, decode, supervise};
+use super::{Decoders, M4Override, decode, supervise};
 use crate::session_native::function_key::{RETRY, Source};
 
 const FN_DOWN: [u8; 3] = [0x04, 0x0A, 0x00];
@@ -25,9 +24,6 @@ const BUTTON: [u8; 3] = [0x04, 0xD3, 0x00];
 const FN_BUTTON: [u8; 3] = [0x04, 0x0A, 0xD3];
 /// P on the Fn-layer keyboard report.
 const P_REPORT: [u8; 3] = [0x01, 0x00, 0x13];
-const P_RELEASED: [u8; 3] = [0x01, 0x00, 0x00];
-const P_SCAN: u16 = 0x19;
-const VK_P: u16 = 0x50;
 
 fn hid(device: Device, bytes: &[u8]) -> Event<Device> {
     Event::Hid(Hid {
@@ -36,12 +32,13 @@ fn hid(device: Device, bytes: &[u8]) -> Event<Device> {
     })
 }
 
+/// P, pressed (`flags` 0) or released (1).
 fn key(device: Device, flags: u16) -> Event<Device> {
     Event::Key(Key {
         device,
-        make_code: P_SCAN,
+        make_code: 0x19,
         flags,
-        virtual_key: VK_P,
+        virtual_key: 0x50,
         message_time: 0,
         observed: 0,
     })
@@ -54,7 +51,6 @@ fn no_override() -> M4Override {
 
 struct Stage {
     decoders: Decoders,
-    gate: Gate,
     m4: M4Override,
 }
 
@@ -62,93 +58,57 @@ impl Stage {
     fn new() -> Self {
         Self {
             decoders: Decoders::default(),
-            gate: Gate::default(),
             m4: no_override(),
         }
     }
 
     fn feed(&mut self, event: Event<Device>) -> Option<Shortcut> {
-        decode(&mut self.decoders, &self.gate, &self.m4, &event)
+        decode(&mut self.decoders, &self.m4, &event)
     }
 }
 
+/// Managed's decoder no longer reads keys or the Fn-layer keyboard report:
+/// Fn+P is the shared default Fn layer's on every model, which the Agent
+/// does not port.
 #[test]
-fn the_rz09_0581_button_and_fn_p_trigger_on_their_own_paths() {
+fn only_the_rz09_0581_button_triggers() {
     let mut stage = Stage::new();
     assert_eq!(
         stage.feed(hid(Device::Rz09_0581, &BUTTON)),
         Some(Shortcut::DedicatedButton)
     );
     assert_eq!(stage.feed(hid(Device::Rz09_0581, &FN_UP)), None);
-    // Fn+P reaches both the Fn-layer report and the key: one press.
-    assert_eq!(stage.feed(hid(Device::Rz09_0581, &FN_DOWN)), None);
-    assert_eq!(
-        stage.feed(hid(Device::Rz09_0581, &P_REPORT)),
-        Some(Shortcut::FunctionP)
-    );
-    assert_eq!(stage.feed(key(Device::Rz09_0581, 0)), None);
-    assert_eq!(stage.feed(key(Device::Rz09_0581, 1)), None);
-    assert_eq!(stage.feed(hid(Device::Rz09_0581, &P_RELEASED)), None);
-    // The key alone triggers the next press.
-    assert_eq!(
-        stage.feed(key(Device::Rz09_0581, 0)),
-        Some(Shortcut::FunctionP)
-    );
-    // The RZ09-0581's paths need no admission: managed reads them from the
-    // keyboard's own identity, and the Service decides the request.
-    assert!(!stage.gate.admitted.load(SeqCst));
-}
-
-#[test]
-fn the_rz09_0581_fn_is_its_function_report_s_and_a_short_one_keeps_it() {
-    let mut stage = Stage::new();
-    // No Fn yet.
-    assert_eq!(stage.feed(key(Device::Rz09_0581, 0)), None);
-    stage.feed(key(Device::Rz09_0581, 1));
-    stage.feed(hid(Device::Rz09_0581, &FN_DOWN));
-    // Managed's decoders read nothing from a report shorter than three
-    // bytes, so Fn stays held.
-    stage.feed(hid(Device::Rz09_0581, &[0x04]));
-    stage.feed(hid(Device::Rz09_0581, &[0x04, 0x00]));
-    assert_eq!(
-        stage.feed(key(Device::Rz09_0581, 0)),
-        Some(Shortcut::FunctionP)
-    );
-    stage.feed(key(Device::Rz09_0581, 1));
-    // A readable report without Fn releases it.
-    stage.feed(hid(Device::Rz09_0581, &FN_UP));
-    assert_eq!(stage.feed(key(Device::Rz09_0581, 0)), None);
-}
-
-/// Managed `ResetFunctionPInput` resets the shared observation and the
-/// RZ09-0528 correlator, never `performanceFunctionKeyPressed`, and a source
-/// reset leaves it too: a held Fn keeps pressing Fn+P.
-#[test]
-fn every_reset_keeps_the_rz09_0581_fn_held() {
-    let mut stage = Stage::new();
-    stage.feed(hid(Device::Rz09_0581, &FN_DOWN));
-    stage.gate.request_reset();
-    for reset in [Reset::PacketFailed, Reset::DeviceChanged, Reset::Session] {
-        stage.feed(Event::Reset(reset));
-        assert_eq!(
-            stage.feed(key(Device::Rz09_0581, 0)),
-            Some(Shortcut::FunctionP),
-            "{reset:?}"
-        );
-        assert_eq!(stage.feed(key(Device::Rz09_0581, 1)), None, "{reset:?}");
+    for device in [Device::Rz09_0581, Device::Rz09_0528] {
+        assert_eq!(stage.feed(hid(device, &FN_DOWN)), None, "{device:?}");
+        assert_eq!(stage.feed(hid(device, &P_REPORT)), None, "{device:?}");
+        assert_eq!(stage.feed(key(device, 0)), None, "{device:?}");
+        assert_eq!(stage.feed(key(device, 1)), None, "{device:?}");
+        assert_eq!(stage.feed(hid(device, &FN_UP)), None, "{device:?}");
     }
+    // The RZ09-0528 has no performance button.
+    assert_eq!(stage.feed(hid(Device::Rz09_0528, &BUTTON)), None);
 }
 
+/// The RZ09-0581's Fn is its function reports': a short report keeps it, a
+/// readable one without Fn releases it, and no reset clears it, as managed's
+/// `performanceFunctionKeyPressed`. Fn with the button is M4.
 #[test]
-fn an_overridden_m4_packet_still_sets_the_rz09_0581_fn() {
+fn the_rz09_0581_fn_is_its_function_report_s_and_survives_every_reset() {
     let mut stage = Stage::new();
     stage.m4 = Arc::new(|device| device == Device::Rz09_0581);
-    // Managed's special-key decoder sets Fn before the M4 check ends the
-    // packet.
+    stage.feed(hid(Device::Rz09_0581, &FN_DOWN));
+    stage.feed(hid(Device::Rz09_0581, &[0x04]));
+    stage.feed(hid(Device::Rz09_0581, &[0x04, 0x00]));
+    for reset in [Reset::PacketFailed, Reset::DeviceChanged, Reset::Session] {
+        stage.feed(Event::Reset(reset));
+    }
+    assert!(stage.decoders.function_key);
     assert_eq!(stage.feed(hid(Device::Rz09_0581, &FN_BUTTON)), None);
+    assert_eq!(stage.feed(hid(Device::Rz09_0581, &FN_UP)), None);
+    assert!(!stage.decoders.function_key);
     assert_eq!(
-        stage.feed(key(Device::Rz09_0581, 0)),
-        Some(Shortcut::FunctionP)
+        stage.feed(hid(Device::Rz09_0581, &BUTTON)),
+        Some(Shortcut::DedicatedButton)
     );
 }
 
@@ -161,6 +121,9 @@ fn an_overridden_m4_press_is_the_special_keys_and_not_a_shortcut() {
         Arc::new(move |device| device == Device::Rz09_0581 && overridden.load(SeqCst) != 0)
     };
     assert_eq!(stage.feed(hid(Device::Rz09_0581, &FN_BUTTON)), None);
+    // Managed's special-key decoder sets Fn before the M4 check ends the
+    // packet.
+    assert!(stage.decoders.function_key);
     stage.feed(hid(Device::Rz09_0581, &FN_UP));
     // Without the override the same press is the performance button.
     overridden.store(0, SeqCst);
@@ -187,62 +150,10 @@ fn an_overridden_m4_press_is_the_special_keys_and_not_a_shortcut() {
 }
 
 #[test]
-fn the_rz09_0528_fn_p_needs_admission_and_its_own_fn() {
-    let mut stage = Stage::new();
-    // Not admitted: nothing, and Fn is forgotten.
-    stage.feed(hid(Device::Rz09_0528, &FN_DOWN));
-    assert_eq!(stage.feed(key(Device::Rz09_0528, 0)), None);
-    stage.feed(key(Device::Rz09_0528, 1));
-    stage.gate.admit(true);
-    assert_eq!(stage.feed(key(Device::Rz09_0528, 0)), None);
-    stage.feed(key(Device::Rz09_0528, 1));
-    // Fn reported while admitted.
-    stage.feed(hid(Device::Rz09_0528, &FN_DOWN));
-    assert_eq!(
-        stage.feed(key(Device::Rz09_0528, 0)),
-        Some(Shortcut::FunctionP)
-    );
-    // Its Fn-layer report and the RZ09-0581 decoders never trigger it.
-    stage.feed(key(Device::Rz09_0528, 1));
-    assert_eq!(stage.feed(hid(Device::Rz09_0528, &P_REPORT)), None);
-    assert_eq!(stage.feed(hid(Device::Rz09_0528, &BUTTON)), None);
-}
-
-#[test]
-fn a_requested_reset_and_a_failed_packet_forget_the_rz09_0528_fn() {
-    for reset in [
-        None,
-        Some(Reset::PacketFailed),
-        Some(Reset::DeviceChanged),
-        Some(Reset::Session),
-    ] {
-        let mut stage = Stage::new();
-        stage.gate.admit(true);
-        stage.feed(hid(Device::Rz09_0528, &FN_DOWN));
-        match reset {
-            None => stage.gate.request_reset(),
-            Some(reset) => {
-                stage.feed(Event::Reset(reset));
-            }
-        }
-        assert_eq!(stage.feed(key(Device::Rz09_0528, 0)), None, "{reset:?}");
-        // The next Fn report counts again.
-        stage.feed(key(Device::Rz09_0528, 1));
-        stage.feed(hid(Device::Rz09_0528, &FN_DOWN));
-        assert_eq!(
-            stage.feed(key(Device::Rz09_0528, 0)),
-            Some(Shortcut::FunctionP),
-            "{reset:?}"
-        );
-    }
-}
-
-#[test]
 fn a_reset_keeps_the_rz09_0581_latches_as_managed_does() {
     let mut stage = Stage::new();
     stage.feed(hid(Device::Rz09_0581, &BUTTON));
-    stage.gate.request_reset();
-    for reset in [Reset::PacketFailed, Reset::DeviceChanged] {
+    for reset in [Reset::PacketFailed, Reset::DeviceChanged, Reset::Session] {
         stage.feed(Event::Reset(reset));
     }
     // Still held: the next snapshot with the button is no new press.
@@ -306,21 +217,18 @@ async fn settle() {
 async fn the_sink_runs_for_the_role_and_restarts_fresh() {
     let script = Arc::new(Script::default());
     script.failure.store(5, SeqCst);
-    let gate = Arc::new(Gate::default());
     let published = Arc::new(Mutex::new(Vec::new()));
     let notices = Arc::new(Mutex::new(Vec::new()));
     let (stop_tx, mut stop) = watch::channel(false);
     let task = {
-        let (script, gate, published, notices) = (
+        let (script, published, notices) = (
             Arc::clone(&script),
-            Arc::clone(&gate),
             Arc::clone(&published),
             Arc::clone(&notices),
         );
         tokio::spawn(async move {
             supervise(
                 Fake(script),
-                &gate,
                 &no_override(),
                 Arc::new(move |shortcut| published.lock().unwrap().push(shortcut)),
                 &mut stop,
