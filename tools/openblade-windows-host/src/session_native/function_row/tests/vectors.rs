@@ -12,7 +12,10 @@
 //! `UiPreferenceStore.LoadInputPreferencesAsync` reads from a file holding only
 //! that member. The hook cases are read by the domain's `function_row_vectors`
 //! test.
-use openblade_domain::function_row::{Device, PrimaryMode};
+use openblade_domain::{
+    default_fn_layer::catalog,
+    function_row::{Device, PrimaryMode},
+};
 use serde_json::{Map, Value};
 
 use super::{Backend, DriverMode, Projection, Snapshot, Unreadable, parse, status};
@@ -170,6 +173,12 @@ fn the_agent_projects_each_managed_status_as_the_managed_hook_reads_it() {
                 device,
                 driver_mode,
                 primary,
+                // Every catalogued model has its layer once verified.
+                layer: catalog::find(
+                    (row["wire"]["deviceVerified"] == true)
+                        .then(|| row["wire"]["firmware"]["modelNumber"].as_str())
+                        .flatten()
+                ),
                 // The recorded statuses offer neither Service request.
                 service: Default::default(),
             },

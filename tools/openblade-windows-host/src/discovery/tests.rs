@@ -94,6 +94,50 @@ fn all_projected_models_require_both_exact_oem_registry_labels() {
     }
 }
 
+/// The default Fn layer keeps its own copy of the catalog lookup, because the
+/// domain crate cannot read this inventory. Pin its model numbers and distinct
+/// product SKU prefixes to the inventory, and its `find` to `catalog_model`.
+#[test]
+fn the_default_fn_layer_lookup_matches_the_inventory_catalog() {
+    use openblade_domain::default_fn_layer::catalog;
+    let inventory = Inventory::load().unwrap();
+    assert_eq!(
+        inventory.distinct_product_sku_prefixes,
+        catalog::DISTINCT_PRODUCT_SKU_PREFIXES
+    );
+    let mut numbers: Vec<_> = inventory
+        .models
+        .iter()
+        .map(|model| model.model_number)
+        .collect();
+    let mut profiles: Vec<_> = catalog::PROFILES
+        .iter()
+        .map(|profile| profile.model_number)
+        .collect();
+    numbers.sort_unstable();
+    profiles.sort_unstable();
+    assert_eq!(numbers, profiles);
+    let inputs = numbers
+        .iter()
+        .chain(&inventory.distinct_product_sku_prefixes)
+        .flat_map(|stem| {
+            ["", "5", "8", "X", "-01"]
+                .map(|suffix| format!(" {}{suffix} ", stem.to_ascii_lowercase()))
+        });
+    for input in inputs {
+        assert_eq!(
+            catalog::find(Some(&input)).map(|profile| profile.model_number),
+            catalog_model(&input).unwrap(),
+            "{input}"
+        );
+    }
+    assert_eq!(catalog::find(Some("RZ09-03135")), None);
+    assert_eq!(
+        catalog::find(Some("RZ09-03138")).map(|profile| profile.model_number),
+        Some("RZ09-0313")
+    );
+}
+
 #[test]
 fn usb_pid_sku_partial_or_case_changed_labels_do_not_identify_a_model() {
     for label in [

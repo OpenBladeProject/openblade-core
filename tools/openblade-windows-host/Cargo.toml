@@ -59,10 +59,13 @@ agent-gpu-v1 = ["native-agent-entry-compile-check", "openblade-platform-windows/
 # agent-display-brightness-write-v1 the display brightness keys also step the
 # panel through that manual write when the Service does not take the usage, and
 # broadcast the Tray brightness message. Packaging refuses an image that
-# carries it.
+# carries it. The same hook runs the shared Synapse default Fn layer on every
+# catalogued model (Fn navigation keys, Fn+T and, with the Windows hook
+# selected, Fn+F1-F12), reading Fn from the keyboard's report 4.
 agent-function-row-v1 = [
     "native-agent-entry-compile-check",
     "openblade-platform-windows/key-input",
+    "openblade-platform-windows/default-fn-layer",
     "openblade-platform-windows/lighting-reactive-input",
     "openblade-platform-windows/tray-message",
 ]
@@ -144,12 +147,13 @@ agent-special-keys-v1 = [
 # selects the next preset from the verified status and stages it as the typed
 # setPerformanceOverride request, with setPerformanceShortcutPreview and the
 # Tray notification per press and cyclePerformanceShortcut when nothing is
-# selected. Managed Fn+P is the shared default Fn layer's, which this feature
-# does not port. It builds the special keys: managed decodes both in one
-# source, and an M4 press the special keys override is theirs, not the
-# performance button's. It touches no hardware and issues only requests the
-# Service already serves, but it is the client of an unadmitted Service
-# composition, so packaging refuses an image that carries it.
+# selected. Managed Fn+P is the shared default Fn layer's, which
+# agent-function-row-v1 runs and queues here when both are built. It builds
+# the special keys: managed decodes both in one source, and an M4 press the
+# special keys override is theirs, not the performance button's. It touches
+# no hardware and issues only requests the Service already serves, but it is
+# the client of an unadmitted Service composition, so packaging refuses an
+# image that carries it.
 agent-performance-shortcut-v1 = [
     "agent-special-keys-v1",
     "openblade-platform-windows/tray-message",

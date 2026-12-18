@@ -129,9 +129,9 @@ pub(super) fn run(
         let special_key_bindings = Arc::new(super::special_keys::Bound::default());
         // The performance shortcuts read the same statuses: the latest selects the
         // next preset, and they release Fn where managed resets its Fn input
-        // (`fn_input_reset`). Their pending press survives a reset, as managed's
-        // does. Their feature builds the special keys, whose overridden M4 press
-        // is theirs, as in managed's one source.
+        // (`fn_input_reset`), where a pending Fn+P is canceled and a pending
+        // button press survives, as in managed. Their feature builds the special
+        // keys, whose overridden M4 press is theirs, as in managed's one source.
         #[cfg(feature = "agent-performance-shortcut-v1")]
         let (performance_shortcuts, performance_previews) =
             super::performance_shortcut::create(function_key.clone());
@@ -139,6 +139,19 @@ pub(super) fn run(
         let performance_m4: super::performance_shortcut::M4Override = Arc::new(
             super::special_keys::overrides_m4(special_keys.clone(), special_key_bindings.clone()),
         );
+        // The default Fn layer in the function-row hook queues Fn+P here, as
+        // managed's layer publishes `FunctionP` to the same queue.
+        #[cfg(feature = "agent-function-row-v1")]
+        let function_row_performance: Option<super::function_row::PerformancePort> = {
+            #[cfg(feature = "agent-performance-shortcut-v1")]
+            {
+                Some(super::performance_shortcut::function_p(
+                    performance_shortcuts.clone(),
+                ))
+            }
+            #[cfg(not(feature = "agent-performance-shortcut-v1"))]
+            None
+        };
         let canceled = async {
             let result = async {
                 loop {
@@ -336,6 +349,7 @@ pub(super) fn run(
                     origin.clone(),
                     feature_stop,
                     function_row.clone(),
+                    function_row_performance.clone(),
                     #[cfg(openblade_function_row_brightness)]
                     brightness.clone(),
                 )

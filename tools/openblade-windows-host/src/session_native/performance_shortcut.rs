@@ -5,7 +5,8 @@
 //! stages it as the typed requests the Service already serves (AGENTS.md
 //! architecture rules 1 and 2). It touches no hardware. Fn+P on every model
 //! is the shared default Fn layer's (managed `Blade18DefaultFnInputState`),
-//! which the Agent does not port.
+//! which the function-row role's hook runs and which queues it here when
+//! both roles are built.
 //!
 //! The parts:
 //! - `input`: the Raw Input sink and the performance-button decoder, routed
@@ -66,6 +67,13 @@ pub(crate) fn create(function_key: Arc<FunctionKey>) -> (Arc<Shortcuts>, mpsc::R
         function_key,
         Box::new(|notice| record(Event::PerformanceShortcut(notice))),
     )
+}
+
+/// Fn+P from the default Fn layer in the function-row hook, which managed's
+/// layer publishes to this same queue as `FunctionP`.
+#[cfg(feature = "agent-function-row-v1")]
+pub(crate) fn function_p(shortcuts: Arc<Shortcuts>) -> super::function_row::PerformancePort {
+    Arc::new(move || shortcuts.queue(Source::FunctionP))
 }
 
 /// Hand a verified, fresh status to the composition. A reconnect resets the

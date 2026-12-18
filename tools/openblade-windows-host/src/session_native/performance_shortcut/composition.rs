@@ -189,12 +189,14 @@ impl Shortcuts {
     /// Managed keeps the latest status across a reconnect and forgets the
     /// optimistic preset when a status replaces it outside a chain. Where
     /// managed runs `ResetFunctionPInput` (`fn_input_reset`), the shared Fn
-    /// observation is released. Managed's reset cancels only a pending Fn+P,
-    /// which the Agent never queues, so no queued press is canceled.
+    /// observation is released and a pending Fn+P is canceled (managed
+    /// `CancelPendingPerformanceShortcut(FunctionP)`); a pending press of the
+    /// dedicated button stays queued. Managed cancels only for a model with a
+    /// default Fn layer profile, and only that layer queues Fn+P.
     pub(crate) fn observe(&self, status: Option<Status>) {
-        let reset = {
+        let (reset, discarded) = {
             let mut state = self.state();
-            match status {
+            let reset = match status {
                 Some(status) => {
                     let reset = state.resets.status(&status.fn_input_reset);
                     state.latest = Some(status);
@@ -205,8 +207,22 @@ impl Shortcuts {
                     state.resets.interrupt();
                     true
                 }
+            };
+            let discarded = reset
+                .then(|| {
+                    state
+                        .pump
+                        .clear_if(|intent| intent.source == Source::FunctionP)
+                })
+                .flatten();
+            if let Some(discarded) = discarded {
+                state.chain.complete(discarded.generation, false);
             }
+            (reset, discarded)
         };
+        if let Some(discarded) = discarded.filter(|intent| intent.target.is_some()) {
+            self.post_preview(discarded.generation, None);
+        }
         if reset {
             // Outside the lock: the observer calls its listener.
             self.function_key.assume_released();

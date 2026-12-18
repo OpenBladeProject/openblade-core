@@ -1,13 +1,17 @@
 //! The hook lifetime: when to install, when to retire, and the proof required
 //! before installing again.
 //!
-//! The hook is installed when the per-user preference selects WindowsHook, no
-//! Razer-driver journal may own the function row, the Agent's session is the
-//! active console and a fresh status names an admitted laptop (RZ09-0581 or
-//! RZ09-0528). A later unverified or
-//! unknown status only makes the hook pass keys through, as managed keeps its
-//! hook installed. A preference change or stop retires it: the admission first
-//! drops the backend, the hook drains its held keys for at most 250 ms, unhooks,
+//! The hook is installed while the Agent's session is the active console and
+//! a fresh status names either an admitted function-row laptop (RZ09-0581 or
+//! RZ09-0528) with the per-user preference selecting WindowsHook, or any model
+//! with a shared default Fn layer (managed installs its one hook for both).
+//! A run owns the function row (Fn+F1-F12, through the row policy or the
+//! layer) only when the preference selects WindowsHook and no Razer-driver
+//! journal may own the row; otherwise it serves the layer's other keys alone.
+//! A later unverified or unknown status only makes the hook pass keys
+//! through, as managed keeps its hook installed. A preference change that
+//! changes the row's owner, or a stop, retires it: the admission first drops
+//! the backend, the hook drains its held keys for at most 250 ms, unhooks,
 //! and the worker resets. Another hook is installed only after the previous run
 //! retired cleanly (`HookControl::retired_cleanly`); an unclean run leaves
 //! ownership uncertain and this supervisor installs no other hook. Nothing
@@ -27,11 +31,16 @@ use std::{
 use openblade_domain::function_row::Backend;
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
-    function_row_hook::{FunctionRowHook, HookControl, HookError, StartupAdmission},
+    function_row_hook::{
+        FunctionRowHook, HookControl, HookError, LayerFeed, Reinstalls, StartupAdmission,
+        topology::{Topology, Win32},
+    },
     key_input::SendInputInjector,
+    reactive_input::{Interest, Watch, watch_input},
 };
 
 use super::{
+    PerformancePort,
     admission::Admission,
     effects::StageEffects,
     ownership::{Guard, Journal},
@@ -93,6 +102,8 @@ pub(crate) struct WindowsHooks {
     record: fn(Event),
     /// The Agent's verified origin, which admits its Service requests.
     origin: Arc<Origin>,
+    /// Fn+P's destination, when the performance shortcut role is built.
+    performance: Option<PerformancePort>,
     #[cfg(openblade_function_row_brightness)]
     display: super::display_brightness::DisplayBrightness,
 }
@@ -101,12 +112,14 @@ impl WindowsHooks {
     pub(crate) fn new(
         record: fn(Event),
         origin: Arc<Origin>,
+        performance: Option<PerformancePort>,
         #[cfg(openblade_function_row_brightness)]
         display: super::display_brightness::DisplayBrightness,
     ) -> Self {
         Self {
             record,
             origin,
+            performance,
             #[cfg(openblade_function_row_brightness)]
             display,
         }
@@ -120,6 +133,10 @@ pub(crate) struct WindowsRunning {
     /// Ends a display brightness step or a Service request other than a
     /// release before its submission.
     canceled: Arc<AtomicBool>,
+    /// The layer's Raw Input feed on the shared sink, for this run only.
+    /// None when the subscription failed: Fn stays unknown and the layer
+    /// passes every key.
+    _input: Option<Watch>,
 }
 
 impl Hooks for WindowsHooks {
@@ -131,6 +148,13 @@ impl Hooks for WindowsHooks {
         admission: &Admission,
     ) -> io::Result<WindowsRunning> {
         let (hook, control, worker) = FunctionRowHook::with_executor();
+        // The exclusive-keyboard check runs on the hook thread for an edge
+        // the layer could swallow, as managed's does.
+        let mut topology = Topology::new(Win32);
+        let hook = hook.with_exclusive(Box::new(move |profile, local| {
+            topology.exclusive(profile, local)
+        }));
+        let input = subscribe(hook.layer_feed(), self.origin.session, self.record);
         admission.attach(Box::new(control.clone()));
         let record = self.record;
         let canceled = Arc::new(AtomicBool::new(false));
@@ -141,6 +165,7 @@ impl Hooks for WindowsHooks {
             admission.display_usage(),
             Arc::clone(&canceled),
         );
+        let performance = self.performance.clone();
         let (primed, ready) = prime_signal();
         let worker = thread::Builder::new()
             .name("OpenBlade function-row actions".into())
@@ -153,7 +178,8 @@ impl Hooks for WindowsHooks {
                         usage,
                         #[cfg(openblade_function_row_brightness)]
                         display,
-                    );
+                    )
+                    .with_performance(performance);
                     // The report's failures are already sticky in the control.
                     let _ = worker.run(&mut effects);
                 });
@@ -182,7 +208,45 @@ impl Hooks for WindowsHooks {
             hook,
             worker,
             canceled,
+            _input: input,
         })
+    }
+}
+
+/// The layer's Raw Input feed for one run, on the shared sink: every keyboard
+/// packet for the hook-health check, the profiled keyboards' report-4
+/// collections and every device or session change. The session was the
+/// active console when the run was admitted; a session or device change reads
+/// it again, off the hook thread.
+fn subscribe(feed: LayerFeed, session: u32, record: fn(Event)) -> Option<Watch> {
+    feed.set_local_session(true);
+    let feed = Arc::new(feed);
+    let classify = Arc::clone(&feed);
+    match watch_input(
+        Interest::KEYS_AND_HID,
+        move |path| Some(classify.classify(path)),
+        move |event| {
+            feed.event(event, || {
+                crate::session_native::user_environment::active_console(session)
+            });
+        },
+        move |opened| note_input(record, opened),
+    ) {
+        Ok(watch) => Some(watch),
+        Err(code) => {
+            note_input(record, Err(code));
+            None
+        }
+    }
+}
+
+/// A feed that could not start leaves Fn unknown for the run, so the layer
+/// passes every key: record why.
+pub(super) fn note_input(record: fn(Event), opened: Result<(), u32>) {
+    if let Err(code) = opened {
+        record(Event::FunctionRow(
+            FunctionRowNotice::LayerInputUnavailable(code),
+        ));
     }
 }
 
@@ -211,8 +275,11 @@ enum Phase<R> {
     Running {
         hook: R,
         stopping: bool,
+        /// The run owns the function row (Fn+F1-F12) for the Windows hook.
+        row: bool,
     },
-    /// A run left ownership uncertain or failed natively: never install again.
+    /// A run left ownership uncertain or failed natively, other than an install
+    /// that installed nothing: never install again.
     Blocked,
 }
 
@@ -225,6 +292,8 @@ pub(crate) struct Supervisor<H: Hooks, P, G, L> {
     record: fn(Event),
     phase: Phase<H::Running>,
     retry_at: Option<Instant>,
+    /// The retries after failed installs, bounded as a run's reinstalls.
+    failed_installs: Reinstalls,
     previous_retired: bool,
     journal_noted: Option<Journal>,
 }
@@ -253,6 +322,7 @@ where
             record,
             phase: Phase::Idle,
             retry_at: None,
+            failed_installs: Reinstalls::default(),
             // No earlier run of this Agent holds the hook slot.
             previous_retired: true,
             journal_noted: None,
@@ -261,10 +331,29 @@ where
 
     /// One bounded step. Returns true once `stop` is set and no hook is left.
     pub(crate) fn step(&mut self, now: Instant, stop: bool) -> io::Result<bool> {
-        let wanted = !stop && self.preference.poll(now) == Some(Backend::WindowsHook);
+        let prefers_hook = self.preference.poll(now) == Some(Backend::WindowsHook);
+        let due = self.retry_at.is_none_or(|retry| now >= retry);
         match &mut self.phase {
-            Phase::Running { hook, stopping } => {
-                if !wanted && !*stopping {
+            Phase::Running {
+                hook,
+                stopping,
+                row,
+            } => {
+                // A run that owns the row retires when the preference leaves
+                // the hook; a layer-only run retires so a run that owns the
+                // row can start once the journal is clear.
+                let handoff = if *row {
+                    !prefers_hook
+                } else {
+                    prefers_hook && due && {
+                        let clear = self.guard.inspect() == Journal::Clear;
+                        if !clear {
+                            self.retry_at = Some(now + RETRY);
+                        }
+                        clear
+                    }
+                };
+                if (stop || handoff) && !*stopping {
                     // Pass-through before the drain, so no new press is admitted.
                     self.admission.select(None);
                     hook.stop();
@@ -280,40 +369,54 @@ where
                 }
             }
             Phase::Idle
-                if wanted
-                    && self.retry_at.is_none_or(|retry| now >= retry)
-                    && self.admission.admits_install(now) =>
+                if !stop
+                    && due
+                    && ((prefers_hook && self.admission.admits_install(now))
+                        || self.admission.admits_layer_install(now)) =>
             {
-                self.install(now)?;
+                self.install(now, prefers_hook)?;
             }
             Phase::Idle | Phase::Blocked => {}
         }
         Ok(stop && !matches!(self.phase, Phase::Running { .. }))
     }
 
-    fn install(&mut self, now: Instant) -> io::Result<()> {
+    fn install(&mut self, now: Instant, prefers_hook: bool) -> io::Result<()> {
+        if !(self.local_session)() {
+            self.retry_at = Some(now + RETRY);
+            return Ok(());
+        }
         // Fresh evidence for every install, never a cached startup result.
-        let journal = self.guard.inspect();
-        if journal != Journal::Clear || !(self.local_session)() {
-            if journal != Journal::Clear && self.journal_noted != Some(journal) {
+        let journal = if prefers_hook {
+            self.guard.inspect()
+        } else {
+            Journal::Clear
+        };
+        if journal != Journal::Clear {
+            if self.journal_noted != Some(journal) {
                 (self.record)(Event::FunctionRow(match journal {
                     Journal::Present => FunctionRowNotice::DriverOwnershipJournalPresent,
                     _ => FunctionRowNotice::DriverOwnershipUnobservable,
                 }));
             }
             self.journal_noted = Some(journal);
-            self.retry_at = Some(now + RETRY);
-            return Ok(());
+            // The layer's other keys need no row ownership.
+            if !self.admission.admits_layer_install(now) {
+                self.retry_at = Some(now + RETRY);
+                return Ok(());
+            }
+        } else {
+            self.journal_noted = None;
         }
-        self.journal_noted = None;
-        self.admission.select(Some(Backend::WindowsHook));
+        let row = prefers_hook && journal == Journal::Clear;
+        self.admission.select(row.then_some(Backend::WindowsHook));
         let startup = StartupAdmission {
-            requested_backend: Some(Backend::WindowsHook),
+            requested_backend: row.then_some(Backend::WindowsHook),
             local_session_confirmed: true,
-            startup_recovery_clear: true,
+            startup_recovery_clear: row,
             // The native Agent has no Razer-driver coordinator of its own; a
             // driver helper's ownership is the journal checked above.
-            driver_can_transfer: true,
+            driver_can_transfer: row,
             previous_windows_hook_retired: self.previous_retired,
         };
         match self.hooks.start(startup, &self.admission) {
@@ -321,6 +424,7 @@ where
                 self.phase = Phase::Running {
                     hook,
                     stopping: false,
+                    row,
                 };
                 Ok(())
             }
@@ -340,16 +444,36 @@ where
             error: retirement.error,
         }));
         self.previous_retired = retirement.clean;
-        // A stop or a refused start may be retried; a native failure is not.
-        let benign = matches!(
+        // A stop, a refused start, a hook that Windows kept removing and an
+        // install that installed nothing, so keys passed through, may be
+        // retried after the backoff, as managed re-creates a failed source
+        // after one second. Any other native failure is not.
+        let failed_install = matches!(
             retirement.error,
-            None | Some(HookError::StartupRefused | HookError::Cancelled)
+            Some(HookError::Install(_) | HookError::WakeEvent(_))
         );
+        let benign = failed_install
+            || matches!(
+                retirement.error,
+                None | Some(
+                    HookError::StartupRefused
+                        | HookError::Cancelled
+                        | HookError::HookLost
+                        | HookError::Replace(_)
+                )
+            );
         self.phase = if retirement.clean && benign {
             Phase::Idle
         } else {
             Phase::Blocked
         };
-        self.retry_at = Some(now + RETRY);
+        let backoff = now + RETRY;
+        // Managed retries a failing install every second without a bound; a
+        // persistent failure here retries as often as a run reinstalls.
+        self.retry_at = Some(if failed_install {
+            self.failed_installs.schedule(backoff)
+        } else {
+            backoff
+        });
     }
 }

@@ -545,7 +545,7 @@ fn read_hid(packet: HRAWINPUT, header: &RAWINPUTHEADER, emit: &mut impl FnMut(In
 /// it. A handle of no device and a name that is too long are no keyboard of
 /// ours (`Ok(None)`); a query Windows fails is an error, which is no evidence
 /// about the device.
-pub(super) fn device_path(device: Device) -> Result<Option<String>, Code> {
+pub(crate) fn device_path(device: Device) -> Result<Option<String>, Code> {
     if device == 0 {
         return Ok(None);
     }

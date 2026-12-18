@@ -1,11 +1,16 @@
-//! The media, Project and Print Screen keys: managed
-//! `FunctionRowActionExecutor` sends each through `WindowsSpecialKeyInputSender`
-//! (`SendMediaAction` for the media keys, `SendKeyboardShortcut` for "Win+P"
-//! and "PrintScreen"), as one `SendInput` call (`key_input`).
+//! The media, Project and Print Screen keys, and the default Fn layer's
+//! navigation keys and touchpad toggle: managed `FunctionRowActionExecutor`
+//! and `WindowsBladeTouchpadController` send each through
+//! `WindowsSpecialKeyInputSender` (`SendMediaAction` for the media keys,
+//! `SendKeyboardShortcut` for "Win+P", "PrintScreen", the named navigation key
+//! and "Ctrl+Win+F24"), as one `SendInput` call (`key_input`).
 use openblade_domain::function_row::Action;
 use openblade_platform_windows::{
     agent_diagnostics::NotApplied,
-    function_row_hook::executor::{EffectOutcome, MediaEffect},
+    function_row_hook::{
+        Navigation,
+        executor::{EffectOutcome, MediaEffect},
+    },
     key_input::{Sent, Sequence},
 };
 
@@ -21,6 +26,31 @@ const PLAY_PAUSE: u16 = 0xB3;
 const WIN: u16 = 0x5B;
 const P: u16 = 0x50;
 const PRINT_SCREEN: u16 = 0x2C;
+/// Managed `SpecialKeyShortcutParser`'s named keys and modifiers.
+const PAGE_UP: u16 = 0x21;
+const PAGE_DOWN: u16 = 0x22;
+const END: u16 = 0x23;
+const HOME: u16 = 0x24;
+const INSERT: u16 = 0x2D;
+const CTRL: u16 = 0x11;
+const F24: u16 = 0x87;
+
+/// Managed `WindowsBladeTouchpadController`'s toggle, "Ctrl+Win+F24".
+pub(crate) const TOUCHPAD: Sequence = Sequence::shortcut(F24, &[CTRL, WIN]);
+
+/// The named key managed sends for a navigation key.
+pub(crate) const fn navigation(key: Navigation) -> Sequence {
+    Sequence::shortcut(
+        match key {
+            Navigation::PageUp => PAGE_UP,
+            Navigation::Home => HOME,
+            Navigation::PageDown => PAGE_DOWN,
+            Navigation::End => END,
+            Navigation::Insert => INSERT,
+        },
+        &[],
+    )
+}
 
 /// The keys managed sends for `effect`.
 pub(crate) const fn sequence(effect: MediaEffect) -> Sequence {

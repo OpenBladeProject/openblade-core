@@ -20,6 +20,8 @@ enum Call {
     Native(DisplayBrightnessUsage),
     Wmi(Direction),
     Osd(u8),
+    Navigation(Navigation),
+    Shortcut(Shortcut),
 }
 
 struct Script {
@@ -79,6 +81,14 @@ impl ActionEffects for Script {
 
     fn show_brightness_osd(&mut self, confirmed_level: u8) {
         assert_eq!(self.unit(Call::Osd(confirmed_level)), Confirmed(()));
+    }
+
+    fn navigation(&mut self, key: Navigation) -> EffectOutcome<()> {
+        self.unit(Call::Navigation(key))
+    }
+
+    fn layer_shortcut(&mut self, shortcut: Shortcut) -> EffectOutcome<()> {
+        self.unit(Call::Shortcut(shortcut))
     }
 }
 
@@ -549,4 +559,76 @@ fn ambiguous_wmi_adjustment_stops_without_osd_retry_or_native_release() {
     );
     assert!(control.needs_recovery(Recovery::OutputUncertain));
     assert!(!control.retired_cleanly());
+}
+
+/// The layer's deliveries reach their own effects through the worker: a
+/// navigation key, a shortcut, and a reset that releases what a delivered
+/// press holds when it arrives (managed `ResetFunctionRowInput`).
+#[test]
+fn layer_deliveries_reach_their_effects_and_a_reset_releases_at_once() {
+    let slot = Box::leak(Box::new(AtomicBool::new(false)));
+    let (hook, control, worker) = FunctionRowHook::with_executor();
+    let mut script = Script::new(
+        [
+            Call::Native(Held(Decrease)),
+            Call::Navigation(super::Navigation::Home),
+            Call::Shortcut(Shortcut::Touchpad),
+            Call::Native(Released),
+            Call::Navigation(super::Navigation::End),
+        ]
+        .map(|call| (call, Confirmed(0))),
+    );
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        assert!(callback.route(key(0x42, true), false, now));
+        for delivered in [
+            Delivered::Navigation {
+                key: super::Navigation::Home,
+                scan_code: 0x47,
+                phase: Phase::Down,
+            },
+            Delivered::Shortcut(Shortcut::Touchpad),
+            Delivered::Reset,
+            Delivered::Navigation {
+                key: super::Navigation::End,
+                scan_code: 0x4F,
+                phase: Phase::Down,
+            },
+        ] {
+            assert!(callback.deliver(delivered));
+        }
+        // The release pairs with the press; the reset already released it.
+        assert!(callback.route(key(0x42, false), false, now));
+        control.stop();
+        Ok(true)
+    });
+    control.publish(ACTIVE, messages.now + Duration::from_secs(1));
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, slot), Ok(()));
+    assert_eq!(worker.run(&mut script), CLEAN);
+    script.finished();
+    assert!(control.retired_cleanly());
+}
+
+/// A cancellation still performs a release and a reset, and skips the rest.
+#[test]
+fn a_cancellation_keeps_only_releases_and_resets() {
+    let row = |phase| {
+        Delivered::Row(Event {
+            scan_code: 0x42,
+            action: Action::DisplayBrightnessDown,
+            phase,
+        })
+    };
+    assert!(Delivered::Reset.is_cleanup());
+    assert!(row(Phase::Up).is_cleanup());
+    assert!(!row(Phase::Down).is_cleanup());
+    assert!(!row(Phase::Repeat).is_cleanup());
+    assert!(!Delivered::Shortcut(Shortcut::Touchpad).is_cleanup());
+    assert!(
+        !Delivered::Navigation {
+            key: super::Navigation::Home,
+            scan_code: 0x47,
+            phase: Phase::Down,
+        }
+        .is_cleanup()
+    );
 }

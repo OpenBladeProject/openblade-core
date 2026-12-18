@@ -14,7 +14,7 @@ use openblade_domain::function_row::{
 };
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
-    function_row_hook::{HookError, StartupAdmission},
+    function_row_hook::{HookError, LayerObservation, MessageLoopError, StartupAdmission},
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -23,7 +23,7 @@ use super::{
     Retire, Signals, Timing,
     admission::{Admission, DriverMode, LEASE, Projection, Sink, publish_status},
     effects,
-    host::{Hooks, RETRY, Retirement, Running, Supervisor, after_prime, prime_signal},
+    host::{Hooks, RETRY, Retirement, Running, Supervisor, after_prime, note_input, prime_signal},
     ownership::{Guard, Journal, JournalGuard},
     preference::{FilePreference, Preference, Unreadable, parse},
     serve,
@@ -145,6 +145,7 @@ fn driver_mode_primary_and_device_are_parsed_strictly() {
             device: None,
             driver_mode: DriverMode::Unknown,
             primary: None,
+            layer: None,
             service: effects::Served::default(),
         }
     );
@@ -203,10 +204,20 @@ enum Published {
     Invalidated,
 }
 
+/// What the layer's half of the sink received.
+#[derive(Clone, Debug, PartialEq)]
+enum Layer {
+    Observation(LayerObservation, Instant),
+    FnReset,
+}
+
 #[derive(Clone, Default)]
-struct Recorder(Arc<Mutex<Vec<Published>>>);
+struct Recorder(Arc<Mutex<Vec<Published>>>, Arc<Mutex<Vec<Layer>>>);
 
 impl Recorder {
+    fn layer(&self) -> Vec<Layer> {
+        std::mem::take(&mut self.1.lock().unwrap())
+    }
     fn take(&self) -> Vec<Published> {
         std::mem::take(&mut self.0.lock().unwrap())
     }
@@ -224,6 +235,15 @@ impl Sink for Recorder {
     }
     fn invalidate(&self) {
         self.0.lock().unwrap().push(Published::Invalidated);
+    }
+    fn publish_layer(&self, observation: LayerObservation, valid_until: Instant) {
+        self.1
+            .lock()
+            .unwrap()
+            .push(Layer::Observation(observation, valid_until));
+    }
+    fn reset_layer_fn(&self) {
+        self.1.lock().unwrap().push(Layer::FnReset);
     }
 }
 
@@ -608,20 +628,19 @@ fn installs_only_for_a_fresh_admitted_status_with_the_hook_selected() {
     let now = Instant::now();
     let rig = Rig::new();
     let mut supervisor = rig.supervisor(local, record);
-    // No status yet, then a model without the ported Fn input.
+    // No status yet, then a model with neither the function row nor a
+    // default Fn layer.
     supervisor.step(now, false).unwrap();
-    rig.status("RZ09-0484", now);
+    rig.status("RZ09-9999", now);
     supervisor.step(now, false).unwrap();
     assert_eq!(rig.starts(), 0);
-    // The preference does not select the hook.
+    // A stale status admits nothing either.
     rig.status("RZ09-0581", now);
-    for backend in [None, Some(Backend::RazerDriver)] {
-        *rig.preference.0.lock().unwrap() = backend;
-        supervisor.step(now, false).unwrap();
-    }
+    supervisor
+        .step(now + Duration::from_secs(61), false)
+        .unwrap();
     assert_eq!(rig.starts(), 0);
     // Not the active console.
-    *rig.preference.0.lock().unwrap() = Some(Backend::WindowsHook);
     let mut away = rig.supervisor(remote, record);
     away.step(now, false).unwrap();
     assert_eq!(rig.starts(), 0);
@@ -640,6 +659,86 @@ fn installs_only_for_a_fresh_admitted_status_with_the_hook_selected() {
     };
     assert_eq!(observation.selected_backend, Some(Backend::WindowsHook));
     assert!(events().is_empty());
+}
+
+/// Managed installs its one hook for the shared default Fn layer too: on a
+/// catalogued model without the function-row backend, or with the Windows
+/// hook not selected, the run serves the layer alone and owns no Fn+F1-F12.
+#[test]
+fn a_layer_only_run_starts_without_the_hook_selected_or_an_admitted_row() {
+    let now = Instant::now();
+    for (model, backend) in [
+        ("RZ09-0484", Some(Backend::WindowsHook)),
+        ("RZ09-0484", None),
+        ("RZ09-0581", None),
+        ("RZ09-0528", Some(Backend::RazerDriver)),
+    ] {
+        let rig = Rig::new();
+        *rig.preference.0.lock().unwrap() = backend;
+        rig.status(model, now);
+        let mut supervisor = rig.supervisor(local, ignore);
+        supervisor.step(now, false).unwrap();
+        let [startup] = rig.hooks.0.lock().unwrap().starts[..] else {
+            panic!("{model}: one start");
+        };
+        let row = backend == Some(Backend::WindowsHook);
+        assert_eq!(
+            startup.requested_backend,
+            backend.filter(|_| row),
+            "{model}"
+        );
+        assert_eq!(startup.startup_recovery_clear, row, "{model}");
+        assert_eq!(startup.driver_can_transfer, row, "{model}");
+        assert!(startup.local_session_confirmed, "{model}");
+        // The layer's observation names the model and whether it may take
+        // Fn+F1-F12.
+        let Some(Layer::Observation(layer, _)) = rig.hooks.1.layer().pop() else {
+            panic!("{model}: layer published");
+        };
+        assert_eq!(
+            layer.profile.map(|p| p.model_number),
+            Some(model),
+            "{model}"
+        );
+        assert_eq!(layer.windows_hook, row, "{model}");
+    }
+}
+
+/// The layer's admission follows managed `ReadBlade18Admission`: the status
+/// admits Fn input, and Driver mode is confirmed where it owns the row.
+#[test]
+fn the_layer_is_admitted_as_managed_reads_its_admission() {
+    let now = Instant::now();
+    let admitted_with = |model: &str, driver: Value, writes_blocked: bool| {
+        let rig = Rig::new();
+        rig.admission.attach(Box::new(rig.hooks.1.clone()));
+        rig.admission.observe(
+            &snapshot(&[
+                ("deviceVerified", Some(json!(true))),
+                ("firmware", Some(firmware(model))),
+                ("keyboardDriverModeActive", Some(driver)),
+                ("writesBlocked", Some(json!(writes_blocked))),
+            ]),
+            now + Duration::from_secs(60),
+        );
+        // The first status is also a reset, published after the observation.
+        let published = rig.hooks.1.layer();
+        match published[..] {
+            [Layer::Observation(layer, _), Layer::FnReset] => layer.admitted,
+            _ => panic!("{model}: {published:?}"),
+        }
+    };
+    let admitted = |model: &str, driver: Value| admitted_with(model, driver, false);
+    // Driver mode owns the row on the RZ09-0581 and RZ09-0528 only.
+    assert!(admitted("RZ09-0581", json!(true)));
+    assert!(!admitted("RZ09-0581", json!(false)));
+    assert!(!admitted("RZ09-0528", Value::Null));
+    assert!(admitted("RZ09-0484", json!(false)));
+    assert!(admitted("RZ09-0484", Value::Null));
+    // The status must admit Fn input (`IsBlade18FnInputAdmitted`): blocked
+    // writes withdraw it on every model.
+    assert!(!admitted_with("RZ09-0484", Value::Null, true));
+    assert!(!admitted_with("RZ09-0581", json!(true), true));
 }
 
 /// What the installed hook decides for a fresh press of `scan_code`.
@@ -1016,33 +1115,106 @@ fn the_service_requests_are_read_strictly_from_a_verified_status() {
     );
 }
 
+/// The recorded managed layer catalog, replayed through a verified Service
+/// status: the model string the Service reports finds the layer managed's
+/// `SynapseDefaultFnLayerCatalog.Find` finds, and the layer is admitted where
+/// managed's `ReadBlade18Admission` admits it with Driver mode inactive.
 #[test]
-fn a_driver_journal_refuses_installation_until_it_is_gone() {
+fn the_recorded_layer_catalog_reaches_the_hook_through_the_status() {
+    const VECTORS: &str = include_str!("../../../tests/data/default-fn-layer-vectors.json");
+    let root: Value = serde_json::from_str(VECTORS).unwrap();
+    let now = Instant::now();
+    let published = |model: &Value| {
+        let rig = Rig::new();
+        rig.admission.attach(Box::new(rig.hooks.1.clone()));
+        rig.admission.observe(
+            &snapshot(&[
+                ("deviceVerified", Some(json!(true))),
+                ("firmware", Some(json!({ "modelNumber": model }))),
+                ("keyboardDriverModeActive", Some(json!(false))),
+            ]),
+            now + Duration::from_secs(60),
+        );
+        let layer = rig.hooks.1.layer();
+        let [Layer::Observation(layer, _), Layer::FnReset] = layer[..] else {
+            panic!("{model}: {layer:?}");
+        };
+        layer
+    };
+    let finds = root["find"].as_array().unwrap();
+    assert!(finds.len() >= 10);
+    for row in finds {
+        let layer = published(&row["input"]);
+        assert_eq!(
+            layer.profile.map(|profile| profile.model_number),
+            row["expect"].as_str(),
+            "{row}"
+        );
+    }
+    let profiles = root["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 25);
+    for row in profiles {
+        let layer = published(&row["model"]);
+        let owned = row["expect"]["driverModeOwnsFunctionRow"]
+            .as_bool()
+            .unwrap();
+        assert_eq!(layer.admitted, !owned, "{row}");
+    }
+}
+
+#[test]
+fn a_driver_journal_refuses_the_row_until_it_is_gone() {
     let now = Instant::now();
     let rig = Rig::new();
     rig.status("RZ09-0581", now);
     events();
     let mut supervisor = rig.supervisor(local, record);
+    *rig.journal.0.lock().unwrap() = Journal::Present;
+    // The layer's other keys need no row ownership: a layer-only run starts.
+    supervisor.step(now, false).unwrap();
+    assert_eq!(
+        events(),
+        [Event::FunctionRow(
+            FunctionRowNotice::DriverOwnershipJournalPresent
+        )]
+    );
+    assert_eq!(rig.starts(), 1);
+    assert_eq!(
+        rig.hooks.0.lock().unwrap().starts[0].requested_backend,
+        None
+    );
+    // The layer-only run's admission selects no row backend.
+    let Some(Published::Observation(observation, _)) = rig.hooks.1.last() else {
+        panic!("published at the start");
+    };
+    assert_eq!(observation.selected_backend, None);
+    // While the journal stays, the run is kept and checked once per retry.
     let mut at = now;
     for journal in [Journal::Present, Journal::Unobservable] {
         *rig.journal.0.lock().unwrap() = journal;
         for _ in 0..3 {
-            supervisor.step(at, false).unwrap();
             at += RETRY;
+            supervisor.step(at, false).unwrap();
         }
     }
-    assert_eq!(rig.starts(), 0);
-    // One notice per condition, not per attempt.
-    assert_eq!(
-        events(),
-        [
-            Event::FunctionRow(FunctionRowNotice::DriverOwnershipJournalPresent),
-            Event::FunctionRow(FunctionRowNotice::DriverOwnershipUnobservable),
-        ]
-    );
+    assert_eq!(rig.hooks.0.lock().unwrap().stops, 0);
+    // A clear journal hands the run over to one that owns the row.
     *rig.journal.0.lock().unwrap() = Journal::Clear;
+    at += RETRY;
     supervisor.step(at, false).unwrap();
-    assert_eq!(rig.starts(), 1);
+    assert_eq!(rig.hooks.0.lock().unwrap().stops, 1);
+    rig.finish(Retirement {
+        clean: true,
+        error: None,
+    });
+    supervisor.step(at, false).unwrap();
+    supervisor.step(at + RETRY, false).unwrap();
+    let state = rig.hooks.0.lock().unwrap();
+    assert_eq!(state.starts.len(), 2);
+    assert_eq!(
+        state.starts[1].requested_backend,
+        Some(Backend::WindowsHook)
+    );
 }
 
 #[test]
@@ -1100,13 +1272,30 @@ fn an_unclean_or_failed_run_is_never_replaced() {
             clean: false,
             error: None,
         },
+        // A failed install whose run still owed a release.
         Retirement {
-            clean: true,
+            clean: false,
             error: Some(HookError::Install(5)),
         },
+        // Clean runs that failed natively other than by installing nothing.
         Retirement {
             clean: true,
             error: Some(HookError::AlreadyOwned),
+        },
+        Retirement {
+            clean: true,
+            error: Some(HookError::MessageLoop(MessageLoopError::Native(5))),
+        },
+        Retirement {
+            clean: true,
+            error: Some(HookError::MessageLoop(MessageLoopError::UnexpectedQuit)),
+        },
+        Retirement {
+            clean: true,
+            error: Some(HookError::Unhook {
+                code: 5,
+                message_loop: None,
+            }),
         },
         Retirement {
             clean: false,
@@ -1114,6 +1303,11 @@ fn an_unclean_or_failed_run_is_never_replaced() {
                 code: 5,
                 message_loop: None,
             }),
+        },
+        // A lost hook whose run still owed a release.
+        Retirement {
+            clean: false,
+            error: Some(HookError::HookLost),
         },
     ] {
         let now = Instant::now();
@@ -1184,6 +1378,8 @@ struct StopWitness(Arc<Signals>, Arc<Mutex<Vec<bool>>>);
 
 impl Sink for StopWitness {
     fn publish(&self, _: Observation, _: Instant) {}
+    fn publish_layer(&self, _: LayerObservation, _: Instant) {}
+    fn reset_layer_fn(&self) {}
     fn invalidate(&self) {
         self.1.lock().unwrap().push(self.0.stop.load(SeqCst));
     }
@@ -1563,4 +1759,130 @@ fn the_hook_installs_after_the_prime_wait_without_a_signal_or_with_a_lost_worker
     let started = Instant::now();
     assert!(after_prime(&ready, Duration::from_secs(60), || true));
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// Managed re-creates a source whose hook could not be kept after one second
+/// (`ObserveSourceCompletionAsync`): a run that retired cleanly because
+/// Windows kept removing its hook, or because a new one could not be
+/// installed, starts again after the backoff.
+#[test]
+fn a_run_that_lost_its_hook_is_recreated_after_the_backoff() {
+    for error in [HookError::HookLost, HookError::Replace(5)] {
+        let now = Instant::now();
+        let rig = Rig::new();
+        rig.status("RZ09-0581", now);
+        let mut supervisor = rig.supervisor(local, ignore);
+        supervisor.step(now, false).unwrap();
+        rig.finish(Retirement {
+            clean: true,
+            error: Some(error),
+        });
+        supervisor.step(now, false).unwrap();
+        supervisor.step(now + RETRY / 2, false).unwrap();
+        assert_eq!(rig.starts(), 1, "{error:?}");
+        supervisor.step(now + RETRY, false).unwrap();
+        let state = rig.hooks.0.lock().unwrap();
+        assert_eq!(state.starts.len(), 2, "{error:?}");
+        assert!(state.starts[1].previous_windows_hook_retired);
+    }
+}
+
+/// An install that installed nothing passes every key through, so it retires
+/// benignly and is retried after the backoff, as managed re-creates a failed
+/// source after one second. A persistent failure retries no more often than a
+/// run reinstalls its hook: three times within ten seconds.
+#[test]
+fn a_failed_install_is_retried_within_the_reinstall_bound() {
+    for error in [HookError::Install(5), HookError::WakeEvent(8)] {
+        events();
+        let now = Instant::now();
+        let rig = Rig::new();
+        rig.status("RZ09-0581", now);
+        let mut supervisor = rig.supervisor(local, record);
+        let mut starts = Vec::new();
+        for tick in 0..=40 {
+            let at = now + RETRY / 2 * tick;
+            supervisor.step(at, false).unwrap();
+            if rig.hooks.0.lock().unwrap().finished {
+                continue;
+            }
+            starts.push(tick);
+            rig.finish(Retirement {
+                clean: true,
+                error: Some(error),
+            });
+            supervisor.step(at, false).unwrap();
+        }
+        // Retries at one-second backoffs until three were spent within ten
+        // seconds, then whenever the window has room again.
+        assert_eq!(starts, [0, 2, 4, 6, 22, 24, 26], "{error:?}");
+        assert_eq!(
+            events().len(),
+            starts.len(),
+            "one retirement recorded per attempt: {error:?}"
+        );
+        let state = rig.hooks.0.lock().unwrap();
+        assert!(
+            state
+                .starts
+                .iter()
+                .all(|startup| startup.previous_windows_hook_retired),
+            "{error:?}"
+        );
+    }
+}
+
+/// A layer feed that cannot start is recorded with its Win32 error, whether
+/// the sink refused it at once or its registration failed later.
+#[test]
+fn a_feed_that_cannot_start_is_recorded() {
+    events();
+    note_input(record, Ok(()));
+    assert_eq!(events(), []);
+    note_input(record, Err(5));
+    assert_eq!(
+        events(),
+        [Event::FunctionRow(
+            FunctionRowNotice::LayerInputUnavailable(5)
+        )]
+    );
+}
+
+/// The layer shortcuts this build performs: the touchpad toggle always, Fn+P
+/// only with the performance shortcut role's queue, and Fn+R never. A
+/// shortcut it cannot perform passes through.
+#[test]
+fn the_layer_shortcuts_follow_what_this_build_performs() {
+    let now = Instant::now();
+    for performance in [false, true] {
+        let shortcuts = effects::LayerShortcuts::of(performance);
+        assert_eq!(
+            (
+                shortcuts.performance,
+                shortcuts.refresh_rate,
+                shortcuts.touchpad
+            ),
+            (performance, false, true)
+        );
+        let rig = Rig::new();
+        rig.admission.attach(Box::new(rig.hooks.1.clone()));
+        let port: super::PerformancePort = Arc::new(|| {});
+        super::admit_layer_shortcuts(&rig.admission, performance.then_some(&port));
+        rig.status("RZ09-0484", now);
+        let layer = rig
+            .hooks
+            .1
+            .layer()
+            .into_iter()
+            .rev()
+            .find_map(|published| match published {
+                Layer::Observation(layer, _) => Some(layer),
+                Layer::FnReset => None,
+            })
+            .expect("layer published");
+        assert_eq!(
+            (layer.performance, layer.refresh_rate, layer.touchpad),
+            (performance, false, true)
+        );
+    }
 }

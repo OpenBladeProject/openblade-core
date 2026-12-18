@@ -106,14 +106,16 @@ try {
         # special_keys_vectors reads the managed special-key shortcut, binding,
         # suppression, Raw Input and Raw HID vectors. performance_shortcut_vectors reads the
         # managed performance-shortcut Raw HID and key decoder vectors and the trigger pump's
-        # coalescing schedules.
+        # coalescing schedules. default_fn_layer_vectors reads the managed shared default
+        # Fn layer catalog, assignment, topology, Fn source and latch vectors.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
             'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
             'fan_stop_guardian_vectors', 'fan_stop_automatic_vectors', 'lighting_power_policy_decode', 'special_keys_vectors',
-            'reactive_key_map_vectors', 'fan_curve_vectors', 'performance_shortcut_vectors')
+            'reactive_key_map_vectors', 'fan_curve_vectors', 'performance_shortcut_vectors',
+            'default_fn_layer_vectors')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
@@ -305,11 +307,13 @@ try {
             # and the pure profile-set rules for managed's OrdinalIgnoreCase. fan-stop-port,
             # the InpOut mailbox port, adds nothing beyond it. control-hid-feature-report, the
             # shared control HID feature-report transport, adds only the HID and ConfigMgr modules.
+            # default-fn-layer, the function-row hook's default Fn layer, adds the shared
+            # sink and the ConfigMgr module its exclusive-keyboard check walks ancestry with.
             # lighting-reactive-input adds the Power module for the shared sink's resume
             # notification, and key-input, the function row's injected keys, special-key-hook,
             # the special-keys role's own low-level hook, and tray-message, the Session Agent's registered Tray window
             # messages, need nothing beyond the base set.
-            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,default-render-output=windows-sys/Win32_System_Com_StructuredStorage,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,key-input=,lighting-input=,lighting-reactive-input=windows-sys/Win32_System_Power+windows-sys/Win32_UI_Input,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu,special-key-hook=,tray-message=') {
+            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,default-fn-layer=lighting-reactive-input+windows-sys/Win32_Devices_DeviceAndDriverInstallation,default-render-output=windows-sys/Win32_System_Com_StructuredStorage,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,key-input=,lighting-input=,lighting-reactive-input=windows-sys/Win32_System_Power+windows-sys/Win32_UI_Input,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu,special-key-hook=,tray-message=') {
                 throw "Unreviewed openblade-platform-windows features: $platformFeatures"
             }
         }

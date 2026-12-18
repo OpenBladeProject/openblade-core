@@ -62,6 +62,9 @@ use std::{
 mod tests;
 mod win32;
 
+#[cfg(feature = "default-fn-layer")]
+pub(crate) use win32::device_path;
+
 /// A failed Win32 call: its `GetLastError`.
 pub type Code = u32;
 

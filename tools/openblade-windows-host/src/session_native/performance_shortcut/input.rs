@@ -6,8 +6,8 @@
 //! keys override M4; an RZ09-0528 report ends there, and an RZ09-0581 report
 //! reaches its performance-button decoder. No Raw Input key reaches a
 //! performance decoder: Fn+P is the shared default Fn layer's on every model
-//! (managed `Blade18DefaultFnInputState`), which the native Agent does not
-//! port.
+//! (managed `Blade18DefaultFnInputState`), which the function-row role's
+//! hook runs.
 //!
 //! The RZ09-0581's Fn is the decoders' own, as managed's
 //! `performanceFunctionKeyPressed` is: the special-key decoder and the

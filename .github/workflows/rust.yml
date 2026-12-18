@@ -415,6 +415,17 @@ jobs:
           cargo test --locked -p openblade-platform-windows --features lighting-reactive-input --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-platform-windows --features lighting-reactive-input --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The function-row hook's default Fn layer: its Raw Input feed and the
+      # exclusive-keyboard check run over scripted suppliers, and no test lists
+      # devices, walks Configuration Manager or installs a hook.
+      - name: Test and lint the default Fn layer
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features default-fn-layer,key-input --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features default-fn-layer,key-input --all-targets --target ${{ matrix.target }} -- -D warnings
+
       # The special keys' low-level hook: its lifecycle, owner, stop and
       # reinstall run over a scripted Win32 surface, and no test installs a hook.
       # Both features together prove the two modules build and test side by side.

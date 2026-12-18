@@ -10,6 +10,12 @@
 //!   also selects the brightness write. Without it that route is a no-op
 //!   recorded once per action.
 //!
+//! - The shared default Fn layer's navigation keys send the named key and
+//!   Fn+T sends managed's touchpad toggle, `Ctrl+Win+F24` (`media`); Fn+P
+//!   goes to the performance shortcut role when it is built beside this one.
+//!   Fn+R would cycle the refresh rate, a display write this role does not
+//!   make, so it is never performable and passes through.
+//!
 //! A no-op behind a suppressed key would swallow it, leaving neither the
 //! action nor the key. This module is therefore the one place that says which
 //! actions can be performed now: `performable` for what the Agent performs
@@ -22,11 +28,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering::Acquire},
 };
 
+use openblade_domain::default_fn_layer::Shortcut;
 use openblade_domain::function_row::{Action, Actions};
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice, NotApplied},
-    function_row_hook::executor::{
-        ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect,
+    function_row_hook::{
+        Navigation,
+        executor::{ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect},
     },
     key_input::Inject,
 };
@@ -34,7 +42,7 @@ use openblade_platform_windows::{
 #[cfg(openblade_function_row_brightness)]
 use super::display_brightness::KeyEffects;
 use super::{
-    media,
+    PerformancePort, media,
     service::{self, Request, Service},
 };
 
@@ -62,6 +70,26 @@ pub(crate) fn performable(display_routed: bool) -> Actions {
         Actions::from_bits(MEDIA.bits() | DISPLAY.bits())
     } else {
         MEDIA
+    }
+}
+
+/// The default Fn layer's shortcuts the Agent performs now.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct LayerShortcuts {
+    pub(crate) performance: bool,
+    pub(crate) refresh_rate: bool,
+    pub(crate) touchpad: bool,
+}
+
+impl LayerShortcuts {
+    /// What this build performs: the touchpad toggle always, Fn+P only with
+    /// the performance shortcut role's queue, and Fn+R never.
+    pub(crate) const fn of(performance: bool) -> Self {
+        Self {
+            performance,
+            refresh_rate: false,
+            touchpad: true,
+        }
     }
 }
 
@@ -118,6 +146,7 @@ pub(crate) struct StageEffects<S> {
     holding: Option<Direction>,
     #[cfg(openblade_function_row_brightness)]
     display: KeyEffects,
+    performance: Option<PerformancePort>,
 }
 
 impl<S: Service> StageEffects<S> {
@@ -139,7 +168,14 @@ impl<S: Service> StageEffects<S> {
             holding: None,
             #[cfg(openblade_function_row_brightness)]
             display,
+            performance: None,
         }
+    }
+
+    /// Fn+P goes to `performance`.
+    pub(crate) fn with_performance(mut self, performance: Option<PerformancePort>) -> Self {
+        self.performance = performance;
+        self
     }
 
     #[cfg(test)]
@@ -268,4 +304,22 @@ impl<S: Service> ActionEffects for StageEffects<S> {
 
     #[cfg(not(openblade_function_row_brightness))]
     fn show_brightness_osd(&mut self, _confirmed_level: u8) {}
+
+    fn navigation(&mut self, key: Navigation) -> EffectOutcome<()> {
+        media::outcome(self.input.send(&media::navigation(key))).0
+    }
+
+    fn layer_shortcut(&mut self, shortcut: Shortcut) -> EffectOutcome<()> {
+        match shortcut {
+            Shortcut::Touchpad => media::outcome(self.input.send(&media::TOUCHPAD)).0,
+            Shortcut::Performance => match &self.performance {
+                Some(queue) => {
+                    queue();
+                    EffectOutcome::Confirmed(())
+                }
+                None => EffectOutcome::Unsupported,
+            },
+            Shortcut::RefreshRate => EffectOutcome::Unsupported,
+        }
+    }
 }

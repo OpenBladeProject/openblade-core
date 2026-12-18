@@ -19,13 +19,22 @@ const ACTIVE: Observation = Observation {
     performable: Actions::ALL,
 };
 
+/// More pumps than any scripted run needs: a run that never retires fails its
+/// test here instead of looping while the call log grows.
+const PUMP_LIMIT: usize = 10_000;
+
 struct Fake<F> {
     now: Instant,
     on_pump: F,
     calls: Vec<&'static str>,
     install_error: Option<u32>,
     uninstall_error: Option<u32>,
+    /// The result of each replacement in turn; `Ok` once they run out.
+    replace_results: Vec<Result<(), HookError>>,
+    handle: u32,
     waits: Vec<Option<Duration>>,
+    /// The message clock, which a test may move from its pump.
+    tick: Arc<AtomicU32>,
 }
 
 impl<F> Fake<F> {
@@ -36,7 +45,10 @@ impl<F> Fake<F> {
             calls: Vec::new(),
             install_error: None,
             uninstall_error: None,
+            replace_results: Vec::new(),
+            handle: 42,
             waits: Vec::new(),
+            tick: Arc::default(),
         }
     }
 }
@@ -48,6 +60,10 @@ impl<F: FnMut(&mut Callback, Instant) -> Result<bool, u32>> Messages for Fake<F>
         self.now
     }
 
+    fn message_time(&self) -> u32 {
+        self.tick.load(SeqCst)
+    }
+
     fn install(&mut self, _: &Arc<Shared>) -> Result<u32, HookError> {
         self.calls.push("install");
         self.install_error
@@ -55,6 +71,10 @@ impl<F: FnMut(&mut Callback, Instant) -> Result<bool, u32>> Messages for Fake<F>
     }
 
     fn pump(&mut self, callback: &mut Callback, wait: Option<Duration>) -> Result<bool, u32> {
+        assert!(
+            self.waits.len() < PUMP_LIMIT,
+            "the run never retired after {PUMP_LIMIT} pumps"
+        );
         self.calls.push("pump");
         self.waits.push(wait);
         self.now += Duration::from_millis(50);
@@ -63,8 +83,23 @@ impl<F: FnMut(&mut Callback, Instant) -> Result<bool, u32>> Messages for Fake<F>
 
     fn uninstall(&mut self, handle: u32, _: &Shared) -> Result<(), u32> {
         self.calls.push("uninstall");
-        assert_eq!(handle, 42);
+        assert_eq!(handle, self.handle);
         self.uninstall_error.map_or(Ok(()), Err)
+    }
+
+    fn replace(&mut self, handle: &mut u32, _: &Arc<Shared>) -> Result<(), HookError> {
+        self.calls.push("replace");
+        assert_eq!(*handle, self.handle);
+        let result = if self.replace_results.is_empty() {
+            Ok(())
+        } else {
+            self.replace_results.remove(0)
+        };
+        if !matches!(result, Err(HookError::Replace(_))) {
+            self.handle += 1;
+            *handle = self.handle;
+        }
+        result
     }
 }
 
@@ -256,7 +291,7 @@ fn repeats_behind_another_slow_action_leave_room_for_presses_and_releases() {
         pumps += 1;
         if pumps == 1 {
             // A slow action (a Service request) runs while another key is
-            // held: its repeats leave a slot for every row key's release, and
+            // held: its repeats leave a slot for every row and layer key's release, and
             // the rest are dropped without a loss.
             assert!(callback.route(key(0x44, true), false, now));
             assert!(actions.dispatch_next(|event| {
@@ -279,7 +314,7 @@ fn repeats_behind_another_slow_action_leave_room_for_presses_and_releases() {
     assert_eq!(ran, [(Action::KeyboardBrightnessDown, Phase::Down)]);
     // The running delivery and the press take two of the slots repeats may use.
     let mut expected = vec![(Action::VolumeDown, Phase::Down)];
-    expected.extend([(Action::VolumeDown, Phase::Repeat); ACTION_CAPACITY - ROW_KEYS - 2]);
+    expected.extend([(Action::VolumeDown, Phase::Repeat); ACTION_CAPACITY - RELEASE_RESERVE - 2]);
     expected.extend([
         (Action::VolumeDown, Phase::Up),
         (Action::KeyboardBrightnessDown, Phase::Up),
@@ -816,4 +851,50 @@ fn a_release_arriving_after_a_delivery_loss_is_flagged_lost() {
     drop(actions);
     assert!(control.needs_recovery(Recovery::ReleaseLost));
     assert!(!control.retired_cleanly());
+}
+
+#[path = "layer_tests.rs"]
+mod layer_tests;
+
+/// Managed reinstalls without a bound. Here a burst is bounded per window, so
+/// a hook Windows keeps removing cannot spin the run, while missed edges
+/// spread over time never run out of reinstalls.
+#[test]
+fn reinstalls_are_bounded_per_window_not_per_run() {
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let mut reinstalls = Reinstalls::default();
+    for second in 0..3 {
+        assert!(reinstalls.take(at(second)));
+    }
+    assert!(!reinstalls.take(at(9)));
+    assert!(reinstalls.take(start + REINSTALL_WINDOW));
+    assert!(!reinstalls.take(start + REINSTALL_WINDOW));
+    let mut reinstalls = Reinstalls::default();
+    for minute in 0..100 {
+        assert!(reinstalls.take(at(4 * minute)), "{minute}");
+    }
+}
+
+/// A scheduled reinstall waits for room in the same window: a burst of
+/// retries spreads to three per window, and spaced retries keep their time.
+#[test]
+fn scheduled_reinstalls_wait_for_room_in_the_window() {
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let mut reinstalls = Reinstalls::default();
+    let scheduled: Vec<_> = (0..7)
+        .map(|second| reinstalls.schedule(at(second)))
+        .collect();
+    assert_eq!(
+        scheduled,
+        [at(0), at(1), at(2), at(10), at(11), at(12), at(20)]
+    );
+    // A scheduled reinstall spends the window that `take` reads.
+    assert!(!reinstalls.take(at(20)));
+    assert!(reinstalls.take(at(21)));
+    let mut reinstalls = Reinstalls::default();
+    for minute in 0..100 {
+        assert_eq!(reinstalls.schedule(at(4 * minute)), at(4 * minute));
+    }
 }

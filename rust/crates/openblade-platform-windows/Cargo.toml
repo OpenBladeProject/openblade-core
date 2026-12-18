@@ -59,6 +59,14 @@ default-render-output = ["windows-sys/Win32_System_Com_StructuredStorage"]
 # The current-user keyboard input sink of the key-triggered lighting role: a
 # message-only window registered for observe-only keyboard Raw Input.
 lighting-reactive-input = ["windows-sys/Win32_UI_Input", "windows-sys/Win32_System_Power"]
+# The shared Synapse default Fn layer of the function-row hook: its Raw Input
+# feed over the shared keyboard sink and the fresh exclusive-keyboard check,
+# which lists Raw Input keyboards and walks a keyboard's Configuration
+# Manager ancestry. Queries only.
+default-fn-layer = [
+    "lighting-reactive-input",
+    "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
+]
 # The current-user injected keyboard input of the function row: managed
 # WindowsSpecialKeyInputSender's media and shortcut sequences through one
 # SendInput call. It needs no windows-sys feature beyond the base set.

@@ -266,8 +266,8 @@ the typed performance override, cycle and preview requests the Service already
 serves, with the Tray notification, as managed `WindowsReactiveKeyboardSource`
 and `ServiceReactiveLightingLoop` do. It builds the special keys too, which own
 an overridden M4 press. Managed Fn+P runs through the shared default Fn layer,
-which the native Agent does not port yet. Both package readers refuse the
-feature and the marker.
+which `agent-function-row-v1` runs; built with it, Fn+P queues here. Both
+package readers refuse the feature and the marker.
 See
 [Native Agent performance shortcuts](../docs/windows-native-agent-performance-shortcut.md).
 
@@ -416,8 +416,11 @@ first down for each key passes through until the hook observes that key's up.
 The hook has desktop scope, so its packet cannot identify the originating
 keyboard. Tests use inert packets and a scripted message loop. The native
 Agent's `agent-function-row-v1` role wires it on RZ09-0581 and RZ09-0528, from
-the Service's confirmed Driver mode and the keyboard's Fn reports, with the
-display brightness keys as its only effect; see
+the Service's confirmed Driver mode and the keyboard's Fn reports. The same
+hook runs the shared Synapse default Fn layer
+(`openblade-domain::default_fn_layer`, platform feature `default-fn-layer`) on
+every catalogued model, before the row, with its own report-4 Fn,
+exclusive-keyboard check and rate-bounded hook reinstall; see
 [Native Agent function row](../docs/windows-native-agent-function-row.md).
 Independent hook health evidence and live Windows validation remain separate.
 
