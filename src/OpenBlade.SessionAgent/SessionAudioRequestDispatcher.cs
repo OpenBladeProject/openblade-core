@@ -83,7 +83,13 @@ public sealed class SessionAudioRequestDispatcher
         ThxAudioCompatibilityProfile? profile, Func<ThxAudioCompatibilityProfile, ThxBaseAudioAdmissionSnapshot> capture) =>
         profile is { ModelNumber: "RZ09-0528" or "RZ09-0530" or "RZ09-0581" } ? capture(profile) : null;
 
-    private ThxBaseAudioDiagnosticProof? ReadBaseAudioDiagnostics()
+    private ThxBaseAudioDiagnosticProof? ReadBaseAudioDiagnostics() =>
+        ReadBaseAudioDiagnostics(baseAudioDiagnosticProvider, UserModeDiagnosticTextRedactor.RedactDefault);
+
+    // The redaction is a parameter so the native port's recorder can supply
+    // fixed sensitive tokens instead of this machine's.
+    internal static ThxBaseAudioDiagnosticProof? ReadBaseAudioDiagnostics(
+        Func<ThxBaseAudioAdmissionSnapshot?>? baseAudioDiagnosticProvider, Func<string, string> redact)
     {
         try
         {
@@ -101,7 +107,7 @@ public sealed class SessionAudioRequestDispatcher
             // forwarding the already identity-free admission explanation.
             string detail = snapshot.Target.Length == 0 ? snapshot.Identity
                 : snapshot.Identity.Replace(snapshot.Target, "[REDACTED]", StringComparison.OrdinalIgnoreCase);
-            detail = UserModeDiagnosticTextRedactor.RedactDefault(detail);
+            detail = redact(detail);
             detail = Regex.Replace(detail,
                 @"\b(?:PCI|HDAUDIO|INTELAUDIO|SOUNDWIRE|USB|SDCA|SWD|SWC)\\[^\s|,]+",
                 "[REDACTED]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));

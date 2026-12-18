@@ -63,6 +63,10 @@ use super::{
     reject, validate_publishers, verify_member_algorithms,
 };
 
+#[cfg(feature = "agent-thx-audio-v1")]
+#[allow(dead_code)] // Only the installed Agent's THX base-audio diagnostic calls it.
+pub(crate) mod base_audio;
+
 const MAXIMUM_MEMBERS: usize = 128;
 const MAXIMUM_FILE: u64 = 256 * 1024 * 1024;
 const MAXIMUM_TOTAL: u64 = 1024 * 1024 * 1024;

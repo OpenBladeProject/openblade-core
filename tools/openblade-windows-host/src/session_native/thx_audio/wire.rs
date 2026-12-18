@@ -7,6 +7,7 @@
 //! member names, JSON numbers for enums and integers, `operation` first and
 //! no duplicate members. Managed also reads other casing and quoted numbers;
 //! native refuses those, as the Session GPU endpoint does.
+use super::base_audio::{MAXIMUM_DETAIL as MAXIMUM_BASE_AUDIO_DETAIL, Proof};
 use openblade_windows_host::json_object;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use std::io;
@@ -482,9 +483,9 @@ pub(super) struct State {
     pub(super) system_effects_disabled: Option<bool>,
 }
 
-/// `SessionAudioResponse`. The optional `baseAudio` discovery proof is not
-/// produced and is omitted, as managed omits it when its
-/// diagnostic provider returns nothing.
+/// `SessionAudioResponse`. The optional `baseAudio` diagnostic proof is
+/// omitted when absent, as managed omits a null one; only an explicit
+/// discovery carries it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Response {
@@ -494,6 +495,8 @@ pub(super) struct Response {
     pub(super) availability: Availability,
     pub(super) error: Option<String>,
     pub(super) state: Option<State>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) base_audio: Option<Proof>,
 }
 
 impl Response {
@@ -511,6 +514,7 @@ impl Response {
             availability,
             error,
             state,
+            base_audio: None,
         }
     }
 
@@ -523,6 +527,10 @@ impl Response {
         };
         let valid = valid_error
             && self.state.as_ref().is_none_or(valid_state)
+            && self
+                .base_audio
+                .as_ref()
+                .is_none_or(|proof| self.state.is_none() && valid_base_audio(proof))
             && if self.status == Status::Succeeded {
                 self.availability.is_available()
                     || (self.state.is_none() && self.availability != Availability::Available)
@@ -548,6 +556,15 @@ impl Response {
         frame.extend(body);
         Ok(frame)
     }
+}
+
+/// Managed `ValidBaseAudio`: the flags are consistent and the detail is
+/// bounded valid text.
+pub(super) fn valid_base_audio(proof: &Proof) -> bool {
+    (!(proof.ready || proof.can_install) || proof.exact_root)
+        && !(proof.ready && proof.can_install)
+        && valid_text(&proof.detail)
+        && utf16_len(&proof.detail) <= MAXIMUM_BASE_AUDIO_DETAIL
 }
 
 /// Managed `ValidState`.

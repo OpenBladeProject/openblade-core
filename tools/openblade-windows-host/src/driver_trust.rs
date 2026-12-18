@@ -19,6 +19,9 @@
 //! checks the held handle's membership in the package catalog with
 //! `windows::verify_held_catalog_member`.
 
+#[cfg(feature = "agent-thx-audio-v1")]
+#[allow(dead_code)] // Only the installed Agent's THX base-audio diagnostic calls it.
+pub(crate) mod inbox_member;
 pub(crate) mod inf;
 pub(crate) mod package;
 pub(crate) mod paths;

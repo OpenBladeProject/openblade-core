@@ -267,6 +267,61 @@
       "case": "an undefined availability",
       "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":7,\"error\":null,\"state\":null}",
       "valid": false
+    },
+    {
+      "case": "a discovery with a base-audio proof",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":1,\"availability\":2,\"error\":\"x\",\"state\":null,\"baseAudio\":{\"exactRoot\":true,\"ready\":false,\"canInstall\":true,\"detail\":\"Install.\"}}",
+      "valid": true
+    },
+    {
+      "case": "a ready base-audio proof",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":{\"exactRoot\":true,\"ready\":true,\"canInstall\":false,\"detail\":\"Ready.\"}}",
+      "valid": true
+    },
+    {
+      "case": "a null base-audio proof",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":null}",
+      "valid": true
+    },
+    {
+      "case": "a base-audio proof with state",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":5,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":true,\"selectedPresetId\":\"music\",\"presets\":[{\"id\":\"game\",\"name\":\"Game\"},{\"id\":\"music\",\"name\":\"Music\"},{\"id\":\"custom\",\"name\":\"Custom\"}],\"equalizer\":0,\"selectedNativeProfileId\":\"music\",\"equalizerBands\":[{\"frequencyHz\":250,\"gainDb\":0},{\"frequencyHz\":500,\"gainDb\":1.5},{\"frequencyHz\":1000,\"gainDb\":0},{\"frequencyHz\":2000,\"gainDb\":0},{\"frequencyHz\":4000,\"gainDb\":-2},{\"frequencyHz\":8000,\"gainDb\":0},{\"frequencyHz\":16000,\"gainDb\":0}],\"factoryPresetCurves\":[],\"soundNormalization\":{\"enabled\":false,\"levelPercent\":55},\"voiceClarity\":{\"enabled\":true,\"levelPercent\":35},\"applicationProfiles\":0,\"applicationProfileCatalog\":[{\"executableName\":\"r5apex.exe\",\"supportsImmersive\":true,\"supportsCompetitive\":false}],\"applicationAutomationPaused\":true,\"systemEffectsDisabled\":true},\"baseAudio\":{\"exactRoot\":true,\"ready\":false,\"canInstall\":false,\"detail\":\"x\"}}",
+      "valid": false
+    },
+    {
+      "case": "a ready proof without the exact root",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":{\"exactRoot\":false,\"ready\":true,\"canInstall\":false,\"detail\":\"x\"}}",
+      "valid": false
+    },
+    {
+      "case": "an installable proof without the exact root",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":{\"exactRoot\":false,\"ready\":false,\"canInstall\":true,\"detail\":\"x\"}}",
+      "valid": false
+    },
+    {
+      "case": "a ready and installable proof",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":{\"exactRoot\":true,\"ready\":true,\"canInstall\":true,\"detail\":\"x\"}}",
+      "valid": false
+    },
+    {
+      "case": "an untrimmed proof detail",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":{\"exactRoot\":true,\"ready\":false,\"canInstall\":false,\"detail\":\" x\"}}",
+      "valid": false
+    },
+    {
+      "case": "an empty proof detail",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":{\"exactRoot\":true,\"ready\":false,\"canInstall\":false,\"detail\":\"\"}}",
+      "valid": false
+    },
+    {
+      "case": "a proof detail of 1024 characters",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":{\"exactRoot\":true,\"ready\":false,\"canInstall\":false,\"detail\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}",
+      "valid": true
+    },
+    {
+      "case": "a proof detail of 1025 characters",
+      "body": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null,\"baseAudio\":{\"exactRoot\":true,\"ready\":false,\"canInstall\":false,\"detail\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}",
+      "valid": false
     }
   ],
   "dispatch": [
