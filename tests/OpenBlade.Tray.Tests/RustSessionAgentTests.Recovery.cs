@@ -34,7 +34,7 @@ public sealed partial class RustSessionAgentTests
             Assert.Contains($"\"operation\":\"{operation}\"", pending);
             cancellation.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => apply);
-            Assert.True((await client.GetStateAsync(token)).IsAvailable);
+            await WaitUntilServedAfterCancelledWriteAsync(client, token);
             await AssertDisplayWritesFencedAsync(client, token);
             // Even the explicitly authorized recovery mode cannot claim a live
             // fixture. A matching read in the old host leaves the same intent.
@@ -289,6 +289,23 @@ public sealed partial class RustSessionAgentTests
 
     private static string DisplayJournalPath(string id) =>
         Path.Combine(DisplayFixtureDirectory(id), "state.json");
+
+    // A started native write ignores caller cancellation and keeps its
+    // completion window (brightness: CALL_LIMIT, 2 s from submission), and the
+    // display pipe serves one connection at a time until that write returns.
+    // A state read issued meanwhile can exhaust the client's 2 s connect budget
+    // and report "not responding", so wait for the pipe instead of assuming it
+    // is free the moment the cancelled request returns.
+    private static async Task WaitUntilServedAfterCancelledWriteAsync(
+        SessionDisplaySettingsAdapter client, CancellationToken token)
+    {
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(token);
+        bound.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!(await client.GetStateAsync(bound.Token)).IsAvailable)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), bound.Token);
+        }
+    }
 
     private static async Task AssertDisplayWritesFencedAsync(
         SessionDisplaySettingsAdapter client, CancellationToken token)
