@@ -61,6 +61,9 @@ impl Validator<'_> {
         match (&kind.kind, value) {
             (Kind::Boolean, Json::Bool(_)) => true,
             (Kind::Int32 { .. }, Json::Number(number)) => scalars::int32_number(number).is_some(),
+            // The record's one int32 is the dashboard `schemaVersion`, whose
+            // text `LoadAsync`'s pre-scan already refuses; this binds it as STJ
+            // would for any other int32 (a unit test pins it).
             (Kind::Int32 { from_string: true }, Json::String(text)) => self
                 .text(text)
                 .is_some_and(|text| scalars::integer(&text).is_some()),

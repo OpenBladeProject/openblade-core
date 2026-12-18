@@ -2,7 +2,11 @@
 //! reads, and the recorded schema's own checks.
 use serde_json::Value;
 
-use super::{Read, bind, enum_value, json, schema};
+use super::{
+    Read, bind, enum_value, json,
+    schema::{self, Kind, Schema},
+    validate::Validator,
+};
 
 pub(in crate::session_native) const VECTORS: &str =
     include_str!("../../../tests/data/ui-preference-vectors.json");
@@ -96,27 +100,78 @@ fn a_missing_file_binds_every_member_at_its_default() {
 }
 
 #[test]
-fn the_recorded_schema_loads_and_a_changed_setting_refuses_it() {
+fn the_recorded_schema_loads_and_any_changed_setting_refuses_it() {
     let recorded = include_str!("schema.json");
     let schema = schema::load(recorded).expect("the recorded schema loads");
     assert_eq!(schema.dashboard_version, 2);
-    for (from, to) in [
-        (
-            "\"propertyNameCaseInsensitive\": true",
-            "\"propertyNameCaseInsensitive\": false",
-        ),
-        ("\"maxDepth\": 64", "\"maxDepth\": 32"),
-        ("\"kind\": \"dateTimeOffset\"", "\"kind\": \"timeSpan\""),
-        (
-            "\"KeyboardInputBackendJsonConverter\"",
-            "\"FutureJsonConverter\"",
-        ),
-    ] {
+    let refused = |from: &str, to: &str| {
         assert!(recorded.contains(from), "{from}");
         assert!(
             schema::load(&recorded.replacen(from, to, 1)).is_none(),
             "{to}"
         );
+    };
+    for (name, setting) in schema::OPTIONS {
+        let (value, changed) = match setting {
+            schema::Setting::Bool(value) => (value.to_string(), (!value).to_string()),
+            schema::Setting::Text(value) => (format!("\"{value}\""), "\"Strict\"".to_owned()),
+            schema::Setting::Number(value) => (value.to_string(), (value / 2).to_string()),
+        };
+        refused(
+            &format!("\"{name}\": {value}"),
+            &format!("\"{name}\": {changed}"),
+        );
+    }
+    // A setting the interpreter does not model.
+    refused(
+        "\"maxDepth\": 64,",
+        "\"maxDepth\": 64, \"referenceHandler\": \"Preserve\",",
+    );
+    refused("\"kind\": \"dateTimeOffset\"", "\"kind\": \"timeSpan\"");
+    refused(
+        "\"KeyboardInputBackendJsonConverter\"",
+        "\"FutureJsonConverter\"",
+    );
+    // An enum only a custom converter writes, bound by the enum converter.
+    refused(
+        "\"enum\": \"ThemePreference\"",
+        "\"enum\": \"KeyboardInputBackend\"",
+    );
+    // An enum name the converter writes otherwise, as under a naming policy.
+    let (at, _) = recorded
+        .match_indices("\"CycleLightingEffect\"")
+        .nth(1)
+        .unwrap();
+    let mut renamed = recorded.to_owned();
+    renamed.replace_range(at..at + 21, "\"cycle_lighting_effect\"");
+    assert!(schema::load(&renamed).is_none());
+}
+
+/// An int32 reads text under `AllowReadingFromString`. Only the dashboard
+/// version is one, and `LoadAsync`'s pre-scan refuses its text first, so
+/// the vectors cannot reach this.
+#[test]
+fn an_int32_binds_text_of_an_integer() {
+    let schema = Schema::get().unwrap();
+    let dashboard = schema.objects[schema.preferences]
+        .members
+        .iter()
+        .find_map(|member| match member.kind.kind {
+            Kind::Object(object) if member.name == "trayDashboard" => Some(object),
+            _ => None,
+        })
+        .unwrap();
+    let validator = Validator {
+        schema,
+        lossy: false,
+    };
+    for (text, expected) in [
+        (r#"{"schemaVersion":"+0002"}"#, true),
+        (r#"{"schemaVersion":"2.0"}"#, false),
+        (r#"{"schemaVersion":" 2"}"#, false),
+    ] {
+        let value = json::parse(text.as_bytes()).unwrap();
+        assert_eq!(validator.object(dashboard, &value), expected, "{text}");
     }
 }
 

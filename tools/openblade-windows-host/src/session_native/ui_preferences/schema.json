@@ -1,5 +1,5 @@
 {
-  "comment": "Recorded by UiPreferenceNativeSchemaTests from UiPreferenceStore.SerializerOptions; regenerate with OPENBLADE_REGENERATE_UI_PREFERENCE_SCHEMA set to this directory. options: the serializer settings that change binding. trayDashboardSchemaVersion: TrayDashboardPreferenceDefaults.CurrentSchemaVersion, above which LoadAsync replaces the dashboard with a placeholder. roots: the record each read binds. objects: each record\u0027s members as STJ binds them (getter-only properties are skipped). A type is boolean, int32 (fromString under AllowReadingFromString), string, dateTimeOffset, enum (by name), list (element), object (by name) or converter (a custom converter by class name, its enum and whether it receives null); nullable types accept null. enums: names and values in declaration order. characters: UTF-16 code unit ranges of char.IsWhiteSpace, char.IsLetter and char.IsDigit.",
+  "comment": "Recorded by UiPreferenceNativeSchemaTests from UiPreferenceStore.SerializerOptions; regenerate with OPENBLADE_REGENERATE_UI_PREFERENCE_SCHEMA set to this directory. options: the serializer settings that change binding. trayDashboardSchemaVersion: TrayDashboardPreferenceDefaults.CurrentSchemaVersion, above which LoadAsync replaces the dashboard with a placeholder. roots: the record each read binds. objects: each record\u0027s members as STJ binds them (getter-only and ignored properties are skipped). A type is boolean, int32 (fromString under AllowReadingFromString), string, dateTimeOffset, enum (by name), list (element), object (by name) or converter (a custom converter by class name and its enum); nullable types accept null. enums: each member\u0027s name, value and the name the store\u0027s enum converter writes (null for an enum with a custom converter), in declaration order. characters: UTF-16 code unit ranges of char.IsWhiteSpace, char.IsLetter and char.IsDigit.",
   "options": {
     "propertyNameCaseInsensitive": true,
     "numberHandling": "AllowReadingFromString",
@@ -97,7 +97,6 @@
           "element": {
             "kind": "converter",
             "converter": "PrimaryNavigationItemJsonConverter",
-            "handlesNull": false,
             "nullable": false,
             "enum": "PrimaryNavigationItemKind"
           },
@@ -403,7 +402,6 @@
         "type": {
           "kind": "converter",
           "converter": "KeyboardInputBackendJsonConverter",
-          "handlesNull": false,
           "nullable": false,
           "enum": "KeyboardInputBackend"
         }
@@ -413,7 +411,6 @@
         "type": {
           "kind": "converter",
           "converter": "KeyboardInputBackendJsonConverter",
-          "handlesNull": false,
           "nullable": false,
           "enum": "KeyboardInputBackend"
         }
@@ -693,7 +690,6 @@
         "type": {
           "kind": "converter",
           "converter": "TelemetryChartMetricPreferenceJsonConverter",
-          "handlesNull": false,
           "nullable": false,
           "enum": "TelemetryMetric"
         }
@@ -765,7 +761,6 @@
         "type": {
           "kind": "converter",
           "converter": "KeyboardInputBackendJsonConverter",
-          "handlesNull": false,
           "nullable": false,
           "enum": "KeyboardInputBackend"
         }
@@ -775,7 +770,6 @@
         "type": {
           "kind": "converter",
           "converter": "KeyboardInputBackendJsonConverter",
-          "handlesNull": false,
           "nullable": false,
           "enum": "KeyboardInputBackend"
         }
@@ -786,631 +780,778 @@
     "ThemePreference": [
       [
         "FollowWindows",
-        0
+        0,
+        "FollowWindows"
       ],
       [
         "Light",
-        1
+        1,
+        "Light"
       ],
       [
         "Dark",
-        2
+        2,
+        "Dark"
       ]
     ],
     "TrayHoverLabelMode": [
       [
         "OpenBlade",
-        0
+        0,
+        "OpenBlade"
       ],
       [
         "ActiveProfile",
-        1
+        1,
+        "ActiveProfile"
       ],
       [
         "BatteryPowerFlow",
-        2
+        2,
+        "BatteryPowerFlow"
       ],
       [
         "ProfileAndPowerFlow",
-        3
+        3,
+        "ProfileAndPowerFlow"
       ]
     ],
     "LiveReadingsCadence": [
       [
         "Off",
-        0
+        0,
+        "Off"
       ],
       [
         "EverySecond",
-        1
+        1,
+        "EverySecond"
       ],
       [
         "EveryTwoSeconds",
-        2
+        2,
+        "EveryTwoSeconds"
       ],
       [
         "EveryFiveSeconds",
-        5
+        5,
+        "EveryFiveSeconds"
       ],
       [
         "EveryTenSeconds",
-        10
+        10,
+        "EveryTenSeconds"
       ]
     ],
     "LiveReadingItemKind": [
       [
         "BatteryPower",
-        0
+        0,
+        "BatteryPower"
       ],
       [
         "CpuTemperature",
-        1
+        1,
+        "CpuTemperature"
       ],
       [
         "GpuTemperature",
-        2
+        2,
+        "GpuTemperature"
       ],
       [
         "Fan1Speed",
-        3
+        3,
+        "Fan1Speed"
       ],
       [
         "Fan2Speed",
-        4
+        4,
+        "Fan2Speed"
       ]
     ],
     "TrayHoverLabelItemKind": [
       [
         "ActiveProfile",
-        0
+        0,
+        "ActiveProfile"
       ],
       [
         "BatteryPower",
-        1
+        1,
+        "BatteryPower"
       ],
       [
         "CpuTemperature",
-        2
+        2,
+        "CpuTemperature"
       ],
       [
         "GpuTemperature",
-        3
+        3,
+        "GpuTemperature"
       ],
       [
         "Fan1Speed",
-        4
+        4,
+        "Fan1Speed"
       ],
       [
         "Fan2Speed",
-        5
+        5,
+        "Fan2Speed"
       ],
       [
         "PowerSource",
-        6
+        6,
+        "PowerSource"
       ],
       [
         "PowerMode",
-        7
+        7,
+        "PowerMode"
       ],
       [
         "AppName",
-        8
+        8,
+        "AppName"
       ]
     ],
     "DashboardCardKind": [
       [
         "DeviceStatus",
-        0
+        0,
+        "DeviceStatus"
       ],
       [
         "PowerMode",
-        1
+        1,
+        "PowerMode"
       ],
       [
         "Fans",
-        2
+        2,
+        "Fans"
       ],
       [
         "Battery",
-        3
+        3,
+        "Battery"
       ],
       [
         "KeyboardBehavior",
-        4
+        4,
+        "KeyboardBehavior"
       ],
       [
         "StartupAnimation",
-        5
+        5,
+        "StartupAnimation"
       ],
       [
         "Lighting",
-        6
+        6,
+        "Lighting"
       ],
       [
         "Display",
-        7
+        7,
+        "Display"
       ]
     ],
     "PrimaryNavigationItemKind": [
       [
         "Profiles",
-        0
+        0,
+        null
       ],
       [
         "Laptop",
-        1
+        1,
+        null
       ],
       [
         "Lighting",
-        2
+        2,
+        null
       ],
       [
         "Display",
-        3
+        3,
+        null
       ],
       [
         "Settings",
-        4
+        4,
+        null
       ],
       [
         "ThxAudio",
-        5
+        5,
+        null
       ],
       [
         "Telemetry",
-        6
+        6,
+        null
       ],
       [
         "Labs",
-        7
+        7,
+        null
       ],
       [
         "CoolingPad",
-        8
+        8,
+        null
       ]
     ],
     "AppAccentColorMode": [
       [
         "RazerGreen",
-        0
+        0,
+        "RazerGreen"
       ],
       [
         "Windows",
-        1
+        1,
+        "Windows"
       ],
       [
         "Custom",
-        2
+        2,
+        "Custom"
       ]
     ],
     "SpecialKeySlot": [
       [
         "M1",
-        0
+        0,
+        "M1"
       ],
       [
         "M2",
-        1
+        1,
+        "M2"
       ],
       [
         "M3",
-        2
+        2,
+        "M3"
       ],
       [
         "M4",
-        3
+        3,
+        "M4"
       ],
       [
         "M5",
-        4
+        4,
+        "M5"
       ]
     ],
     "SpecialKeyActionKind": [
       [
         "Default",
-        0
+        0,
+        "Default"
       ],
       [
         "Disabled",
-        1
+        1,
+        "Disabled"
       ],
       [
         "KeyboardShortcut",
-        2
+        2,
+        "KeyboardShortcut"
       ],
       [
         "MouseLeftClick",
-        3
+        3,
+        "MouseLeftClick"
       ],
       [
         "MouseRightClick",
-        4
+        4,
+        "MouseRightClick"
       ],
       [
         "MouseMiddleClick",
-        5
+        5,
+        "MouseMiddleClick"
       ],
       [
         "MouseBack",
-        6
+        6,
+        "MouseBack"
       ],
       [
         "MouseForward",
-        7
+        7,
+        "MouseForward"
       ],
       [
         "MouseDoubleClick",
-        8
+        8,
+        "MouseDoubleClick"
       ],
       [
         "MouseScrollUp",
-        9
+        9,
+        "MouseScrollUp"
       ],
       [
         "MouseScrollDown",
-        10
+        10,
+        "MouseScrollDown"
       ],
       [
         "MediaPreviousTrack",
-        11
+        11,
+        "MediaPreviousTrack"
       ],
       [
         "MediaPlayPause",
-        12
+        12,
+        "MediaPlayPause"
       ],
       [
         "MediaNextTrack",
-        13
+        13,
+        "MediaNextTrack"
       ],
       [
         "VolumeMute",
-        14
+        14,
+        "VolumeMute"
       ],
       [
         "VolumeDown",
-        15
+        15,
+        "VolumeDown"
       ],
       [
         "VolumeUp",
-        16
+        16,
+        "VolumeUp"
       ],
       [
         "MicrophoneMute",
-        17
+        17,
+        "MicrophoneMute"
       ],
       [
         "LaunchApplication",
-        18
+        18,
+        "LaunchApplication"
       ],
       [
         "OpenWebsite",
-        19
+        19,
+        "OpenWebsite"
       ],
       [
         "TypeText",
-        20
+        20,
+        "TypeText"
       ],
       [
         "CyclePowerMode",
-        21
+        21,
+        "CyclePowerMode"
       ],
       [
         "ToggleGamingMode",
-        22
+        22,
+        "ToggleGamingMode"
       ],
       [
         "CycleLightingEffect",
-        23
+        23,
+        "CycleLightingEffect"
       ]
     ],
     "CustomizablePageKind": [
       [
         "Profiles",
-        0
+        0,
+        "Profiles"
       ],
       [
         "Display",
-        1
+        1,
+        "Display"
       ],
       [
         "Laptop",
-        2
+        2,
+        "Laptop"
       ],
       [
         "Lighting",
-        3
+        3,
+        "Lighting"
       ],
       [
         "Settings",
-        4
+        4,
+        "Settings"
       ],
       [
         "About",
-        5
+        5,
+        "About"
       ]
     ],
     "PageSectionKind": [
       [
         "ProfilesComparison",
-        0
+        0,
+        "ProfilesComparison"
       ],
       [
         "DisplayControls",
-        1
+        1,
+        "DisplayControls"
       ],
       [
         "LaptopPowerMode",
-        2
+        2,
+        "LaptopPowerMode"
       ],
       [
         "LaptopFans",
-        3
+        3,
+        "LaptopFans"
       ],
       [
         "LaptopBattery",
-        4
+        4,
+        "LaptopBattery"
       ],
       [
         "LaptopKeyboardBehavior",
-        5
+        5,
+        "LaptopKeyboardBehavior"
       ],
       [
         "LaptopStartupAnimation",
-        6
+        6,
+        "LaptopStartupAnimation"
       ],
       [
         "LaptopShortcutKeys",
-        7
+        7,
+        "LaptopShortcutKeys"
       ],
       [
         "LightingKeyboard",
-        8
+        8,
+        "LightingKeyboard"
       ],
       [
         "LightingLogo",
-        9
+        9,
+        "LightingLogo"
       ],
       [
         "LightingPowerSaving",
-        10
+        10,
+        "LightingPowerSaving"
       ],
       [
         "SettingsBehavior",
-        11
+        11,
+        "SettingsBehavior"
       ],
       [
         "SettingsAppearance",
-        12
+        12,
+        "SettingsAppearance"
       ],
       [
         "SettingsUpdates",
-        13
+        13,
+        "SettingsUpdates"
       ],
       [
         "SettingsShutdown",
-        14
+        14,
+        "SettingsShutdown"
       ],
       [
         "AboutOverview",
-        15
+        15,
+        "AboutOverview"
       ],
       [
         "AboutVersions",
-        16
+        16,
+        "AboutVersions"
       ],
       [
         "AboutUpdates",
-        17
+        17,
+        "AboutUpdates"
       ],
       [
         "AboutDeviceInformation",
-        18
+        18,
+        "AboutDeviceInformation"
       ],
       [
         "AboutSupport",
-        19
+        19,
+        "AboutSupport"
       ],
       [
         "AboutTroubleshooting",
-        20
+        20,
+        "AboutTroubleshooting"
       ],
       [
         "LaptopBatteryHistory",
-        21
+        21,
+        "LaptopBatteryHistory"
       ],
       [
         "ProfilesApplications",
-        22
+        22,
+        "ProfilesApplications"
       ],
       [
         "SettingsNotifications",
-        23
+        23,
+        "SettingsNotifications"
       ],
       [
         "LightingTouchpad",
-        24
+        24,
+        "LightingTouchpad"
       ],
       [
         "LightingUnderGlass",
-        25
+        25,
+        "LightingUnderGlass"
       ],
       [
         "LightingVaporChamber",
-        26
+        26,
+        "LightingVaporChamber"
       ]
     ],
     "UpdateChannel": [
       [
         "Stable",
-        0
+        0,
+        "Stable"
       ],
       [
         "Nightly",
-        1
+        1,
+        "Nightly"
       ]
     ],
     "UpdateCheckInterval": [
       [
         "ManualOnly",
-        0
+        0,
+        "ManualOnly"
       ],
       [
         "EveryStartup",
-        1
+        1,
+        "EveryStartup"
       ],
       [
         "Daily",
-        2
+        2,
+        "Daily"
       ],
       [
         "Weekly",
-        3
+        3,
+        "Weekly"
       ],
       [
         "Monthly",
-        4
+        4,
+        "Monthly"
       ]
     ],
     "RazerPublishedFirmwareVersionStatus": [
       [
         "Listed",
-        0
+        0,
+        "Listed"
       ],
       [
         "NotListed",
-        1
+        1,
+        "NotListed"
       ],
       [
         "Unreadable",
-        2
+        2,
+        "Unreadable"
       ]
     ],
     "TrayDashboardControlKind": [
       [
         "Performance",
-        0
+        0,
+        "Performance"
       ],
       [
         "Fans",
-        1
+        1,
+        "Fans"
       ],
       [
         "Battery",
-        2
+        2,
+        "Battery"
       ],
       [
         "Lighting",
-        3
+        3,
+        "Lighting"
       ],
       [
         "BatteryProtection",
-        4
+        4,
+        "BatteryProtection"
       ],
       [
         "FunctionRow",
-        5
+        5,
+        "FunctionRow"
       ],
       [
         "GamingMode",
-        6
+        6,
+        "GamingMode"
       ],
       [
         "GpuTuning",
-        7
+        7,
+        "GpuTuning"
       ]
     ],
     "TrayDashboardStatusItemKind": [
       [
         "BatteryPower",
-        0
+        0,
+        "BatteryPower"
       ],
       [
         "Temperatures",
-        1
+        1,
+        "Temperatures"
       ],
       [
         "Fans",
-        2
+        2,
+        "Fans"
       ],
       [
         "PowerSource",
-        3
+        3,
+        "PowerSource"
       ],
       [
         "FanSpeed",
-        4
+        4,
+        "FanSpeed"
       ]
     ],
     "TrayDashboardSliderKind": [
       [
         "ChargeLimit",
-        0
+        0,
+        "ChargeLimit"
       ],
       [
         "LightingBrightness",
-        1
+        1,
+        "LightingBrightness"
       ],
       [
         "GpuCoreClock",
-        2
+        2,
+        "GpuCoreClock"
       ],
       [
         "GpuMemoryClock",
-        3
+        3,
+        "GpuMemoryClock"
       ]
     ],
     "UiLanguagePreference": [
       [
         "FollowSystem",
-        0
+        0,
+        "FollowSystem"
       ],
       [
         "English",
-        1
+        1,
+        "English"
       ],
       [
         "SimplifiedChinese",
-        2
+        2,
+        "SimplifiedChinese"
       ],
       [
         "Russian",
-        3
+        3,
+        "Russian"
       ]
     ],
     "TelemetryMetric": [
       [
         "BatteryPowerFlowMilliwatts",
-        0
+        0,
+        "BatteryPowerFlowMilliwatts"
       ],
       [
         "Fan1Rpm",
-        1
+        1,
+        "Fan1Rpm"
       ],
       [
         "Fan2Rpm",
-        2
+        2,
+        "Fan2Rpm"
       ],
       [
         "CpuTemperatureCelsius",
-        3
+        3,
+        "CpuTemperatureCelsius"
       ],
       [
         "GpuTemperatureCelsius",
-        4
+        4,
+        "GpuTemperatureCelsius"
       ]
     ],
     "KeyboardInputBackend": [
       [
         "Unknown",
-        0
+        0,
+        null
       ],
       [
         "WindowsHook",
-        1
+        1,
+        null
       ],
       [
         "RazerDriver",
-        2
+        2,
+        null
       ]
     ]
   },

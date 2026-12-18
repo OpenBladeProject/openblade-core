@@ -2,8 +2,9 @@
 //! `UiPreferenceStore.SerializerOptions` (`schema.json`), loaded once.
 //!
 //! The loader admits only the serializer settings and constructs the
-//! interpreter models. Anything else, such as an unknown kind or converter or
-//! a changed setting, loads no schema, and every read then falls back.
+//! interpreter models. Anything else, such as an unknown kind or converter, a
+//! changed setting or an enum name the serializer writes differently, loads
+//! no schema, and every read then falls back.
 use std::sync::OnceLock;
 
 use super::json::{self, Decoded, Json};
@@ -11,7 +12,9 @@ use super::json::{self, Decoded, Json};
 const RECORDED: &str = include_str!("schema.json");
 
 /// The serializer settings the interpreter models, as the schema records them.
-const OPTIONS: [(&str, Setting); 7] = [
+/// Every recorded setting must be one of these, so a setting the recorder
+/// adds loads no schema until the interpreter models it.
+pub(super) const OPTIONS: [(&str, Setting); 7] = [
     ("propertyNameCaseInsensitive", Setting::Bool(true)),
     ("numberHandling", Setting::Text("AllowReadingFromString")),
     ("maxDepth", Setting::Number(json::MAXIMUM_DEPTH as i32)),
@@ -21,7 +24,7 @@ const OPTIONS: [(&str, Setting); 7] = [
     ("respectRequiredConstructorParameters", Setting::Bool(false)),
 ];
 
-enum Setting {
+pub(super) enum Setting {
     Bool(bool),
     Text(&'static str),
     Number(i32),
@@ -53,10 +56,11 @@ pub(super) struct Member {
 
 #[derive(Debug)]
 pub(super) struct Enum {
-    // Only the special keys look an enum up by name.
-    #[cfg_attr(not(feature = "agent-special-keys-v1"), allow(dead_code))]
     pub(super) name: String,
     pub(super) members: Vec<(String, i32)>,
+    /// Whether the options' `JsonStringEnumConverter` reads it. An enum with
+    /// a custom converter only binds through that converter's port.
+    written: bool,
 }
 
 #[derive(Debug)]
@@ -132,6 +136,12 @@ fn contains(ranges: &[(u32, u32)], character: char) -> bool {
 pub(super) fn load(recorded: &str) -> Option<Schema> {
     let root = json::parse(recorded.as_bytes()).ok()?;
     let options = root.member("options")?;
+    let Json::Object(recorded_options) = options else {
+        return None;
+    };
+    if recorded_options.len() != OPTIONS.len() {
+        return None;
+    }
     for (name, setting) in OPTIONS {
         let recorded = options.member(name)?;
         let matches = match setting {
@@ -144,28 +154,9 @@ pub(super) fn load(recorded: &str) -> Option<Schema> {
         }
     }
 
-    let enum_entries = entries(root.member("enums")?)?;
-    let enum_names: Vec<String> = enum_entries.iter().map(|(name, _)| name.clone()).collect();
-    let enums = enum_entries
-        .iter()
-        .map(|(name, members)| {
-            let Json::Array(members) = members else {
-                return None;
-            };
-            let members = members
-                .iter()
-                .map(|pair| match pair {
-                    Json::Array(pair) if pair.len() == 2 => {
-                        Some((text(&pair[0])?, number(&pair[1])?))
-                    }
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some(Enum {
-                name: name.clone(),
-                members,
-            })
-        })
+    let enums = entries(root.member("enums")?)?
+        .into_iter()
+        .map(|(name, members)| enumeration(name, members))
         .collect::<Option<Vec<_>>>()?;
 
     let object_entries = entries(root.member("objects")?)?;
@@ -175,7 +166,7 @@ pub(super) fn load(recorded: &str) -> Option<Schema> {
         .collect();
     let names = Names {
         objects: &object_names,
-        enums: &enum_names,
+        enums: &enums,
     };
     let objects = object_entries
         .into_iter()
@@ -210,9 +201,42 @@ pub(super) fn load(recorded: &str) -> Option<Schema> {
     })
 }
 
+/// An enum's members: each its declared name, its value, and the name the
+/// options' enum converter writes, or `null` for all of them where a custom
+/// converter writes the enum. The interpreter reads declared names, so a
+/// naming policy that writes another name loads no schema.
+fn enumeration(name: String, members: &Json<'_>) -> Option<Enum> {
+    let Json::Array(members) = members else {
+        return None;
+    };
+    let written = members
+        .first()
+        .is_some_and(|member| matches!(member, Json::Array(member) if member.len() == 3 && !matches!(member[2], Json::Null)));
+    let members = members
+        .iter()
+        .map(|member| match member {
+            Json::Array(member) if member.len() == 3 => {
+                let declared = text(&member[0])?;
+                let consistent = if written {
+                    text(&member[2])? == declared
+                } else {
+                    matches!(member[2], Json::Null)
+                };
+                consistent.then_some((declared, number(&member[1])?))
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Enum {
+        name,
+        members,
+        written,
+    })
+}
+
 struct Names<'a> {
     objects: &'a [String],
-    enums: &'a [String],
+    enums: &'a [Enum],
 }
 
 impl Names<'_> {
@@ -223,7 +247,9 @@ impl Names<'_> {
 
     fn enumeration(&self, name: &Json<'_>) -> Option<usize> {
         let name = text(name)?;
-        self.enums.iter().position(|candidate| *candidate == name)
+        self.enums
+            .iter()
+            .position(|candidate| candidate.name == name)
     }
 
     fn kind(&self, described: &Json<'_>) -> Option<Type> {
@@ -235,7 +261,11 @@ impl Names<'_> {
             },
             "string" => Kind::String,
             "dateTimeOffset" => Kind::DateTimeOffset,
-            "enum" => Kind::Enum(self.enumeration(described.member("enum")?)?),
+            "enum" => {
+                let target = self.enumeration(described.member("enum")?)?;
+                // The options' converter must be the one that reads it.
+                Kind::Enum(self.enums[target].written.then_some(target)?)
+            }
             "list" => Kind::List(Box::new(self.kind(described.member("element")?)?)),
             "object" => Kind::Object(self.object(described.member("object")?)?),
             "converter" => Kind::Converter {

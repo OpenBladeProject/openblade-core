@@ -31,11 +31,11 @@ public sealed class UiPreferenceNativeSchemaTests
         + "options: the serializer settings that change binding. trayDashboardSchemaVersion: "
         + "TrayDashboardPreferenceDefaults.CurrentSchemaVersion, above which LoadAsync replaces the "
         + "dashboard with a placeholder. roots: the record each read binds. objects: each record's "
-        + "members as STJ binds them (getter-only properties are skipped). A type is boolean, int32 "
-        + "(fromString under AllowReadingFromString), string, dateTimeOffset, enum (by name), list "
-        + "(element), object (by name) or converter (a custom converter by class name, its enum and "
-        + "whether it receives null); nullable types accept null. enums: names and values in "
-        + "declaration order. characters: UTF-16 code unit ranges of char.IsWhiteSpace, "
+        + "members as STJ binds them (getter-only and ignored properties are skipped). A type is "
+        + "boolean, int32 (fromString under AllowReadingFromString), string, dateTimeOffset, enum (by "
+        + "name), list (element), object (by name) or converter (a custom converter by class name and "
+        + "its enum); nullable types accept null. enums: each member's name, value and the name the "
+        + "store's enum converter writes (null for an enum with a custom converter), in declaration order. characters: UTF-16 code unit ranges of char.IsWhiteSpace, "
         + "char.IsLetter and char.IsDigit.";
 
     // The custom converters the native interpreter ports by hand.
@@ -147,12 +147,14 @@ public sealed class UiPreferenceNativeSchemaTests
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (JsonPropertyInfo property in info.Properties)
             {
-                bool binds = property.Set is not null || property.AssociatedParameter is not null;
+                // STJ drops the accessors of an ignored property, constructor parameter or not.
+                bool ignored = property.Get is null && property.Set is null;
+                bool binds = !ignored && (property.Set is not null || property.AssociatedParameter is not null);
                 Assert.True(property.ObjectCreationHandling
                     is null or JsonObjectCreationHandling.Replace, $"{name}.{property.Name}");
                 if (!binds)
                 {
-                    // A getter-only property is skipped unread, as an unknown member.
+                    // A getter-only or ignored property is skipped unread, as an unknown member.
                     continue;
                 }
 
@@ -185,9 +187,6 @@ public sealed class UiPreferenceNativeSchemaTests
                 {
                     ["kind"] = "converter",
                     ["converter"] = converterName,
-                    ["handlesNull"] = (bool)converter.GetType()
-                        .GetProperty(nameof(JsonConverter<int>.HandleNull))!
-                        .GetValue(converter)!,
                     ["nullable"] = nullable,
                 };
                 if (target.IsEnum)
@@ -266,11 +265,19 @@ public sealed class UiPreferenceNativeSchemaTests
             Assert.Null(type.GetCustomAttribute<FlagsAttribute>());
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var members = new JsonArray();
+            // Only the options' own enum converter reads these names; a custom
+            // converter is ported by hand, with whatever it writes.
+            bool written = options.GetTypeInfo(type).Converter.GetType().Assembly
+                == typeof(JsonSerializer).Assembly;
             foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Static))
             {
                 Assert.Null(field.GetCustomAttribute<JsonStringEnumMemberNameAttribute>());
                 Assert.True(names.Add(field.Name), $"{name}.{field.Name} repeats a name");
-                members.Add(new JsonArray(field.Name, (int)field.GetValue(null)!));
+                // The name the configured enum converter writes, which a naming policy would change.
+                string? serialized = written
+                    ? JsonSerializer.SerializeToElement(field.GetValue(null), type, options).GetString()
+                    : null;
+                members.Add(new JsonArray(field.Name, (int)field.GetValue(null)!, serialized));
             }
             Enums[name] = members;
             return name;
