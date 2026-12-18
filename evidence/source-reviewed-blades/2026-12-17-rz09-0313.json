@@ -4,7 +4,7 @@
   "trackingIssue": "https://github.com/OpenBladeProject/openblade-core/issues/1081",
   "baseCoreRevision": "0c378d9dc1a1f4a1eebadc6b6ba6acb4733d3a05",
   "supportPolicy": "Official source-reviewed support; physical validation pending per feature.",
-  "sourceHandling": "Static vendor sources, manifests and the owner identity report were read as inert data. No vendor code, driver or installer was executed. The issue's Synapse Observer HID recording was not used. Only hashes and short excerpts are committed.",
+  "sourceHandling": "Static vendor sources, manifests and the owner identity report were read as inert data. No vendor code, driver or installer was executed. Only hashes and short excerpts are committed.",
   "firmwareRecord": "2026-12-17-rz09-0313-bios-firmware.json",
   "model": {
     "modelNumber": "RZ09-0313",

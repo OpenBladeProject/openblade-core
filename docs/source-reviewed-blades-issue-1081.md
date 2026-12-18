@@ -19,8 +19,7 @@ public DMI report with this name was found; the different
 587 declares the `PID024bDrv` driver package, and Synapse product IDs equal the
 decimal USB PID (0x024B is 587). A pinned OpenRazer header names `0x024B` as
 the Blade 15 Advanced Late 2019 and corroborates the PID only. SKU and BIOS are
-diagnostic only. The issue's Synapse Observer recording is HID traffic and was
-not used as evidence.
+diagnostic only.
 
 ## Controls and command boundaries
 
