@@ -108,6 +108,8 @@ public sealed class UiPreferenceNativeVectorTests
             Text("two roots", "{} {}"),
             Text("trailing text", "{" + Base + "}x"),
             Text("surrounding white space", " \n{" + Base + "}\r\n "),
+            Text("a form feed between tokens", "{\f" + Base + "}"),
+            Text("a vertical tab between tokens", "{" + Base + "\v}"),
             Text("unterminated", "{" + Base),
             Text("a trailing comma", "{" + Base + ",}"),
             Text("a trailing comma in an unknown array", "{" + Base + ",'x':[1,]}"),
@@ -120,6 +122,8 @@ public sealed class UiPreferenceNativeVectorTests
             Text("a bare point", "{" + Base + ",'x':1.}"),
             Text("a bare minus", "{" + Base + ",'x':-}"),
             Text("an exponent sign", "{" + Base + ",'x':1E+2}"),
+            Text("an exponent without digits", "{" + Base + ",'x':1e}"),
+            Text("an exponent sign without digits", "{" + Base + ",'x':1e+}"),
             Text("a negative zero fraction", "{" + Base + ",'x':-0.0e-0}"),
             Text("NaN", "{" + Base + ",'x':NaN}"),
             Text("Infinity", "{" + Base + ",'x':Infinity}"),
@@ -127,6 +131,7 @@ public sealed class UiPreferenceNativeVectorTests
             Text("a number out of range in an unknown member", "{" + Base + ",'x':1e999}"),
             Text("an invalid escape", "{" + Base + ",'x':'\\x'}"),
             Text("a short unicode escape", "{" + Base + ",'x':'\\u12'}"),
+            Text("a unicode escape with a non-hex digit", "{" + Base + ",'x':'\\u12G4'}"),
             Text("an upper-case unicode escape", "{" + Base + ",'x':'\\u00E9'}"),
             Text("a raw tab in a string", "{" + Base + ",'x':'a\tb'}"),
             Text("a raw delete in a string", "{" + Base + ",'x':'a\u007Fb'}"),
@@ -174,6 +179,9 @@ public sealed class UiPreferenceNativeVectorTests
             Text("a null binding", "{" + Base + ",'specialKeyBindings':[null]}"),
             Text("a null binding after a valid one", "{" + Base + ",'specialKeyBindings':[{'slot':'M2','action':{'kind':'Disabled'}},null]}"),
             Text("a null binding in an earlier repeat", "{" + Base + ",'specialKeyBindings':[null],'specialKeyBindings':[{'slot':'M2','action':{'kind':'Disabled'}}]}"),
+            // Names combine by OR: M2 and M3 are M4, Disabled and KeyboardShortcut the next kind.
+            Text("combined slot names", "{" + Base + ",'specialKeyBindings':[{'slot':'M2, M3','action':{'kind':'Disabled'}}]}"),
+            Text("combined kind names", "{" + Base + ",'specialKeyBindings':[{'slot':'M1','action':{'kind':'Disabled, KeyboardShortcut','value':'x'}}]}"),
             Text("a binding without an action", "{" + Base + ",'specialKeyBindings':[{'slot':'M2'}]}"),
             Text("a future dashboard", "{" + Base + ",'trayDashboard':{'schemaVersion':3}}"),
             Text("a future dashboard with malformed members", "{" + Base + ",'trayDashboard':{'schemaVersion':3,'controls':5,'sliders':[{'kind':'Purple'}]}}"),
@@ -190,6 +198,7 @@ public sealed class UiPreferenceNativeVectorTests
             Text("a future dashboard by an upper-case name", "{" + Base + ",'TRAYDASHBOARD':{'SCHEMAVERSION':3,'controls':5}}"),
             Text("a future dashboard and a malformed member", "{" + Base + ",'trayDashboard':{'schemaVersion':3},'theme':'Purple'}"),
             Text("a future dashboard and a lone surrogate in an unknown member", "{" + Base + ",'trayDashboard':{'schemaVersion':3},'x':'\\ud800'}"),
+            Text("a future dashboard and a lone surrogate in an unknown array", "{" + Base + ",'trayDashboard':{'schemaVersion':3},'x':['\\ud800']}"),
             Text("a future dashboard and a lone surrogate in an unknown nested name", "{" + Base + ",'trayDashboard':{'schemaVersion':3},'x':{'\\ud800':1}}"),
             Text("a future dashboard holding a lone surrogate", "{" + Base + ",'trayDashboard':{'schemaVersion':3,'x':'\\ud800'}}"),
             Text("a lone surrogate name before a future version", "{" + Base + ",'trayDashboard':{'\\ud800':1,'schemaVersion':3}}"),
@@ -331,6 +340,7 @@ public sealed class UiPreferenceNativeVectorTests
         "0001-01-01T00:00:00Z", "0001-01-01T00:00:00+00:01", "0001-01-01T00:00:00-14:00",
         "9999-12-31T23:59:59.9999999Z", "9999-12-31T23:59:59-00:01", "9999-12-31T10:00:00+14:00",
         "2026-01-02T24:00", "2026-01-02T23:60", "2026-01-02T23:59:60", "2026-01-02t03:04:05z",
+        "2026-01-02t03:04:05Z", "2026-01-02T03:04:05z",
         "2026-01-02 03:04:05", "2026-1-02", "2026-01-02T03", "+2026-01-02", " 2026-01-02",
         "2026-01-02T03:04:05,5Z", "2026-01-02T03:04:05Zx", "tomorrow", "",
         "\\u0032026-01-02", "2026\\u002D01-02T03:04:05Z", "\\ud800",
@@ -338,7 +348,8 @@ public sealed class UiPreferenceNativeVectorTests
 
     private static IEnumerable<(string, string)> EnumValues(JsonArray members)
     {
-        string first = (string)members[0]![0]!;
+        // A nonzero first member tells combined names from the last one alone.
+        string first = (string)members[1]![0]!;
         string last = (string)members[^1]![0]!;
         int lastValue = (int)members[^1]![1]!;
         return
@@ -355,7 +366,9 @@ public sealed class UiPreferenceNativeVectorTests
             ("text of the last value", "'" + lastValue + "'"), ("padded text of a value", "' +1 '"),
             ("text of an undefined value", "'99'"), ("negative text", "'-1'"), ("text with leading zeros", "'0001'"),
             ("text out of range", "'2147483648'"), ("text of the smallest value", "'-2147483648'"),
-            ("text of a fraction", "'1.0'"), ("hexadecimal text", "'0x1'"), ("full-width digit text", "'\uFF11'"),
+            ("a plus sign", "'+'"), ("a minus sign", "'-'"),
+            ("a no-break space before a digit", "'\\u00a01'"), ("text of a fraction", "'1.0'"),
+            ("hexadecimal text", "'0x1'"), ("full-width digit text", "'\uFF11'"),
             ("a number and a name", "'1," + last + "'"), ("an undefined name", "'Purple'"), ("empty text", "''"),
             ("white space", "' '"), ("a comma", "','"), ("a lone surrogate", "'\\ud800'"),
             ("the last value", lastValue.ToString()), ("an undefined value", "99"), ("-1", "-1"), ("-0", "-0"),
@@ -370,7 +383,7 @@ public sealed class UiPreferenceNativeVectorTests
         {
             ("a name", "'" + last + "'"), ("a lower-case name", "'" + last.ToLowerInvariant() + "'"),
             ("a padded name", "' " + last + " '"), ("an undefined name", "'Future'"), ("empty text", "''"),
-            ("joined names", "'" + (string)members[0]![0]! + "," + last + "'"), ("a trailing comma", "'" + last + ",'"),
+            ("joined names", "'" + (string)members[1]![0]! + "," + last + "'"), ("a trailing comma", "'" + last + ",'"),
             ("text of a value", "'1'"), ("text with a trailing null", "'1\\u0000'"), ("a lone surrogate", "'\\ud800'"),
             ("a surrogate pair", "'\\ud83d\\ude00'"), ("an undefined value", "99"), ("1.5", "1.5"),
             ("2147483648", "2147483648"), ("1e999", "1e999"), ("-0", "-0"),

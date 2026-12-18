@@ -202,6 +202,22 @@
       ]
     },
     {
+      "case": "a form feed between tokens",
+      "content": "{\f\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
+      "case": "a vertical tab between tokens",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\"\u000B}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
       "case": "unterminated",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\"",
       "bom": false,
@@ -322,6 +338,22 @@
       ]
     },
     {
+      "case": "an exponent without digits",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"x\":1e}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
+      "case": "an exponent sign without digits",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"x\":1e+}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
       "case": "a negative zero fraction",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"x\":-0.0e-0}",
       "bom": false,
@@ -420,6 +452,14 @@
     {
       "case": "a short unicode escape",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"x\":\"\\u12\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
+      "case": "a unicode escape with a non-hex digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"x\":\"\\u12G4\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -1594,6 +1634,70 @@
       ]
     },
     {
+      "case": "combined slot names",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"M2, M3\",\"action\":{\"kind\":\"Disabled\"}}]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Disabled",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "combined kind names",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"M1\",\"action\":{\"kind\":\"Disabled, KeyboardShortcut\",\"value\":\"x\"}}]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "MouseLeftClick",
+          "value": "x"
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
       "case": "a binding without an action",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"M2\"}]}",
       "bom": false,
@@ -2076,6 +2180,38 @@
     {
       "case": "a future dashboard and a lone surrogate in an unknown member",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"schemaVersion\":3},\"x\":\"\\ud800\"}",
+      "bom": false,
+      "load": "throws",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "a future dashboard and a lone surrogate in an unknown array",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"schemaVersion\":3},\"x\":[\"\\ud800\"]}",
       "bom": false,
       "load": "throws",
       "thx": false,
@@ -3030,7 +3166,7 @@
     },
     {
       "case": "theme = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"theme\":\"FollowWindows, Dark\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"theme\":\"Light, Dark\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -3190,7 +3326,7 @@
     },
     {
       "case": "theme = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"theme\":\"FollowWindows,,Dark\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"theme\":\"Light,,Dark\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -3575,6 +3711,102 @@
     {
       "case": "theme = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"theme\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "theme = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"theme\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "theme = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"theme\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "theme = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"theme\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -4790,7 +5022,7 @@
     },
     {
       "case": "trayHoverLabelMode = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelMode\":\"OpenBlade, ProfileAndPowerFlow\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelMode\":\"ActiveProfile, ProfileAndPowerFlow\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -4950,7 +5182,7 @@
     },
     {
       "case": "trayHoverLabelMode = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelMode\":\"OpenBlade,,ProfileAndPowerFlow\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelMode\":\"ActiveProfile,,ProfileAndPowerFlow\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -5335,6 +5567,102 @@
     {
       "case": "trayHoverLabelMode = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelMode\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayHoverLabelMode = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelMode\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayHoverLabelMode = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelMode\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayHoverLabelMode = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelMode\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -6262,7 +6590,7 @@
     },
     {
       "case": "liveReadingsRefreshCadence = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"liveReadingsRefreshCadence\":\"Off, EveryTenSeconds\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"liveReadingsRefreshCadence\":\"EverySecond, EveryTenSeconds\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -6422,7 +6750,7 @@
     },
     {
       "case": "liveReadingsRefreshCadence = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"liveReadingsRefreshCadence\":\"Off,,EveryTenSeconds\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"liveReadingsRefreshCadence\":\"EverySecond,,EveryTenSeconds\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -6807,6 +7135,102 @@
     {
       "case": "liveReadingsRefreshCadence = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"liveReadingsRefreshCadence\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "liveReadingsRefreshCadence = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"liveReadingsRefreshCadence\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "liveReadingsRefreshCadence = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"liveReadingsRefreshCadence\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "liveReadingsRefreshCadence = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"liveReadingsRefreshCadence\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -8278,7 +8702,7 @@
     },
     {
       "case": "dashboardTelemetryItems[0] = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardTelemetryItems\":[\"BatteryPower, Fan2Speed\"]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardTelemetryItems\":[\"CpuTemperature, Fan2Speed\"]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -8438,7 +8862,7 @@
     },
     {
       "case": "dashboardTelemetryItems[0] = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardTelemetryItems\":[\"BatteryPower,,Fan2Speed\"]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardTelemetryItems\":[\"CpuTemperature,,Fan2Speed\"]}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -8823,6 +9247,102 @@
     {
       "case": "dashboardTelemetryItems[0] = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardTelemetryItems\":[\"-2147483648\"]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "dashboardTelemetryItems[0] = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardTelemetryItems\":[\"+\"]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "dashboardTelemetryItems[0] = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardTelemetryItems\":[\"-\"]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "dashboardTelemetryItems[0] = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardTelemetryItems\":[\"\\u00a01\"]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -10294,7 +10814,7 @@
     },
     {
       "case": "trayHoverLabelItems[0].kind = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelItems\":[{\"kind\":\"ActiveProfile, AppName\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelItems\":[{\"kind\":\"BatteryPower, AppName\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -10454,7 +10974,7 @@
     },
     {
       "case": "trayHoverLabelItems[0].kind = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelItems\":[{\"kind\":\"ActiveProfile,,AppName\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelItems\":[{\"kind\":\"BatteryPower,,AppName\"}]}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -10839,6 +11359,102 @@
     {
       "case": "trayHoverLabelItems[0].kind = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelItems\":[{\"kind\":\"-2147483648\"}]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayHoverLabelItems[0].kind = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelItems\":[{\"kind\":\"+\"}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayHoverLabelItems[0].kind = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelItems\":[{\"kind\":\"-\"}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayHoverLabelItems[0].kind = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayHoverLabelItems\":[{\"kind\":\"\\u00a01\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -12598,7 +13214,7 @@
     },
     {
       "case": "dashboardCards[0].kind = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardCards\":[{\"kind\":\"DeviceStatus, Display\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardCards\":[{\"kind\":\"PowerMode, Display\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -12758,7 +13374,7 @@
     },
     {
       "case": "dashboardCards[0].kind = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardCards\":[{\"kind\":\"DeviceStatus,,Display\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardCards\":[{\"kind\":\"PowerMode,,Display\"}]}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -13143,6 +13759,102 @@
     {
       "case": "dashboardCards[0].kind = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardCards\":[{\"kind\":\"-2147483648\"}]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "dashboardCards[0].kind = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardCards\":[{\"kind\":\"+\"}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "dashboardCards[0].kind = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardCards\":[{\"kind\":\"-\"}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "dashboardCards[0].kind = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"dashboardCards\":[{\"kind\":\"\\u00a01\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -14614,7 +15326,7 @@
     },
     {
       "case": "primaryNavigationItems[0] = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"primaryNavigationItems\":[\"Profiles,CoolingPad\"]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"primaryNavigationItems\":[\"Laptop,CoolingPad\"]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -15734,7 +16446,7 @@
     },
     {
       "case": "accentColorMode = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"accentColorMode\":\"RazerGreen, Custom\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"accentColorMode\":\"Windows, Custom\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -15894,7 +16606,7 @@
     },
     {
       "case": "accentColorMode = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"accentColorMode\":\"RazerGreen,,Custom\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"accentColorMode\":\"Windows,,Custom\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -16279,6 +16991,102 @@
     {
       "case": "accentColorMode = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"accentColorMode\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "accentColorMode = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"accentColorMode\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "accentColorMode = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"accentColorMode\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "accentColorMode = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"accentColorMode\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -17718,7 +18526,7 @@
     },
     {
       "case": "specialKeyBindings[0].slot = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"M1, M5\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"M2, M5\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -17830,7 +18638,7 @@
     },
     {
       "case": "specialKeyBindings[0].slot = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"M1,,M5\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"M2,,M5\"}]}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -18071,6 +18879,54 @@
     {
       "case": "specialKeyBindings[0].slot = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"-2147483648\"}]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "specialKeyBindings[0].slot = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"+\"}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
+      "case": "specialKeyBindings[0].slot = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"-\"}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
+      "case": "specialKeyBindings[0].slot = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"slot\":\"\\u00a01\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -18758,7 +19614,7 @@
     },
     {
       "case": "specialKeyBindings[0].action.kind = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"action\":{\"kind\":\"Default, CycleLightingEffect\"}}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"action\":{\"kind\":\"Disabled, CycleLightingEffect\"}}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -18870,7 +19726,7 @@
     },
     {
       "case": "specialKeyBindings[0].action.kind = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"action\":{\"kind\":\"Default,,CycleLightingEffect\"}}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"action\":{\"kind\":\"Disabled,,CycleLightingEffect\"}}]}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -19096,6 +19952,54 @@
       "bindings": [
         {
           "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "specialKeyBindings[0].action.kind = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"action\":{\"kind\":\"+\"}}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
+      "case": "specialKeyBindings[0].action.kind = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"action\":{\"kind\":\"-\"}}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "failed"
+    },
+    {
+      "case": "specialKeyBindings[0].action.kind = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"specialKeyBindings\":[{\"action\":{\"kind\":\"\\u00a01\"}}]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Disabled",
           "value": null
         },
         {
@@ -20478,7 +21382,7 @@
     },
     {
       "case": "pageLayouts[0].page = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"page\":\"Profiles, About\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"page\":\"Display, About\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -20638,7 +21542,7 @@
     },
     {
       "case": "pageLayouts[0].page = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"page\":\"Profiles,,About\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"page\":\"Display,,About\"}]}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -21023,6 +21927,102 @@
     {
       "case": "pageLayouts[0].page = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"page\":\"-2147483648\"}]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "pageLayouts[0].page = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"page\":\"+\"}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "pageLayouts[0].page = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"page\":\"-\"}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "pageLayouts[0].page = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"page\":\"\\u00a01\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -22494,7 +23494,7 @@
     },
     {
       "case": "pageLayouts[0].sections[0].kind = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"sections\":[{\"kind\":\"ProfilesComparison, LightingVaporChamber\"}]}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"sections\":[{\"kind\":\"DisplayControls, LightingVaporChamber\"}]}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -22654,7 +23654,7 @@
     },
     {
       "case": "pageLayouts[0].sections[0].kind = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"sections\":[{\"kind\":\"ProfilesComparison,,LightingVaporChamber\"}]}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"sections\":[{\"kind\":\"DisplayControls,,LightingVaporChamber\"}]}]}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -23039,6 +24039,102 @@
     {
       "case": "pageLayouts[0].sections[0].kind = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"sections\":[{\"kind\":\"-2147483648\"}]}]}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "pageLayouts[0].sections[0].kind = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"sections\":[{\"kind\":\"+\"}]}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "pageLayouts[0].sections[0].kind = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"sections\":[{\"kind\":\"-\"}]}]}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "pageLayouts[0].sections[0].kind = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"pageLayouts\":[{\"sections\":[{\"kind\":\"\\u00a01\"}]}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -24254,7 +25350,7 @@
     },
     {
       "case": "updateChannel = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateChannel\":\"Stable, Nightly\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateChannel\":\"Nightly, Nightly\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -24414,7 +25510,7 @@
     },
     {
       "case": "updateChannel = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateChannel\":\"Stable,,Nightly\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateChannel\":\"Nightly,,Nightly\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -24799,6 +25895,102 @@
     {
       "case": "updateChannel = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateChannel\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "updateChannel = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateChannel\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "updateChannel = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateChannel\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "updateChannel = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateChannel\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -25726,7 +26918,7 @@
     },
     {
       "case": "updateCheckInterval = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckInterval\":\"ManualOnly, Monthly\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckInterval\":\"EveryStartup, Monthly\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -25886,7 +27078,7 @@
     },
     {
       "case": "updateCheckInterval = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckInterval\":\"ManualOnly,,Monthly\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckInterval\":\"EveryStartup,,Monthly\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -26271,6 +27463,102 @@
     {
       "case": "updateCheckInterval = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckInterval\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "updateCheckInterval = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckInterval\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "updateCheckInterval = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckInterval\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "updateCheckInterval = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckInterval\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -28605,6 +29893,70 @@
       ]
     },
     {
+      "case": "lastSuccessfulUpdateCheckAt = date 2026-01-02t03:04:05Z",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastSuccessfulUpdateCheckAt\":\"2026-01-02t03:04:05Z\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastSuccessfulUpdateCheckAt = date 2026-01-02T03:04:05z",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastSuccessfulUpdateCheckAt\":\"2026-01-02T03:04:05z\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
       "case": "lastSuccessfulUpdateCheckAt = date 2026-01-02 03:04:05",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastSuccessfulUpdateCheckAt\":\"2026-01-02 03:04:05\"}",
       "bom": false,
@@ -30461,6 +31813,70 @@
       ]
     },
     {
+      "case": "updateCheckRetryAfter = date 2026-01-02t03:04:05Z",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckRetryAfter\":\"2026-01-02t03:04:05Z\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "updateCheckRetryAfter = date 2026-01-02T03:04:05z",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckRetryAfter\":\"2026-01-02T03:04:05z\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
       "case": "updateCheckRetryAfter = date 2026-01-02 03:04:05",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"updateCheckRetryAfter\":\"2026-01-02 03:04:05\"}",
       "bom": false,
@@ -32254,7 +33670,7 @@
     },
     {
       "case": "firmwareUpdateCheckInterval = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckInterval\":\"ManualOnly, Monthly\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckInterval\":\"EveryStartup, Monthly\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -32414,7 +33830,7 @@
     },
     {
       "case": "firmwareUpdateCheckInterval = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckInterval\":\"ManualOnly,,Monthly\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckInterval\":\"EveryStartup,,Monthly\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -32799,6 +34215,102 @@
     {
       "case": "firmwareUpdateCheckInterval = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckInterval\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "firmwareUpdateCheckInterval = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckInterval\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "firmwareUpdateCheckInterval = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckInterval\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "firmwareUpdateCheckInterval = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckInterval\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -34845,6 +36357,70 @@
       ]
     },
     {
+      "case": "lastSuccessfulFirmwareUpdateCheckAt = date 2026-01-02t03:04:05Z",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastSuccessfulFirmwareUpdateCheckAt\":\"2026-01-02t03:04:05Z\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastSuccessfulFirmwareUpdateCheckAt = date 2026-01-02T03:04:05z",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastSuccessfulFirmwareUpdateCheckAt\":\"2026-01-02T03:04:05z\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
       "case": "lastSuccessfulFirmwareUpdateCheckAt = date 2026-01-02 03:04:05",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastSuccessfulFirmwareUpdateCheckAt\":\"2026-01-02 03:04:05\"}",
       "bom": false,
@@ -36671,6 +38247,70 @@
     {
       "case": "firmwareUpdateCheckRetryAfter = date 2026-01-02t03:04:05z",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckRetryAfter\":\"2026-01-02t03:04:05z\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "firmwareUpdateCheckRetryAfter = date 2026-01-02t03:04:05Z",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckRetryAfter\":\"2026-01-02t03:04:05Z\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "firmwareUpdateCheckRetryAfter = date 2026-01-02T03:04:05z",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"firmwareUpdateCheckRetryAfter\":\"2026-01-02T03:04:05z\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -40254,7 +41894,7 @@
     },
     {
       "case": "lastKnownPublishedBiosStatus = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedBiosStatus\":\"Listed, Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedBiosStatus\":\"NotListed, Unreadable\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -40414,7 +42054,7 @@
     },
     {
       "case": "lastKnownPublishedBiosStatus = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedBiosStatus\":\"Listed,,Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedBiosStatus\":\"NotListed,,Unreadable\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -40799,6 +42439,102 @@
     {
       "case": "lastKnownPublishedBiosStatus = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedBiosStatus\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedBiosStatus = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedBiosStatus\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedBiosStatus = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedBiosStatus\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedBiosStatus = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedBiosStatus\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -41726,7 +43462,7 @@
     },
     {
       "case": "lastKnownPublishedEcStatus = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedEcStatus\":\"Listed, Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedEcStatus\":\"NotListed, Unreadable\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -41886,7 +43622,7 @@
     },
     {
       "case": "lastKnownPublishedEcStatus = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedEcStatus\":\"Listed,,Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedEcStatus\":\"NotListed,,Unreadable\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -42271,6 +44007,102 @@
     {
       "case": "lastKnownPublishedEcStatus = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedEcStatus\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedEcStatus = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedEcStatus\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedEcStatus = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedEcStatus\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedEcStatus = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedEcStatus\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -43198,7 +45030,7 @@
     },
     {
       "case": "lastKnownPublishedMcuStatus = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedMcuStatus\":\"Listed, Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedMcuStatus\":\"NotListed, Unreadable\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -43358,7 +45190,7 @@
     },
     {
       "case": "lastKnownPublishedMcuStatus = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedMcuStatus\":\"Listed,,Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedMcuStatus\":\"NotListed,,Unreadable\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -43743,6 +45575,102 @@
     {
       "case": "lastKnownPublishedMcuStatus = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedMcuStatus\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedMcuStatus = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedMcuStatus\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedMcuStatus = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedMcuStatus\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedMcuStatus = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedMcuStatus\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -44670,7 +46598,7 @@
     },
     {
       "case": "lastKnownPublishedVbiosStatus = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedVbiosStatus\":\"Listed, Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedVbiosStatus\":\"NotListed, Unreadable\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -44830,7 +46758,7 @@
     },
     {
       "case": "lastKnownPublishedVbiosStatus = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedVbiosStatus\":\"Listed,,Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedVbiosStatus\":\"NotListed,,Unreadable\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -45215,6 +47143,102 @@
     {
       "case": "lastKnownPublishedVbiosStatus = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedVbiosStatus\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedVbiosStatus = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedVbiosStatus\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedVbiosStatus = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedVbiosStatus\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedVbiosStatus = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedVbiosStatus\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -46142,7 +48166,7 @@
     },
     {
       "case": "lastKnownPublishedThunderboltStatus = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedThunderboltStatus\":\"Listed, Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedThunderboltStatus\":\"NotListed, Unreadable\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -46302,7 +48326,7 @@
     },
     {
       "case": "lastKnownPublishedThunderboltStatus = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedThunderboltStatus\":\"Listed,,Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedThunderboltStatus\":\"NotListed,,Unreadable\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -46687,6 +48711,102 @@
     {
       "case": "lastKnownPublishedThunderboltStatus = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedThunderboltStatus\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedThunderboltStatus = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedThunderboltStatus\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedThunderboltStatus = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedThunderboltStatus\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedThunderboltStatus = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedThunderboltStatus\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -47614,7 +49734,7 @@
     },
     {
       "case": "lastKnownPublishedTouchpadStatus = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedTouchpadStatus\":\"Listed, Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedTouchpadStatus\":\"NotListed, Unreadable\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -47774,7 +49894,7 @@
     },
     {
       "case": "lastKnownPublishedTouchpadStatus = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedTouchpadStatus\":\"Listed,,Unreadable\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedTouchpadStatus\":\"NotListed,,Unreadable\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -48159,6 +50279,102 @@
     {
       "case": "lastKnownPublishedTouchpadStatus = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedTouchpadStatus\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedTouchpadStatus = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedTouchpadStatus\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedTouchpadStatus = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedTouchpadStatus\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "lastKnownPublishedTouchpadStatus = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"lastKnownPublishedTouchpadStatus\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -52926,7 +55142,7 @@
     },
     {
       "case": "trayDashboard.controls[0].kind = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"controls\":[{\"kind\":\"Performance, GpuTuning\"}]}}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"controls\":[{\"kind\":\"Fans, GpuTuning\"}]}}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -53086,7 +55302,7 @@
     },
     {
       "case": "trayDashboard.controls[0].kind = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"controls\":[{\"kind\":\"Performance,,GpuTuning\"}]}}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"controls\":[{\"kind\":\"Fans,,GpuTuning\"}]}}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -53471,6 +55687,102 @@
     {
       "case": "trayDashboard.controls[0].kind = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"controls\":[{\"kind\":\"-2147483648\"}]}}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.controls[0].kind = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"controls\":[{\"kind\":\"+\"}]}}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.controls[0].kind = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"controls\":[{\"kind\":\"-\"}]}}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.controls[0].kind = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"controls\":[{\"kind\":\"\\u00a01\"}]}}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -55230,7 +57542,7 @@
     },
     {
       "case": "trayDashboard.statusItems[0].kind = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"statusItems\":[{\"kind\":\"BatteryPower, FanSpeed\"}]}}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"statusItems\":[{\"kind\":\"Temperatures, FanSpeed\"}]}}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -55390,7 +57702,7 @@
     },
     {
       "case": "trayDashboard.statusItems[0].kind = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"statusItems\":[{\"kind\":\"BatteryPower,,FanSpeed\"}]}}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"statusItems\":[{\"kind\":\"Temperatures,,FanSpeed\"}]}}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -55775,6 +58087,102 @@
     {
       "case": "trayDashboard.statusItems[0].kind = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"statusItems\":[{\"kind\":\"-2147483648\"}]}}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.statusItems[0].kind = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"statusItems\":[{\"kind\":\"+\"}]}}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.statusItems[0].kind = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"statusItems\":[{\"kind\":\"-\"}]}}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.statusItems[0].kind = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"statusItems\":[{\"kind\":\"\\u00a01\"}]}}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -57534,7 +59942,7 @@
     },
     {
       "case": "trayDashboard.sliders[0].kind = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"sliders\":[{\"kind\":\"ChargeLimit, GpuMemoryClock\"}]}}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"sliders\":[{\"kind\":\"LightingBrightness, GpuMemoryClock\"}]}}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -57694,7 +60102,7 @@
     },
     {
       "case": "trayDashboard.sliders[0].kind = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"sliders\":[{\"kind\":\"ChargeLimit,,GpuMemoryClock\"}]}}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"sliders\":[{\"kind\":\"LightingBrightness,,GpuMemoryClock\"}]}}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -58079,6 +60487,102 @@
     {
       "case": "trayDashboard.sliders[0].kind = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"sliders\":[{\"kind\":\"-2147483648\"}]}}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.sliders[0].kind = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"sliders\":[{\"kind\":\"+\"}]}}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.sliders[0].kind = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"sliders\":[{\"kind\":\"-\"}]}}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "trayDashboard.sliders[0].kind = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"trayDashboard\":{\"sliders\":[{\"kind\":\"\\u00a01\"}]}}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -59966,7 +62470,7 @@
     },
     {
       "case": "language = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"language\":\"FollowSystem, Russian\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"language\":\"English, Russian\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -60126,7 +62630,7 @@
     },
     {
       "case": "language = an empty part",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"language\":\"FollowSystem,,Russian\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"language\":\"English,,Russian\"}",
       "bom": false,
       "load": "default",
       "thx": false,
@@ -60511,6 +63015,102 @@
     {
       "case": "language = text of the smallest value",
       "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"language\":\"-2147483648\"}",
+      "bom": false,
+      "load": "read",
+      "thx": true,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "language = a plus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"language\":\"+\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "language = a minus sign",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"language\":\"-\"}",
+      "bom": false,
+      "load": "default",
+      "thx": false,
+      "source": "read",
+      "observedThx": true,
+      "functionRowBackend": 2,
+      "bindings": [
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        },
+        {
+          "kind": "Default",
+          "value": null
+        }
+      ]
+    },
+    {
+      "case": "language = a no-break space before a digit",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"language\":\"\\u00a01\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -62222,7 +64822,7 @@
     },
     {
       "case": "telemetryChartMetrics[0].metric = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"telemetryChartMetrics\":[{\"metric\":\"BatteryPowerFlowMilliwatts,GpuTemperatureCelsius\"}]}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"telemetryChartMetrics\":[{\"metric\":\"Fan1Rpm,GpuTemperatureCelsius\"}]}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -63782,7 +66382,7 @@
     },
     {
       "case": "snapTapBackend = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"snapTapBackend\":\"Unknown,RazerDriver\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\",\"snapTapBackend\":\"WindowsHook,RazerDriver\"}",
       "bom": false,
       "load": "read",
       "thx": true,
@@ -64390,13 +66990,13 @@
     },
     {
       "case": "functionRowBackend = joined names",
-      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"Unknown,RazerDriver\"}",
+      "content": "{\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"WindowsHook,RazerDriver\"}",
       "bom": false,
       "load": "read",
       "thx": true,
       "source": "read",
       "observedThx": true,
-      "functionRowBackend": 2,
+      "functionRowBackend": 0,
       "bindings": [
         {
           "kind": "Default",
