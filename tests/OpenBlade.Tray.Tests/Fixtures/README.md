@@ -27,5 +27,7 @@ The fixtures contain no vendor binaries and tests make no network requests.
 
 `DriverCatalogApplicability.json` is copied from `catalog/applicability.json` in
 [commit ddec8e2](https://github.com/OpenBladeProject/blade-driver-catalog/tree/ddec8e2d1381d22dd1dcc72913861a50d0457ab4)
-for RZ09-0406 (24 models, 168 artifact decisions). Other snapshots
+for RZ09-0406 (24 models, 168 artifact decisions). The RZ09-0313 profile and its seven
+NotEstablished decisions (25 models, 175 decisions) were added here for issue 1081
+ahead of the matching catalog update. Other snapshots
 retain the original component pins above.

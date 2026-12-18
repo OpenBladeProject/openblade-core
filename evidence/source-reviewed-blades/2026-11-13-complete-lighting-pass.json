@@ -87,6 +87,10 @@
     {
       "path": "2026-12-05-rz09-0406-keyboard-effects.json",
       "sha256": "fab98548171bb7a9e0ee0a190eea4abd767cff3d858267e3c0d7591237af99d1"
+    },
+    {
+      "path": "2026-12-17-rz09-0313-keyboard-effects.json",
+      "sha256": "7dd99e906f8f546dfe9e08d3f0d7aa25da0296d187ee11a0cbeaf4d18d2fef39"
     }
   ],
   "models": [
@@ -1040,6 +1044,39 @@
         }
       ],
       "sourcePriorityDecision": "Reuse established source proof; remaining MCU descriptor/getter gaps recorded without widening admission."
+    },
+    {
+      "model": "RZ09-0313",
+      "pid": "024B",
+      "primaryEvidence": "Exact-model Synapse product 587 independent LED fields, effect catalog, wired interface and 03/0A encoder; pinned OpenRazer corroborates the setters (OpenRGB native controller has no 024B entry). See 2026-12-17-rz09-0313.json.",
+      "mcuAvailabilityRecord": "Razer publishes no keyboard MCU updater for RZ09-0313; the BIOS and EC review is 2026-12-17-rz09-0313-bios-firmware.json. No exact keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "upstreamReview": "Pinned OpenRazer corroboration is recorded in the effect review.",
+      "effectReview": "2026-12-17-rz09-0313-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A matrix effects from Synapse 587 and pinned OpenRazer (2026-12-17-rz09-0313-keyboard-effects.json); no host-drawn frames.",
+      "geometry": "6x16 pinned upstream (OpenRazer MATRIX_DIMS); not admitted for host frames without a restore baseline.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Independent brightness and logo fields; the keyboard effect has no getter in any source and stays OpenBlade intent, as in Synapse.",
+      "restoration": "Field-specific brightness and logo baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU located in reviewed sources.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Host-drawn frames are not admitted: no restore baseline."
+      ],
+      "physicalValidation": "Pending for these additions."
     }
   ]
 }

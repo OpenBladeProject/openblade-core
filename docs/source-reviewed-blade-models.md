@@ -130,6 +130,7 @@ See the [2019/2020 source review](source-reviewed-blades-2019-2020.md) and its
 | Blade 15 Advanced (Mid 2021), RZ09-0409 | `Blade 15 Advanced Model (Mid 2021) - RZ09-0409` | `1532:0276` | 630 | Full-power AC Balanced/Custom, CPU 0–3 including Boost, GPU 0–2, Automatic fans |
 | Blade Pro 17 (2019), RZ09-0287 | `Blade Pro 17 (2019)` | `1532:0234` | 564 | Full-power AC Balanced/Custom, CPU/GPU 0–2, Automatic fans |
 | Blade Pro 17 (Late 2019), RZ09-0314 | `Blade Pro 17 (Fall 2019)` | `1532:024C` | 588 | Full-power AC Balanced/Custom, CPU/GPU 0–2, Automatic fans |
+| Blade 15 Advanced (Late 2019), RZ09-0313 | `Blade 15 Advanced Model - Late 2019` | `1532:024B` | 587 | Full-power AC Balanced/Custom, CPU/GPU 0–2, Automatic fans |
 
 All three use thermal query/write profile 1 and raw modes 0 (Balanced) and 4
 (Custom). Battery Automatic handback preserves Balanced raw 0. Their initial

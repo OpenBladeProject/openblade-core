@@ -366,7 +366,8 @@ public sealed class RazerSnapTapDriverAdmissionTests
         // These exact source-reviewed models have no admitted keyboard driver API/setup
         // contract. See evidence/source-reviewed-blades/2026-11-07-models{,-2021-2022,-2019-2020}.json
         // and evidence/source-reviewed-blades/2026-11-07-rz09-0301.json
-        // plus evidence/source-reviewed-blades/2026-11-12-issue-949-models.json.
+        // plus evidence/source-reviewed-blades/2026-11-12-issue-949-models.json
+        // and evidence/source-reviewed-blades/2026-12-17-rz09-0313.json.
         (string ModelNumber, string UsbProductId)[] notAdmitted =
         [
             ("RZ09-0508", "02B6"),
@@ -386,6 +387,7 @@ public sealed class RazerSnapTapDriverAdmissionTests
             ("RZ09-0406", "0279"),
             ("RZ09-0287", "0234"),
             ("RZ09-0314", "024C"),
+            ("RZ09-0313", "024B"),
         ];
         var models = OpenBlade.Contracts.RazerBladeModelCatalog.All;
         foreach (var decision in notAdmitted)

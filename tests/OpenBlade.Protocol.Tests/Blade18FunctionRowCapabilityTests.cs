@@ -17,4 +17,26 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.DoesNotContain(OneShotLaptopControl.FunctionKeyPrimary, caps.OneShotLaptopControls);
 
     }
+
+    // Host Gaming Mode is admitted per exact product whose own pinned sources
+    // were reviewed for it (0x02A0 and 0x024B). The other source-reviewed
+    // profiles below are not excluded for a device difference; this feature
+    // has simply not been reviewed against their own pinned sources.
+    [Theory]
+    [InlineData(0x024B, true, true)]
+    [InlineData(0x024B, false, false)]
+    [InlineData(0x02A0, true, true)]
+    [InlineData(0x024C, true, false)]
+    [InlineData(0x0253, true, false)]
+    [InlineData(0x0245, true, false)]
+    public void GamingModeIsHostManagedOnlyForReviewedProducts(int productId, bool enabled, bool expected)
+    {
+        DeviceCapabilities caps = ExperimentalBladePort.CreateCapabilities(Model((ushort)productId), enabled);
+        Assert.Equal(expected, caps.HostManagedLaptopControls.Contains(OneShotLaptopControl.GamingMode));
+        Assert.DoesNotContain(OneShotLaptopControl.GamingMode, caps.OneShotLaptopControls);
+        if (productId != 0x02A0)
+        {
+            Assert.DoesNotContain(OneShotLaptopControl.FunctionKeyPrimary, caps.HostManagedLaptopControls);
+        }
+    }
 }
