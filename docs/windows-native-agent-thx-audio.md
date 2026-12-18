@@ -30,6 +30,11 @@ and the spatial audio switch, nothing else (see [Legacy THX](#legacy-thx)).
 See [THX audio](thx-audio.md) and [legacy THX](thx-legacy-interface.md) for
 the managed integrations and their model scope.
 
+The first slice of the THX setup port adds managed's base-audio diagnostic
+proof to an explicit discovery on RZ09-0528, RZ09-0530 and RZ09-0581 (see
+[Base-audio proof](#base-audio-proof)). Setup itself stays with the managed
+Session Agent (see [Later stages](#later-stages)).
+
 Native paths, all under
 `tools/openblade-windows-host/src/session_native/thx_audio/`:
 
@@ -40,10 +45,10 @@ Native paths, all under
 - `wire.rs`: managed `SessionAudioIpcCodec` (request parsing, response
   validation and the 64 KiB frame) and the typed messages.
 - `dispatcher.rs`: managed `SessionAudioRequestDispatcher` for explicit
-  and automatic requests: discovery is admission only, Read and Connect go
-  to the helper client, and a write passes the dispatcher's own checks
-  before it becomes a helper request. The confirmed map and the write pause
-  follow managed.
+  and automatic requests: discovery is admission only, and an explicit one
+  also carries the base-audio proof. Read and Connect go to the helper
+  client, and a write passes the dispatcher's own checks before it becomes
+  a helper request. The confirmed map and the write pause follow managed.
 - `admission.rs`, `admission/driver_api.rs`, `admission/windows.rs`: managed
   `ThxAudioCompatibility`, `WindowsThxAudioAdmissionSource.Check` and
   `WindowsThxDriverApiDiscovery` for the V4 stacks. `windows.rs` holds the
@@ -51,6 +56,11 @@ Native paths, all under
   file) and builds in tests too; `windows/host.rs` composes them with the
   registry, SCM, driver-store and catalog reads of `driver_trust::windows`.
   These two are the only parts that read Windows.
+- `base_audio.rs` and `base_audio/`: managed `WindowsThxBaseAudioAdmission`
+  and the dispatcher's base-audio sanitizer (see [Base-audio
+  proof](#base-audio-proof)). `admission/windows/base_audio.rs` is its
+  Windows host and `driver_trust/windows/base_audio.rs` its two catalog
+  checks; these are the only parts of it that read Windows.
 - `helper.rs`, `helper/client.rs`, `helper/command.rs`, `helper/curves.rs`,
   `helper/system_effects.rs`, `helper/vendor_json.rs`, `helper/windows.rs`:
   the helper. `helper.rs` is managed `ThxAudioHelperRequest` and
@@ -354,6 +364,99 @@ order, pause and reset:
   automation: the running application is canceled and awaited and nothing is
   applied afterwards. The helper is then closed as in stage 2.
 
+## Base-audio proof
+
+An explicit discovery on RZ09-0528, RZ09-0530 and RZ09-0581 carries
+managed's `baseAudio` diagnostic proof: `exactRoot`, `ready`, `canInstall`
+and `detail`. An automatic request never does. The proof is observational:
+it changes neither THX availability, the reply's status nor the helper's own
+fresh admission, gates no read or write, and authorizes no setup. The member
+already belongs to the Audio v2 response, so no IPC member or protocol
+version is new. The native codec now applies managed's rule to it: a proof
+only without state, `ready` or `canInstall` only with `exactRoot` and never
+both, and valid text of at most 1,024 characters.
+
+- `base_audio.rs`: managed `Capture` and `Evaluate`, over a `Host` that
+  supplies the exact host profile, the inventory and the two verifiers.
+  `evaluate` is pure over the device nodes and the verifier callbacks:
+  limits and duplicates, the exact USB identity, the one exact install
+  root, the inventory digest, then the Realtek branch (problem 28, the inbox
+  `hdaudio.inf`, or the pinned `HDXACPRazer.inf` 6.0.9906.1) or the Intel
+  branch (inbox trust of the three SDCA roles, the OED and SoundWire
+  ancestry, IntcAudioBus 20.43.12634.0, the ten pinned child INFs, the
+  SoundWire peripheral identities and both roles). A failure that managed's
+  evaluation catches becomes its explanation with `({Type}, 0x{HResult})`;
+  any other escapes to the sanitizer's failure text, as in managed.
+- `base_audio/json.rs`: the inventory digest is the SHA-256 of the relevant
+  nodes as System.Text.Json writes them by default, byte for byte:
+  camelCase members in declaration order and the default encoder's
+  escaping. `"`, `&`, `'`, `+`, `<`, `>` and `` ` `` become `\u00XX`, the
+  short escapes stay short, and every other control character, DEL and
+  non-ASCII UTF-16 unit becomes upper-case `\uXXXX`.
+- `base_audio/recipe.rs`: the recipe has one source of truth, the managed
+  `src/OpenBlade.SessionAgent/ThxBaseAudioPackage.json`, compiled in with
+  `include_str!` from its repository path; the Rust workflow watches that
+  file. It is parsed with managed's `ValidateRelativePath`, package-member
+  `Single` and source-origin rules, and a recipe that does not parse fails
+  the capture as managed's type initializer does. A test compares each
+  model's parsed recipe with the recorded hash of managed
+  `JsonSerializer.Serialize(recipe)`.
+- `base_audio/sanitize.rs`: managed `ReadBaseAudioDiagnostics`. The target
+  is replaced (OrdinalIgnoreCase) with `[REDACTED]`, then `RedactDefault`
+  runs (the shared `diagnostic_export::redact` patterns, then the sensitive
+  tokens, longest first), then the device-identifier pattern; control
+  characters become spaces, an empty result takes the fallback text, and the
+  text is cut to 1,024 characters.
+- `admission/windows/base_audio.rs`: the Windows host. It ports
+  `ReadInventory` over the existing SetupAPI and configuration manager
+  primitives, `ResolveStoreInf`, `VerifyPinnedPackage` and `VerifyInbox`,
+  and assembles the default sensitive tokens: the user and machine names,
+  the current directory, the image's directory, the profile and
+  LocalAppData. `driver_trust/windows/base_audio.rs` holds the two catalog
+  checks. Every call reads only, and none runs in tests.
+
+### Catalog publisher decision
+
+Native `driver_trust::windows::verify_catalog_members` requires a publisher
+list (`validate_publishers` refuses an empty one). Managed
+`RazerDriverPackageTrust.VerifyCatalogMembers` on the base-audio path pins
+none. For the base-audio path only, the native check matches managed:
+`verify_catalog_members_unpinned` checks the bound package catalog's Windows
+trust (whole-chain revocation from the cache, the chain without its root,
+no MD2 or MD4) without a publisher decision, then each member's SHA-256
+membership in that catalog. The reviewed recipe already pins every catalog
+and member file by length and SHA-256 before that check runs, and no
+reviewed evidence records the signers of `hdxrt.cat` or the Intel catalogs,
+so a guessed pin could only refuse the reviewed package. The inbox servicing
+catalog keeps managed's `CN=Microsoft Windows` publisher pin, read from the
+signer of the successful trust state. `verify_catalog_members`,
+`validate_publishers` and every other native pin are unchanged for their
+callers.
+
+### Base-audio differences
+
+- **Identifier boundaries.** The device-identifier pattern's `\b` matches
+  .NET for every recorded case: ASCII, the zero-width joiners, combining
+  marks U+0300 to U+036F, and the Unicode spaces. Elsewhere it is an
+  approximation: letter and other numbers (Nl, No) are word characters here
+  but not in .NET, and some nonspacing marks outside U+0300 to U+036F are
+  word characters in .NET but not here. The difference only decides whether
+  an identifier directly after such a character is redacted.
+- **Cut surrogate pairs.** When the 1,024-character cut falls inside a
+  surrogate pair, managed keeps the lone high surrogate; the native text
+  drops the whole pair and is one unit shorter.
+- **Ordering.** Inventory nodes and bound members are ordered by folded
+  case, where managed orders OrdinalIgnoreCase by upper case. The two agree
+  for the ASCII names the recipe and Windows device identifiers use.
+- **Windows file errors** name the exception .NET raises for them:
+  `FileNotFoundException` (2), `DirectoryNotFoundException` (3),
+  `UnauthorizedAccessException` (5), `PathTooLongException` (206),
+  `OperationCanceledException` (995), otherwise `IOException` with
+  `0x8007xxxx`. Unit tests cover this mapping; managed cannot record it.
+- **Catalog member hash.** Managed requires a 32-byte SHA-256 member hash;
+  the shared native member check accepts the length Windows reports for its
+  SHA-256 context.
+
 ## Deliberate differences from managed
 
 - **Legacy failure names.** A failed HRESULT names the exception managed
@@ -390,14 +493,6 @@ order, pause and reset:
   Endpoint numbering in the output name is matched in ASCII digits: an
   output numbered in other decimal digits, which managed `\d` matches, is
   not recognized (the vectors name it).
-- **No base-audio proof.** Discovery never carries the `baseAudio`
-  diagnostic proof. Managed attaches it on RZ09-0528, RZ09-0530 and
-  RZ09-0581 from `WindowsThxBaseAudioAdmission` through the dispatcher's
-  sanitizer; it is diagnostic only and gates no read or write, but the Tray
-  shows a native Agent's discovery without it. Porting it needs the pinned
-  `ThxBaseAudioPackage` recipe, the inbox servicing-catalog trust and the
-  managed inventory digest and redaction rules, which are left to the THX setup
-  stage.
 - **The helper line reader is stricter.** The native helper writes and reads
   managed's request lines member for member (the vectors compare them), and
   refuses what managed refuses: a foreign version, a member the request does
@@ -529,6 +624,22 @@ Each vector file is recorded from the real managed code under
   catalog row in ordinal order and `MaximumProfiles`. The Rust rows must equal
   it, stay strictly ascending for `resolve`'s binary search, and resolve each
   row and mode exactly.
+- `thx-base-audio-vectors.json` (`ThxBaseAudioNativeVectorTests`): the real
+  `WindowsThxBaseAudioAdmission` and the dispatcher's sanitizer, through
+  internal overloads that take the host reads and the redaction as
+  parameters. It records the default HResults of the 11 exception types the
+  evaluation names, each model's recipe identity hash (3), four inventory
+  digests with their exact JSON (empty, Realtek, text that needs every
+  escape, an Intel graph), 64 evaluations with scripted verifiers whose
+  248 calls are compared in order together with the snapshot (every outcome
+  and refusal of both branches, and verifier failures by exception type and
+  HResult), 11 captures over the exact host and inventory (throwing ones
+  included), 19 sanitizer cases with fixed sensitive tokens (redaction,
+  identifiers and their boundaries, control characters, the cap, the
+  fallback and failure texts), and 7 model-gating cases. Rust tests also
+  cover what managed cannot record: an escaping exception, the Windows
+  file-error mapping, the cut surrogate pair, a tampered recipe, and the
+  codec rule.
 
 Managed `Check` and `WindowsThxDriverApiDiscovery.Evaluate` read Windows or
 the file system directly, so their order, messages and binding rules are
@@ -613,6 +724,11 @@ result); no native setter has been called. RZ09-0528, RZ09-0530 and the
 recovered 1621 runtime stay experimental under the managed integration's own
 terms.
 
+Nothing in the base-audio host (`admission/windows/base_audio.rs` and
+`driver_trust/windows/base_audio.rs`) has run on a laptop either: the
+inventory, `SetupGetInfDriverStoreLocationW`, the bound package and
+servicing-catalog trust, and the sensitive tokens.
+
 Before a packaging stage admits the feature, an attended run on RZ09-0581,
 RZ09-0528 and RZ09-0530 with their THX stacks installed, with the user's
 authorization for these reversible audio writes, needs to confirm:
@@ -658,8 +774,70 @@ authorization for these reversible audio writes, needs to confirm:
    speakers and on headphones. Confirm the equalizer, presets, enhancements
    and application profiles stay unavailable and automation applies
    nothing. Step 4 applies.
+7. Base audio, read only, on RZ09-0528, RZ09-0530 and RZ09-0581: compare an
+   explicit discovery's `baseAudio` from the native Agent with the managed
+   Agent's on the same installation, confirm it names no user, machine or
+   path, and confirm an automatic request carries none.
 
 ## Later stages
 
-The base-audio diagnostic proof is not implemented. Its seam is the
-dispatcher's discovery response for `baseAudio`.
+THX setup is ported in slices, and this stage is S1, the base-audio
+diagnostic proof. Until the open decisions below are made at packaging, the
+managed Session Agent stays the THX setup host: the Tray keeps starting
+`%ProgramFiles%\OpenBlade\OpenBlade.SessionAgent.exe
+--request-thx-audio-provisioning`, and nothing native elevates, downloads or
+installs. Each slice extends `agent-thx-audio-v1`, records its vectors from
+the real managed code, and keeps every Windows call behind suppliers that
+never run in development.
+
+- **S2. Pure provisioning core.** The artifact table, plan identity, URI
+  rule, the `CopyPinnedLength` and `CopyExact` bounds, the embedded
+  installer's range checks, the MS-CAB table parser and the recipe and
+  inventory checks; the step sequence, the `Capture` decision matrix as a
+  pure function of its observations, and the command's result mapping over a
+  scripted platform. Vectors: `GetPlanIdentity`, `ReadCabinetTable` over
+  synthetic cabinets, `ValidateCabinetRecipe`, the snapshot matrix and
+  command transcripts.
+- **S3. Journal.** The JSON-lines writer and reader, byte-compatible with
+  managed in both directions (formats 1 and 2, every fail-closed case, the
+  recovery predicate and destination validation), the 4 MiB cap and the
+  flush on every append, and the Administrators and SYSTEM-only protected
+  directory with reparse rejection behind a file-system supplier. Vectors:
+  managed-written journals read natively, and native-written journals read by
+  managed `ReadRecovery`.
+- **S4. Trust and acquisition.** Embedded Authenticode with the signer
+  subject and thumbprint (`ThxNativeComponentTrust`), the HTTPS download (the
+  redirect allowlist, no cookies, a five-minute bound), the inner Burn's
+  deflate extraction, `expand.exe` extraction that stops on uncertainty, and
+  the package directory's lifetime.
+- **S5. Elevated runner and bridge.** The normal-user
+  `--request-thx-audio-provisioning` bridge and the UAC-elevated
+  `--provision-thx-audio` mode, their trusted-environment checks, `runas`,
+  cleared-environment children with bounded output and the five-minute
+  timeout, the revalidation immediately before each submission, and the boot
+  identity.
+- **S6. Docs and CI.** The lanes in rust.yml and `rust/Check-Workspace.ps1`,
+  this guide and `rust/README`, and the attended plan for a fresh
+  installation on each model.
+
+Open decisions for the owner at packaging. S5 needs the first two, S4 the
+third, and S2 and S3 the last two:
+
+1. **Elevated native mode.** S5 makes the native Agent image start an
+   elevated copy of itself; no native process runs elevated today.
+2. **Tray launch target and installed-image rule.** The Tray and managed
+   `IsInstalledExecutable` accept only
+   `%ProgramFiles%\OpenBlade\OpenBlade.SessionAgent.exe`, while the native
+   Agent runs from `<epoch root>\<generation>\app\`. The launch target, the
+   installed-image rule or the setup host's location has to change.
+3. **New dependencies.** The download needs WinHTTP (a new `windows-sys`
+   feature) and the inner Burn needs a deflate decoder, which is a new crate
+   unless it is written here.
+4. **Shared pins.** The THX artifact pins and installer arguments need one
+   source that both implementations read, as the base-audio recipe has here,
+   or a recorded parity test. The plan identity, and with it recovery across
+   implementations, depends on them byte for byte.
+5. **Journal ownership.** While both implementations can run, either both
+   read and write the one journal under
+   `%ProgramData%\OpenBlade.ThxAudioProvisioning`, so an interrupted setup
+   can be recovered by the other, or cutover rules that out.
