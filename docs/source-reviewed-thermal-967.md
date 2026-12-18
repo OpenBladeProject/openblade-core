@@ -16,7 +16,7 @@ on the listed AC presets.
 | Models | AC preset and RPM range |
 | --- | --- |
 | RZ09-0287, RZ09-0314 | Balanced 3700–5200 |
-| RZ09-0301, RZ09-0330 | Balanced 3700–5300 |
+| RZ09-0301, RZ09-0313, RZ09-0330 | Balanced 3700–5300 |
 | RZ09-0300 | Balanced 3500–5500; Gaming/Creator 3900–5500 |
 | RZ09-0351 | Balanced/Gaming/Creator 3600–5200 |
 | RZ09-0369 | Balanced/Gaming/Creator 4200–5400 |

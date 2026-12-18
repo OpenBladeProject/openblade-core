@@ -64,7 +64,9 @@ internal static class ExperimentalBladeModels
                 new(!thermal.SupportsCustom ? "ThermalPresetsOnlyBalancedGamingCreator"
                     : thermal.SupportsCpuBoost ? "PerformanceAndCustomCpu0To3Gpu0To2" : "PerformanceAndCustomLevels0To2",
                     "SynapseSourceBackedWithoutPhysicalValidation", sources),
-                .. (model.ProductId == 0x0245
+                // Products 581 and 587 select the same Wattage device class; its
+                // GPU "wattage" selector forwards the bounded 0D/07 levels unchanged.
+                .. (model.ProductId is 0x0245 or 0x024B
                     ? new ExperimentalFeatureEvidence[] { new("CustomGpuWattageLevels0To2",
                         "SynapseSourceBackedWithoutPhysicalValidation", sources) }
                     : []),
@@ -73,11 +75,12 @@ internal static class ExperimentalBladeModels
                         ? "IndependentKeyboardBrightness" : "IndependentKeyboardBrightnessAndLogo",
                         "SynapseSourceBackedWithoutPhysicalValidation", sources) }
                     : []),
-                // RZ09-0370's review adds pinned OpenRazer and OpenRGB; RZ09-0409's and
-                // RZ09-0406's rest on their exact Synapse 630 and 633 sources alone.
+                // RZ09-0370's review adds pinned OpenRazer and OpenRGB and
+                // RZ09-0313's adds pinned OpenRazer; RZ09-0409's and RZ09-0406's
+                // rest on their exact Synapse 630 and 633 sources alone.
                 .. (ExperimentalBladePort.UsesIntentOnlyMatrixEffects(model)
                     ? new ExperimentalFeatureEvidence[] { new("KeyboardBuiltInEffectsWithoutEffectReadback",
-                        model.ProductId == 0x0270 ? "SynapseAndUpstreamSourceBackedWithoutPhysicalValidation"
+                        model.ProductId is 0x0270 or 0x024B ? "SynapseAndUpstreamSourceBackedWithoutPhysicalValidation"
                             : "SynapseSourceBackedWithoutPhysicalValidation",
                         [ExperimentalBladePort.IntentOnlyMatrixEffectEvidence(model)!, .. sources]) }
                     : []),
@@ -464,6 +467,15 @@ internal static class ExperimentalBladeModels
             "main.cd82ad6254565b1185d9.js", "rzDevice25.c85377977ca9cfdbb0b0.js",
             "65C38CDAAFC263682BADF4695C9239DF96FA1F26091274FB4AE0E81C5ACD8C17", false,
             turbo: false, silent: false, balancedDc: false, batteryProtection: false),
+        // Owner identity report (issue #1081) gives this exact Windows product
+        // name, which its signed BIOS 1.05 DMI table also writes; product 587's
+        // manifest binds NormalDriver_PID024bDrv. Its UI keeps Custom CPU at
+        // Low/Medium/High (no Boost). See
+        // evidence/source-reviewed-blades/2026-12-17-rz09-0313.json.
+        CreateSourceReviewed("RZ09-0313", "Blade 15 Advanced Model - Late 2019", 0x024B,
+            "main.44e05d7f0ebbdb40eb9a.js", "rzDevice25.3f6122e4198db2aa2c78.js",
+            "E9D7EEE99E20994ED8216887AE6BE2C72CA738EA1BB915B6FACEBA79648638B3", false,
+            turbo: false, silent: false, balancedDc: false, batteryProtection: false),
         // The same owner report pairs this exact DMI product with 1532:024C.
         // https://forum.manjaro.org/t/login-screen-not-showing-up-50-of-time-nvidia/83863
         CreateSourceReviewed("RZ09-0314", "Blade Pro 17 (Fall 2019)", 0x024C,
@@ -557,6 +569,16 @@ internal static class ExperimentalBladeModels
                 "https://apps.razer.com/synapse/products/564/mw/rzDevice25LedMatrixBlade.cf43cdc9a0705593c034.js;SHA256=EEF7D6D017DA455DCDB3A283F157256B7BE3FE033BCC589647E24C67BB58217A",
                 "https://apps.razer.com/synapse/products/564/ui/static/js/main.c6dfa6fe.js;SHA256=1E832E271629A0B9924BD0E47D9C9B6C71ACA2AEEA49301B8E804AB31A1CD3C3",
                 "https://apps.razer.com/synapse/products/564/mw/rzDevice25LedMatrix.07dcd79a57a435233647.js;SHA256=A2B50251DBB0960C41954A3676D7801F800B8370457AA903039E9D64BC039929"],
+            587 => [
+                "https://apps.razer.com/synapse/products/587/mw/main.44e05d7f0ebbdb40eb9a.js;SHA256=2E5B0655443D22022A1A5C846FF4B0FA0E8A8F3013B62E8B6F0CB95431D91070",
+                "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js;SHA256=D1E72517062DB2FD408A7E8E2B6A3FF0F8FD29DF7AF31B531F61AAF1970B285A",
+                "https://apps.razer.com/synapse/products/587/mw/rzDevice25.3f6122e4198db2aa2c78.js;SHA256=E9D7EEE99E20994ED8216887AE6BE2C72CA738EA1BB915B6FACEBA79648638B3",
+                "https://apps.razer.com/synapse/products/587/mw/rzDevice25LedMatrixBlade.eec0b14e04fe602ee0c5.js;SHA256=7C13D26EDE6CC1F3CE112A8E9A5C0F41D8495DD4A4FC34764007B4AD4CBB733C",
+                "https://apps.razer.com/synapse/products/587/mw/rzDevice25LedMatrixBladeWattage.b5f439d0fa0860685d12.js;SHA256=D4339BE026ECF9211AB87FD3F727ED1F73AA59A348D51A8274AD7D2375D77066",
+                "https://apps.razer.com/synapse/products/587/ui/static/js/main.ae21ac62.js;SHA256=702F526509BF9B213E537B9DC8DEC0933B43343A5E0A8DD037AECD4C443E88E2",
+                "https://apps.razer.com/synapse/products/587/mw/rzDevice25LedMatrix.995c8aa6f51ef945c621.js;SHA256=132D3E6C7A1350F2C0FA864EC7B4D474B718EDB9A1E1AFD69C16FEB8AFB1B8FE",
+                "https://apps.razer.com/synapse/products/587/mw/3159.b6cd85125aceccf7daf9.js;SHA256=BA152328E5690D8D92FAA8A88429D6C912462C3010F34E2C426CCA4837550025",
+                "https://apps.razer.com/synapse/products/587/mw/3689.e78df3c7d066e17b2b44.js;SHA256=4C8B5C441E2C864923E7A3AE34A2D41009EA468CB56B952A7A8351A6F02A27E4"],
             588 => [
                 "https://apps.razer.com/synapse/products/588/mw/main.aef91a9c8a23c54b3711.js;SHA256=58C8699616E125BE2F8F4FFFD490FFCD632F30EC171898229BA76275701558ED",
                 "https://apps.razer.com/synapse/products/588/mw/6737.486962f684c3054bcd0c.js;SHA256=62AC7270B6927323605CDF45D699EA07E48C1063FC6F5642F2FC4ABC6CDD12FA",

@@ -5,14 +5,16 @@ namespace OpenBlade.Protocol.Tests;
 // Built-in keyboard effects without effect readback. RZ09-0370 (1532:0270): the
 // exact 03/0A setters come from Synapse product 624, pinned OpenRazer and OpenRGB.
 // RZ09-0409 (1532:0276): Synapse product 630's wired LED-matrix encoder; RZ09-0406
-// (1532:0279): product 633's own catalog with the same normalized encoder. All
+// (1532:0279) and RZ09-0313 (1532:024B): products 633 and 587, each with its own
+// catalog and the same normalized encoder; RZ09-0313's review adds pinned OpenRazer
+// as corroboration. All
 // reviews give the same arguments and no wired effect getter, so OpenBlade applies
 // its own selection without effect readback, admitted for each exact product only.
 public sealed class IntentOnlyKeyboardEffectTests
 {
-    private static readonly int[] IntentOnlyProducts = [0x0270, 0x0276, 0x0279];
+    private static readonly int[] IntentOnlyProducts = [0x0270, 0x0276, 0x0279, 0x024B];
 
-    public static TheoryData<int> Products => new() { 0x0270, 0x0276, 0x0279 };
+    public static TheoryData<int> Products => new() { 0x0270, 0x0276, 0x0279, 0x024B };
 
     private static ExperimentalBladeModel Model(int product) =>
         ExperimentalBladeModels.All.Single(model => model.ProductId == product);
@@ -43,7 +45,9 @@ public sealed class IntentOnlyKeyboardEffectTests
         Assert.Null(capabilities.KeyboardLightingLayoutId);
         // No reviewed source admits a firmware Fn toggle for any of these exact models.
         Assert.Empty(capabilities.OneShotLaptopControls);
-        Assert.Empty(capabilities.HostManagedLaptopControls);
+        // Product 587 alone establishes host-managed Gaming Mode; it is not a lighting control.
+        Assert.Equal(product == 0x024B ? [OneShotLaptopControl.GamingMode] : Array.Empty<OneShotLaptopControl>(),
+            capabilities.HostManagedLaptopControls.ToArray());
         // Host-drawn effects stay observed: they need a restore destination.
         Assert.Contains(LightingEffect.Fire, capabilities.ObservedLightingEffects);
         Assert.DoesNotContain(LightingEffect.Fire, capabilities.LightingEffects);
@@ -60,9 +64,9 @@ public sealed class IntentOnlyKeyboardEffectTests
         ExperimentalFeatureEvidence evidence = Assert.Single(ExperimentalBladeModels.FeatureEvidenceFor(Model(product)),
             feature => feature.Feature == "KeyboardBuiltInEffectsWithoutEffectReadback");
         string modelNumber = Model(product).ModelNumber.ToLowerInvariant();
-        Assert.Matches($@"^evidence/source-reviewed-blades/2026-12-0\d-{modelNumber}-keyboard-effects\.json$",
+        Assert.Matches($@"^evidence/source-reviewed-blades/2026-12-\d{{2}}-{modelNumber}-keyboard-effects\.json$",
             evidence.Sources[0]);
-        string synapseProduct = product switch { 0x0270 => "624", 0x0279 => "633", _ => "630" };
+        string synapseProduct = product switch { 0x0270 => "624", 0x0279 => "633", 0x024B => "587", _ => "630" };
         Assert.All(evidence.Sources.Skip(1), source =>
             Assert.StartsWith($"https://apps.razer.com/synapse/products/{synapseProduct}/", source));
     }

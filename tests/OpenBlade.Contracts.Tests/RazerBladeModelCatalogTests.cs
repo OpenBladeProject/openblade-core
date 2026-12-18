@@ -7,8 +7,8 @@ public sealed class RazerBladeModelCatalogTests
     [Fact]
     public void Catalog_SeparatesOfficialSupportFromPhysicalValidation()
     {
-        Assert.Equal(24, RazerBladeModelCatalog.All.Count);
-        Assert.Equal(22, RazerBladeModelCatalog.All.Count(model => model.SupportBasis == BladeSupportBasis.SourceReviewed));
+        Assert.Equal(25, RazerBladeModelCatalog.All.Count);
+        Assert.Equal(23, RazerBladeModelCatalog.All.Count(model => model.SupportBasis == BladeSupportBasis.SourceReviewed));
         Assert.All(RazerBladeModelCatalog.All, model => Assert.True(model.IsOfficiallySupported));
         Assert.Equal(new[] { "RZ09-0528", "RZ09-0581" }, RazerBladeModelCatalog.All
             .Where(model => model.HasPhysicalValidation)
@@ -95,6 +95,7 @@ public sealed class RazerBladeModelCatalogTests
     [InlineData("RZ09-0406", "Razer Blade 17", 2021, "0279")]
     [InlineData("RZ09-0287", "Razer Blade Pro 17", 2019, "0234")]
     [InlineData("RZ09-0314", "Razer Blade Pro 17", 2019, "024C")]
+    [InlineData("RZ09-0313", "Razer Blade 15 Advanced", 2019, "024B")]
     [InlineData("RZ09-0330", "Razer Blade 15 Advanced", 2020, "0253")]
     [InlineData("RZ09-0351", "Razer Blade 15 Base", 2020, "0268")]
     [InlineData("RZ09-0369", "Razer Blade 15 Base", 2021, "026F")]
@@ -122,10 +123,33 @@ public sealed class RazerBladeModelCatalogTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("RZ09-9999")]
-    [InlineData("RZ09-0313")]
+    [InlineData("RZ09-0312")]
     [InlineData("RZ09-0329")]
     public void Find_RejectsMissingOrUnsupportedModels(string? modelNumber)
     {
         Assert.Null(RazerBladeModelCatalog.Find(modelNumber));
+    }
+
+    // The Blade 15 Studio Edition (Late 2019) SKU shares the RZ09-0313 prefix
+    // and BIOS but is a different product; the Advanced SKUs keep the match.
+    [Theory]
+    [InlineData("RZ09-03135")]
+    [InlineData(" rz09-03135 ")]
+    public void Find_KeepsStudioEditionSkuOffRz090313(string modelNumber)
+    {
+        Assert.Null(RazerBladeModelCatalog.Find(modelNumber));
+    }
+
+    [Theory]
+    [InlineData("RZ09-03137")]
+    [InlineData("rz09-03137")]
+    [InlineData("RZ09-03138")]
+    public void Find_ResolvesRz090313AdvancedSkus(string modelNumber)
+    {
+        RazerBladeModelInfo model = Assert.IsType<RazerBladeModelInfo>(
+            RazerBladeModelCatalog.Find(modelNumber));
+
+        Assert.Equal("RZ09-0313", model.ModelNumber);
+        Assert.Equal("024B", model.UsbProductId);
     }
 }

@@ -127,7 +127,7 @@ their own evidence and access limits.
   - RZ09-0529 (`1532:02C7`), RZ09-0427 (`1532:028C`), RZ09-0421 (`1532:028A`), RZ09-0423 (`1532:028B`)
   - RZ09-0370 (`1532:0270`), RZ09-0330 (`1532:0253`), RZ09-0351 (`1532:0268`), RZ09-0369 (`1532:026F`)
   - RZ09-0301 (`1532:0245`), RZ09-0300 (`1532:0246`), RZ09-0409 (`1532:0276`), RZ09-0406 (`1532:0279`)
-  - RZ09-0287 (`1532:0234`), RZ09-0314 (`1532:024C`)
+  - RZ09-0287 (`1532:0234`), RZ09-0314 (`1532:024C`), RZ09-0313 (`1532:024B`)
 
   Their available controls turn on automatically when the exact profile is
   recognized, without a Settings opt-in or release-channel gate. They do not

@@ -47,6 +47,7 @@ internal sealed partial class ExperimentalBladePort
                 Add(PerformancePreset.Balanced, 3700, 5200);
                 break;
             case 0x0245:
+            case 0x024B:
             case 0x0253:
                 Add(PerformancePreset.Balanced, 3700, 5300);
                 break;
