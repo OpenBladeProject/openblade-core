@@ -3,8 +3,8 @@
 //! read-only snapshot. SetupAPI, SCM and the component file stay behind
 //! `Host` and are covered by the scripted host in `admission::tests`.
 use super::{
-    Fault, hardware_ids, image_of, normalize_service_binary, parent_of, process_name,
-    process_names, relevant, terminated,
+    Fault, hardware_ids, image_of, is_competing, normalize_service_binary, parent_of, process_name,
+    process_names, relevant, runs_from, terminated,
 };
 
 fn wide(text: &str) -> Vec<u16> {
@@ -101,4 +101,22 @@ fn only_thx_and_audio_bus_devnodes_are_relevant() {
         r"USB\VID_1532&PID_02E0\1",
         &[r"USB\VID_1532".to_owned()]
     ));
+}
+
+#[test]
+fn service_images_and_process_names_compare_as_ordinal_ignore_case() {
+    const BINARY: &str = r"C:\Windows\System32\VSSrv.exe";
+    assert!(runs_from(r"c:\windows\system32\vssrv.exe", BINARY));
+    assert!(runs_from(
+        r"C:\Windows\System32\..\System32\VSSrv.exe",
+        BINARY
+    ));
+    // Neither a full case mapping nor a letter whose upper case is ASCII.
+    assert!(!runs_from("C:\\Windows\\System32\\V\u{df}rv.exe", BINARY));
+    assert!(!runs_from("c:\\w\u{131}ndows\\system32\\vssrv.ex", BINARY));
+    assert!(is_competing("razerappengine"));
+    assert!(is_competing("THXSAHELPER-DISCOVERY"));
+    assert!(!is_competing("RazerAppEng\u{131}ne"));
+    assert!(!is_competing("thx\u{17f}ahelper"));
+    assert!(!is_competing("RazerAppEngine.exe"));
 }

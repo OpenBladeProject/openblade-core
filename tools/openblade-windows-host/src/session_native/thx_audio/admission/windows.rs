@@ -452,14 +452,37 @@ fn running_from(service: &Service, binary: &str) -> Result<bool, Fault> {
         // Protected audio services may deny their interactive client a
         // query; SCM then supplies the configured binary and a stable PID.
         None => stable,
-        Some(image) => {
-            stable
-                && eq_ci(
-                    &super::driver_api::full_or_self(&image),
-                    &super::driver_api::full_or_self(binary),
-                )
-        }
+        Some(image) => stable && runs_from(&image, binary),
     })
+}
+
+/// Whether a service process's `image` is its configured `binary`, each as
+/// `Path.GetFullPath` gives it, compared as `OrdinalIgnoreCase`.
+fn runs_from(image: &str, binary: &str) -> bool {
+    eq_ci(
+        &super::driver_api::full_or_self(image),
+        &super::driver_api::full_or_self(binary),
+    )
+}
+
+/// Managed `IsCompetingControllerRunning`'s process names.
+const COMPETING_PROCESSES: [&str; 8] = [
+    "RazerAppEngine",
+    "Razer Synapse Service",
+    "RazerSynapseService",
+    "THXSpatialAudioControl",
+    "thxspatialaudiosrv",
+    "thxsahelper",
+    "thxsahelper-discovery",
+    "THXSpatialAudioClient",
+];
+
+/// Whether a process named `name` is a competing controller, as managed
+/// `Process.GetProcessesByName` matches it: `OrdinalIgnoreCase`.
+fn is_competing(name: &str) -> bool {
+    COMPETING_PROCESSES
+        .iter()
+        .any(|competing| eq_ci(name, competing))
 }
 
 /// A Toolhelp image name as managed `Process.ProcessName` gives it: up to

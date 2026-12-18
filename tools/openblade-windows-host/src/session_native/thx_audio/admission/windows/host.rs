@@ -32,17 +32,6 @@ const BIOS_KEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
 const SYSTEM_INFORMATION_KEY: &str = r"SYSTEM\CurrentControlSet\Control\SystemInformation";
 /// UTF-16 units read for the legacy APO path at most, after expansion.
 const MAXIMUM_LEGACY_APO_PATH: usize = 32_768;
-/// Managed `IsCompetingControllerRunning`'s process names.
-const COMPETING_PROCESSES: [&str; 8] = [
-    "RazerAppEngine",
-    "Razer Synapse Service",
-    "RazerSynapseService",
-    "THXSpatialAudioControl",
-    "thxspatialaudiosrv",
-    "thxsahelper",
-    "thxsahelper-discovery",
-    "THXSpatialAudioClient",
-];
 
 /// Managed `WindowsThxAudioAdmissionSource`.
 pub(crate) struct Source;
@@ -134,10 +123,7 @@ impl Host for Windows {
 
     fn competing_controller(&self) -> Result<bool, Fault> {
         let names = process_names()?;
-        if COMPETING_PROCESSES
-            .iter()
-            .any(|competing| names.iter().any(|name| eq_ci(name, competing)))
-        {
+        if names.iter().any(|name| is_competing(name)) {
             return Ok(true);
         }
         // Managed `HasCompetingService`, with its display-name alias.
