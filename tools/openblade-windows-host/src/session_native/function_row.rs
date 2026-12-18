@@ -112,8 +112,7 @@ pub(super) async fn run(
     #[cfg(openblade_function_row_brightness)] brightness: Arc<super::display_query::BrightnessPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
-    // Only layer shortcuts this build can perform now are suppressed.
-    admission.set_layer_shortcuts(effects::LayerShortcuts::of(performance.is_some()));
+    admit_layer_shortcuts(&admission, performance.as_ref());
     // Only keys whose action this build can perform now are suppressed.
     #[cfg(openblade_function_row_brightness)]
     effects::watch(&admission, &brightness);
@@ -148,6 +147,12 @@ pub(super) async fn run(
         Timing::INSTALLED,
     )
     .await
+}
+
+/// Only layer shortcuts this build can perform now are suppressed: Fn+P needs
+/// the performance shortcut role's queue.
+fn admit_layer_shortcuts(admission: &Admission, performance: Option<&PerformancePort>) {
+    admission.set_layer_shortcuts(effects::LayerShortcuts::of(performance.is_some()));
 }
 
 /// Stop and wake for the supervisor thread.

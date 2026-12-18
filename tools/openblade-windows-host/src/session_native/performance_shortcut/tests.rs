@@ -943,3 +943,23 @@ fn the_managed_loop_s_recorded_shortcuts_match() {
         });
     }
 }
+
+/// The function-row hook's Fn+P port queues `FunctionP`: a Fn input reset
+/// cancels it before it is sent, as it cancels only Fn+P.
+#[cfg(feature = "agent-function-row-v1")]
+#[test]
+fn the_function_row_port_queues_fn_p() {
+    with_harness(|mut h| async move {
+        let server = h.serve();
+        h.shortcuts.observe(Some(status(|_| ())));
+        let port = super::function_p(Arc::clone(&h.shortcuts));
+        port();
+        settle().await;
+        assert_eq!(h.calls(), [Call::Preview(1, Some(0))]);
+        h.shortcuts.observe(None);
+        elapse(QUIET * 2).await;
+        assert_eq!(h.calls(), [Call::Preview(1, None)]);
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
+    });
+}

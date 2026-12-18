@@ -69,6 +69,13 @@ pub(crate) fn create(function_key: Arc<FunctionKey>) -> (Arc<Shortcuts>, mpsc::R
     )
 }
 
+/// Fn+P from the default Fn layer in the function-row hook, which managed's
+/// layer publishes to this same queue as `FunctionP`.
+#[cfg(feature = "agent-function-row-v1")]
+pub(crate) fn function_p(shortcuts: Arc<Shortcuts>) -> super::function_row::PerformancePort {
+    Arc::new(move || shortcuts.queue(Source::FunctionP))
+}
+
 /// Hand a verified, fresh status to the composition. A reconnect resets the
 /// Fn input, and so does a status that fails verification, whose error then
 /// ends the watcher. The special keys, which this feature builds, read each

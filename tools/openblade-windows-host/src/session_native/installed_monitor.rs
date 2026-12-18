@@ -145,11 +145,9 @@ pub(super) fn run(
         let function_row_performance: Option<super::function_row::PerformancePort> = {
             #[cfg(feature = "agent-performance-shortcut-v1")]
             {
-                let shortcuts = performance_shortcuts.clone();
-                Some(Arc::new(move || {
-                    shortcuts
-                        .queue(openblade_domain::performance_shortcut::input::Source::FunctionP)
-                }))
+                Some(super::performance_shortcut::function_p(
+                    performance_shortcuts.clone(),
+                ))
             }
             #[cfg(not(feature = "agent-performance-shortcut-v1"))]
             None

@@ -1780,3 +1780,42 @@ fn a_feed_that_cannot_start_is_recorded() {
         )]
     );
 }
+
+/// The layer shortcuts this build performs: the touchpad toggle always, Fn+P
+/// only with the performance shortcut role's queue, and Fn+R never. A
+/// shortcut it cannot perform passes through.
+#[test]
+fn the_layer_shortcuts_follow_what_this_build_performs() {
+    let now = Instant::now();
+    for performance in [false, true] {
+        let shortcuts = effects::LayerShortcuts::of(performance);
+        assert_eq!(
+            (
+                shortcuts.performance,
+                shortcuts.refresh_rate,
+                shortcuts.touchpad
+            ),
+            (performance, false, true)
+        );
+        let rig = Rig::new();
+        rig.admission.attach(Box::new(rig.hooks.1.clone()));
+        let port: super::PerformancePort = Arc::new(|| {});
+        super::admit_layer_shortcuts(&rig.admission, performance.then_some(&port));
+        rig.status("RZ09-0484", now);
+        let layer = rig
+            .hooks
+            .1
+            .layer()
+            .into_iter()
+            .rev()
+            .find_map(|published| match published {
+                Layer::Observation(layer, _) => Some(layer),
+                Layer::FnReset => None,
+            })
+            .expect("layer published");
+        assert_eq!(
+            (layer.performance, layer.refresh_rate, layer.touchpad),
+            (performance, false, true)
+        );
+    }
+}
