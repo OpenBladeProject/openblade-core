@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 
 use super::protocol::{self, HOOK_RECORD_LENGTH, HookRecord, Input, Purpose, Stroke};
-use super::session::{Cause, HookSession, HookTable, Observer, State};
+use super::session::{Cause, HookSession, HookTable, Observer, RecordFailed, State};
 use super::transport::{Checks, Error, Fault, Io, Transport};
 
 const VECTORS: &str = include_str!(
@@ -251,12 +251,17 @@ struct Log {
     stages: Vec<&'static str>,
     records: Vec<String>,
     stop_before: Option<usize>,
+    record_fails: Option<usize>,
     sets: usize,
 }
 
 impl Observer for Log {
-    fn record_ownership(&mut self, owned: &[HookRecord]) {
+    fn record_ownership(&mut self, owned: &[HookRecord]) -> Result<(), RecordFailed> {
         self.records.push(owned.len().to_string());
+        if self.record_fails == Some(owned.len()) {
+            return Err(RecordFailed);
+        }
+        Ok(())
     }
 
     fn report_stage(&mut self, stage: &'static str) {
@@ -305,6 +310,10 @@ fn every_recorded_session_runs_in_the_managed_order() {
             stop_before: script
                 .iter()
                 .find_map(|token| token.strip_prefix("stop-before"))
+                .map(|number| number.parse().unwrap()),
+            record_fails: script
+                .iter()
+                .find_map(|token| token.strip_prefix("record-fails"))
                 .map(|number| number.parse().unwrap()),
             ..Log::default()
         };
@@ -370,7 +379,7 @@ fn every_recorded_session_runs_in_the_managed_order() {
         assert_eq!(actual, row[4..], "{}", row[0]);
         count += 1;
     }
-    assert_eq!(count, 33);
+    assert_eq!(count, 36);
 }
 
 #[test]
@@ -426,8 +435,8 @@ fn a_gate_that_cannot_be_entered_fails_before_any_request() {
 }
 
 /// A request as the device file saw it: code, input, output length,
-/// read-only, and the check's answer.
-type Request = (u32, Vec<u8>, usize, bool, Option<bool>);
+/// read-only, the check's answer and the timeout.
+type Request = (u32, Vec<u8>, usize, bool, Option<bool>, u32);
 
 /// A device file answering each request from a script.
 #[derive(Default)]
@@ -443,13 +452,13 @@ impl Io for Device {
         code: u32,
         input: &[u8],
         output: usize,
-        _timeout_ms: u32,
+        timeout_ms: u32,
         read_only: bool,
         can_submit: Option<&mut dyn FnMut() -> bool>,
     ) -> Result<Option<Vec<u8>>, Fault> {
         let checked = can_submit.map(|check| check());
         self.requests
-            .push((code, input.to_vec(), output, read_only, checked));
+            .push((code, input.to_vec(), output, read_only, checked, timeout_ms));
         if checked == Some(false) {
             return Err(Fault::Deferred);
         }
@@ -494,13 +503,21 @@ fn the_hook_table_is_read_until_the_terminal_error() {
     assert_eq!(requests.len(), 3);
     for (index, request) in requests.iter().enumerate() {
         assert_eq!(
-            (request.0, &request.1[..], request.2, request.3, request.4),
+            (
+                request.0,
+                &request.1[..],
+                request.2,
+                request.3,
+                request.4,
+                request.5
+            ),
             (
                 protocol::ENUM_INPUT_HOOK,
                 &(index as u32).to_le_bytes()[..],
                 0x124,
                 true,
-                None
+                None,
+                250
             )
         );
     }
@@ -560,7 +577,9 @@ fn mutations_send_only_the_fixed_records_through_their_checks() {
         Err(Error::NotAdmitted)
     );
     assert_eq!(table.send(down, Some(&mut || true)), Ok(()));
+    // Managed's mutation timeout.
     let requests = table.io_requests();
+    assert!(requests.iter().all(|request| request.5 == 250));
     let sent: Vec<_> = requests
         .iter()
         .map(|request| (request.0, request.1.clone(), request.3, request.4))
@@ -657,8 +676,8 @@ fn a_notification_is_read_within_its_subscription() {
     assert_eq!(table.try_read(), Err(Error::InvalidData));
     let first = &table.io_requests()[0];
     assert_eq!(
-        (first.0, first.1.len(), first.2, first.3),
-        (protocol::NOTIFICATION, 0, 0x130, true)
+        (first.0, first.1.len(), first.2, first.3, first.5),
+        (protocol::NOTIFICATION, 0, 0x130, true, 10)
     );
 }
 
@@ -670,4 +689,169 @@ impl Transport<Device> {
     fn io_closed(&self) -> usize {
         self.io().closed
     }
+}
+
+#[test]
+fn every_request_code_and_length_is_managed() {
+    let native = [
+        ("NotificationIoControlCode", protocol::NOTIFICATION as usize),
+        ("SendInputIoControlCode", protocol::SEND_INPUT as usize),
+        (
+            "SetInputHookIoControlCode",
+            protocol::SET_INPUT_HOOK as usize,
+        ),
+        (
+            "ClearInputHookIoControlCode",
+            protocol::CLEAR_INPUT_HOOK as usize,
+        ),
+        (
+            "EnumInputHookIoControlCode",
+            protocol::ENUM_INPUT_HOOK as usize,
+        ),
+        (
+            "EnableInputHookIoControlCode",
+            protocol::ENABLE_INPUT_HOOK as usize,
+        ),
+        ("HookIndexLength", protocol::HOOK_INDEX_LENGTH),
+        ("OutputLength", protocol::OUTPUT_LENGTH),
+        ("ClearHookLength", protocol::CLEAR_HOOK_LENGTH),
+        ("HookRecordLength", protocol::HOOK_RECORD_LENGTH),
+        ("NotificationLength", protocol::NOTIFICATION_LENGTH),
+        (
+            "EnumTerminalWin32ErrorCode",
+            protocol::ENUM_TERMINAL_ERROR as usize,
+        ),
+        ("MaximumHookEnumerationCount", protocol::MAXIMUM_HOOKS),
+    ];
+    let recorded: Vec<(&str, usize)> = rows("constant").map(|row| (row[0], hex(row[1]))).collect();
+    assert_eq!(recorded, native);
+}
+
+type Set = Box<dyn FnMut(&mut Vec<HookRecord>, &HookRecord) -> Result<(), Error>>;
+
+/// A hook table whose sets answer `set` and whose closes fail; reads return
+/// the table.
+struct Table {
+    records: Vec<HookRecord>,
+    set: Set,
+    closes: usize,
+}
+
+impl HookTable for Table {
+    fn read_hooks(&mut self) -> Result<Vec<HookRecord>, Error> {
+        Ok(self.records.clone())
+    }
+
+    fn set_hook(&mut self, record: &HookRecord) -> Result<(), Error> {
+        (self.set)(&mut self.records, record)
+    }
+
+    fn enable(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn close_subscription(&mut self) -> Result<(), Error> {
+        self.closes += 1;
+        Err(Error::Io(Fault::Win32(6)))
+    }
+}
+
+fn table(
+    set: impl FnMut(&mut Vec<HookRecord>, &HookRecord) -> Result<(), Error> + 'static,
+) -> Table {
+    Table {
+        records: Vec::new(),
+        set: Box::new(set),
+        closes: 0,
+    }
+}
+
+/// Only a refusal before submission defers; a changed admission, like any
+/// other transport failure, leaves the set uncertain.
+#[test]
+fn only_a_deferred_set_is_known_unsubmitted() {
+    for (fault, deferred) in [
+        (Fault::Deferred, true),
+        (Fault::AdmissionChanged, false),
+        (Fault::TimedOut, false),
+        (Fault::Win32(5), false),
+    ] {
+        let mut table = table(move |_, _| Err(Error::Io(fault)));
+        let mut session = HookSession::new(Purpose::SnapTap);
+        assert!(!session.start(&mut table, || Ok(()), &mut Log::default()));
+        let failure = session.failure().unwrap();
+        assert_eq!(
+            (
+                session.subscription_deferred(),
+                failure.may_have_submitted,
+                failure.cause
+            ),
+            (deferred, !deferred, Cause::Transport(Error::Io(fault))),
+            "{fault:?}"
+        );
+    }
+}
+
+/// A readback with one purpose record more than the session set refuses,
+/// even when every expected record appears exactly once.
+#[test]
+fn an_extra_purpose_record_at_readback_is_a_mismatch() {
+    let mut table = table(|records, record| {
+        records.push(*record);
+        records.push(protocol::encode_hook(0x20, Purpose::SnapTap).unwrap());
+        Ok(())
+    });
+    let mut session = HookSession::new(Purpose::SnapTap);
+    assert!(!session.start(&mut table, || Ok(()), &mut Log::default()));
+    let failure = session.failure().unwrap();
+    assert_eq!(
+        (failure.stage, failure.cause, failure.may_have_submitted),
+        ("HookReadback", Cause::OwnershipMismatch, true)
+    );
+    // Refused at the first readback: nothing is owned and nothing more set.
+    assert!(session.owned().is_empty());
+    assert_eq!(table.records.len(), 2);
+}
+
+/// A failed close is attempted once: a second stop neither closes again nor
+/// replaces the failure.
+#[test]
+fn a_failed_close_is_never_retried() {
+    let mut table = table(|records, record| {
+        records.push(*record);
+        Ok(())
+    });
+    let mut session = HookSession::new(Purpose::SnapTap);
+    assert!(session.start(&mut table, || Ok(()), &mut Log::default()));
+    assert!(!session.stop(&mut table));
+    let failure = session.failure().cloned();
+    assert_eq!(session.state(), State::Faulted);
+    assert!(!session.stop(&mut table));
+    assert_eq!(table.closes, 1);
+    assert_eq!(session.failure().cloned(), failure);
+    assert!(!session.subscription_closed());
+}
+
+/// Managed `OwnershipEvidenceWriteFailurePreventsSubscriptionAndFurtherHookWrites`:
+/// the confirmed hook stays owned, nothing more is set and nothing enabled.
+#[test]
+fn a_failed_ownership_record_ends_setup_as_uncertain() {
+    let mut table = table(|records, record| {
+        records.push(*record);
+        Ok(())
+    });
+    let mut session = HookSession::new(Purpose::Combined);
+    let mut log = Log {
+        record_fails: Some(1),
+        ..Log::default()
+    };
+    assert!(!session.start(&mut table, || Ok(()), &mut log));
+    let failure = session.failure().unwrap();
+    assert_eq!(
+        (failure.cause, failure.may_have_submitted),
+        (Cause::OwnershipRecord, true)
+    );
+    assert!(!session.subscription_deferred());
+    assert_eq!((session.owned().len(), table.records.len()), (1, 1));
+    assert_eq!(log.stages.last(), Some(&"OwnershipRecord"));
 }

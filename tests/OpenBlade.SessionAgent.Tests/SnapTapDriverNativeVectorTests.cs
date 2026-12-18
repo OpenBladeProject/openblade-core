@@ -113,11 +113,33 @@ public sealed class SnapTapDriverNativeVectorTests
         }
     }
 
+    // Constant rows pin the request codes and lengths;
     // encode|kind|purpose|scan|record or throw; index and enabled rows; the
     // decode rows hold their record, the length the driver reported and the
     // managed decision.
     private static void RecordCodec(StringBuilder text)
     {
+        text.Append("# constant|name|value\n");
+        (string Name, long Value)[] constants =
+        [
+            ("NotificationIoControlCode", RazerSnapTapDriverProtocol.NotificationIoControlCode),
+            ("SendInputIoControlCode", RazerSnapTapDriverProtocol.SendInputIoControlCode),
+            ("SetInputHookIoControlCode", RazerSnapTapDriverProtocol.SetInputHookIoControlCode),
+            ("ClearInputHookIoControlCode", RazerSnapTapDriverProtocol.ClearInputHookIoControlCode),
+            ("EnumInputHookIoControlCode", RazerSnapTapDriverProtocol.EnumInputHookIoControlCode),
+            ("EnableInputHookIoControlCode", RazerSnapTapDriverProtocol.EnableInputHookIoControlCode),
+            ("HookIndexLength", RazerSnapTapDriverProtocol.HookIndexLength),
+            ("OutputLength", RazerSnapTapDriverProtocol.OutputLength),
+            ("ClearHookLength", RazerSnapTapDriverProtocol.ClearHookLength),
+            ("HookRecordLength", RazerSnapTapDriverProtocol.HookRecordLength),
+            ("NotificationLength", RazerSnapTapDriverProtocol.NotificationLength),
+            ("EnumTerminalWin32ErrorCode", RazerSnapTapDriverProtocol.EnumTerminalWin32ErrorCode),
+            ("MaximumHookEnumerationCount", RazerSnapTapDriverProtocol.MaximumHookEnumerationCount),
+        ];
+        foreach ((string name, long value) in constants)
+        {
+            text.Append($"constant|{name}|{value:X}\n");
+        }
         text.Append("# encode|kind|purpose|scan|record or throw\n");
         ushort[] scans = [0x00, 0x1E, 0x1F, 0x20, 0x3A, 0x3B, 0x40, 0x44, 0x45, 0x56, 0x57, 0x58, 0x59, 0x11E, 0xFFFF];
         foreach (RazerKeyboardHookPurpose purpose in Purposes)
@@ -224,8 +246,9 @@ public sealed class SnapTapDriverNativeVectorTests
     // stop-before<n> asks the session to stop before the nth set, ignore-set
     // and duplicate-set change what a set adds, add<read> and drop<read> add
     // a mouse record or drop the first baseline record before the numbered
-    // read returns, close-fails throws on close, start-twice and
-    // stop-first change the call order.
+    // read returns, close-fails throws on close, record-fails<n> throws from
+    // the ownership record of n hooks, start-twice and stop-first change the
+    // call order.
     private static void RecordSession(StringBuilder text)
     {
         text.Append("# session|case|purpose|baseline|script|calls|stages|ownership records|start|state|stage|reason|submitted|deferred|owned|stop|state|closed|failure after stop\n");
@@ -259,6 +282,9 @@ public sealed class SnapTapDriverNativeVectorTests
             ("enable-deferred", RazerKeyboardHookPurpose.SnapTap, "", "defer-enable"),
             ("stop-before-first", RazerKeyboardHookPurpose.SnapTap, "", "stop-before1"),
             ("stop-before-second", RazerKeyboardHookPurpose.SnapTap, "", "stop-before2"),
+            ("record-fails-first", RazerKeyboardHookPurpose.SnapTap, "", "record-fails1"),
+            ("record-fails-last", RazerKeyboardHookPurpose.SnapTap, "", "record-fails2"),
+            ("record-fails-last-combined", RazerKeyboardHookPurpose.Combined, "", "record-fails14"),
             ("close-fails", RazerKeyboardHookPurpose.SnapTap, "", "close-fails"),
             ("close-fails-after-fault", RazerKeyboardHookPurpose.SnapTap, "", "fail6 close-fails"),
             ("start-twice", RazerKeyboardHookPurpose.SnapTap, "", "start-twice"),
@@ -273,7 +299,14 @@ public sealed class SnapTapDriverNativeVectorTests
             var stages = new List<string>();
             var records = new List<string>();
             var session = new RazerSnapTapHookSession(transport, purpose,
-                owned => records.Add(owned.Count.ToString(null, null)),
+                owned =>
+                {
+                    records.Add(owned.Count.ToString(null, null));
+                    if (tokens.Contains($"record-fails{owned.Count}"))
+                    {
+                        throw new IOException("The ownership record failed.");
+                    }
+                },
                 stages.Add,
                 () => tokens.Contains($"stop-before{transport.Sets + 1}"));
             string stopFirst = "";

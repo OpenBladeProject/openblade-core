@@ -28,6 +28,20 @@ find|<null>|Blade 16 - RZ09-0581|Razer|Blade 16 - RZ09-0581|~
 find|Razer|<null>|Razer|<null>|~
 find|Razer|Blade 16 - RZ09-0581|<null>|Blade 16 - RZ09-0581|~
 find|<null>|<null>|<null>|<null>|~
+# constant|name|value
+constant|NotificationIoControlCode|88883018
+constant|SendInputIoControlCode|88883020
+constant|SetInputHookIoControlCode|88883024
+constant|ClearInputHookIoControlCode|8888302C
+constant|EnumInputHookIoControlCode|88883030
+constant|EnableInputHookIoControlCode|88883034
+constant|HookIndexLength|4
+constant|OutputLength|20
+constant|ClearHookLength|20
+constant|HookRecordLength|124
+constant|NotificationLength|130
+constant|EnumTerminalWin32ErrorCode|1F
+constant|MaximumHookEnumerationCount|100
 # encode|kind|purpose|scan|record or throw
 scans|SnapTap|1E,20
 encode|hook|SnapTap|00|throw
@@ -349,6 +363,9 @@ session|second-set-deferred|Combined||defer-set2|read,set:1E,read,defer,close|Ba
 session|enable-deferred|SnapTap||defer-enable|read,set:1E,read,set:20,read,defer,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription|1,2|0|Faulted|Subscription|EnableFailed|0|1|1E,20|0|Faulted|1|Subscription:EnableFailed:0:-
 session|stop-before-first|SnapTap||stop-before1|read,close|BaselineRead,BaselineValidation,HookMutation||0|Faulted|HookMutation|SetHookFailed|0|1||0|Faulted|1|HookMutation:SetHookFailed:0:-
 session|stop-before-second|SnapTap||stop-before2|read,set:1E,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation|1|0|Faulted|HookMutation|SetHookFailed|0|1|1E|0|Faulted|1|HookMutation:SetHookFailed:0:-
+session|record-fails-first|SnapTap||record-fails1|read,set:1E,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord|1|0|Faulted|HookReadback|HookReadbackFailed|1|0|1E|0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|record-fails-last|SnapTap||record-fails2|read,set:1E,read,set:20,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord|1,2|0|Faulted|HookReadback|HookReadbackFailed|1|0|1E,20|0|Faulted|1|HookReadback:HookReadbackFailed:1:-
+session|record-fails-last-combined|Combined||record-fails14|read,set:1E,read,set:20,read,set:3B,read,set:3C,read,set:3D,read,set:3E,read,set:3F,read,set:40,read,set:41,read,set:42,read,set:43,read,set:44,read,set:57,read,set:58,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord|1,2,3,4,5,6,7,8,9,10,11,12,13,14|0|Faulted|HookReadback|HookReadbackFailed|1|0|1E,20,3B,3C,3D,3E,3F,40,41,42,43,44,57,58|0|Faulted|1|HookReadback:HookReadbackFailed:1:-
 session|close-fails|SnapTap||close-fails|read,set:1E,read,set:20,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2|1|Active|-|-|0|0|1E,20|0|Faulted|0|SubscriptionClose:CloseFailed:0:-
 session|close-fails-after-fault|SnapTap||fail6 close-fails|read,set:1E,read,set:20,read,enable,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription|1,2|0|Faulted|Subscription|EnableFailed|1|0|1E,20|0|Faulted|0|SubscriptionClose:CloseFailed:1:Subscription
 session|start-twice|SnapTap||start-twice|read,set:1E,read,set:20,read,enable,read,close|BaselineRead,BaselineValidation,HookMutation,HookReadback,OwnershipRecord,HookMutation,HookReadback,OwnershipRecord,Subscription,SubscriptionReadback|1,2|1|Active|-|-|0|0|1E,20|1|Stopped|1|-

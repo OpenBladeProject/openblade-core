@@ -38,11 +38,19 @@ impl<I: Io> HookTable for Transport<I> {
     }
 }
 
+/// The durable ownership record could not be written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecordFailed;
+
 /// The session's callbacks. `report_stage` is diagnostics only and runs
-/// inside the mutation sequence; `record_ownership` gets every owned record
-/// after each confirmed hook; `should_stop` leaves setup between hooks.
+/// inside the mutation sequence; `should_stop` leaves setup between hooks.
 pub trait Observer {
-    fn record_ownership(&mut self, _owned: &[HookRecord]) {}
+    /// Gets every owned record after each confirmed hook. A failure ends
+    /// setup before the next submission and the enable, as one that may have
+    /// submitted: the confirmed hook is owned but possibly unrecorded.
+    fn record_ownership(&mut self, _owned: &[HookRecord]) -> Result<(), RecordFailed> {
+        Ok(())
+    }
     fn report_stage(&mut self, _stage: &'static str) {}
     fn should_stop(&mut self) -> bool {
         false
@@ -79,6 +87,8 @@ pub enum Cause {
     UnrelatedChanged,
     /// `should_stop` asked to leave before a submission.
     StopRequested,
+    /// `record_ownership` failed after a confirmed hook.
+    OwnershipRecord,
 }
 
 /// Managed `Failure` with `FailureMayHaveSubmitted`.
@@ -212,7 +222,9 @@ impl HookSession {
             self.verify(&read(table)?, &expected)?;
             self.owned = expected;
             observer.report_stage("OwnershipRecord");
-            observer.record_ownership(&self.owned);
+            observer
+                .record_ownership(&self.owned)
+                .map_err(|RecordFailed| Cause::OwnershipRecord)?;
             self.mutation_pending = false;
         }
         self.mutation_pending = true;
@@ -277,8 +289,7 @@ impl HookSession {
                 protocol::decode_hook(record.as_slice())
                     .is_some_and(|hook| hook.is_purpose(self.purpose))
             });
-        if owned.len() != expected.len()
-            || expected.iter().any(|record| {
+        if expected.iter().any(|record| {
                 owned
                     .iter()
                     .filter(|candidate| **candidate == record)
