@@ -21,13 +21,17 @@
 //! date without an offset within 14 hours of either end of the `DateTime`
 //! range, which reads here as malformed (see `dates`).
 mod dates;
+#[cfg(feature = "agent-function-row-v1")]
+mod input;
 mod json;
 mod scalars;
 mod schema;
 mod validate;
 
+#[cfg(feature = "agent-function-row-v1")]
+pub(in crate::session_native) use input::{KeyboardBackend, PolledPreference, keyboard_backend};
 pub(in crate::session_native) use json::{Decoded, Json};
-pub(in crate::session_native) use scalars::int32_number;
+use scalars::int32_number;
 use schema::Schema;
 use validate::Validator;
 

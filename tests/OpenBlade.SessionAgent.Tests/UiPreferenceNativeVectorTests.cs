@@ -31,7 +31,8 @@ public sealed class UiPreferenceNativeVectorTests
         + "(false when it throws), which the THX controller reads. source is "
         + "SpecialKeyBindingSource.ReloadIfChangedAsync on a fresh source: read or failed; when read, "
         + "observedThx is the THX integration PreferencesObserved reports (false when it fails), "
-        + "functionRowBackend the normalized backend and bindings the five normalized actions by slot.";
+        + "functionRowBackend the normalized backend, snapTapEnabled and snapTapBackend (normalized) the SnapTap "
+        + "selection, and bindings the five normalized actions by slot.";
 
     private const string Base = "\"thxAudioIntegrationEnabled\":true,\"functionRowBackend\":\"RazerDriver\"";
 
@@ -450,6 +451,8 @@ public sealed class UiPreferenceNativeVectorTests
         {
             recorded["observedThx"] = observed!.ThxAudioIntegrationEnabled;
             recorded["functionRowBackend"] = (int)source.FunctionRowBackend;
+            recorded["snapTapEnabled"] = source.SnapTapEnabled;
+            recorded["snapTapBackend"] = (int)source.SnapTapBackend;
             recorded["bindings"] = new JsonArray(Enum.GetValues<SpecialKeySlot>().Select(slot =>
             {
                 SpecialKeyAction action = source.GetAction(slot);

@@ -19,6 +19,9 @@ pub(crate) mod diagnostics;
 #[cfg_attr(test, allow(dead_code))]
 // The production suppliers are built only by the non-test installed monitor.
 mod display_query;
+#[cfg(feature = "agent-function-row-v1")]
+// The function row refuses its row run while a Razer-driver journal may own its keys.
+mod driver_journal;
 pub(crate) mod exit;
 #[cfg(openblade_agent_endpoint)]
 mod feature_lifetime;
