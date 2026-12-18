@@ -95,7 +95,10 @@ fn terminated(buffer: &[u16]) -> Result<String, Fault> {
 }
 
 /// Managed `ParseHardwareIds`.
-fn hardware_ids(value: &[u8], kind: u32) -> Result<Vec<String>, Fault> {
+pub(in crate::session_native::thx_audio) fn hardware_ids(
+    value: &[u8],
+    kind: u32,
+) -> Result<Vec<String>, Fault> {
     if kind != STRING_LIST
         || value.len() < 4
         || value.len() > MAXIMUM_PROPERTY
@@ -269,7 +272,7 @@ fn relevant(instance_id: &str, ids: &[String]) -> bool {
         })
 }
 
-struct Service(SC_HANDLE);
+pub(in crate::session_native::thx_audio) struct Service(SC_HANDLE);
 
 impl Drop for Service {
     fn drop(&mut self) {
@@ -279,7 +282,7 @@ impl Drop for Service {
 }
 
 impl Service {
-    fn manager() -> Result<Self, Fault> {
+    pub(in crate::session_native::thx_audio) fn manager() -> Result<Self, Fault> {
         // SAFETY: the local active database with connect access only.
         let manager = unsafe { OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT) };
         if manager.is_null() {
@@ -289,7 +292,11 @@ impl Service {
     }
 
     /// The service, or `None` only for SCM's definitive absence result.
-    fn open(&self, name: &str, access: u32) -> Result<Option<Self>, Fault> {
+    pub(in crate::session_native::thx_audio) fn open(
+        &self,
+        name: &str,
+        access: u32,
+    ) -> Result<Option<Self>, Fault> {
         // SAFETY: the name is terminated.
         let service = unsafe { OpenServiceW(self.0, wide(name).as_ptr(), access) };
         if !service.is_null() {
@@ -312,7 +319,9 @@ impl Service {
         Ok(unsafe { status.assume_init() }.dwCurrentState == SERVICE_RUNNING)
     }
 
-    fn process(&self) -> Result<SERVICE_STATUS_PROCESS, Fault> {
+    pub(in crate::session_native::thx_audio) fn process(
+        &self,
+    ) -> Result<SERVICE_STATUS_PROCESS, Fault> {
         let mut status = SERVICE_STATUS_PROCESS::default();
         let mut needed = 0;
         // SAFETY: the buffer is one SERVICE_STATUS_PROCESS.

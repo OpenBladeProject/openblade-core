@@ -20,6 +20,10 @@ struct ScriptedHost {
     catalog_fault: Option<Fault>,
     inventory_fault: Option<Fault>,
     identity_checks: Cell<usize>,
+    /// Files outside the DriverStore that exist.
+    files: Vec<String>,
+    legacy_apo: Result<String, Fault>,
+    legacy_apo_reads: Cell<usize>,
 }
 
 fn names(product: &str) -> HostNames {
@@ -78,12 +82,53 @@ fn admitted() -> ScriptedHost {
         catalog_fault: None,
         inventory_fault: None,
         identity_checks: Cell::new(0),
+        files: Vec::new(),
+        legacy_apo: Ok(String::new()),
+        legacy_apo_reads: Cell::new(0),
+    }
+}
+
+const LEGACY_SERVICE: &str = r"C:\Windows\System32\VSSrv.exe";
+const LEGACY_APO: &str = r"C:\Windows\System32\THXOutAPO-AVX2-v2.6.dll";
+
+/// A healthy admitted RZ09-0483 with its bound legacy 2.6.5 stack. Its
+/// native component is missing: the legacy backend does not load it.
+fn legacy() -> ScriptedHost {
+    let profile = &PROFILES[4];
+    assert_eq!(profile.model_number, "RZ09-0483");
+    ScriptedHost {
+        names: names(profile.product_name),
+        native: NativeComponent::Missing,
+        service: Ok(Some(LEGACY_SERVICE.into())),
+        nodes: vec![
+            node(
+                r"INTELAUDIO\CODEC",
+                "",
+                profile.codec_hardware_ids[0],
+                &format!(r"{STORE}\intcaudiobus.inf_amd64_1\intcaudiobus.inf"),
+            ),
+            node(
+                r"SWD\THX\SVC",
+                r"INTELAUDIO\CODEC",
+                r"SWC\VEN_THX&PID_THXSVC",
+                &format!(r"{STORE}\thxrtsvc.inf_amd64_1\THXRTSVC.inf"),
+            ),
+            node(
+                r"SWD\THX\APO",
+                r"INTELAUDIO\CODEC",
+                r"SWC\VEN_THX&CID_THXAPO_SSE2",
+                &format!(r"{STORE}\thxrtapo.inf_amd64_1\THXRTAPO.inf"),
+            ),
+        ],
+        files: vec![LEGACY_SERVICE.into(), LEGACY_APO.into()],
+        legacy_apo: Ok(LEGACY_APO.into()),
+        ..admitted()
     }
 }
 
 impl PackageFiles for ScriptedHost {
     fn file_exists(&self, path: &str) -> bool {
-        path.starts_with(STORE)
+        path.starts_with(STORE) || self.files.iter().any(|file| file == path)
     }
 
     fn catalogs(&self, root: &str) -> Result<Vec<String>, Fault> {
@@ -121,8 +166,25 @@ impl Host for ScriptedHost {
         self.native
     }
 
+    fn legacy_apo_path(&self) -> Result<String, Fault> {
+        self.legacy_apo_reads.set(self.legacy_apo_reads.get() + 1);
+        self.legacy_apo.clone()
+    }
+
     fn running_service_binary(&self, service: &str) -> Result<Option<String>, Fault> {
-        assert_eq!(service, "thx_rznb11_service");
+        let legacy = self.names.bios_product.as_deref().is_some_and(|product| {
+            PROFILES.iter().any(|profile| {
+                profile.product_name == product && profile.backend == Backend::Legacy265
+            })
+        });
+        assert_eq!(
+            service,
+            if legacy {
+                "VSSrv"
+            } else {
+                "thx_rznb11_service"
+            }
+        );
         self.service.clone()
     }
 
@@ -151,6 +213,8 @@ fn an_admitted_v4_stack_is_writable_with_a_stack_identity() {
     assert!(admission.requires_endpoint_probe);
     assert_eq!(admission.profile.unwrap().model_number, "RZ09-0528");
     assert_eq!(admission.driver_stack_identity.len(), 64);
+    // A V4 stack has no registered legacy APO to read.
+    assert_eq!(admitted().legacy_apo_reads.get(), 0);
     // The identity is an observation: a changed package changes it.
     let mut updated = admitted();
     updated.nodes[1].store_inf = format!(r"{STORE}\thx_rznb11_svc.inf_amd64_2\thx_rznb11_svc.inf");
@@ -239,24 +303,137 @@ fn the_host_order_and_messages_follow_managed() {
 }
 
 #[test]
-fn the_legacy_models_are_recognized_and_not_served() {
+fn an_admitted_legacy_stack_is_writable_without_a_native_component() {
+    let host = legacy();
+    let admission = check(&host);
+    assert!(admission.is_available(), "{:?}", admission.error);
+    assert_eq!(admission.availability, Availability::Available);
+    assert!(admission.mutation_allowed);
+    // Managed `RequiresEndpointProbe` is V4 only.
+    assert!(!admission.requires_endpoint_probe);
+    assert_eq!(admission.profile.unwrap().model_number, "RZ09-0483");
+    assert_eq!(admission.driver_stack_identity.len(), 64);
+    assert_eq!(host.legacy_apo_reads.get(), 1);
+
+    // The registered APO is a catalog member: another reviewed APO file
+    // changes the identity, and the expanded path is what is checked.
+    let mut sse2 = legacy();
+    let apo = r"C:\Windows\System32\thxoutapo-sse2-v2.6.dll";
+    sse2.files.push(apo.into());
+    sse2.legacy_apo = Ok(apo.into());
+    let changed = check(&sse2);
+    assert!(changed.is_available(), "{:?}", changed.error);
+    assert_ne!(
+        changed.driver_stack_identity,
+        admission.driver_stack_identity
+    );
+
+    // Both reviewed APO hardware IDs bind the APO package.
+    let mut avx2 = legacy();
+    avx2.nodes[2].hardware_ids = vec![r"SWC\VEN_THX&CID_THXAPO".into()];
+    assert!(check(&avx2).is_available());
+    avx2.nodes[2].hardware_ids = vec![r"SWC\VEN_THX&AID_RZNB11APO4".into()];
+    assert_eq!(
+        refused(&check(&avx2)),
+        (
+            Availability::LegacyComponentsUnavailable,
+            "The installed THX APO package is missing, ambiguous, or not bound to the exact codec.",
+            Some("RZ09-0483")
+        )
+    );
+}
+
+#[test]
+fn every_legacy_model_is_admitted_by_its_own_codec() {
     for model in ["RZ09-0482", "RZ09-0483", "RZ09-0484"] {
         let profile = PROFILES
             .iter()
             .find(|profile| profile.model_number == model)
             .unwrap();
-        let mut host = admitted();
+        let mut host = legacy();
         host.names = names(profile.product_name);
-        host.native = NativeComponent::Missing;
+        host.nodes[0].hardware_ids = vec![profile.codec_hardware_ids[0].into()];
+        let admission = check(&host);
+        assert!(admission.is_available(), "{model}: {:?}", admission.error);
+        assert_eq!(admission.profile, Some(profile));
+    }
+    // Another legacy model's codec does not bind RZ09-0482.
+    let mut host = legacy();
+    host.names = names(PROFILES[3].product_name);
+    assert_eq!(
+        refused(&check(&host)),
+        (
+            Availability::LegacyComponentsUnavailable,
+            "The exact THX codec binding is absent.",
+            Some("RZ09-0482")
+        )
+    );
+}
+
+#[test]
+fn the_registered_legacy_apo_must_be_a_present_reviewed_file() {
+    let unavailable = "The registered legacy THX APO is unavailable.";
+    for registered in [
+        "",
+        "   ",
+        r"THXOutAPO-AVX2-v2.6.dll",
+        r"%SystemRoot%\System32\THXOutAPO-AVX2-v2.6.dll",
+        r"C:\Windows\System32\Missing\THXOutAPO-AVX2-v2.6.dll",
+    ] {
+        let mut host = legacy();
+        host.legacy_apo = Ok(registered.into());
         assert_eq!(
             refused(&check(&host)),
             (
                 Availability::LegacyComponentsUnavailable,
-                LEGACY_NOT_SERVED,
-                Some(model)
-            )
+                unavailable,
+                Some("RZ09-0483")
+            ),
+            "{registered}"
         );
     }
+    let mut host = legacy();
+    let other = r"C:\Windows\System32\THXOutAPO-v4.dll";
+    host.files.push(other.into());
+    host.legacy_apo = Ok(other.into());
+    assert_eq!(
+        refused(&check(&host)).1,
+        "The registered legacy THX APO does not match the admitted API contract."
+    );
+
+    // An unreadable registration is an admission fault of the legacy
+    // profile, read before the service.
+    let mut host = legacy();
+    host.legacy_apo = Err(Fault::Win32(5));
+    host.service = Err(Fault::Win32(1060));
+    assert_eq!(
+        refused(&check(&host)),
+        (
+            Availability::LegacyComponentsUnavailable,
+            "THX audio admission could not be verified: Win32Exception.",
+            Some("RZ09-0483")
+        )
+    );
+}
+
+#[test]
+fn the_legacy_service_must_run_from_its_bound_binary() {
+    let mut host = legacy();
+    host.service = Ok(None);
+    assert_eq!(
+        refused(&check(&host)),
+        (
+            Availability::LegacyComponentsUnavailable,
+            "THX service VSSrv is not running.",
+            Some("RZ09-0483")
+        )
+    );
+    let mut host = legacy();
+    host.service = Ok(Some(r"C:\Program Files\THX\VSSrv.exe".into()));
+    assert_eq!(
+        refused(&check(&host)).1,
+        "The running THX service does not use VSSrv.exe."
+    );
 }
 
 #[test]
@@ -346,6 +523,9 @@ impl Host for Replaced {
     }
     fn native_component(&self) -> NativeComponent {
         self.0.native_component()
+    }
+    fn legacy_apo_path(&self) -> Result<String, Fault> {
+        self.0.legacy_apo_path()
     }
     fn running_service_binary(&self, _: &str) -> Result<Option<String>, Fault> {
         self.1.set(self.1.get() + 1);
