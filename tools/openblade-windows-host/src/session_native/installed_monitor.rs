@@ -398,6 +398,10 @@ pub(super) fn run(
                     microphone_mute.clone(),
                 )
             }));
+            #[cfg(feature = "agent-snap-tap-windows-v1")]
+            features.push(feature(|feature_stop| {
+                super::snap_tap::run(origin.clone(), feature_stop)
+            }));
             #[cfg(feature = "agent-special-keys-v1")]
             features.push(feature(|feature_stop| {
                 super::special_keys::run(

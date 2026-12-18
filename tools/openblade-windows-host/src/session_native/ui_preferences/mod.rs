@@ -1,5 +1,6 @@
 //! `preferences.json` read the way the managed Session Agent and Tray bind
-//! it, shared by the THX integration, the function row and the special keys.
+//! it, shared by the THX integration, the function row, the special keys and
+//! SnapTap.
 //!
 //! Managed reads the file two ways, and each native reader follows the one
 //! its managed counterpart uses:
@@ -9,7 +10,8 @@
 //! - [`Read::Input`] is `SpecialKeyBindingSource` reading
 //!   `LoadInputPreferencesAsync`: the five `UiInputPreferences` members, and
 //!   the bindings normalized. A failure keeps the last values read, and the
-//!   THX coordinator, the function row and the special keys follow it.
+//!   THX coordinator, the function row, the special keys and SnapTap follow
+//!   it.
 //!
 //! The record's members, types and converters are the schema
 //! `UiPreferenceNativeSchemaTests` records from the managed serializer
@@ -21,14 +23,20 @@
 //! date without an offset within 14 hours of either end of the `DateTime`
 //! range, which reads here as malformed (see `dates`).
 mod dates;
-#[cfg(feature = "agent-function-row-v1")]
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
 mod input;
 mod json;
 mod scalars;
 mod schema;
 mod validate;
 
-#[cfg(feature = "agent-function-row-v1")]
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
 pub(in crate::session_native) use input::{KeyboardBackend, PolledPreference, keyboard_backend};
 pub(in crate::session_native) use json::{Decoded, Json};
 use scalars::int32_number;
