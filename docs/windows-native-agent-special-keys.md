@@ -190,10 +190,12 @@ overrides. Nothing else queues a press.
 ## Not part of this stage
 
 - **The default Fn layer and function-row inputs.** The Raw HID decoders that
-  publish the performance button, the default Fn layer (Fn+P, Game mode and
-  microphone keys, which native does not port), and the function row are
-  other roles'. The performance button is
-  [its own role](windows-native-agent-performance-shortcut.md).
+  publish the performance button, the RZ09-0581 Game mode and microphone keys
+  (which native does not port), and the function row with its shared default
+  Fn layer (Fn+P among its keys) are other roles'. The performance button is
+  [its own role](windows-native-agent-performance-shortcut.md), and the layer
+  runs in the
+  [function-row hook](windows-native-agent-function-row.md#default-fn-layer).
   Only the five special keys are decoded here.
 - **Local actions.** Every action that is not a Service request is a known gap
   and fails with a fixed notice, with no effect, as a managed effect that throws

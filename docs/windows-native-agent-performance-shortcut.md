@@ -2,10 +2,12 @@
 
 The managed Session Agent turns the RZ09-0581 (`02E0`) performance button into
 a performance mode change (`WindowsReactiveKeyboardSource` and
-`ServiceReactiveLightingLoop`). Its Fn+P on RZ09-0581 and RZ09-0528 (`02C6`)
-runs through the shared default Fn layer (`Blade18DefaultFnInputState`), which
-the native Agent does not port (see
-[Deviations from managed](#deviations-from-managed)). The native Agent
+`ServiceReactiveLightingLoop`). Its Fn+P runs through the shared default Fn
+layer (`Blade18DefaultFnInputState`) on each catalogued model whose profile
+assigns it, which the native Agent runs in the
+[function-row hook](windows-native-agent-function-row.md#default-fn-layer):
+an Agent built with both `agent-function-row-v1` and this role queues Fn+P
+here as managed's `FunctionP` source. The native Agent
 candidate builds the button's role
 with `agent-performance-shortcut-v1`, which builds `agent-special-keys-v1` too:
 managed decodes both in one keyboard source, and an M4 press the special keys
@@ -86,7 +88,9 @@ Native paths:
   then reads the keyboard through its own hook. The function row applies the
   same rule (`openblade_domain::fn_input_reset`), so the releases do not depend
   on which roles run. The RZ09-0581's own Fn is not reset, as in managed. A
-  reset cancels no queued press: managed's cancels only a pending Fn+P.
+  reset cancels a pending Fn+P and clears its preview
+  (`CancelPendingPerformanceShortcut(FunctionP)`); a pending button press
+  stays queued.
 - **Selection.** Each press selects the next preset from the latest verified,
   writable status: the classified cycle for the active power source, or, on
   unclassified external power, the ordinary cycle with managed's Custom intent
@@ -119,13 +123,10 @@ Native paths:
 
 ## Deviations from managed
 
-- **No Fn+P.** Managed Fn+P on RZ09-0581 and RZ09-0528 is the shared default
-  Fn layer's: `Blade18DefaultFnInputState` suppresses P in its low-level hook
-  and confirms the press from Raw Input, admitted only while
-  `IsBlade18FnInputAdmitted` holds and the exclusive-keyboard topology checks
-  pass. The native Agent ports neither the layer nor its topology checks, so
-  it has no Fn+P (nor Fn+R, Fn+T or the layer's navigation keys) and lets P
-  through.
+- **Fn+P needs the function row.** An Agent built with this role alone has
+  no layer to read Fn+P from, so P passes through. Managed cancels a pending
+  Fn+P only when the verified model has a layer profile; native cancels it on
+  every reset, which only matters when one is pending.
 - **No refresh readback.** The installed Service offers the Agent no
   performance readback: `WindowsInstalledServiceAuthority` does not implement
   `InstalledObservationAuthority`, whose contract requires every generation's

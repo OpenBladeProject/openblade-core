@@ -16,6 +16,11 @@ managed sends, `stepKeyboardBrightness` and `setDisplayBrightnessHidUsage`.
 The display brightness keys fall back to WMI only in a build that also selects
 `agent-display-brightness-write-v1`.
 
+The same hook runs the shared Synapse default Fn layer on every catalogued
+model, before the row's policy, as managed's one hook runs
+`Blade18DefaultFnInputState` before `FunctionRowKeyboardHookProcessor` (see
+[Default Fn layer](#default-fn-layer)).
+
 AGENTS.md architecture rule 1 still holds: the Service alone owns Driver mode,
 and the Agent consumes its confirmed status. Any unknown status passes every key
 through.
@@ -25,15 +30,17 @@ through.
 | Layer | Owns |
 | --- | --- |
 | `openblade-domain::function_row` | The hook policy: admission of a new press, latching, repeats and missed-edge recovery. |
-| `openblade-platform-windows::function_row_hook` | The `WH_KEYBOARD_LL` adapter, its single expiring admission word, the bounded action queue and the action worker. |
+| `openblade-domain::default_fn_layer` | The layer's catalog, key assignment, latch, exclusive-keyboard topology and hook-health correlation. |
+| `openblade-platform-windows::function_row_hook` | The `WH_KEYBOARD_LL` adapter, its two expiring admission words (row and layer), the bounded action queue and the action worker. |
+| `function_row_hook/layer.rs`, `function_row_hook/topology.rs` | The layer's Raw Input feed, its run in the hook, and the Win32 exclusive-keyboard check. |
 | `openblade-domain::special_keys::fn_report` | The one decoder of the keyboard's Fn report. |
 | `session_native/function_key.rs` | The Agent's one Fn observer and its Raw Input subscription, shared with the special keys. |
-| `session_native/function_row/admission.rs` | Verified status and Fn to the hook's observation, with expiry and invalidation. |
+| `session_native/function_row/admission.rs` | Verified status and Fn to the hook's two observations, with expiry and invalidation. |
 | `session_native/function_row/preference.rs` | The per-user backend preference. |
 | `session_native/function_row/ownership.rs` | The Razer-driver journal guard. |
 | `session_native/function_row/host.rs` | The hook and worker threads, their retirement and the proof required before installing again. |
 | `session_native/function_row/effects.rs` | The action effects, and which actions can be performed now. |
-| `session_native/function_row/media.rs` | The media, Project and Print Screen key sequences. |
+| `session_native/function_row/media.rs` | The media, Project and Print Screen key sequences, and the layer's navigation keys and touchpad toggle. |
 | `openblade-platform-windows::key_input` | One `SendInput` call per sequence, with managed's flags, and how a short count is read. |
 | `session_native/function_row/service.rs` | The two Service requests, their exchange and what each reply means. |
 | `session_native/function_row/display_brightness.rs` | The display brightness keys and the Tray brightness OSD. |
@@ -55,9 +62,9 @@ true, as managed `ServiceReactiveLightingLoop.ObserveStatus` does:
   models `FunctionRowKeyboardHookProcessor` serves
   (`RazerBladeFunctionRowMediaInput.SupportsDevice`). Managed also classifies
   RZ09-0484, RZ09-0530 and RZ09-0529; this role refuses them, so they project
-  to no device and every key passes through. RZ09-0484's Windows-hook function
-  row is a separate managed input with its own Fn reports
-  (`Blade18DefaultFnInputState`), which is not ported.
+  to no device and the row's policy passes every key through. Their function
+  row is the default Fn layer's, with its own Fn reports (see
+  [Default Fn layer](#default-fn-layer)).
 - `keyboardDriverModeActive` is Active for `true`, Inactive for `false`, and
   Unknown for `null`, an absent member or any other JSON value. Only Active
   lets a new press be intercepted.
@@ -196,6 +203,81 @@ Two further choices differ from managed's observer:
   instant as Fn can be decided against the previous Fn state. The hook's
   first-press and latching rules still pair each press with its repeats and
   release.
+
+## Default Fn layer
+
+Managed `WindowsReactiveKeyboardSource` runs the shared Synapse default Fn
+layer (`Blade18DefaultFnInputState`, catalog `SynapseDefaultFnLayerCatalog`)
+in the same low-level hook, before `FunctionRowKeyboardHookProcessor`. The
+native hook does the same, in the same order, on every one of the 24
+catalogued models:
+
+- **Admission.** The status's verified model selects the layer's profile
+  (`SynapseDefaultFnLayerCatalog.Find`). The layer is admitted as
+  `ReadBlade18Admission` admits it: the status admits Fn input
+  (`fn_input_reset`'s `admitted`, managed `blade18FnInputAdmitted`) and, on
+  RZ09-0581 and RZ09-0528, where Driver mode owns the row, Driver mode is
+  confirmed. Fn+F1-F12 reach the layer only with the Windows hook selected
+  (`AllowsBlade18DefaultFunctionRow`); the navigation keys and Fn+P, Fn+R and
+  Fn+T reach it on every backend. The layer's word expires with the row's
+  lease and is invalidated with it.
+- **Installation.** The supervisor installs the hook while a fresh status
+  names a catalogued model, whatever the backend preference. A run owns the
+  function row only with the Windows hook selected and the Razer-driver
+  journal clear; otherwise it serves the layer's other keys alone, and a clear
+  journal hands it over to a run that owns the row. Both need the active
+  console session.
+- **Fn.** The layer reads its own Fn from the profiled laptop keyboard's
+  report 4 (key byte `0x0A` or `0x0B`) through the shared Raw Input sink,
+  bound to the one collection that reports it. A second collection makes Fn
+  ambiguous and releases it; a device change clears that. A lost packet,
+  an ended sink, a device or session change, and managed's
+  `ResetFunctionPInput` release Fn and cancel the layer's pending presses.
+  Unknown or ambiguous Fn passes the key through.
+- **Exclusive keyboard.** Before swallowing a press the hook checks, as
+  managed's does in its hook, that the profiled laptop keyboard is the only
+  keyboard on a local session (`HasExclusiveDefaultFnLayerKeyboard`), over
+  `GetRawInputDeviceList` and the device's ancestry. The check is bounded: one
+  device list allocated per run, at most 16 ancestors per keyboard, and up to
+  32 classes cached. A shared keyboard cancels the delivered presses.
+- **Latch.** Each press is latched with its repeats and release, as
+  `ProcessBlade18KeyboardInput` and `ConfirmBlade18Input` do. P, R and T act on
+  release; the navigation keys send the named key on press and repeat. A
+  missed release seen in the Raw Input packet acts and reinstalls the hook
+  from managed's hook-health correlation; a missed press resets the layer.
+- **Actions.** Fn+F1-F12 go through the row's executor, so the models
+  without Driver mode get the same effects. The navigation keys send Page Up,
+  Home, Page Down, End and Insert, and Fn+T sends `Ctrl+Win+F24`
+  (`WindowsBladeTouchpadController`). Fn+P queues the performance shortcut
+  (`FunctionP`) when the Agent is also built with
+  `agent-performance-shortcut-v1`; otherwise it passes through. A reset
+  cancels a pending Fn+P (`CancelPendingPerformanceShortcut`).
+
+`tools/openblade-windows-host/tests/data/default-fn-layer-vectors.json` is
+recorded by `DefaultFnLayerNativeVectorTests`. The domain tests replay it, the
+platform test `the_recorded_latch_vectors_replay_through_the_hook` replays the
+latch rows through the hook, and the Agent test
+`the_recorded_layer_catalog_reaches_the_hook_through_the_status` replays the
+catalog through a verified status.
+
+Native differs from managed here:
+
+- **Fn+R passes through.** Managed cycles the refresh rate
+  (`Blade18FnActionExecutor`). The native refresh write lives inside the
+  Display endpoint's manual operation, with no caller this role can use.
+- **First press after a start.** A layer key counts as down until the hook
+  sees it released, so its first press after a hook start passes through, as
+  the row's `sequence/started-mid-press` does.
+- **Local session.** The session is read when the run is admitted and again
+  after a session or device change, off the hook thread
+  (`active_console`); managed queries WTS in the hook.
+- **Bounded reinstall.** A missed release reinstalls the hook at most three
+  times per run; a fourth retires the run, which then blocks like any other
+  failed run. Managed reinstalls without a bound.
+- **Diagnostics.** A refused navigation key or touchpad toggle is not
+  recorded; the row's `ActionNotApplied` names row actions only.
+- **Fn+P cancel.** Every reset cancels a pending Fn+P, as managed's does when
+  a layer profile exists. Without the function-row role nothing queues one.
 
 ## Preference
 
@@ -479,10 +561,10 @@ the same function.
 - **Performance shortcut.** `PerformanceSignal::encode` matches managed
   `PerformanceShortcutNotificationSignal.Encode`: the kind in the low byte and
   the preset plus one above it, with presets at or above 10 refused. Managed
-  posts it only for Fn+P (`ServiceReactiveLightingLoop` through
-  `QueuePerformanceShortcut`), and the dedicated performance button posts
-  nothing. Fn+P is the shared default Fn layer's, which native does not port,
-  so nothing posts this message yet.
+  posts it for each queued press (`ServiceReactiveLightingLoop` through
+  `QueuePerformanceShortcut`). The default Fn layer's Fn+P queues one when the
+  Agent also has `agent-performance-shortcut-v1` (see
+  [Default Fn layer](#default-fn-layer)).
 
 `tools/openblade-windows-host/tests/data/session-event-vectors.json` is
 recorded by `SessionAgentEventNativeVectorTests`, which also verifies it: four
@@ -541,8 +623,6 @@ data directory and run the managed test.
 
 ## Not matched yet
 
-- The RZ09-0484 function row, whose Windows hook reads its own collection-bound
-  Fn source in managed (`Blade18DefaultFnInputState`); it stays refused.
 - A native Service status feed that carries Driver mode on every status. Since
   S12 every publication, subscription refreshes included, carries the
   Service's `deviceVerified`, so the unverified-status gap of S11 is closed.
@@ -562,13 +642,10 @@ data directory and run the managed test.
   test-only today), not a claim of this role's own; until it ships this stage
   relies on the Display pipe for the only key it suppresses (see
   [Ownership](#ownership)).
-- The PageUp, Home, PageDown, End and Insert actions managed's executor also
-  maps. Only RZ09-0484's Fn source produces them, and that row stays refused.
 - A press is not sent to a Service whose status does not report the display
   usage Available, so it takes the WMI route at once; managed asks and falls
   back on Blocked.
-- The performance shortcut notification, which needs the default Fn layer's
-  Fn+P.
+- Fn+R on the default Fn layer (see [Default Fn layer](#default-fn-layer)).
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior. The recorded default profile does not exercise it.
 - The function-row status the managed loop publishes to the Tray.
