@@ -269,6 +269,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // (docs/windows-native-agent-performance-shortcut.md).
         if (features.Contains("agent-performance-shortcut-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-performance-shortcut-v1" or "session-performance-shortcut-v1"))
         { throw new InvalidDataException("The performance shortcuts are not admitted for packaging."); }
+        // SnapTap on the Windows-hook backend runs its own A/D low-level hook on the exact SnapTap profiles. Its
+        // Razer-driver backend is unfinished, so no stage selects it: the feature and its capability marker are
+        // refused by name (docs/windows-native-agent-snap-tap.md).
+        if (features.Contains("agent-snap-tap-windows-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-snap-tap-windows-v1" or "session-snap-tap-windows-v1"))
+        { throw new InvalidDataException("SnapTap is not admitted for packaging."); }
         // The THX audio endpoint loads a vendor client in a helper process of the Agent image. Its stages are unfinished,
         // so the feature and its capability marker are refused by name (docs/windows-native-agent-thx-audio.md).
         if (features.Contains("agent-thx-audio-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-thx-audio-v1" or "session-thx-audio-v1"))

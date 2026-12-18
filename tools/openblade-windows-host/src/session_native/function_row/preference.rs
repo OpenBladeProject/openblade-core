@@ -7,10 +7,8 @@
 //!   a file without the member.
 //! - Every input member must bind, or the read fails; members match ignoring
 //!   ordinal case, and of repeated members the last one stands.
-//! - `KeyboardInputBackendJsonConverter`: a string is read by
-//!   `Enum.TryParse(ignoreCase: true)` (see `enum_parse`), a number must be a
-//!   32-bit integer, and `null` and anything undefined is Unknown. The
-//!   managed parity vectors' `preference` rows pin each of these.
+//! - `KeyboardInputBackendJsonConverter` (`ui_preferences::keyboard_backend`).
+//!   The managed parity vectors' `preference` rows pin it.
 //! - A failed read keeps the last value read.
 //!
 //! Deliberate differences:
@@ -18,85 +16,27 @@
 //!   installed. Managed starts at WindowsHook and keeps it through a failure.
 //! - The file is polled every second by its length and write time. Managed
 //!   uses a directory watcher with the same one-second fallback.
-use std::{
-    fs,
-    io::Read as _,
-    path::PathBuf,
-    time::{Duration, Instant, SystemTime},
-};
+use std::{path::PathBuf, time::Instant};
 
 use openblade_domain::function_row::Backend;
 use openblade_platform_windows::agent_diagnostics::{Event, FunctionRowNotice};
 
 use crate::session_native::ui_preferences::{
-    Decoded, Json, MAXIMUM_BYTES, Read, bind, int32_number,
+    KeyboardBackend, PolledPreference, Read, bind, keyboard_backend,
 };
 
-/// Managed `SpecialKeyBindingSource.FallbackRefreshInterval`.
-const POLL: Duration = Duration::from_secs(1);
 const MEMBER: &str = "functionRowBackend";
 
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) struct Unreadable;
+pub(in crate::session_native) use crate::session_native::ui_preferences::Unreadable;
 
 /// The backend a preference file selects. `None` is managed's Unknown.
 pub(crate) fn parse(content: Option<&[u8]>) -> Result<Option<Backend>, Unreadable> {
-    let preferences = bind(content, Read::Input).map_err(|_| Unreadable)?;
-    match preferences.member(MEMBER) {
-        None => Ok(Some(Backend::WindowsHook)),
-        Some(Json::Null) => Ok(None),
-        Some(Json::Number(number)) => Ok(int32_number(number).and_then(normalize)),
-        Some(Json::String(text)) => match text.decode() {
-            Decoded::Text(text) => Ok(enum_parse(&text).and_then(normalize)),
-            _ => Err(Unreadable),
-        },
-        // The converter fails on any other JSON type, so the bind did.
-        Some(_) => Err(Unreadable),
-    }
-}
-
-/// Managed `KeyboardInputBackend.Normalize`.
-fn normalize(value: i32) -> Option<Backend> {
-    match value {
-        1 => Some(Backend::WindowsHook),
-        2 => Some(Backend::RazerDriver),
-        _ => None,
-    }
-}
-
-/// `Enum.TryParse(ignoreCase: true)` for `KeyboardInputBackend`:
-/// - leading white space (`char.IsWhiteSpace`) is skipped;
-/// - text that then starts with a digit or sign is one 32-bit integer with
-///   optional trailing ASCII white space (`NumberStyles.AllowTrailingWhite`)
-///   and then optional NULs, which .NET number parsing ignores at the end;
-///   never comma-joined;
-/// - anything else is comma-separated names, each trimmed and matched without
-///   ASCII case, combined with OR; an empty or unknown name fails.
-fn enum_parse(text: &str) -> Option<i32> {
-    let text = text.trim_start();
-    let first = text.chars().next()?;
-    if first.is_ascii_digit() || first == '-' || first == '+' {
-        // No name starts with a digit or sign, so a failed number fails.
-        return text
-            .trim_end_matches('\0')
-            .trim_end_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r'])
-            .parse()
-            .ok();
-    }
-    let mut value = 0;
-    for part in text.split(',') {
-        let part = part.trim();
-        value |= if part.eq_ignore_ascii_case("Unknown") {
-            0
-        } else if part.eq_ignore_ascii_case("WindowsHook") {
-            1
-        } else if part.eq_ignore_ascii_case("RazerDriver") {
-            2
-        } else {
-            return None;
-        };
-    }
-    Some(value)
+    let preferences = bind(content, Read::Input)?;
+    let backend = keyboard_backend(&preferences, MEMBER, KeyboardBackend::WindowsHook)?;
+    Ok(backend.map(|backend| match backend {
+        KeyboardBackend::WindowsHook => Backend::WindowsHook,
+        KeyboardBackend::RazerDriver => Backend::RazerDriver,
+    }))
 }
 
 /// The supervisor's view of the preference.
@@ -104,72 +44,21 @@ pub(crate) trait Preference {
     fn poll(&mut self, now: Instant) -> Option<Backend>;
 }
 
-pub(crate) struct FilePreference {
-    path: PathBuf,
-    signature: Option<(u64, SystemTime)>,
-    value: Option<Backend>,
-    next: Option<Instant>,
-    failing: bool,
-    record: fn(Event),
-}
+pub(crate) struct FilePreference(PolledPreference<Option<Backend>>);
 
 impl FilePreference {
     pub(crate) fn new(path: PathBuf, record: fn(Event)) -> Self {
-        Self {
+        Self(PolledPreference::new(
             path,
-            signature: None,
-            value: None,
-            next: None,
-            failing: false,
-            record,
-        }
-    }
-
-    fn read(&mut self) -> Result<Option<Backend>, Unreadable> {
-        let file = match fs::File::open(&self.path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                self.signature = None;
-                return parse(None);
-            }
-            Err(_) => return Err(Unreadable),
-        };
-        let metadata = file.metadata().map_err(|_| Unreadable)?;
-        let signature = (metadata.len(), metadata.modified().map_err(|_| Unreadable)?);
-        if self.signature == Some(signature) && !self.failing {
-            return Ok(self.value);
-        }
-        if metadata.len() > MAXIMUM_BYTES {
-            return Err(Unreadable);
-        }
-        let mut content = Vec::new();
-        file.take(MAXIMUM_BYTES + 1)
-            .read_to_end(&mut content)
-            .map_err(|_| Unreadable)?;
-        let value = parse(Some(&content))?;
-        self.signature = Some(signature);
-        Ok(value)
+            None,
+            parse,
+            Box::new(move || record(Event::FunctionRow(FunctionRowNotice::PreferencesUnreadable))),
+        ))
     }
 }
 
 impl Preference for FilePreference {
     fn poll(&mut self, now: Instant) -> Option<Backend> {
-        if self.next.is_some_and(|next| now < next) {
-            return self.value;
-        }
-        self.next = Some(now + POLL);
-        match self.read() {
-            Ok(value) => {
-                self.value = value;
-                self.failing = false;
-            }
-            Err(Unreadable) => {
-                if !self.failing {
-                    (self.record)(Event::FunctionRow(FunctionRowNotice::PreferencesUnreadable));
-                }
-                self.failing = true;
-            }
-        }
-        self.value
+        self.0.poll(now)
     }
 }

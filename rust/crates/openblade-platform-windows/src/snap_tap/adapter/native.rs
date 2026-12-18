@@ -1,4 +1,5 @@
-//! Win32 ABI for the synchronous adapter. The supervised product has no caller.
+//! Win32 ABI for the synchronous adapter, run by the Agent role built with
+//! `snap-tap-hook`. No test installs this hook.
 #![allow(unsafe_code)]
 
 use std::{cell::Cell, ffi::c_void, mem::size_of, ptr, time::Instant};
@@ -26,24 +27,32 @@ use windows_sys::Win32::{
     },
 };
 
-use super::super::{Batch, Key, Observation, Stroke, Submission};
+use super::super::{
+    Batch, Failure, Key, Observation, Status, Stroke, Submission, pair_released,
+    virtual_keys_released,
+};
 use super::{
-    Admission, Context, HookEvent, Input, Messages, Output, OwnershipAdmission, Reason, Retirement,
-    Route, run,
+    Admission, Context, HookEvent, Input, Messages, Output, OwnershipAdmission, Pending, Reason,
+    Retirement, Route, run,
 };
 
-/// The isolated supervisor must supply current registry/controller evidence and
-/// a fast nonblocking stop check that includes loss of supervision.
-pub(super) trait Host {
+/// The Agent role's facade. Admission reads registry and controller evidence
+/// on this thread between messages, never inside the callback. The stop check
+/// (which includes loss of supervision) runs in the callback and publication
+/// between messages; neither may block or write a file.
+pub trait Host {
     fn admission(&mut self) -> Admission<'_>;
     fn stop_requested(&self) -> bool;
+    fn publisher_failed(&self) -> bool;
+    fn publish(&mut self, status: Status, failure: Option<Failure>);
 }
 
 /// Must run on the owning helper thread for its full lifetime.
-pub(super) fn run_windows(
+pub fn run_windows(
     host: &mut dyn Host,
-    ownership: OwnershipAdmission,
+    ownership: OwnershipAdmission<impl FnOnce() -> bool>,
 ) -> Result<Option<Retirement>, Reason> {
+    UNLEASED.with(Cell::take);
     run(
         WindowsInput {
             host,
@@ -58,6 +67,11 @@ thread_local! {
     // WH_KEYBOARD_LL calls back on the installing thread. Store a thin pointer
     // to the borrowed callback reference only while USER32 pumps this thread.
     static ACTIVE: Cell<*mut c_void> = const { Cell::new(ptr::null_mut()) };
+    // The A/D edges a callback passed on with no lease, while this thread was
+    // inside its own SendInput. The adapter settles them after the call. A
+    // Cell, not a RefCell: no borrow can be outstanding when a callback
+    // arrives, so no edge is dropped unrecorded.
+    static UNLEASED: Cell<Pending> = Cell::new(Pending::default());
 }
 
 struct Restore<'a>(&'a Cell<*mut c_void>, *mut c_void);
@@ -78,22 +92,31 @@ fn with_route<T>(mut route: &mut Route<'_>, pump: impl FnOnce() -> T) -> T {
 
 unsafe extern "system" fn callback(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && data != 0 {
+        // SAFETY: USER32 supplies a live packet at HC_ACTION.
+        let packet = unsafe { &*(data as *const KBDLLHOOKSTRUCT) };
+        let event = HookEvent {
+            scan: packet.scanCode,
+            flags: packet.flags,
+            message,
+        };
         let suppress = ACTIVE.with(|active| {
             let route = active.replace(ptr::null_mut());
             if route.is_null() {
+                // No lease: this thread waits inside its own SendInput. Pass
+                // the edge on and leave it for the adapter to settle.
+                UNLEASED.with(|unleased| {
+                    let mut pending = unleased.take();
+                    pending.record(event);
+                    unleased.set(pending);
+                });
                 return false;
             }
             let _restore = Restore(active, route);
-            // SAFETY: USER32 supplies a live packet at HC_ACTION. The erased
-            // reference belongs to with_route on this thread. Removing it from
-            // ACTIVE prevents a nested call from borrowing it again.
-            let packet = unsafe { &*(data as *const KBDLLHOOKSTRUCT) };
+            // SAFETY: The erased reference belongs to with_route on this
+            // thread. Removing it from ACTIVE prevents a nested call from
+            // borrowing it again.
             let route = unsafe { &mut *route.cast::<&mut Route<'_>>() };
-            route(HookEvent {
-                scan: packet.scanCode,
-                flags: packet.flags,
-                message,
-            })
+            route(event)
         });
         if suppress {
             return 1;
@@ -227,20 +250,25 @@ impl Input for WindowsInput<'_> {
     }
 
     fn released(&self, context: Context) -> (bool, bool) {
-        if !context.valid() || !(1..=255).all(key_released) {
+        if !context.valid() || !virtual_keys_released(key_state) {
             return (false, false);
         }
-
         // SAFETY: The layout comes from GetKeyboardLayout. Invalid mappings
         // yield zero, which cannot admit an all-released observation.
-        let [a, d] = [0x1e, 0x20]
-            .map(|scan| unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, context.layout as _) });
-        let mapped = (1..=255).contains(&a)
-            && (1..=255).contains(&d)
-            && a != d
-            && key_released(a as i32)
-            && key_released(d as i32);
-        (true, mapped)
+        let map = |scan| unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, context.layout as _) };
+        (true, pair_released(map, key_state))
+    }
+
+    fn publisher_failed(&self) -> bool {
+        self.host.publisher_failed()
+    }
+
+    fn publish(&mut self, status: Status, failure: Option<Failure>) {
+        self.host.publish(status, failure);
+    }
+
+    fn unleased(&mut self) -> Pending {
+        UNLEASED.with(Cell::take)
     }
 }
 
@@ -329,7 +357,101 @@ fn foreground_context() -> Context {
     }
 }
 
-fn key_released(key: i32) -> bool {
-    // SAFETY: Callers pass a checked virtual-key code.
-    unsafe { GetAsyncKeyState(key) >= 0 }
+fn key_state(key: i32) -> i16 {
+    // SAFETY: GetAsyncKeyState takes any virtual-key code and only reads.
+    unsafe { GetAsyncKeyState(key) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strokes_encode_their_scan_code_and_direction_with_the_tag() {
+        for (key, scan) in [(Key::A, 0x1e), (Key::D, 0x20)] {
+            for down in [true, false] {
+                let input = encode(Stroke { key, down }, 0x4f42);
+                assert_eq!(input.r#type, INPUT_KEYBOARD);
+                // SAFETY: encode writes the keyboard member.
+                let keyboard = unsafe { input.Anonymous.ki };
+                assert_eq!(keyboard.wScan, scan);
+                assert_eq!(keyboard.wVk, 0);
+                assert_eq!(
+                    keyboard.dwFlags,
+                    KEYEVENTF_SCANCODE | if down { 0 } else { KEYEVENTF_KEYUP }
+                );
+                assert_eq!(keyboard.dwExtraInfo, 0x4f42);
+            }
+        }
+    }
+
+    struct NoHost;
+
+    impl Host for NoHost {
+        fn admission(&mut self) -> Admission<'_> {
+            unreachable!("the queue needs no admission")
+        }
+        fn stop_requested(&self) -> bool {
+            false
+        }
+        fn publisher_failed(&self) -> bool {
+            false
+        }
+        fn publish(&mut self, _: Status, _: Option<Failure>) {}
+    }
+
+    /// Calls the hook procedure the way USER32 does; nothing is installed.
+    fn deliver(scan: u32, flags: u32, message: usize) -> LRESULT {
+        let packet = KBDLLHOOKSTRUCT {
+            vkCode: 0,
+            scanCode: scan,
+            flags,
+            time: 0,
+            dwExtraInfo: 0,
+        };
+        // SAFETY: a live packet for the call's duration, as at HC_ACTION.
+        // CallNextHookEx with no hook installed only returns 0.
+        unsafe { callback(HC_ACTION as i32, message, ptr::from_ref(&packet) as LPARAM) }
+    }
+
+    fn scans(pending: &Pending) -> Vec<(u32, usize)> {
+        pending
+            .edges()
+            .iter()
+            .map(|event| (event.scan, event.message))
+            .collect()
+    }
+
+    #[test]
+    fn an_edge_with_no_lease_is_passed_on_and_queued_for_the_adapter() {
+        UNLEASED.with(Cell::take);
+        assert_eq!(deliver(0x1e, 0x80, 0x101), 0);
+        assert_eq!(deliver(0x20, 0x10, 0x100), 0, "injected");
+        assert_eq!(deliver(0x20, 0, 0x100), 0);
+        let mut host = NoHost;
+        let mut input = WindowsInput {
+            host: &mut host,
+            started: Instant::now(),
+        };
+        let pending = input.unleased();
+        assert_eq!(scans(&pending), [(0x1e, 0x101), (0x20, 0x100)]);
+        assert!(!pending.lost);
+        assert!(input.unleased().is_empty(), "taking empties the queue");
+    }
+
+    #[test]
+    fn a_leased_edge_is_routed_and_not_queued() {
+        UNLEASED.with(Cell::take);
+        let mut routed = Vec::new();
+        let suppressed = with_route(
+            &mut |event: HookEvent| {
+                routed.push((event.scan, event.message));
+                true
+            },
+            || deliver(0x20, 0, 0x100),
+        );
+        assert_eq!(suppressed, 1);
+        assert_eq!(routed, [(0x20, 0x100)]);
+        assert!(UNLEASED.with(Cell::take).is_empty());
+    }
 }

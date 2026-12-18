@@ -1,5 +1,5 @@
-//! Policy for the explicitly selected Windows-hook SnapTap backend.
-//! The native adapter is compiled on Windows and has no product caller.
+//! Policy for the explicitly selected Windows-hook SnapTap backend, and the
+//! adapter the Agent role built with `snap-tap-hook` runs on its own thread.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -49,10 +49,34 @@ impl Admission<'_> {
     }
 }
 
-/// Observations supplied by the owner. This fixture never reads or writes a journal.
-pub struct OwnershipAdmission {
+/// The owner's journal steps. The policy never reads or writes a journal: the
+/// driver observation comes first, and the Windows marker is acquired only
+/// after admission, the keyboard speed and a final stop check pass, as
+/// managed `SnapTapWindowsHookLoop.Run` creates it.
+pub struct OwnershipAdmission<F: FnOnce() -> bool> {
     pub driver_marker_clear: bool,
-    pub windows_marker_acquired: bool,
+    pub acquire_windows_marker: F,
+}
+
+/// Managed `SnapTapKeyReleaseAdmission.AreReleased`: the layout maps the A and
+/// D scan codes to two distinct virtual keys in 1..=255, and neither is down.
+pub fn pair_released(map_scan: impl Fn(u32) -> u32, key_state: impl Fn(i32) -> i16) -> bool {
+    let (a, d) = (map_scan(0x1e), map_scan(0x20));
+    (1..=255).contains(&a)
+        && (1..=255).contains(&d)
+        && a != d
+        && [a, d].iter().all(|&key| key_state(key as i32) >= 0)
+}
+
+/// Managed `SnapTapWindowsHookLoop.AllReleased`: no virtual key 1..=255 is down.
+pub fn virtual_keys_released(key_state: impl Fn(i32) -> i16) -> bool {
+    (1..=255).all(|key| key_state(key) >= 0)
+}
+
+/// The restored-key repeat period in 100 ns ticks for `SPI_GETKEYBOARDSPEED`
+/// 0..=31, as managed's `TimeSpan.FromSeconds(1 / (2.5 + 27.5 * speed / 31))`.
+pub fn repeat_cadence(speed: u32) -> u64 {
+    (10_000_000.0 / (2.5 + 27.5 * f64::from(speed) / 31.0)) as u64
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +96,7 @@ pub enum Reason {
     OutputFailed,
     HookCallbackFailed,
     HookLoopFailed,
+    StatusWriteFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +175,7 @@ pub trait Output {
     fn submit(&mut self, batch: Batch) -> Submission;
 }
 
+#[derive(Clone, Copy, Default)]
 pub struct HookEvent {
     pub scan: u32,
     pub flags: u32,
@@ -203,18 +229,21 @@ pub struct SnapTap {
 }
 
 impl SnapTap {
-    /// Startup is driven by synthetic observations. None means canceled before arming.
+    /// Startup is driven by synthetic observations. None means canceled before
+    /// arming. `rejection` is the start snapshot's `Admission::rejection`.
+    /// The admission's age starts at `armed_at`, read once the marker is held,
+    /// as managed constructs its input loop after creating the marker.
     pub fn start(
-        at: u64,
-        admission: &Admission<'_>,
+        rejection: Option<Reason>,
         keyboard_speed: Option<u32>,
         stop_requested: bool,
-        ownership: OwnershipAdmission,
+        ownership: OwnershipAdmission<impl FnOnce() -> bool>,
+        armed_at: impl FnOnce() -> u64,
     ) -> Result<Option<Self>, Reason> {
         if !ownership.driver_marker_clear {
             return Err(Reason::DriverOwnershipRecoveryRequired);
         }
-        if let Some(reason) = admission.rejection() {
+        if let Some(reason) = rejection {
             return Err(reason);
         }
         let speed = keyboard_speed
@@ -223,13 +252,13 @@ impl SnapTap {
         if stop_requested {
             return Ok(None);
         }
-        if !ownership.windows_marker_acquired {
+        if !(ownership.acquire_windows_marker)() {
             return Err(Reason::WindowsOwnershipRecoveryRequired);
         }
         Ok(Some(Self {
             target: Context::default(),
-            checked_at: at,
-            cadence: (10_000_000.0 / (2.5 + 27.5 * f64::from(speed) / 31.0)) as u64,
+            checked_at: armed_at(),
+            cadence: repeat_cadence(speed),
             older: None,
             newer: None,
             winner: None,
@@ -500,6 +529,21 @@ impl SnapTap {
         self.stopped = true;
     }
 
+    /// Releases `key` once more after Windows passed on its physical release
+    /// while this thread was inside its own `SendInput`, unseen by the policy
+    /// until now. That release reached Windows in an unknown order against
+    /// the down the policy last submitted for `key`, so the down may have
+    /// landed after it. A release is the safe direction: like the retirement
+    /// release it is allowed while stopping, and fresh admission and the
+    /// focus and layout binding still apply. Until it lands the key may be
+    /// down, so a rejected or uncertain release leaves the output uncertain.
+    pub fn release_forwarded(&mut self, key: Key, sink: &mut impl Output) {
+        if self.live() && self.winner.is_none() {
+            self.winner = Some(key);
+            self.emit(Batch::One(Stroke { key, down: false }), None, true, sink);
+        }
+    }
+
     fn emit(
         &mut self,
         batch: Batch,
@@ -556,5 +600,12 @@ impl SnapTap {
 #[cfg(any(windows, test))]
 mod adapter;
 
+#[cfg(all(windows, feature = "snap-tap-hook"))]
+pub use adapter::native::{Host, run_windows};
+#[cfg(any(windows, test))]
+pub use adapter::{LoopFailure, Retirement};
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vectors;

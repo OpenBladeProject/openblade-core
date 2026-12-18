@@ -439,6 +439,17 @@ jobs:
             cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
 
+      # The SnapTap hook's Agent surface: the per-message status, a failed
+      # status write and the lazy marker acquisition after the stop check, over
+      # a scripted host and Win32 surface. No test installs a hook.
+      - name: Test and lint the SnapTap hook
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features snap-tap-hook --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features snap-tap-hook --all-targets --target ${{ matrix.target }} -- -D warnings
+
       # The function row's injected keys: their sequences and how a short
       # SendInput count is read. Its tests script the call and inject no input.
       - name: Test and lint the injected keys
@@ -682,6 +693,16 @@ jobs:
           # Beside the function row too: the special keys and the function row
           # read the one Fn observer the performance shortcuts release.
           $performanceShortcutShared = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1,agent-performance-shortcut-v1')
+          # The SnapTap Windows-hook role alone: the preference, the worker's
+          # gates and refusals, the ownership marker, the status file and the
+          # coordinator's latch and restart rules, with the managed-recorded
+          # marker, status and preference vectors. Its tests script the machine,
+          # the hook loop and the workers, and install no hook.
+          $agentSnapTap = @('openblade-windows-agent-candidate', 'agent-snap-tap-windows-v1')
+          # Beside the function row, the special keys and the performance
+          # shortcuts: the function row shares the driver journal guard and the
+          # keyboard backend reader, and every keyboard hook builds side by side.
+          $snapTapShared = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-snap-tap-windows-v1')
           # The THX audio endpoint, reads, explicit writes and automatic
           # application profiles: the Audio.v2 codec, dispatcher and server,
           # admission over a scripted host, the driver API binding, the helper
@@ -995,6 +1016,13 @@ jobs:
               ($performanceShortcutShared + 'session_native::special_keys'),
               ($performanceShortcutShared + 'session_native::function_key'),
               ($performanceShortcutShared + 'session_native::function_row'),
+              ($agentSnapTap + 'session_native::snap_tap'),
+              ($agentSnapTap + 'session_native::ui_preferences'),
+              ($agentSnapTap + 'native_package'),
+              ($agentSnapTap + 'feature_lifetime'),
+              ($snapTapShared + 'session_native::snap_tap'),
+              ($snapTapShared + 'session_native::function_row'),
+              ($snapTapShared + 'session_native::ui_preferences'),
               # The THX audio endpoint's own tests, and the shared pieces it
               # rides on: the driver API trust it binds packages with, both
               # package readers and the feature lifetime.
@@ -1409,7 +1437,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
-          foreach ($features in @('agent-gpu-v1', 'agent-application-reporter-v1', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-function-row-v1', 'agent-function-row-v1,agent-display-brightness-write-v1', 'agent-function-row-v1,agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1', 'agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1', 'agent-power-mode-automation-v1', 'agent-session-power-relay-v1', 'agent-lighting-policy-v1', 'agent-lighting-input-v1', 'agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-special-keys-v1', 'agent-performance-shortcut-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-thx-audio-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1')) {
+          foreach ($features in @('agent-gpu-v1', 'agent-application-reporter-v1', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-function-row-v1', 'agent-function-row-v1,agent-display-brightness-write-v1', 'agent-function-row-v1,agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1', 'agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1', 'agent-power-mode-automation-v1', 'agent-session-power-relay-v1', 'agent-lighting-policy-v1', 'agent-lighting-input-v1', 'agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-special-keys-v1', 'agent-performance-shortcut-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-thx-audio-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1', 'agent-snap-tap-windows-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1')) {
             cargo check --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-agent-candidate --features $features
           }
 
@@ -1549,12 +1577,15 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1'),
               @('openblade-windows-agent-candidate', 'agent-performance-shortcut-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-performance-shortcut-v1'),
+              @('openblade-windows-agent-candidate', 'agent-snap-tap-windows-v1'),
+              @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-snap-tap-windows-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1'),
               @('openblade-windows-agent-candidate', 'agent-thx-audio-v1'),
-              @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1'))) {
+              @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1'),
+              @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1'))) {
             cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --bin $lane[0] --features $lane[1] --all-targets -- -D warnings
           }
 

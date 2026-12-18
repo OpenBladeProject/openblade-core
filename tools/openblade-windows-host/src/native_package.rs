@@ -1134,6 +1134,19 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // SnapTap on the Windows-hook backend runs its own A/D low-level hook on
+    // the exact SnapTap profiles. Its Razer-driver backend is unfinished, so
+    // no stage selects it: it is refused by feature and marker
+    // (docs/windows-native-agent-snap-tap.md).
+    const AGENT_SNAP_TAP: &str = "agent-snap-tap-windows-v1";
+    const AGENT_SNAP_TAP_MARKER: &str = "session-snap-tap-windows-v1";
+    if has(AGENT_SNAP_TAP)
+        || value
+            .split(',')
+            .any(|capability| capability == AGENT_SNAP_TAP || capability == AGENT_SNAP_TAP_MARKER)
+    {
+        return Err(deny());
+    }
     // The THX audio endpoint (stage 1: reads only) loads a vendor client in
     // a helper process of the Agent image. Its stages are unfinished, so it
     // is refused by feature and marker (docs/windows-native-agent-thx-audio.md).

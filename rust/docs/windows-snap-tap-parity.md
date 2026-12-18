@@ -140,3 +140,41 @@ managed product path remains the default. Production activation still requires
 real boot, token, session, image and host identity, the shared managed
 ownership and status integration, review of protected storage and abrupt
 host/power loss, and live native input and recovery validation.
+
+## Native Agent role
+
+The `snap-tap-hook` feature exposes `run_windows` and its `Host` to the
+native Agent's `agent-snap-tap-windows-v1` role. The adapter publishes the
+policy status after each message, ends with `StatusWriteFailed` once the
+host's status writer has failed, and acquires the ownership marker lazily,
+after its last stop check and immediately before the hook installs. The role
+supplies the managed marker, status file, mutexes and supervisor rules. See
+[Native Agent SnapTap](../../docs/windows-native-agent-snap-tap.md). The
+private supervisor fixture above stays a test model.
+
+### Edges during the adapter's own SendInput
+
+Windows delivers low-level hook calls as sent messages, so they also arrive
+while the owner thread waits inside its own `SendInput`: during a callback's
+submission, a timer repeat or the retirement release. The policy is busy
+then, so the callback passes a physical A/D edge on and queues it in fixed
+storage. After a callback's submissions and after a repeat, the adapter
+settles the queued edges as forwarded edges, then any passed on during the
+settlement's own submissions. Managed handles the same edges reentrantly.
+
+For a release of the held key during a repeat, managed ends with no further
+repeats and keeps its winner until the next edge or retirement, though the
+repeated down may have reached Windows after the physical release. The
+native adapter ends the hold and releases the key once more. When the key
+is pressed again within the same call, Windows ends with it down whatever
+the order, so the adapter skips that release and holds the key again, as
+managed ends. One narrow race remains: a press during the extra release's
+own `SendInput` is settled after it, so if Windows took the release last
+the key stays up until its next typematic repeat presses it again.
+
+More than eight edges during one call fail the run, since the held keys are
+then unknown. The retirement release is not settled: the policy has
+retired, and an edge or a loss during it belongs to Windows.
+
+The admission's 500 ms age starts once the marker is held, as managed
+constructs its input loop after creating the marker.

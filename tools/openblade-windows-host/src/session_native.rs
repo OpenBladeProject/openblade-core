@@ -19,6 +19,12 @@ pub(crate) mod diagnostics;
 #[cfg_attr(test, allow(dead_code))]
 // The production suppliers are built only by the non-test installed monitor.
 mod display_query;
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
+// The Windows-hook roles refuse while a Razer-driver journal may own their keys.
+mod driver_journal;
 pub(crate) mod exit;
 #[cfg(openblade_agent_endpoint)]
 mod feature_lifetime;
@@ -66,6 +72,10 @@ mod restart;
 #[allow(dead_code)]
 mod scm_peer;
 pub(crate) mod service_client;
+#[cfg(feature = "agent-snap-tap-windows-v1")]
+#[cfg_attr(test, allow(dead_code))]
+// The production role is built only by the non-test installed monitor.
+mod snap_tap;
 #[cfg(feature = "agent-special-keys-v1")]
 #[cfg_attr(test, allow(dead_code, unused_imports))]
 // The production transport is built only by the non-test installed monitor.
@@ -86,15 +96,17 @@ mod transport_thread;
 #[cfg(any(
     feature = "agent-function-row-v1",
     feature = "agent-special-keys-v1",
+    feature = "agent-snap-tap-windows-v1",
     feature = "agent-thx-audio-v1"
 ))]
-// The preference readers of the THX integration, the function row and the
-// special keys bind preferences.json through one shared read.
+// The preference readers of the THX integration, the function row, the
+// special keys and SnapTap bind preferences.json through one shared read.
 mod ui_preferences;
 #[cfg(any(
     openblade_display_write,
     feature = "agent-function-row-v1",
     feature = "agent-special-keys-v1",
+    feature = "agent-snap-tap-windows-v1",
     feature = "agent-thx-audio-v1"
 ))]
 #[cfg_attr(
@@ -104,8 +116,8 @@ mod ui_preferences;
     ),
     allow(dead_code)
 )]
-// The special keys and THX audio read only the known folder; the session
-// queries serve the display writes and the function row.
+// The special keys, SnapTap and THX audio read only the known folder; the
+// session queries serve the display writes and the function row.
 // Only the non-test installed monitor resolves the user environment.
 mod user_environment;
 

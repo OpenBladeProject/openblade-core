@@ -1508,6 +1508,12 @@ fn a_performance_shortcut_agent_is_not_admitted_by_feature_or_marker() {
 }
 
 #[test]
+fn a_snap_tap_agent_is_not_admitted_by_feature_or_marker() {
+    // No stage selects SnapTap yet: its Razer-driver backend is unfinished.
+    assert_unadmitted_agent_role("agent-snap-tap-windows-v1", "session-snap-tap-windows-v1");
+}
+
+#[test]
 fn a_thx_audio_agent_is_not_admitted_by_feature_or_marker() {
     // No stage selects the THX audio endpoint yet.
     assert_unadmitted_agent_role("agent-thx-audio-v1", "session-thx-audio-v1");
