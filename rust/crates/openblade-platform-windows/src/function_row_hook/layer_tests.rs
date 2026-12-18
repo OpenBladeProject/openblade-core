@@ -1062,8 +1062,8 @@ fn a_missed_row_release_of_the_row_keyboard_recovers_the_row() {
                 edge(callback, VOLUME_DOWN, false, 1, now);
                 feed.key(0x3C, 1, 1, row_keyboard);
                 assert!(edge(callback, VOLUME_DOWN, true, 2, now));
-                // An unnamed keyboard's F3.
-                feed.key(0x3D, 0, 3, None);
+                // An unnamed keyboard's F3, typed after either install.
+                feed.key(0x3D, 0, 200, None);
                 feed.key(0x3C, 1, 4, row_keyboard);
             } else {
                 control.stop();
