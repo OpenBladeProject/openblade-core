@@ -143,6 +143,7 @@ fn terminal(code: i32, state: State, reason: &'static str, submitted: bool) -> E
             updated_at: Ticks(1),
             process_id: 9,
             failure: Some(Failure::worker("Admission", reason, submitted)),
+            driver: None,
         }),
     }
 }
@@ -348,6 +349,80 @@ fn ownership_recovery_follows_managed_cleanup_evidence() {
     harness.step(false);
     assert_eq!(harness.starts(), 2);
     assert!(!harness.coordinator.can_transfer_ownership());
+}
+
+#[test]
+fn the_published_flags_follow_the_worker_until_its_exit_is_reported() {
+    let mut harness = harness();
+    let owner = harness.coordinator.owner();
+    assert!(owner.can_transfer_ownership());
+    // A row-only owner's flag is never this coordinator's.
+    assert!(owner.can_transfer_function_row_ownership());
+    harness.step(true);
+    assert!(owner.has_child());
+    assert!(!owner.can_transfer_ownership());
+    assert!(owner.can_transfer_function_row_ownership());
+    harness.step(false);
+    assert!(!owner.has_child());
+    assert!(owner.can_transfer_ownership());
+    // A failed start never had a worker.
+    harness.script.0.borrow_mut().start_fails = true;
+    harness.step(true);
+    assert!(!owner.has_child());
+    assert!(owner.can_transfer_ownership());
+    // A stop that outlives its timeout keeps the worker and its barrier.
+    let mut harness = self::harness();
+    let owner = harness.coordinator.owner();
+    harness.script.0.borrow_mut().on_stop = None;
+    harness.step(true);
+    harness.step(false);
+    assert!(owner.has_child());
+    assert!(!owner.can_transfer_ownership());
+}
+
+#[test]
+fn a_launch_waits_while_the_driver_owner_cannot_transfer_a_d() {
+    use crate::session_native::input_owner::InputOwner;
+    let driver = Arc::new(InputOwner::default());
+    let mut harness = harness();
+    harness.coordinator = std::mem::replace(
+        &mut harness.coordinator,
+        Coordinator::new(
+            Fake::default(),
+            Box::new(|_: &Status| true) as Publish,
+            now,
+            0,
+            Duration::ZERO,
+        ),
+    )
+    .gated_by(Arc::clone(&driver));
+    driver.launching(true, false);
+    driver.started();
+    harness.step(true);
+    harness.step(true);
+    assert_eq!(harness.starts(), 0);
+    // Published once: equal statuses are not written again.
+    assert_eq!(harness.states(), [State::WaitingForRelease]);
+    // A driver worker of the function row alone leaves A/D free.
+    driver.launching(false, true);
+    harness.step(true);
+    assert_eq!(harness.starts(), 1);
+    assert_eq!(
+        harness.states(),
+        [State::WaitingForRelease, State::Starting]
+    );
+    harness.step(false);
+    // A recovery left by the driver's A/D worker holds the next launch.
+    driver.launching(true, false);
+    driver.latch_recovery();
+    driver.retired();
+    harness.clear();
+    harness.step(true);
+    assert_eq!(harness.starts(), 1);
+    assert_eq!(harness.states(), [State::WaitingForRelease]);
+    driver.clear_recovery();
+    harness.step(true);
+    assert_eq!(harness.starts(), 2);
 }
 
 #[test]

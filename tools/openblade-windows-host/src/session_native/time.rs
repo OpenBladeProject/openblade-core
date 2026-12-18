@@ -1,6 +1,11 @@
 //! UTC instants as .NET `DateTime` ticks (100 ns since 0001-01-01), with the
-//! text forms the managed status file and ownership marker use.
+//! text forms the managed status files and ownership journals use, and the
+//! Windows clock and boot identity (`system`).
 use std::fmt::Write as _;
+
+mod system;
+
+pub(super) use system::{boot_identity, now};
 
 /// A UTC instant in .NET ticks.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -77,6 +82,12 @@ pub(super) fn parse_round_trip_utc(text: &str) -> Option<Ticks> {
     Some(Ticks(base + fraction.parse::<i64>().ok()?))
 }
 
+/// Managed `TryBoot` of the ownership journals: round-trip UTC text from the
+/// Unix epoch to a minute after `now`.
+pub(super) fn parse_boot(text: Option<&str>, now: Ticks) -> Option<Ticks> {
+    parse_round_trip_utc(text?)
+        .filter(|boot| *boot >= Ticks::UNIX_EPOCH && *boot <= now.plus(Ticks::MINUTE))
+}
 /// The ISO 8601 `DateTimeOffset` forms STJ reads that carry an offset:
 /// `yyyy-MM-ddTHH:mm:ss`, an optional fraction of one to seven digits, then
 /// `Z` or `+hh:mm`/`-hh:mm`. The instant is returned in UTC. A time without an

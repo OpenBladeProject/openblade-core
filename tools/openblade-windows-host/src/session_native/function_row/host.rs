@@ -7,7 +7,8 @@
 //! with a shared default Fn layer (managed installs its one hook for both).
 //! A run owns the function row (Fn+F1-F12, through the row policy or the
 //! layer) only when the preference selects WindowsHook and no Razer-driver
-//! journal may own the row; otherwise it serves the layer's other keys alone.
+//! owner or journal may own the row (`ownership`); otherwise it serves the
+//! layer's other keys alone.
 //! A later unverified or unknown status only makes the hook pass keys
 //! through, as managed keeps its hook installed. A preference change that
 //! changes the row's owner, or a stop, retires it: the admission first drops
@@ -43,7 +44,7 @@ use super::{
     PerformancePort,
     admission::Admission,
     effects::StageEffects,
-    ownership::{Guard, Journal},
+    ownership::{Guard, Ownership},
     preference::Preference,
     service,
 };
@@ -295,7 +296,7 @@ pub(crate) struct Supervisor<H: Hooks, P, G, L> {
     /// The retries after failed installs, bounded as a run's reinstalls.
     failed_installs: Reinstalls,
     previous_retired: bool,
-    journal_noted: Option<Journal>,
+    ownership_noted: Option<Ownership>,
 }
 
 impl<H, P, G, L> Supervisor<H, P, G, L>
@@ -325,7 +326,7 @@ where
             failed_installs: Reinstalls::default(),
             // No earlier run of this Agent holds the hook slot.
             previous_retired: true,
-            journal_noted: None,
+            ownership_noted: None,
         }
     }
 
@@ -341,12 +342,12 @@ where
             } => {
                 // A run that owns the row retires when the preference leaves
                 // the hook; a layer-only run retires so a run that owns the
-                // row can start once the journal is clear.
+                // row can start once no driver owner may hold the row.
                 let handoff = if *row {
                     !prefers_hook
                 } else {
                     prefers_hook && due && {
-                        let clear = self.guard.inspect() == Journal::Clear;
+                        let clear = self.guard.inspect() == Ownership::Clear;
                         if !clear {
                             self.retry_at = Some(now + RETRY);
                         }
@@ -387,35 +388,41 @@ where
             return Ok(());
         }
         // Fresh evidence for every install, never a cached startup result.
-        let journal = if prefers_hook {
+        let ownership = if prefers_hook {
             self.guard.inspect()
         } else {
-            Journal::Clear
+            Ownership::Clear
         };
-        if journal != Journal::Clear {
-            if self.journal_noted != Some(journal) {
-                (self.record)(Event::FunctionRow(match journal {
-                    Journal::Present => FunctionRowNotice::DriverOwnershipJournalPresent,
+        if ownership != Ownership::Clear {
+            if self.ownership_noted != Some(ownership) {
+                (self.record)(Event::FunctionRow(match ownership {
+                    Ownership::JournalOwned => FunctionRowNotice::DriverOwnershipJournalPresent,
+                    Ownership::DriverHolds => FunctionRowNotice::DriverOwnerHoldsRow {
+                        recovery_required: false,
+                    },
+                    Ownership::DriverRecoveryRequired => FunctionRowNotice::DriverOwnerHoldsRow {
+                        recovery_required: true,
+                    },
                     _ => FunctionRowNotice::DriverOwnershipUnobservable,
                 }));
             }
-            self.journal_noted = Some(journal);
+            self.ownership_noted = Some(ownership);
             // The layer's other keys need no row ownership.
             if !self.admission.admits_layer_install(now) {
                 self.retry_at = Some(now + RETRY);
                 return Ok(());
             }
         } else {
-            self.journal_noted = None;
+            self.ownership_noted = None;
         }
-        let row = prefers_hook && journal == Journal::Clear;
+        let row = prefers_hook && ownership == Ownership::Clear;
         self.admission.select(row.then_some(Backend::WindowsHook));
         let startup = StartupAdmission {
             requested_backend: row.then_some(Backend::WindowsHook),
             local_session_confirmed: true,
             startup_recovery_clear: row,
-            // The native Agent has no Razer-driver coordinator of its own; a
-            // driver helper's ownership is the journal checked above.
+            // The guard read the driver coordinator's transfer flags and the
+            // journals above.
             driver_can_transfer: row,
             previous_windows_hook_retired: self.previous_retired,
         };

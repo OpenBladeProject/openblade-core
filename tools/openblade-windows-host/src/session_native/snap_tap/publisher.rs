@@ -117,6 +117,7 @@ impl Publisher {
             updated_at: (self.clock)(),
             process_id: self.process_id,
             failure,
+            driver: None,
         };
         lock(&self.shared.slot).pending = Some(status);
         self.shared.ready.notify_one();

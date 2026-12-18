@@ -138,7 +138,7 @@ pub(super) fn run<M: Machine>(
     }
     let driver = match machine.driver_journal() {
         Journal::Clear => None,
-        Journal::Present => Some("DriverOwnershipRecoveryRequired"),
+        Journal::Owned => Some("DriverOwnershipRecoveryRequired"),
         Journal::Unobservable => Some("DriverOwnershipObservationFailed"),
     };
     if let Some(reason) = driver {

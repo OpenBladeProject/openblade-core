@@ -10,22 +10,16 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
-use windows_sys::{
-    Wdk::System::SystemInformation::NtQuerySystemInformation,
-    Win32::{
-        Foundation::{
-            CloseHandle, ERROR_MORE_DATA, FILETIME, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, ERROR_MORE_DATA, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0},
+    Storage::FileSystem::{FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, ReplaceFileW},
+    System::{
+        Registry::{
+            HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+            RRF_SUBKEY_WOW6464KEY, RegGetValueW,
         },
-        Storage::FileSystem::{FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, ReplaceFileW},
-        System::{
-            Registry::{
-                HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
-                RRF_SUBKEY_WOW6464KEY, RegGetValueW,
-            },
-            RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId},
-            SystemInformation::GetSystemTimePreciseAsFileTime,
-            Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
-        },
+        RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId},
+        Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
     },
 };
 
@@ -35,7 +29,7 @@ use openblade_platform_windows::process_snapshot::visit_processes;
 use super::{
     marker::Helper,
     preference,
-    time::Ticks,
+    time::{self, Ticks},
     worker::{Machine, Snapshot},
 };
 use crate::session_native::{
@@ -78,60 +72,9 @@ pub(super) fn replace(temporary: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn now() -> Ticks {
-    let mut time = FILETIME::default();
-    // SAFETY: a writable FILETIME.
-    unsafe { GetSystemTimePreciseAsFileTime(&mut time) };
-    Ticks::from_filetime(filetime(time)).unwrap_or_default()
-}
-
-fn filetime(time: FILETIME) -> u64 {
-    (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
-}
-
 fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     text.encode_wide().chain([0]).collect()
-}
-
-/// `SYSTEM_TIMEOFDAY_INFORMATION`.
-#[repr(C)]
-#[derive(Default)]
-struct TimeOfDay {
-    boot_time: i64,
-    current_time: i64,
-    time_zone_bias: i64,
-    time_zone_id: u32,
-    reserved: u32,
-    boot_time_bias: u64,
-    sleep_time_bias: u64,
-}
-
-/// `SystemTimeOfDayInformation`.
-const TIME_OF_DAY: i32 = 3;
-
-/// The boot time in managed's boot identity form: WMI `LastBootUpTime`, which
-/// carries microseconds, converted to UTC and written as round-trip text.
-/// Windows keeps it stable within a boot, but a clock change moves it, as it
-/// moves managed's.
-fn boot_identity() -> Option<String> {
-    let mut information = TimeOfDay::default();
-    let mut length = 0;
-    // SAFETY: the buffer is a writable SYSTEM_TIMEOFDAY_INFORMATION of the
-    // stated size.
-    let status = unsafe {
-        NtQuerySystemInformation(
-            TIME_OF_DAY,
-            (&mut information as *mut TimeOfDay).cast(),
-            size_of::<TimeOfDay>() as u32,
-            &mut length,
-        )
-    };
-    if status < 0 || information.boot_time <= 0 {
-        return None;
-    }
-    let ticks = Ticks::from_filetime(information.boot_time as u64)?;
-    Some(Ticks(ticks.0 - ticks.0 % 10).round_trip_text())
 }
 
 /// This process: the marker's helper is the Agent's worker lifetime.
@@ -350,7 +293,12 @@ impl Machine for Windows {
     }
 
     fn driver_journal(&mut self) -> Journal {
-        driver_journal::inspect(&self.directory, &[driver_journal::SNAP_TAP])
+        driver_journal::inspect(
+            &self.directory,
+            driver_journal::Feature::SnapTap,
+            time::boot_identity,
+            time::now(),
+        )
     }
 
     fn snapshot(&mut self) -> Snapshot {
@@ -369,7 +317,7 @@ impl Machine for Windows {
     }
 
     fn boot_identity(&mut self) -> Option<String> {
-        boot_identity()
+        time::boot_identity()
     }
 
     fn helper(&mut self, started_at: Ticks) -> Option<Helper> {
@@ -377,7 +325,7 @@ impl Machine for Windows {
     }
 
     fn now(&self) -> Ticks {
-        now()
+        time::now()
     }
 }
 
@@ -470,8 +418,21 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let mut windows = Windows::new(directory.clone());
         assert_eq!(windows.driver_journal(), Journal::Clear);
-        std::fs::write(directory.join(driver_journal::SNAP_TAP), b"{}").unwrap();
-        assert_eq!(windows.driver_journal(), Journal::Present);
+        let journal = |boot: &str, features: u8| {
+            format!(r#"{{"BootIdentity":"{boot}","BaselineHooks":[],"Features":{features}}}"#)
+        };
+        let boot = time::boot_identity().unwrap();
+        let snap = directory.join(driver_journal::SNAP_TAP);
+        std::fs::write(&snap, journal(&boot, 3)).unwrap();
+        assert_eq!(windows.driver_journal(), Journal::Owned);
+        std::fs::write(&snap, journal("2020-01-01T00:00:00.0000000Z", 1)).unwrap();
+        assert_eq!(windows.driver_journal(), Journal::Clear);
+        std::fs::write(&snap, b"{}").unwrap();
+        assert_eq!(windows.driver_journal(), Journal::Unobservable);
+        std::fs::remove_file(&snap).unwrap();
+        // The function row's own journal never owns A/D.
+        std::fs::write(directory.join(driver_journal::FUNCTION_ROW), b"{}").unwrap();
+        assert_eq!(windows.driver_journal(), Journal::Clear);
         let _ = std::fs::remove_dir_all(directory);
     }
 }

@@ -38,6 +38,13 @@ mod function_key;
 mod function_row;
 #[cfg(feature = "agent-gpu-v1")]
 mod gpu;
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
+// The SnapTap coordinators publish their transfer flags; the function row and
+// the other coordinator read them.
+mod input_owner;
 #[cfg(not(test))]
 mod installed_monitor;
 #[cfg(openblade_agent_lighting)]
@@ -84,6 +91,13 @@ mod special_keys;
 #[cfg_attr(test, allow(dead_code))]
 // The production endpoint and helper are built only by the non-test entry.
 pub(crate) mod thx_audio;
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
+// The ownership journals' boot identity and times, and the status files' times.
+#[cfg_attr(not(feature = "agent-snap-tap-windows-v1"), allow(dead_code))]
+mod time;
 mod token;
 #[cfg(any(
     feature = "agent-application-reporter-v1",

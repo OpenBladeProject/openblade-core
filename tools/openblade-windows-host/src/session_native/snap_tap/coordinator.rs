@@ -15,19 +15,23 @@
 //! - A worker exit that may have left A/D input owned (anything but a
 //!   successful requested stop or a no-write admission refusal) latches the
 //!   ownership recovery barrier, which only a retried worker's confirmed clean
-//!   stop clears (`can_transfer_ownership`, read by the driver slice).
+//!   stop clears. The worker and the barrier are published as this
+//!   coordinator's `InputOwner` flags, which the driver coordinator reads.
+//! - A launch waits, publishing `WaitingForRelease`, while the Razer-driver
+//!   coordinator's flags it is `gated_by` hold A/D (managed `canStartChild`).
 //! - Status is written only when it differs from the last write but for its
 //!   time; a failed write latches.
 //!
 //! The worker is a thread, not a helper process (see `snap_tap`), so its exit
 //! carries its terminal status directly instead of through the status file.
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use super::{
     status::{Failure, State, Status},
     time::Ticks,
     worker::{ADMISSION, RECOVERY},
 };
+use crate::session_native::input_owner::InputOwner;
 
 /// Managed `StopAsync`'s default timeout.
 pub(super) const STOP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -79,7 +83,10 @@ pub(super) struct Coordinator<W: Workers, P> {
     latched: bool,
     retry_authorized: bool,
     child_retry: bool,
-    ownership_recovery: bool,
+    /// This coordinator's transfer flags: its worker holds A/D.
+    owner: Arc<InputOwner>,
+    /// The Razer-driver coordinator's flags, which gate a launch.
+    driver: Option<Arc<InputOwner>>,
     last: Option<Status>,
 }
 
@@ -105,7 +112,8 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
             latched: false,
             retry_authorized: false,
             child_retry: false,
-            ownership_recovery: false,
+            owner: Arc::default(),
+            driver: None,
             last: None,
         }
     }
@@ -125,7 +133,21 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
     /// while it runs.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn can_transfer_ownership(&self) -> bool {
-        self.child.is_none() && !self.ownership_recovery
+        self.owner.can_transfer_ownership()
+    }
+
+    /// The flags the Razer-driver coordinator reads before it takes A/D.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn owner(&self) -> Arc<InputOwner> {
+        Arc::clone(&self.owner)
+    }
+
+    /// Managed `canStartChild`: a launch waits while the Razer-driver
+    /// coordinator cannot transfer A/D.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn gated_by(mut self, driver: Arc<InputOwner>) -> Self {
+        self.driver = Some(driver);
+        self
     }
 
     /// One pass of managed `RunAsync`'s loop. `idle_publish` is managed
@@ -181,7 +203,7 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
         let successful = exit.code == 0;
         let submitted = exit.may_have_submitted();
         if !exit.no_write_admission() && (!successful || !self.stopping || submitted) {
-            self.ownership_recovery = true;
+            self.owner.latch_recovery();
         }
         if !successful || !self.stopping {
             self.latched = true;
@@ -216,13 +238,25 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
         }
         if successful && self.stopping && !submitted && self.child_retry {
             // A retried owner has proved its own cleanup.
-            self.ownership_recovery = false;
+            self.owner.clear_recovery();
         }
         self.child_retry = false;
         self.stopping = false;
+        // Only after the exit's status, so no other owner takes A/D first.
+        self.owner.retired();
     }
 
     fn launch(&mut self) {
+        if self
+            .driver
+            .as_ref()
+            .is_some_and(|driver| !driver.can_transfer_ownership())
+        {
+            // The driver owner still holds A/D or left them in recovery:
+            // wait, polling each step, as managed polls while it drains.
+            self.latched |= !self.publish(State::WaitingForRelease, 0, None);
+            return;
+        }
         // The worker publishes its own state once it runs.
         if !self.publish(State::Starting, self.process_id, None) {
             self.latched = true;
@@ -230,8 +264,12 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
         }
         self.child_retry = self.retry_authorized;
         self.retry_authorized = false;
+        self.owner.launching(true, false);
         match self.workers.start() {
-            Ok(child) => self.child = Some(child),
+            Ok(child) => {
+                self.child = Some(child);
+                self.owner.started();
+            }
             Err(_) => {
                 self.latched = true;
                 self.publish(
@@ -290,12 +328,13 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
                     );
                 }
                 if !success && !exit.no_write_admission() {
-                    self.ownership_recovery = true;
+                    self.owner.latch_recovery();
                 }
+                self.owner.retired();
                 true
             }
             None => {
-                self.ownership_recovery = true;
+                self.owner.latch_recovery();
                 let timed_out = Failure::coordinator("StopChild", "WaitForExit", "StopTimedOut");
                 self.publish(
                     State::Failed,
@@ -324,6 +363,7 @@ impl<W: Workers, P: FnMut(&Status) -> bool> Coordinator<W, P> {
             updated_at: now,
             process_id,
             failure,
+            driver: None,
         })
     }
 

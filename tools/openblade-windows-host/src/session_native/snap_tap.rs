@@ -25,11 +25,10 @@
 //!   it only when its own helper process ends abruptly; here any Agent crash,
 //!   forced end or sign-out while armed does, and the Agent has no orderly
 //!   session-end path to release it.
-//! - The Razer-driver journal guard refuses while
-//!   `snaptap-driver-ownership.json` exists at all (`driver_journal`), where
-//!   managed admits one that excludes SnapTap or comes from an earlier boot.
-//! - Without the driver backend there is no driver coordinator to wait for
-//!   (managed `canStartChild`); the journal guard stands in for it.
+//! - No Razer-driver coordinator runs in this Agent yet, so nothing gates a
+//!   launch on its transfer flags (managed `canStartChild`, `input_owner`);
+//!   the worker's driver journal guard (`driver_journal`) still refuses while
+//!   a journal of this boot may own A/D.
 use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -46,6 +45,7 @@ use std::{
 use tokio::sync::{oneshot, watch};
 
 use super::feature_lifetime::stopped;
+use super::time;
 use super::ui_preferences::PolledPreference;
 use coordinator::{Coordinator, Exit, Running, STOP_TIMEOUT, Workers};
 use marker::MarkerFile;
@@ -60,7 +60,6 @@ mod preference;
 mod publisher;
 mod status;
 mod system;
-mod time;
 mod worker;
 
 /// Managed `UiPreferenceStore.DefaultPath` and the journal directory.
@@ -91,7 +90,7 @@ pub(super) async fn run(
     let coordinator = Coordinator::new(
         workers,
         move |status: &Status| publish_status.write(status).is_ok(),
-        system::now,
+        time::now,
         std::process::id(),
         STOP_TIMEOUT,
     );
@@ -263,7 +262,7 @@ fn hook_lifetime<M: Machine>(
     stop: &Stop,
     write: publisher::Write,
 ) -> Exit {
-    let Ok(mut publisher) = Publisher::start(write, std::process::id(), system::now) else {
+    let Ok(mut publisher) = Publisher::start(write, std::process::id(), time::now) else {
         return Exit {
             code: worker::FAILED,
             terminal: None,

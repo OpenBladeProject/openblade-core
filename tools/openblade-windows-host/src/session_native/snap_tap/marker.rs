@@ -116,8 +116,8 @@ pub(super) fn can_discard(marker: Option<&Marker>, current_boot: &str, now: Tick
     let version = marker.helper_version.as_deref().unwrap_or("");
     let hash = marker.executable_path_hash.as_deref().unwrap_or("");
     let (Some(previous), Some(current)) = (
-        boot(marker.boot_identity.as_deref(), now),
-        boot(Some(current_boot), now),
+        time::parse_boot(marker.boot_identity.as_deref(), now),
+        time::parse_boot(Some(current_boot), now),
     ) else {
         return false;
     };
@@ -131,13 +131,6 @@ pub(super) fn can_discard(marker: Option<&Marker>, current_boot: &str, now: Tick
         && current > marker.helper_started_at
         && marker.helper_started_at >= previous
         && marker.helper_started_at <= now.plus(Ticks::MINUTE)
-}
-
-/// Managed `TryBoot`: round-trip UTC text from the Unix epoch to a minute
-/// from now.
-fn boot(text: Option<&str>, now: Ticks) -> Option<Ticks> {
-    time::parse_round_trip_utc(text?)
-        .filter(|boot| *boot >= Ticks::UNIX_EPOCH && *boot <= now.plus(Ticks::MINUTE))
 }
 
 /// What the marker's writer records about itself.
@@ -187,7 +180,7 @@ impl MarkerFile {
         };
         self.reconcile_prior(&mut read_boot, now)?;
         let boot = read_boot()
-            .filter(|boot| self::boot(Some(boot), now).is_some())
+            .filter(|boot| time::parse_boot(Some(boot), now).is_some())
             .ok_or_else(|| failure("WindowsBootIdentityUnavailable"))?;
         let marker = Marker {
             version: 1,

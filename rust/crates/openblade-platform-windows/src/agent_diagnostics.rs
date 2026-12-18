@@ -284,6 +284,10 @@ pub enum FunctionRowNotice {
     DriverOwnershipJournalPresent,
     /// The driver ownership journals could not be observed.
     DriverOwnershipUnobservable,
+    /// The Agent's Razer-driver owner holds the function row, so the Windows
+    /// hook is not installed; with `recovery_required`, its uncertain exit
+    /// left the row in recovery until its own retry.
+    DriverOwnerHoldsRow { recovery_required: bool },
     /// The per-user preferences could not be read; the last value read stays.
     PreferencesUnreadable,
     /// A hook run ended. An unclean retirement leaves ownership uncertain, so
