@@ -129,9 +129,12 @@ first, so no new press is admitted. Then the hook drains held keys for at most
 worker resets. Another hook is installed only after the previous run retired
 cleanly (`HookControl::retired_cleanly`). A run that ends uncleanly or with a
 native failure leaves ownership uncertain, and the role installs no other hook
-while it runs (see [Known limits](#known-limits)). A stop waits at most 8.5
-seconds for the threads, and a Service that never answers does not lengthen
-that.
+while it runs (see [Known limits](#known-limits)). The one exception is a run
+that retired cleanly because Windows kept removing its hook (`HookLost`) or a
+new one could not be installed (`Replace`): as managed re-creates its failed
+source, the supervisor starts a fresh run after one second. A stop waits at
+most 8.5 seconds for the threads, and a Service that never answers does not
+lengthen that.
 
 After the supervisor decides to install, the hook thread waits for the action
 worker to acquire its Service generation, for at most two seconds, and only
@@ -242,9 +245,21 @@ catalogued models:
   32 classes cached. A shared keyboard cancels the delivered presses.
 - **Latch.** Each press is latched with its repeats and release, as
   `ProcessBlade18KeyboardInput` and `ConfirmBlade18Input` do. P, R and T act on
-  release; the navigation keys send the named key on press and repeat. A
-  missed release seen in the Raw Input packet acts and reinstalls the hook
-  from managed's hook-health correlation; a missed press resets the layer.
+  release; the navigation keys send the named key on press and repeat. A down
+  is a new press unless Windows already holds the key (`GetAsyncKeyState`,
+  read in the hook as managed reads it), so the first press after a start
+  acts. A stop waits for the release of a delivered Fn+F1-F12 press, whose
+  action holds output; the other keys owe nothing.
+- **Hook health.** An edge of the laptop keyboard that the hook did not see,
+  seen in its Raw Input packet, reinstalls the hook (managed's hook-health
+  correlation, `LowLevelKeyboardHookHealthTracker`): a missed release acts, and
+  a missed press passes the rest of its press and resets a delivered one. On
+  RZ09-0581 and RZ09-0528 a missed F-row edge also reconciles the row
+  (`FunctionRowHookRecovery`): a missed release delivers the release its
+  suppressed press owes. A packet stamped no later than the hook's latest
+  install was typed before that hook existed, so it is reconciled but
+  reinstalls nothing. A feed that cannot start is recorded
+  (`LayerInputUnavailable`); Fn then stays unknown and every key passes.
 - **Actions.** Fn+F1-F12 go through the row's executor, so the models
   without Driver mode get the same effects. The navigation keys send Page Up,
   Home, Page Down, End and Insert, and Fn+T sends `Ctrl+Win+F24`
@@ -265,15 +280,13 @@ Native differs from managed here:
 - **Fn+R passes through.** Managed cycles the refresh rate
   (`Blade18FnActionExecutor`). The native refresh write lives inside the
   Display endpoint's manual operation, with no caller this role can use.
-- **First press after a start.** A layer key counts as down until the hook
-  sees it released, so its first press after a hook start passes through, as
-  the row's `sequence/started-mid-press` does.
 - **Local session.** The session is read when the run is admitted and again
   after a session or device change, off the hook thread
   (`active_console`); managed queries WTS in the hook.
-- **Bounded reinstall.** A missed release reinstalls the hook at most three
-  times per run; a fourth retires the run, which then blocks like any other
-  failed run. Managed reinstalls without a bound.
+- **Bounded reinstall.** A run reinstalls the hook at most three times in ten
+  seconds; past that it retires as `HookLost`, and the supervisor starts a
+  fresh run after one second, as managed re-creates a failed source. Managed
+  reinstalls without a bound.
 - **Diagnostics.** A refused navigation key or touchpad toggle is not
   recorded; the row's `ActionNotApplied` names row actions only.
 - **Fn+P cancel.** Every reset cancels a pending Fn+P, as managed's does when

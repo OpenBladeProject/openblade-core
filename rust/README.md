@@ -420,7 +420,7 @@ the Service's confirmed Driver mode and the keyboard's Fn reports. The same
 hook runs the shared Synapse default Fn layer
 (`openblade-domain::default_fn_layer`, platform feature `default-fn-layer`) on
 every catalogued model, before the row, with its own report-4 Fn,
-exclusive-keyboard check and bounded hook reinstall; see
+exclusive-keyboard check and rate-bounded hook reinstall; see
 [Native Agent function row](../docs/windows-native-agent-function-row.md).
 Independent hook health evidence and live Windows validation remain separate.
 
